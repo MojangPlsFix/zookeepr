@@ -60,6 +60,8 @@ mod imp {
 
     struct Fake {
         name: String,
+        /// The arguments of this launch after the program name.
+        argv: Vec<String>,
         home: PathBuf,
         /// The session of this launch: given, continued, or none.
         session: Option<String>,
@@ -279,6 +281,16 @@ mod imp {
                         &json!({"argv": args, "exit": exit, "stdout": stdout, "stderr": stderr, "ms": ms}),
                     )?;
                 }
+                Cmd::Statusline(input) => {
+                    let command = self
+                        .argv
+                        .iter()
+                        .position(|a| a == "--settings")
+                        .and_then(|at| serde_json::from_str::<Value>(self.argv.get(at + 1)?).ok())
+                        .and_then(|value| value["statusLine"]["command"].as_str().map(str::to_owned))
+                        .ok_or("this launch has no --settings statusline")?;
+                    hooks::run_command(&command, None, &input)?;
+                }
                 Cmd::SpawnChild {
                     setsid,
                     ignore_hup,
@@ -411,6 +423,7 @@ mod imp {
         let ctl = sys::Ctl::create(&home, pid)?;
         let mut me = Fake {
             name,
+            argv,
             home,
             session,
             pid,

@@ -35,7 +35,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 ### Claude statusline injection and reporter
 
 #### AC-USE-01 — Statusline injected when none is configured
-- **Statement:** With `usage.claude.enabled` and `usage.claude.statusline` both true (the defaults), and no `statusLine` key in the **user-scoped** settings (`$CLAUDE_CONFIG_DIR/settings.json`, default `~/.claude/settings.json`), nor in the project (`<cwd>/.claude/settings.json`) or local (`<cwd>/.claude/settings.local.json`) settings, `agent spawn claude` launches argv containing `--settings` followed by exactly `{"statusLine":{"type":"command","command":"<abs path of the versioned zookeepr> usage report-claude"}}`. The argv contains no `--chain`. (A project or local `statusLine` suppresses the injection altogether: AC-USE-46.)
+- **Statement:** With `usage.claude.enabled` and `usage.claude.statusline` both true (the defaults), and no `statusLine` key in the **user-scoped** settings (`$CLAUDE_CONFIG_DIR/settings.json`, default `~/.claude/settings.json`), nor in the project (`<cwd>/.claude/settings.json`) or local (`<cwd>/.claude/settings.local.json`) settings, `agent spawn claude` launches argv containing `--settings` followed by exactly `{"statusLine":{"type":"command","command":"<state>/bin/zookeepr usage report-claude"}}`. The argv contains no `--chain`. (A project or local `statusLine` suppresses the injection altogether: AC-USE-46.)
 - **Verify:** unit; integration (a fake `claude` script on PATH records its argv)
 - **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_statusline_injected_when_unset`; `crates/zookeepr/tests/usage_reporter.rs::spawn_passes_settings_argv`
 - **Source:** D48; PLAN §Usage › Sources and priority; M4.Q11
@@ -240,7 +240,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Environment tag.** Every `Reading.env` equals the daemon's own env id.
   - **No substitution.** Two daemons in separate isolated homes with different fixtures each return only their own readings in the `usage` part of the `events.subscribe` snapshot. Neither returns a reading tagged with the other env id.
 - **Verify:** unit (layout); e2e
-- **Test:** `crates/zookeepr-proto/src/layout.rs::tests::provider_roots_never_unc`; `crates/zookeepr/tests/usage_e2e.rs::two_envs_never_substitute`
+- **Test:** `crates/zookeepr/tests/usage_e2e.rs::two_envs_never_substitute`; `crates/zookeepr-proto/tests/fast_layout.rs::provider_roots_never_unc`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr-proto/tests/fast_layout.rs::allow_flags_only_exact_1` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D49, D52; PLAN §Paths; M4 exit criteria
 - **Milestone:** M4
 
@@ -262,7 +262,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - `FakeRunner` and the e2e process audit show no `claude` or `codex` process started by usage code;
   - no file outside `<h>/state` and `<h>/run` was written, except the fixture transport's own request log `<h>/test/http-requests.jsonl`, which the filesystem assertion excludes. Every production file (`core.log`, `usage.json`, state and run files) stays in the token scan.
 - **Verify:** e2e; security
-- **Test:** `crates/zookeepr/tests/usage_e2e.rs::credentials_untouched_no_refresh_endpoints`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_watched_polling_to_auth_hold` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D51; PLAN §Security and ToS risk handling
 - **Milestone:** M4
 
@@ -331,14 +331,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Cap.** A value over 24 h is capped at 86 400 s.
   - **Precedence.** `Retry-After` wins over a shorter backoff.
 - **Verify:** unit; e2e (the wire `usage.refresh` path, using the fixture transport)
-- **Test:** `crates/zookeepr/src/usage/scheduler.rs::tests::retry_after_binding_and_capped`; `crates/zookeepr/tests/usage_e2e.rs::wire_refresh_reports_retry_after`
+- **Test:** `crates/zookeepr/src/usage/scheduler.rs::tests::retry_after_binding_and_capped`; `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_watched_polling_to_auth_hold`; `crates/zookeepr/src/usage/scheduler_tests.rs::retry_after_binding_and_capped`; `crates/zookeepr/tests/fast_usage_http.rs::retry_after_http_date_formats`
 - **Source:** D50; PLAN §Scheduler and triggers; ROADMAP M4 exit criteria
 - **Milestone:** M4
 
 #### AC-USE-31 — Manual refresh ignores the watch predicate
 - **Statement:** With the app connected but `app.view {visible:false, focused:false}`, a wire `usage.refresh` (the ↻ button and palette action) makes one call per enabled provider and returns `{"readings":[…],"throttled":[]}`. Automatic fetching stays at 0 calls in the same state.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/usage_e2e.rs::manual_refresh_ignores_watch_predicate`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_switches_hidden_window_and_parallel_fetches`; `crates/zookeepr/src/usage/timeline_tests.rs::manual_refresh_ignores_the_watch_but_not_the_thirty_second_gap_or_a_switch`
 - **Source:** D50 ("a manual refresh is always allowed"); ROADMAP M4 exit criteria
 - **Milestone:** M4
 
@@ -348,7 +348,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **At 30 s or later.** The refresh sends.
   - **Result form.** An immediate second wire call returns the `min_interval` throttle as a normal result, not an error.
 - **Verify:** unit; e2e
-- **Test:** `crates/zookeepr/src/usage/scheduler.rs::tests::manual_min_interval_30s`; `crates/zookeepr/tests/usage_e2e.rs::second_refresh_throttled`
+- **Test:** `crates/zookeepr/src/usage/scheduler.rs::tests::manual_min_interval_30s`; `crates/zookeepr/src/usage/shell_tests.rs::second_manual_refresh_inside_thirty_seconds_is_throttled_not_sent`; `crates/zookeepr-app/tests/ui/usage/real.rs::ac_usage_07_each_reload_sends_one_refresh_and_the_second_fetches_nothing` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D50; ROADMAP M4 exit criteria
 - **Milestone:** M4
 
@@ -370,7 +370,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **No master switch.** `core.settings` has no `usage.enabled` or `usage.network` key; pushing either is ignored and changes nothing.
   - **Claude poll off.** `usage.claude.poll = false` stops OAuth calls but still ingests statusline posts.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/usage_e2e.rs::switches_block_all_network`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_switches_hidden_window_and_parallel_fetches`; `crates/zookeepr/src/usage/scheduler_tests.rs::claude_poll_off_stops_only_the_oauth_schedule`; `crates/zookeepr/src/usage/claude_tests.rs::polling_switch_off_makes_no_call` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D50 (per-provider switches only); PLAN §Scheduler and triggers; ROADMAP M4 exit criteria
 - **Milestone:** M4
 
@@ -399,7 +399,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Parallel providers.** Providers are fetched in parallel. With every provider's fake call taking the full HTTP timeout (`ZOOKEEPR_TEST_HTTP_TIMEOUT_MS=50`), the total duration is less than 2 × that timeout.
   - **Hanging provider.** A provider that never responds ends with `failure:"network"` after the HTTP timeout, and the other providers' readings are still returned.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/usage_e2e.rs::refresh_op_parallel_and_bounded`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_switches_hidden_window_and_parallel_fetches`
 - **Source:** D50; PLAN §Requests (long operations); RS-F7
 - **Milestone:** M4
 
@@ -455,7 +455,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **`Retry-After` parsing.** Both delta-seconds and HTTP-date forms are parsed, and the value is capped at 24 h.
   - **Proxy.** `HTTPS_PROXY` from the environment is honoured.
 - **Verify:** unit; integration (local TLS test server on 127.0.0.1 with a test CA, driving the `http::agent()` constructor directly)
-- **Test:** `crates/zookeepr/src/usage/http.rs::tests::client_parameters`; `crates/zookeepr/tests/usage_http.rs::body_cap_and_timeout`
+- **Test:** `crates/zookeepr/tests/usage_http.rs::body_cap_and_timeout`; `crates/zookeepr/tests/fast_usage_http.rs::limits_and_hosts_are_the_decided_ones`; `crates/zookeepr/src/usage/codex_tests.rs::wham_request_and_duration_mapping`; `crates/zookeepr/tests/fast_usage_http.rs::retry_after_delta`; `crates/zookeepr/tests/fast_usage_http.rs::retry_after_http_date_formats`; `crates/zookeepr/tests/usage_http.rs::proxy_sees_only_connect` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D51; PLAN §Security and ToS risk handling; M4.Q7
 - **Milestone:** M4
 
@@ -477,7 +477,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Start.** On daemon start the file is loaded, and readings appear in the `events.subscribe` snapshot, with 0 network calls until the predicate holds.
   - **Corruption.** A corrupt `usage.json` is quarantined, never overwritten in place.
 - **Verify:** unit; integration
-- **Test:** `crates/zookeepr/src/usage/store.rs::tests::usage_json_contents_and_debounce`; `crates/zookeepr/tests/usage_e2e.rs::restart_loads_usage_json_without_network`
+- **Test:** `crates/zookeepr/src/usage/store.rs::tests::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/store_tests.rs::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/shell_tests.rs::saves_five_minutes_after_the_first_change_and_arms_the_timer_once`; `crates/zookeepr/src/usage/shell_tests.rs::attach_loads_the_saved_state_without_publishing` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D49, D53; PLAN §Atomic writes; M4.Q13
 - **Milestone:** M4
 
@@ -521,7 +521,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Isolated precedence.** With `ZOOKEEPR_HOME=<h>`, `<h>/run` always wins over any XDG value; the real `$XDG_RUNTIME_DIR` and `$XDG_STATE_HOME` are never read, created or bound.
   - **Loud failure (real filesystem, isolated root).** If `<h>/run` exists with the wrong mode (`0755`) or another owner, `zookeepr core status` (the M1 client; the `status` verb form is AC-SEC-15) exits 3 with `{"ok":false,"error":{"code":"unavailable",…}}` naming the path, and nothing is bound.
 - **Verify:** unit (layout resolution with injected env and stat facts); integration
-- **Test:** `crates/zookeepr-proto/src/layout.rs::tests::socket_dir_rules`; `crates/zookeepr/tests/security_socket.rs::bad_run_dir_fails_loudly`
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::runtime_dir_checks`; `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked`; `crates/zookeepr-proto/tests/fast_layout.rs::state_run_dir_owner_checked`; `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D45; PLAN §Paths
 - **Milestone:** M1
 
@@ -543,14 +543,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Broader ACL.** A pre-created `<h>\run` with an extra `Users:(RX)` ACE makes the daemon refuse to serve: it logs the reason, and the M1 client (`zookeepr core status`) exits 3 `unavailable`.
   - **Platform default (injected facts).** A pure layout test with an injected `%LOCALAPPDATA%` and SID asserts that, without `ZOOKEEPR_HOME`, the run directory resolves to `%LOCALAPPDATA%\zookeepr\run` and receives the same ACL policy. No real profile path is touched.
 - **Verify:** windows; unit (injected facts)
-- **Test:** `crates/zookeepr/tests/windows_security.rs::run_dir_and_socket_acl_user_only`; `crates/zookeepr-proto/src/layout.rs::tests::windows_default_run_dir_and_acl_policy`
+- **Test:** `crates/zookeepr/tests/core_windows.rs::core_serve_status_and_a_terminal_over_the_socket`; `crates/zookeepr-proto/tests/fast_layout.rs::windows_default_run_dir` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D45; PLAN §Security; M0.S6
 - **Milestone:** M1
 
 #### AC-SEC-05 — A second Windows user is denied
 - **Statement:** On the `windows-2025` runner the test creates a local user with `net user zkother <random> /add` and starts a connect probe as that user (`CreateProcessWithLogonW`). The probe's connect to the first user's `core.sock` fails with an access error, and the daemon never processes a frame from it. Defender stays enabled.
 - **Verify:** windows (automatable on the runner); manual (M0 S6 on a physical box: same steps with two interactive accounts)
-- **Test:** `crates/zookeepr/tests/windows_security.rs::second_user_connect_denied`
+- **Test:** `ci/second-user-socket.ps1`, run by `.github/workflows/e2e-nightly.yml::e2e-windows-full/second-user-socket` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D45; ROADMAP M0 S6 gate
 - **Milestone:** M0 (spike), M1 (test)
 
@@ -560,7 +560,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Too long.** A test `ZOOKEEPR_HOME` with a 120-byte path makes `zookeepr core status` (M1 client; the `status` verb form is AC-SEC-16) exit 3 with `code:"unavailable"` and a message naming the byte length. Nothing is bound.
   - **Non-ASCII.** On Windows, an injected profile path containing the non-ASCII username `Zoë-测试` resolves to a path whose byte length is measured, not its char length.
 - **Verify:** unit; windows
-- **Test:** `crates/zookeepr-proto/src/layout.rs::tests::socket_path_byte_limit`; `crates/zookeepr/tests/windows_security.rs::non_ascii_profile_socket_length`
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::socket_len_lt_108_bytes_incl_nul`; `crates/zookeepr/tests/cli_contract.rs::status_verb_long_socket_path`; `crates/zookeepr-proto/tests/fast_layout.rs::socket_path_byte_limit` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D45; PLAN §Paths; RA-F22; M0.S6
 - **Milestone:** M1
 
@@ -572,7 +572,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   
   In every case `spawn.lock` is never taken and no process is spawned (process audit). Ordinary autostart applies only to unmanaged callers (`ZOOKEEPR_SOCKET` unset), which is tested in the CLI area.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/security_socket.rs::managed_connect_errors_map_to_sandbox_denied_without_autostart`
+- **Test:** `crates/zookeepr/tests/cli_contract.rs::managed_terminal_never_autostarts`; `crates/zookeepr-testkit/tests/journeys/e2e_11.rs::e2e_11_managed_cli_sandbox_denied`; `crates/zookeepr/src/ipc/launch/policy_tests.rs::managed_never_spawns_or_locks` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D43, D45; PLAN Risk 11; M1.C1
 - **Milestone:** M1
 
@@ -602,7 +602,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **No event.** No stream-0 event (`notify`, `bell` or any clipboard-like event) is emitted for the OSC 52 sequences.
   - **Both modes.** This holds detached and with an app attached.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/pty_probe.rs::osc52_write_and_read_ignored`
+- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_and_read_ignored`; `crates/zookeepr-testkit/src/probe.rs::writes_are_the_query_then_its_fence`
 - **Source:** D44; PLAN §Security; M1.T1, M1.X1
 - **Milestone:** M1
 
@@ -615,7 +615,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - the proxy sees only `CONNECT api.anthropic.com:443` or `CONNECT chatgpt.com:443`;
   - the proxy never sees an `Authorization` header in cleartext.
 - **Verify:** unit; integration (local recording proxy)
-- **Test:** `crates/zookeepr/src/usage/http.rs::tests::credential_headers_only_to_const_hosts`; `crates/zookeepr/tests/usage_http.rs::proxy_sees_only_connect`
+- **Test:** `crates/zookeepr/tests/usage_http.rs::proxy_sees_only_connect`; `crates/zookeepr/tests/fast_usage_http.rs::limits_and_hosts_are_the_decided_ones`; `crates/zookeepr/src/usage/codex_tests.rs::unusable_credentials_not_sent` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D51; PLAN §Security and ToS risk handling
 - **Milestone:** M4
 
@@ -655,21 +655,21 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-SEC-15 — `zookeepr status` reports an untrusted socket directory
 - **Statement:** The CLI form of AC-SEC-02's loud failure: with `<h>/run` at mode `0755` or another owner, `zookeepr status` exits 3 with `{"ok":false,"error":{"code":"unavailable",…}}` naming the path, and nothing is bound.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/security_socket.rs::status_verb_bad_run_dir_fails_loudly`
+- **Test:** `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D45; PLAN §Paths; audit milestone sanity
 - **Milestone:** M3
 
 #### AC-SEC-16 — `zookeepr status` reports an over-long socket path
 - **Statement:** The CLI form of AC-SEC-06: a `ZOOKEEPR_HOME` whose socket path exceeds 106 bytes makes `zookeepr status` exit 3 with `code:"unavailable"` and a message naming the byte length. Nothing is bound.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/security_socket.rs::status_verb_long_socket_path`
+- **Test:** `crates/zookeepr/tests/cli_contract.rs::status_verb_long_socket_path`
 - **Source:** D45; PLAN §Paths; audit milestone sanity
 - **Milestone:** M3
 
 #### AC-SEC-17 — `zookeepr status` in a managed terminal never autostarts
 - **Statement:** The CLI form of AC-SEC-07: with `ZOOKEEPR_SOCKET` set, `zookeepr status` exits 3 with `sandbox_denied` and the escalation hint on `EACCES`, `EPERM`, `ENOENT` and `ECONNREFUSED`, takes no `spawn.lock` and spawns nothing. An unmanaged `zookeepr status` against a missing daemon may autostart (tested in the CLI area).
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/security_socket.rs::status_verb_managed_never_autostarts`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_11.rs::e2e_11_managed_cli_sandbox_denied`
 - **Source:** D43; PLAN Risk 11; audit milestone sanity
 - **Milestone:** M3
 
@@ -710,7 +710,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Hash failure.** `just fetch` downloads the libghostty-vt 1.1.0 source and deps tarballs, the Windows zip and the ConPTY nupkg, and checks each SHA-256 recorded in the `justfile`. A tampered artifact (one byte flipped in a local mirror) makes `just fetch` exit non-zero and leaves no file at the artifact's final path in `third_party/`.
   - **Version.** With correct artifacts, the daemon's `welcome` reports `"ghostty":"1.1.0"`.
 - **Verify:** integration
-- **Test:** `justfile::fetch-selftest` (run by `.github/workflows/ci.yml::linux/fetch-selftest`)
+- **Test:** `justfile::fetch-selftest`; `ci/fetch-selftest.sh`; `crates/zookeepr/tests/attach_e2e.rs::welcome_reports_ghostty_1_1_0`
 - **Source:** D16; PLAN §Toolchain pins; M0.B4
 - **Milestone:** M0
 
@@ -728,7 +728,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **No libclang.** A CI step with no libclang installed and `LIBCLANG_PATH` unset builds `ghostty-vt-sys`.
   - **Freshness.** `just bindgen` followed by `git diff --exit-code crates/ghostty-vt-sys/src/bindings_linux.rs crates/ghostty-vt-sys/src/bindings_windows.rs` exits 0. Stale bindings fail the linux job.
 - **Verify:** integration (CI)
-- **Test:** `.github/workflows/ci.yml::linux/bindings-freshness`; `.github/workflows/ci.yml::smoke-2204/build-without-libclang`
+- **Test:** `.github/workflows/ci.yml::lint-linux/bindings-fresh`; `justfile::bindings-check`; `ci/bindings-check.sh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D16; PLAN §Repository layout; M0.B5a, M0.B5b
 - **Milestone:** M0
 
@@ -831,7 +831,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Stripped binaries.** `nm zookeepr` and `nm zookeepr-app` print "no symbols".
   - **Windows CRT.** The Windows builds use `+crt-static` (see AC-BUILD-16).
 - **Verify:** integration (CI)
-- **Test:** `.github/workflows/ci.yml::linux/release-profile-flags`
+- **Test:** `ci/dist-imports.ps1` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D18; PLAN §Toolchain pins
 - **Milestone:** M0
 
@@ -842,7 +842,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - is at most 10 MB;
   - runs `--version` and the S1 parse test in a clean `ubuntu:22.04` container and in `alpine:3` (no glibc), exiting 0.
 - **Verify:** integration (CI); wsl (manual: run in a freshly installed WSL Ubuntu, M0 S1)
-- **Test:** `.github/workflows/ci.yml::linux/musl-static-check`
+- **Test:** `ci/smoke-2204.sh`; `.github/workflows/ci.yml::smoke-2204/cli-needs-no-packages` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D13, D16; ROADMAP M0 S1 gate
 - **Milestone:** M0
 
@@ -853,7 +853,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Runtime.** Both executables pass the S1 parse test and the `OSC 7501;?` probe/reply at runtime.
   - **Recorded.** DECISIONS D16 and D55 state the chosen mode.
 - **Verify:** windows
-- **Test:** `.github/workflows/ci.yml::windows/no-vcruntime-and-runtime-probe`; `.github/workflows/release.yml::windows/vcruntime-import-check`
+- **Test:** `.github/workflows/release.yml::windows/vcruntime-import-check`; `ci/dist-imports.ps1`; `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_conpty_jobs` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D16, D55; ROADMAP M0 S2 gate, M5 exit criteria
 - **Milestone:** M0 (decision), M5 (release check)
 
@@ -892,7 +892,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-BUILD-20 — Fresh-clone Linux build
 - **Statement:** In a fresh clone on Fedora 45 WSL and in the CI Ubuntu 22.04 container, `just fetch && cargo build --workspace` exits 0 with no manual step other than the PLAN §Dev setup package installs.
 - **Verify:** integration (CI `linux`); manual (Fedora 45 dev box, M0.B1 checklist)
-- **Test:** `.github/workflows/ci.yml::linux/fetch-and-build`
+- **Test:** `.github/workflows/ci.yml::linux/fetch` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D16; ROADMAP M0 exit criteria; RS-F11
 - **Milestone:** M0
 
@@ -905,7 +905,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **In-scope modules not excluded.** `cargo mutants --list-files --json` lists every `must_include` path of `ci/mutants-scope.toml` (at least a file from `zookeepr-proto`, the daemon decision modules, usage scheduling, git porcelain parsing, CLI envelope/error mapping and the app's `src/vm/*.rs` view models, as each lands; the `store/` and `env/` files of `zookeepr` are `must_include` too) and none of its `must_exclude` paths. A top-level module of an in-scope crate that is in neither list fails the check, and so does a `vm/` file with a `use gpui` line.
   - **Negative fixtures.** `ci/mutants-fixtures/scope/drops-exclusion.toml` (the `pty/**` exclusion removed) and `ci/mutants-fixtures/scope/excludes-logic.toml` (adds `crates/zookeepr-proto/**`) each make the check exit non-zero and name the missing exclusion or the wrongly excluded path.
 - **Verify:** integration (CI)
-- **Test:** `justfile::mutants-scope-check` (run by `.github/workflows/ci.yml::mutants-pr/scope-check`); `ci/tests/mutants_scope.sh` (negative fixtures)
+- **Test:** `justfile::mutants-scope-check`; `ci/tests/mutants_scope.sh` (negative fixtures); `ci/mutants-scope-check.py`; `ci/check-mutants-skips.sh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D18a; PLAN §Mutation testing; M0.B10 (config, exclusions, pins); M2.X2 (scope check)
 - **Milestone:** M0 (config, pins, exclusions; M0.B10); M2 (scope check and negative fixtures, M2.X2); the manifest grows with each logic module
 
@@ -917,7 +917,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `canary/docs-only` changes only a Markdown file. No mutants are generated and the gate exits 0.
   - **Job shape.** `ci.yml` job `mutants-pr` runs only on `pull_request`, checks out with `fetch-depth: 0`, runs the same gate script with `<(git diff origin/main...)`, has no `continue-on-error`, and is not skipped when `crates/**` changes.
 - **Verify:** integration (CI)
-- **Test:** `.github/workflows/ci.yml::mutants-canary/seeded-missed` (runs `just mutants-canary`, `ci/tests/mutants_canary.sh`); `justfile::ci-lint` (rule `mutants-pr-shape`)
+- **Test:** `justfile::ci-lint` (rule `mutants-pr-shape`); `ci/mutants-canary.sh`; `ci/tests/mutants_pr_lint.sh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D18a ("any missed mutant in changed code fails the PR job"); PLAN §CI matrix; M0.B10 (`mutants-pr` job and gate); M2.X2 (canary)
 - **Milestone:** M0 (the `mutants-pr` job shape); M2 (the canary, M2.X2)
 
@@ -930,7 +930,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - unviable only: the gate exits 0, and the report excludes them from the ratio.
   - **Real run.** Branch `canary/hang` (from `patches/hang.patch`) adds `pub fn count_down(mut n: u32) -> u32 { let mut steps = 0; while n > 0 { n -= 1; steps += 1; } steps }` with a test `count_down(3) == 3`. Run with `CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=5`, its `n -= 1` → `n /= 1` mutant hangs: `mutants.out/timeout.txt` is non-empty, cargo-mutants exits 3, the gate exits 0, and the report shows 100 %.
 - **Verify:** unit (script matrix); integration (CI, real run)
-- **Test:** `ci/tests/mutants_gate.sh::timeout-is-caught`; `.github/workflows/ci.yml::mutants-canary/hang-timeout`
+- **Test:** `ci/tests/mutants_gate.sh`; `ci/tests/mutants_report.sh`; `ci/mutants-canary.sh`; `.github/workflows/mutants-nightly.yml::mutants-canary/mutants-canary` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D18a ("a *timeout* counts as caught"); PLAN §Mutation testing (gate exit rules); M2.X2
 - **Milestone:** M2
 
@@ -940,7 +940,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - `ok.rs`, `ok_cfg_attr.rs` and `ok_inner.rs` exit 0.
   The report lists each skip with its `file:line` and reason text.
 - **Verify:** unit (script, fixtures); integration (CI on the real tree)
-- **Test:** `ci/tests/mutants_skips.sh`; `.github/workflows/ci.yml::mutants-pr/skips-check`
+- **Test:** `ci/tests/mutants_skips.sh`; `.github/workflows/ci.yml::mutants-pr-checks/mutants checks` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D18a ("only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report"); M2.X2
 - **Milestone:** M2 (until then skips are reviewed by hand)
 
@@ -962,7 +962,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Real tree.** On the workspace, every binary in that listing is a lib or bin unit-test binary or a target named `fast_*`; no e2e, real-PTY, git/worktree integration, `perf_budgets`, `windows_security` or `ui` target appears. `additional_cargo_test_args` never enables `test-hooks` or `ui-test`.
   - **Speed.** The profile's suite (build excluded) finishes in at most 60 s on `ubuntu-24.04` (target 15 s); the check prints the time and fails above the limit.
 - **Verify:** integration (CI)
-- **Test:** `justfile::mutants-filter-check` (run by `.github/workflows/ci.yml::mutants-pr/filter-check`); `ci/tests/mutants_filter.sh` (fixture)
+- **Test:** `justfile::mutants-filter-check`; `ci/tests/mutants_filter.sh` (fixture); `ci/mutants-filter-check.sh`; `.github/workflows/ci.yml::mutants-pr-checks/mutants checks` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D18a (UI pixel tests cover rendering; mutants run only the fast suites); PLAN §Mutation testing; M0.B10 (profile), M2.X2 (filter check)
 - **Milestone:** M2 (the profile itself ships in M0.B10; the filter check is M2.X2)
 
@@ -1066,7 +1066,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Gating.** If any smoke step fails (`--version`: `zookeepr <ver>+<hash8>` (AC-CLI-15) and `zookeepr-app <ver>`, with `<ver>` the tag's version; `--smoke`, the `vcruntime140` import check, AC-PKG-01/04 manifests, the one-line install of AC-PKG-28), no release is created.
   - **Secrets.** The workflow uses no secret other than `GITHUB_TOKEN`, so v1 ships unsigned.
 - **Verify:** integration (release workflow on a throwaway tag `v0.0.0-rc.test` in a fork); manual (the first real tag)
-- **Test:** `.github/workflows/release.yml`; `docs/checklists/release-evidence.md::tag-release`
+- **Test:** `.github/workflows/release.yml`; `.github/workflows/release.yml::publish/sha256sums-verify`; `.github/workflows/release.yml::windows/version-smoke`; `ci/smoke-2204.sh`; `.github/workflows/release.yml::windows/ui-smoke`; `.github/workflows/release.yml::windows/vcruntime-import-check`; `.github/workflows/release.yml::windows/zip-manifest`; `.github/workflows/release.yml::linux/tarball-manifest`; `.github/workflows/release.yml::windows/one-line-install` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D55, D18, User decisions 2026-12-20 (five assets, marked latest); ROADMAP M5 exit criteria
 - **Milestone:** M5
 
@@ -1104,7 +1104,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Windows route.** A verified registry AUMID `IconUri` (Huddle) is used first; the toast then carries no `appLogoOverride`. If `IconUri` cannot be verified, the toast carries `appLogoOverride` pointing at `icons\zookeepr-toast.png`. A unit test asserts the selected route for both injected registry states. On a clean Windows 11 VM after install, the toast shows the Huddle image and the app name "zookeepr" from the AUMID shortcut, and the Start-menu shortcut keeps the "On the terminal" icon.
   - **Linux route.** The `org.freedesktop.Notifications` `Notify` call carries the Huddle icon as `app_icon` (not `image-data`), with the template's title and attribution.
 - **Verify:** unit (Windows route selection, injected registry facts); manual (checklist: install → spawn a blocking agent → close window to tray → toast shows Huddle image and name "zookeepr"; status `human-pending` until recorded); integration (Linux: a D-Bus mock records `app_icon`, summary and body)
-- **Test:** `crates/zookeepr-app/src/vm/attention.rs::tests::ac_tray_19_windows_toast_route_iconuri_then_override`; `docs/checklists/release-evidence.md::toast-icon`; `crates/zookeepr-app/tests/notify_dbus.rs::ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab`
+- **Test:** `crates/zookeepr-app/src/vm/attention.rs::tests::ac_tray_19_windows_toast_route_iconuri_then_override`; `crates/zookeepr-app/tests/notify_dbus.rs::ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab`; `crates/zookeepr-app/src/vm/attention_tests.rs::ac_tray_19_windows_toast_route_iconuri_then_override`; `crates/zookeepr-app/src/vm/toast.rs::toast_xml_escapes_and_follows_the_route`; `crates/zookeepr-app/src/vm/attention_tests.rs::ac_tray_17_payloads_follow_the_copy_templates` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D28a, D30; PLAN Risk 0c
 - **Milestone:** M5
 
@@ -1155,7 +1155,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   
   No file outside `~/.local/share` changes, including `~/.bashrc` and `~/.profile`, and `sudo` is never invoked.
 - **Verify:** integration (container script)
-- **Test:** `dist/tests/install_sh.sh::layout_desktop_entry_no_outside_writes`
+- **Test:** `dist/tests/install_sh.sh::case_layout_desktop_entry_no_outside_writes`; `dist/tests/install_sh.sh::case_rejects_checksum_mismatch`; `.github/workflows/ci.yml::test-policy/install.sh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D55, D3; PLAN §Release artifacts; M5.B2
 - **Milestone:** M5
 
@@ -1165,7 +1165,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Opt-in.** With `--global`, `~/.local/bin/zookeepr` and `~/.local/bin/zookeepr-app` are symlinks to the installed binaries. Running the install twice is idempotent.
   - **Uninstall.** Uninstall removes those links only if they still point into `~/.local/share/zookeepr`; a foreign file at that path is left untouched.
 - **Verify:** integration
-- **Test:** `dist/tests/install_sh.sh::global_symlinks_opt_in`
+- **Test:** `dist/tests/install_sh.sh::case_global_symlinks_opt_in`; `dist/tests/install_sh.sh::case_default_install_not_on_path`
 - **Source:** D55; PLAN §Release artifacts
 - **Milestone:** M5
 
@@ -1182,7 +1182,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Toggle off.** Setting the key to `false` and running "Reload config" deletes the value.
   - **Toggle on.** Setting it back to `true` recreates the value.
 - **Verify:** unit (registration logic against an injected registry store); windows (Pester on the ephemeral runner)
-- **Test:** `crates/zookeepr-app/src/autostart.rs::tests::windows_run_value_reconciled`; `dist/tests/install_ps1.Tests.ps1::run_value_follows_setting`
+- **Test:** `crates/zookeepr-app/src/vm/autostart.rs::windows_run_value_reconciled`; `crates/zookeepr-app/src/vm/autostart.rs::location_follows_isolation_and_xdg`; `crates/zookeepr-app/tests/tray_lifecycle.rs::login_launch_is_tray_only`; `crates/zookeepr-app/src/ui/window/tests.rs::applied_reloads_run_the_hook_and_failed_ones_do_not` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D12; PLAN §Tray and login lifecycle; M1.U24
 - **Milestone:** M1
 
@@ -1192,7 +1192,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Toggle off.** Setting the key to false deletes the file.
   - **User's own file.** A file at that path without the marker is never overwritten or deleted, and the app logs a warning.
 - **Verify:** unit; integration
-- **Test:** `crates/zookeepr-app/src/autostart.rs::tests::xdg_autostart_marker_managed`; `crates/zookeepr-app/tests/autostart.rs::toggle_creates_and_removes_file`
+- **Test:** `crates/zookeepr-app/tests/autostart.rs::toggle_creates_and_removes_file`; `crates/zookeepr-app/src/vm/autostart.rs::xdg_autostart_marker_managed`; `crates/zookeepr-app/src/vm/autostart.rs::location_follows_isolation_and_xdg`; `crates/zookeepr-app/tests/tray_lifecycle.rs::login_launch_is_tray_only` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D12; PLAN §Tray and login lifecycle; M1.U24
 - **Milestone:** M1
 
@@ -1208,7 +1208,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Tray-only.** `zookeepr-app --background` creates zero top-level windows and registers a tray icon. On Linux under Xvfb, `xdotool search --pid` finds no window, and the StatusNotifierItem appears on a D-Bus mock watcher. On Windows, `EnumWindows` finds no visible window for the pid.
   - **Normal launch.** A launch without `--background` opens a window.
 - **Verify:** integration; windows
-- **Test:** `crates/zookeepr-app/tests/autostart.rs::background_launch_has_no_window`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_05.rs::e2e_05_reboot_tray_only_resume`; `crates/zookeepr-app/tests/tray_windows.rs::close_keeps_the_app_in_the_tray_and_open_restores_it` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D12; PLAN §Tray and login lifecycle
 - **Milestone:** M1
 
@@ -1227,7 +1227,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Toast and hicolor.** The toast PNG comes from `zookeepr-tray.svg`. The hicolor PNGs come from the "On the terminal" mark.
   - **Monochrome.** Every pixel of every asset has R = G = B.
 - **Verify:** integration
-- **Test:** `justfile::icons-check` (run by `.github/workflows/ci.yml::linux/icons-check`)
+- **Test:** `justfile::icons-check`; `crates/zookeepr-app/src/vm/tray_assets_tests.rs::ac_tray_11_ico_and_hicolor_sizes`; `crates/zookeepr-app/src/vm/tray_assets_tests.rs::ac_tray_26_assets_come_from_the_right_mark`; `.github/workflows/ci.yml::deny/icons-check` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D28a; PLAN §Logo; M5.B5
 - **Milestone:** M5
 
@@ -1247,11 +1247,11 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-25 — `zookeepr` is on PATH only inside managed terminals
 - **Statement:**
-  - **Inside.** In a managed terminal, the first `PATH` entry is `$ZOOKEEPR_BIN_DIR`, which is the daemon's versioned dir, and `zookeepr --version` there prints the daemon's `build`.
+  - **Inside.** In a managed terminal, the first `PATH` entry is `$ZOOKEEPR_BIN_DIR`, which is `<state>/bin`, and `zookeepr --version` there prints the daemon's `build`.
   - **Outside, Linux.** After a default install, `bash -lc 'command -v zookeepr'` exits 1.
   - **Outside, Windows.** After a default install, `where.exe zookeepr` in a new `cmd` window exits 1.
 - **Verify:** integration (managed terminal); windows / integration (default install)
-- **Test:** `crates/zookeepr/tests/terminal_env.rs::bin_dir_first_on_path`; `dist/tests/install_sh.sh::default_install_not_on_path`; `dist/tests/install_ps1.Tests.ps1::default_install_not_on_path`
+- **Test:** `dist/tests/install_ps1.Tests.ps1::default_install_not_on_path`; `crates/zookeepr/tests/shell_integration.rs::bin_dir_reprepended_after_rc`; `crates/zookeepr-testkit/tests/journeys/e2e_02.rs::e2e_02_agent_drives_window_closed`; `dist/tests/install_sh.sh::case_default_install_not_on_path`
 - **Source:** D55, D22, D11
 - **Milestone:** M1 (terminal env), M5 (installers)
 
@@ -1278,14 +1278,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Linux.** `curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash` does the same with the Linux tarball (`ZOOKEEPR_VERSION`, `ZOOKEEPR_RELEASE_URL`) and installs as AC-PKG-14.
   - **Release.** The release workflow pipes the tagged `install.ps1` into `Invoke-Expression` in Windows PowerShell against the zip it just built, checks that the installed `zookeepr --version` prints `zookeepr <ver>+<hash8>` and the Installed apps entry (AC-PKG-27), runs the entry's quiet uninstall and checks that the install dir, the shortcut, the entry and the Run value are gone and the app no longer runs.
 - **Verify:** windows (Pester); integration (container script; release workflow)
-- **Test:** `dist/tests/install_ps1.Tests.ps1::one_line_install`; `dist/tests/install_sh.sh::piped_one_line_install`; `.github/workflows/release.yml::windows/one-line-install`
+- **Test:** `dist/tests/install_ps1.Tests.ps1::one_line_install`; `.github/workflows/release.yml::windows/one-line-install`; `dist/tests/install_sh.sh::case_piped_one_line_install` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D55, User decisions 2026-12-20; M5.B7
 #### AC-PKG-29 — Uninstalling from inside zookeepr
 - **Statement:**
-  - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`. With `--force`, in a real terminal of the install whose pty closes when the core stops, the installer names a log and the core stop and the purge still finish (detached: a `systemd-run --user` unit where systemd runs the cores, else a new session).
+  - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` its `<state>/bin` or, from an older core, under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`. With `--force`, in a real terminal of the install whose pty closes when the core stops, the installer names a log and the core stop and the purge still finish (detached: a `systemd-run --user` unit where systemd runs the cores, else a new session).
   - **Windows.** `install.ps1 -Uninstall` runs its native `zookeepr.exe core stop` and `zookeepr.exe agent hooks remove` without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` and `ZOOKEEPR_BIN_DIR`, and with the installed instance's `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR` (AC-PKG-13), not the terminal's; `-Purge` there deletes the installed instance's data and leaves the terminal instance's home and state dir (it stops the app first, asking when interactive).
 - **Verify:** integration
-- **Test:** `dist/tests/install_sh.sh::purge_inside_its_own_terminal`; `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`
+- **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`; `dist/tests/install_sh.sh::case_purge_inside_its_own_terminal` (partly: see ci/test-pointer-allow.txt)
 - **Source:** Agent decisions 2026-12-20 (dogfooding), D55
 - **Milestone:** M5
 
@@ -1392,7 +1392,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
   
   The test waits on the counter reaching quiescence, never on wall time.
 - **Verify:** integration (daemon, bridge, keeper); perf (app, via the trace build)
-- **Test:** `crates/zookeepr/tests/idle_timers.rs::quiet_daemon_bridge_keeper_have_no_armed_deadlines`; `crates/zookeepr-app/tests/perf_budgets.rs::idle_app_has_no_timers`
+- **Test:** `crates/zookeepr-app/tests/ui/perf.rs::ac_perf_01_idle_unfocused_arms_no_timers_or_frames` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D15, D25, D5; PLAN §Performance budgets (row "App-owned timers while idle"); RS-F13
 - **Milestone:** M1
 

@@ -7,13 +7,14 @@
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::model::EnvId;
+use zookeepr_proto::statefile::StateFile;
 use zookeepr_proto::usage::{Provider, Reading};
 
 use super::state::{Backoff, UsageState};
 use crate::store::Schema;
 
 /// The version of the file this build reads and writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = StateFile::Usage.version();
 /// Its versioning contract (no history yet).
 pub const SCHEMA: Schema = Schema::new(VERSION);
 /// Changes reach the disk this long after the first unsaved one (PLAN §State shapes: `usage.json` 5 min). Clean

@@ -113,7 +113,7 @@ zk_journey! {
             assert_eq!(inst.daemon().core_status()["app_attached"], true);
         });
 
-        j.step("the agent inspects: its worktree, its caller context, the daemon's own zookeepr", &[
+        j.step("the agent inspects: its worktree, its caller context, the daemon's build of zookeepr", &[
             "AC-WTREE-29", "AC-CLI-40", "AC-CLI-09", "AC-UPG-05", "AC-PKG-25", "AC-SHELL-20",
         ], || {
             let current = agent.ok("worktree current");
@@ -126,9 +126,7 @@ zk_journey! {
             let bin_dir = PathBuf::from(env["ZOOKEEPR_BIN_DIR"].as_str().must("ZOOKEEPR_BIN_DIR"));
             let found = which_zookeepr(env["PATH"].as_str().must("PATH")).must("zookeepr on the agent's PATH");
             assert_eq!(found.parent(), Some(bin_dir.as_path()), "command -v zookeepr is the bin dir's");
-            let daemon_exe = inst.daemon().exe().must("the daemon's exe");
-            assert_eq!(daemon_exe.parent(), Some(bin_dir.as_path()), "the bin dir is the daemon's versioned dir");
-            assert!(bin_dir.starts_with(inst.base()), "{}", bin_dir.display());
+            assert_eq!(bin_dir, inst.layout().state.join("bin"), "the bin dir of whichever core serves");
             let core = agent.ok("core status");
             let version = inst.command(&found).arg("--version").output().must("zookeepr --version");
             let version = String::from_utf8_lossy(&version.stdout).into_owned();

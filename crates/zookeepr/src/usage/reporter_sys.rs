@@ -11,12 +11,12 @@ use std::time::{Instant, SystemTime};
 
 use serde_json::json;
 use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
-use zookeepr_proto::handshake::PROTO;
 use zookeepr_proto::msg::{DaemonMsg, decode_daemon_msg};
 use zookeepr_proto::usage::USAGE_CLAUDE_STATUSLINE;
 
 use super::reporter;
-use crate::core::info::VERSION;
+use crate::core::info::{PROTO_HOOK, VERSION, proto_override};
+use crate::ipc::daemon::hook;
 use crate::ipc::platform::{self, Stream};
 
 /// The next stream-0 message; `None` at EOF.
@@ -45,7 +45,7 @@ pub(crate) fn request(socket: &Path, method: &str, params: &impl serde::Serializ
     let mut sock = platform::sys_connect(socket)?;
     send(
         &mut sock,
-        &json!({"hello":{"proto":PROTO,"client":"reporter","build":VERSION}}),
+        &json!({"hello":{"proto":proto_override(hook(PROTO_HOOK).as_deref()),"client":"reporter","build":VERSION}}),
     )?;
     if !matches!(recv(&mut sock)?, Some(DaemonMsg::Welcome(_))) {
         return Ok(());

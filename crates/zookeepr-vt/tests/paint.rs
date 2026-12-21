@@ -1,7 +1,6 @@
 //! Repaint onto a fresh terminal (M1.T9, D46): the paint plus the continuation captured at the same byte boundary,
 //! then the remaining bytes, gives the source's screen at every split offset; the alternate screen keeps the main
 //! screen it hid; history and soft wraps survive; mode 9001 comes from Ghostty. AC-VT-04, AC-VT-20 (unit half).
-#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use zookeepr_vt::{CONTINUATION_MAX_BYTES, Cell, Hooks, Mode, Terminal};
 

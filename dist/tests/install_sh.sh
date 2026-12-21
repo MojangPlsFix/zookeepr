@@ -277,6 +277,7 @@ case_purge_inside_its_own_terminal() {
     stub_core
     out=$(in_terminal "$dest/core/0.0.1-abcd1234" --uninstall --purge 2>&1) && bad "purge inside its own terminal was not refused"
     grep -q -- "--force" <<<"$out" || bad "the refusal does not name --force: $out"
+    out=$(in_terminal "$home/.local/state/zookeepr/bin" --uninstall --purge 2>&1) && bad "purge inside its own terminal (state/bin) was not refused"
     [[ -x $dest/bin/zookeepr && -d $home/.local/state/zookeepr && ! -e $home/stop.log ]] || bad "the refused purge changed something"
     # With --force, in a real terminal (a python pty.fork holds the pty, as the PTY holder does): the stub core stop hangs that
     # terminal up as stopping the real core does, by ending its holder (SIGKILL, so the pty closes); the purge, detached
@@ -328,7 +329,7 @@ os.waitpid(pid, 0)'
     rm -f "$home/stop.log"
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
     stub_core
-    in_terminal "$home/dev/.dev-home/core/0.0.1-abcd1234" --uninstall --purge >/dev/null 2>&1 || bad "purge from another instance's terminal failed"
+    in_terminal "$home/dev/.dev-home/state/bin" --uninstall --purge >/dev/null 2>&1 || bad "purge from another instance's terminal failed"
     [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop reached the terminal's core: $(cat "$home/stop.log" 2>/dev/null)"
     run "$rel/install.sh" --uninstall --force >/dev/null 2>&1 && bad "--force without --purge was accepted"
 }

@@ -2,6 +2,7 @@
 //! and who ends the program.
 
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Weak};
@@ -152,9 +153,18 @@ impl Remote {
         // session hears nothing more of it.
         let (deliver, delivery) = mpsc::channel::<Receiver<Msg>>();
         spawn_thread(format!("pty-r-{pid}"), move || {
+            // A panic of `output` (a hook) leaves nobody to parse this program: it is ended, as a local PTY whose
+            // reader panicked, and only its end is delivered from then on.
+            let mut parsing = true;
             for msg in delivery.into_iter().flatten() {
                 match msg {
-                    Msg::Output(bytes) => output(&bytes),
+                    Msg::Output(bytes) => {
+                        // Unwind safe: `output` is not called again, and the VT it parses into stays valid.
+                        if parsing && panic::catch_unwind(AssertUnwindSafe(|| output(&bytes))).is_err() {
+                            parsing = false;
+                            let _ = delivering.send(&proto::frame(proto::KILL, id, &[]));
+                        }
+                    }
                     Msg::Barrier(ack) => {
                         let _ = ack.send(());
                     }

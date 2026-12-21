@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "env": "native",
+  "projects": [
+    {
+      "id": "p_1c2d3e4f",
+      "name": "notes",
+      "alias": "My notes",
+      "groups": [],
+      "root": "/home/u/notes",
+      "kind": "folder",
+      "order": 0,
+      "worktrees": [
+        {
+          "path": "/home/u/notes",
+          "alias": "N",
+          "tab_order": [
+            "t_00000001"
+          ]
+        }
+      ]
+    }
+  ],
+  "terminals": [
+    {
+      "id": "t_00000001",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": {
+        "type": "shell"
+      },
+      "argv": [
+        "sh"
+      ],
+      "start_cwd": "/home/u/src/app.worktrees/login",
+      "last_cwd": null,
+      "title_user": null,
+      "size": [
+        130,
+        48
+      ],
+      "state": {
+        "type": "lost"
+      },
+      "status": {
+        "word": null,
+        "kind": null,
+        "app": null,
+        "msg": null,
+        "seq": 0,
+        "completion_gen": 0,
+        "completion": null,
+        "seen_gen": 0,
+        "last_reason": null,
+        "since_ms": 0
+      },
+      "created_by": {
+        "type": "app"
+      },
+      "pid_start": null,
+      "retry": null
+    }
+  ]
+}

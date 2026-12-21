@@ -68,13 +68,13 @@ impl Fs for RealFs {
 
 /// `rename(2)`.
 #[cfg(not(windows))]
-fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
 /// A superseding rename, retried while another process's handle blocks it (`zookeepr_proto::atomic`).
 #[cfg(windows)]
-fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
     zookeepr_proto::atomic::rename_retrying(|| fs::rename(from, to), std::thread::sleep)
 }
 

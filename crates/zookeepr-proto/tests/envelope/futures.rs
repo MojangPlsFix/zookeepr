@@ -249,6 +249,9 @@ fn readable_enums(dir: &Path, found: &mut BTreeSet<String>) {
             readable_enums(&path, found);
             continue;
         }
+        if path.to_string_lossy().ends_with("tests.rs") {
+            continue;
+        }
         let text = std::fs::read_to_string(&path).expect("source");
         let mut attributes = String::new();
         let mut enums = Vec::new();

@@ -4,11 +4,13 @@
 //! terminal's variables. So an instance that opts out (`[resume] harness_hooks = false`) removes it only from the
 //! config dirs no other instance still keeps it in. Each keeping instance has a record in the machine's (in WSL, the
 //! distro's) default state dir, `<state>/hooks/<instance8>.json`: its home, whose removal makes the record stale, and
-//! its config dirs. Pure: [`super::sys`] reads and writes the records.
+//! its config dirs. Builds of different versions share these files, so a record one of them cannot read still counts
+//! ([`other`]). Pure: [`super::sys`] reads and writes the records.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::statefile::{Parsed, Schema, StateFile, parse_unversioned};
 
 use super::super::harness::{self, Harness};
 use super::Roots;
@@ -17,6 +19,8 @@ use crate::term::spawn::Os;
 /// One instance's record: it keeps the hook in `dirs` while `home` exists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
+    /// [`StateFile::Hooks`]'s version; a record without one is at version 1.
+    pub version: u32,
     /// The instance's `ZOOKEEPR_HOME`, or its state dir when it has none.
     pub home: PathBuf,
     pub dirs: Vec<PathBuf>,
@@ -26,10 +30,31 @@ impl Record {
     /// The record of the instance at `home` keeping the hooks of `roots`.
     pub fn new(home: &Path, roots: &Roots) -> Record {
         Record {
+            version: SCHEMA.current,
             home: home.to_path_buf(),
             dirs: dirs(roots).into_iter().map(|(_, dir)| dir).collect(),
         }
     }
+}
+
+/// The versioning contract of a record (no history yet).
+pub const SCHEMA: Schema = Schema::new(StateFile::Hooks.version());
+
+/// What another instance's record file tells an instance with `roots`. One this build cannot read (a newer build's)
+/// counts as keeping every config dir of `roots` while the home it names exists; every version names it `home`, and
+/// without that the record counts as long as `registry` holds it. `None`: not JSON at all, so no record.
+pub fn other(bytes: &[u8], roots: &Roots, registry: &Path) -> Option<Record> {
+    if let Parsed::Ok { value, .. } = parse_unversioned(bytes, &SCHEMA) {
+        return Some(value);
+    }
+    let doc: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let home = doc.get("home").and_then(serde_json::Value::as_str);
+    Some(Record::new(home.map_or(registry, Path::new), roots))
+}
+
+/// Whether a newer build wrote these record bytes.
+pub fn newer(bytes: &[u8]) -> bool {
+    matches!(parse_unversioned::<Record>(bytes, &SCHEMA), Parsed::TooNew(_))
 }
 
 /// The config dir in `roots` of each harness with a hook.
@@ -88,6 +113,7 @@ mod tests {
         assert_eq!(
             Record::new(Path::new("/u/dev/.dev-home"), &roots),
             Record {
+                version: 1,
                 home: PathBuf::from("/u/dev/.dev-home"),
                 dirs: vec![
                     p(&["/u", ".claude"]),
@@ -103,6 +129,39 @@ mod tests {
         });
         let harnesses: Vec<Harness> = dirs(&shared_dir).into_iter().map(|(h, _)| h).collect();
         assert_eq!(harnesses, [Harness::Claude, Harness::Codex, Harness::Pi]);
+    }
+
+    #[test]
+    fn a_record_this_build_cannot_read_keeps_every_dir() {
+        let mine = real("/u");
+        let registry = Path::new("/r");
+        let kept = |home: &str| Some(Record::new(Path::new(home), &mine));
+        let read = |text: &str| other(text.as_bytes(), &mine, registry);
+        // The same version, and the form written before records had one.
+        let claude = p(&["/u", ".claude"]);
+        for text in [r#"{"version":1,"home":"/v","dirs":[]}"#, r#"{"home":"/v","dirs":[]}"#] {
+            assert_eq!(
+                read(text).map(|r| (r.home, r.dirs)),
+                Some((PathBuf::from("/v"), Vec::new())),
+                "{text}"
+            );
+            assert!(!newer(text.as_bytes()));
+        }
+        // A higher version, or keys this build would drop.
+        for text in [
+            r#"{"version":2,"home":"/v","keeps":{}}"#,
+            r#"{"version":1,"home":"/v","dirs":[],"harnesses":["claude"]}"#,
+        ] {
+            assert_eq!(read(text), kept("/v"), "{text}");
+            assert!(newer(text.as_bytes()), "{text}");
+            assert!(shared(&mine, &[read(text).unwrap()], &|_| true).contains(&Harness::Claude));
+        }
+        // No `home` to go by: it counts while the records dir does.
+        assert_eq!(read(r#"{"version":2}"#), kept("/r"));
+        assert_eq!(read("[]"), kept("/r"));
+        assert_eq!(read("not json"), None);
+        assert!(!newer(b"not json"));
+        assert!(Record::new(registry, &mine).dirs.contains(&claude));
     }
 
     #[test]
@@ -133,6 +192,7 @@ mod tests {
     fn an_opt_out_leaves_the_dirs_a_live_instance_keeps() {
         let mine = real("/u");
         let other = |home: &str, dirs: Vec<PathBuf>| Record {
+            version: 1,
             home: PathBuf::from(home),
             dirs,
         };

@@ -209,3 +209,40 @@ fn a_records_file_is_always_read_back() {
     write(&file, &serde_json::to_vec(&exact).unwrap()).unwrap();
     assert!(read(&file).is_none(), "one byte more is cut short");
 }
+
+/// AC-PERSIST-30: a records file a newer build wrote is neither read, replaced nor removed, so it is all there when
+/// that build runs again.
+#[test]
+fn a_newer_records_file_is_left_as_it_is() {
+    let Some((user, me)) = me() else {
+        return;
+    };
+    let dir = Dir::new("newer");
+    let facts = facts(&dir.0);
+    let file = path(&facts, &id()).unwrap();
+    let mut programs = Programs::new("token".to_owned(), user, false);
+    assert!(programs.start(Some(me)).is_empty());
+    let current = String::from_utf8(serde_json::to_vec(&programs).unwrap()).unwrap();
+    let newer = [
+        current.replacen("\"version\":1", "\"version\":2", 1),
+        current.replacen('{', "{\"restart\":\"always\",", 1),
+        format!("{current}{}", " ".repeat(program::MAX_BYTES)),
+    ];
+    for newer in newer {
+        write(&file, newer.as_bytes()).unwrap();
+        let kept = |after: &str| assert_eq!(std::fs::read(&file).unwrap(), newer.as_bytes(), "{after}");
+        assert!(load(&facts, &id()).is_none());
+        assert!(adopt(&facts, &id(), false, me.pid).is_none());
+        kept("an adoption");
+        let watch = arm(&facts, &id(), false, false, &mut Vec::new()).expect("armed");
+        watch.started(me.pid);
+        kept("a start");
+        watch.forget();
+        forget(&facts, &id());
+        kept("a close");
+    }
+    // Junk is still dropped.
+    write(&file, b"junk").unwrap();
+    assert!(adopt(&facts, &id(), false, me.pid).is_none());
+    assert!(!file.exists());
+}

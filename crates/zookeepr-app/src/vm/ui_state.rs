@@ -2,17 +2,19 @@
 //! geometry, panel visibility, collapsed projects, zoom, the persisted environment order, the selected environment
 //! and each environment's selection (project, worktree, tab per worktree).
 //!
-//! Pure decisions (the schema, the load recovery table, quarantine naming, window placement) plus the publication
-//! and load procedures, sequenced over the small [`UiFs`] trait so their order and fault handling are unit-tested.
+//! Pure decisions (window placement; the schema, load recovery table and names shared with the daemon store are
+//! `zookeepr_proto::statefile`) plus the publication and load procedures, sequenced over the small [`UiFs`] trait so
+//! their order and fault handling are unit-tested.
 //! The real filesystem lives in `ui/window.rs`. Writes follow the daemon store's procedure (tmp + fsync, copy to
 //! `.bak`, rename, parent fsync); an unparsable file is quarantined as `<f>.corrupt-<unix>`, never overwritten.
 //! The same [`Store`] keeps the environment snapshots (`envs/*.json`, `vm/env_snapshot.rs`), each a [`Document`].
 //!
-//! Migration: a `ui.json` written before M2.D2 is the same version without the per-environment keys; they load as
-//! empty and the next save writes them, every other key unchanged.
+//! Migration: an older version climbs its ladder in memory and the next save writes it, the old bytes kept as
+//! `.bak`. A newer build's file (PLAN §State files) is left as it is and blocks saving. A `ui.json` written before
+//! M2.D2 is the same version without the per-environment keys; they load as empty and the next save writes them,
+//! every other key unchanged.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::marker::PhantomData;
@@ -21,6 +23,8 @@ use std::rc::Rc;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::statefile::{self, Parsed, Schema, StateFile};
+pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
 use crate::vm::metrics::{ZoomState, ZoomStep};
 use crate::vm::tabs::Harness;
@@ -28,7 +32,7 @@ use crate::vm::tabs::Harness;
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";
 /// The schema version this build reads and writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = StateFile::Ui.version();
 /// Cosmetic writes are debounced 300–500 ms (PLAN §Atomic writes, Timing).
 pub const SAVE_DEBOUNCE_MS: u64 = 400;
 /// First-run window size, logical px (`metrics.window`).
@@ -270,14 +274,14 @@ pub fn geometry(bounds: Rect, maximized: bool) -> WindowGeometry {
 
 /// A JSON document the [`Store`] keeps: an object with a top-level numeric `version`.
 pub trait Document: Clone + Default + Serialize + DeserializeOwned {
-    /// The schema version this build reads and writes.
-    const VERSION: u32;
-    /// The document's `version` field, which every save sets to [`Document::VERSION`].
+    /// The version this build reads and writes, and the ladder up to it.
+    const SCHEMA: Schema;
+    /// The document's `version` field, which every save sets to the schema's current one.
     fn version_mut(&mut self) -> &mut u32;
 }
 
 impl Document for UiState {
-    const VERSION: u32 = VERSION;
+    const SCHEMA: Schema = Schema::new(VERSION);
 
     fn version_mut(&mut self) -> &mut u32 {
         &mut self.version
@@ -288,101 +292,50 @@ impl Document for UiState {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind<D> {
     Missing,
-    /// Not JSON, no numeric `version`, an unknown version below this build's, or a shape that does not parse.
+    /// Not JSON, no numeric `version`, an older version the ladder cannot lift, or a shape that does not parse.
     Unusable,
     /// Written by a newer build.
     TooNew(u32),
+    /// Usable, migrated when it was older.
     Ok(D),
 }
 
-/// The JSON object's numeric `version`, if it has one.
-fn version_of(bytes: &[u8]) -> Option<u64> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    value.as_object()?.get("version")?.as_u64()
+impl<D> Kind<D> {
+    fn verdict(&self) -> statefile::Kind {
+        match self {
+            Kind::Missing => statefile::Kind::Missing,
+            Kind::Unusable => statefile::Kind::Unusable,
+            Kind::TooNew(version) => statefile::Kind::TooNew(*version),
+            Kind::Ok(_) => statefile::Kind::Ok,
+        }
+    }
+}
+
+/// The JSON object's `version`, if it has a valid one.
+fn version_of(bytes: &[u8]) -> Option<u32> {
+    statefile::version_of(&serde_json::from_slice(bytes).ok()?)
 }
 
 /// Parses a document's bytes into a verdict.
 pub fn parse<D: Document>(bytes: &[u8]) -> Kind<D> {
-    let version = u64::from(D::VERSION);
-    match version_of(bytes) {
-        Some(v) if v > version => Kind::TooNew(u32::try_from(v).unwrap_or(u32::MAX)),
-        Some(v) if v == version => serde_json::from_slice(bytes).map_or(Kind::Unusable, Kind::Ok),
-        _ => Kind::Unusable,
+    match statefile::parse(bytes, &D::SCHEMA) {
+        Parsed::Unusable(_) => Kind::Unusable,
+        Parsed::TooNew(version) => Kind::TooNew(version),
+        Parsed::Ok { value, .. } => Kind::Ok(value),
     }
 }
 
 /// The bytes written for `doc`, always at this build's version.
 pub fn to_bytes<D: Document>(doc: &D) -> Vec<u8> {
     let mut current = doc.clone();
-    *current.version_mut() = D::VERSION;
+    *current.version_mut() = D::SCHEMA.current;
     // Serializing plain structs of numbers, bools and strings (string-keyed maps only) cannot fail.
-    serde_json::to_vec_pretty(&current).unwrap_or_default()
+    statefile::to_bytes(&current).unwrap_or_default()
 }
 
-/// What `load` does with the verdicts on the primary and `.bak`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Plan {
-    UsePrimary,
-    UseBackup {
-        quarantine_primary: bool,
-    },
-    /// Nothing usable: defaults; bad files are quarantined, never deleted.
-    Empty {
-        quarantine_primary: bool,
-        quarantine_bak: bool,
-    },
-    /// A newer build wrote a file: touch nothing, never save over it.
-    Refuse {
-        version: u32,
-    },
-}
-
-/// The recovery table (D53, the daemon store's): a usable primary wins, a newer primary refuses, otherwise a usable
-/// `.bak` is used (after quarantining an unusable primary), else defaults with every bad file quarantined.
+/// What `load` does with the verdicts on the primary and `.bak` ([`statefile::decide`]).
 pub fn decide<D>(primary: &Kind<D>, bak: &Kind<D>) -> Plan {
-    let quarantine_primary = match primary {
-        Kind::Ok(_) => return Plan::UsePrimary,
-        Kind::TooNew(version) => return Plan::Refuse { version: *version },
-        Kind::Unusable => true,
-        Kind::Missing => false,
-    };
-    match bak {
-        Kind::Ok(_) => Plan::UseBackup { quarantine_primary },
-        Kind::TooNew(version) => Plan::Refuse { version: *version },
-        Kind::Missing => Plan::Empty {
-            quarantine_primary,
-            quarantine_bak: false,
-        },
-        Kind::Unusable => Plan::Empty {
-            quarantine_primary,
-            quarantine_bak: true,
-        },
-    }
-}
-
-fn suffixed(path: &Path, suffix: &str) -> PathBuf {
-    let mut name: OsString = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
-/// `<path>.corrupt-<unix>`, then `<path>.corrupt-<unix>-<attempt>`.
-pub fn quarantine_name(path: &Path, unix_secs: u64, attempt: u32) -> PathBuf {
-    if attempt == 0 {
-        suffixed(path, &format!(".corrupt-{unix_secs}"))
-    } else {
-        suffixed(path, &format!(".corrupt-{unix_secs}-{attempt}"))
-    }
-}
-
-/// `<path>.bak`.
-pub fn bak_path(path: &Path) -> PathBuf {
-    suffixed(path, ".bak")
-}
-
-/// `<path>.tmp.<pid>`.
-pub fn tmp_path(path: &Path, pid: u32) -> PathBuf {
-    suffixed(path, &format!(".tmp.{pid}"))
+    statefile::decide(primary.verdict(), bak.verdict())
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -577,11 +530,12 @@ impl<D: Document> Store<D> {
                 quarantine_bak,
             } => (quarantine_primary, quarantine_bak),
             Plan::Refuse { version } => {
-                loaded.problems.push(format!(
-                    "{}: version {version} is newer than {}",
-                    self.file.display(),
-                    D::VERSION
-                ));
+                let file = self.file.display();
+                loaded.problems.push(if version > D::SCHEMA.current {
+                    format!("{file}: version {version} is newer than {}", D::SCHEMA.current)
+                } else {
+                    format!("{file}: holds data of a newer build that this one does not know; left as it is")
+                });
                 return self.refuse(loaded);
             }
         };
@@ -679,5 +633,7 @@ impl<D: Document> Store<D> {
     }
 }
 
+#[cfg(test)]
+mod compat_tests;
 #[cfg(test)]
 pub(crate) mod tests;

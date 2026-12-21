@@ -43,7 +43,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-03 · S4 verdict, pin and inbox record
 - **Statement:** `docs/spikes/c-conpty.md` gives PASS or FAIL for AC-PTY-01 and AC-PTY-02 for every bundled `Microsoft.Windows.Console.ConPTY` version tried (starting at 1.24.260710001), and records the inbox ConPTY's result for the same checks. The chosen version is ≥ 1.24.260710001, is written into D20, and its nupkg SHA-256 is pinned in `just fetch`. `just fetch` with that hash altered by one hex digit exits non-zero and leaves no ConPTY files in `third_party/`. If no version passes, the report says "status degraded" for Windows terminals and records the user's sign-off.
 - **Verify:** manual (review of the report and D20), plus integration for the hash check
-- **Test:** `scripts/tests/fetch_hash.sh::conpty_wrong_hash_fails`
+- **Test:** `ci/fetch-selftest.sh`; `ci/fetch-selftest.ps1` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D20; ROADMAP S4 gate and fail action; M0 exit criteria
 - **Milestone:** M0
 
@@ -115,7 +115,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-13 · Cleanup guarantee differs with and without systemd
 - **Statement:** (a) Daemon launched as a `systemd-run --user` service: after `core stop`, a descendant started as `setsid zk-test-block --ignore-hup` inside a terminal is gone within 2 s (control-group cleanup). (b) Daemon launched with `setsid` (no systemd): after `core stop`, an ordinary `zk-test-block` in a terminal is gone within 1 s. The HUP-ignoring, re-sessioned descendant may survive, and `docs/security.md` states this weaker guarantee.
 - **Verify:** integration (needs a user systemd instance for (a); secondary: wsl, automatable, for a systemd distro)
-- **Test:** `crates/zookeepr/tests/pty_unix.rs::stop_cleans_descendants_under_systemd`, `::stop_hangs_up_groups_without_systemd`
+- **Test:** `crates/zookeepr-testkit/tests/wsl/e2e_20.rs::e2e_20_systemd_wslg_wsl2_full` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D10, D20; PLAN §Processes, §Detaching per OS; RA-F11
 - **Milestone:** M1
 
@@ -136,7 +136,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-16 · Non-ASCII and space cwd
 - **Statement:** `terminal.new {cwd:"<tmp>/zk-ü 空 白"}` with `["sh","-c","pwd"]` prints the path byte-for-byte, and the record's `cwd` equals it. On Windows, the same with `C:\…\zk-ü 空 白` and pwsh `(Get-Location).Path` prints the identical string.
 - **Verify:** integration (secondary: windows)
-- **Test:** `crates/zookeepr/tests/pty_unix.rs::non_ascii_cwd`, `crates/zookeepr/tests/pty_conpty.rs::non_ascii_cwd`
+- **Test:** `crates/zookeepr/tests/pty_unix.rs::non_ascii_cwd` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D20; shared contract (non-ASCII paths)
 - **Milestone:** M1
 
@@ -150,7 +150,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-18 · Exit keeps the final screen and code
 - **Statement:** After `["sh","-c","echo done-marker; exit 7"]` exits, `terminal.read` still returns text containing `done-marker`, and the record stays listed with `running:false, exit_code:7` until `terminal.close`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/pty_unix.rs::exit_keeps_screen_and_code`
+- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::spawn_resize_kill_and_exit_codes`; `crates/zookeepr/src/term/registry_tests.rs::records_lead_the_lifecycle_events`
 - **Source:** D8; ROADMAP M1.T7
 - **Milestone:** M1
 
@@ -166,77 +166,77 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-20 · Bundled ConPTY is loaded by full path from the versioned dir
 - **Statement:** A daemon running from `<ZOOKEEPR_HOME>\core\<ver>-<hash8>\` spawns `cmd /c echo hi`. The loaded `conpty.dll` module path (`GetModuleFileNameW`) is `<versioned>\conpty\conpty.dll`, and the pseudoconsole host process image is `<versioned>\conpty\x64\OpenConsole.exe`. A decoy `conpty.dll` placed in the daemon's cwd and in a directory on `PATH` is not loaded. `core.status` `warnings` does not contain `conpty_inbox`.
 - **Verify:** windows (secondary: security, DLL planting)
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::bundled_conpty_loaded_by_full_path`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_conpty_jobs` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D20; PLAN §PTY layer
 - **Milestone:** M1
 
 #### AC-PTY-21 · Inbox fallback is reported as degraded
 - **Statement:** With `conpty\` removed from the versioned dir, `terminal.new` with `cmd /c echo hi` still succeeds through kernel32's ConPTY, and both `welcome.warnings` and `core.status` `warnings` contain `"conpty_inbox"`.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::inbox_fallback_warns_conpty_inbox`
+- **Test:** `crates/zookeepr/tests/core_windows.rs::the_conpty_hook_forces_the_inbox_conpty`; `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_inbox_and_app_kill_full` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D20; PLAN §PTY layer
 - **Milestone:** M1
 
 #### AC-PTY-22 · Versioned copy carries the runtime DLLs
 - **Statement:** After a client autostarts the daemon from an install dir, the versioned dir contains `zookeepr.exe`, `conpty\conpty.dll`, `conpty\x64\OpenConsole.exe`, and `ghostty-vt.dll` when S2 chose DLL mode, each SHA-256-identical to the install dir's copy. The daemon started from it passes AC-PTY-20.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::versioned_copy_has_conpty_and_vt_dll`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_conpty_jobs` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D11, D16, D20; PLAN §Upgrades and versioned copies
 - **Milestone:** M1
 
 #### AC-PTY-23 · Closing a terminal kills its whole process tree, and only that tree
 - **Statement:** Terminal A runs `cmd /c "start /b ping -t 127.0.0.1 & ping -t 127.0.0.1"`; terminal B runs `ping -t 127.0.0.1`. `terminal.close {force:true}` on A leaves no process from A's tree (cmd and both pings, checked by a process snapshot of the pids recorded at spawn) within 2 s. B's ping is still running.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::close_kills_job_tree_only`
+- **Test:** `crates/zookeepr/tests/cli_terminal.rs::close_kills_tree_busy_without_force`; `crates/zookeepr/tests/daemon_job_windows.rs::what_a_packaged_shell_started_ends_with_its_tab_and_with_a_killed_daemon` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D10, D20; PLAN §Detaching per OS (per-terminal kill-on-close job)
 - **Milestone:** M1
 
 #### AC-PTY-24 · Daemon death leaves no orphans
 - **Statement:** With 3 terminals each running a `ping -t` grandchild, `TerminateProcess` on the daemon makes every recorded terminal pid and grandchild pid exit within 2 s.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::daemon_kill_kills_all_jobs`
+- **Test:** `crates/zookeepr/tests/daemon_job_windows.rs::a_killed_daemon_leaves_no_console_host_or_program_behind` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D10, D20; PLAN §Processes
 - **Milestone:** M1
 
 #### AC-PTY-25 · Ctrl+C reaches the foreground program
 - **Statement:** In a pwsh terminal running `ping -t 127.0.0.1`, sending byte `0x03` stops ping within 2 s. A new OSC 133 A (prompt) is observed and the pwsh process is still alive. This also holds for a terminal spawned by a daemon that was itself launched detached (no new process group was created).
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::ctrl_c_interrupts_foreground_only`
+- **Test:** `crates/zookeepr/tests/pty_windows.rs::ctrl_c_is_the_byte_0x03` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D20; PLAN §Detaching per OS, §PTY layer
 - **Milestone:** M1
 
 #### AC-PTY-26 · `.cmd` programs run through `cmd.exe /d /s /c` without injection
 - **Statement:** `args.cmd` (`@echo off` + `echo [%1] [%2] [%3]`) on `PATH` is started via `terminal.new` with argv `["args","a b","x\" & echo INJECTED & \"","%PATH%"]`. PATHEXT resolution finds `args.cmd`, the recorded child command line starts with `cmd.exe /d /s /c`, and the output contains no line that is exactly `INJECTED`.
 - **Verify:** security (windows)
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::cmd_shim_args_escaped_batbadbut`
+- **Test:** `crates/zookeepr/tests/pty_windows.rs::a_cmd_file_on_path_gets_hostile_arguments_literally`; `crates/zookeepr/tests/pty_windows.rs::terminal_new_finds_a_cmd_shim_by_bare_name` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D20; PLAN §PTY layer
 - **Milestone:** M1
 
 #### AC-PTY-27 · Child env is rebuilt per spawn
 - **Statement:** The environment-block provider (injected in the unit test; real `CreateEnvironmentBlock` on the runner) returns a block containing `ZOOKEEPR_TEST_REG_SENTINEL=1` that was added after the daemon started. The next `terminal.new` with pwsh prints `1` for `$env:ZOOKEEPR_TEST_REG_SENTINEL` without a daemon restart. A terminal spawned before the change does not see it.
 - **Verify:** unit (secondary: windows, runner only, because it writes `HKCU\Environment`)
-- **Test:** `crates/zookeepr/src/pty/conpty.rs::tests::env_block_rebuilt_per_spawn`, `crates/zookeepr/tests/pty_conpty.rs::registry_env_visible_without_restart`
+- **Test:** `crates/zookeepr/src/pty/win_plan_tests.rs::the_registry_refresh_keeps_the_daemons_profile` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D20; PLAN §Detaching per OS
 - **Milestone:** M1
 
 #### AC-PTY-28 · Creation flags
 - **Statement:** The ConPTY spawn plan (pure function) produces `CreatePseudoConsole` `dwFlags == 0`. Child flags include `EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED` and exclude `CREATE_NEW_PROCESS_GROUP`. Job assignment precedes `ResumeThread` in the recorded call order. Every non-PTY helper (`git.exe`, `wsl.exe`) is created with `CREATE_NO_WINDOW` and never with `DETACHED_PROCESS`.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/pty/conpty.rs::tests::spawn_flags_and_job_before_resume`, `crates/zookeepr/src/ipc/platform/windows.rs::tests::helpers_no_window_never_detached`
+- **Test:** `crates/zookeepr/tests/git_windows.rs::no_console_window_and_longpaths` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D10, D20; PLAN §PTY layer, §Detaching per OS; RA-F3
 - **Milestone:** M1
 
 #### AC-PTY-29 · First output arrives promptly, and close does not deadlock while draining
 - **Statement:** Through the bundled ConPTY, `cmd /c echo hi` delivers `hi` to the VT within 2 s of spawn and reports `exit_code:0` (OpenConsole's start-up DA1 is answered because `WRITE_PTY` is wired before the first read). For a terminal printing `for /l %i in (1,1,200000) do @echo %i`, `terminal.close {force:true}` returns within 2 s and the reader thread exits.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::cmd_echo_via_bundled_conpty`, `::close_while_draining_returns`
+- **Test:** `crates/zookeepr/tests/pty_windows.rs::cmd_echo_runs_on_the_bundled_conpty` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D20; PLAN §PTY layer; ROADMAP M1.T6 test
 - **Milestone:** M1
 
 #### AC-PTY-30 · ConPTY resize
 - **Statement:** A pwsh terminal spawned at 80×24 and resized to 120×50 prints `120x50` for `"$($Host.UI.RawUI.WindowSize.Width)x$($Host.UI.RawUI.WindowSize.Height)"`.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/pty_conpty.rs::resize_pseudoconsole`
+- **Test:** `crates/zookeepr/tests/pty_windows.rs::conpty_rows_are_the_visible_rows`
 - **Source:** D20
 - **Milestone:** M1
 
@@ -279,7 +279,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-01 · libghostty-vt builds for glibc and musl with a baseline CPU
 - **Statement:** From the SHA-256-pinned libghostty-vt 1.1.0 source and dependency tarballs in `third_party/`, with the exact pinned Zig 0.17.x (candidate pin 0.17.1), `zig build -Demit-lib-vt -Dcpu=baseline -Doptimize=ReleaseFast` produces `libghostty-vt.a` for `x86_64-linux-gnu` and `x86_64-linux-musl` with no network access (build under `unshare -n`). `just fetch` with one tarball hash altered exits non-zero and publishes nothing for that tarball.
 - **Verify:** integration (CI `linux` job)
-- **Test:** `.github/workflows/ci.yml::linux/build-ghostty-gnu-musl-offline`, `scripts/tests/fetch_hash.sh::ghostty_wrong_hash_fails`
+- **Test:** `ci/fetch-selftest.sh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D13, D16; ROADMAP S1 gate, M0.B4
 - **Milestone:** M0
 
@@ -307,7 +307,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-05 · Static musl `zookeepr` ≤ 10 MB that runs on clean systems
 - **Statement:** The release `x86_64-unknown-linux-musl` `zookeepr` makes `ldd` print `not a dynamic executable`, is ≤ 10,485,760 bytes, and `zookeepr --version` exits 0 in a clean `ubuntu:22.04` container with no added packages. The same command exits 0 in a freshly installed WSL Ubuntu distro, with the binary copied in.
 - **Verify:** integration (CI `smoke-2204` job), plus wsl (manual) for the fresh distro
-- **Test:** `.github/workflows/ci.yml::smoke-2204/musl-static-size-run`; checklist `docs/spikes/a-ghostty.md#fresh-ubuntu-musl-run`
+- **Test:** `ci/smoke-2204.sh`; `.github/workflows/ci.yml::smoke-2204/cli-needs-no-packages` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D13, D16; ROADMAP S1 gate; PLAN §Performance budgets (Binaries)
 - **Milestone:** M0
 
@@ -330,7 +330,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-08 · Windows link mode: static CRT, no `vcruntime140`
 - **Statement:** With the link mode S2 chose, `zookeepr.exe` and `zookeepr-app.exe` build with `+crt-static` and no unresolved symbols. `dumpbin /dependents` on each lists no `vcruntime140*.dll`, `msvcp140*.dll` or `api-ms-win-crt-*`. In DLL mode the only non-system dependency is `ghostty-vt.dll`, checked against an allowlist of system DLLs. `dumpbin /headers` shows subsystem "Windows GUI" for `zookeepr-app.exe` and "Windows CUI" for `zookeepr.exe`.
 - **Verify:** windows
-- **Test:** `.github/workflows/ci.yml::windows/dumpbin-dependents-and-subsystem`
+- **Test:** `ci/dist-imports.ps1`; `ci/dist-win.ps1` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D13, D16; ROADMAP S2 gate, M5 exit (`vcruntime140`)
 - **Milestone:** M0
 
@@ -344,7 +344,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-10 · `ghostty-vt-sys` build hygiene
 - **Statement:** With `third_party/` absent, `cargo build -p ghostty-vt-sys` fails with a message containing ``run `just fetch` ``. With `third_party/` present it builds on a machine without libclang installed and with networking blocked. The CI job fails when the committed `bindings_linux.rs` / `bindings_windows.rs` differ from `just bindgen` output.
 - **Verify:** integration (CI)
-- **Test:** `.github/workflows/ci.yml::linux/ghostty-sys-no-fetch-message`, `::linux/bindings-fresh`
+- **Test:** `.github/workflows/ci.yml::lint-linux/bindings-fresh`; `ci/bindings-check.sh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D14, D16; PLAN §libghostty-vt binding and build; ROADMAP M0.B5a, M0.B5b
 - **Milestone:** M0
 
@@ -360,21 +360,21 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-12 · Queries are answered with no client attached
 - **Statement:** Daemon with 0 clients except the test's control connection, which does not attach. In a terminal, `zk-probe` sends DA1, `ESC[5n`, `ESC[6n` (after printing `abc` on row 1) and `ESC]7501;? ESC\`. Each gets exactly one reply within 2 s: `ESC[?62;22c`, `ESC[0n`, `ESC[1;4R`, and the AC-VT-03 probe fixture. This holds for Linux, Windows (bundled ConPTY) and WSL.
 - **Verify:** integration (secondary: windows; wsl, automatable)
-- **Test:** `crates/zookeepr/tests/probe_replies.rs::detached_exactly_one_reply_each`
+- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::probe_detached_exactly_one_reply_each`; `crates/zookeepr/tests/int_pty_windows.rs::probe_detached_exactly_one_reply_each`; `crates/zookeepr-testkit/tests/wsl/variants.rs::e2e_03_wsl_close_reopen_full` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D8; ROADMAP M1 exit, M1.X1; RA-F23
 - **Milestone:** M1
 
 #### AC-VT-13 · The mirror never answers
 - **Statement:** The same probe as AC-VT-12, with a test app client attached to that terminal (a mirror VT fed by paint and live DATA) and also with 2 attachments (visible + LRU), still yields exactly one reply per query. The mirror's VT has no `WRITE_PTY` callback registered.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/probe_replies.rs::attached_still_exactly_one_reply_each`
+- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::probe_attached_still_exactly_one_reply_each`; `crates/zookeepr-app/tests/ui/conn.rs::mirror_has_no_write_pty`
 - **Source:** D8; PLAN §Attach (mirror registers no `WRITE_PTY`); ROADMAP M1 exit
 - **Milestone:** M1
 
 #### AC-VT-14 · Colour, size and version reports use cached display facts while headless
 - **Statement:** After `display.set {fg:"#d0d0d0", bg:"#000000", cursor:"#d0d0d0", cell:[8,15], grid:[130,48]}`, the app client disconnects and the daemon is restarted (`core restart`) with no app attached. A new terminal (130×48, from the last reported grid) answers: OSC 10 query → colour `rgb:d0d0/d0d0/d0d0`; OSC 11 → `rgb:0000/0000/0000`; `ESC[18t` → `ESC[8;48;130t`; `ESC[16t` → `ESC[6;15;8t`; `ESC[14t` → `ESC[4;720;1040t`; XTVERSION `ESC[>q` → a DCS reply whose text is `zookeepr <ver>`, where `<ver>` matches `zookeepr --version`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/probe_replies.rs::headless_reports_use_display_facts`
+- **Test:** `crates/zookeepr/tests/fast_settings.rs::settings_persisted`; `crates/zookeepr/tests/agent_launch.rs::headless_spawn_grid` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D8, D23; PLAN §`zookeepr-vt` usage, §State ownership (display facts in `core.json`)
 - **Milestone:** M1
 
@@ -402,7 +402,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-18 · OSC 52 is ignored in both directions
 - **Statement:** `ESC]52;c;aGVsbG8= BEL` produces no event of any kind on stream 0 and no bytes to the PTY. `ESC]52;c;? BEL` writes no reply to the PTY (checked with `zk-probe`, which expects 0 replies).
 - **Verify:** security
-- **Test:** `crates/zookeepr/tests/probe_replies.rs::osc52_write_and_read_ignored`
+- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_and_read_ignored`
 - **Source:** D44; PLAN §`zookeepr-vt` usage, §Security; ROADMAP M1.X1
 - **Milestone:** M1
 
@@ -437,7 +437,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-23 · Scrollback is capped at 8 MiB per terminal
 - **Statement:** 3,000 lines of 4,000 printable characters each (about 12 MB) leave the libghostty-vt scrollback byte accounting (`MEMORY_USAGE`) ≤ 8,388,608 bytes for that terminal. The daemon's RSS growth attributable to the terminal is ≤ 10 MB (PLAN budget: daemon ≤ 15 MB idle + ≤ 10 MB per terminal at full scrollback).
 - **Verify:** unit (byte cap), perf (RSS)
-- **Test:** `crates/zookeepr-vt/tests/options.rs::scrollback_byte_cap_8mib`, `crates/zookeepr/benches/daemon_rss.rs::full_scrollback_terminal_rss`
+- **Test:** `crates/zookeepr-vt/tests/options.rs::scrollback_byte_cap_8mib` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D23; PLAN §Performance budgets (Daemon RSS)
 - **Milestone:** M1
 
@@ -499,42 +499,42 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-01 · Deploy into a fresh, empty home
 - **Statement:** With `HOME` set to an empty temp dir, the PLAN deploy script's `check` prints `missing`; its `deploy` (run by `sh`, binary bytes on stdin, expected length `N` and SHA-256 `S` as arguments) exits 0. It leaves `$HOME/.local/share/zookeepr/core/<ver>-<hash8>/zookeepr` with mode `0755` and SHA-256 `S`, a `bin/` dir, and `bin/zookeepr` as a symlink to that file. A following `check` (PLAN step 1) prints `ok`. Through a real `wsl.exe -d <distro> --exec /bin/sh -c …` pipe into a distro whose `~/.local/share/zookeepr` does not exist, the result is identical.
 - **Verify:** integration (script under `sh` in a temp `HOME`), plus wsl (automatable) for the real pipe
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::fresh_empty_home`, `::real_pipe_fresh_distro` (`#[ignore]` unless `ZOOKEEPR_TEST_WSL_DISTRO` is set)
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::fresh_empty_home`
 - **Source:** D54; ROADMAP S5 gate, M1.W2; RA-F7; RS-F1
 - **Milestone:** M0
 
 #### AC-WSL-02 · A truncated transfer publishes nothing and the next run succeeds
 - **Statement:** Feeding 0, `N/2` and `N−1` bytes then EOF makes the script exit non-zero each time; so does a `wsl.exe` killed mid-pipe (real-WSL leg; the script traps `HUP INT TERM PIPE`). No `zookeepr` file exists in the versioned dir, no `.z.*` temp file remains, and `bin/zookeepr` is not created or changed. A `.z.*` temp older than 10 minutes (left by a SIGKILLed deploy) is removed by the next deploy. A following full deploy exits 0 with the correct SHA-256.
 - **Verify:** integration
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::truncated_pipe_publishes_nothing`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::truncated_pipe_publishes_nothing`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::killed_pipe_publishes_nothing` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D54; ROADMAP S5 gate; RA-F7
 - **Milestone:** M0
 
 #### AC-WSL-03 · Correct length with a wrong hash publishes nothing
 - **Statement:** `N` bytes with one byte flipped make the script exit non-zero. Nothing is published and no temp file remains.
 - **Verify:** integration
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::wrong_hash_publishes_nothing`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::wrong_hash_publishes_nothing`
 - **Source:** D54; RA-F7
 - **Milestone:** M0
 
 #### AC-WSL-04 · An existing corrupt binary is replaced
 - **Statement:** With `core/<ver>-<hash8>/zookeepr` present as an executable file whose length or SHA-256 differs from `N`/`S` (variants: 0 bytes; 4 KiB of random bytes; the correct binary truncated; the correct binary with one byte flipped, same size, still executable), `check` prints `corrupt` and the connect sequence redeploys. Afterwards the file has SHA-256 `S`, `check` prints `ok` and `--version` succeeds.
 - **Verify:** integration (secondary: wsl, automatable)
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::corrupt_existing_binary_replaced`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::corrupt_existing_binary_replaced` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D54; ROADMAP S5 gate; PLAN §WSL deploy, connect, keepalive
 - **Milestone:** M0
 
 #### AC-WSL-05 · The link is reconciled even when the binary exists
 - **Statement:** With a valid binary in place and (a) `bin/zookeepr` missing, (b) `bin/` missing, or (c) `bin/zookeepr` pointing to an older `<ver>-<hash8>`, connect leaves `bin/zookeepr` as a symlink to the current versioned binary, with 0 binary bytes piped (spawn recorder: no deploy step ran).
 - **Verify:** integration
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::link_reconciled_without_redeploy`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::link_reconciled_without_redeploy`
 - **Source:** D54; ROADMAP S5 gate, M1.W2; RA-F7; RS-F1
 - **Milestone:** M0
 
 #### AC-WSL-06 · The `/mnt/wslg` runtime dir is rejected
 - **Statement:** Layout resolution with `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir` (owned by the user, mode 0700) and no `ZOOKEEPR_SOCKET` puts the socket at `$XDG_STATE_HOME/zookeepr/run/core.sock`, and the daemon creates that dir with mode 0700. The same holds when `XDG_RUNTIME_DIR` is a symlink that resolves under `/mnt/wslg`. `XDG_RUNTIME_DIR=/run/user/1000` (owned, 0700) is accepted.
 - **Verify:** unit (pure layout), integration (symlink and mode)
-- **Test:** `crates/zookeepr-proto/src/layout.rs::tests::wslg_runtime_dir_rejected`, `crates/zookeepr/tests/layout_fs.rs::wslg_symlink_rejected_state_fallback_0700`
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::socket_precedence`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D45; ROADMAP S5 gate, M1.D1; RS review D45 note
 - **Milestone:** M0
 
@@ -570,14 +570,14 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-10 · GUI → jobbed bridge → detached daemon chain survives the GUI
 - **Statement:** A test GUI creates a Job Object with `KILL_ON_JOB_CLOSE | BREAKAWAY_OK` and starts the bridge in it. The bridge spawns the daemon detached with `CREATE_BREAKAWAY_FROM_JOB`. `IsProcessInJob(daemon, app_job)` is false. After the GUI is terminated, the daemon, the WSL keeper and a PTY child are still alive 5 s later. Manually, the same chain started from Explorer, Windows Terminal and VS Code passes.
 - **Verify:** windows (automatable part), manual (launcher matrix)
-- **Test:** `crates/zookeepr/tests/launcher_windows.rs::gui_bridge_daemon_breakaway`; checklist `docs/spikes/d-wsl.md#s5-launcher-matrix`
+- **Test:** checklist `docs/spikes/d-wsl.md#s5-launcher-matrix`; `crates/zookeepr-app/tests/windows_job.rs::bridge_job_flags_and_daemon_survival`; `crates/zookeepr/src/ipc/launch/detach_tests.rs::spawn_flags` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D7, D10; ROADMAP S5 gate; RA-F3
 - **Milestone:** M0
 
 #### AC-WSL-11 · An outer job that denies breakaway is detected
 - **Statement:** A test outer job with `KILL_ON_JOB_CLOSE` and without `BREAKAWAY_OK` runs the test GUI, whose own `KILL_ON_JOB_CLOSE | BREAKAWAY_OK` job holds the bridge. The bridge's start of a persistent core **succeeds** (S5: nested jobs do not fail `CREATE_BREAKAWAY_FROM_JOB`): `IsProcessInJob(daemon, app_job)` is false and `IsProcessInJob(daemon, NULL)` is true. The daemon's `welcome`, `core.status` and `terminal.new` result carry `persistence:"degraded"`, the warning `outer_kill_job` and the note `copy.outer_kill_job` ("Closing the program that started zookeepr interrupts your terminals. They resume on the next start."). Closing the outer job ends the daemon, as the warning says. Under an outer job with `BREAKAWAY_OK` (or one without `KILL_ON_JOB_CLOSE`), the daemon reports `durable`. A daemon left in the app's own kill job is still terminated and the start fails with `breakaway_denied`. Launched from Explorer, the same build passes AC-WSL-10 with `durable`.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/launcher_windows.rs::outer_job_denies_breakaway`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_launcher_job_full` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D10; ROADMAP S5 fail action; PLAN §Detaching per OS
 - **Milestone:** M0
 
@@ -591,7 +591,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-13 · The production `systemd-run` invocation targets the right instance
 - **Statement:** With a user systemd instance, the launcher starts unit `zookeepr-core-<instance8>-<ver>-<hash8>`. A variable `ZOOKEEPR_TEST_CALLER_ONLY=1` set in the caller is absent from the daemon's `/proc/<pid>/environ`; the allowlisted keys are present with the resolved values. `systemctl --user show -p KillMode <unit>` prints `KillMode=control-group`. Two isolated `ZOOKEEPR_HOME`s of the same build run at once with distinct unit names and socket paths. A fingerprinted sentinel real home is unchanged. In a distro without systemd, the `setsid` path passes the same instance checks.
 - **Verify:** integration (needs user systemd), plus wsl (automatable) with and without systemd
-- **Test:** `crates/zookeepr/tests/systemd_launch.rs::allowlisted_env_and_two_homes`, `::setsid_without_systemd`
+- **Test:** `crates/zookeepr/tests/launch_systemd.rs::systemd_service_env_and_unit_isolated`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr-testkit/tests/int_isolation.rs::same_basename_homes_map_to_distinct_instances`; `crates/zookeepr-testkit/tests/journeys/e2e_17.rs::e2e_17_isolation` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D10, D52; ROADMAP S5 gate; RA-F4; RA-F11
 - **Milestone:** M0
 
@@ -619,7 +619,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M0
 
 #### AC-WSL-17 · Run dir and socket are user-only
-- **Statement:** In isolated mode the daemon creates `<h>/run` and `core.sock` under the temporary root. `icacls` on `<h>/run` and on `core.sock` shows explicit (not `(I)` inherited) ACEs. No ACE exists for `Everyone`, `BUILTIN\Users`, `Authenticated Users` or any other user SID.
+- **Statement:** In isolated mode the daemon creates `<h>/run` and `core.sock` under the temporary root. `<h>/run` has a protected DACL with explicit ACEs for the current user only, and `core.sock` grants the current user only, explicitly or inherited from `<h>/run`.
 - **Verify:** security (windows)
 - **Test:** `crates/zookeepr/tests/core_windows.rs::core_serve_status_and_a_terminal_over_the_socket`
 - **Source:** D45; ROADMAP S6 gate; PLAN §Security
@@ -651,7 +651,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-21 · Discovery never boots a stopped distro
 - **Statement:** On a Windows host where distro `D` is stopped, start `zookeepr-app`, let discovery run, and open the environment list. Before and after, `wsl.exe -l --running -q` does not list `D`, and 60 s later it still does not.
 - **Verify:** wsl (automatable)
-- **Test:** `crates/zookeepr-app/tests/wsl_discovery.rs::real_host_no_boot` (`#[ignore]` unless `ZOOKEEPR_TEST_WSL_DISTRO` is set)
+- **Test:** `crates/zookeepr-testkit/tests/wsl/e2e_20.rs::e2e_20_deploy_bridge_full` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D37; ROADMAP M1.W1, M1.U17
 - **Milestone:** M1
 
@@ -688,28 +688,28 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-26 · A second start does not redeploy
 - **Statement:** After a successful connect, a second app start (and a reconnect) with the binary and link in place runs only the `check` call, which prints `ok`: 0 deploy invocations, 0 binary bytes piped.
 - **Verify:** integration (secondary: wsl, automatable)
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::second_start_no_redeploy`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::second_start_no_redeploy`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::fresh_empty_home`; `crates/zookeepr-app/src/vm/deploy.rs::check_then_deploy_then_bridge` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D54; ROADMAP M1.W2
 - **Milestone:** M1
 
 #### AC-WSL-27 · Deploy location rules
 - **Statement:** Without `ZOOKEEPR_HOME`, the deploy root is `$HOME/.local/share/zookeepr`. With `XDG_CACHE_HOME=$HOME/.cache-x` set and `/mnt/c` present, no file is created under `/mnt/`, `$HOME/.cache`, `$XDG_CACHE_HOME` or `/tmp`. The shell-integration scripts (AC-SHELL-11) also live under the versioned dir.
 - **Verify:** unit (path resolution), integration (fs observation)
-- **Test:** `crates/zookeepr-proto/src/layout.rs::tests::wsl_deploy_root`, `crates/zookeepr-app/tests/wsl_deploy.rs::never_under_mnt_or_cache`
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::default_layout_per_os`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::fresh_empty_home`; `crates/zookeepr/tests/shell_integration.rs::scripts_in_versioned_dir_rc_untouched` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D54; PLAN §Paths
 - **Milestone:** M1
 
 #### AC-WSL-28 · Concurrent deploys of the same version both succeed
 - **Statement:** Two deploy scripts for the same `<ver>-<hash8>` run concurrently with full input. Both exit 0, the final binary has SHA-256 `S`, `bin/zookeepr` points at it, and no `.z.*` or `zookeepr.tmp` file remains.
 - **Verify:** integration
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::concurrent_deploys_converge`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::concurrent_deploys_converge`
 - **Source:** D54; shared contract (concurrent spawns)
 - **Milestone:** M1
 
 #### AC-WSL-29 · A failed deploy leaves no partial state and fails visibly
 - **Statement:** With `$HOME/.local/share` made read-only (mode 0555), deploy exits non-zero and creates no file under the deploy root. The environment's connection state becomes failed, with the script's stderr in the app log under `bridge[<distro>]` or `deploy[<distro>]`, within the 45 s connect deadline. It does not stay "starting".
 - **Verify:** integration (secondary: wsl, manual per M5.X4)
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::readonly_home_fails_clean`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::readonly_home_fails_clean` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D54; ROADMAP M5.X4 ("deploy failure shown on the environment")
 - **Milestone:** M1
 
@@ -723,7 +723,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-31 · Isolated instances map to a per-path WSL root
 - **Statement:** Windows-side `ZOOKEEPR_HOME=C:\a\.dev-home` maps to the WSL root `$HOME/.zookeepr-home/<h1>/`, and `C:\b\.dev-home` maps to a different `<h2>`. `C:\a\.dev-home\` and `C:/a/.dev-home` both map to `<h1>`. Deploy, bridge and keeper argv all carry the same `ZOOKEEPR_HOME=$HOME/.zookeepr-home/<h1>` (spawn recorder). After a full deploy, connect and terminal run, the real `$HOME/.local/share/zookeepr` fingerprint is unchanged.
 - **Verify:** unit (mapping), wsl (automatable)
-- **Test:** `crates/zookeepr-proto/src/layout.rs::tests::wsl_instance_root_hash_of_full_path`, `crates/zookeepr-app/tests/wsl_deploy.rs::isolated_root_used_everywhere`
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::wsl_instance_root_full_path_hash`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::isolated_instance_roots` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D52, D54; PLAN §WSL deploy step 5; RA-F18; RS-F17
 - **Milestone:** M1
 
@@ -732,7 +732,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-32 · Bridge argv is an exec of an absolute path
 - **Statement:** For `wsl:Ubuntü`, the app spawns exactly `wsl.exe -d Ubuntü --exec <absolute versioned bin> core connect`; in isolated mode it is `wsl.exe -d Ubuntü --exec env ZOOKEEPR_HOME=<root> <bin> core connect`. The argv contains no `sh`, `-c`, `--cd` or `$`. The process is created with `CREATE_NO_WINDOW` and placed in the app's bridge job. The distro name is passed byte-exact.
 - **Verify:** unit (spawn recorder)
-- **Test:** `crates/zookeepr-app/tests/wsl_connect.rs::bridge_argv_exec_absolute`
+- **Test:** `crates/zookeepr-app/src/conn/mod.rs::wsl_launch_execs_the_deployed_core`; `crates/zookeepr-app/src/vm/deploy.rs::bridge_execs_the_versioned_binary_with_the_isolated_home` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D7, D14; PLAN §WSL deploy step 3
 - **Milestone:** M1
 
@@ -760,7 +760,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-36 · The app waits 45 s for `welcome`
 - **Statement:** With a fake bridge that never answers, the environment stays "starting" until 45 s of injected time. At 45 s the bridge process is killed and the environment state becomes failed. A `welcome` at 44.9 s connects normally.
 - **Verify:** unit (injected clock)
-- **Test:** `crates/zookeepr-app/tests/wsl_connect.rs::welcome_timeout_45s`
+- **Test:** `crates/zookeepr-app/src/vm/conn_state/tests.rs::phase_is_starting_until_welcome_or_deadline`; `crates/zookeepr-app/src/vm/conn_state/tests.rs::no_welcome_within_45s_ends_attempt`; `crates/zookeepr-app/src/conn/env/tests.rs::no_welcome_within_45s_ends_attempt` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D7; PLAN §Autostart, locks, idle exit; ROADMAP M1.W3
 - **Milestone:** M1
 
@@ -847,7 +847,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-47 · Automount root comes from `/etc/wsl.conf`
 - **Statement:** For an injected `/etc/wsl.conf` with `[automount]\nroot = /win/`, the probe reports `/win/`, and `C:\x\y` maps to `/win/c/x/y`. With no `root` key, the root is `/mnt/` and `C:\x` maps to `/mnt/c/x`.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/env/probe.rs::tests::automount_root_from_wsl_conf`
+- **Test:** `crates/zookeepr/tests/fast_env.rs::wsl_conf_variants`; `crates/zookeepr-app/src/wsl_tests.rs::custom_automount_root_drives`; `crates/zookeepr-app/src/wsl_tests.rs::linux_drive_round_trip` (partly: see ci/test-pointer-allow.txt)
 - **Source:** PLAN §Paths, ROADMAP M1.W5/W6; research terminal-core
 - **Milestone:** M1
 
@@ -882,7 +882,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-52 · Never Windows git on `\\wsl$` paths
 - **Statement:** The native Windows daemon receives `project.add {path:"\\\\wsl.localhost\\Ubuntu\\home\\u\\app"}`, and separately the `\\wsl$\…` form. The request fails (CLI: `ok:false`, exit 1; error code `bad_request`, with a `hint` naming `wsl:Ubuntu`). (The code is derived: PLAN names no specific code for this case.) Across the whole Windows test suite, the spawn recorder shows 0 `git.exe` invocations whose argv or cwd contains `\\wsl.localhost\`, `\\wsl$\` or `\\?\UNC\wsl`.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/git_windows.rs::never_git_exe_on_wsl_unc`
+- **Test:** `crates/zookeepr/tests/git_windows.rs::native_refuses_wsl_unc_paths` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D32, D43 (own environment only); PLAN §Git command table
 - **Milestone:** M2
 
@@ -905,7 +905,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-55 · Daemons never register for autostart
 - **Statement:** After deploy, connect, terminals, idle exit and `core stop` in every environment, the following all hold. No file matching `*zookeepr*` exists under `~/.config/systemd/user/` (native Linux and WSL). `systemctl --user list-unit-files 'zookeepr*'` lists no enabled unit. The `[boot] command` in `/etc/wsl.conf` is unchanged. On Windows, no `HKCU\…\Run` value and no Task Scheduler task references `zookeepr.exe`; only a `zookeepr-app.exe` Run value exists, and only when `app.start_at_login = true`.
 - **Verify:** integration (secondary: windows)
-- **Test:** `crates/zookeepr/tests/systemd_launch.rs::no_persistent_unit_registered`, `crates/zookeepr-app/tests/autostart_windows.rs::only_app_run_entry`
+- **Test:** `crates/zookeepr-app/tests/autostart_windows.rs::only_app_run_entry`; `crates/zookeepr/tests/launch_systemd.rs::no_persistent_unit_registered`
 - **Source:** D42, D12
 - **Milestone:** M3
 
@@ -962,14 +962,14 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-SHELL-04 · pwsh and Windows PowerShell integration
 - **Statement:** pwsh 7 (Linux and Windows) and Windows PowerShell 5.1 are started with `-NoLogo -NoExit -EncodedCommand <b64>`. Each prompt emits `133;A` before and `133;B` after the prompt text. `Set-Location $env:TEMP` produces a cwd event equal to `(Get-Location).Path`. A command emits C and D with its success code (`0` for `$true`, non-zero after `cmd /c exit 3`). This still works when the process is started with `PSExecutionPolicyPreference=Restricted`.
 - **Verify:** windows (secondary: integration for pwsh on Linux)
-- **Test:** `crates/zookeepr/tests/shell_integration.rs::pwsh_osc7_133`, `::windows_powershell_restricted_policy`
+- **Test:** `crates/zookeepr/tests/shell_integration.rs::pwsh_osc7_133`; `crates/zookeepr/src/env/shell_integration.rs::pwsh_gets_the_encoded_command`; `crates/zookeepr/src/env/shell_integration.rs::kind_by_file_name`; `crates/zookeepr/tests/fast_shell_spawn.rs::unix_shells_with_an_integration_are_rewritten_and_stay_login_shells`; `crates/zookeepr/tests/shell_integration.rs::pwsh_user_prompt_preserved` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D21, D24; PLAN §Shell integration
 - **Milestone:** M1
 
 #### AC-SHELL-05 · cmd reports its cwd with OSC 9;9
 - **Statement:** A cmd terminal has `PROMPT` exactly `$e]9;9;$P$e\$P$G`. After `cd /d C:\Windows`, through the bundled ConPTY, the terminal's cwd event is `C:\Windows` and the visible prompt is `C:\Windows>`.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/shell_integration.rs::cmd_prompt_osc_9_9`
+- **Test:** `crates/zookeepr/tests/shell_integration_windows.rs::cmd_prompt_osc_9_9` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D21; PLAN §Shell integration
 - **Milestone:** M1
 
@@ -1053,14 +1053,14 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-SHELL-17 · pwsh console is UTF-8
 - **Statement:** In a pwsh terminal on Windows, `[Console]::OutputEncoding.WebName` prints `utf-8`, and `Write-Output 'ü空'` arrives in the daemon VT as the UTF-8 bytes `C3 BC E7 A9 BA`.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/shell_integration.rs::pwsh_utf8_console`
+- **Test:** `crates/zookeepr/tests/shell_integration_windows.rs::pwsh_utf8_console`
 - **Source:** D21; PLAN §Shell integration
 - **Milestone:** M1
 
 ### Terminal environment (D22)
 
 #### AC-SHELL-18 · Required variables are set
-- **Statement:** In a native Linux terminal created by `terminal.new`, `env` shows `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, and `TERM_PROGRAM_VERSION` equal to the version `zookeepr --version` prints. It also shows `ZOOKEEPR_TERMINAL_ID` equal to the returned `t_…` id, `ZOOKEEPR_ENV=native`, `ZOOKEEPR_SOCKET` equal to the daemon's resolved socket (`core.status.paths`), and `ZOOKEEPR_BIN_DIR` equal to the daemon's versioned dir, which is also the first entry of `PATH`. On Windows (pwsh `$env:…`) the same holds. In WSL, `ZOOKEEPR_ENV` is `wsl:<$WSL_DISTRO_NAME>`. None of `ZOOKEEPR_ROOT_PATH`, `ZOOKEEPR_WORKTREE_PATH` or `ZOOKEEPR_WORKTREE_NAME` is set, in a linked worktree or anywhere else (`zookeepr worktree current` is the way to ask).
+- **Statement:** In a native Linux terminal created by `terminal.new`, `env` shows `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, and `TERM_PROGRAM_VERSION` equal to the version `zookeepr --version` prints. It also shows `ZOOKEEPR_TERMINAL_ID` equal to the returned `t_…` id, `ZOOKEEPR_ENV=native`, `ZOOKEEPR_SOCKET` equal to the daemon's resolved socket (`core.status.paths`), and `ZOOKEEPR_BIN_DIR` equal to `<state>/bin`, which is also the first entry of `PATH`. On Windows (pwsh `$env:…`) the same holds. In WSL, `ZOOKEEPR_ENV` is `wsl:<$WSL_DISTRO_NAME>`. None of `ZOOKEEPR_ROOT_PATH`, `ZOOKEEPR_WORKTREE_PATH` or `ZOOKEEPR_WORKTREE_NAME` is set, in a linked worktree or anywhere else (`zookeepr worktree current` is the way to ask).
 - **Verify:** integration (secondary: windows; wsl, automatable)
 - **Test:** `crates/zookeepr/tests/fast_spawn.rs::required_vars_set`
 - **Source:** D22, D7; PLAN §Terminal environment; ROADMAP M1.T11
@@ -1076,7 +1076,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-SHELL-20 · In-terminal CLI reaches its own daemon in isolated mode
 - **Statement:** With the daemon under a temp `ZOOKEEPR_HOME` (non-default socket path), a terminal running `zookeepr status` prints `{"ok":true,…}` whose `result.caller.terminal` equals `$ZOOKEEPR_TERMINAL_ID` and whose `result.core.pid` equals the daemon's pid. Exit code is 0.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/terminal_env.rs::in_terminal_cli_hits_own_daemon`
+- **Test:** `crates/zookeepr/tests/cli_status.rs::in_terminal_cli_hits_own_daemon`
 - **Source:** D22, D43, D52; PLAN §Agent control CLI
 - **Milestone:** M3
 
@@ -1099,7 +1099,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-SHELL-23 · Windows default shell
 - **Statement:** The shell resolver (injected file lookup) picks `pwsh.exe` when PowerShell 7 is found and `powershell.exe` when it is not. `[shell] windows = "C:\Windows\System32\cmd.exe"` picks cmd. On the windows-2025 runner (pwsh 7 installed), `terminal.new` with no argv starts a process whose image name is `pwsh.exe` and where `$PSVersionTable.PSVersion.Major` ≥ 7.
 - **Verify:** unit (secondary: windows)
-- **Test:** `crates/zookeepr/src/term/spawn.rs::tests::windows_default_pwsh7_then_windows_powershell`, `crates/zookeepr/tests/pty_conpty.rs::default_shell_is_pwsh7`
+- **Test:** `crates/zookeepr/src/term/spawn.rs::tests::windows_default_pwsh7_then_windows_powershell`; `crates/zookeepr/src/term/spawn.rs::windows_default_pwsh7_then_windows_powershell` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D24; PLAN §Terminal environment; ROADMAP M1.T11
 - **Milestone:** M1
 

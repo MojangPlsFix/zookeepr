@@ -13,8 +13,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   know, and the app then skips only the row or event it cannot read instead of reconnecting or emptying a list.
 - Tab titles drop the same invisible characters as status messages (soft hyphen, Arabic letter mark, word joiner
   and the invisible operators too); zero-width joiners still stay, so joined emoji and Persian or Indic titles show.
+- A tab no longer stays at an old state (for example an agent shown as working after it finished) when the change
+  happened while the list of terminals, projects or worktrees was being read, or while a new terminal, agent,
+  project or worktree was being announced.
 - A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
   unseen.
+- Terminals that stay open across an upgrade now use the new version's `zookeepr`: CLI commands, the agent session
+  hooks and the Claude usage statusline keep working in them, and `zookeepr core restart` typed there no longer starts
+  the old version again. Terminals opened before this update still use the old one until reopened.
 - A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.
 - In a distro that mounts Windows drives somewhere other than `/mnt/`, choosing an icon image and "Open in Explorer"
   now use that folder. A path Explorer cannot open safely shows an error instead.
@@ -22,6 +28,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   starts anything, drops a session on its own, or lets two shells resume the same session.
 - A terminal whose resume cannot start keeps its record as it was, so a hand-typed agent still comes back at the
   next recovery, and a stop or close made meanwhile stays.
+- A failure while showing the output of a terminal that stays open across core restarts now ends that terminal,
+  instead of leaving its program running behind a frozen screen. A terminal that cannot be taken over after a
+  restart is restored like other lost terminals.
+- An older zookeepr no longer sets aside, empties or overwrites state a newer one wrote. It says so and leaves the
+  files as they are: the core does not start on a newer `workspace.json` or `core.json`, the app does not save over a
+  newer `ui.json`, and opting out of the session hooks keeps them while a newer build still uses them.
+- State files of an older version are migrated by the app as by the core, instead of being set aside as damaged.
 
 ## [0.1.0-alpha.2] - 2026-12-21
 

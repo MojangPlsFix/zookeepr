@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::statefile::{Parsed, parse_unversioned};
 use zookeepr_vt::{Hooks, UnknownOsc};
 
 use super::report::Report;
@@ -89,12 +90,10 @@ pub(super) fn arm(
     let token = osc7577::token(bytes);
     env.retain(|(key, _)| !key.to_str().is_some_and(|key| Os::HOST.is(key, osc7577::TOKEN_VAR)));
     env.push((osc7577::TOKEN_VAR.into(), token.clone().into()));
-    // Saved once the program runs ([`Watch::started`]): a start that fails keeps the records of the last run.
-    Some(Watch::new(
-        Programs::new(token, user, rearmed),
-        path(facts, id),
-        captures,
-    ))
+    // Saved once the program runs ([`Watch::started`]): a start that fails keeps the records of the last run. A
+    // newer build's file stays as it is: this run's records are kept in memory only.
+    let file = path(facts, id).filter(|file| !newer(file));
+    Some(Watch::new(Programs::new(token, user, rearmed), file, captures))
 }
 
 /// Checks `watch`'s owners now and, while one seen gone is in its grace, arms terminal `key`'s timer for the next
@@ -107,8 +106,8 @@ pub(super) fn check(watch: &Watch, host: &dyn Host, key: u64, pending: Option<In
 }
 
 /// The watch of adopted terminal `id`, whose first process runs as `pid`, from its records file: `None` (and the
-/// file removed) when there is none, it is not private, its user is not this daemon's or its root is no longer
-/// that process. The resume that started the terminal has recovered ([`crate::core::holder::settle_adopted`]: the
+/// file removed, unless a newer build wrote it) when there is none, it is not private, its user is not this
+/// daemon's or its root is no longer that process. The resume that started the terminal has recovered ([`crate::core::holder::settle_adopted`]: the
 /// early window's timer went with the old core), so a later loss resumes its records again.
 pub(super) fn adopt(facts: &Facts, id: &TerminalId, captures: bool, pid: u32) -> Option<Arc<Watch>> {
     let file = path(facts, id)?;
@@ -122,7 +121,7 @@ pub(super) fn adopt(facts: &Facts, id: &TerminalId, captures: bool, pid: u32) ->
         user.as_ref() == Some(&programs.user) && programs.root.is_some() && programs.root == root
     });
     let Some(programs) = valid else {
-        let _ = std::fs::remove_file(&file);
+        remove(&file);
         return None;
     };
     let watch = Watch::new(programs, Some(file), captures);
@@ -138,6 +137,14 @@ pub(crate) fn load(facts: &Facts, id: &TerminalId) -> Option<Programs> {
 /// Removes terminal `id`'s records: it was closed, or it ended and nothing resumes it.
 pub(super) fn forget(facts: &Facts, id: &TerminalId) {
     if let Some(file) = path(facts, id) {
+        remove(&file);
+    }
+}
+
+/// Removes a records file, unless a newer build wrote it (the start sweep takes it once no record names its
+/// terminal).
+fn remove(file: &Path) {
+    if !newer(file) {
         let _ = std::fs::remove_file(file);
     }
 }
@@ -159,18 +166,45 @@ pub(super) fn sweep(facts: &Facts, known: &dyn Fn(&str) -> bool) {
     }
 }
 
-/// Reads a records file: a private regular file of this user ([`platform::sys_owner_only`], on the opened handle).
-fn read(file: &Path) -> Option<Programs> {
+/// What a records file holds for this build: `TooNew` when a newer one wrote it, which is then never replaced or
+/// removed. Only a private regular file of this user is read ([`platform::sys_owner_only`], on the opened handle);
+/// anything else is `Unusable`.
+fn saved(file: &Path) -> Parsed<Programs> {
+    let unusable = || Parsed::Unusable("not a private records file".to_owned());
+    let Some(text) = private_text(file) else {
+        return unusable();
+    };
+    // Larger than this build ever writes: a newer one's.
+    if text.len() > program::MAX_BYTES {
+        return Parsed::TooNew(program::SCHEMA.current);
+    }
+    parse_unversioned(&text, &program::SCHEMA)
+}
+
+/// The first [`program::MAX_BYTES`] and one more of a private file.
+fn private_text(file: &Path) -> Option<Vec<u8>> {
     let handle = platform::sys_open_nofollow(file).ok()?;
     if !platform::sys_owner_only(&handle).ok()? || !handle.metadata().ok()?.is_file() {
         return None;
     }
     let mut text = Vec::new();
     handle
-        .take(u64::try_from(program::MAX_BYTES).ok()?)
+        .take(u64::try_from(program::MAX_BYTES).ok()? + 1)
         .read_to_end(&mut text)
         .ok()?;
-    serde_json::from_slice(&text).ok()
+    Some(text)
+}
+
+fn newer(file: &Path) -> bool {
+    matches!(saved(file), Parsed::TooNew(_))
+}
+
+/// The records of a file this build reads.
+fn read(file: &Path) -> Option<Programs> {
+    match saved(file) {
+        Parsed::Ok { value, .. } => Some(value),
+        _ => None,
+    }
 }
 
 impl Terminals {

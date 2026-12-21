@@ -1,5 +1,5 @@
-//! Unix: private files and dirs of this user (the resume launch files, D41), in-place rewrites of a user's config
-//! file that keep its mode and group (the session hooks) and the PTY holder's watch of its run dir (inotify).
+//! Every Unix: private files and dirs of this user (the resume launch files, D41) and in-place rewrites of a user's
+//! config file that keep its mode and group (the session hooks).
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -35,52 +35,6 @@ pub fn sys_open_nofollow(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
-}
-
-/// Wakes its waiter whenever a name leaves a directory (removed or renamed away) or the directory itself goes: one
-/// inotify watch, nothing done until then.
-#[cfg(target_os = "linux")]
-pub struct DirWatch(std::os::fd::OwnedFd);
-
-#[cfg(target_os = "linux")]
-pub fn sys_watch_dir(dir: &Path) -> io::Result<DirWatch> {
-    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
-    let fd = inotify::init(CreateFlags::CLOEXEC)?;
-    let flags = WatchFlags::DELETE | WatchFlags::MOVED_FROM | WatchFlags::DELETE_SELF | WatchFlags::MOVE_SELF;
-    inotify::add_watch(&fd, dir, flags)?;
-    Ok(DirWatch(fd))
-}
-
-#[cfg(target_os = "linux")]
-impl DirWatch {
-    /// Blocks until the next such change.
-    pub fn wait(&self) -> io::Result<()> {
-        // Room for one event with the longest name.
-        let mut events = [0u8; 512];
-        loop {
-            match rustix::io::read(&self.0, &mut events[..]) {
-                Ok(_) => return Ok(()),
-                Err(rustix::io::Errno::INTR) => {}
-                Err(err) => return Err(err.into()),
-            }
-        }
-    }
-}
-
-/// No directory watch outside Linux.
-#[cfg(not(target_os = "linux"))]
-pub struct DirWatch;
-
-#[cfg(not(target_os = "linux"))]
-pub fn sys_watch_dir(_dir: &Path) -> io::Result<DirWatch> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
-}
-
-#[cfg(not(target_os = "linux"))]
-impl DirWatch {
-    pub fn wait(&self) -> io::Result<()> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
-    }
 }
 
 /// Whether the open `file` belongs to this user and no one else may use it: owned by the effective user, no group or

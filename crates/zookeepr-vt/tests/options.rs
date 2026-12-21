@@ -1,5 +1,4 @@
 //! zookeepr's fixed terminal options (AC-VT-23, AC-VT-24, AC-VT-26; D23, D46) and mode 9001 readback.
-#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 mod common;
 

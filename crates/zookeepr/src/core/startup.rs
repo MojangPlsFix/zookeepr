@@ -9,11 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::model::{TermState, TerminalRec};
+use zookeepr_proto::statefile::StateFile;
 
 use super::boot::BootFacts;
 
 /// The `core.json` schema version this build reads and writes.
-pub const CORE_VERSION: u32 = 1;
+pub const CORE_VERSION: u32 = StateFile::Core.version();
 
 /// The rolling crash window (PLAN start-classification table).
 pub const CRASH_WINDOW_MS: u64 = 5 * 60 * 1000;

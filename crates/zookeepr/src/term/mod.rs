@@ -25,16 +25,12 @@ pub mod control;
 pub mod files;
 pub mod flow;
 pub mod owner;
-#[cfg(any(target_os = "linux", windows))]
 pub mod program;
 pub mod queue;
-#[cfg(any(target_os = "linux", windows))]
 pub mod registry;
-#[cfg(any(target_os = "linux", windows))]
 pub mod session;
 pub mod spawn;
 
-#[cfg(any(target_os = "linux", windows))]
 pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
 
 /// What the daemon's terminals need from the server: events for subscribers, the live count for `core.status`
@@ -166,102 +162,5 @@ impl ExitWait<'_> {
             clock: None,
             held: None,
         }
-    }
-}
-
-/// A daemon on an OS without a PTY layer (neither Linux nor Windows) runs no terminals: `terminal.new` and
-/// `terminal.attach` are refused with `spawn_failed`, and there is nothing to list, read or close.
-#[cfg(not(any(target_os = "linux", windows)))]
-pub mod registry {
-    use std::sync::Arc;
-
-    use zookeepr_proto::error::{ErrorBody, ErrorCode};
-    use zookeepr_proto::frame::{CloseReason, Frame};
-    use zookeepr_proto::handshake::Role;
-    use zookeepr_proto::ids::TerminalId;
-    use zookeepr_proto::msg::{
-        AttachResult, Display, Settings, TerminalAttach, TerminalClosed, TerminalInfo, TerminalNew, TerminalRead,
-        TerminalTarget, TerminalText,
-    };
-    use zookeepr_proto::terminal::{TerminalClose, TerminalSend};
-
-    use zookeepr_proto::model::Creator;
-
-    use super::attach::Outlet;
-    use super::{Facts, Host, Records};
-    use crate::core::dispatch::TerminalUpdate;
-
-    pub struct Terminals;
-
-    fn unsupported() -> ErrorBody {
-        ErrorBody::new(ErrorCode::SpawnFailed, "terminals are not supported on this OS yet")
-    }
-
-    fn not_found(id: &TerminalId) -> ErrorBody {
-        ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}"))
-    }
-
-    impl Terminals {
-        pub fn new(_host: Arc<dyn Host>, _facts: Facts, _records: Arc<dyn Records>) -> Terminals {
-            Terminals
-        }
-        pub fn create(
-            &self,
-            _params: TerminalNew,
-            _by: Creator,
-            _settings: &Settings,
-            _display: Option<&Display>,
-        ) -> Result<TerminalInfo, ErrorBody> {
-            Err(unsupported())
-        }
-        pub fn list(&self) -> Vec<TerminalInfo> {
-            Vec::new()
-        }
-        pub fn read(&self, params: &TerminalRead) -> Result<TerminalText, ErrorBody> {
-            Err(not_found(&params.id))
-        }
-        pub fn kill(&self, params: &TerminalTarget) -> Result<(), ErrorBody> {
-            Err(not_found(&params.id))
-        }
-        pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
-            Err(not_found(&params.id))
-        }
-        pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
-            Err(not_found(&params.id))
-        }
-        pub fn seen(&self, _id: &TerminalId) {}
-        pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
-            Err(not_found(&params.id))
-        }
-        pub fn put_file(
-            &self,
-            params: &zookeepr_proto::terminal::TerminalPutFile,
-        ) -> Result<zookeepr_proto::terminal::TerminalFilePut, ErrorBody> {
-            Err(not_found(&params.id))
-        }
-        pub fn sweep_files(&self) {}
-        pub fn sweep_launches(&self) {}
-        pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
-            Err(not_found(&params.id))
-        }
-        pub fn attach(
-            &self,
-            _conn: u64,
-            _role: Option<Role>,
-            _outlet: Arc<dyn Outlet>,
-            params: &TerminalAttach,
-            _cell: (u32, u32),
-            _reply: impl FnOnce(AttachResult) -> bool,
-        ) -> Result<(), ErrorBody> {
-            Err(not_found(&params.id))
-        }
-        pub fn frame(&self, _conn: u64, _frame: Frame, _cell: (u32, u32)) {}
-        pub fn disconnect(&self, _conn: u64) {}
-        pub fn discard(&self, _ids: &[TerminalId], _wait: super::ExitWait<'_>) -> bool {
-            true
-        }
-        pub fn flush(&self, _key: u64) {}
-        pub fn hang_up(&self, _reason: &CloseReason) {}
-        pub fn close_starts(&self) {}
     }
 }
