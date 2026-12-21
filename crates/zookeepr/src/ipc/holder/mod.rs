@@ -16,12 +16,11 @@ pub mod serve;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::layout::Layout;
 
-use super::launch::detach::{self, Detach};
+use super::launch::detach;
 use super::launch::{DaemonCommand, SpawnError};
 use super::platform;
 
@@ -114,24 +113,18 @@ pub fn launch(layout: &Layout) -> io::Result<String> {
     if let Some(job) = super::daemon::hook(super::daemon::JOB_HOOK) {
         env.push((super::daemon::JOB_HOOK.to_owned(), job));
     }
-    let args = ["core", "holder", key.as_str()];
-    let systemd = detach::systemd_private(layout.platform, &caller).is_some_and(|p| p.exists());
-    let started = match detach::choose(systemd) {
-        Detach::Systemd => spawn_systemd(layout, &key, &bin, &env, &args, caller.get("XDG_RUNTIME_DIR")),
-        Detach::Direct => Err(SpawnError::Failed(io::ErrorKind::NotFound.into())),
-    };
-    let started = match started {
-        Err(SpawnError::Failed(err)) if err.kind() == io::ErrorKind::NotFound => {
-            platform::sys_spawn_daemon(&DaemonCommand {
-                cwd: bin.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf),
-                bin,
-                args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-                env,
-                log: layout.state.join("holder.log"),
-            })
-        }
-        other => other,
-    };
+    let unit = format!("{}-{key}", layout.holder_unit_prefix());
+    let started = platform::sys_start_detached(
+        &unit,
+        &caller,
+        &DaemonCommand {
+            cwd: bin.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+            bin,
+            args: vec!["core".to_owned(), "holder".to_owned(), key.clone()],
+            env,
+            log: layout.state.join("holder.log"),
+        },
+    );
     match started {
         Ok(()) => Ok(key),
         Err(err) => {
@@ -142,29 +135,4 @@ pub fn launch(layout: &Layout) -> io::Result<String> {
             })
         }
     }
-}
-
-fn spawn_systemd(
-    layout: &Layout,
-    key: &str,
-    bin: &Path,
-    env: &[(String, String)],
-    args: &[&str],
-    runtime: Option<&str>,
-) -> Result<(), SpawnError> {
-    let unit = format!("{}-{key}", layout.holder_unit_prefix());
-    let argv = detach::systemd_argv(&unit, bin, env, args);
-    let mut cmd = Command::new(&argv[0]);
-    if let Some(rt) = runtime {
-        cmd.env("XDG_RUNTIME_DIR", rt);
-    }
-    let out = cmd.args(&argv[1..]).stdin(Stdio::null()).output()?;
-    if out.status.success() {
-        return Ok(());
-    }
-    Err(SpawnError::Failed(io::Error::other(format!(
-        "systemd-run exited with {}: {}",
-        out.status,
-        String::from_utf8_lossy(&out.stderr).trim()
-    ))))
 }
