@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
+  unseen.
+
 ## [0.1.0-alpha.2] - 2026-12-21
 
 First public alpha for Windows x64 (with WSL) and Linux x86_64. zookeepr groups Claude Code, Codex, omp
