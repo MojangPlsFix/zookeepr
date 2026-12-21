@@ -417,30 +417,51 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 
 ---
 
-## After alpha: reliability and shared client contracts
+## Phase 1 after alpha: cleanup, refactoring and extensibility
 
-These are independently reviewable fixes, not prerequisites for the first alpha or a workspace reorganization.
+Do this before new features. Keep the desktop's behavior except for the bugs these changes fix. Each item is
+independently reviewable; none blocks the first alpha or requires reorganizing the Cargo workspace.
 
-- [ ] **Resume and terminal startup.** Commit a resume decision and its session metadata together. A failed
-  spawn must roll back every field it changed without overwriting a newer stop or close. Give held-terminal
-  startup one cleanup owner until the read and write paths start successfully. Inject failures at persistence,
-  spawn and thread setup; verify the retained record, live count, process cleanup and at-most-once exit handling.
-- [ ] **WSL policies.** Use one pure, case-insensitive distro visibility rule for discovery, the rail and
-  connection setup. Pass the selected distro's reported automount root through paste, file choosing and Explorer
-  reveal instead of guessing it per caller. Keep the existing UI decisions about when to refuse a path or show an
-  error. Test mixed-case distro names, default/custom roots, native paths and cross-distro paths against the
-  affected callers.
-- [ ] **Make the seams enforceable.** Check the existing GPUI-free view-model boundary in pre-push and CI.
-  Add shared contract tests where two callers must behave the same, and use the [rules ledger](RULES.md) for
-  recurring failures. Prefer a single state owner, a small type or a pure helper to a new interface when there is
-  no need for runtime substitution.
+- [ ] **Clean up prototypes.** Retire a prototype-only workflow and its source only after mapping the behavior it
+  proves to an equivalent current check, or preserving the uncovered repro. Keep `docs/spikes/` as decision
+  evidence and keep the software-rendering tools used by `just ui-soft-gl`.
+- [ ] **Commit resume decisions atomically** (`ipc/resumer.rs`, `resume/plan.rs`). Persist a terminal's queued or
+  stopped state together with any decision to forget its saved agent session. Test a failed write and two records
+  claiming the same session: no launch from a partially committed plan and no duplicate resume.
+- [ ] **Restore the full record on failed spawn** (`term/registry.rs`). Keep one record-local transition and undo
+  for local and held startup. On failure, restore all fields the attempted start changed without overwriting a
+  newer stop or close. Test that a failed typed-agent launch leaves the session eligible for valid recovery.
+- [ ] **Give holder startup one cleanup owner** (`ipc/holder/link.rs`). A provisional owner cleans up until both
+  I/O threads start; after that, the live attachment owns cleanup. Inject failure at both starts for spawn and
+  adoption. Verify no orphan, duplicate exit callback or wrong live count.
+- [ ] **Unify WSL visibility** (`vm/config.rs`, `vm/rail.rs`, `wsl.rs`). Discovery, rail and connection setup use
+  the same case-insensitive distro policy. Test that a hidden running distro gets no connection but remains
+  available for config reload.
+- [ ] **Share the WSL mount context for choosing and pasting files** (`ui/root/editing.rs`, `conn/paste_path.rs`).
+  Use the selected distro's reported root and the existing converter. Preserve each caller's refusal or fallback
+  policy. Test default and custom roots, native paths and same-distro versus foreign-distro paths.
+- [ ] **Reuse WSL path conversion for Explorer reveal** (`reveal_plan.rs`). Use the same mount context and
+  converter so `/mnt/c` is not assumed to be a Windows drive in a distro mounted elsewhere. Test ordinary paths,
+  a custom root and refused conversions; keep native Explorer and `xdg-open` behavior unchanged.
+- [ ] **Enforce the shared foundations.** Check the GPUI-free view-model boundary before push and in CI. Put
+  shared rules in one pure function, type or state transition, and test the same contract across its real
+  callers. For recurring mistakes, pair the higher-level constraint and its check in the [rules ledger](RULES.md).
+  No new trait or crate without a concrete boundary or a second caller.
+
+**Exit:** Phase 1 items are merged with targeted regression tests and green Linux/Windows checks. Existing
+startup, resume and path behavior has an explicit owner and contract before adding another frontend.
 
 ## Deferred past v1
 
 Per DECISIONS "Deferred past v1"; none of these is v1 work, and each needs its own decision to return:
 terminal scrollback search · plain-URL detection and link opening (OSC 8 is parsed, no click action) · debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
 
-### Browser companion
+### Phase 2 after alpha: new features
+
+This phase starts after [Phase 1](#phase-1-after-alpha-cleanup-refactoring-and-extensibility) exits. Browser work
+uses the shared contracts rather than adding a second implementation of existing behavior. D2 still applies.
+
+#### Browser companion
 
 **Goal:** host a web client on the machine running zookeepr, while keeping the native GUI. The two can be open
 at the same time and see the same live sessions. The browser does not run the daemon or store its own copy of

@@ -953,9 +953,12 @@ From the user's request for commit rules "so things like lint do not fail on Git
 - Keep the current Cargo workspace. Share the protocol and pure client behavior where there are two actual
   callers; keep GPUI rendering, browser rendering and their platform affordances separate. Add no new crate or
   generic service layer just to anticipate a browser client.
+- **Order after alpha:** first complete the [cleanup and refactoring phase](ROADMAP.md#phase-1-after-alpha-cleanup-refactoring-and-extensibility)
+  so terminal recovery and WSL policy have stable shared contracts. Only then start
+  [new feature work](ROADMAP.md#phase-2-after-alpha-new-features), including the browser companion.
 - This is follow-on direction, not an alpha or v1 release gate. D2 still excludes remoting from v1, and D45's
   same-user local core socket stays unchanged. Start with a single-user loopback companion; private remote
-  hosting requires a separate security decision. See [the roadmap](ROADMAP.md#browser-companion).
+  hosting requires a separate security decision. See [the browser roadmap](ROADMAP.md#browser-companion).
 
 ## Scope review (user, 2026-12-14)
 
