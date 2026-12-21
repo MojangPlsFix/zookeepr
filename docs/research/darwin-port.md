@@ -10,7 +10,13 @@ a type check for `aarch64-apple-darwin` from Linux (2026-12-21) and the manual w
   `just vt-lib aarch64-macos` builds the archive, also from Linux. libghostty's own ABI manifests
   (`src/terminal/c/abi/`) for `aarch64-macos` and `x86_64-linux-gnu` differ only in `max_alignment`, so both use
   `bindings_linux.rs`.
-- Not checked yet: linking and running. The first run of the workflow answers that; add its result here.
+- **First run on Apple Silicon** (2026-12-22, `macos-15`, run
+  [50922693399](https://github.com/MojangPlsFix/zookeepr/actions/runs/50922693399)): libghostty-vt, the four core crates
+  and the binary build, link and start. A program runs on a PTY with input, output, resize and exit (`tests/pty_smoke.rs`).
+  The daemon starts detached and refuses every client, as intended while it cannot identify the peer's user. So the
+  first step of a port is `getpeereid`: the CLI, the app and the holder's daemon all stop there.
+- `zookeepr-vt`'s `legacy_keys` fails: Alt+A arrives as `a`, not `ESC a`. libghostty treats Option as a character key on
+  macOS by default; the port has to set its option-as-alt setting (a user preference on macOS).
 
 ## Core
 
@@ -33,7 +39,6 @@ Outside those files, in `crates/zookeepr/src` unless named otherwise:
 
 - `term/registry.rs:40`: the `/proc` root is handed down to `Pty::foreground` and `Session::cwd`; it belongs in the
   platform file.
-- `ipc/holder/mod.rs:118` to `:170`: a second copy of the systemd start; `platform::sys_start_detached` replaces it.
 - `crates/zookeepr-proto/src/layout.rs:16`: `SOCKET_MAX_BYTES` is 106; a macOS `sun_path` holds 103 bytes and the NUL.
 - `crates/zookeepr-proto/src/layout.rs:57`: `Platform::detect` calls macOS `Linux`, so it gets the XDG directories.
 - `env/sys.rs:31`, `term/registry.rs:764`: the login shell comes from `/etc/passwd`, which lists no macOS users.
