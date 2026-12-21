@@ -6,7 +6,7 @@
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div};
 
 use super::status::{tab_harness, tab_status};
-use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, not_connected, render::banner_glyph};
+use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, not_connected, paste, render::banner_glyph};
 use crate::conn::env::Update;
 use crate::ui::{test_ids::ui_id, theme};
 use crate::vm::close::{Action, Dialog};
@@ -335,7 +335,12 @@ impl RootView {
 
     /// Opens `path` of environment `env` in the file manager (`explorer.exe`, `xdg-open`).
     fn reveal(&mut self, env: &str, path: &str, cx: &mut Context<Self>) {
-        if let Err(text) = crate::open_path::open(env, path) {
+        let root = self
+            .session
+            .as_ref()
+            .and_then(|s| s.envs.iter().find(|c| c.spec.id == env))
+            .and_then(paste::automount_root);
+        if let Err(text) = crate::open_path::open(env, path, root) {
             self.notice = Some(Notice {
                 kind: NoticeKind::Error,
                 text,

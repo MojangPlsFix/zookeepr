@@ -161,7 +161,7 @@ fn ac_rail_22_hidden_and_docker_desktop_distros_have_no_button() {
     input.hidden = vec!["wsl:Arch".into()];
     assert_eq!(ids(&RailModel::build(&input)), ["native", "wsl:Ubuntu"]);
     // Hidden ids match case-insensitively; `native` and non-wsl ids in the list are not distros.
-    input.hidden = vec!["wsl:ubuntu".into(), "native".into()];
+    input.hidden = vec!["wsl:ubuntu".into(), "native".into(), "wsl:".into()];
     assert_eq!(ids(&RailModel::build(&input)), ["native", "wsl:Arch"]);
     // `my-docker-desktop` is a user distro (D37).
     let mut input = c3();

@@ -85,12 +85,12 @@ pub fn project_target(path: &str, selected: &str) -> (String, String) {
 }
 
 /// A file the app chose (the Edit modal's `Choose image…`, M2.U5) as environment `env` reads it: a WSL distro gets
-/// its Linux path (`C:\x.png` → `/mnt/c/x.png`, [`crate::wsl::windows_to_linux`]); a path it cannot map, and any
-/// path for the native environment, stay as they are.
-pub fn env_file_path(path: &str, env: &str) -> String {
-    match env.strip_prefix("wsl:") {
-        Some(distro) => crate::wsl::windows_to_linux(path, distro, crate::wsl::DEFAULT_AUTOMOUNT_ROOT)
-            .unwrap_or_else(|_| path.to_owned()),
+/// its Linux path over the distro's reported `automount_root` (`C:\x.png` → `/mnt/c/x.png`,
+/// [`crate::wsl::windows_to_linux`]); a path it cannot map, and any path for the native environment, stay as they are.
+pub fn env_file_path(path: &str, env: &str, automount_root: Option<&str>) -> String {
+    let root = automount_root.unwrap_or(crate::wsl::DEFAULT_AUTOMOUNT_ROOT);
+    match crate::vm::wsl_id::distro_of(env) {
+        Some(distro) => crate::wsl::windows_to_linux(path, distro, root).unwrap_or_else(|_| path.to_owned()),
         None => path.to_owned(),
     }
 }
