@@ -1,33 +1,31 @@
 //! What opens a folder in the file manager (M2.U3 "Open in Explorer"): `explorer.exe` with the Windows path on
-//! Windows (a WSL path through the `wslpath -w` mapping: `/mnt/c/x` is `C:\\x`, any other is the distro's share);
-//! `xdg-open` on Linux. Pure; `open_path.rs` runs it. Outside `ui/` and `vm/`, which never name WSL paths (D37).
+//! Windows (a WSL path through [`crate::wsl::linux_to_windows`] over the distro's automount root); `xdg-open` on
+//! Linux. Pure; `open_path.rs` runs it. Outside `ui/` and `vm/`, which never name WSL paths (D37).
 
 use crate::vm::remove::HostOs;
+use crate::vm::wsl_id;
+use crate::wsl;
 
-/// The program and argument that open `path` of environment `env` (`native`, `wsl:<distro>`) in the file manager;
-/// `None` for an environment this host cannot show.
-pub fn reveal(host: HostOs, env: &str, path: &str) -> Option<(&'static str, String)> {
-    match (host, env.strip_prefix("wsl:")) {
-        (HostOs::Windows, None) => Some(("explorer.exe", path.to_owned())),
-        (HostOs::Windows, Some(distro)) => Some(("explorer.exe", wsl_windows_path(distro, path))),
-        (HostOs::Linux, None) => Some(("xdg-open", path.to_owned())),
-        (HostOs::Linux, Some(_)) => None,
-    }
-}
-
-/// `wslpath -w` for `path` in `distro`: a `/mnt/<drive>` path is that drive's, any other the distro's share.
-pub fn wsl_windows_path(distro: &str, path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("/mnt/") {
-        let mut chars = rest.chars();
-        if let Some(drive) = chars.next().filter(char::is_ascii_alphabetic) {
-            let tail = chars.as_str();
-            if tail.is_empty() || tail.starts_with('/') {
-                let tail = tail.trim_start_matches('/').replace('/', "\\");
-                return format!("{}:\\{tail}", drive.to_ascii_uppercase());
-            }
+/// The program and argument that open `path` of environment `env` (`native`, `wsl:<distro>`) in the file manager.
+/// `automount_root` is the one the distro's core reported (default `/mnt/`). An error for an environment this host
+/// cannot show and for a path [`wsl::linux_to_windows`] refuses.
+pub fn reveal(
+    host: HostOs,
+    env: &str,
+    path: &str,
+    automount_root: Option<&str>,
+) -> Result<(&'static str, String), String> {
+    match (host, env.strip_prefix(wsl_id::PREFIX)) {
+        (HostOs::Windows, None) => Ok(("explorer.exe", path.to_owned())),
+        (HostOs::Windows, Some(distro)) => {
+            let root = automount_root.unwrap_or(wsl::DEFAULT_AUTOMOUNT_ROOT);
+            wsl::linux_to_windows(path, distro, root)
+                .map(|windows| ("explorer.exe", windows))
+                .map_err(|e| format!("cannot open {path} of {env}: {e}"))
         }
+        (HostOs::Linux, None) => Ok(("xdg-open", path.to_owned())),
+        (HostOs::Linux, Some(_)) => Err(format!("cannot open {path} of {env} here")),
     }
-    format!("\\\\wsl.localhost\\{distro}{}", path.replace('/', "\\"))
 }
 
 #[cfg(test)]
@@ -39,31 +37,55 @@ mod tests {
         assert_eq!(HostOs::from_os("windows"), HostOs::Windows);
         assert_eq!(HostOs::from_os("linux"), HostOs::Linux);
         assert_eq!(
-            reveal(HostOs::Windows, "native", r"C:\src\z"),
-            Some(("explorer.exe", r"C:\src\z".into()))
+            reveal(HostOs::Windows, "native", r"C:\src\z", None),
+            Ok(("explorer.exe", r"C:\src\z".into()))
+        );
+        // Native paths are passed as they are, whatever they hold.
+        assert_eq!(
+            reveal(HostOs::Windows, "native", r"C:\src\a..\..", Some("/win/")),
+            Ok(("explorer.exe", r"C:\src\a..\..".into()))
         );
         assert_eq!(
-            reveal(HostOs::Windows, "wsl:Ubuntu", "/home/n/src/z"),
-            Some(("explorer.exe", r"\\wsl.localhost\Ubuntu\home\n\src\z".into()))
+            reveal(HostOs::Linux, "native", "/home/n/../z.", None),
+            Ok(("xdg-open", "/home/n/../z.".into()))
         );
         assert_eq!(
-            reveal(HostOs::Linux, "native", "/home/n/z"),
-            Some(("xdg-open", "/home/n/z".into()))
+            reveal(HostOs::Linux, "wsl:Ubuntu", "/home/n/z", None),
+            Err("cannot open /home/n/z of wsl:Ubuntu here".into())
         );
-        assert_eq!(reveal(HostOs::Linux, "wsl:Ubuntu", "/home/n/z"), None);
     }
 
     #[test]
-    fn wslpath_mapping() {
-        assert_eq!(wsl_windows_path("Arch", "/mnt/c/src/z"), r"C:\src\z");
-        assert_eq!(wsl_windows_path("Arch", "/mnt/d"), r"D:\");
-        assert_eq!(wsl_windows_path("Arch", "/mnt/d/"), r"D:\");
-        // Not a drive: the distro's share.
-        assert_eq!(
-            wsl_windows_path("Arch", "/mnt/wsl/x"),
-            r"\\wsl.localhost\Arch\mnt\wsl\x"
-        );
-        assert_eq!(wsl_windows_path("Arch", "/mnt/1/x"), r"\\wsl.localhost\Arch\mnt\1\x");
-        assert_eq!(wsl_windows_path("Arch", "/home/n"), r"\\wsl.localhost\Arch\home\n");
+    fn a_distro_path_maps_over_its_automount_root() {
+        for (root, path, windows) in [
+            (None, "/mnt/c/src/z", r"C:\src\z"),
+            (None, "/mnt/d", "D:\\"),
+            (None, "/mnt/wsl/x", r"\\wsl.localhost\Arch\mnt\wsl\x"),
+            (None, "/home/n", r"\\wsl.localhost\Arch\home\n"),
+            (Some("/mnt/"), "/mnt/c/x", r"C:\x"),
+            (Some("/win/"), "/win/c/x", r"C:\x"),
+            (Some("/win/"), "/mnt/c/x", r"\\wsl.localhost\Arch\mnt\c\x"),
+        ] {
+            assert_eq!(
+                reveal(HostOs::Windows, "wsl:Arch", path, root),
+                Ok(("explorer.exe", windows.into())),
+                "{path} under {root:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_conversion_is_an_error() {
+        for (env, root, path) in [
+            ("wsl:Arch", None, "/home/n/../z"),
+            ("wsl:Arch", None, "/home/n/z."),
+            ("wsl:Arch", Some("/win/"), "/win/c/a /b"),
+            ("wsl:Arch", Some("win"), "/home/n"),
+            ("wsl:Arch", None, r"\\wsl$\Other\x"),
+            ("wsl:", None, "/home/n"),
+        ] {
+            let error = reveal(HostOs::Windows, env, path, root).expect_err(path);
+            assert!(error.starts_with(&format!("cannot open {path} of {env}: ")), "{error}");
+        }
     }
 }

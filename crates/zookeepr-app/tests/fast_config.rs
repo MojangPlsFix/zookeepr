@@ -760,5 +760,8 @@ fn hidden_environments_and_docker_desktop() {
     assert!(c.environments.is_hidden("wsl:Arch"));
     assert!(c.environments.is_hidden("native"));
     assert!(!c.environments.is_hidden("wsl:Ubuntu"));
-    assert!(!c.environments.is_hidden("wsl:arch"), "ids are case-sensitive");
+    assert!(c.environments.is_hidden("wsl:arch"), "distro names ignore case");
+    assert!(c.environments.is_hidden("wsl:Docker-Desktop"));
+    assert!(!c.environments.is_hidden("wsl:my-docker-desktop"));
+    assert!(!c.environments.is_hidden("wsl:"));
 }

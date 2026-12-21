@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
   unseen.
+- A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.
+- In a distro that mounts Windows drives somewhere other than `/mnt/`, choosing an icon image and "Open in Explorer"
+  now use that folder. A path Explorer cannot open safely shows an error instead.
 
 ## [0.1.0-alpha.2] - 2026-12-21
 

@@ -26,6 +26,7 @@ use zookeepr_proto::usage::Provider;
 use crate::icons::Icon;
 
 use super::usage::{fits, provider_id};
+use super::wsl_id;
 
 // Metrics (`ui-spec [metrics.rail]`, logical px at scale 1). The unit tests compare them with the spec file.
 
@@ -65,12 +66,10 @@ const BADGE_MAX: u32 = 9;
 
 /// The native Windows environment's id.
 pub const NATIVE_ID: &str = "native";
-const WSL_PREFIX: &str = "wsl:";
-const DOCKER_DESKTOP: &str = "docker-desktop";
 
 /// The id of a WSL distro's environment (`wsl:<name>`).
 pub fn wsl_env_id(distro: &str) -> String {
-    format!("{WSL_PREFIX}{distro}")
+    format!("{}{distro}", wsl_id::PREFIX)
 }
 
 /// Where an environment is in its life. Connected environments are usable; stopped distros never boot
@@ -169,7 +168,7 @@ impl Default for NativeOs {
 /// An environment's display label (rail tooltip, panel head; AC-RAIL-13, AC-PANEL-02): `WSL · <distro>` for a
 /// `wsl:<distro>` id, else `name` (the native host's name).
 pub fn env_label(id: &str, name: &str) -> String {
-    if id.starts_with(WSL_PREFIX) {
+    if id.starts_with(wsl_id::PREFIX) {
         format!("WSL · {name}")
     } else {
         name.to_string()
@@ -554,20 +553,9 @@ impl RailModel {
     }
 }
 
-fn is_docker_desktop(name: &str) -> bool {
-    name.get(..DOCKER_DESKTOP.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(DOCKER_DESKTOP))
-}
-
 /// Visible environments in order: ids from `order` that exist, then native, then the remaining distros in
 /// discovery order. Each id appears once.
 fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
-    let hidden: BTreeSet<String> = input
-        .hidden
-        .iter()
-        .filter_map(|id| id.strip_prefix(WSL_PREFIX))
-        .map(str::to_ascii_lowercase)
-        .collect();
     let mut seen = BTreeSet::new();
     let mut candidates: Vec<(String, EnvIcon, EnvState, String)> = Vec::new();
     if let Some(state) = input.native {
@@ -579,8 +567,10 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
         ));
     }
     for distro in &input.distros {
-        let key = distro.name.to_ascii_lowercase();
-        if distro.name.is_empty() || is_docker_desktop(&distro.name) || hidden.contains(&key) || !seen.insert(key) {
+        if distro.name.is_empty()
+            || wsl_id::is_hidden(&distro.name, &input.hidden)
+            || !seen.insert(distro.name.to_ascii_lowercase())
+        {
             continue;
         }
         candidates.push((

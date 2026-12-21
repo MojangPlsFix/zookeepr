@@ -458,13 +458,13 @@ Then one review of the merged result, the release checks on the new commit, and 
 - [ ] **Two intermittent failures of the 2026-12-21 nightly** (run 50908339399), fixed at their cause with the items they
   belong to: `attach_repaint::close_reasons` (a viewer missed the `Lost` close reason) and
   `launch_systemd::no_persistent_unit_registered` (the unit was still active 10 s after the stop).
-- [ ] **Unify WSL visibility** (`vm/config.rs`, `vm/rail.rs`, `wsl.rs`). Discovery, rail and connection setup use
+- [x] **Unify WSL visibility** (`vm/config.rs`, `vm/rail.rs`, `wsl.rs`). Discovery, rail and connection setup use
   the same case-insensitive distro policy. Test that a hidden running distro gets no connection but remains
   available for config reload.
-- [ ] **Share the WSL mount context for choosing and pasting files** (`ui/root/editing.rs`, `conn/paste_path.rs`).
+- [x] **Share the WSL mount context for choosing and pasting files** (`ui/root/editing.rs`, `conn/paste_path.rs`).
   Use the selected distro's reported root and the existing converter. Preserve each caller's refusal or fallback
   policy. Test default and custom roots, native paths and same-distro versus foreign-distro paths.
-- [ ] **Reuse WSL path conversion for Explorer reveal** (`reveal_plan.rs`). Use the same mount context and
+- [x] **Reuse WSL path conversion for Explorer reveal** (`reveal_plan.rs`). Use the same mount context and
   converter so `/mnt/c` is not assumed to be a Windows drive in a distro mounted elsewhere. Test ordinary paths,
   a custom root and refused conversions; keep native Explorer and `xdg-open` behavior unchanged.
 - [ ] **Enforce the shared foundations.** CI already tests the GPUI-free view-model boundary
