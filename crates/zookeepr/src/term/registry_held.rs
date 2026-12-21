@@ -72,6 +72,7 @@ impl Terminals {
             kind: match rec.kind {
                 TermKind::Shell => TerminalKind::Shell,
                 TermKind::Agent { .. } | TermKind::Command { .. } => TerminalKind::Command,
+                TermKind::Unknown => TerminalKind::Unknown,
             },
             harness,
             exit: None,

@@ -9,6 +9,7 @@ use zookeepr_proto::mgmt::{CoreStatus, StartClass};
 use zookeepr_proto::msg::CoreEvent;
 
 use super::keeper;
+use crate::agent::harness;
 
 /// The libghostty-vt version the daemon's terminals use (D16).
 pub const GHOSTTY_VERSION: &str = "1.1.0";
@@ -158,6 +159,7 @@ impl DaemonInfo {
             persistence: self.persistence(live),
             warnings: self.warnings.clone(),
             harnesses: Vec::new(),
+            harness_descriptors: harness::descriptors(),
         }
     }
 
@@ -188,6 +190,7 @@ impl DaemonInfo {
             warnings: self.warnings.clone(),
             paths: self.paths.clone(),
             harnesses: Vec::new(),
+            harness_descriptors: harness::descriptors(),
         }
     }
 
@@ -229,7 +232,7 @@ pub fn env_info(platform: Platform, distro: Option<&str>, home: &str, shell: Opt
 pub fn wsl_distro(env: &EnvInfo) -> Option<&str> {
     match env.kind {
         EnvKind::Wsl => env.id.strip_prefix("wsl:"),
-        EnvKind::Native => None,
+        EnvKind::Native | EnvKind::Unknown => None,
     }
 }
 

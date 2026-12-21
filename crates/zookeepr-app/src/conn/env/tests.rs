@@ -68,6 +68,7 @@ fn welcome(persistence: Persistence) -> Item {
         ghostty: "1.1.0".into(),
         features: Vec::new(),
         harnesses: Vec::new(),
+        harness_descriptors: Vec::new(),
         safe_mode: false,
         live_terminals: 0,
         persistence,

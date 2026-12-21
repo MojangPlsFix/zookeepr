@@ -124,7 +124,7 @@ pub fn reconcile_state(rec: &TerminalRec, held: bool) -> Option<TermState> {
                 TermState::Lost
             })
         }
-        TermState::Exited { .. } | TermState::Lost | TermState::Stopped { .. } => None,
+        TermState::Exited { .. } | TermState::Lost | TermState::Stopped { .. } | TermState::Unknown => None,
     }
 }
 

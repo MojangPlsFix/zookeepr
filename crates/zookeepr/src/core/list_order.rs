@@ -107,9 +107,9 @@ impl RecordReply {
 
     /// What is watched while the record is read: the events that change it.
     pub fn watched(self) -> List {
-        match self.kind() {
-            RecordKind::Terminal => List::Terminals,
-            RecordKind::Project | RecordKind::Worktree => List::Projects,
+        match self {
+            RecordReply::NewTerminal | RecordReply::SpawnedAgent => List::Terminals,
+            RecordReply::AddedProject | RecordReply::CreatedWorktree | RecordReply::HiddenWorktree => List::Projects,
         }
     }
 }

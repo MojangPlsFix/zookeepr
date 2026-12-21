@@ -63,6 +63,8 @@ impl Shared {
                 let mut worktrees = guard.as_ref()?.worktrees(None).ok()?.into_iter();
                 serde_json::to_value(worktrees.find(|w| w.id.as_str() == id)?)
             }
+            // Only read off the wire; no reply carries one.
+            RecordKind::Unknown => return None,
         };
         record.ok()
     }

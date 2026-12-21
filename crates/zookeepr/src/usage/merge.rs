@@ -99,7 +99,7 @@ pub fn merge(existing: Option<&Reading>, incoming: Reading, now_ms: i64) -> Read
             held.message = None;
             held
         }
-        Status::Error | Status::Unavailable => after_error(old, incoming, now_ms),
+        Status::Error | Status::Unavailable | Status::Unknown => after_error(old, incoming, now_ms),
     }
 }
 

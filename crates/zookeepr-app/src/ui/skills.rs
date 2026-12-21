@@ -163,6 +163,7 @@ impl SkillsView {
             SkillState::Installed => (Some(Icon::Check), theme::DONE.color),
             SkillState::UpdateAvailable => (Some(Icon::Update), theme::BLOCKED.color),
             SkillState::Modified => (Some(Icon::Modified), theme::MUTED),
+            SkillState::Unknown => (None, theme::MUTED),
         };
         ui_id(
             div()

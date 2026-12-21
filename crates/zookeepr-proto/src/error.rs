@@ -54,6 +54,10 @@ pub enum ErrorCode {
     Unavailable,
     /// Client-side: the socket is unreachable inside a managed terminal (D43).
     SandboxDenied,
+    /// A code a newer build sends: an ordinary failed request whose `message` says what happened. Not in
+    /// [`ErrorCode::ALL`] and never sent.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ErrorCode {

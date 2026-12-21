@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A newer core can be checked, stopped and restarted by this version even when it sends values this version does not
+  know, and the app then skips only the row or event it cannot read instead of reconnecting or emptying a list.
+- Tab titles drop the same invisible characters as status messages (soft hyphen, Arabic letter mark, word joiner
+  and the invisible operators too); zero-width joiners still stay, so joined emoji and Persian or Indic titles show.
 - A tab no longer stays at an old state (for example an agent shown as working after it finished) when the change
   happened while the list of terminals, projects or worktrees was being read, or while a new terminal, agent,
   project or worktree was being announced.

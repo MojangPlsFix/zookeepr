@@ -18,5 +18,7 @@ pub mod notify;
 pub mod skill;
 pub mod statefile;
 pub mod terminal;
+pub mod text;
+pub mod unknown;
 pub mod usage;
 pub mod worktree;

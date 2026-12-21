@@ -50,6 +50,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         TermKind::Shell => (TerminalKind::Shell, None),
         TermKind::Agent { harness, .. } => (TerminalKind::Command, Some(harness.clone())),
         TermKind::Command { .. } => (TerminalKind::Command, None),
+        TermKind::Unknown => (TerminalKind::Unknown, None),
     };
     let program = harness.clone().unwrap_or_else(|| {
         let argv: Vec<OsString> = rec.argv.iter().take(1).map(OsString::from).collect();

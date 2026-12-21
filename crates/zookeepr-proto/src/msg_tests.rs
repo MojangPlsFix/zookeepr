@@ -85,8 +85,11 @@ fn auto_bool_round_trips() {
         assert_eq!(serde_json::from_value::<AutoBool>(wire.clone()).unwrap(), value);
         assert_eq!(serde_json::to_value(value).unwrap(), wire);
     }
-    let err = serde_json::from_value::<AutoBool>(json!("maybe")).unwrap_err();
-    assert!(err.to_string().contains("\"maybe\""), "{err}");
+    assert_eq!(
+        serde_json::from_value::<AutoBool>(json!("maybe")).unwrap(),
+        AutoBool::Auto,
+        "a newer word is left to the probe"
+    );
     assert!(serde_json::from_value::<AutoBool>(json!(1)).is_err());
 }
 
