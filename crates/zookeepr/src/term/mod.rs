@@ -100,6 +100,8 @@ pub trait Watch: Send + Sync {
     fn settle(&self, id: &TermId, launch: u64, retry: Option<&Retry>);
     /// `id` was closed, removed or stopped by the user.
     fn cancel(&self, id: &TermId);
+    /// `id`'s record was made a `pending` shell (a spawned agent the user quit): it starts as soon as it can.
+    fn requeue(&self, id: &TermId);
 }
 
 /// The daemon facts every new terminal needs.

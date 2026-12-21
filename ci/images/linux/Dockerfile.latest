@@ -27,7 +27,7 @@ RUN set -eu; \
         libncurses-dev xz-utils; \
     get() { curl --fail --location --silent --show-error --retry 3 -o "$2" "$1"; echo "$3  $2" | sha256sum --check --strict -; }; \
     get "https://ftp.gnu.org/gnu/bash/bash-${BASH_VERSION}.tar.gz" /tmp/bash.tar.gz "$BASH_SHA256"; \
-    get "https://www.zsh.org/pub/zsh-${ZSH_VERSION}.tar.xz" /tmp/zsh.tar.xz "$ZSH_SHA256"; \
+    get "https://www.zsh.org/pub/old/zsh-${ZSH_VERSION}.tar.xz" /tmp/zsh.tar.xz "$ZSH_SHA256"; \
     get "https://github.com/fish-shell/fish-shell/releases/download/${FISH_VERSION}/fish-${FISH_VERSION}-linux-x86_64.tar.xz" \
         /tmp/fish.tar.xz "$FISH_SHA256"; \
     get "https://github.com/PowerShell/PowerShell/releases/download/v${PWSH_VERSION}/powershell-${PWSH_VERSION}-linux-x64.tar.gz" \

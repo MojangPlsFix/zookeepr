@@ -230,6 +230,32 @@ pub fn uuid_v4(mut bytes: [u8; 16]) -> String {
     )
 }
 
+/// The longest project store name Claude Code uses as is; a longer one it shortens with a hash.
+const CLAUDE_PROJECT_MAX: usize = 200;
+
+/// The file a spawned agent's session `id` keeps in `harness`'s store for the agent started in `cwd`, `claude_dir`
+/// being Claude Code's config dir (Agent decisions 2026-12-21, retest 5): Claude Code's transcript
+/// `<claude_dir>/projects/<cwd, every UTF-16 unit but an ASCII letter or digit as '-'>/<id>.jsonl`, which it writes
+/// only at the session's first message. `None` when zookeepr cannot tell: another harness (omp and Pi open or create
+/// their id, Codex's id comes from its own resume report), or a cwd whose store name Claude Code shortens.
+pub fn session_file(harness: Harness, claude_dir: &std::path::Path, cwd: &str, id: &str) -> Option<std::path::PathBuf> {
+    if harness != Harness::Claude {
+        return None;
+    }
+    let name: String = cwd
+        .chars()
+        .flat_map(|c| {
+            let (keep, units) = if c.is_ascii_alphanumeric() {
+                (c, 1)
+            } else {
+                ('-', c.len_utf16())
+            };
+            std::iter::repeat_n(keep, units)
+        })
+        .collect();
+    (name.len() <= CLAUDE_PROJECT_MAX).then(|| claude_dir.join("projects").join(name).join(format!("{id}.jsonl")))
+}
+
 /// The `harnesses` list of `welcome` / `core.status`: the keys of the harnesses `found` reports installed, in
 /// chooser order.
 pub fn available(found: impl Fn(Harness) -> bool) -> Vec<String> {

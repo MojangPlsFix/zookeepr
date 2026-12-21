@@ -518,7 +518,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
   - Agents: `claude` (U1), `pi` (U2), `codex` that emitted `7577` (U3), and a second `codex` with no registration.
   - A terminal that exited with code 0, and one the user killed.
 - **Steps:**
-  1. **Crash.** `inst.daemon().kill9()`.
+  1. **Crash and terminal loss.** `inst.daemon().kill9_with_holders()` kills the core and its PTY holders.
      - The app dims the screen and shows the disconnected banner (AC-STATE-08).
      - The bridge's stdout reaches EOF and the bridge exits within 1 s (AC-PROTO-35).
      - The stale socket is replaced only by the next lock holder (AC-CORE-06).
@@ -539,7 +539,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
      - `welcome.safe_mode` and `zookeepr status` `core.safe_mode` are true, and lost terminals are `Stopped{safe_mode}` (AC-RESUME-20).
      - The app shows the safe-mode banner (AC-STATE-14). After `advance` past the fallback, it shows reconnect-failed copy while no core runs (AC-STATE-09).
   5. **Resume all.** `click term.banner:safe_mode` action sends `core.resume_all`. Safe mode is left and every lost terminal resumes (AC-RESUME-22). The CLI variant uses `zookeepr agent resume --all`, and `agent resume <t>` resumes a single one (AC-RESUME-23).
-- **Windows:** step 1 uses `TerminateProcess`. No fake `claude.exe` from the old tree is alive when the resume launches (AC-RESUME-24).
+- **Windows:** step 1 terminates the core and PTY holders to model terminal loss. No fake `claude.exe` from the old tree is alive when the resume launches (AC-RESUME-24).
 - **WSL:** step 1 and the resume of step 2 in a real distro (`e2e_04_wsl_crash_resume_full`, WSL1 in CI): `kill -9` of the in-distro core, the app's reconnect starts a new one through the deploy, and the shell and the fake agent resume.
 - **PR fast tier:** steps 1–2 and 4–5; step 3 nightly.
 - **ACs:** AC-CORE-06, AC-PROTO-35, AC-PERSIST-13, AC-PERSIST-14, AC-RESUME-01, AC-RESUME-03, AC-RESUME-06, AC-RESUME-07, AC-RESUME-09, AC-RESUME-10, AC-RESUME-11, AC-RESUME-15, AC-RESUME-16, AC-RESUME-19, AC-RESUME-20, AC-RESUME-22, AC-RESUME-23, AC-RESUME-24, AC-AGENT-23, AC-AGENT-40, AC-STATE-08, AC-STATE-09, AC-STATE-10, AC-STATE-14, AC-STATE-15, AC-STATE-21, AC-STAT-08.
@@ -715,7 +715,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   - (b) **Inbox ConPTY.** `ZOOKEEPR_TEST_CONPTY=inbox`: the welcome warning is `conpty_inbox`, and the environment tooltip says "Status degraded (inbox ConPTY)" (AC-PTY-21, AC-STATE-17).
   - (c) **Close a tab.** Closing a tab whose pwsh started a `zk-test-block` grandchild kills that job tree only; the other tab lives (AC-PTY-23). Ctrl+C reaches the foreground program only (AC-PTY-25).
   - (d) **App killed.** `TerminateProcess` on the app: the app's job closes, the bridges die, and the daemon and terminals live (AC-CORE-34, AC-PROTO-35). The bridge's handles do not keep pipes open (AC-CORE-32).
-  - (e) **Daemon killed.** `TerminateProcess` on the daemon: every terminal tree is gone (AC-CORE-33, AC-PTY-24). The next start resumes without a duplicate `claude.exe` (AC-RESUME-24).
+  - (e) **Core and holder loss.** A core-only kill preserves the terminal tree; terminating the core and PTY holders ends it (AC-CORE-33, AC-PTY-24). The next start resumes without a duplicate `claude.exe` (AC-RESUME-24).
   - (f) **Launcher jobs.** The app runs inside a test outer job with `KILL_ON_JOB_CLOSE` and without `BREAKAWAY_OK`: the native core still starts, outside the app's job but inside the outer one, and reports `persistence:"degraded"` with "won't survive closing" (AC-WSL-11). A bridge started directly in a job without `BREAKAWAY_OK` fails with `breakaway_denied` and never leaves a daemon running (AC-CORE-31); the app's banner for that error is AC-STATE-18.
   - (g) **Harness resolution (M3).** A real `.exe` is preferred over `.cmd` (AC-AGENT-36). An npm shim resolves to its node entry (AC-AGENT-37). Shim-only prompt limits fail closed (AC-AGENT-38). A long prompt works with a real exe (AC-AGENT-39).
   - (h) **Install dir.** The install-dir exe can be replaced while the daemon runs (AC-UPG-02).
@@ -1259,10 +1259,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 513 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 519 |
 | … exercised by at least one E2E journey (§7.2) | 221 |
-| … not in a journey but in a named INT suite INT-01 … INT-07 | 67 |
-| … in neither, assigned below (§7.3) | 225 |
+| … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
+| … in neither, assigned below (§7.3) | 230 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1304,7 +1304,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | INT-04 | AC-AGENT-33, AC-PTY-15, AC-WTREE-14, AC-WTREE-15, AC-WTREE-31, AC-UPG-03, AC-UPG-09, AC-PROTO-15, AC-CLI-07, AC-CLI-38, AC-CORE-50, AC-GIT-04, AC-GIT-16 |
 | INT-05 | AC-PERSIST-05, AC-PERSIST-06, AC-PERSIST-08, AC-PERSIST-14, AC-PERSIST-15, AC-PERSIST-17, AC-PERSIST-18, AC-PERSIST-19, AC-PERSIST-23, AC-PERSIST-26, AC-USE-44 |
 | INT-06 | AC-GIT-01, AC-GIT-02, AC-GIT-03, AC-GIT-06, AC-GIT-07, AC-GIT-08, AC-GIT-09, AC-GIT-10, AC-GIT-11, AC-WTREE-01, AC-WTREE-04, AC-WTREE-05, AC-WTREE-10, AC-WTREE-11, AC-WTREE-13, AC-WTREE-19, AC-WTREE-20 |
-| INT-07 | AC-SHELL-01, AC-SHELL-02, AC-SHELL-03, AC-SHELL-04, AC-SHELL-05, AC-SHELL-06, AC-SHELL-07, AC-SHELL-08, AC-SHELL-09, AC-SHELL-10, AC-SHELL-11, AC-SHELL-12, AC-SHELL-13, AC-SHELL-14, AC-SHELL-16, AC-SHELL-17, AC-SHELL-18, AC-SHELL-19, AC-SHELL-23, AC-SHELL-24, AC-SHELL-25 |
+| INT-07 | AC-SHELL-01, AC-SHELL-02, AC-SHELL-03, AC-SHELL-04, AC-SHELL-05, AC-SHELL-06, AC-SHELL-07, AC-SHELL-08, AC-SHELL-09, AC-SHELL-10, AC-SHELL-11, AC-SHELL-12, AC-SHELL-13, AC-SHELL-14, AC-SHELL-16, AC-SHELL-17, AC-SHELL-18, AC-SHELL-19, AC-SHELL-23, AC-SHELL-24, AC-SHELL-25, AC-SHELL-26 |
 
 ### 7.3 Criteria with `e2e`, `integration`, `windows` or `wsl` verification that no journey covers, and where they run
 
@@ -1314,14 +1314,14 @@ Each of these runs in the test file its criterion names. The suite below owns it
 |---|---|
 | INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-SEC-01, AC-SEC-02 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
-| INT-10 Agents and resume | AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33 |
+| INT-10 Agents and resume | AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35 |
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |
 | INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32, AC-WTREE-33 |
 | INT-13 WSL logic on Linux | AC-WSL-02, AC-WSL-03, AC-WSL-05, AC-WSL-06, AC-WSL-27, AC-WSL-28, AC-WSL-29, AC-WSL-30, AC-WSL-34, AC-WSL-35, AC-WSL-42, AC-WSL-46 |
 | INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
 | INT-15 App-side integration | AC-PKG-16, AC-PKG-17, AC-PKG-18, AC-PROJ-32 |
 | INT-16 Windows platform | AC-ENV-09, AC-PKG-27, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |
-| † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-PKG-28, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11, AC-PKG-29 |
+| † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-PKG-28, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-BUILD-27, AC-BUILD-28, AC-BUILD-29, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11, AC-PKG-29 |
 | † `mutants-pr` and `mutants-canary` jobs, `mutants-nightly.yml` (D18a, §5.5) | AC-BUILD-21, AC-BUILD-22, AC-BUILD-23, AC-BUILD-24, AC-BUILD-25, AC-BUILD-26 |
 | † `release.yml` jobs | AC-BUILD-19, AC-LIC-03, AC-PKG-01, AC-PKG-02, AC-PKG-03, AC-PKG-04, AC-PKG-05, AC-PKG-06, AC-PKG-14, AC-PKG-15, AC-PKG-22 |
 | `dogfood-linux`, `dogfood-windows` jobs (`just dogfood-check`, `docs/dogfooding.md`) | AC-CLI-44, AC-ENV-21, AC-ENV-22 |

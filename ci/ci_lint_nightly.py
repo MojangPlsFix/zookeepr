@@ -21,6 +21,11 @@ ci/ci-lint.py with itself as `lint` (its err/steps_of/runs_on/job_runs/job_artif
                      fails when a needed job did not succeed
   test-weekly-shape  test-weekly.yml exists; `schedule` + `workflow_dispatch` only; job `flake-review` runs
                      ci/flake-review.py and uploads `flake-report` under `if: always()` for 90 days
+  ci-failures-shape  (AC-BUILD-29) ci-failures.yml exists; triggers `schedule`, `workflow_dispatch` and `workflow_run` of
+                     `ci` (`completed`, branches `[main]`) only; top-level `permissions: {}`; its one job `recurring`
+                     runs only for a failed workflow_run, has exactly `contents: read`, `actions: read`, `issues: write`,
+                     checks out with `persist-credentials: false`, names no secret but `github.token`, and runs
+                     ci/ci-failures.py `--selftest` and `--issues`
 """
 import json
 import re
@@ -28,6 +33,7 @@ from pathlib import Path
 
 E2E = "e2e-nightly-shape"
 WEEKLY = "test-weekly-shape"
+FAILURES = "ci-failures-shape"
 
 
 def triggers(lint, rule: str, rel: str, doc) -> None:
@@ -185,8 +191,49 @@ def check_test_weekly(lint, rel: str, doc) -> None:
         lint.err(WEEKLY, f"{rel}: flake-review must upload `flake-report` under `if: always()` with `retention-days: 90`")
 
 
+def check_ci_failures(lint, rel: str, text: str, doc) -> None:
+    def err(msg: str) -> None:
+        lint.err(FAILURES, f"{rel}: {msg}")
+
+    on = doc.get("on", doc.get(True)) or {}
+    if not isinstance(on, dict) or set(on) != {"schedule", "workflow_dispatch", "workflow_run"}:
+        err("triggers must be exactly `schedule`, `workflow_dispatch` and `workflow_run`")
+    run = (on.get("workflow_run") or {}) if isinstance(on, dict) else {}
+    if run.get("workflows") != ["ci"] or run.get("types") != ["completed"] or run.get("branches") != ["main"]:
+        err("`workflow_run` must follow `workflows: [ci]`, `types: [completed]`, `branches: [main]`")
+    if doc.get("permissions") != {}:
+        err("top-level `permissions: {}` is required (the job grants its own)")
+    jobs = doc.get("jobs") or {}
+    job = jobs.get("recurring")
+    if set(jobs) != {"recurring"} or job is None:
+        err("exactly one job, `recurring`, is expected")
+        return
+    if job.get("permissions") != {"contents": "read", "actions": "read", "issues": "write"}:
+        err("job `recurring` must have exactly `contents: read`, `actions: read`, `issues: write`")
+    condition = "".join(str(job.get("if", "")).split())
+    if condition != ("github.event_name!='workflow_run'||"
+                     "(github.event.workflow_run.event=='push'&&github.event.workflow_run.conclusion=='failure')"):
+        err("job `recurring` must run only for a failed main-branch push (or the schedule and dispatch)")
+    for s in lint.steps_of(job):
+        if str(s.get("uses", "")).startswith("actions/checkout@") and \
+                (s.get("with") or {}).get("persist-credentials") is not False:
+            err("checkout must set `persist-credentials: false`")
+    if re.search(r"\$\{\{\s*secrets\.", text):
+        err("no secret may be named; the job uses `github.token`")
+    runs = lint.job_runs(job)
+    if "ci/ci-failures.py --selftest" not in runs or not re.search(r"ci/ci-failures\.py\b[^\n]*--issues", runs):
+        err("job `recurring` must run `ci/ci-failures.py --selftest` and `ci/ci-failures.py … --issues`")
+
+
 def check(lint, pins: dict) -> None:
     root = lint.ROOT
+    path = root / ".github/workflows/ci-failures.yml"
+    if not path.exists():
+        lint.err(FAILURES, ".github/workflows/ci-failures.yml does not exist")
+    else:
+        doc = lint.load_yaml(path)
+        if doc is not None:
+            check_ci_failures(lint, str(path.relative_to(root)), path.read_text(), doc)
     for name, rule in (("e2e-nightly.yml", E2E), ("test-weekly.yml", WEEKLY)):
         path = root / ".github/workflows" / name
         if not path.exists():

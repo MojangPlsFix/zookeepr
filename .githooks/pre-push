@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# pre-push (docs/RULES.md): `just precheck` on this worktree, every CI check that needs no test run (Windows clippy
+# included), about a minute once warm. A push of deletions only skips it; SKIP_ZK_HOOKS=1 skips it.
+set -euo pipefail
+# shellcheck source=.githooks/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+head=
+while read -r local_ref local_sha remote_ref _; do
+    [[ $local_sha =~ ^0+$ || $remote_ref == refs/notes/* ]] && continue
+    head=${head:-$(git rev-parse --verify HEAD)}
+    pushed=$(git rev-parse --verify "${local_sha}^{commit}" 2>/dev/null) || fail "$local_ref does not point to a commit"
+    [[ $pushed == "$head" ]] || fail "check out the commit for $local_ref and push it separately"
+done
+[[ -n $head ]] || exit 0
+git diff --quiet "$head" -- || fail "commit tracked changes before pushing so precheck runs on the pushed commit"
+drop_git_env
+command -v just >/dev/null || fail "\`just\` is not installed (AGENTS.md Getting started)"
+run just precheck

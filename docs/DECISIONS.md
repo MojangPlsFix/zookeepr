@@ -901,6 +901,42 @@ Accepted defaults:
   against a damaged or swapped download, not a compromised release, since `SHA256SUMS` comes from the same release.
   A trusted digest or signature waits for signing (D55).
 
+## User decisions (2026-12-21): agent exit and resume
+
+- A UI-launched agent that exits successfully leaves the tab open in a login shell in the same directory, clearing
+  its agent status and resume records on Windows, WSL and Linux. Nonzero exits keep D41's exited-agent behavior,
+  including early-resume backoff.
+- If a hand-typed Claude session has no available transcript, restore a shell instead. A dedicated Claude tab with
+  a known missing transcript starts a fresh session; an unknown store still lets Claude resolve its own session.
+  OSC 7577 keeps its priority.
+- Returning to a zsh prompt clears a hand-typed agent's stale status and icon, including when a theme replaces the
+  first prompt.
+
+## Agent decisions (2026-12-21): commit rules
+
+From the user's request for commit rules "so things like lint do not fail on GitHub", following pstack's `/correct`
+(fix recurring mistakes at the highest level that works; pair each rule with its enforcer). The ledger is `docs/RULES.md`.
+
+- **Git hooks** (agent; AC-BUILD-27): `just hooks`, `just install-tools`, `ci/agent.sh new` and other Linux recipes
+  install `.githooks/` when no hook path is configured. Pre-commit and pre-merge check staged format, file sizes,
+  acceptance ids, byte-exact line endings, and affected workflow changes. Pre-push runs `just precheck`. The hooks
+  drop inherited `ZOOKEEPR_*` variables and the terminal's bin directory from `PATH`. `SKIP_ZK_HOOKS=1` skips a
+  local run but does not bypass CI.
+- **Pre-push parity** (agent): `just precheck` runs lint, traceability, licence, notice, boundary, mutation-scope
+  and test-policy checks, plus Linux and Windows clippy. The hook checks the outgoing commit, not changes in
+  another branch or uncommitted tracked edits; check out each outgoing commit before pushing it.
+  CI remains authoritative for integration and UI tests.
+  When CI lint requires actionlint, it also requires shellcheck so `run:` scripts are checked locally and on CI.
+- **Acceptance ids** (agent; AC-BUILD-28): `just ac-next AREA` suggests an id above the highest one in the checkout
+  and local and remote-tracking branches. A duplicate fails at commit, merge, or CI.
+- **Recurring failures** (agent; AC-BUILD-29): `ci-failures.yml` runs weekly and on failed `ci.yml` pushes to `main`.
+  Two distinct runs with the same uncovered failure class open or update a tracked issue. A shard or rerun is not a
+  separate occurrence, and hosting infrastructure failures are not actionable. Issues link to the original jobs
+  instead of republishing their logs. Only the automation's own issue is updated. Whoever hits a recurring class
+  adds its enforcer and a ledger row in the same PR.
+- **Test policy** (agent): unit tests that expect a permission failure need to account for root. Test code may not
+  add a literal or constant sleep over 100 ms; existing deliberate exceptions carry a reason beside the code.
+
 ## Agent decisions (2026-12-21): tagline
 
 - **The catchphrase is "Agents run wild. You hold the keys."** (agent, from five candidates; user asked for a cheeky

@@ -146,8 +146,15 @@ fn injection_never_touches_user_settings() {
     fs::create_dir_all(cwd.join(".claude")).unwrap();
     fs::write(cwd.join(".claude/settings.json"), r#"{"model":"opus"}"#).unwrap();
     let before = (snapshot(&user), snapshot(&cwd.join(".claude")));
-    spawn(&inst, &cwd);
-    spawn(&inst, &cwd);
+    for _ in 0..2 {
+        let argv = spawn(&inst, &cwd);
+        assert_eq!(argv[0], "--session-id");
+        let transcript = zookeepr_testkit::fake_harness::claude_transcript(&user, &cwd, &argv[1]);
+        wait_for("the fake Claude transcript", PATIENCE, || {
+            (fs::read(&transcript).ok().as_deref() == Some(b"{}\n")).then_some(())
+        });
+        fs::remove_file(transcript).unwrap();
+    }
     assert_eq!((snapshot(&user), snapshot(&cwd.join(".claude"))), before);
 }
 

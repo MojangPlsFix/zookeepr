@@ -9,6 +9,17 @@ Rules for contributors and coding agents working on zookeepr.
 - Design: `docs/PLAN.md`. Tasks: `docs/ROADMAP.md`. Acceptance: `docs/ACCEPTANCE.md`, `docs/acceptance/*.md`,
   `docs/ui/*`. Test tiers: `docs/testing/E2E.md`.
 - When a criterion is ambiguous or contradicts `DECISIONS.md`, stop and ask. Don't pick silently.
+- A new AC id is the one `just ac-next <AREA>` prints (it reads every branch); `just ac-ids` fails on a duplicate.
+
+## Commit rules (`docs/RULES.md`)
+
+- Git hooks run the CI checks locally: pre-commit (fmt, file sizes, AC ids, byte-exact files, workflow shape) and
+  pre-push (`just precheck`, Windows clippy included). Any `just` recipe installs them; `SKIP_ZK_HOOKS=1` skips one
+  run, and CI still runs everything. Run `just precheck` before handing work off.
+- `docs/RULES.md` pairs every recurring mistake with what enforces it. When a CI failure class recurs (two or more
+  runs: `just ci-failures`, or a `recurring CI failure: <class>` issue), whoever hits it adds an enforcer and its
+  ledger row in the same PR, at the highest level that works: architecture, types, a check that runs before the push,
+  a test; prose here only for judgement calls.
 
 ## Crate boundaries (D14, CI-checked with `cargo tree`)
 

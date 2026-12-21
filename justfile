@@ -45,6 +45,11 @@ _bin_entry := _path_sep + _zk_bin + _path_sep
 # Twice: `replace` takes non-overlapping matches, so the second pass removes an entry the first one left adjacent.
 export PATH := if _zk_bin == "" { env('PATH', '') } else { trim_start_match(trim_end_match(replace(replace(_path_in, _bin_entry, _path_sep), _bin_entry, _path_sep), _path_sep), _path_sep) }
 
+# ---- git hooks (docs/RULES.md) ----------------------------------------------------------------------------------
+# Every recipe run points git at .githooks/ in a checkout of this repository where core.hooksPath is unset (one `git
+# config` call when it is set; `just hooks` does it explicitly). Never fails: outside a git checkout it does nothing.
+_hooks := if os_family() == "windows" { "" } else { shell('git config --get core.hooksPath >/dev/null 2>&1 || { [ -d .githooks ] && [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] && git config --local core.hooksPath .githooks 2>/dev/null && echo "zk-hooks: core.hooksPath set to .githooks (docs/RULES.md; SKIP_ZK_HOOKS=1 skips a hook)" >&2; } || true') }
+
 # ---- Windows dev loop (D17): absolute paths, `appendWindowsPath` may be off ------------------------------------
 export WIN_CMD := "/mnt/c/Windows/System32/cmd.exe"
 export WIN_POWERSHELL := "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -81,11 +86,19 @@ fetch-selftest:
 fetch-selftest:
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/fetch-selftest.ps1
 
-# Install the pinned cargo tools (nextest, mutants) and the unpinned helpers (deny, about, xwin, bindgen-cli).
+# Install the pinned cargo tools (nextest, mutants) and the unpinned helpers (deny, about, xwin, bindgen-cli); point
+# git at the hooks.
 [group('setup')]
-install-tools:
+install-tools: hooks
     cargo install --locked cargo-nextest@={{ NEXTEST_VERSION }} cargo-mutants@={{ CARGO_MUTANTS_VERSION }}
     cargo install --locked cargo-deny cargo-about cargo-xwin bindgen-cli@={{ BINDGEN_CLI_VERSION }}
+
+# Point git at .githooks/: pre-commit runs fmt, file sizes, AC ids and (for workflow changes) ci-lint; pre-push runs
+# `just precheck` (docs/RULES.md). Any recipe does this once where it is unset; SKIP_ZK_HOOKS=1 skips a hook run.
+[group('setup')]
+hooks:
+    @git config --get core.hooksPath >/dev/null || git config --local core.hooksPath .githooks
+    @echo "core.hooksPath = $$(git config --get core.hooksPath) (docs/RULES.md)"
 
 # Install bindgen-cli at its pin only (`just bindgen`, `just bindings-check`; CI's lint-linux job). libclang comes from the OS.
 [group('setup')]
@@ -210,7 +223,7 @@ test-int *args:
         [INT-07]='shell_integration|terminal_env'
         [INT-08]='daemon_lifecycle|lifecycle_daemon|pty_holder|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
         [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
-        [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|resume_program|notify_timeline'
+        [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|resume_program|notify_timeline|resume_fresh|agent_quit'
         [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|security_socket'
         [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
         [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
@@ -221,7 +234,7 @@ test-int *args:
         [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
         [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|concurrent_cli|security_socket'
         [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
-        [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|resume_program|notify_timeline'
+        [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|resume_program|notify_timeline|resume_fresh|agent_quit'
         [usage]='usage_reporter|usage_http|security_network|usage_e2e'
         [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
         [app]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
@@ -265,6 +278,13 @@ test-int *args:
         cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=pass -E "$expr" "${extra[@]}"
     fi
+
+# The test policy of CI's test-policy job (ci/test-policy.py: no retries, no testkit in fast_*, root-safe unit tests,
+# no sleep over 100 ms), its selftest first.
+[group('test')]
+test-policy:
+    {{ python }} ci/test-policy.py --selftest
+    {{ python }} ci/test-policy.py
 
 # E2E journeys (E2E-nn…, --tier fast|full, --seed S, --repeat N, --partition P); the default tier is fast.
 [group('test')]
@@ -312,11 +332,14 @@ e2e *args:
     (($(count "($expr) & !($solo)") == 0)) || batches+=("($expr) & !($solo)")
     (($(count "($expr) & ($solo)") == 0)) || batches+=("($expr) & ($solo)")
     ((${#batches[@]})) || { echo "e2e: no journey matches $expr" >&2; exit 1; }
+    # The unpartitioned selection above must exist, but an individual batch may have no tests in this shard.
+    no_tests=fail
+    ((${#extra[@]} == 0)) || no_tests=pass
     mark=$(ci/holder-audit.sh mark)
     trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
     for ((run = 1; run <= repeat; run++)); do
         for batch in "${batches[@]}"; do
-            "${nextest[@]}" --no-tests=fail -E "$batch" "${extra[@]}" \
+            "${nextest[@]}" --no-tests="$no_tests" -E "$batch" "${extra[@]}" \
                 || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
         done
     done
@@ -757,6 +780,55 @@ lint:
 [group('check')]
 fmt:
     cargo fmt --all
+
+# The pre-push hook (docs/RULES.md): every CI check that needs no test run, cheapest first. fmt, file sizes, AC ids,
+# workflow shape (actionlint and shellcheck required), test policy, traceability, licences, crate boundaries, mutation
+# scope, notices, clippy (Linux, all features) and Windows clippy (cargo-xwin). About a minute once warm.
+[group('check')]
+[unix]
+precheck:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    start=$SECONDS
+    step() {
+        local t=$SECONDS
+        echo "== precheck: $*" >&2
+        "$@" || { echo "precheck: \`$*\` failed (docs/RULES.md)" >&2; exit 1; }
+        echo "   $((SECONDS - t)) s" >&2
+    }
+    step cargo fmt --all -- --check
+    step {{ python }} ci/file-size-check.py
+    step just ac-ids
+    step env CI_LINT_REQUIRE_ACTIONLINT=1 just ci-lint
+    step just test-policy
+    step just e2e-coverage
+    step just ui-coverage
+    step just licenses-check
+    # The rules only: their 30 s selftest proves the checker itself (`just boundary-check`, CI).
+    step ci/boundary-check.sh
+    step just mutants-scope-check
+    step just notices-check
+    step cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+    step just win-check
+    echo "precheck: ok in $((SECONDS - start)) s" >&2
+
+# Every AC id is defined once across docs/acceptance/*.md and docs/ui/ACCEPTANCE.md (ci/ac-ids-check.py, AC-BUILD-28).
+[group('check')]
+ac-ids:
+    {{ python }} ci/ac-ids-check.py --selftest
+    {{ python }} ci/ac-ids-check.py
+
+# The next free AC id of an area (`just ac-next RESUME`): one above every id of it here and on every local and
+# fetched branch, so parallel agents do not claim the same one.
+[group('check')]
+ac-next area:
+    {{ python }} ci/ac-ids-check.py --next {{ area }}
+
+# Failure classes of the last `runs` ci.yml runs against docs/RULES.md (ci/ci-failures.py): flags a class seen on two
+# or more runs that no rule enforces. Needs `gh` signed in; does not write locally.
+[group('check')]
+ci-failures runs="100" *args:
+    {{ python }} ci/ci-failures.py --runs {{ runs }} {{ args }}
 
 # Fast Windows type check from Linux (D17): clippy only, never a distributable build.
 [group('check')]

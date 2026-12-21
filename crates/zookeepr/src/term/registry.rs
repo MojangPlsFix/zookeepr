@@ -408,7 +408,13 @@ impl Terminals {
                     if stored.state != rec.state {
                         return;
                     }
-                    before = Some((stored.state.clone(), stored.retry.clone(), stored.session_ambiguous));
+                    before = Some((
+                        stored.state.clone(),
+                        stored.retry.clone(),
+                        stored.session_ambiguous,
+                        stored.kind.clone(),
+                    ));
+                    stored.kind.clone_from(&rec.kind);
                     stored.argv.clone_from(&launched);
                     stored.size = (cols, rows);
                     stored.state = TermState::Running;
@@ -479,21 +485,26 @@ impl Terminals {
             Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone(), None),
             None => hooks,
         };
-        let as_sink = Arc::clone(&sink) as Arc<dyn Sink>;
-        let session = match self.holders.get() {
-            Some(holders) => Session::spawn_held(id.clone(), &spec, settings.scrollback, hooks, as_sink, holders),
-            None => Session::spawn(id.clone(), &spec, settings.scrollback, hooks, as_sink),
-        };
+        let session = Session::spawn_managed(
+            id.clone(),
+            &spec,
+            settings.scrollback,
+            hooks,
+            sink,
+            self.holders.get().map(Arc::as_ref),
+            note.as_deref(),
+        );
         let session = session.map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
             // Another terminal's change may have recorded the count with this one in it.
             self.host.set_live(&self.running);
             let undone = match &before {
                 None => self.records.remove(&id),
-                Some((state, retry, ambiguous)) => self.records.update(&id, &mut |stored| {
+                Some((state, retry, ambiguous, kind)) => self.records.update(&id, &mut |stored| {
                     stored.state = state.clone();
                     stored.retry.clone_from(retry);
                     stored.session_ambiguous = *ambiguous;
+                    stored.kind.clone_from(kind);
                 }),
             };
             if let Err(undo) = undone {
@@ -505,9 +516,6 @@ impl Terminals {
             watch.started(session.pid());
         }
         self.host.set_live(&self.running);
-        if let Some(note) = note {
-            session.vt().write(note.as_bytes());
-        }
         // The duplicate guard's identity of the direct child (Unix), durable before anyone can crash on it.
         if let Some(pid_start) = crate::pty::sys_pid_start(session.pid())
             && let Err(err) = self

@@ -77,6 +77,7 @@ fn readings_are_served_only_for_an_enabled_provider_while_watched() {
 
     // Watched, but the provider is switched off: nothing is fetched.
     app.ok("app.view", json!({"visible": true, "focused": true}));
+    // sleep: proves an absence on the real core's wall clock (no fetch within the first-fetch delay).
     thread::sleep(SETTLE);
     assert_eq!(claude_calls(&fixture), 0);
     assert!(readings(&mut app).iter().all(|r| r["provider"] != "claude"));
@@ -94,8 +95,10 @@ fn readings_are_served_only_for_an_enabled_provider_while_watched() {
 
     // Unwatched: no further automatic fetch.
     app.ok("app.view", json!({"visible": false, "focused": false}));
+    // sleep: lets a fetch already in flight land before the count is taken.
     thread::sleep(Duration::from_millis(300));
     let seen = claude_calls(&fixture);
+    // sleep: proves an absence on the real core's wall clock (no fetch within the first-fetch delay).
     thread::sleep(SETTLE);
     assert_eq!(claude_calls(&fixture), seen);
 }

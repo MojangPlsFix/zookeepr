@@ -22,6 +22,7 @@ use crate::ipc::hub::Hub;
 use crate::term::spawn::Os;
 
 /// Where an instance's hooks go and where it keeps the notice's state.
+#[derive(Clone)]
 struct Place {
     /// The isolated `ZOOKEEPR_HOME` when the instance may not touch the real home, the user's home, the state dir.
     isolated: Option<PathBuf>,
@@ -48,6 +49,8 @@ pub(crate) struct Hooks {
     state: Arc<Mutex<State>>,
     /// The switches for the worker.
     worker: Option<Sender<bool>>,
+    /// Where the hooks go, for the harness config dirs; `None` for a server that keeps no hooks.
+    place: Option<Place>,
 }
 
 /// The worker's loop: applies each switch received through `apply`, except one a later switch already replaced
@@ -82,6 +85,7 @@ impl Hooks {
             });
         let state = Arc::<Mutex<State>>::default();
         let dir = place.as_ref().map(|place| place.state.clone());
+        let kept = place.clone();
         let worker = place.and_then(|place| {
             let (tx, rx) = mpsc::channel();
             let (state, hub) = (Arc::clone(&state), Arc::clone(&hub));
@@ -101,7 +105,15 @@ impl Hooks {
             hub,
             state,
             worker,
+            place: kept,
         }
+    }
+
+    /// Claude Code's config dir in this environment, where its hook goes and its sessions are kept (it may wait for
+    /// the login shell's environment); `None` for a server that keeps no hooks.
+    pub(crate) fn claude_dir(&self) -> Option<PathBuf> {
+        let place = self.place.as_ref()?;
+        Some(sys::login_roots(place.isolated.as_deref(), &place.home, place.probe.as_deref()).claude)
     }
 
     /// Installs (`on`) or removes the hooks, after any switch set before, unless that was the last thing done.

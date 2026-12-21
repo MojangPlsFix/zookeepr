@@ -1117,6 +1117,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D24; PLAN §Command table (`spawn_failed`)
 - **Milestone:** M1
 
+#### AC-SHELL-26 · zsh marks its first prompt under a theme that sets PS1
+- **Statement:** With a temp-`HOME` `.zshrc` that adds a `precmd` hook after ours setting `PS1='THEME> '` (as Oh My Posh does), the first prompt still emits `133;A` before `THEME> ` (no `133;B` is required there), and every later prompt emits 133 A and B around it. A program that ends before the shell's first prompt (a resumed hand-typed agent, which then `exec`s the login shell) therefore sees its prompt return (AC-AGENT-48).
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/shell_integration.rs::zsh_first_prompt_marked_under_a_theme`
+- **Source:** D21; Agent decisions (2026-12-20) "status of an agent that is gone"; Agent decisions (2026-12-21) "retest 5"
+- **Milestone:** M3
+
 ---
 
 ## Coverage
@@ -1188,6 +1195,6 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr-app/tests/wsl_boot_policy.rs` | AC-WSL-53, 54 | M3.A13 (snapshot writer from M2.D2) |
 | `crates/zookeepr-app/tests/autostart_windows.rs` | AC-WSL-55 | M1.U24 |
 | `docs/checklists/release-evidence.md` (created by M5; the single release and manual evidence file) | AC-WSL-45, 56, 57 | M3 exit and M5.X4 |
-| `crates/zookeepr/tests/shell_integration.rs` | AC-SHELL-01 – 14, 16, 17 | M1.T12 |
+| `crates/zookeepr/tests/shell_integration.rs` | AC-SHELL-01 – 14, 16, 17, 26 | M1.T12 |
 | `crates/zookeepr/tests/terminal_env.rs` | AC-SHELL-18 – 20, 22, 24, 25 | M1.T11 (AC-SHELL-20 with M3.C1) |
 | `crates/zookeepr/src/env/shell.rs` (unit tests) | AC-SHELL-23, 24 | M1.T11 |

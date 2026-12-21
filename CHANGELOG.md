@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Quitting an agent started from the UI keeps its tab open and returns to your login shell in the same folder.
+  A Claude session with a known missing transcript no longer attempts a failing resume. Hand-typed Claude and
+  Codex sessions clear their agent indicator when the shell prompt returns.
+- A restored command tab shows its “not re-run” notice above the new shell prompt.
+
 - One-line install: `irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex` in
   PowerShell, or `curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash` on
   Linux, downloads the latest release, checks it against `SHA256SUMS` and installs it (`ZOOKEEPR_VERSION` picks

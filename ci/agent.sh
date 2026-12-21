@@ -3,7 +3,7 @@
 # so no agent builds against a peer's half-written edit or waits on another build's cargo lock. Compiled
 # dependencies are shared through sccache; the worktree paths are fixed slots so sccache's base dirs never change.
 #
-#   ci/agent.sh new SLOT [BASE]   worktree ../zk-wt/SLOT on branch agent/SLOT from BASE (default HEAD)
+#   ci/agent.sh new SLOT [BASE]   worktree ../zk-wt/SLOT on branch agent/SLOT from BASE (default HEAD), git hooks on
 #   ci/agent.sh env SLOT          print the exports an agent in SLOT runs with (`eval "$(ci/agent.sh env s1)"`)
 #   ci/agent.sh done SLOT         delete the worktree, its target/ and the slot's Windows clone (the branch stays
 #                                 until merged; `git branch -D agent/SLOT` after the merge)
@@ -24,6 +24,8 @@ new)
     [[ ! -e $wt ]] || { echo "agent: $wt exists: ci/agent.sh done $slot first" >&2; exit 1; }
     mkdir -p "$root"
     git -C "$repo" worktree add --quiet -B "agent/$slot" "$wt" "${3:-HEAD}"
+    # The hooks of docs/RULES.md (the setting is shared by every worktree; each runs its own .githooks/).
+    git -C "$wt" config --get core.hooksPath >/dev/null || git -C "$wt" config --local core.hooksPath .githooks
     echo "agent: $wt on agent/$slot at $(git -C "$wt" rev-parse --short HEAD)"
     ;;
 env)

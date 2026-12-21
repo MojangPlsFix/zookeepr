@@ -966,6 +966,35 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D18a (UI pixel tests cover rendering; mutants run only the fast suites); PLAN §Mutation testing; M0.B10 (profile), M2.X2 (filter check)
 - **Milestone:** M2 (the profile itself ships in M0.B10; the filter check is M2.X2)
 
+#### AC-BUILD-27 — Git hooks run the CI checks before a commit and a push
+- **Statement:**
+  - **Installed.** `just hooks`, `just install-tools`, `ci/agent.sh new` and, in a checkout where `core.hooksPath` is unset, any other recipe set `core.hooksPath` to `.githooks`.
+  - **pre-commit** (and **pre-merge-commit**). In a repository with the hooks, each of these stops `git commit` (or a non-conflicting `git merge`) with a message naming it: a staged misformatted Rust file (`cargo fmt --all -- --check`), a Rust file over 32 KB (`ci/file-size-check.py`), a byte-exact (`-text`) file that had CRs at `HEAD` and has none staged, an AC id defined twice (`ci/ac-ids-check.py`, also when each of the two merged branches adds it to a different file); a staged workflow, action or justfile change also runs `just ci-lint`. The same holds in a linked worktree.
+  - **pre-push.** `git push` runs `just precheck` (fmt, file sizes, AC ids, `ci-lint` with actionlint and shellcheck required, `ci/test-policy.py`, `e2e-coverage`, `ui-coverage`, `licenses-check`, the boundary rules, `mutants-scope-check`, `notices-check`, Linux clippy with all features and `just win-check`) and does not push when it fails. The outgoing commit must be checked out with no tracked changes. Annotated tags resolve to their commit. A push of deletions only runs nothing.
+  - **Dogfooding.** No command a hook runs sees a `ZOOKEEPR_*` variable of the environment git was started in, nor `ZOOKEEPR_BIN_DIR` on `PATH`.
+  - **Escape hatch.** `SKIP_ZK_HOOKS=1` skips a hook and says so.
+- **Verify:** integration (CI script); manual (a Windows-only clippy error stops a push, recorded in the PR)
+- **Test:** `ci/tests/hooks.sh` (run by `.github/workflows/ci.yml::test-policy/git hooks`)
+- **Source:** Agent decisions 2026-12-21 (commit rules); docs/RULES.md
+- **Milestone:** M5
+
+#### AC-BUILD-28 — Every AC id is defined once
+- **Statement:** `just ac-ids` fails, naming each `path:line`, when an `AC-<AREA>-<nn>` is defined by more than one table row (`| AC-…`) or heading (`#### AC-…`) across `docs/acceptance/*.md` and `docs/ui/ACCEPTANCE.md`, and passes on the tree. `just ac-next <AREA>` prints one above the highest id of the area defined in the checkout or on any local or remote-tracking branch, and names the branches that already claim ids above the checkout's own.
+- **Verify:** integration (CI script)
+- **Test:** `justfile::ac-ids` (`ci/ac-ids-check.py --selftest` first; run by `.github/workflows/ci.yml::test-policy/ac-ids`)
+- **Source:** Agent decisions 2026-12-21 (commit rules); docs/RULES.md `ac-id-duplicate`
+- **Milestone:** M5
+
+#### AC-BUILD-29 — Recurring CI failure classes open an issue
+- **Statement:**
+  - **Classes.** `ci/ci-failures.py` gives every failed job of the last N runs of a workflow its classes: by failed step name where it says what broke (`fmt` → `rustfmt`, `clippy` in a Windows job → `clippy-windows`, …), else from the job log (`test:<name>` from nextest `FAIL` lines or the panicking file, `missed-mutants`, `compile[-windows]`, the checkers' messages), skipping steps that only repeat other jobs. A class counts once per run, even across jobs and shards.
+  - **Recurring.** A class seen in 2 or more runs is flagged unless a row of `docs/RULES.md` names it (globs allowed) with an enforcer; `infra:*` is never flagged. `just ci-failures [N]` prints the table.
+  - **Issues.** `ci-failures.yml` runs weekly and after a failed `ci.yml` push run on `main`, with top-level `permissions: {}` and a single job holding exactly `contents: read`, `actions: read` and `issues: write`. It opens an issue `recurring CI failure: <class>` per flagged class or updates its own open issue, linking to the job logs without repeating them.
+- **Verify:** integration (CI script, `ci-lint`)
+- **Test:** `ci/ci-failures.py --selftest` (run by `.github/workflows/ci.yml::test-policy/ci-failures selftest` and by `ci-failures.yml`); `justfile::ci-lint` (rule `ci-failures-shape`)
+- **Source:** Agent decisions 2026-12-21 (commit rules); docs/RULES.md
+- **Milestone:** M5
+
 ---
 
 ## PKG — artifacts, installers, autostart and icons (D55, D12, D28a)
@@ -1548,7 +1577,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D12 | Packaging and autostart only | AC-PKG-09, AC-PKG-13, AC-PKG-17, AC-PKG-18, AC-PKG-19, AC-PKG-20, AC-PKG-21, AC-BUD-05 | Tray menu and close-to-tray behaviour are in the UI areas. The isolated-mode autostart location (`<h>/autostart/`) and the `--background` flag are proposed here; PLAN fixes only the behaviour. |
 | D16 | Toolchain pins and link mode | AC-BUILD-01, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-15, AC-BUILD-16, AC-BUD-13 | The exact Zig patch and the Windows link mode are decided in M0. The criteria test against whatever DECISIONS records. |
 | D17 | Native MSVC driven from WSL | AC-BUILD-13, AC-BUILD-17, AC-BUILD-18 | The WSL-driven path needs a Windows host, so it is manual. |
-| D18 | CI and release profile | AC-BUILD-10, AC-BUILD-11, AC-BUILD-12, AC-BUILD-14, AC-BUILD-20, AC-LIC-02, AC-PKG-06 | — |
+| D18 | CI and release profile | AC-BUILD-10, AC-BUILD-11, AC-BUILD-12, AC-BUILD-14, AC-BUILD-20, AC-BUILD-27, AC-BUILD-28, AC-BUILD-29, AC-LIC-02, AC-PKG-06 | AC-BUILD-27 to 29 are the commit rules of Agent decisions 2026-12-21 (`docs/RULES.md`). |
 | D18b | End-to-end and integration tests | AC-BUILD-02 (testkit membership, dev-dependency only, absent from release graphs), AC-BUILD-08 (testkit boundary rule), AC-BUILD-10 (int/e2e/nightly/weekly jobs, `e2e-gate`, no retries), AC-BUILD-19 (hook names absent from release binaries) | Whether the journeys and suites pass is measured by those tests, not by a criterion here: `docs/testing/E2E.md` §7 maps every `e2e`, `integration`, `windows` or `wsl` criterion to a journey or suite, and `just e2e-coverage` (from M2) lints that map. The flake policy (`retries = 0`, quarantine with an issue link and a 2 % cap) is enforced by `test-policy` from M2 and has no criterion of its own. The self-hosted Windows + WSL2 runner is a user action; until it exists the WSL journeys are `human-pending`. |
 | D18a | Mutation testing | AC-BUILD-21 to AC-BUILD-26 | Whether the logic tests are good (mutant kill rate on real modules) is measured by the gate itself, not by a criterion. The criteria test the gate's wiring against fixtures. "Self-validation by the implementation agent" is the Definition of done in `ACCEPTANCE.md`, a process rule with no automated form beyond the PR job. `.cargo/mutants.toml` is the path cargo-mutants reads by default; D18a's `mutants.toml` is that file. |
 | D19 | Licence and notices | AC-LIC-01, AC-LIC-02, AC-LIC-03, AC-LIC-04, AC-LIC-05, AC-LIC-08, AC-LIC-09 | — |
