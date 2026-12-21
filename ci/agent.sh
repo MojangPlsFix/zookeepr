@@ -11,7 +11,8 @@
 # Slots: s1..s12. TMPDIR lives beside the worktrees, not in one: tests that create git repos under TMPDIR must not
 # find the worktree's repository above them.
 set -euo pipefail
-repo=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
+# The main checkout (always listed first), also when this runs inside a slot.
+repo=$(git -C "$(dirname "$0")/.." worktree list --porcelain | sed -n '1s/^worktree //p')
 root=$(dirname "$repo")/zk-wt
 slots=(s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12)
 
@@ -24,6 +25,10 @@ new)
     [[ ! -e $wt ]] || { echo "agent: $wt exists: ci/agent.sh done $slot first" >&2; exit 1; }
     mkdir -p "$root"
     git -C "$repo" worktree add --quiet -B "agent/$slot" "$wt" "${3:-HEAD}"
+    # What `just fetch` downloaded: the Windows check of the pre-push hook builds against it.
+    if [[ -d $repo/third_party ]]; then
+        rsync -a --exclude /zig-cache "$repo/third_party/" "$wt/third_party/"
+    fi
     # The hooks of docs/RULES.md (the setting is shared by every worktree; each runs its own .githooks/).
     git -C "$wt" config --get core.hooksPath >/dev/null || git -C "$wt" config --local core.hooksPath .githooks
     echo "agent: $wt on agent/$slot at $(git -C "$wt" rev-parse --short HEAD)"
