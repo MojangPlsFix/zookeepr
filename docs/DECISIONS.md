@@ -912,7 +912,9 @@ From the user's request for commit rules "so things like lint do not fail on Git
   drop inherited `ZOOKEEPR_*` variables and the terminal's bin directory from `PATH`. `SKIP_ZK_HOOKS=1` skips a
   local run but does not bypass CI.
 - **Pre-push parity** (agent): `just precheck` runs lint, traceability, licence, notice, boundary, mutation-scope
-  and test-policy checks, plus Linux and Windows clippy. CI remains authoritative for integration and UI tests.
+  and test-policy checks, plus Linux and Windows clippy. The hook checks the outgoing commit, not changes in
+  another branch or uncommitted tracked edits; check out each outgoing commit before pushing it.
+  CI remains authoritative for integration and UI tests.
   When CI lint requires actionlint, it also requires shellcheck so `run:` scripts are checked locally and on CI.
 - **Acceptance ids** (agent; AC-BUILD-28): `just ac-next AREA` suggests an id above the highest one in the checkout
   and local and remote-tracking branches. A duplicate fails at commit, merge, or CI.

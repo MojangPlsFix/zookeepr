@@ -111,9 +111,29 @@ if env ZOOKEEPR_SOCKET=/zk/run/core.sock ZOOKEEPR_TERMINAL_ID=t_00000001 ZOOKEEP
 fi
 [[ -s $work/env ]] || bad "the pre-push hook did not run \`just precheck\`: $(cat "$work/err")"
 ! grep -q '^ZOOKEEPR_' "$work/env" || bad "ZOOKEEPR_* reached precheck: $(grep '^ZOOKEEPR_' "$work/env" | tr '\n' ' ')"
-! grep '^PATH=' "$work/env" | tr ':=' '\n\n' | grep -qx "$zkbin" || bad "the zookeepr bin dir stayed on PATH"
+! sed -n 's/^PATH=//p' "$work/env" | tr ':' '\n' | grep -Fxq "$zkbin" || bad "the zookeepr bin dir stayed on PATH"
 rm "$repo/precheck-fails"
 HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin main 2>"$work/err" || bad "a clean push was refused: $(cat "$work/err")"
+
+if HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin right 2>"$work/err"; then
+    bad "a push from the wrong checkout succeeded"
+fi
+grep -q 'check out the commit for refs/heads/right' "$work/err" || bad "the wrong checkout was not diagnosed"
+
+cp "$repo/crates/fx/src/lib.rs" "$work/lib.rs"
+printf '\n// Not part of the pushed commit.\n' >>"$repo/crates/fx/src/lib.rs"
+if HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin main:dirty 2>"$work/err"; then
+    bad "a push with tracked changes succeeded"
+fi
+grep -q 'commit tracked changes before pushing' "$work/err" || bad "the tracked changes were not diagnosed"
+cp "$work/lib.rs" "$repo/crates/fx/src/lib.rs"
+
+git -C "$repo" tag -a hook-check -m "annotated release tag"
+HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin hook-check 2>"$work/err" ||
+    bad "an annotated tag for the checked-out commit was refused: $(cat "$work/err")"
+touch "$repo/precheck-fails"
+HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin :refs/tags/hook-check 2>"$work/err" ||
+    bad "a deletion-only push was refused: $(cat "$work/err")"
 
 if ((fail)); then
     exit 1

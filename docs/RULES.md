@@ -11,9 +11,10 @@ in AGENTS.md only for judgement calls. Method: pstack's `/correct` (cursor/plugi
   `just ci-lint` when a workflow, an action, the justfile or ci-lint itself is staged. `.githooks/pre-merge-commit`
   runs the same on a merge, where two branches' AC ids meet.
 - **pre-push** (`.githooks/pre-push`): `just precheck`, which is every check below that needs no test run, Windows
-  clippy included (`just win-check`, cargo-xwin), in about a minute once warm.
+  clippy included (`just win-check`, cargo-xwin), in about a minute once warm. Check out the outgoing commit with
+  no tracked changes before pushing it, so the checks see what CI will build.
 - **CI**: everything, plus the tests. `ci-failures.yml` groups the failures of the last 100 `ci.yml` runs weekly and
-  after a failed run on `main` (`ci/ci-failures.py`, `just ci-failures [N]` locally) and opens or updates an issue
+  after a failed push to `main` (`ci/ci-failures.py`, `just ci-failures [N]` locally) and opens or updates its issue
   `recurring CI failure: <class>` for every class seen in two or more separate runs that no row below covers.
 
 Any `just` recipe sets `core.hooksPath=.githooks` in a checkout where it is unset (`just hooks` does it explicitly;
