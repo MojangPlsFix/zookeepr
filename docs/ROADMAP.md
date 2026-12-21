@@ -448,7 +448,7 @@ Then one review of the merged result, the release checks on the new commit, and 
   in the core and the app, and a fixture as the alpha writes it. An older build never quarantines or empties a newer file.
 - [ ] **Lists and events keep their order** (Fable review 4). A list reply built while an event is published must not bring
   back the older row in the client. Fix it in the core (`ipc/hub.rs`, `ipc/conn.rs`), once for every client.
-- [ ] **`just test-affected` knows every test target** (Fable review 6): a check that each integration target is in a suite
+- [x] **`just test-affected` knows every test target** (Fable review 6): a check that each integration target is in a suite
   and each suite name exists.
 - [ ] **The client engine runs without the GUI** (Fable review 5). `zookeepr-app/src/conn/` builds and tests without
   `gpui`, and its decisions are in the mutation scope. A second client's shared part is extracted only when it exists.
