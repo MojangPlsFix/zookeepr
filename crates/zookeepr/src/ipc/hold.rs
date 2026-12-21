@@ -13,6 +13,8 @@
 //!   a manual reload lands while an automatic fetch is in flight (E2E-10, AC-USE-33).
 //! - `serve.signals` blocks `core serve` once it serves, before its stop takes SIGTERM, so a TERM lands in the
 //!   window between the socket answering and the drain being reachable (AC-CORE-19).
+//! - `terminal.list`, `project.list` (a list method's name) hold that reply once it is built, before it is queued,
+//!   so a change published meanwhile has to reach the client's copy of the list (AC-PROTO-47).
 //!
 //! [`Holds`] itself names no point: the names, the variable and the wire method exist only with the feature, so
 //! none reaches a release binary (`just no-test-hooks`); there every hold is off.
@@ -125,6 +127,14 @@ impl Holds {
     pub fn before_agent_wait(&self) {
         #[cfg(feature = "test-hooks")]
         self.wait(AGENT_WAIT);
+    }
+
+    /// A list reply of `method` waits here once it is built, before it is queued.
+    pub fn listed(&self, method: &str) {
+        #[cfg(feature = "test-hooks")]
+        self.wait(method);
+        #[cfg(not(feature = "test-hooks"))]
+        let _ = method;
     }
 
     /// `core serve` waits here once it serves, before its stop takes SIGTERM.
