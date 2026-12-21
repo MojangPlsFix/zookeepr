@@ -7,6 +7,7 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 |---|---|
 | test a change, call a task done, run native Windows checks, or fix a missed mutant | `.agents/skills/zk-verify/SKILL.md` |
 | add or change a rule, check, skill or this file, or hit the same mistake or CI failure twice | `.agents/skills/zk-rules/SKILL.md` |
+| add or change a coding-agent harness | `.agents/skills/zk-add-harness/SKILL.md` |
 | start subagents, use worktree slots, merge their work, run the review council, or free disk | `.agents/skills/zk-parallel-agents/SKILL.md` |
 | prepare, tag or repair a release | `.agents/skills/zk-release/SKILL.md` |
 

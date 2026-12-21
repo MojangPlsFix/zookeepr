@@ -18,7 +18,11 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
   test-areas       ci/test-areas.txt (the suites of `just test-int`) matches the targets: every integration target that
                    is not `fast_*`, an `e2e_*` journey or `ui` is in an area (a line not named `INT-nn`), every pattern
                    matches a target, and every area ci/affected.sh picks is declared
-  Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`.
+  harness-names    no production Rust source names a harness of the core's table (`Harness::Claude`, or its key or
+                   OSC 7501 app id compared or matched as a string) outside the core's `agent/` and the app's icon
+                   table (HARNESS_OWNERS): other code asks the harness's `Spec` for the fact it needs
+  Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
+  `// harness-name: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
@@ -45,6 +49,16 @@ LONG_SLEEP = re.compile(rf"sleep\(\s*{DURATION}")
 DURATION_CONST = re.compile(rf"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*(?:std::time::)?Duration\s*=\s*{DURATION}")
 SLEEP_NAMED = re.compile(r"sleep\(\s*([A-Z][A-Z0-9_]*)\s*\)")
 AFFECTED_AREA = re.compile(r"\bint\[([\w-]+)\]=1")
+HARNESS_TABLE = Path("crates/zookeepr/src/agent/harness.rs")
+HARNESS_ROW = re.compile(r"^\s*(\w+) = \w+::SPEC,", re.M)
+HARNESS_IDS = re.compile(r'\bkey:\s*"([^"]+)"|\bapp_ids:\s*&\[([^\]]*)\]')
+# The core's harness module, and where the app says how each looks (its tabs' icon table, its skill rows' icons).
+HARNESS_OWNERS = (
+    "crates/zookeepr/src/agent/",
+    "crates/zookeepr-app/src/vm/tabs.rs",
+    "crates/zookeepr-app/src/vm/tabs/harness.rs",
+    "crates/zookeepr-app/src/vm/skills.rs",
+)
 
 
 def millis(unit: str, num: str) -> int:
@@ -107,6 +121,58 @@ def inline_test_ranges(text: str) -> list[tuple[int, int]]:
     return [(m.start(), block_end(masked, m.end() - 1)) for m in INLINE_TEST.finditer(masked)]
 
 
+def is_test_file(rel: Path) -> bool:
+    return "tests" in rel.parts or rel.parts[1] == "zookeepr-testkit" or \
+        rel.name == "tests.rs" or rel.name.endswith("_tests.rs")
+
+
+def harness_name_patterns(root: Path) -> list[re.Pattern]:
+    """What names a harness, read from the core's table, so that a new harness is covered."""
+    table = root / HARNESS_TABLE
+    variants = HARNESS_ROW.findall(table.read_text(encoding="utf-8"))
+    ids = set()
+    for spec in sorted(table.with_suffix("").glob("*.rs")):
+        for key, apps in HARNESS_IDS.findall(spec.read_text(encoding="utf-8")):
+            ids.update([key] if key else re.findall(r'"([^"]+)"', apps))
+    if not variants or not ids:
+        return []
+    name = rf'"(?:{"|".join(map(re.escape, sorted(ids)))})"'
+    return [
+        re.compile(rf"\bHarness::(?:{'|'.join(variants)})\b"),
+        # Compared: `== "x"`, `!= Some("x")`, `"x" ==`.
+        re.compile(rf"[=!]=\s*(?:Some\()?&?{name}|{name}\)?\s*[=!]="),
+        # Matched: `"x" =>`, `Some("x") | …`, `… | "x"`, `matches!(…, "x")`.
+        re.compile(rf"{name}\)*\s*(?:=>|\|(?!\|))|(?<!\|)\|\s*(?:Some\()?{name}|\bmatches!\([^;]*?{name}"),
+        re.compile(rf"\b(?:eq|eq_ignore_ascii_case|starts_with|ends_with|contains)\(\s*&?{name}\s*\)"),
+    ]
+
+
+def check_harness_names(root: Path, files: list[Path]) -> list[str]:
+    patterns = harness_name_patterns(root)
+    if not patterns:
+        return [f"harness-names: {HARNESS_TABLE}: no harness found in the table: update this rule with it"]
+    problems = []
+    for path in files:
+        rel = path.relative_to(root)
+        if is_test_file(rel) or rel.as_posix().startswith(HARNESS_OWNERS):
+            continue
+        text = path.read_text(encoding="utf-8")
+        # Comments may name harnesses; strings stay, offsets too.
+        code = RUST_NONCODE.sub(
+            lambda m: re.sub(r"[^\n]", " ", m.group()) if m.group().startswith(("//", "/*")) else m.group(), text)
+        tests = inline_test_ranges(text)
+        lines = text.splitlines()
+        found = {code.count("\n", 0, m.start()) for pattern in patterns for m in pattern.finditer(code)
+                 if not any(start <= m.start() < end for start, end in tests)}
+        problems += [
+            f"harness-names: {rel.as_posix()}:{i + 1}: names a harness: ask its `agent::harness::Spec` for the fact "
+            "(add it there if it is missing); the app shows harnesses through `vm::tabs::Harness` (skill "
+            "zk-add-harness)"
+            for i in sorted(found) if not exempt(lines, i, "harness-name")
+        ]
+    return problems
+
+
 def check_no_long_sleep(root: Path, files: list[Path]) -> list[str]:
     problems = []
     for path in files:
@@ -114,8 +180,7 @@ def check_no_long_sleep(root: Path, files: list[Path]) -> list[str]:
         consts = {name: millis(unit, num) for name, unit, num in DURATION_CONST.findall(text)}
         lines = text.splitlines(keepends=True)
         rel = path.relative_to(root)
-        full_test = "tests" in rel.parts or rel.parts[1] == "zookeepr-testkit" or \
-            path.name == "tests.rs" or path.name.endswith("_tests.rs")
+        full_test = is_test_file(rel)
         ranges = [] if full_test else inline_test_ranges(text)
         offset = 0
         for i, line in enumerate(lines):
@@ -319,6 +384,45 @@ def selftest() -> int:
         want = ["`gone` matches no test target", "`old_*` matches no test target", "picks `INT-07`"]
         if len(got) != len(want) or not all(w in p for w, p in zip(want, got)):
             failures.append(f"unresolved names: got {got}")
+        table = root / HARNESS_TABLE
+        table.with_suffix("").mkdir(parents=True)
+        table.write_text("table! {\n    Claude = claude::SPEC,\n    Omp = omp::SPEC,\n}\n")
+        (table.with_suffix("") / "claude.rs").write_text('key: "claude",\napp_ids: &["claude-code"],\n')
+        (table.with_suffix("") / "omp.rs").write_text('key: "omp",\napp_ids: &["omp", "oh-my-pi"],\n')
+        seeded = root / "crates/zookeepr/src/ipc/seeded.rs"
+        seeded.parent.mkdir(parents=True)
+        seeded.write_text(
+            'fn a(h: Harness) { if h == Harness::Claude {} }\n'
+            'fn b(k: &str) { if k != "omp" {} }\n'
+            'fn c(k: Option<&str>) { if k == Some("claude") {} }\n'
+            'fn d(a: &str) -> u8 { match a { "claude-code" => 1, _ => 0 } }\n'
+            'fn e(a: &str) -> bool { matches!(a, "x" | "oh-my-pi") }\n'
+            'fn f(a: &str) -> bool { a.starts_with("claude") }\n'
+            '// Claude: Harness::Claude, "omp" == x\n'
+            '/* "claude" => */ fn g() -> (&\'static str, Provider) { ("claude", Provider::Claude) }\n'
+            'fn h(t: Target) -> &\'static str { match t { Target::Claude => "claude", _ => "omp" } }\n'
+            '// harness-name: a usage provider, not a harness\n'
+            'fn i(p: &str) -> bool { p == "claude" }\n'
+            '#[cfg(test)]\nmod tests {\n    fn t() { let h = Harness::Omp; }\n}\n'
+            'fn j(s: Harness) { let _ = (s, Harness::Omp); }\n'
+        )
+        (root / "crates/zookeepr/src/ipc/seeded_tests.rs").write_text("fn t() { let h = Harness::Claude; }\n")
+        (table.with_suffix("") / "claude_launch.rs").write_text("fn f() { let h = Harness::Claude; }\n")
+        app = root / "crates/zookeepr-app/src/vm"
+        (app / "tabs").mkdir(parents=True)
+        (app / "tabs.rs").write_text("fn t() { let h = Harness::Claude; }\n")
+        (app / "tabs/harness.rs").write_text("fn t() { let h = Harness::Omp; }\n")
+        (app / "jump.rs").write_text("fn t() { let h = Harness::Omp; }\n")
+        got = check_harness_names(root, test_sources(root))
+        where = sorted(re.search(r"(\S+:\d+):", p).group(1) for p in got)
+        want = ["crates/zookeepr-app/src/vm/jump.rs:1"]
+        want += [f"crates/zookeepr/src/ipc/seeded.rs:{n}" for n in (1, 16, 2, 3, 4, 5, 6)]
+        if where != want:
+            failures.append(f"harness-names flagged {where}, expected {want}")
+        table.write_text("pub enum Harness {}\n")
+        got = check_harness_names(root, test_sources(root))
+        if len(got) != 1 or "no harness found" not in got[0]:
+            failures.append(f"harness-names with an unreadable table: got {got}")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -335,6 +439,7 @@ def main() -> int:
     problems += check_unit_root_safe(ROOT, unit_tier_files(ROOT, metadata))
     problems += check_no_long_sleep(ROOT, test_sources(ROOT))
     problems += check_test_areas(ROOT, metadata)
+    problems += check_harness_names(ROOT, test_sources(ROOT))
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:

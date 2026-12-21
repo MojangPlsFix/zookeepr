@@ -43,7 +43,7 @@ pub struct PasteTarget {
     pub shell: ShellKind,
     /// Set for a terminal in a WSL distro: the app's Windows paths are translated into it.
     pub wsl: Option<WslTarget>,
-    /// The harness in front ([`harness_of`]), for the image route.
+    /// The harness in front ([`crate::vm::status::harness_of`]): its input box takes paths its own way.
     pub harness: Option<Harness>,
     /// The terminal's core takes `terminal.put_file`.
     pub takes_files: bool,
@@ -91,19 +91,6 @@ fn windows_shell(shell: &str) -> ShellKind {
     }
 }
 
-/// The harness in front of a tab: the agent tab's own (`harness`, a wire key), else the program that reports
-/// OSC 7501 status (`app`: `claude-code`, `codex`, `omp`/`oh-my-pi`, `pi`). `None` for anything else.
-pub fn harness_of(harness: Option<&str>, app: Option<&str>) -> Option<Harness> {
-    let from_key = harness.and_then(Harness::from_id).filter(|h| *h != Harness::Shell);
-    from_key.or_else(|| match app? {
-        "claude-code" => Some(Harness::Claude),
-        "codex" => Some(Harness::Codex),
-        "omp" | "oh-my-pi" => Some(Harness::Omp),
-        "pi" => Some(Harness::Pi),
-        _ => None,
-    })
-}
-
 /// What a paste chord does with the clipboard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Clip {
@@ -141,25 +128,15 @@ pub enum ImageRoute {
     ForwardKey,
 }
 
-/// The route of a clipboard image for `harness` in a terminal whose core does or does not take files. Every
-/// supported harness takes a pasted image path, so the path is the route wherever the core can hold the file;
-/// an older core leaves the image to the program's own clipboard key, as before (DECISIONS "Image paste per
-/// harness" has the table and its sources):
-/// - Claude Code attaches a pasted image path (its drag-and-drop) and reads the clipboard only on `Ctrl+V` (Linux,
-///   WSL) or `Alt+V` (Windows, WSL), where WSL's BMP clipboard image fails (anthropics/claude-code#61609).
-/// - Codex attaches a pasted single image path (`paste_input.rs` `copy_pasted_image_path`, shlex-unquoted).
-/// - omp attaches pasted image paths (#3506) and reads the clipboard on its own key too.
-/// - Pi's own image paste saves the image and inserts its path, which the model reads with its `read` tool: a
-///   pasted path is the same.
-/// - Anything else (a shell, an unknown program) gets the path too: a usable argument.
-pub fn image_route(harness: Option<Harness>, takes_files: bool) -> ImageRoute {
-    if !takes_files {
-        return ImageRoute::ForwardKey;
-    }
-    match harness {
-        Some(Harness::Claude | Harness::Codex | Harness::Omp | Harness::Pi | Harness::Shell) | None => {
-            ImageRoute::PastePath
-        }
+/// The route of a clipboard image in a terminal whose core does or does not take files. Every harness takes a
+/// pasted image path (DECISIONS "Image paste per harness"; each harness's file in the core's `agent/harness/` has
+/// how and its source), and so does any other program, so whatever is in front (`_harness`) the path is the route
+/// wherever the core can hold the file. An older core leaves the image to the program's own clipboard key.
+pub fn image_route(_harness: Option<Harness>, takes_files: bool) -> ImageRoute {
+    if takes_files {
+        ImageRoute::PastePath
+    } else {
+        ImageRoute::ForwardKey
     }
 }
 

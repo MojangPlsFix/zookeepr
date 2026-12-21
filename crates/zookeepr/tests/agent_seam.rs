@@ -54,6 +54,11 @@ fn a_fifth_harness_launches_reports_is_listed_takes_an_image_and_resumes() {
     let spawned = ok(&inst, &["agent", "spawn", KEY, "--cwd", &cwd, "--prompt", "P"]);
     let t = spawned["terminal"]["id"].as_str().unwrap().to_owned();
     let session = spawned["session_id"].as_str().unwrap().to_owned();
+    let described = json!({"key": KEY, "name": "Test Harness"});
+    assert!(
+        status["harness_descriptors"].as_array().unwrap().contains(&described),
+        "{status}"
+    );
     let launch = wait_for("the launch", PATIENCE, || launches(&inst, &t).first().cloned());
     assert_eq!(argv(&launch), [KEY, "--session-id", &session, "--", "P"]);
 
