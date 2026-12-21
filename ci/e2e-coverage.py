@@ -117,8 +117,8 @@ def platforms_of(test: dict) -> set[str]:
     return {p.strip() for p in test.get("platforms", "").split(",") if p.strip()}
 
 
-def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str], int]:
-    """(problems, pending notes, criteria whose pointer nothing proves)."""
+def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str], list[int]]:
+    """(problems, pending notes, [criteria nothing proves, criteria partly proven])."""
     problems: list[str] = []
     pending: list[str] = []
     roadmap = (root / "docs/ROADMAP.md").read_text(encoding="utf-8")
@@ -132,7 +132,7 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str], 
     cited73 = {a for acs in table73.values() for a in acs} | set(AC_ID.findall("\n".join(section(lines, "### 7.3", "## "))))
 
     known = core | ui
-    pointer_problems, unproven = test_pointers.check(root, known)
+    pointer_problems, *unproven = test_pointers.check(root, known)
     problems += pointer_problems
     for ac in sorted(cited72 | cited73):
         if ac not in known:
@@ -227,7 +227,7 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str], 
     return problems, pending, unproven
 
 
-def report(problems: list[str], pending: list[str], unproven: int, current: int) -> int:
+def report(problems: list[str], pending: list[str], unproven: list[int], current: int) -> int:
     for p in pending:
         print(f"e2e-coverage: pending: {p}")
     for p in problems:
@@ -235,8 +235,8 @@ def report(problems: list[str], pending: list[str], unproven: int, current: int)
     if problems:
         print(f"e2e-coverage: {len(problems)} problem(s) at M{current}", file=sys.stderr)
         return 1
-    print(f"e2e-coverage: ok at M{current} ({len(pending)} pending, {unproven} criteria with an unproven Test pointer in "
-          f"{test_pointers.ALLOW})")
+    print(f"e2e-coverage: ok at M{current} ({len(pending)} pending; {unproven[0]} criteria unproven and {unproven[1]} "
+          f"partly proven, {test_pointers.ALLOW})")
     return 0
 
 
@@ -366,6 +366,9 @@ def selftest() -> int:
     entry = "AC-CORE-03 `justfile::gone-recipe`".replace("`", "")
     run(pointer("`justfile::gone-recipe`", f"{entry}  # nothing yet\n"), None)
     run(pointer("`justfile::a-recipe`", f"{entry}  # nothing yet\n"), "pointers: ci/test-pointer-allow.txt")
+    run(pointer("`justfile::a-recipe` (partly)", "AC-CORE-03 partial  # half\n"), None)
+    run(pointer("`justfile::a-recipe` (partly)"), "pointers: AC-CORE-03: Test says")
+    run(pointer("`justfile::a-recipe`", "AC-CORE-03 partial  # half\n"), "pointers: ci/test-pointer-allow.txt: `AC-CORE-03 partial`")
     wsl_ticked = {"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", f"- [x] **{WSL_TASK}** WSL jobs\n")}
     run(wsl_ticked, "journey: E2E-20 (M1, reached) has no e2e_20_* test")
     run(wsl_ticked, "journey: E2E-03 (M1, reached) has no test for ['wsl']")

@@ -9,9 +9,11 @@ A pointer is a backticked token of the Test bullet or column that looks like a f
   `justfile::recipe`, `just x`     the justfile has that recipe
   `file.sh::name`, `file.ps1::name` the script names it
   `file.md#anchor`, `file.md::anchor`, `file.md §Title`   the document has that heading
-Other backticked words (rule names, variables, flags) are not pointers. Criteria nothing proves yet are listed with
-their pointer in ci/test-pointer-allow.txt (`AC-ID pointer  # why`), which only shrinks: an entry whose pointer
-resolves, or is gone from its criterion, is a violation.
+Other backticked words (rule names, variables, flags) are not pointers. ci/test-pointer-allow.txt lists the criteria
+no test fully proves, and only shrinks:
+  `AC-ID pointer  # why`   nothing proves the statement, and its Test still names something that does not exist; an
+                           entry whose pointer resolves, or is gone from its criterion, is a violation
+  `AC-ID partial  # gap`   Test names what proves part of it and says `(partly`; the two go together
 """
 import re
 from pathlib import Path
@@ -19,6 +21,7 @@ from pathlib import Path
 from coverage_common import withdrawn
 
 ALLOW = "ci/test-pointer-allow.txt"
+PARTLY = "partial"
 ROOTS = ("crates", ".github", "ci", "dist", "docs", "scripts")
 TOKEN = re.compile(r"`([^`]+)`(?:\s*§\s*([^;,`(|]+))?")
 FILE = re.compile(r"(\.(rs|sh|ps1|py|yml|toml|md|json)$)|^justfile$")
@@ -131,8 +134,8 @@ def broken(tree: Tree, path: str | None, names: list[str], section: str) -> str 
     return None
 
 
-def check(root: Path, criteria: dict[str, dict]) -> tuple[list[str], int]:
-    """(problems, number of criteria with an allowlisted pointer)."""
+def check(root: Path, criteria: dict[str, dict]) -> tuple[list[str], int, int]:
+    """(problems, criteria nothing proves, criteria partly proven)."""
     allow_path = root / ALLOW
     allowed: set[tuple[str, str]] = set()
     problems = []
@@ -147,6 +150,11 @@ def check(root: Path, criteria: dict[str, dict]) -> tuple[list[str], int]:
             else:
                 allowed.add(key)
     tree = Tree(root)
+    partly = {ac for ac, written in allowed if written == PARTLY}
+    allowed -= {(ac, PARTLY) for ac in partly}
+    marked = {ac for ac, c in criteria.items() if not withdrawn(c) and "(partly" in c.get("test", "")}
+    problems += [f"pointers: {ac}: Test says `(partly`, so list `{ac} partial` and the gap in {ALLOW}" for ac in sorted(marked - partly)]
+    problems += [f"pointers: {ALLOW}: `{ac} partial`, but its Test does not say `(partly`; remove it" for ac in sorted(partly - marked)]
     used = set()
     for ac, c in sorted(criteria.items()):
         if withdrawn(c):
@@ -162,4 +170,4 @@ def check(root: Path, criteria: dict[str, dict]) -> tuple[list[str], int]:
                                 f"`{ac} {written}` in {ALLOW} if nothing does")
     for ac, written in sorted(allowed - used):
         problems.append(f"pointers: {ALLOW}: `{ac} {written}` resolves now or is no longer that criterion's; remove it")
-    return problems, len({ac for ac, _ in used})
+    return problems, len({ac for ac, _ in used}), len(partly & marked)
