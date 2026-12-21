@@ -9,13 +9,11 @@
 
 use crate::vm::close::{Action, Dialog};
 use crate::vm::tabs::Harness;
+use crate::vm::wsl_id::{self, DEFAULT_AUTOMOUNT_ROOT};
 
 /// What ESC becomes in pasted text: the visible SYMBOL FOR ESCAPE (Orca), so no pasted sequence (a nested
 /// `ESC[20ESC[201~1~` included) can end the bracketed paste early or drive the terminal.
 pub const ESC_SHOWN: char = '\u{241B}';
-
-/// A distro's automount root when its core does not report one (`/etc/wsl.conf` default).
-const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";
 
 /// The name an image paste suggests for its file; the daemon makes it unique in the terminal's files dir.
 pub const IMAGE_NAME: &str = "image.png";
@@ -63,13 +61,10 @@ impl PasteTarget {
         harness: Option<Harness>,
         takes_files: bool,
     ) -> PasteTarget {
-        let wsl = env
-            .strip_prefix("wsl:")
-            .filter(|d| !d.is_empty())
-            .map(|distro| WslTarget {
-                distro: distro.to_owned(),
-                automount_root: automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned(),
-            });
+        let wsl = wsl_id::distro_of(env).map(|distro| WslTarget {
+            distro: distro.to_owned(),
+            automount_root: automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned(),
+        });
         let shell = if wsl.is_some() || !host_windows {
             ShellKind::Posix
         } else {

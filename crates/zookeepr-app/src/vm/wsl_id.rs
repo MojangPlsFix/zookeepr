@@ -1,8 +1,11 @@
-//! WSL environment ids (`wsl:<distro>`), distro name comparison and which distros are shown (D37): the one rule that
-//! discovery (`wsl.rs`), the rail and `[environments] hidden` share. Pure string work.
+//! WSL environment ids (`wsl:<distro>`), distro name comparison, which distros are shown (D37: the one rule that
+//! discovery (`wsl.rs`), the rail and `[environments] hidden` share) and the default automount root. Pure string work.
 
 /// What a distro's environment id starts with.
 pub const PREFIX: &str = "wsl:";
+
+/// A distro's automount root when its core does not report one (`/etc/wsl.conf` `[automount] root`).
+pub const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";
 
 /// Docker Desktop's internal distros start with this (`ui-spec.toml` `[environments] always_hidden_prefix`).
 const DOCKER_DESKTOP_PREFIX: &str = "docker-desktop";
