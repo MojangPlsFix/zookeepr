@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# pre-merge-commit (docs/RULES.md): a merge gets the pre-commit checks; two branches' AC ids first meet here.
+exec "$(dirname "$0")/pre-commit" "$@"

@@ -901,6 +901,40 @@ Accepted defaults:
   against a damaged or swapped download, not a compromised release, since `SHA256SUMS` comes from the same release.
   A trusted digest or signature waits for signing (D55).
 
+## Agent decisions (2026-12-21): commit rules
+
+From the user's request for commit rules "so things like lint do not fail on GitHub", following pstack's `/correct`
+(fix each recurring mistake class at the highest level that works; keep a table pairing each rule with its enforcer).
+The ledger is `docs/RULES.md`; the evidence is the failed CI runs since 2026-12-14 and the fix-up commits.
+
+- **Git hooks, installed by every recipe** (agent; AC-BUILD-27): `.githooks/` via `core.hooksPath`, set by
+  `just hooks`, `just install-tools`, `ci/agent.sh new` and by any recipe in a checkout where it is unset (one `git
+  config` read otherwise; never on Windows, where the clones are sync targets). pre-commit takes seconds (fmt when Rust
+  is staged, file sizes, AC ids, byte-exact CRs, ci-lint for workflow changes); pre-merge-commit runs it for merges;
+  pre-push runs `just precheck`. The hooks drop every `ZOOKEEPR_*` variable, `ZOOKEEPR_HOME` included (no check needs
+  an instance), and the terminal's bin dir from `PATH`. `SKIP_ZK_HOOKS=1` skips a run; CI still runs everything.
+- **`just precheck` is CI minus the tests** (agent): fmt, file sizes, AC ids, `ci-lint` with actionlint and shellcheck
+  required, test policy, traceability, licences, boundary rules (the checker's own selftest stays in
+  `just boundary-check` and CI), mutation scope, notices, Linux clippy with `--all-features` (a superset of CI's default
+  features) and Windows clippy through cargo-xwin (`just win-check`: 77 s cold, seconds warm), so `#[cfg(windows)]`
+  clippy and build errors stop the push from Linux. Windows-only test failures still need `ci/win.sh` or CI.
+- **AC ids are claimed from every branch** (agent; AC-BUILD-28): `just ac-next <AREA>` returns one above the highest
+  id in the checkout and on every local and remote-tracking branch; a duplicate fails at commit, at the merge and in
+  CI (`test-policy/ac-ids`).
+- **Recurring failures open issues** (agent; AC-BUILD-29): `ci-failures.yml` (weekly and after a failed `ci.yml` run
+  on `main`; `permissions: {}` with one job of `contents: read`, `actions: read`, `issues: write`) classifies the last
+  100 runs. A class counts once per run and recurs at two; one without an enforcer
+  in `docs/RULES.md` gets an issue `recurring CI failure: <class>`, and per-test classes (`test:<name>`) do too.
+  GitHub's own failures (`infra:*`) are never flagged. AGENTS.md: whoever hits a recurring class adds its enforcer and
+  ledger row in the same PR.
+- **Two new test-policy rules** (agent): `unit-root-safe` (no permission-bit IO failure in unit-tier code without a root
+  check; CI runs the unit tier as root) and `no-long-sleep` (no literal or `const` sleep over 100 ms in test code).
+  Exceptions carry `// root-safe: <reason>` or `// sleep: <reason>` on or above the line; the four existing long sleeps
+  (two absence checks and an in-flight wait in `usage_wired.rs`, the orphan bound of `single_instance.rs`) carry one.
+- **ci-lint requires shellcheck beside actionlint** (agent): with `CI_LINT_REQUIRE_ACTIONLINT=1` (CI, `just precheck`,
+  the pre-commit hook) a missing shellcheck is an error, since actionlint otherwise skips the `run:` script findings
+  that then failed only in CI.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

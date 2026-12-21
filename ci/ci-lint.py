@@ -5,7 +5,7 @@ Checks .github/workflows/*.yml and .github/actions/*/action.yml. Later tasks ext
 M2.X2: mutants-nightly-shape, M5.B1/B4: release-shape and ui-smoke in ci/ci_lint_release.py, M5.B6: e2e-gate, M5.X6:
 release-mutation-gate). Every violation prints `ci-lint: <rule>: <message>`.
 Needs python3 and `yq` (mikefarah, preinstalled on GitHub runners) to read YAML; runs `actionlint` when installed
-(CI_LINT_REQUIRE_ACTIONLINT=1 makes a missing actionlint an error).
+(CI_LINT_REQUIRE_ACTIONLINT=1 makes a missing actionlint or shellcheck an error; CI's deny job and `just precheck` set it).
 
 Rules:
   yaml-parses            every workflow and action file parses (and passes actionlint when available)
@@ -69,6 +69,7 @@ Rules:
   smoke-packages         smoke-2204 (and release.yml's smoke-linux) runs `ci/smoke-2204.sh cli` (the static `zookeepr
                          --version`) before it installs ci/runtime-packages.txt (ci/ci_lint_release.py)
   release-shape, ui-smoke  release.yml and the `--smoke` runs (M5.B1, M5.B4): see ci/ci_lint_release.py
+  ci-failures-shape      (AC-BUILD-29) ci-failures.yml: least privileges, triggers, ci/ci-failures.py; see ci/ci_lint_nightly.py
   ci-image               ci/images/linux/Dockerfile is `FROM` a pinned `ubuntu:22.04@sha256:` and installs with
                          ci/provision-linux.sh (its package lists exist); ci-image.yml (`packages: write`) builds its `ci` and
                          `smoke` targets into the repository of ci.yml's images and triggers on every file ci/image-inputs.sh
@@ -172,8 +173,9 @@ def check_workflow_generic(rel: str, text: str, doc, recipes: set) -> None:
     check_uses(rel, doc)
     check_continue_on_error(rel, doc)
     conc = doc.get("concurrency")
-    if not isinstance(conc, dict) or conc.get("cancel-in-progress") is not True:
-        err("concurrency", f"{rel}: needs top-level `concurrency` with `cancel-in-progress: true`")
+    cancel = False if rel == ".github/workflows/ci-failures.yml" else True
+    if not isinstance(conc, dict) or conc.get("cancel-in-progress") is not cancel:
+        err("concurrency", f"{rel}: needs top-level `concurrency` with `cancel-in-progress: {str(cancel).lower()}`")
     for name, job in (doc.get("jobs") or {}).items():
         if "ubuntu-22.04" in runs_on(job):
             err("no-22.04-runner", f"{rel}: job {name} runs on ubuntu-22.04 (use ubuntu-24.04 and a pinned container)")
@@ -772,12 +774,18 @@ def check_nextest() -> None:
 
 def run_actionlint(files: list) -> None:
     exe = shutil.which("actionlint")
+    required = os.environ.get("CI_LINT_REQUIRE_ACTIONLINT") == "1"
     if not exe:
-        if os.environ.get("CI_LINT_REQUIRE_ACTIONLINT") == "1":
-            err("yaml-parses", "actionlint is required here (CI_LINT_REQUIRE_ACTIONLINT=1) but not installed")
+        if required:
+            err("yaml-parses", "actionlint is required here (CI_LINT_REQUIRE_ACTIONLINT=1) but not installed "
+                "(https://github.com/rhysd/actionlint, the version ci.yml's deny job pins)")
         else:
             print("ci-lint: actionlint not installed, skipping its checks", file=sys.stderr)
         return
+    # actionlint silently skips the shellcheck pass of `run:` scripts when shellcheck is missing (SC2012 and
+    # SC2086 then failed only in CI, docs/RULES.md `workflow-shape`).
+    if required and not shutil.which("shellcheck"):
+        err("yaml-parses", "shellcheck is required with actionlint (CI_LINT_REQUIRE_ACTIONLINT=1) but not installed")
     r = subprocess.run([exe, "-no-color", *map(str, files)], capture_output=True, text=True, cwd=ROOT)
     if r.returncode != 0:
         for line in (r.stdout + r.stderr).strip().splitlines():

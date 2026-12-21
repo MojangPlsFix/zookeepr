@@ -841,6 +841,14 @@ jobs:
         run: just e2e-coverage
       - name: ui-coverage
         run: just ui-coverage
+      # docs/RULES.md: AC ids defined once (AC-BUILD-28), the git hooks block what they promise (AC-BUILD-27), the
+      # recurring-failure classifier on canned logs (AC-BUILD-29).
+      - name: ac-ids
+        run: just ac-ids
+      - name: git hooks
+        run: bash ci/tests/hooks.sh
+      - name: ci-failures selftest
+        run: python3 ci/ci-failures.py --selftest
       # The int + e2e quarantine policy (testing/E2E.md §5.6, M2.B1) and the selftests of the nightly tooling
       # (e2e-nightly.yml, test-weekly.yml). With entries, the 2 % cap counts the int + e2e tests of linux's bundle
       # (with entries, ci/changes.sh never reports a documentation-only change).
