@@ -943,7 +943,8 @@ From the user's request for commit rules "so things like lint do not fail on Git
   and local and remote-tracking branches. A duplicate fails at commit, merge, or CI.
 - **Recurring failures** (agent; AC-BUILD-29): `ci-failures.yml` runs weekly and on failed `ci.yml` pushes to `main`.
   Two distinct runs with the same uncovered failure class open or update a tracked issue. A shard or rerun is not a
-  separate occurrence, and hosting infrastructure failures are not actionable. Issues link to the original jobs
+  separate occurrence, and hosting infrastructure failures are not actionable. A class that stopped (15 green runs since
+  its last failure) is not flagged, and its issue closes: the first run opened 14 issues for failures already fixed. Issues link to the original jobs
   instead of republishing their logs. Only the automation's own issue is updated. Whoever hits a recurring class
   adds its enforcer and a ledger row in the same PR.
 - **Test policy** (agent): unit tests that expect a permission failure need to account for root. Test code may not

@@ -16,7 +16,9 @@ only for judgement calls. The `zk-rules` skill (`.agents/skills/zk-rules/`) is t
   no tracked changes before pushing it, so the checks see what CI will build.
 - **CI**: everything, plus the tests. `ci-failures.yml` groups the failures of the last 100 `ci.yml` runs weekly and
   after a failed push to `main` (`ci/ci-failures.py`, `just ci-failures [N]` locally) and opens or updates its issue
-  `recurring CI failure: <class>` for every class seen in two or more separate runs that no row below covers.
+  `recurring CI failure: <class>` for every class seen in two or more separate runs that no row below covers. It
+  closes the issue once 15 green runs followed the last failure, or a row covers it; closing one by hand as fixed sticks
+  until the class fails again.
 
 Any `just` recipe sets `core.hooksPath=.githooks` in a checkout where it is unset (`just hooks` does it explicitly;
 `ci/agent.sh new` too). The hooks drop the hosting zookeepr terminal's `ZOOKEEPR_*` variables and its bin dir from

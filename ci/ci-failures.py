@@ -10,9 +10,11 @@ and, where a step's name does not say what broke, the job's log: rustfmt diffs, 
 id (`classify`); a class counts once per run, even if several jobs or shards report it. Steps that only repeat other jobs
 (`ci-passed`, `every … succeeded`) are skipped. A class seen in `--threshold` or more runs is recurring; it is
 covered when a row of docs/RULES.md names it in its Class cell (globs such as `test:*` work) with an Enforcer other
-than `—`. The report (markdown, stdout) lists every class; recurring uncovered ones are flagged, and with `--issues`
-each gets an open issue `recurring CI failure: <class>`
-(created, or its body replaced with the current evidence). GitHub's own failures (`infra:*`) are never flagged.
+than `—`. A class has stopped once STOPPED_AFTER green runs followed its last failure. The report (markdown, stdout) lists
+every class; recurring, uncovered ones that have not stopped are flagged, and with `--issues` each gets an open issue
+`recurring CI failure: <class>` (created, or its body replaced with the current evidence). The issue closes when the class
+stops or gets an enforcer; one closed by hand stays closed until the class fails again. GitHub's own failures (`infra:*`)
+are never flagged.
 """
 import fnmatch
 import hashlib
@@ -28,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "docs/RULES.md"
 TITLE = "recurring CI failure: "
+STOPPED_AFTER = 15
 ISSUE_MARKER = "_Updated by ci-failures.yml (ci/ci-failures.py)._"
 # Failed step name → class, whatever the job (the names ci.yml's steps carry).
 STEP_CLASSES = {
@@ -190,8 +193,9 @@ def occasion(o: dict) -> int:
     return o["run_id"]
 
 
-def summarize(occurrences: list[dict], ledger, threshold: int) -> list[dict]:
-    """One entry per class: branches it failed on, its enforcer, flagged = recurring, uncovered and not infra."""
+def summarize(occurrences: list[dict], ledger, threshold: int, greens: list[str]) -> list[dict]:
+    """One entry per class: its runs, its enforcer, flagged = recurring, uncovered, not stopped and not infra. `greens` are
+    the creation times of the successful runs."""
     by: dict[str, list[dict]] = {}
     for o in occurrences:
         by.setdefault(o["class"], []).append(o)
@@ -199,9 +203,12 @@ def summarize(occurrences: list[dict], ledger, threshold: int) -> list[dict]:
     for cls, occ in by.items():
         seen = {occasion(o) for o in occ}
         enforcer = enforcer_of(cls, ledger)
+        last = max(o["at"] for o in occ)
+        stopped = sum(at > last for at in greens) >= STOPPED_AFTER
         out.append({"class": cls, "seen": len(seen), "enforcer": enforcer, "occurrences": occ,
-                    "last": max(o["at"] for o in occ),
-                    "flagged": len(seen) >= threshold and enforcer is None and not cls.startswith("infra:")})
+                    "last": last, "stopped": stopped,
+                    "flagged": len(seen) >= threshold and enforcer is None and not stopped
+                    and not cls.startswith("infra:")})
     return sorted(out, key=lambda s: (not s["flagged"], -s["seen"], s["class"]))
 
 
@@ -215,7 +222,7 @@ def render(summary: list[dict], runs: int, failed: int, workflow: str, threshold
              "|---|---|---|---|---|"]
     for s in summary:
         ex = max(s["occurrences"], key=lambda o: o["at"])
-        mark = " **recurring, no enforcer**" if s["flagged"] else ""
+        mark = " **recurring, no enforcer**" if s["flagged"] else " (stopped)" if s["stopped"] else ""
         lines.append(f"| `{s['class']}`{mark} | {s['seen']} | {cell(s['enforcer'] or '—')} | {s['last'][:10]} | "
                      f"[{cell(ex['job'])}]({ex['url']}): {cell(ex['detail'])} |")
     flagged = [s for s in summary if s["flagged"]]
@@ -238,9 +245,39 @@ def issue_body(s: dict, runs: int, workflow: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def tracked_issue(issues: list[dict], title: str) -> dict | None:
-    return next((i for i in issues if i["title"] == title and ISSUE_MARKER in (i.get("body") or "")
-                 and (i.get("user") or {}).get("login") == "github-actions[bot]"), None)
+def tracked(issue: dict) -> bool:
+    """An issue this script opened."""
+    return (issue["title"].startswith(TITLE) and ISSUE_MARKER in (issue.get("body") or "")
+            and (issue.get("user") or {}).get("login") == "github-actions[bot]")
+
+
+def issue_title(cls: str) -> str:
+    if len(TITLE + cls) > 256:
+        cls = cls[:180] + "-" + hashlib.sha256(cls.encode()).hexdigest()
+    return TITLE + cls
+
+
+def plan_issues(summary: list[dict], issues: list[dict]) -> list[tuple[str, dict | None, dict | None, str]]:
+    """What to do with the issues, open and closed: (`create`, None, class, "") | (`update`, issue, class, "") |
+    (`close`, issue, None, why)."""
+    classes = {issue_title(s["class"]): s for s in summary}
+    plan = []
+    for title, s in classes.items():
+        same = [i for i in issues if i["title"] == title]
+        ours = [i for i in same if tracked(i)]
+        if not s["flagged"]:
+            continue
+        if is_open := next((i for i in ours if i["state"] == "open"), None):
+            plan.append(("update", is_open, s, ""))
+        elif not any(i["state"] == "open" for i in same) and all(i["closed_at"] < s["last"] for i in ours):
+            plan.append(("create", None, s, ""))
+    for issue in (i for i in issues if i["state"] == "open" and tracked(i)):
+        s = classes.get(issue["title"])
+        if s is None or s["stopped"]:
+            plan.append(("close", issue, None, f"Stopped: at least {STOPPED_AFTER} green runs since the last failure."))
+        elif s["enforcer"]:
+            plan.append(("close", issue, None, f"docs/RULES.md now names its enforcer: {s['enforcer']}"))
+    return plan
 
 
 # ---- IO -------------------------------------------------------------------------------------------------------------
@@ -265,7 +302,7 @@ def job_log(repo: str, job_id: int, tok: str) -> str:
     return text
 
 
-def collect(repo: str, workflow: str, n: int) -> tuple[list[dict], int]:
+def collect(repo: str, workflow: str, n: int) -> tuple[list[dict], int, list[str]]:
     runs = json.loads(gh("run", "list", "--repo", repo, "--workflow", workflow, "-L", str(n), "--json",
                          "databaseId,headSha,headBranch,conclusion,createdAt,url"))
     failed = [r for r in runs if r["conclusion"] == "failure"]
@@ -283,26 +320,25 @@ def collect(repo: str, workflow: str, n: int) -> tuple[list[dict], int]:
                 occurrences.append({"class": cls, "detail": detail, "sha": run["headSha"], "branch": run["headBranch"],
                                     "at": run["createdAt"], "url": job.get("html_url") or run["url"],
                                     "job": job["name"], "run_id": run["databaseId"]})
-    return occurrences, len(failed)
+    return occurrences, len(failed), [r["createdAt"] for r in runs if r["conclusion"] == "success"]
 
 
-def open_issues(repo: str, summary: list[dict], runs: int, workflow: str) -> None:
-    pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/issues?state=open&per_page=100"))
-    found = [i for page in pages for i in page if "pull_request" not in i]
-    for s in (s for s in summary if s["flagged"]):
-        cls = s["class"]
-        if len(TITLE + cls) > 256:
-            cls = cls[:180] + "-" + hashlib.sha256(cls.encode()).hexdigest()
-        title = TITLE + cls
-        body = issue_body(s, runs, workflow)
-        same = tracked_issue(found, title)
-        if same is not None:
-            gh("issue", "edit", str(same["number"]), "--repo", repo, "--body-file", "-", stdin=body)
-            print(f"ci-failures: updated #{same['number']} {title}", file=sys.stderr)
-        elif not any(i["title"] == title for i in found):
-            url = gh("issue", "create", "--repo", repo, "--title", title, "--body-file", "-", stdin=body).strip()
-            found.append({"title": title})
+def sync_issues(repo: str, summary: list[dict], runs: int, workflow: str) -> None:
+    pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/issues?state=all&per_page=100"))
+    issues = [i for page in pages for i in page if "pull_request" not in i]
+    for action, issue, s, why in plan_issues(summary, issues):
+        if action == "create":
+            title = issue_title(s["class"])
+            url = gh("issue", "create", "--repo", repo, "--title", title, "--body-file", "-",
+                     stdin=issue_body(s, runs, workflow)).strip()
             print(f"ci-failures: opened {url} {title}", file=sys.stderr)
+            continue
+        number = str(issue["number"])
+        if action == "update":
+            gh("issue", "edit", number, "--repo", repo, "--body-file", "-", stdin=issue_body(s, runs, workflow))
+        else:
+            gh("issue", "close", number, "--repo", repo, "--comment", why)
+        print(f"ci-failures: {action} #{number} {issue['title']}", file=sys.stderr)
 
 
 def arg(argv: list[str], name: str, default: str) -> str:
@@ -318,11 +354,11 @@ def main(argv: list[str]) -> int:
     workflow = arg(argv, "--workflow", "ci.yml")
     repo = os.environ.get("GITHUB_REPOSITORY") or gh("repo", "view", "--json", "nameWithOwner", "-q",
                                                      ".nameWithOwner").strip()
-    occurrences, failed = collect(repo, workflow, runs)
-    summary = summarize(occurrences, parse_ledger(LEDGER.read_text(encoding="utf-8")), threshold)
+    occurrences, failed, greens = collect(repo, workflow, runs)
+    summary = summarize(occurrences, parse_ledger(LEDGER.read_text(encoding="utf-8")), threshold, greens)
     print(render(summary, runs, failed, workflow, threshold))
     if "--issues" in argv:
-        open_issues(repo, summary, runs, workflow)
+        sync_issues(repo, summary, runs, workflow)
     return 0
 
 
@@ -400,7 +436,7 @@ def selftest() -> int:
                    occ("job-budget", "w2"), occ("rustfmt", "w1"), occ("rustfmt", "w3"), occ("infra:container", "w1"),
                    occ("infra:container", "w2"), occ("workflow-shape", "x"), occ("workflow-shape", "y"),
                    occ("workflow-shape", "z"), occ("clippy", "main", "m1"), occ("clippy", "main", "m2")]
-    summary = summarize(occurrences, ledger, 2)
+    summary = summarize(occurrences, ledger, 2, [])
     flagged = [s["class"] for s in summary if s["flagged"]]
     expect("flagged: recurring, uncovered, not infra; most branches first", flagged,
            ["workflow-shape", "clippy", "file-size", "job-budget"])
@@ -411,12 +447,29 @@ def selftest() -> int:
     body = issue_body(summary[0], 100, "ci.yml")
     if "docs/RULES.md row in the same PR" not in body or body.count("| [2026-12-18](u) | ") != 3:
         failures.append(f"issue body lost the AGENTS.md rule or the evidence rows:\n{body}")
-    issue = {"title": TITLE + "workflow-shape", "body": body, "number": 7,
+    greens = [f"2026-12-20T{h:02}:00:00Z" for h in range(STOPPED_AFTER)]
+    expect("a class followed by enough green runs has stopped",
+           [s["class"] for s in summarize(occurrences, ledger, 2, greens) if s["flagged"]], [])
+    expect("one green run short", len([s for s in summarize(occurrences, ledger, 2, greens[1:]) if s["flagged"]]), 4)
+
+    def plan(state, issues):
+        s = {**summary[0], "last": "2026-12-18T10:00:00Z", **state}
+        return [(action, i and i["number"]) for action, i, _, _ in plan_issues([s], issues)]
+
+    issue = {"title": TITLE + "workflow-shape", "body": body, "number": 7, "state": "open", "closed_at": None,
              "user": {"login": "github-actions[bot]"}}
     manual = {**issue, "number": 1, "user": {"login": "maintainer"}}
     other_bot = {**issue, "number": 2, "body": "Other automation"}
-    expect("only update the recurrence tracker", tracked_issue([manual, other_bot, issue], issue["title"]), issue)
-    expect("no tracker when titles only match", tracked_issue([manual, other_bot], issue["title"]), None)
+    fixed = {**issue, "state": "closed", "closed_at": "2026-12-19T00:00:00Z"}
+    stopped, covered = {"flagged": False, "stopped": True}, {"flagged": False, "enforcer": "a check"}
+    expect("a new class", plan({}, []), [("create", None)])
+    expect("only our issue is updated", plan({}, [manual, other_bot, issue]), [("update", 7)])
+    expect("someone else's open issue is enough", plan({}, [manual, other_bot]), [])
+    expect("closed as fixed stays closed", plan({}, [fixed]), [])
+    expect("it failed again after the fix", plan({"last": "2026-12-20T00:00:00Z"}, [fixed]), [("create", None)])
+    expect("stopped", plan(stopped, [manual, other_bot, issue]), [("close", 7)])
+    expect("got an enforcer", plan(covered, [issue]), [("close", 7)])
+    expect("no longer in the window", [p[0] for p in plan_issues([], [issue, manual, fixed])], ["close"])
     real = parse_ledger(LEDGER.read_text(encoding="utf-8")) if LEDGER.exists() else []
     for cls in ("rustfmt", "clippy-windows", "file-size", "ac-id-duplicate", "workflow-shape", "notices-drift"):
         if enforcer_of(cls, real) is None:
