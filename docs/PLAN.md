@@ -1071,7 +1071,7 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
 
 ```jsonc
 // workspace.json (per env, daemon-owned, D52)
-{ "version": 1, "env": "wsl:Ubuntu",
+{ "version": 2, "env": "wsl:Ubuntu",
   "projects": [ { "id": "p_9f0c11aa", "name": "app", "alias": "My app", "root": "/home/u/src/app", "kind": "git", "order": 0,
                   "groups": [ { "name": "Features" } ],
                   "worktrees": [ { "path": "/home/u/src/app.worktrees/login-fix", "alias": "Login rework", "group": "Features",
@@ -1107,6 +1107,38 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
 
 `envs/wsl-<hash8>.json` (app): `{ "version": 1, "env": "wsl:Ubuntu", "name": "Ubuntu", "guid": "{…}", "saved_ms": …, "had_live_agents": true, "projects": […], "agents": […] }`.
 
+### State files
+
+Every file zookeepr writes and reads back as state. The versions and the pure load rules are `zookeepr_proto::statefile`, used by the core's store and the app's; each side does its own IO. Paths are those of [Paths](#paths), the same on every platform. Each has a fixture per version (`crates/zookeepr/tests/fixtures/state/`, `crates/zookeepr-app/tests/fixtures/state/`).
+
+| File | Version | Written by → read by | An older build meets a newer file | A newer build meets an older file |
+|---|---|---|---|---|
+| `workspace.json` (+`.bak`) | 2 | core → core | the core refuses to start; both files untouched | the ladder (1 → 2) migrates it and publishes it, the old bytes in `.bak` |
+| `core.json` (+`.bak`) | 1 | core → next core | refuses to start on a higher version or unknown value; unknown top-level keys (another feature's) are carried over | ladder |
+| `usage.json` (+`.bak`) | 1 | core → next core | starts without readings and never writes the file | ladder |
+| `resume/programs/<terminal>.json` | 1 (none: 1) | core → the same core, or one adopting the terminal | not read and not replaced: that run keeps its records in memory; the start sweep removes it once no record names the terminal | ladder |
+| `<default state dir>/hooks/<instance8>.json` | 1 (none: 1) | core → every instance of the user, of any build | counts as keeping every config dir while its `home` exists (every version keeps `home`); the same instance's older build does not write over it; that instance's own opt-out removes it | ladder |
+| `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |
+| `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
+| `envs/native.json`, `envs/wsl-<hash8>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
+
+**A newer file** has a higher `version`, or, at the reader's own version, an enum value the reader does not have, or a key or value that reading it and writing it back would drop. It is never renamed, rewritten or replaced with defaults, as the primary or as the `.bak`. Refusing rather than carrying unknown records along is what loses nothing when two builds take turns: a build that cannot interpret a record would still prune, reorder or reconcile the records around it. So **every change of what a file holds raises its version**, adds the ladder rung and a new fixture, and leaves the old fixtures; the unknown-value and unknown-key rules only catch a change that forgot to.
+
+Other files zookeepr writes and reads back carry no state across builds, so they have no version:
+
+| File | What different builds do with it |
+|---|---|
+| `resume/<terminal>-<nonce>.json` (launch file, 0600) | written by a core, read once and removed by the `__resume` helper of the same executable |
+| `core.lock`, `spawn.lock`, `app.lock`, `hooks/lock` | OS locks; the contents are not read |
+| `sl-<terminal>` stamps, `harness-hooks-noticed` | only their mtime or existence |
+| `core/<ver>-<hash8>/` (the binary and shell-integration scripts), WSL `bin/zookeepr` | one directory per build; no build rewrites another's |
+| skill stubs (`SKILL.md`: `v1` marker and digest) | an unedited stub of another build reads as outdated; `skill install`, asked by the user, replaces it with the running build's; an edited one is never touched |
+| harness hook entries and `zookeepr-session.ts` | each build writes its own form at start; only our entry is replaced, the rest of the user's file is kept |
+| `zookeepr-toast.png`, `zookeepr.desktop` / `zookeepr.run`, `HKCU` `Run` and `AppUserModelId` values | rewritten to the running build's |
+| `config.toml` | the user's; the app writes the template once and never rewrites it; unknown keys warn |
+
+Logs and `files/` copies are written and never read back by zookeepr.
+
 ### Atomic writes (D53)
 
 Timing: lifecycle/resume-relevant writes are synchronous ([write discipline](#persistence-and-auto-resume-d41)); cosmetic changes are debounced 300–500 ms; `usage.json` 5 min; everything flushes on clean exit.
@@ -1118,7 +1150,7 @@ Publication procedure (the canonical file always exists):
 3. Replace: Unix `rename(tmp, file)` (atomic over the existing destination) followed by an fsync of the parent directory; Windows `std::fs::rename` (a superseding `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`, POSIX-semantics `FileRenameInfoEx` when the destination is open), retried every 5 ms for up to 40 attempts on `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` (another process, typically an antivirus scan, holds the temp or the destination without `FILE_SHARE_DELETE`). Not `ReplaceFileW`: while it replaces, readers opening the name get `ERROR_FILE_NOT_FOUND` or `ERROR_SHARING_VIOLATION`. The core's store and the app's (`ui.json`, `envs/`) share the retry (`zookeepr_proto::atomic`).
 4. On any failure the temp file is deleted.
 
-Load: a **missing** or unparsable primary → recover from `.bak` (a populated workspace is never mistaken for a new install when `.bak` exists); if the primary was unparsable it is first renamed to `<file>.corrupt-<unix>` (quarantined, never overwritten); both unusable → start empty and log loudly. `version` bump → one-shot migration ladder. Fault injection at each step is part of the store tests.
+Load: a **missing** or unparsable primary → recover from `.bak` (a populated workspace is never mistaken for a new install when `.bak` exists); if the primary was unparsable it is first renamed to `<file>.corrupt-<unix>` (quarantined, never overwritten); both unusable → start empty and log loudly. A newer file ([State files](#state-files)) is refused instead. `version` bump → one-shot migration ladder. Fault injection at each step is part of the store tests.
 
 ---
 

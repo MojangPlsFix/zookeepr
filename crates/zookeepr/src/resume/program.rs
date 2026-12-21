@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::statefile::{Schema, StateFile};
 
 use super::osc7577::{Action, Report, WINDOW_SECS};
 use super::plan::is_uuid;
@@ -29,6 +30,8 @@ const MAX_DEPTH: usize = 128;
 const MAX_EARLY: usize = 16;
 /// The largest serialized state: what is saved ([`Programs::fit`]) and what is read back.
 pub const MAX_BYTES: usize = 256 * 1024;
+/// The versioning contract of a records file (no history yet; one without a `version` is at version 1).
+pub const SCHEMA: Schema = Schema::new(StateFile::Programs.version());
 /// The serialized size of a [`Record`] beyond the `null` that stands in its place once it is dropped.
 const NULL: usize = "null".len();
 
@@ -120,6 +123,7 @@ struct Word {
 /// One terminal's resume state.
 #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Programs {
+    version: u32,
     pub token: String,
     /// The user the terminal's programs run as, when the token was made.
     pub user: String,
@@ -152,6 +156,7 @@ impl fmt::Debug for Record {
 impl Programs {
     pub fn new(token: String, user: String, rearmed: bool) -> Programs {
         Programs {
+            version: SCHEMA.current,
             token,
             user,
             root: None,

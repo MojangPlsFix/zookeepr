@@ -16,11 +16,12 @@ use zookeepr_proto::ids::{ProjectId, WorktreeId};
 use zookeepr_proto::layout::{ENVS_DIR, env_snapshot_file};
 use zookeepr_proto::model::{EnvId, EnvPath, Group, Icon, Project, ProjectKind, ProjectView, Worktree, WorktreeMeta};
 use zookeepr_proto::msg::TerminalInfo;
+use zookeepr_proto::statefile::{Schema, StateFile};
 
 use crate::vm::ui_state::{Document, SAVE_DEBOUNCE_MS, Source, Stage, Store, UiStore};
 
 /// The schema version this build reads and writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = StateFile::EnvSnapshot.version();
 
 /// Who an environment is: its logical id (`native`, `wsl:<distro>`), its name, and a distro's registration GUID
 /// when the registry gave one.
@@ -62,7 +63,7 @@ impl Default for EnvSnapshot {
 }
 
 impl Document for EnvSnapshot {
-    const VERSION: u32 = VERSION;
+    const SCHEMA: Schema = Schema::new(VERSION);
 
     fn version_mut(&mut self) -> &mut u32 {
         &mut self.version
