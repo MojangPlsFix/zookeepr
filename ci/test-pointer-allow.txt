@@ -1,268 +1,206 @@
-# Acceptance criteria whose `Test:` pointer nothing proves yet (ci/test_pointers.py): `AC-ID pointer  # why`.
+# Acceptance criteria that no test fully proves (ci/test_pointers.py), by area of risk and then rank (10 = worst).
+#   AC-ID pointer  # why   the `Test:` pointer names something that does not exist, and nothing else proves the statement
+#   AC-ID partial  # gap   `Test:` names what proves part of it; `gap` is what nothing asserts yet
 # This list only shrinks: write the test, point the criterion at it and remove the entry.
-AC-AGENT-10 crates/zookeepr/tests/agent_status_e2e.rs::seen_set_by_focused_view_only  # crates/zookeepr/tests/agent_status_e2e.rs has no `seen_set_by_focused_view_only`
-AC-AGENT-19 …/tests/agent_status_e2e.rs::status_event_matches_agent_list  # …/tests/agent_status_e2e.rs has no `status_event_matches_agent_list`
-AC-AGENT-46 docs/harness-matrix.md  # no file docs/harness-matrix.md
-AC-BUD-01 crates/zookeepr/tests/idle_timers.rs::quiet_daemon_bridge_keeper_have_no_armed_deadlines  # no file crates/zookeepr/tests/idle_timers.rs
-AC-BUD-01 crates/zookeepr-app/tests/perf_budgets.rs::idle_app_has_no_timers  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-02 crates/zookeepr/tests/perf_budgets.rs::idle_wakeups_daemon_bridge_keeper  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-02 crates/zookeepr-app/tests/perf_budgets.rs::idle_wakeups_app  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-03 crates/zookeepr-app/tests/perf_budgets.rs::unfocused_usage_countdowns_idle  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-04 crates/zookeepr-app/tests/perf_budgets.rs::first_frame_warm_cold  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-05 crates/zookeepr-app/tests/perf_budgets.rs::tray_only_rss  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-06 crates/zookeepr-app/tests/perf_budgets.rs::rss_one_terminal  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-07 crates/zookeepr-app/tests/perf_budgets.rs::rss_four_terminals  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-08 crates/zookeepr/tests/perf_budgets.rs::daemon_rss_per_terminal  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-09 crates/zookeepr/tests/perf_budgets.rs::bridge_keeper_rss  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-10 crates/zookeepr/tests/perf_budgets.rs::product_total_rss  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-11 crates/zookeepr/tests/perf_budgets.rs::attach_paint_10k  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-12 crates/zookeepr/tests/perf_budgets.rs::cat_100mb_throughput  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-14 crates/zookeepr/tests/perf_budgets.rs::core_status_round_trip  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-15 crates/zookeepr-app/tests/perf_budgets.rs::full_redraw_p2  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-16 .github/workflows/ci.yml::linux/binary-size  # .github/workflows/ci.yml has no `linux/binary-size`
-AC-BUD-16 .github/workflows/release.yml::windows/binary-size  # .github/workflows/release.yml has no `windows/binary-size`
-AC-BUD-17 crates/zookeepr/tests/perf_budgets.rs::resume_six_agents_frame_budget  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-18 docs/checklists/release-evidence.md::keypress-photon  # docs/checklists/release-evidence.md has no `keypress-photon`
-AC-BUD-19 crates/zookeepr/tests/perf_budgets.rs::wsl_pump_throughput_latency  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUD-20 crates/zookeepr-app/tests/perf_budgets.rs  # no file crates/zookeepr-app/tests/perf_budgets.rs
-AC-BUD-22 docs/checklists/release-evidence.md::perf-table  # docs/checklists/release-evidence.md has no `perf-table`
-AC-BUD-23 crates/zookeepr/tests/perf_budgets.rs::cli_status_round_trip  # no file crates/zookeepr/tests/perf_budgets.rs
-AC-BUILD-01 .github/workflows/ci.yml::linux/toolchain-version  # .github/workflows/ci.yml has no `linux/toolchain-version`
-AC-BUILD-01 .github/workflows/ci.yml::windows/toolchain-version  # .github/workflows/ci.yml has no `windows/toolchain-version`
-AC-BUILD-02 .github/workflows/ci.yml::linux/boundary-checks  # .github/workflows/ci.yml has no `linux/boundary-checks`
-AC-BUILD-03 crates/ghostty-vt-sys/tests/zig_pin.rs::wrong_zig_version_fails_with_message  # no file crates/ghostty-vt-sys/tests/zig_pin.rs
-AC-BUILD-04 .github/workflows/ci.yml::linux/fetch-selftest  # .github/workflows/ci.yml has no `linux/fetch-selftest`
-AC-BUILD-05 .github/workflows/ci.yml::linux/offline-build  # .github/workflows/ci.yml has no `linux/offline-build`
-AC-BUILD-06 .github/workflows/ci.yml::linux/bindings-freshness  # .github/workflows/ci.yml has no `linux/bindings-freshness`
-AC-BUILD-06 .github/workflows/ci.yml::smoke-2204/build-without-libclang  # .github/workflows/ci.yml has no `smoke-2204/build-without-libclang`
-AC-BUILD-07 .github/workflows/ci.yml::linux/baseline-cpu-run  # .github/workflows/ci.yml has no `linux/baseline-cpu-run`
-AC-BUILD-11 docs/checklists/release-evidence.md::ci-canaries  # docs/checklists/release-evidence.md has no `ci-canaries`
-AC-BUILD-14 .github/workflows/ci.yml::linux/release-profile-flags  # .github/workflows/ci.yml has no `linux/release-profile-flags`
-AC-BUILD-15 .github/workflows/ci.yml::linux/musl-static-check  # .github/workflows/ci.yml has no `linux/musl-static-check`
-AC-BUILD-16 .github/workflows/ci.yml::windows/no-vcruntime-and-runtime-probe  # .github/workflows/ci.yml has no `windows/no-vcruntime-and-runtime-probe`
-AC-BUILD-17 docs/checklists/release-evidence.md::win-from-wsl  # docs/checklists/release-evidence.md has no `win-from-wsl`
-AC-BUILD-20 .github/workflows/ci.yml::linux/fetch-and-build  # .github/workflows/ci.yml has no `linux/fetch-and-build`
-AC-BUILD-21 .github/workflows/ci.yml::mutants-pr/scope-check  # .github/workflows/ci.yml has no `mutants-pr/scope-check`
-AC-BUILD-22 .github/workflows/ci.yml::mutants-canary/seeded-missed  # .github/workflows/ci.yml has no `mutants-canary/seeded-missed`
-AC-BUILD-22 ci/tests/mutants_canary.sh  # no file ci/tests/mutants_canary.sh
-AC-BUILD-23 ci/tests/mutants_gate.sh::timeout-is-caught  # ci/tests/mutants_gate.sh has no `timeout-is-caught`
-AC-BUILD-23 .github/workflows/ci.yml::mutants-canary/hang-timeout  # .github/workflows/ci.yml has no `mutants-canary/hang-timeout`
-AC-BUILD-24 .github/workflows/ci.yml::mutants-pr/skips-check  # .github/workflows/ci.yml has no `mutants-pr/skips-check`
-AC-BUILD-26 .github/workflows/ci.yml::mutants-pr/filter-check  # .github/workflows/ci.yml has no `mutants-pr/filter-check`
-AC-CLI-05 …/cli_contract.rs::managed_connect_failures_sandbox_denied_never_autostart  # …/cli_contract.rs has no `managed_connect_failures_sandbox_denied_never_autostart`
-AC-CLI-09 …/cli_contract.rs::caller_context_from_terminal_env  # …/cli_contract.rs has no `caller_context_from_terminal_env`
-AC-CLI-11 …/cli_contract.rs::all_verbs_work_without_app  # …/cli_contract.rs has no `all_verbs_work_without_app`
-AC-CLI-14 …/cli_contract.rs::focus_only_with_flag_never_deferred  # …/cli_contract.rs has no `focus_only_with_flag_never_deferred`
-AC-CLI-16 …/cli_contract.rs::status_shape  # …/cli_contract.rs has no `status_shape`
-AC-CLI-23 …::oversize_send_wire_and_cli_mapping  # …/cli_terminal.rs has no `oversize_send_wire_and_cli_mapping`
-AC-CLI-32 …/cli_agent.rs::notify_tagged_with_caller  # …/cli_agent.rs has no `notify_tagged_with_caller`
-AC-CLI-36 docs/harness-matrix.md  # no file docs/harness-matrix.md
-AC-CLI-37 …/cli_contract.rs::agent_terminal_usage_errors_exit_2_no_daemon_contact  # …/cli_contract.rs has no `agent_terminal_usage_errors_exit_2_no_daemon_contact`
-AC-CLI-38 …/cli_contract.rs::status_ops_lists_finished_long_op  # …/cli_contract.rs has no `status_ops_lists_finished_long_op`
-AC-CLI-39 …/cli_contract.rs::terminal_ids_prefixed_and_round_trip  # …/cli_contract.rs has no `terminal_ids_prefixed_and_round_trip`
-AC-CLI-40 …/cli_contract.rs::current_selectors_from_terminal_env  # …/cli_contract.rs has no `current_selectors_from_terminal_env`
-AC-CLI-41 …/cli_contract.rs::core_restart_resumes_terminals  # …/cli_contract.rs has no `core_restart_resumes_terminals`
-AC-CLI-42 …/cli_contract.rs::project_remove_busy_with_working_agent  # …/cli_contract.rs has no `project_remove_busy_with_working_agent`
-AC-CLI-43 …/cli_contract.rs::caller_inside_refused  # …/cli_contract.rs has no `caller_inside_refused`
-AC-CORE-01 crates/zookeepr/tests/daemon_lifecycle.rs::terminal_survives_client_exit  # no file crates/zookeepr/tests/daemon_lifecycle.rs
-AC-CORE-02 docs/checklists/release-evidence.md §Core/persistence  # docs/checklists/release-evidence.md has no heading `Core/persistence`
-AC-CORE-07 crates/zookeepr/tests/autostart.rs::management_and_reporter_never_autostart  # no file crates/zookeepr/tests/autostart.rs
-AC-CORE-09 crates/zookeepr/tests/app_topology.rs::app_uses_core_connect_for_native  # no file crates/zookeepr/tests/app_topology.rs
-AC-CORE-22 crates/zookeepr-app/src/vm/reconnect.rs::tests::backoff_sequence_and_cap  # no file crates/zookeepr-app/src/vm/reconnect.rs
-AC-CORE-23 docs/checklists/release-evidence.md §Core/crash  # docs/checklists/release-evidence.md has no heading `Core/crash`
-AC-CORE-26 crates/zookeepr/tests/detach_linux.rs::systemd_cgroup_cleanup_on_crash  # crates/zookeepr/tests/detach_linux.rs has no `systemd_cgroup_cleanup_on_crash`
-AC-CORE-27 crates/zookeepr/tests/detach_linux.rs::setsid_fallback_detaches  # crates/zookeepr/tests/detach_linux.rs has no `setsid_fallback_detaches`
-AC-CORE-29 crates/zookeepr/src/ipc/platform/windows.rs::tests::spawn_flags  # crates/zookeepr/src/ipc/platform/windows.rs has no `tests::spawn_flags`
-AC-CORE-30 crates/zookeepr/tests/detach_windows.rs::daemon_breaks_away_from_bridge_job  # no file crates/zookeepr/tests/detach_windows.rs
-AC-CORE-31 crates/zookeepr/tests/detach_windows.rs::breakaway_denied_never_falls_back  # no file crates/zookeepr/tests/detach_windows.rs
-AC-CORE-32 crates/zookeepr/tests/detach_windows.rs::daemon_inherits_no_bridge_handles  # no file crates/zookeepr/tests/detach_windows.rs
-AC-CORE-33 crates/zookeepr/tests/detach_windows.rs::terminal_trees_die_with_daemon  # no file crates/zookeepr/tests/detach_windows.rs
-AC-CORE-37 crates/zookeepr/src/core/runner.rs::tests::pool_of_two_and_timeout_kill  # no file crates/zookeepr/src/core/runner.rs
-AC-CORE-38 crates/zookeepr/tests/app_routing.rs::second_launch_activates_first  # no file crates/zookeepr/tests/app_routing.rs
-AC-CORE-40 crates/zookeepr-app/src/lifecycle.rs::tests::close_open_quit_rules  # no file crates/zookeepr-app/src/lifecycle.rs
-AC-CORE-46 crates/zookeepr/tests/isolation.rs::daemon_never_registers_autostart  # no file crates/zookeepr/tests/isolation.rs
-AC-CORE-47 crates/zookeepr/tests/bootstrap.rs::test_bootstrap_passthrough  # no file crates/zookeepr/tests/bootstrap.rs
-AC-CORE-48 crates/zookeepr/tests/bootstrap.rs::release_ignores_bootstrap_and_test_env  # no file crates/zookeepr/tests/bootstrap.rs
-AC-CORE-49 crates/zookeepr/tests/autostart.rs::terminal_verbs_autostart_variants  # no file crates/zookeepr/tests/autostart.rs
-AC-CORE-50 crates/zookeepr/tests/daemon_lifecycle.rs::killed_agent_wait_client_uncounted  # no file crates/zookeepr/tests/daemon_lifecycle.rs
-AC-CORE-53 crates/zookeepr/tests/autostart.rs::reporter_never_autostarts  # no file crates/zookeepr/tests/autostart.rs
-AC-CORE-54 crates/zookeepr-app/tests/tray_lifecycle.rs::login_launch_connects_only_running_distros  # crates/zookeepr-app/tests/tray_lifecycle.rs has no `login_launch_connects_only_running_distros`
-AC-ENV-03 crates/zookeepr/tests/isolation.rs::all_modes_share_layout  # no file crates/zookeepr/tests/isolation.rs
-AC-ENV-05 crates/zookeepr/tests/wsl_layout.rs::two_distros_distinct_sockets  # no file crates/zookeepr/tests/wsl_layout.rs
-AC-ENV-09 crates/zookeepr/tests/layout_fs.rs::windows_non_ascii_home  # no file crates/zookeepr/tests/layout_fs.rs
-AC-ENV-13 crates/zookeepr/tests/isolation.rs::two_homes_coexist  # no file crates/zookeepr/tests/isolation.rs
-AC-ENV-15 crates/zookeepr-proto/tests/layout.rs::env_snapshot_filenames  # no file crates/zookeepr-proto/tests/layout.rs
-AC-ENV-16 crates/zookeepr/tests/isolation.rs::non_ascii_home_end_to_end  # no file crates/zookeepr/tests/isolation.rs
-AC-ENV-17 crates/zookeepr/tests/isolation.rs::env_id_and_socket_propagate  # no file crates/zookeepr/tests/isolation.rs
-AC-ENV-19 crates/zookeepr/tests/isolation.rs::usage_and_reporter_touch_nothing_outside_home  # no file crates/zookeepr/tests/isolation.rs
-AC-ENV-20 crates/zookeepr/tests/isolation.rs::cli_verbs_layout_and_isolation  # no file crates/zookeepr/tests/isolation.rs
-AC-GIT-01 crates/zookeepr/tests/git_runner.rs::git_env_and_null_stdin  # no file crates/zookeepr/tests/git_runner.rs
-AC-GIT-02 crates/zookeepr/tests/git_status.rs::status_never_takes_optional_locks  # crates/zookeepr/tests/git_status.rs has no `status_never_takes_optional_locks`
-AC-GIT-03 crates/zookeepr/tests/git_runner.rs::timeout_kills_process_tree  # no file crates/zookeepr/tests/git_runner.rs
-AC-GIT-04 crates/zookeepr/tests/git_runner.rs::max_two_git_processes_one_mutation_per_project  # no file crates/zookeepr/tests/git_runner.rs
-AC-GIT-05 crates/zookeepr/tests/git_runner.rs::git_missing_and_never_git_exe_on_linux  # no file crates/zookeepr/tests/git_runner.rs
-AC-GIT-06 crates/zookeepr/src/git/version.rs::tests::parse_and_gate  # no file crates/zookeepr/src/git/version.rs
-AC-GIT-06 crates/zookeepr/tests/git_runner.rs::porcelain_form_by_version  # no file crates/zookeepr/tests/git_runner.rs
-AC-GIT-07 crates/zookeepr/tests/git_porcelain.rs::worktree_list_newline_and_z_fixtures  # no file crates/zookeepr/tests/git_porcelain.rs
-AC-GIT-08 crates/zookeepr/tests/git_porcelain.rs::status_v2_counts  # no file crates/zookeepr/tests/git_porcelain.rs
-AC-GIT-09 crates/zookeepr/tests/git_porcelain.rs::refs_revlist_and_batch_sections  # no file crates/zookeepr/tests/git_porcelain.rs
-AC-GIT-11 crates/zookeepr/tests/git_status.rs::linux_one_shell_per_project_refresh  # crates/zookeepr/tests/git_status.rs has no `linux_one_shell_per_project_refresh`
-AC-GIT-11 crates/zookeepr/tests/git_windows.rs::windows_refresh_only_triggered_worktree  # crates/zookeepr/tests/git_windows.rs has no `windows_refresh_only_triggered_worktree`
-AC-GIT-16 crates/zookeepr/tests/git_status.rs::single_flight_with_one_pending_rerun  # crates/zookeepr/tests/git_status.rs has no `single_flight_with_one_pending_rerun`
-AC-LIC-07 docs/checklists/release-evidence.md::nerd-font-clearance  # docs/checklists/release-evidence.md has no `nerd-font-clearance`
-AC-NOTIF-10 …/attention.rs::tests::title_count_blocked_connected_envs  # …/attention.rs has no `tests::title_count_blocked_connected_envs`
-AC-NOTIF-18 docs/harness-matrix.md §Notifications  # no file docs/harness-matrix.md
-AC-NOTIF-20 docs/harness-matrix.md §Notifications  # no file docs/harness-matrix.md
-AC-PERSIST-01 crates/zookeepr/tests/persistence.rs::state_files_and_versions  # no file crates/zookeepr/tests/persistence.rs
-AC-PERSIST-14 crates/zookeepr/tests/persistence.rs::lifecycle_durable_before_reply  # no file crates/zookeepr/tests/persistence.rs
-AC-PERSIST-15 crates/zookeepr/src/core/session.rs::tests::exit_committed_before_event  # no file crates/zookeepr/src/core/session.rs
-AC-PERSIST-15 crates/zookeepr/tests/persistence.rs::normal_exit_then_kill_not_lost  # no file crates/zookeepr/tests/persistence.rs
-AC-PERSIST-17 crates/zookeepr/tests/persistence.rs::flush_on_stop  # no file crates/zookeepr/tests/persistence.rs
-AC-PERSIST-18 crates/zookeepr/tests/persistence.rs::scrollback_never_on_disk  # no file crates/zookeepr/tests/persistence.rs
-AC-PERSIST-21 crates/zookeepr-app/src/ui_state.rs::tests::env_snapshot_shape  # no file crates/zookeepr-app/src/ui_state.rs
-AC-PERSIST-21 crates/zookeepr/tests/isolation.rs::daemon_never_writes_envs  # no file crates/zookeepr/tests/isolation.rs
-AC-PERSIST-22 crates/zookeepr/src/store/tests.rs::paths_in_env_syntax  # crates/zookeepr/src/store/tests.rs has no `paths_in_env_syntax`
-AC-PERSIST-23 crates/zookeepr/tests/persistence.rs::settings_survive_headless_restart  # no file crates/zookeepr/tests/persistence.rs
-AC-PERSIST-24 crates/zookeepr-app/src/ui_state.rs::tests::native_env_snapshot_created  # no file crates/zookeepr-app/src/ui_state.rs
-AC-PERSIST-26 crates/zookeepr/tests/persistence.rs::cli_lifecycle_durable_before_reply  # no file crates/zookeepr/tests/persistence.rs
-AC-PERSIST-27 crates/zookeepr-app/src/ui_state.rs::tests::ui_json_env_selection_round_trip  # no file crates/zookeepr-app/src/ui_state.rs
-AC-PERSIST-28 crates/zookeepr/tests/persistence.rs::tab_order_survives_restart  # no file crates/zookeepr/tests/persistence.rs
-AC-PKG-06 docs/checklists/release-evidence.md::tag-release  # docs/checklists/release-evidence.md has no `tag-release`
-AC-PKG-10 docs/checklists/release-evidence.md::toast-icon  # docs/checklists/release-evidence.md has no `toast-icon`
-AC-PKG-14 dist/tests/install_sh.sh::layout_desktop_entry_no_outside_writes  # dist/tests/install_sh.sh has no `layout_desktop_entry_no_outside_writes`
-AC-PKG-15 dist/tests/install_sh.sh::global_symlinks_opt_in  # dist/tests/install_sh.sh has no `global_symlinks_opt_in`
-AC-PKG-17 crates/zookeepr-app/src/autostart.rs::tests::windows_run_value_reconciled  # no file crates/zookeepr-app/src/autostart.rs
-AC-PKG-17 dist/tests/install_ps1.Tests.ps1::run_value_follows_setting  # dist/tests/install_ps1.Tests.ps1 has no `run_value_follows_setting`
-AC-PKG-18 crates/zookeepr-app/src/autostart.rs::tests::xdg_autostart_marker_managed  # no file crates/zookeepr-app/src/autostart.rs
-AC-PKG-20 crates/zookeepr-app/tests/autostart.rs::background_launch_has_no_window  # crates/zookeepr-app/tests/autostart.rs has no `background_launch_has_no_window`
-AC-PKG-21 docs/checklists/release-evidence.md::login-start  # docs/checklists/release-evidence.md has no `login-start`
-AC-PKG-22 .github/workflows/ci.yml::linux/icons-check  # .github/workflows/ci.yml has no `linux/icons-check`
-AC-PKG-23 docs/checklists/release-evidence.md::icon-legibility  # docs/checklists/release-evidence.md has no `icon-legibility`
-AC-PKG-24 docs/checklists/release-evidence.md::unsigned-install  # docs/checklists/release-evidence.md has no `unsigned-install`
-AC-PKG-25 crates/zookeepr/tests/terminal_env.rs::bin_dir_first_on_path  # no file crates/zookeepr/tests/terminal_env.rs
-AC-PKG-25 dist/tests/install_sh.sh::default_install_not_on_path  # dist/tests/install_sh.sh has no `default_install_not_on_path`
-AC-PKG-26 docs/checklists/release-evidence.md::clean-installs  # docs/checklists/release-evidence.md has no `clean-installs`
-AC-PKG-28 dist/tests/install_sh.sh::piped_one_line_install  # dist/tests/install_sh.sh has no `piped_one_line_install`
-AC-PKG-29 dist/tests/install_sh.sh::purge_inside_its_own_terminal  # dist/tests/install_sh.sh has no `purge_inside_its_own_terminal`
-AC-PROJ-10 crates/zookeepr/tests/projects_git.rs::remove_busy_without_force  # crates/zookeepr/tests/projects_git.rs has no `remove_busy_without_force`
-AC-PROJ-12 crates/zookeepr/src/workspace/names.rs::tests::rejects_blank_control_and_reserved_names  # no file crates/zookeepr/src/workspace/names.rs
-AC-PROJ-22 crates/zookeepr/tests/project_metadata.rs::no_automatic_grouping  # crates/zookeepr/tests/project_metadata.rs has no `no_automatic_grouping`
-AC-PROJ-23 crates/zookeepr/tests/project_metadata.rs::worktree_alias_keeps_branch  # crates/zookeepr/tests/project_metadata.rs has no `worktree_alias_keeps_branch`
-AC-PROJ-24 crates/zookeepr/tests/project_metadata.rs::metadata_never_touches_git  # crates/zookeepr/tests/project_metadata.rs has no `metadata_never_touches_git`
-AC-PROJ-26 crates/zookeepr/src/workspace/persist.rs::tests::cosmetic_debounce_and_sync_add  # no file crates/zookeepr/src/workspace/persist.rs
-AC-PROJ-29 crates/zookeepr/src/workspace/ids.rs::tests::worktree_id_from_env_and_path  # no file crates/zookeepr/src/workspace/ids.rs
-AC-PROTO-08 crates/zookeepr/tests/app_routing.rs::upsert_never_implies_focus  # no file crates/zookeepr/tests/app_routing.rs
-AC-PROTO-14 crates/zookeepr/tests/protocol.rs::cli_mismatch_hint  # no file crates/zookeepr/tests/protocol.rs
-AC-PROTO-15 crates/zookeepr/tests/protocol.rs::long_op_survives_disconnect  # no file crates/zookeepr/tests/protocol.rs
-AC-PROTO-15 crates/zookeepr/src/core/ops.rs::tests::result_kept_10_min  # crates/zookeepr/src/core/ops.rs has no `tests::result_kept_10_min`
-AC-PROTO-23 crates/zookeepr-app/src/mirror.rs::tests::input_held_until_paint_end  # no file crates/zookeepr-app/src/mirror.rs
-AC-PROTO-24 crates/zookeepr-app/src/mirror.rs::tests::mirror_has_no_write_pty  # no file crates/zookeepr-app/src/mirror.rs
-AC-PROTO-25 crates/zookeepr-app/src/vm/mirror_lru.rs::tests::visible_plus_lru_two  # no file crates/zookeepr-app/src/vm/mirror_lru.rs
-AC-PROTO-30 crates/zookeepr/tests/input_admission.rs::focus_frame_mode_1004  # no file crates/zookeepr/tests/input_admission.rs
-AC-PROTO-34 crates/zookeepr/tests/protocol.rs::stuck_client_shut_down_others_unaffected  # no file crates/zookeepr/tests/protocol.rs
-AC-PROTO-38 crates/zookeepr-app/src/conn/view.rs::tests::visible_only_on_selected_env  # no file crates/zookeepr-app/src/conn/view.rs
-AC-PROTO-42 crates/zookeepr/tests/app_routing.rs::cached_display_answers_osc11_headless  # no file crates/zookeepr/tests/app_routing.rs
-AC-PROTO-43 crates/zookeepr/tests/app_routing.rs::cli_verbs_app_routing  # no file crates/zookeepr/tests/app_routing.rs
-AC-PROTO-44 crates/zookeepr/tests/protocol.rs::unknown_params_ignored_no_nesting  # no file crates/zookeepr/tests/protocol.rs
-AC-PTY-03 scripts/tests/fetch_hash.sh::conpty_wrong_hash_fails  # no file scripts/tests/fetch_hash.sh
-AC-PTY-13 crates/zookeepr/tests/pty_unix.rs::stop_cleans_descendants_under_systemd  # crates/zookeepr/tests/pty_unix.rs has no `stop_cleans_descendants_under_systemd`
-AC-PTY-13 ::stop_hangs_up_groups_without_systemd  # crates/zookeepr/tests/pty_unix.rs has no `stop_hangs_up_groups_without_systemd`
-AC-PTY-16 crates/zookeepr/tests/pty_conpty.rs::non_ascii_cwd  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-18 crates/zookeepr/tests/pty_unix.rs::exit_keeps_screen_and_code  # crates/zookeepr/tests/pty_unix.rs has no `exit_keeps_screen_and_code`
-AC-PTY-20 crates/zookeepr/tests/pty_conpty.rs::bundled_conpty_loaded_by_full_path  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-21 crates/zookeepr/tests/pty_conpty.rs::inbox_fallback_warns_conpty_inbox  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-22 crates/zookeepr/tests/pty_conpty.rs::versioned_copy_has_conpty_and_vt_dll  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-23 crates/zookeepr/tests/pty_conpty.rs::close_kills_job_tree_only  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-24 crates/zookeepr/tests/pty_conpty.rs::daemon_kill_kills_all_jobs  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-25 crates/zookeepr/tests/pty_conpty.rs::ctrl_c_interrupts_foreground_only  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-26 crates/zookeepr/tests/pty_conpty.rs::cmd_shim_args_escaped_batbadbut  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-27 crates/zookeepr/src/pty/conpty.rs::tests::env_block_rebuilt_per_spawn  # no file crates/zookeepr/src/pty/conpty.rs
-AC-PTY-27 crates/zookeepr/tests/pty_conpty.rs::registry_env_visible_without_restart  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-28 crates/zookeepr/src/pty/conpty.rs::tests::spawn_flags_and_job_before_resume  # no file crates/zookeepr/src/pty/conpty.rs
-AC-PTY-28 crates/zookeepr/src/ipc/platform/windows.rs::tests::helpers_no_window_never_detached  # crates/zookeepr/src/ipc/platform/windows.rs has no `tests::helpers_no_window_never_detached`
-AC-PTY-29 crates/zookeepr/tests/pty_conpty.rs::cmd_echo_via_bundled_conpty  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-29 ::close_while_draining_returns  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-PTY-30 crates/zookeepr/tests/pty_conpty.rs::resize_pseudoconsole  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-RESUME-25 crates/zookeepr/tests/resume_e2e.rs::six_agent_resume_trace  # crates/zookeepr/tests/resume_e2e.rs has no `six_agent_resume_trace`
-AC-SEC-02 crates/zookeepr-proto/src/layout.rs::tests::socket_dir_rules  # crates/zookeepr-proto/src/layout.rs has no `tests::socket_dir_rules`
-AC-SEC-02 crates/zookeepr/tests/security_socket.rs::bad_run_dir_fails_loudly  # crates/zookeepr/tests/security_socket.rs has no `bad_run_dir_fails_loudly`
-AC-SEC-04 crates/zookeepr/tests/windows_security.rs::run_dir_and_socket_acl_user_only  # crates/zookeepr/tests/windows_security.rs has no `run_dir_and_socket_acl_user_only`
-AC-SEC-04 crates/zookeepr-proto/src/layout.rs::tests::windows_default_run_dir_and_acl_policy  # crates/zookeepr-proto/src/layout.rs has no `tests::windows_default_run_dir_and_acl_policy`
-AC-SEC-05 crates/zookeepr/tests/windows_security.rs::second_user_connect_denied  # crates/zookeepr/tests/windows_security.rs has no `second_user_connect_denied`
-AC-SEC-06 crates/zookeepr-proto/src/layout.rs::tests::socket_path_byte_limit  # crates/zookeepr-proto/src/layout.rs has no `tests::socket_path_byte_limit`
-AC-SEC-06 crates/zookeepr/tests/windows_security.rs::non_ascii_profile_socket_length  # crates/zookeepr/tests/windows_security.rs has no `non_ascii_profile_socket_length`
-AC-SEC-07 crates/zookeepr/tests/security_socket.rs::managed_connect_errors_map_to_sandbox_denied_without_autostart  # crates/zookeepr/tests/security_socket.rs has no `managed_connect_errors_map_to_sandbox_denied_without_autostart`
-AC-SEC-10 crates/zookeepr/tests/pty_probe.rs::osc52_write_and_read_ignored  # no file crates/zookeepr/tests/pty_probe.rs
-AC-SEC-11 crates/zookeepr/src/usage/http.rs::tests::credential_headers_only_to_const_hosts  # crates/zookeepr/src/usage/http.rs has no `tests::credential_headers_only_to_const_hosts`
-AC-SEC-13 docs/checklists/release-evidence.md::security-doc  # docs/checklists/release-evidence.md has no `security-doc`
-AC-SEC-15 crates/zookeepr/tests/security_socket.rs::status_verb_bad_run_dir_fails_loudly  # crates/zookeepr/tests/security_socket.rs has no `status_verb_bad_run_dir_fails_loudly`
-AC-SEC-16 crates/zookeepr/tests/security_socket.rs::status_verb_long_socket_path  # crates/zookeepr/tests/security_socket.rs has no `status_verb_long_socket_path`
-AC-SEC-17 crates/zookeepr/tests/security_socket.rs::status_verb_managed_never_autostarts  # crates/zookeepr/tests/security_socket.rs has no `status_verb_managed_never_autostarts`
-AC-SHELL-04 ::windows_powershell_restricted_policy  # crates/zookeepr/tests/shell_integration.rs has no `windows_powershell_restricted_policy`
-AC-SHELL-05 crates/zookeepr/tests/shell_integration.rs::cmd_prompt_osc_9_9  # crates/zookeepr/tests/shell_integration.rs has no `cmd_prompt_osc_9_9`
-AC-SHELL-17 crates/zookeepr/tests/shell_integration.rs::pwsh_utf8_console  # crates/zookeepr/tests/shell_integration.rs has no `pwsh_utf8_console`
-AC-SHELL-20 crates/zookeepr/tests/terminal_env.rs::in_terminal_cli_hits_own_daemon  # no file crates/zookeepr/tests/terminal_env.rs
-AC-SHELL-22 crates/zookeepr/tests/terminal_env.rs::env_never_persisted  # no file crates/zookeepr/tests/terminal_env.rs
-AC-SHELL-23 crates/zookeepr/tests/pty_conpty.rs::default_shell_is_pwsh7  # no file crates/zookeepr/tests/pty_conpty.rs
-AC-SKILL-02 crates/zookeepr-proto/src/layout.rs::tests::skill_roots  # crates/zookeepr-proto/src/layout.rs has no `tests::skill_roots`
-AC-UPG-01 crates/zookeepr/tests/upgrade.rs::daemon_runs_from_versioned_copy  # crates/zookeepr/tests/upgrade.rs has no `daemon_runs_from_versioned_copy`
-AC-UPG-02 crates/zookeepr/tests/upgrade.rs::install_dir_replaceable_while_running  # crates/zookeepr/tests/upgrade.rs has no `install_dir_replaceable_while_running`
-AC-UPG-05 crates/zookeepr/tests/upgrade.rs::in_terminal_cli_matches_daemon  # crates/zookeepr/tests/upgrade.rs has no `in_terminal_cli_matches_daemon`
-AC-UPG-10 crates/zookeepr/tests/upgrade.rs::cli_restart_if_idle_busy  # crates/zookeepr/tests/upgrade.rs has no `cli_restart_if_idle_busy`
-AC-UPG-13 crates/zookeepr/tests/upgrade.rs::restart_never_overlaps  # crates/zookeepr/tests/upgrade.rs has no `restart_never_overlaps`
-AC-UPG-14 docs/checklists/release-evidence.md §Upgrade  # docs/checklists/release-evidence.md has no heading `Upgrade`
-AC-USE-21 crates/zookeepr-proto/src/layout.rs::tests::provider_roots_never_unc  # crates/zookeepr-proto/src/layout.rs has no `tests::provider_roots_never_unc`
-AC-USE-22 crates/zookeepr/tests/usage_e2e.rs::sentinel_token_never_leaves_daemon  # crates/zookeepr/tests/usage_e2e.rs has no `sentinel_token_never_leaves_daemon`
-AC-USE-23 crates/zookeepr/tests/usage_e2e.rs::credentials_untouched_no_refresh_endpoints  # crates/zookeepr/tests/usage_e2e.rs has no `credentials_untouched_no_refresh_endpoints`
-AC-USE-30 crates/zookeepr/tests/usage_e2e.rs::wire_refresh_reports_retry_after  # crates/zookeepr/tests/usage_e2e.rs has no `wire_refresh_reports_retry_after`
-AC-USE-31 crates/zookeepr/tests/usage_e2e.rs::manual_refresh_ignores_watch_predicate  # crates/zookeepr/tests/usage_e2e.rs has no `manual_refresh_ignores_watch_predicate`
-AC-USE-32 crates/zookeepr/tests/usage_e2e.rs::second_refresh_throttled  # crates/zookeepr/tests/usage_e2e.rs has no `second_refresh_throttled`
-AC-USE-34 crates/zookeepr/tests/usage_e2e.rs::switches_block_all_network  # crates/zookeepr/tests/usage_e2e.rs has no `switches_block_all_network`
-AC-USE-37 crates/zookeepr/tests/usage_e2e.rs::refresh_op_parallel_and_bounded  # crates/zookeepr/tests/usage_e2e.rs has no `refresh_op_parallel_and_bounded`
-AC-USE-42 crates/zookeepr/src/usage/http.rs::tests::client_parameters  # crates/zookeepr/src/usage/http.rs has no `tests::client_parameters`
-AC-USE-44 crates/zookeepr/tests/usage_e2e.rs::restart_loads_usage_json_without_network  # crates/zookeepr/tests/usage_e2e.rs has no `restart_loads_usage_json_without_network`
-AC-VT-01 .github/workflows/ci.yml::linux/build-ghostty-gnu-musl-offline  # .github/workflows/ci.yml has no `linux/build-ghostty-gnu-musl-offline`
-AC-VT-01 scripts/tests/fetch_hash.sh::ghostty_wrong_hash_fails  # no file scripts/tests/fetch_hash.sh
-AC-VT-05 .github/workflows/ci.yml::smoke-2204/musl-static-size-run  # .github/workflows/ci.yml has no `smoke-2204/musl-static-size-run`
-AC-VT-05 docs/spikes/a-ghostty.md#fresh-ubuntu-musl-run  # docs/spikes/a-ghostty.md has no `fresh-ubuntu-musl-run`
-AC-VT-08 .github/workflows/ci.yml::windows/dumpbin-dependents-and-subsystem  # .github/workflows/ci.yml has no `windows/dumpbin-dependents-and-subsystem`
-AC-VT-10 .github/workflows/ci.yml::linux/ghostty-sys-no-fetch-message  # .github/workflows/ci.yml has no `linux/ghostty-sys-no-fetch-message`
-AC-VT-10 ::linux/bindings-fresh  # .github/workflows/ci.yml has no `linux/bindings-fresh`
-AC-VT-11 .github/workflows/ci.yml::linux/musl-baseline-cpu-qemu  # .github/workflows/ci.yml has no `linux/musl-baseline-cpu-qemu`
-AC-VT-12 crates/zookeepr/tests/probe_replies.rs::detached_exactly_one_reply_each  # no file crates/zookeepr/tests/probe_replies.rs
-AC-VT-13 crates/zookeepr/tests/probe_replies.rs::attached_still_exactly_one_reply_each  # no file crates/zookeepr/tests/probe_replies.rs
-AC-VT-14 crates/zookeepr/tests/probe_replies.rs::headless_reports_use_display_facts  # no file crates/zookeepr/tests/probe_replies.rs
-AC-VT-18 crates/zookeepr/tests/probe_replies.rs::osc52_write_and_read_ignored  # no file crates/zookeepr/tests/probe_replies.rs
-AC-VT-23 crates/zookeepr/benches/daemon_rss.rs::full_scrollback_terminal_rss  # no file crates/zookeepr/benches/daemon_rss.rs
-AC-WSL-01 crates/zookeepr-app/tests/wsl_deploy.rs::fresh_empty_home  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-01 ::real_pipe_fresh_distro  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-02 crates/zookeepr-app/tests/wsl_deploy.rs::truncated_pipe_publishes_nothing  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-03 crates/zookeepr-app/tests/wsl_deploy.rs::wrong_hash_publishes_nothing  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-04 crates/zookeepr-app/tests/wsl_deploy.rs::corrupt_existing_binary_replaced  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-05 crates/zookeepr-app/tests/wsl_deploy.rs::link_reconciled_without_redeploy  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-06 crates/zookeepr-proto/src/layout.rs::tests::wslg_runtime_dir_rejected  # crates/zookeepr-proto/src/layout.rs has no `tests::wslg_runtime_dir_rejected`
-AC-WSL-06 crates/zookeepr/tests/layout_fs.rs::wslg_symlink_rejected_state_fallback_0700  # no file crates/zookeepr/tests/layout_fs.rs
-AC-WSL-07 crates/zookeepr/benches/bridge_pump.rs::wsl_1gib_and_small_rtt  # no file crates/zookeepr/benches/bridge_pump.rs
-AC-WSL-10 crates/zookeepr/tests/launcher_windows.rs::gui_bridge_daemon_breakaway  # no file crates/zookeepr/tests/launcher_windows.rs
-AC-WSL-11 crates/zookeepr/tests/launcher_windows.rs::outer_job_denies_breakaway  # no file crates/zookeepr/tests/launcher_windows.rs
-AC-WSL-13 crates/zookeepr/tests/systemd_launch.rs::allowlisted_env_and_two_homes  # no file crates/zookeepr/tests/systemd_launch.rs
-AC-WSL-13 ::setsid_without_systemd  # no file crates/zookeepr/tests/systemd_launch.rs
-AC-WSL-21 crates/zookeepr-app/tests/wsl_discovery.rs::real_host_no_boot  # no file crates/zookeepr-app/tests/wsl_discovery.rs
-AC-WSL-26 crates/zookeepr-app/tests/wsl_deploy.rs::second_start_no_redeploy  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-27 crates/zookeepr-proto/src/layout.rs::tests::wsl_deploy_root  # crates/zookeepr-proto/src/layout.rs has no `tests::wsl_deploy_root`
-AC-WSL-27 crates/zookeepr-app/tests/wsl_deploy.rs::never_under_mnt_or_cache  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-28 crates/zookeepr-app/tests/wsl_deploy.rs::concurrent_deploys_converge  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-29 crates/zookeepr-app/tests/wsl_deploy.rs::readonly_home_fails_clean  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-31 crates/zookeepr-proto/src/layout.rs::tests::wsl_instance_root_hash_of_full_path  # crates/zookeepr-proto/src/layout.rs has no `tests::wsl_instance_root_hash_of_full_path`
-AC-WSL-31 crates/zookeepr-app/tests/wsl_deploy.rs::isolated_root_used_everywhere  # no file crates/zookeepr-app/tests/wsl_deploy.rs
-AC-WSL-32 crates/zookeepr-app/tests/wsl_connect.rs::bridge_argv_exec_absolute  # no file crates/zookeepr-app/tests/wsl_connect.rs
-AC-WSL-36 crates/zookeepr-app/tests/wsl_connect.rs::welcome_timeout_45s  # no file crates/zookeepr-app/tests/wsl_connect.rs
-AC-WSL-43 crates/zookeepr-app/tests/wsl_connect.rs::app_never_spawns_keeper  # no file crates/zookeepr-app/tests/wsl_connect.rs
-AC-WSL-44 crates/zookeepr/benches/idle_processes.rs::bridge_keeper_rss_and_wakeups  # no file crates/zookeepr/benches/idle_processes.rs
-AC-WSL-45 docs/checklists/release-evidence.md#headless-agent-spawn  # docs/checklists/release-evidence.md has no `headless-agent-spawn`
-AC-WSL-47 crates/zookeepr/src/env/probe.rs::tests::automount_root_from_wsl_conf  # crates/zookeepr/src/env/probe.rs has no `tests::automount_root_from_wsl_conf`
-AC-WSL-52 crates/zookeepr/tests/git_windows.rs::never_git_exe_on_wsl_unc  # crates/zookeepr/tests/git_windows.rs has no `never_git_exe_on_wsl_unc`
-AC-WSL-55 crates/zookeepr/tests/systemd_launch.rs::no_persistent_unit_registered  # no file crates/zookeepr/tests/systemd_launch.rs
-AC-WSL-56 docs/checklists/release-evidence.md#reboot-boot-rule  # docs/checklists/release-evidence.md has no `reboot-boot-rule`
-AC-WSL-57 docs/checklists/release-evidence.md#release  # docs/checklists/release-evidence.md has no `release`
-AC-WTREE-31 crates/zookeepr/tests/cli_worktree.rs::status_lists_surviving_create_op  # crates/zookeepr/tests/cli_worktree.rs has no `status_lists_surviving_create_op`
+
+# ---- Security
+AC-USE-22 crates/zookeepr/tests/usage_e2e.rs::sentinel_token_never_leaves_daemon  # [9] No shown test drives the listed responses through the daemon at trace level and byte-searches core.log and its rotation, usage.json, stream-0 frames, or the usage.refresh and events.subscribe responses for the sentinel token or 'Bearer '; the planned test does not resolve, and the unit tests on error strings, Debug output and field names check none of these outputs.
+AC-PERSIST-18 partial  # [8] No test runs a trace-logging daemon through 20 000 sentinel lines, attach, title, restart, kill -9 and stop and then scans every file under <h> and checks the resumed screen; only a 100-line session-level no-write check exists (and the resumed-screen clause may conflict with the PTY-holder behaviour, which keeps screens of live programs).
+AC-PTY-20 partial  # [8] The loaded conpty.dll's full path, the non-loading of decoy DLLs in the daemon's cwd and on PATH, and the absence of conpty_inbox from core.status warnings are not asserted.
+AC-SEC-04 partial  # [8] Nothing asserts that a broader pre-existing ACL makes the daemon refuse to serve (logged reason, `core status` exit 3), or that the default run dir gets the same ACL policy for an injected SID.
+AC-SHELL-22 crates/zookeepr/tests/terminal_env.rs::env_never_persisted  # [8] No shown test puts a secret in the daemon's env, spawns 3 terminals, runs `core stop` and an autostart, and asserts that no file under ZOOKEEPR_HOME contains it; the planned `terminal_env.rs::env_never_persisted` resolves to nothing.
+AC-CORE-48 partial  # [7] No shown test runs a release build with bootstrap.toml and hostile caller variables to prove that the autostarted daemon's environment excludes them, the bootstrap file is never opened, and the real clock and 60 s idle timeout are kept; argv and test.clock are covered only at unit level.
+AC-USE-23 partial  # [7] Unproven: Codex credential bytes and mtime across the auth-hold scenario, absence of a codex process (no fake codex or process audit), writes confined to <h>/state and <h>/run, and a token scan of all state and run files.
+AC-SEC-11 partial  # [6] No test shows the destinations stay fixed under every [usage] config key and ZOOKEEPR_* env var, and the proxy test does not assert that the proxy saw nothing beyond its two token-matched exchanges.
+AC-WSL-13 partial  # [6] The systemd-started daemon's /proc/<pid>/environ (caller-only variable absent, allowlisted keys with resolved values) is never asserted, and no shown test runs the instance checks over the setsid path in a distro without systemd.
+AC-WSL-06 partial  # [5] No integration test rejects a real symlink resolving under /mnt/wslg (only an injected fake does), and no test shows the daemon itself creating the state fallback run dir with mode 0700.
+AC-SEC-02 partial  # [4] No shown test runs `zookeepr core status` against a bad <h>/run (only the `status` verb), and the other-owner case is asserted only at layout resolution with injected facts, not as a client exit 3 with nothing bound on a real filesystem.
+AC-SEC-05 partial  # [4] that Defender stays enabled is not checked, and the manual two-account run on a physical box is not recorded
+AC-SEC-07 partial  # [4] No shown test runs `zookeepr core status`, the M1 command the criterion names, as a managed caller against an unreachable socket; the hint, error codes and no-spawn behaviour are asserted only through other verbs.
+AC-SEC-15 partial  # [4] No integration test shows that `zookeepr status` exits 3 with `unavailable`, names the path and binds nothing when `<h>/run` is owned by another user; that case is checked only at layout resolution with an injected owner.
+AC-PTY-26 partial  # [3] No test asserts that the recorded command line of the spawned child runs through `cmd.exe` with `/d /s /c`; only a planner unit test checks the built string, which has `/e:ON /v:OFF` before those flags.
+
+# ---- Data loss
+AC-PKG-29 partial  # [8] Unproven in the shown code: Linux scrubbing of ZOOKEEPR_HOME/STATE_DIR, the purge without --force from another instance and the systemd-run detachment, and the Windows native-call environment, instance-scoped -Purge and stopping the app (with the interactive prompt) under -Purge.
+AC-WSL-10 partial  # [8] Unproven: the daemon being alive 5 s after GUI termination, survival of the WSL keeper and a PTY child, a direct IsProcessInJob(daemon, app_job) false check (only implied by survival), and the recorded manual launcher matrix.
+AC-CLI-42 partial  # [7] No e2e test runs `project remove` against a working agent to check exit 1 / `busy` and that the agent process survives, then removes it with `--force`; only the model's refusal (for a Blocked agent) and forced removal are asserted.
+AC-CORE-01 partial  # [7] Nothing asserts that the `cat` pid survives the client exit, or that a new client attaching afterwards gets history_lines ≥ 476 with 1 through 500 in order, and the planned daemon_lifecycle.rs test does not resolve.
+AC-GIT-07 partial  # [7] No test asserts that a truncated final record is dropped and the listing reported as failed without partial application, and the shown parsers (used directly by parse_batch) appear to accept such a record, so this may be a missing behaviour as well as a missing test (script::list_result was not shown).
+AC-PERSIST-14 partial  # [7] Nothing shown kills the daemon immediately after a terminal.close or core.stop result, and after terminal.new the test accepts stopped/safe_mode as well as `lost`.
+AC-PERSIST-17 partial  # [7] Nothing shown asserts that a `terminal.update {title:"x"}` followed within 10 ms by `core stop` leaves `title_user:"x"` in `workspace.json`.
+AC-PROJ-10 partial  # [7] No shown e2e test has a terminal emit OSC 7501 `working`, then checks that `project remove` returns `busy` with the project and terminal kept and that `--force` closes the real terminal; only the model-level case with a directly assigned `Blocked` status is asserted.
+AC-UPG-13 partial  # [6] Nothing checks during the old daemon's drain that no second `core serve` for <h> holds core.lock, and start-after-exit ordering is asserted only for guarded (idle or if-idle) restarts, not for a plain `core restart` with live terminals.
+AC-WSL-31 partial  # [6] Nothing shown asserts that the spawned keeper's argv carries the instance's ZOOKEEPR_HOME, or that the default $HOME/.local/share/zookeepr is unchanged after a connect and terminal run (it is checked only after deploy).
+AC-USE-44 partial  # [5] No test shows that usage.json goes through the real atomic store, is flushed on clean exit, is loaded at daemon start into the events.subscribe snapshot with 0 network calls, or is quarantined when corrupt.
+AC-CORE-30 partial  # [4] Nothing asserts that the daemon is outside the job, that the bridge process is gone within 1 s (the bound is 2 s), or that core status shows live_terminals:1 after the job closes.
+AC-PERSIST-21 partial  # [4] Nothing shown asserts that daemon and CLI processes never open a file under `<state>/envs/` for writing during the sentinel run, so app-only writing is unproven.
+
+# ---- Correctness
+AC-CORE-27 partial  # [7] Unproven: the /run/user/$UID probe path (systemd_manager_detection asserts an XDG_RUNTIME_DIR-derived path, contrary to the criterion), the systemd-run unit under XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir, and daemon survival after SIGHUP to the launching CLI's process group.
+AC-PTY-29 partial  # [7] Nothing asserts the 2 s output bound, that the start-up DA1 is answered through WRITE_PTY wired before the first read, or that a force close during an output flood returns within 2 s and the reader thread exits.
+AC-CORE-32 crates/zookeepr/tests/detach_windows.rs::daemon_inherits_no_bridge_handles  # [6] No shown Windows test has a bridge start the daemon, lets the bridge exit, and asserts that the harness's stdout read end reaches EOF within 1 s while the daemon stays alive, so non-inheritance of pipe handles is unproven.
+AC-ENV-20 crates/zookeepr/tests/isolation.rs::cli_verbs_layout_and_isolation  # [6] No shown test asserts the CLI terminal verbs under a spaced, non-ASCII home, the Windows non-ASCII-home round-trip, cross-home absence in CLI `terminal list`, or the sentinel check after CLI terminal verbs.
+AC-GIT-05 partial  # [6] Only the spawn-failure to `git_missing` mapping is unit-tested; no test runs a daemon without git for `project add` (repo or `--folder`), or shows that a Linux daemon refuses and never executes a `git.exe` on its PATH.
+AC-PTY-23 partial  # [6] No test asserts that a forced close removes a process tree within 2 s, and the only check that another terminal's process survives is skipped on machines without the Store pwsh.
+AC-PTY-25 partial  # [6] Only the interruption of a directly spawned ping within 10 s is asserted, not the 2 s bound, ping under a surviving pwsh with a new OSC 133 A, or the same behaviour in a terminal of a detached-launched daemon.
+AC-PTY-28 partial  # [6] Only git.exe's lack of a console window is asserted; ConPTY dwFlags == 0, the PTY child flags, job assignment before ResumeThread, the wsl.exe helper flags and the exclusion of DETACHED_PROCESS are unproven.
+AC-BUILD-22 partial  # [5] No shown code asserts that the red gate's output names the missed mutant, that a Markdown-only diff yields no mutants and passes, or that the PR job has fetch-depth 0, is pull_request only, has no continue-on-error and no paths skip (and it diffs against base.sha, not the specified origin/main...).
+AC-CLI-40 partial  # [5] No e2e test asserts that `--worktree current`, `<terminal>` = `current`, or an omitted `--project`/`--worktree` resolves from $ZOOKEEPR_TERMINAL_ID (terminal `current` and omitted project are covered only by unit tests of the resolvers).
+AC-CORE-26 partial  # [5] No shown test kill -9s a systemd-run daemon and asserts that all terminal descendants end within 5 s and the unit goes inactive; AC-CORE-56 (programs survive a core kill under PTY holders) suggests this clause may be outdated and needs checking against the current design.
+AC-CORE-29 partial  # [5] Nothing shown asserts that the daemon's handle list is exactly {NUL, log handle}, or that non-PTY helpers get CREATE_NO_WINDOW and never DETACHED_PROCESS.
+AC-CORE-54 partial  # [5] Nothing asserts that the login start connects an already-running distro or leaves `wsl.exe -l --running` unchanged, and no manual WSL record is shown; \"a stopped distro is never booted\" holds only for distros without live agents (E2E-23 expects a live-agent distro to boot, per AC-WSL-53), so the criterion text needs reconciling.
+AC-ENV-05 partial  # [5] The two-distro WSLg scenario is unproven: no shown test asserts that each distro's daemon uses its own socket or that each distro's CLI reports its own wsl:<name> in core.status.env.id, and the planned wsl_layout.rs::two_distros_distinct_sockets does not resolve.
+AC-ENV-09 crates/zookeepr/tests/layout_fs.rs::windows_non_ascii_home  # [5] No shown test runs a Windows daemon with a non-ASCII ZOOKEEPR_HOME, so daemon start, the project-scoped `cmd /c echo ok` wire round-trip and the <h>\run\core.sock location are all unproven for that case.
+AC-ENV-16 crates/zookeepr/tests/isolation.rs::non_ascii_home_end_to_end  # [5] No shown test runs autostart, `project add`, `terminal new/send/read` and `core stop` under a ZOOKEEPR_HOME with spaces and non-ASCII characters, or checks the socket limit for such a home.
+AC-GIT-01 partial  # [5] Environment and null stdin are asserted only for one in-process Linux refresh rather than every daemon git invocation, and neither resolution of git from the daemon's own PATH nor identical parser results under a de_DE.UTF-8 daemon locale is asserted.
+AC-GIT-03 partial  # [5] No test times out a real git fetch against the ext:: remote, bounds the return at 1 s, checks that git and its sh grandchild are gone at the moment of return, or shows Windows job-object termination on a runner timeout.
+AC-GIT-06 crates/zookeepr/src/git/version.rs::tests::parse_and_gate  # [5] No shown test asserts the git_too_old rejection naming 2.31, the G3 -z choice at 2.31.0 or 2.36.0, or the gate's tuple parsing of the three version strings.
+AC-GIT-06 crates/zookeepr/tests/git_runner.rs::porcelain_form_by_version  # as above
+AC-GIT-09 partial  # [5] No candidate feeds three status sections with a malformed middle one and asserts that the middle is null while the outer two keep their own statuses on their own paths.
+AC-PKG-17 partial  # [5] No shown test proves that the app's own reload hook removes or recreates the registration, or that the real HKCU Run value `zookeepr` is written and follows the setting on Windows (the Pester check `run_value_follows_setting` is not shown).
+AC-PKG-28 partial  # [5] No shown test asserts the default GitHub latest-download URL on either platform, a URL-form ZOOKEEPR_RELEASE_URL on Windows, or that a failed Linux one-line install leaves an existing installation unchanged.
+AC-PROJ-26 partial  # [5] Unproven: a single publication for 10 changes 50 ms apart, publication 300–500 ms after the last change (the test measures from the first, and the deadline is not extended by later changes, so the code may not meet this), and a mid-burst project.add being on disk before its reply.
+AC-PROJ-29 partial  # [5] Nothing shown asserts that a worktree id is unchanged after a core restart, or that a removed project's p_ id is never reused for another root.
+AC-PTY-13 partial  # [5] Unproven are the 2 s bound and explicit HUP-ignoring under systemd, the non-systemd case (an ordinary `zk-test-block` gone within 1 s of `core stop` on a running `setsid`-launched daemon), and the weaker-guarantee statement in `docs/security.md`.
+AC-PTY-21 partial  # [5] No test removes `conpty\` from the versioned dir, so the real missing-bundle fallback (still running terminals and raising `conpty_inbox`) is unproven; inbox mode is only forced by the `ZOOKEEPR_TEST_CONPTY` hook.
+AC-PTY-24 partial  # [5] No shown test terminates only the daemon and asserts exit within 2 s (the kill test also kills the holders and allows 5 s), nor does it assert that the three `ping -t` grandchildren were recorded; the daemon-only trigger appears to conflict with the holder design, so the criterion likely needs rewording.
+AC-SHELL-04 partial  # [5] The shown code does not assert C/D success codes, the Restricted policy case, A/B on every prompt or any Windows/5.1 runtime behaviour; shell_integration_windows.rs::pwsh_osc7_133 and ::windows_powershell_restricted_policy (which exists, so the planned pointer only has the wrong file) may cover these, but the powershell_osc_133 body must be read before crediting them.
+AC-USE-34 partial  # [5] Nothing asserts that statusline posts are still ingested with usage.claude.poll = false, that the refused Codex request spawns no gh, or that a false usage.enabled/usage.network is ignored, and the poll-off stop is shown only by unit tests although the criterion calls for e2e.
+AC-WSL-02 partial  # [5] No test checks that a failed transfer leaves an already existing bin/zookeepr link unchanged, because every truncated or killed case starts with no link.
+AC-WSL-11 partial  # [5] Nothing asserts that the daemon is outside the app's job, that welcome and terminal.new report degraded, that closing the outer job ends the daemon, that a breakaway-OK or non-kill outer job gives durable, or that an Explorer launch is durable.
+AC-WSL-29 partial  # [5] Nothing asserts that a failed deploy moves the environment to failed (rather than staying starting) within 45 s, or that the script's stderr reaches the app log under bridge[<distro>] or deploy[<distro>].
+AC-WSL-36 partial  # [5] No test shows the bridge process being killed at 45 s (only that the wire is dropped) or the environment becoming \"failed\" (the tests assert Disconnected with a retry, so the criterion and implementation may need reconciling).
+AC-AGENT-19 partial  # [4] Unproven: the 1 s bound, an event for every accepted root report, the event's word, kind, msg, seq, completion_gen, seen_gen and last_reason, and that `zookeepr agent list` returns the same values as the event.
+AC-CLI-11 partial  # [4] `terminal send` is never asserted to exit 0, and no single test runs the whole verb sequence with no app against one daemon that the first call autostarted.
+AC-CORE-07 partial  # [4] No shown assertion proves that no `core serve` process or core.sock exists after status, stop and restart, because `assert_untouched` lives in the `cli_home` module, which was not provided (the verdict would be full if it asserts both).
+AC-CORE-09 partial  # [4] No test shows that the running app's bridge is its own child executing `zookeepr core connect`, or that the app process holds no direct unix socket to core.sock.
+AC-CORE-22 partial  # [4] No shown test asserts that a real `welcome` handled by the connection manager resets the backoff sequence; the reset is only exercised by calling `Backoff::succeeded()` directly.
+AC-CORE-33 partial  # [4] No test shows that terminating only the daemon ends pwsh and ping within 5 s (the pointer also kills the holders and does not itself assert that pwsh or ping were running), and the PTY-holder tests indicate terminals are meant to outlive a killed core, so the criterion looks outdated and should be revised.
+AC-CORE-40 partial  # [4] No test asserts that the app.view sent on close carries visible:false, or that reopening sends no new events.subscribe.
+AC-CORE-47 partial  # [4] Nothing asserts that a CLI-autostarted daemon idles out on the virtual clock or that a terminal's `command -v gh` resolves to the fake bin (autostarted or direct), and the file-entries-only rule is proven only at unit level.
+AC-CORE-50 partial  # [4] No test SIGKILLs a real CLI blocked in `agent wait`, bounds the daemon's drop to 1 s, or shows that with no terminals the daemon then exits within 2 s of one 60 s virtual advance.
+AC-ENV-17 partial  # [4] No shown test asserts that a running daemon's welcome.env.id equals the ZOOKEEPR_ENV it was started with, or that its terminals' ZOOKEEPR_ENV matches that id end to end, including on WSL.
+AC-GIT-04 partial  # [4] No shown test holds git with SHIM_GATE while 5 projects refresh and then asserts that all 5 complete after release, so the limit of 2 is only checked under ungated load.
+AC-PERSIST-23 partial  # [4] No e2e test pushes the limit, runs `core restart` with no app, opens a new terminal that prints 3,000 lines and checks that `terminal.read --lines 2000` returns at most 1,000 + rows lines.
+AC-PERSIST-28 partial  # [4] No shown test asserts that a moved order survives `core restart`, or `kill -9` more than 500 ms (virtual) after the move, or that a tab created after a reorder is appended last.
+AC-PROJ-12 partial  # [4] No shown test asserts that worktree aliases containing control characters (\"a\\nb\", \"a\\u0007b\", \"x\\u007f\") are rejected with invalid_name, or that workspace.json stays byte-identical after any rejection.
+AC-PROJ-24 partial  # [4] Git state is not checked after group rename (never run) or group remove (run after the only comparison), and no external worktree exists, so its .git file is never checked.
+AC-PROTO-15 partial  # [4] No shown test directly asserts that the real daemon sends worktree.create's final result on the same request id as its `{id, op}` reply.
+AC-PROTO-30 crates/zookeepr/tests/input_admission.rs::focus_frame_mode_1004  # [4] No candidate sends FOCUS 1 or FOCUS 0 to the daemon and asserts what reaches the PTY, with mode 1004 on or off; the encoder, codec, mode-mirror and app-view tests cover only neighbouring pieces.
+AC-PROTO-34 partial  # [4] No shown test uses the ZOOKEEPR_TEST_CLIENT_QUEUE_CAP=65536 hook with 1 000 upserts, or checks that the reconnect snapshot's contents include all the changes (only its seq is asserted).
+AC-PROTO-38 partial  # [4] No test shows that selecting B actually sends visible:true to B and visible:false to A, or that hiding the window sends visible:false to both (only the view computation, direct single-connection pushing, and focused:false at both daemons after close are asserted).
+AC-PROTO-42 partial  # [4] No test shows that a new terminal, after a core restart with no app attached, receives exactly one OSC 11 reply carrying rgb:0000/0000/0000; only the persistence and reload of the display facts is asserted.
+AC-PTY-16 partial  # [4] The `terminal.new` record's `cwd` is never asserted for a non-ASCII, spaced path, and no shown test checks that pwsh on Windows prints such a path identically.
+AC-PTY-22 partial  # [4] No shown Windows test asserts that zookeepr.exe, the ConPTY files or ghostty-vt.dll in the versioned dir are SHA-256-identical to the install dir's copies.
+AC-PTY-27 partial  # [4] Only the merge helper's addition of fresh-only variables is asserted; nothing shows that each spawn re-queries the provider, that a new pwsh terminal sees the sentinel without a daemon restart, or that an earlier terminal does not.
+AC-SEC-06 partial  # [4] No test shows that a socket path of exactly 106 bytes actually binds, and the too-long CLI failure is asserted only for `status`, not for the `zookeepr core status` form the criterion names.
+AC-SHELL-23 partial  # [4] No shown test asserts that terminal.new with no argv on Windows starts pwsh.exe with PSVersion.Major ≥ 7; the default-shell registry test would also pass with Windows PowerShell 5.1.
+AC-UPG-02 partial  # [4] No shown test overwrites and then deletes the install-dir binary on Linux while the daemon serves, so the no-ETXTBSY clause is unproven (and the Windows test swaps in a private copy only after the daemon has started, so it would not necessarily catch a daemon running from the install-dir file).
+AC-USE-21 partial  # [4] The native Windows Claude and Copilot credential roots are never asserted to be %USERPROFILE%-based in the code shown; only Codex is.
+AC-USE-32 partial  # [4] Nothing asserts that a throttled manual refresh still re-reads the local sources.
+AC-VT-14 partial  # [4] No shown test queries a headless terminal after a restart, so the OSC 10/11, ESC[18t/16t/14t and XTVERSION replies are unasserted, as is the 130×48 size of a terminal created after the restart with no app.
+AC-WSL-21 partial  # [4] Nothing asserts that D is still stopped 60 s after discovery (the longest window shown is 10 s), or that it is absent from the running list before the app starts.
+AC-WSL-27 partial  # [4] No test sets XDG_CACHE_HOME=$HOME/.cache-x or checks that nothing is created under /mnt/ with /mnt/c present, and the shell scripts are only asserted to be under the core dir, not its versioned subdirectory.
+AC-WSL-32 partial  # [4] No shown test asserts that a non-ASCII distro name such as `Ubuntü` reaches the argv byte-exact, that the WSL bridge is created with CREATE_NO_WINDOW, or that it is placed in the app's bridge job.
+AC-WSL-43 crates/zookeepr-app/tests/wsl_connect.rs::app_never_spawns_keeper  # [4] No shown test records the app's spawns over a wsl:Test session (2 terminals, hide to tray, quit) and asserts that no argv contains `core keepalive`; the planned app_never_spawns_keeper does not resolve.
+AC-WSL-47 partial  # [4] No shown test proves that the probe reads an injected `/etc/wsl.conf` and reports the parsed root; only the parsing helper and the path mapping are asserted separately.
+AC-WSL-52 partial  # [4] Nothing asserts that the whole Windows suite makes zero git.exe calls with a WSL UNC argv or cwd (only this test's instance is checked), and exit code 1 is not visibly asserted.
+AC-AGENT-10 partial  # [3] No end-to-end test shows that `terminal.update {id, seen:true}` sent to the daemon turns a done agent into idle/seen:true in `agent list`; it is checked only at registry level.
+AC-BUILD-24 partial  # [3] No shown test proves that unreasoned inner `#![…]`, `cfg_attr` or Rust `exclude_re` attributes are rejected (nor pins the 10-character boundary).
+AC-CLI-14 partial  # [3] With an app attached, `project add` and `agent spawn` (with and without `--focus`) lack assertions on `focused` and the `focus_requested` count, and `focused:false` with no app is not asserted for `worktree create --focus` or `agent spawn --focus`.
+AC-CLI-37 partial  # [3] No integration test runs the three M3 usage errors through the binary to show that the process exits 2 without contacting the socket or autostarting a daemon (no core.lock or socket in a fresh <h>).
+AC-CLI-39 partial  # [3] The ^t_ format is not asserted for `agent spawn` ids, and nothing shows that every selector-taking terminal and agent verb accepts a printed id, since no test enumerates them and `agent spawn` ids are only shown going into `terminal read`.
+AC-CLI-41 partial  # [3] No test shows an agent relaunched with its resume argv after `zookeepr core restart`; the tests assert the same agent process is adopted with no relaunch, so the criterion's wording looks out of date against AC-RESUME-08 as the tests describe it and should be revised or confirmed.
+AC-CORE-53 partial  # [3] No assertion checks that no `core serve` process exists for <h> after the reporter runs; the absent lock files and socket show this only indirectly.
+AC-GIT-02 partial  # [3] Nothing checks that no index.lock was created during the refresh: there is no before/after shim check and no inotify/fanotify probe, only an existence check afterwards.
+AC-PERSIST-24 partial  # [3] No shown test asserts that only the app writes envs/native.json, i.e. that a daemon or CLI run without the app never creates or changes it.
+AC-PKG-20 partial  # [3] The `--background` launch is checked only through the app's self-reported state, not at OS level by xdotool under Xvfb, by its StatusNotifierItem appearing on a mock watcher, or by EnumWindows on Windows.
+AC-PROJ-22 partial  # [3] No integration test shows that creating worktrees through zookeepr, plus one with plain git, then refreshing, leaves every group null and the project's groups empty; only the model's listing sync is asserted.
+AC-PROJ-23 partial  # [3] No shown integration test asserts that the rename reply keeps branch feat/login, that `git worktree list` is unchanged, or that `worktree rename … --icon md-owl` exits 2.
+AC-PROTO-44 partial  # [3] No shown test checks group.list for nesting (the files show no such method being called), and extra-param tolerance on other methods is shown end to end only for worktree.rename.
+AC-SHELL-05 partial  # [3] No shown test asserts that the product terminal's cwd event is C:\Windows for a real cmd session through the bundled ConPTY on Windows; only the raw OSC 9;9 mark is checked, and OSC-to-event conversion is tested separately with synthetic input.
+AC-UPG-10 partial  # [3] No shown test asserts that records are `lost` after `core restart` without `--if-idle`; holder-backed tests assert they stay `running`, so this clause appears out of date and the criterion should be reconciled.
+AC-VT-12 partial  # [3] The 2 s reply bound is not asserted by any shown code, and on WSL only the probe's overall result=PASS is checked, not the four queries' exact single replies (including CPR 1;4R after abc).
+AC-BUILD-23 partial  # [2] The real run does not assert that cargo-mutants exits 3, or that the timed-out mutant is `count_down`'s `n -= 1` to `n /= 1` (the script matrix is fully asserted).
+AC-GIT-11 partial  # [2] No test asserts that the git calls' shared parent process is `sh`, or that this shell is a direct child of the daemon.
+AC-PKG-18 partial  # [2] No shown test asserts that the app logs a warning when the file at the autostart path lacks the managed marker.
+AC-UPG-01 partial  # [2] No test asserts that the running daemon's image file is named zookeepr on Linux or zookeepr.exe on Windows.
+AC-WSL-04 partial  # [2] No assertion runs the redeployed binary after a corrupt file is replaced to confirm that `--version` succeeds.
+
+# ---- Performance
+AC-BUD-15 crates/zookeepr-app/tests/perf_budgets.rs::full_redraw_p2  # [6] No shown running measurement or recorded run demonstrates p5 ≥ 30 fps for the 200×60 full redraw on WARP in a GPU-less Hyper-V VM or on llvmpipe under X11 and Wayland, and the planned test full_redraw_p2 does not resolve.
+AC-BUD-05 crates/zookeepr-app/tests/perf_budgets.rs::tray_only_rss  # [5] No shown perf measurement or recorded result establishes the tray-only private memory limit (60 s settle, private counter, max of 5 runs) or a GPU device count of 0.
+AC-BUD-12 crates/zookeepr/tests/perf_budgets.rs::cat_100mb_throughput  # [5] Nothing shown measures ≥ 30 fps during the cat, checks that the measured daemon is the static musl build, or shows WSL `cat` throughput being recorded.
+AC-BUD-19 crates/zookeepr/tests/perf_budgets.rs::wsl_pump_throughput_latency  # [5] No shown test or record proves the 1 GiB zero-corruption round trip through `core connect` over wsl.exe, the ≥ 50 MB/s throughput or the p95 ≤ 5 ms latency; the planned test pointer is dead, and neither the WSL perf rows' body nor the docs/spikes/d-wsl.md record was shown.
+AC-WSL-07 crates/zookeepr/benches/bridge_pump.rs::wsl_1gib_and_small_rtt  # [5] Nothing shown runs or records a measurement of the pump through wsl.exe, so the 1 GiB byte-exact round trip, the ≥ 50 MB/s throughput and the p95 ≤ 5 ms small-message latency are all unproven, and the planned bench does not resolve.
+AC-BUD-01 partial  # [4] Only the unfocused app is shown to be idle; the daemon, bridge and keeper counters, the hidden and tray-only app states, and the 4-quiet-terminals setup are unproven.
+AC-BUD-06 crates/zookeepr-app/tests/perf_budgets.rs::rss_one_terminal  # [4] No shown test or record measures the app's private memory with one visible terminal of 10 000 scrollback lines against 120 MB (max of 5 runs, 60 s settle): the Windows 120 MB gate covers 4 empty terminals, `rss_one_terminal` is not in the shown files, and the sources of `linux_budget`, `windows_budget` and `budget_rows` (the extra report rows) were not provided.
+AC-BUD-07 crates/zookeepr-app/tests/perf_budgets.rs::rss_four_terminals  # [4] No shown running measurement or recorded result checks that the app's private memory stays under 150 MB with four full-scrollback terminals (1 visible, 2 in the LRU, 1 detached), and the planned rss_four_terminals test does not resolve.
+AC-BUD-10 crates/zookeepr/tests/perf_budgets.rs::product_total_rss  # [4] Nothing shown measures the summed RSS against 280 MB under the native plus WSL busy-hidden load or reports per-process CPU for it; `wsl.rs`, `windows_budget.rs` and `budget_rows.rs`, which `perf_m1_windows` relies on, were not included despite the files being described as full, so their rows remain unverified, and no recorded report was shown.
+AC-BUD-17 crates/zookeepr/tests/perf_budgets.rs::resume_six_agents_frame_budget  # [4] No running measurement or record shows UI frame times staying at or below 100 ms, or a trace with at most 2 spawns in flight, while 6 agents auto-resume on P1; the planned `resume_six_agents_frame_budget` does not resolve.
+AC-RESUME-25 crates/zookeepr/tests/resume_e2e.rs::six_agent_resume_trace  # [4] No shown measurement auto-resumes six agents on one profile and checks from its trace that at most 2 spawns are concurrent, and no docs/perf.md row records it (the scheduler unit tests only simulate the gating, and the planned `six_agent_resume_trace` pointer is dead).
+AC-USE-42 partial  # [4] Nothing asserts that an oversized body is never buffered beyond 256 KiB.
+AC-VT-23 partial  # [4] No shown measurement or recorded result establishes that daemon RSS grows by at most 10 MB for a terminal at full scrollback.
+AC-WSL-44 crates/zookeepr/benches/idle_processes.rs::bridge_keeper_rss_and_wakeups  # [4] No shown measurement or record proves the in-distro bridge and keeper RSS or wakeup budgets with 4 quiet terminals, or the separate `wsl.exe` report in docs/perf.md; `perf_m1_windows` delegates its WSL rows to `wsl::rows` (wsl.rs), which was not provided, and the native Linux and Windows bridge rows are a different setup.
+AC-BUD-02 crates/zookeepr/tests/perf_budgets.rs::idle_wakeups_daemon_bridge_keeper  # [3] The keeper's wakeups are not measured, and the shown code does not establish the 3 × 60 s window size, a run or record on P1, separate Linux GPUI/compositor/driver reporting, or (since idle_rows is not shown) that exceeding a limit fails the run.
+AC-BUD-02 crates/zookeepr-app/tests/perf_budgets.rs::idle_wakeups_app  # as above
+AC-BUD-03 crates/zookeepr-app/tests/perf_budgets.rs::unfocused_usage_countdowns_idle  # [3] AC-BUD-02 wakeups are not measured or recorded for the unfocused app showing usage countdowns, and no test asserts that a reset countdown is on screen during the idle check.
+AC-BUD-04 crates/zookeepr-app/tests/perf_budgets.rs::first_frame_warm_cold  # [3] The cold-start < 1 s bound is never measured or gated, and nothing shown captures the real startup to show that no white frame appears.
+AC-BUD-08 crates/zookeepr/tests/perf_budgets.rs::daemon_rss_per_terminal  # [3] libghostty `MEMORY_USAGE` is not recorded alongside the daemon measurements (and the budgets are gated on private memory, RssAnon or PrivateUsage per D25a, rather than total RSS).
+AC-BUD-09 crates/zookeepr/tests/perf_budgets.rs::bridge_keeper_rss  # [3] The bridge is measured and gated at 5 MB (on private memory), but no shown code measures the in-distro `core keepalive` against 5 MB or reports `wsl.exe` separately (`perf_m1/wsl.rs`, which holds `wsl::rows`, was not provided).
+AC-BUD-11 crates/zookeepr/tests/perf_budgets.rs::attach_paint_10k  # [3] The p95 < 150 ms attach paint over `wsl.exe` is unproven, because the WSL rows come from `wsl.rs`, which was not shown, and run only when a throwaway distro is configured.
+AC-BUD-14 crates/zookeepr/tests/perf_budgets.rs::core_status_round_trip  # [3] No shown test or recorded result measures the `zookeepr core status` p95 against 5 ms (Linux, WSL) or 10 ms (Windows); the row helpers that might do so (`linux_budget`, `windows_budget`, `budget_rows`, `wsl`) were not included, and the PLAN-row coverage check would also accept an AC-BUD-23 row alone.
+AC-BUD-23 crates/zookeepr/tests/perf_budgets.rs::cli_status_round_trip  # [3] Nothing shown measures or records the `zookeepr status` p95 against the 5 ms Linux/WSL or 10 ms Windows budget; the bodies of `linux_budget`, `windows_budget` and `wsl`, which could hold such rows, were still not supplied, and `cover` would accept an AC-BUD-14 row alone for the shared PLAN row.
+AC-PROTO-25 partial  # [3] No candidate asserts that A's terminal mirror is actually dropped; they show only that A is detached, its stream is forgotten and late frames for it are ignored.
+AC-WSL-26 partial  # [3] No test records the calls made on a second start to show that only `check` runs with 0 binary bytes piped, or drives a second app start or reconnect to show it does not redeploy.
+
+# ---- Build, packaging and CI
+AC-VT-11 .github/workflows/ci.yml::linux/musl-baseline-cpu-qemu  # [6] Nothing shown asserts a -Dcpu=baseline build or runs the musl zookeepr VT self-check under qemu-x86_64 -cpu qemu64 expecting exit 0.
+AC-BUILD-07 .github/workflows/ci.yml::linux/baseline-cpu-run  # [5] Nothing shown asserts that rustc gets no `target-cpu` flag, that libghostty-vt is built with `-Dcpu=baseline`, or that the musl binary exits 0 under `qemu-x86_64 -cpu qemu64`; running it on the CI runner's CPU does not prove the baseline run.
+AC-PKG-06 partial  # [5] No throwaway-tag or first-tag run is recorded, and nothing shown asserts the published release's latest/non-prerelease marking or CHANGELOG body, that a smoke failure blocks publishing, or the GITHUB_TOKEN-only rule.
+AC-BUD-16 .github/workflows/ci.yml::linux/binary-size  # [4] No shown candidate measures the musl `zookeepr` or the Windows or Linux `zookeepr-app` size, or fails CI when a limit is exceeded, and the planned `binary-size` steps do not resolve.
+AC-BUD-16 .github/workflows/release.yml::windows/binary-size  # as above
+AC-BUILD-03 crates/ghostty-vt-sys/tests/zig_pin.rs::wrong_zig_version_fails_with_message  # [4] No shown test asserts the Zig version check in build.rs or `just fetch`, the DECISIONS/CI pin equality, the mismatch failure naming both versions, or a successful build with the pinned version.
+AC-BUILD-05 .github/workflows/ci.yml::linux/offline-build  # [4] Neither the missing-artifacts build failure message nor a successful network-less build of ghostty-vt-sys is asserted by any candidate shown, and the planned `ci.yml::linux/offline-build` pointer is dead.
+AC-BUILD-06 partial  # [4] Nothing shown proves that a CI step with no libclang installed and LIBCLANG_PATH unset builds ghostty-vt-sys.
+AC-BUILD-15 partial  # [4] Nothing shown checks the `file` output or the 10 MB limit, runs the S1 parse test on Ubuntu 22.04, runs `--version` or the parse test in alpine:3, or records the manual WSL run.
+AC-BUILD-16 partial  # [4] No shown code asserts that both Windows executables pass the S1 parse test and the OSC 7501;? probe/reply at runtime, or that DECISIONS D16 and D55 state the chosen link mode (the versioned-dir DLL check is also conditional on the install having the DLL).
+AC-BUILD-20 partial  # [4] Only `just fetch` in the CI Linux job is shown to run; `cargo build --workspace`, the fresh-clone Ubuntu 22.04 container, the Fedora 45 WSL manual record and the limit to PLAN §Dev setup installs are unproven.
+AC-VT-01 partial  # [4] Nothing shown asserts that Zig 0.17.1 builds libghostty-vt.a for both gnu and musl with a baseline CPU and ReleaseFast, or that this build works with no network (the vt-lib action that may do the build was not provided).
+AC-VT-05 partial  # [4] Nothing shown asserts the 10,485,760-byte size limit, and there is no recorded manual run of `zookeepr --version` in a freshly installed WSL Ubuntu distro.
+AC-VT-10 partial  # [4] Nothing shown asserts that the build without third_party/ fails with the `run `just fetch`` message, or that the build with third_party/ present succeeds without libclang and with networking blocked.
+AC-BUILD-01 .github/workflows/ci.yml::linux/toolchain-version  # [3] Nothing shown asserts the 1.100.1 toolchain, its three targets or two components, the effect of rust-toolchain.toml, or the `rustc -V` output in every CI job, and no fresh-clone checklist record is shown.
+AC-BUILD-01 .github/workflows/ci.yml::windows/toolchain-version  # as above
+AC-BUILD-02 .github/workflows/ci.yml::linux/boundary-checks  # [3] Unproven are the exact member list, edition 2024, resolver 3, `publish = false`, the limit of testkit dev-dependents to `zookeepr` and `zookeepr-app`, the testkit's own dependencies, and that the `testkit-normal-dep.toml` fixture self-test actually runs (the script has the `--selftest` mechanism, but the recipe body and fixture were not shown).
+AC-BUILD-14 partial  # [3] Nothing shown asserts the release rustc flags (codegen-units=1, fat LTO, strip=symbols, no panic=abort) or that either Linux release binary has no symbols, and the planned `linux/release-profile-flags` step is dead.
+AC-BUILD-21 partial  # [3] Unasserted are the nextest, timeout and profile settings, reasons on examine_globs, the exclude_re limit, by-file-name exclusion, the version pins and their records, the full category and examined-path coverage (manifest not shown), and that removing pty/** is what fails the check.
+AC-BUILD-26 partial  # [3] `fail-fast = true` in `[profile.mutants]` is never asserted, and the fixture's `ui` target is never shown to exist, to be listed by the default profile with `ui-test`, or to be excluded by the mutants profile when that feature is on.
+AC-PKG-14 partial  # [3] The installer behaviours are asserted, but nothing shown establishes that these cases run as a non-root user in a clean ubuntu:22.04 container.
+AC-VT-08 partial  # [3] Nothing shown asserts the PE subsystem (Windows GUI for zookeepr-app.exe, Windows CUI for zookeepr.exe).
+AC-PKG-22 partial  # [2] Nothing shown proves that a second generation is byte-identical, that the toast PNG comes from zookeepr-tray.svg, or that every pixel of every asset is grey.
+
+# ---- Manual records and process
+AC-CORE-02 docs/checklists/release-evidence.md §Core/persistence  # [6] No recorded manual real-GUI run of the five steps exists for any of the four platform rows, and automated tests cannot stand in for this manual criterion.
+AC-PKG-26 docs/checklists/release-evidence.md::clean-installs  # [6] No recorded release-checklist evidence shows a clean-machine install, app launch and first terminal on Windows 11 or Windows 10 22H2 (including WSL deploy and tab) or on Ubuntu 22.04 under X11 and Wayland, and the planned docs/checklists/release-evidence.md::clean-installs resolves to nothing.
+AC-UPG-14 docs/checklists/release-evidence.md §Upgrade  # [6] This is a manual M5 release check and no recorded run is shown (the planned `docs/checklists/release-evidence.md §Upgrade` pointer is dead), so none of the install-over-install clauses is proven; the automated tests do not substitute for that record.
+AC-WSL-45 docs/checklists/release-evidence.md#headless-agent-spawn  # [6] No manual record exists, and the automated journeys do not show a literal `wsl --shutdown` start, survival and distro listing after at least 3 minutes (only 90 s), or the app itself showing the terminal present and running.
+AC-WSL-57 docs/checklists/release-evidence.md#release  # [6] No recorded per-release manual WSL checklist is shown (docs/checklists/release-evidence.md#release does not resolve), so none of the five clauses is proven by the required manual method.
+AC-AGENT-46 docs/harness-matrix.md  # [5] No recorded manual harness matrix is shown (docs/harness-matrix.md is a dead pointer), so the versions and observed transitions per harness and platform are unproven, as is the agreement of the omp 133 exemption and Codex no-done flag with them.
+AC-BUILD-11 docs/checklists/release-evidence.md::ci-canaries  # [5] No record of the eight canary branches or the clean green run is shown (the planned `docs/checklists/release-evidence.md::ci-canaries` pointer is dead), and CI step definitions, recipes and workflow lints do not replace this manual record.
+AC-CLI-36 docs/harness-matrix.md  # [5] No recorded manual evidence (the `docs/harness-matrix.md` "sandbox" row does not resolve) shows the status check, escalated re-run or unchanged daemon pid in either the Claude Code or Codex sandbox; E2E-11 only simulates denial, so the criterion remains `human-pending`.
+AC-CORE-23 docs/checklists/release-evidence.md §Core/crash  # [5] No manual run is recorded in docs/checklists/release-evidence.md §Core/crash, so no clause is proven by the required method; the automated kill tests cover parts of the behaviour, but the shown code does not assert the 2 s bound or the surviving title, cwd and order.
+AC-NOTIF-20 docs/harness-matrix.md §Notifications  # [5] No recorded manual result shows the AC-NOTIF-18 steps, including toast click-to-tab, passing on a Windows install made by install.ps1, and automated tests cannot satisfy this manual criterion.
+AC-PKG-21 docs/checklists/release-evidence.md::login-start  # [5] The required manual record (`docs/checklists/release-evidence.md::login-start`) does not resolve, so real sign-out and sign-in on Windows 11 and Ubuntu 22.04 GNOME (tray icon, no window, and nothing started once disabled) is unproven; the automated tests only simulate or unit-test parts of it.
+AC-PKG-24 docs/checklists/release-evidence.md::unsigned-install  # [5] No recorded manual checklist run (docs/checklists/release-evidence.md::unsigned-install is a dead pointer) shows the one-line or Edge-downloaded zip install and launch on a clean Windows 11 VM, and nothing shown verifies that the README documents the SmartScreen step.
+AC-SEC-13 docs/checklists/release-evidence.md::security-doc  # [5] No recorded release-checklist entry ticks any required trust-model statement against docs/security.md (no additional candidates were supplied and the planned pointer is dead), so this manual criterion remains human-pending.
+AC-WSL-56 docs/checklists/release-evidence.md#reboot-boot-rule  # [5] This manual criterion has no recorded run of a real Windows reboot and login (docs/checklists/release-evidence.md#reboot-boot-rule resolves to nothing), and the automated candidates only simulate parts of it, so none of its outcomes is proven.
+AC-BUD-18 docs/checklists/release-evidence.md::keypress-photon  # [4] No recorded high-speed camera measurement of 30 keypresses exists among the candidates, so neither the p50 ≤ 1 frame nor the p95 ≤ 2 frames budget is proven.
+AC-BUD-20 crates/zookeepr-app/tests/perf_budgets.rs  # [4] No shown record, measurement or assertion proves the pins and features, the font-fixture rendering and logging on the five backends, the gate criteria on those runs, or the per-row verdicts in docs/spikes/b-gpui.md, and the planned perf_budgets.rs does not resolve.
+AC-BUD-22 docs/checklists/release-evidence.md::perf-table  # [4] No recorded release-checklist review or docs/perf/ release report is shown (the planned `release-evidence.md::perf-table` does not resolve), so per-row entries, required fields and all-PASS on the named profiles including WARP and llvmpipe are unproven; the candidates are only report tooling and helper tests.
+AC-BUILD-17 docs/checklists/release-evidence.md::win-from-wsl  # [4] No recorded `win-from-wsl` checklist evidence is shown for any clause of this manual Windows-host criterion; the candidates are build, staging and launch scripts, recipes and an unrelated path-conversion unit test.
+AC-LIC-07 docs/checklists/release-evidence.md::nerd-font-clearance  # [4] No recorded review shows that the font's first commit is not earlier than its clearance record (and exclusion of any uncleared set is only gated by the recorded `clearance` value, not checked against the font's contents).
+AC-NOTIF-18 docs/harness-matrix.md §Notifications  # [4] No recorded Windows manual run is shown, so the real dev-shortcut and AUMID toast from tray, its click-through to the exact tab and its suppression with toasts off are unproven (status stays human-pending).
+AC-CORE-38 partial  # [3] The automated clauses are asserted, but no recorded manual check shows that A's window is actually raised on a real desktop, as the Verify method requires.
+AC-PKG-10 partial  # [3] No clean Windows 11 VM check is recorded (Huddle image, app name, shortcut icon), and nothing asserts that the Windows fallback image is icons\zookeepr-toast.png (the tests use or write other locations) or that Linux sends no image-data hint.
+AC-PKG-23 docs/checklists/release-evidence.md::icon-legibility  # [3] No recorded manual checklist or screenshots show the 16 px tray icon is recognizable as the Huddle mark in any of the 24 theme, scale and shell combinations; the automated tests only cover assets, colour variants and tray delivery.
+AC-PTY-03 partial  # [3] The hash pin and altered-hash refusal are fully asserted, but no recorded manual review covers the report's per-version PASS/FAIL results, the inbox ConPTY result, the version written into D20, or any degraded-status sign-off.

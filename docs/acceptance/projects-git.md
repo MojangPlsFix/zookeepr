@@ -120,7 +120,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-PROJ-10 · Project remove with working agents needs `--force`
 - **Statement:** A terminal in the project has emitted OSC 7501 `working`. `project remove app` returns `busy`, and the project and the terminal remain. `project remove app --force` then succeeds and closes that terminal. This needs the status store, so the criterion belongs to M3. M2 has no working-agent state; plain terminals never make `project remove` busy (AC-PROJ-09).
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/projects_git.rs::remove_busy_without_force`
+- **Test:** `crates/zookeepr/src/model/workspace_tests.rs::remove_is_refused_while_an_agent_in_any_worktree_is_busy` (partly: see ci/test-pointer-allow.txt)
 - **Source:** PLAN §Command table `project remove` (`busy`); M3.A1
 - **Milestone:** M3
 
@@ -144,7 +144,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 
   Leading and trailing whitespace of a valid name is trimmed before it is stored.
 - **Verify:** unit · secondary integration
-- **Test:** `crates/zookeepr/src/workspace/names.rs::tests::rejects_blank_control_and_reserved_names`
+- **Test:** `crates/zookeepr/src/model/groups_tests.rs::project_rename_codepoints_and_refusals`; `crates/zookeepr/src/model/groups_tests.rs::group_create_rules`; `crates/zookeepr/src/model/groups_tests.rs::worktree_alias_shows_as_its_name_and_keeps_the_branch`; `crates/zookeepr/src/model/groups_tests.rs::project_alias_set_and_cleared_keeping_name_and_choices` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D31; PLAN §Command table (`invalid_name`)
 - **Milestone:** M2
 
@@ -233,14 +233,14 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-PROJ-22 · No automatic grouping
 - **Statement:** Create worktrees `feat/a`, `feat/b` and `fix/c`, and add one external worktree created with plain git. After a refresh, every worktree has `group:null`. `projects[app].groups` is exactly what it was before (empty), and no group is ever created without `group.create`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/project_metadata.rs::no_automatic_grouping`
+- **Test:** `crates/zookeepr/src/model/groups_tests.rs::a_refresh_never_groups_anything` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D31 ("There is no automatic grouping")
 - **Milestone:** M2
 
 #### AC-PROJ-23 · Worktree alias keeps git info
 - **Statement:** `worktree rename app/feat-login "Login rework"` returns `{name:"Login rework", branch:"feat/login", path:"…/app.worktrees/feat-login"}`. The directory name and `git worktree list` are unchanged. `worktree rename app/feat-login ""` restores `name:"feat-login"` (R3). `worktree rename app/feat-login X --icon md-owl` exits 2, because worktrees take no icon or colour.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/project_metadata.rs::worktree_alias_keeps_branch`
+- **Test:** `crates/zookeepr/tests/project_metadata.rs::worktree_alias_keeps_its_path` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D31 (alias on worktrees; icons only for projects and groups)
 - **Milestone:** M2
 
@@ -252,7 +252,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 
   Also, `tree_digest(<tmp>/src/app/.git)` is unchanged.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/project_metadata.rs::metadata_never_touches_git`
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_09.rs::e2e_09_groups_aliases_icons_order_survive` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D31 ("Groups and aliases are zookeepr metadata in `workspace.json`, never written to git")
 - **Milestone:** M2
 
@@ -271,7 +271,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-PROJ-26 · Debounce timing of cosmetic writes
 - **Statement:** With an injected clock, 10 alias changes 50 ms apart produce exactly 1 publication of `workspace.json`. It happens between 300 and 500 ms after the last change and contains the final value. A `project.add` in the middle of the burst is published synchronously, before its reply is sent.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/workspace/persist.rs::tests::cosmetic_debounce_and_sync_add`
+- **Test:** `crates/zookeepr/src/store/tests.rs::cosmetic_debounce_300_500ms` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D53; PLAN §Atomic writes (timing)
 - **Milestone:** M2
 
@@ -303,7 +303,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-PROJ-29 · Stable ids
 - **Statement:** A worktree's `id` matches `^w_[0-9a-f]{8}$` and does not change across re-lists, `core restart`, alias changes and group moves. In a unit test, the id for path `/home/u/app` differs between envs `native` and `wsl:Ubuntu`. A project's `p_` id does not change across restarts and is never reused for another root.
 - **Verify:** unit · secondary integration
-- **Test:** `crates/zookeepr/src/workspace/ids.rs::tests::worktree_id_from_env_and_path`
+- **Test:** `crates/zookeepr/src/model/worktrees_tests.rs::worktree_id_from_env_and_path`; `crates/zookeepr/tests/project_metadata.rs::worktree_move_in_and_out`; `crates/zookeepr/tests/cli_contract.rs::projects_round_trip_on_the_wire_and_persist_across_restart` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D43 (opaque ids); PLAN §Data model (`w_` = fnv1a32(env + path))
 - **Milestone:** M2
 
@@ -387,7 +387,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 
   The parsers produce identical results when the daemon runs with `LANG=de_DE.UTF-8` and `LC_MESSAGES=de_DE.UTF-8`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/git_runner.rs::git_env_and_null_stdin`
+- **Test:** `crates/zookeepr/tests/git_refresh.rs::linux_one_shell_per_project_refresh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D32; PLAN §Git command table preamble
 - **Milestone:** M2
 
@@ -396,21 +396,21 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - Every logged `status` invocation (G5 and G12) has `--no-optional-locks` before `status`.
   - Behavioural check: the test touches the mtime of a tracked file without changing its content and triggers a refresh. Afterwards `.git/index` has the same mtime and bytes, and no `index.lock` existed during the refresh: the shim checks before and after each call, and an `fanotify`/`inotify` probe in the **test process** watches `.git` for a create.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/git_status.rs::status_never_takes_optional_locks`
+- **Test:** `crates/zookeepr/tests/git_refresh.rs::status_never_rewrites_the_index`; `crates/zookeepr/tests/git_refresh.rs::linux_one_shell_per_project_refresh`; `crates/zookeepr/tests/git_refresh.rs::per_command_runs_status_only_in_the_triggered_worktree`; `crates/zookeepr/src/worktree/remove_tests.rs::busy_refusal_comes_after_the_guards_and_removes_nothing` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D32 ("Always pass `--no-optional-locks` for status")
 - **Milestone:** M2
 
 #### AC-GIT-03 · Timeout kills the whole tree
 - **Statement:** The test repo has `protocol.ext.allow=always` and a remote `ext::sh -c "cat >/dev/null"` that never answers. A runner call `fetch` with a 100 ms timeout returns `timed_out:true` within 1 s. When it returns, git and its `sh` grandchild have exited (checked with `kill(pid, 0)` and `ESRCH`). On Windows, `taskkill`-free job-object termination is used.
 - **Verify:** integration · secondary windows
-- **Test:** `crates/zookeepr/tests/git_runner.rs::timeout_kills_process_tree`
+- **Test:** `crates/zookeepr/tests/fast_exec.rs::timeout_kills_child_and_grandchildren` (partly: see ci/test-pointer-allow.txt)
 - **Source:** PLAN §Git command table ("hard timeout with tree kill"); M1.D10
 - **Milestone:** M1
 
 #### AC-GIT-04 · Concurrency limits
 - **Statement:** With `SHIM_GATE`, 5 projects are refreshed at once. The shim log shows at most 2 git processes alive at any moment (overlapping `start_ns`..`end_ns` intervals), and all 5 refreshes complete after the gate is released. Two mutations in the **same** project never overlap. Mutations in different projects may overlap, but the total stays ≤ 2.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/git_runner.rs::max_two_git_processes_one_mutation_per_project`
+- **Test:** `crates/zookeepr/tests/concurrent_cli.rs::sixteen_clients_mix_reads_and_mutations`; `crates/zookeepr/tests/worktree_create.rs::concurrent_creates_serialized_and_idempotent` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D15 (small worker pool); PLAN §Git command table ("≤ 2 concurrent git processes, 1 mutation per project at a time")
 - **Milestone:** M2
 
@@ -421,7 +421,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 
   A Linux daemon whose PATH contains only a fake `git.exe` (which records any execution) also returns `git_missing`, and the fake `git.exe` is never executed. This proves a Linux or WSL daemon never uses Windows git through interop.
 - **Verify:** integration · secondary wsl (automatable: WSL distro with `appendWindowsPath=true` and no Linux git)
-- **Test:** `crates/zookeepr/tests/git_runner.rs::git_missing_and_never_git_exe_on_linux`
+- **Test:** `crates/zookeepr/src/git/resolve.rs::spawn_failures_are_git_missing_others_git_failed` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D32 ("`git` in Linux/WSL", never Windows git on WSL paths); PLAN §Error codes
 - **Milestone:** M2
 
@@ -453,7 +453,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 
   A truncated final record is dropped, and the listing is reported as failed rather than partially applied.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/tests/git_porcelain.rs::worktree_list_newline_and_z_fixtures`
+- **Test:** `crates/zookeepr/tests/fast_git_porcelain.rs::worktree_list_newline_and_z_agree`; `crates/zookeepr/src/git/porcelain.rs::worktree_reasons`; `crates/zookeepr/src/git/list.rs::listing_maps_heads_locks_and_prunes_and_skips_bare`; `crates/zookeepr/tests/git_status.rs::worktree_list_follows_plain_git` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D31; M2.G1
 - **Milestone:** M2
 
@@ -472,7 +472,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   | No `branch.upstream` line | `upstream:null, ahead:0, behind:0` |
   | Output from `--untracked-files=no` | `untracked:null` |
 - **Verify:** unit
-- **Test:** `crates/zookeepr/tests/git_porcelain.rs::status_v2_counts`
+- **Test:** `crates/zookeepr/src/git/porcelain.rs::status_headers`; `crates/zookeepr/src/git/porcelain.rs::status_records`; `crates/zookeepr/src/git/list.rs::status_counts_follow_the_definitions`
 - **Source:** D32; M2.G1; PLAN §Command table `worktree list` status shape
 - **Milestone:** M2
 
@@ -481,7 +481,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - G4 NUL records parse to `{ref, upstream, track, committer_unix}`, and an empty upstream becomes `None`.
   - An RS-separated batch with 3 worktree sections, where the middle section is malformed, yields statuses for the outer two and `status:null` for the middle one. The outer two are never shifted onto the wrong worktree.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/tests/git_porcelain.rs::refs_revlist_and_batch_sections`
+- **Test:** `crates/zookeepr/src/git/porcelain.rs::for_each_ref_rows`; `crates/zookeepr/src/git/porcelain.rs::batch_sections` (partly: see ci/test-pointer-allow.txt)
 - **Source:** M2.G1; PLAN §Git command table (RS-separated batch)
 - **Milestone:** M2
 
@@ -501,7 +501,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - On Linux, a refresh of a project with 3 worktrees spawns exactly one `sh` process. All its git invocations share one `ppid`, and that pid is a `sh` child of the daemon.
   - On Windows, a trigger in worktree A runs G5 only with `-C <A>`. G3/G4 run only at the root, and the other worktrees get no `status` invocation.
 - **Verify:** integration · secondary windows
-- **Test:** `crates/zookeepr/tests/git_status.rs::linux_one_shell_per_project_refresh`; `crates/zookeepr/tests/git_windows.rs::windows_refresh_only_triggered_worktree`
+- **Test:** `crates/zookeepr/tests/git_refresh.rs::linux_one_shell_per_project_refresh`; `crates/zookeepr/tests/git_refresh.rs::per_command_runs_status_only_in_the_triggered_worktree`; `crates/zookeepr/tests/git_refresh_e2e.rs::osc133_d_refreshes_worktree` (partly: see ci/test-pointer-allow.txt)
 - **Source:** PLAN §Git command table (batched `sh -s`; per-worktree on Windows); M2.G4
 - **Milestone:** M2
 
@@ -560,7 +560,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-GIT-16 · Single-flight per project
 - **Statement:** While a refresh of P is in flight (held by `SHIM_GATE`), 3 more triggers for P arrive. After the gate is released, exactly 1 more refresh of P runs, for a total of 2. A trigger for project Q during that time runs in parallel, within the limit of 2 processes.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/git_status.rs::single_flight_with_one_pending_rerun`
+- **Test:** `crates/zookeepr/tests/git_refresh.rs::single_flight_with_one_pending_rerun`; `crates/zookeepr/tests/fast_exec.rs::concurrency_is_bounded_at_two`
 - **Source:** PLAN §Refresh policy ("Single-flight per project"); M2.G4
 - **Milestone:** M2
 
@@ -926,7 +926,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-WTREE-31 · `status` lists a create op that outlived its client
 - **Statement:** Continuing AC-WTREE-15 after the CLI was killed and the gate released, `zookeepr status` lists the op with `state:"done"`.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/cli_worktree.rs::status_lists_surviving_create_op`
+- **Test:** `crates/zookeepr/tests/cli_worktree.rs::create_survives_client_disconnect`
 - **Source:** PLAN §Requests (long operations); M3.C1
 - **Milestone:** M3
 
