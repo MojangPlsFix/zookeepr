@@ -15,5 +15,5 @@ done
 [[ -n $head ]] || exit 0
 git diff --quiet "$head" -- || fail "commit tracked changes before pushing so precheck runs on the pushed commit"
 drop_git_env
-command -v just >/dev/null || fail "\`just\` is not installed (AGENTS.md Getting started)"
+command -v just >/dev/null || fail "\`just\` is not installed (AGENTS.md Commands)"
 run just precheck

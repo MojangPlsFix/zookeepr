@@ -286,6 +286,12 @@ test-policy:
     {{ python }} ci/test-policy.py --selftest
     {{ python }} ci/test-policy.py
 
+# AGENTS.md stays short; project skills are loadable, linked and name real recipes and paths (ci/agent-docs-check.py).
+[group('check')]
+agent-docs:
+    {{ python }} ci/agent-docs-check.py --selftest
+    {{ python }} ci/agent-docs-check.py
+
 # E2E journeys (E2E-nn…, --tier fast|full, --seed S, --repeat N, --partition P); the default tier is fast.
 [group('test')]
 e2e *args:
@@ -407,7 +413,7 @@ e2e-build:
     cargo build --locked -p zookeepr --features test-hooks
     cargo build --locked -p zookeepr-testkit --bins
     cargo build --locked -p zookeepr-app --features "$app_features"
-    # A per-agent CARGO_TARGET_DIR (AGENTS.md §Disk) gets its own e2e/bin; test-int and e2e point the tests at it.
+    # A per-agent CARGO_TARGET_DIR (zk-parallel-agents skill, Disk) gets its own e2e/bin; test-int and e2e point the tests at it.
     tgt=${CARGO_TARGET_DIR:-target}
     out=$tgt/e2e/bin
     exe=""
@@ -801,6 +807,7 @@ precheck:
     step just ac-ids
     step env CI_LINT_REQUIRE_ACTIONLINT=1 just ci-lint
     step just test-policy
+    step just agent-docs
     step just e2e-coverage
     step just ui-coverage
     step just licenses-check

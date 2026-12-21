@@ -1,0 +1,46 @@
+---
+name: zk-release
+description: >-
+  Prepare, tag, publish and verify a zookeepr release, or repair one whose release workflow failed. Use when bumping the
+  version, writing release notes, tagging v0.1.0-alpha.N, checking release gates, or when release.yml or its publish job
+  fails.
+---
+
+# Release zookeepr
+
+Pushing a tag `v<semver>` releases; alphas are `v0.1.0-alpha.N`. Tag only with the user's go-ahead. Every release, alphas
+included, is published as the latest GitHub release, never as a prerelease, because the one-line installs use
+`/releases/latest/` (DECISIONS 2026-12-20, revisited at a stable 1.0).
+
+- [ ] The wave or milestone review council is finished and the release's ROADMAP items are ticked.
+- [ ] On a branch `release/<version>`: the version in `Cargo.toml` and `Cargo.lock`, and the version's section in
+      `CHANGELOG.md`. `ci/release-notes.sh <version>` must print it.
+- [ ] `just lint`, `just notices-check`, `just licenses-check`, `just installers-check`, `just icons-check`.
+- [ ] Manual and `human-pending` evidence is in `docs/checklists/release-evidence.md`. Budget misses stay visible in
+      `docs/perf.md`.
+- [ ] The PR is green and merged.
+- [ ] CI on `main` is green for the merge commit. Watch it too, not only the slow gates.
+- [ ] Then start both slow gates on `main`: `gh workflow run e2e-nightly.yml --ref main` and
+      `gh workflow run mutants-nightly.yml --ref main`. The release reuses runs of the tagged commit. Mutation takes about
+      two hours, and together they take every hosted runner, so other CI queues behind them.
+- [ ] Merge nothing until the tag is pushed, or tag the exact commit those runs tested.
+- [ ] Both green: tag that commit (annotated), push the tag, watch `release.yml`.
+- [ ] Verify what users get: the release is the latest, its files match `SHA256SUMS`, and both one-line install URLs
+      serve the new version.
+
+## Gates `publish` needs
+
+| Job | Proves |
+|---|---|
+| `linux`, `windows` | `just dist`, `just no-test-hooks`, the artifact manifest; on Windows the import check and `--smoke` |
+| `smoke-linux` | The package runs on Ubuntu 22.04 with the documented packages |
+| `e2e-gate` | `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` are green for the tagged commit |
+| `mutation-gate` | At least 90 % of mutants caught, plus the skips check |
+
+## When it fails
+
+- Nothing is published. Fix the cause on a branch and tag a new `-alpha.N`. Never move or reuse a tag, and never loosen a
+  gate to publish.
+- `workflow_dispatch` on a branch rehearses everything except `publish`. After changing that job, run its shell steps
+  locally in a checkout with the real artifacts. `v0.1.0-alpha.1` passed its rehearsal and then failed there, because the
+  job downloaded into `assets/`, a directory the repository already has.

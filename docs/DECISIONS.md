@@ -262,7 +262,7 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **Remove dialogs approved:** the remove-worktree, remove-from-list-while-running, discard-and-delete and
   remove-project copy in ui-spec `[copy]` are accepted defaults, no longer PROPOSED.
 - **Row action icon:** worktree rows' `⋯` action uses the codicon ellipsis (`[icons] more`).
-- **Review council per wave** and subagent models by task (AGENTS.md §Review council).
+- **Review council per wave** and subagent models by task (`.agents/skills/zk-parallel-agents`).
 - **CI layout** (consistency with D18/D18b, no gate removed): the int and e2e jobs run as one job per OS
   (`int-e2e-linux`, `int-e2e-windows`), doctests run inside `linux`/`windows`, the Linux jobs use the pinned ghcr image
   built from `ci/images/linux/Dockerfile`, doc-only PRs skip the build and test jobs, and mutant builds compile only
@@ -912,6 +912,18 @@ Accepted defaults:
 - Returning to a zsh prompt clears a hand-typed agent's stale status and icon, including when a theme replaces the
   first prompt.
 
+## User decision (2026-12-21): project skills
+
+- `AGENTS.md` loads in every agent session, so it holds only what every task needs, in at most 120 lines. Procedures
+  (verifying, writing rules, parallel agents, releasing) are project skills in `.agents/skills/zk-*`, loaded on demand.
+- One copy of each skill: omp and Codex read `.agents/skills`, and `.claude/skills` links to it for Claude Code.
+  `just agent-docs` checks the budget, the frontmatter, the links and the recipes and paths they name.
+
+## Agent decision (2026-12-21): the CI budget counts work, not queues
+
+- `ci/budget.sh` leaves out the time a job waits for a runner (testing/E2E.md §1.3). A nightly started beside a `main` run
+  held `int-e2e-linux` in the queue for 210 s and failed it at 688 s, with 478 s of work. The limits stay the same.
+
 ## Agent decisions (2026-12-21): commit rules
 
 From the user's request for commit rules "so things like lint do not fail on GitHub", following pstack's `/correct`
@@ -931,7 +943,8 @@ From the user's request for commit rules "so things like lint do not fail on Git
   and local and remote-tracking branches. A duplicate fails at commit, merge, or CI.
 - **Recurring failures** (agent; AC-BUILD-29): `ci-failures.yml` runs weekly and on failed `ci.yml` pushes to `main`.
   Two distinct runs with the same uncovered failure class open or update a tracked issue. A shard or rerun is not a
-  separate occurrence, and hosting infrastructure failures are not actionable. Issues link to the original jobs
+  separate occurrence, and hosting infrastructure failures are not actionable. A class that stopped (15 green runs since
+  its last failure) is not flagged, and its issue closes: the first run opened 14 issues for failures already fixed. Issues link to the original jobs
   instead of republishing their logs. Only the automation's own issue is updated. Whoever hits a recurring class
   adds its enforcer and a ledger row in the same PR.
 - **Test policy** (agent): unit tests that expect a permission failure need to account for root. Test code may not

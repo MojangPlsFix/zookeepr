@@ -823,6 +823,9 @@ jobs:
         run: |
           python3 ci/test-policy.py --selftest
           python3 ci/test-policy.py
+      # AGENTS.md's line budget, and the project skills' frontmatter, links and references (docs/RULES.md).
+      - name: agent docs
+        run: just agent-docs
       - name: testkit boundary rule
         run: just boundary-check
       # Recipes run without a zookeepr terminal's instance variables (AC-ENV-22, docs/dogfooding.md).
@@ -847,6 +850,8 @@ jobs:
         run: just ac-ids
       - name: git hooks
         run: bash ci/tests/hooks.sh
+      - name: budget clock
+        run: bash ci/tests/budget.sh
       - name: ci-failures selftest
         run: python3 ci/ci-failures.py --selftest
       # The int + e2e quarantine policy (testing/E2E.md §5.6, M2.B1) and the selftests of the nightly tooling
