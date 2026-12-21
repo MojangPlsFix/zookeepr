@@ -19,15 +19,24 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::layout::Layout;
+use zookeepr_proto::statefile::StateFile;
 
 use super::launch::detach;
 use super::launch::{DaemonCommand, SpawnError};
 use super::platform;
 
-/// What a holder's record says.
+/// What a holder's record says. A newer core reads the record of a holder an older one started, and `hello` needs
+/// its `token` whatever the version: the field never changes, and a reader ignores what it does not know.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
+    /// [`StateFile::Holder`]'s version; a record without one is at version 1.
+    #[serde(default = "first_version")]
+    pub version: u32,
     pub token: String,
+}
+
+fn first_version() -> u32 {
+    1
 }
 
 /// The socket of holder `key`.
@@ -102,7 +111,10 @@ pub fn launch(layout: &Layout) -> io::Result<String> {
             break key;
         }
     };
-    let record = Record { token: random_hex(16)? };
+    let record = Record {
+        version: StateFile::Holder.version(),
+        token: random_hex(16)?,
+    };
     let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
     let path = record_path(layout, &key);
     let tmp = path.with_extension("tmp");

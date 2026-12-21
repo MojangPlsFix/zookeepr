@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A failure while showing the output of a terminal that stays open across core restarts now ends that terminal,
   instead of leaving its program running behind a frozen screen. A terminal that cannot be taken over after a
   restart is restored like other lost terminals.
+- An older zookeepr no longer sets aside, empties or overwrites state a newer one wrote. It says so and leaves the
+  files as they are: the core does not start on a newer `workspace.json` or `core.json`, the app does not save over a
+  newer `ui.json`, and opting out of the session hooks keeps them while a newer build still uses them.
+- State files of an older version are migrated by the app as by the core, instead of being set aside as damaged.
 
 ## [0.1.0-alpha.2] - 2026-12-21
 

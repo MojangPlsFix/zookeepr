@@ -260,16 +260,16 @@ pub fn sync(roots: &Roots, os: Os, on: bool, shared: &[Harness]) -> Vec<(Harness
         .collect()
 }
 
-/// The records of the instances keeping the shared hook in `registry`, but `mine`'s (`<instance8>`); a record that
-/// cannot be read or parsed counts as none.
-pub fn records(registry: &Path, mine: &str) -> Vec<Record> {
+/// The records of the instances keeping the shared hook in `registry`, but `mine`'s (`<instance8>`), as an instance
+/// with `roots` reads them ([`owners::other`]); a file that cannot be read counts as none.
+pub fn records(registry: &Path, mine: &str, roots: &Roots) -> Vec<Record> {
     fs::read_dir(registry)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|entry| entry.path().file_stem().is_some_and(|stem| stem != mine))
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
-        .filter_map(|entry| serde_json::from_slice(&fs::read(entry.path()).ok()?).ok())
+        .filter_map(|entry| owners::other(&fs::read(entry.path()).ok()?, roots, registry))
         .collect()
 }
 
@@ -278,6 +278,8 @@ pub fn records(registry: &Path, mine: &str) -> Vec<Record> {
 pub fn set_record(registry: &Path, mine: &str, record: Option<&Record>) {
     let path = registry.join(format!("{mine}.json"));
     let done = match record {
+        // A newer build of this instance wrote it, so it keeps the hook already: what it says stays.
+        Some(_) if fs::read(&path).is_ok_and(|bytes| owners::newer(&bytes)) => Ok(()),
         Some(record) => {
             fs::create_dir_all(registry).and_then(|()| write(&path, &serde_json::to_string(record).unwrap_or_default()))
         }
@@ -293,7 +295,7 @@ pub fn set_record(registry: &Path, mine: &str, record: Option<&Record>) {
 
 /// The harnesses an opt-out of the instance `mine` (its `roots`) leaves alone: those another live instance keeps.
 pub fn shared(registry: &Path, mine: &str, roots: &Roots) -> Vec<Harness> {
-    owners::shared(roots, &records(registry, mine), &|home| home.exists())
+    owners::shared(roots, &records(registry, mine, roots), &|home| home.exists())
 }
 
 /// A harness variable from the login environment `probe` reports (waiting for it), else from this process's own.

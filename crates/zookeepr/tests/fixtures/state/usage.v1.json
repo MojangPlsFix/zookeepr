@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "env": "native",
+  "readings": [
+    {
+      "provider": "claude",
+      "env": "native",
+      "account": "uuid-1",
+      "account_label": "n@example.com",
+      "plan": "max",
+      "windows": [
+        {
+          "kind": "five_hour",
+          "used_pct": 12.0,
+          "window_min": 300,
+          "resets_at_ms": 4102444800000
+        },
+        {
+          "kind": "weekly",
+          "used_pct": 18.5,
+          "window_min": 300,
+          "resets_at_ms": 4102444800000
+        },
+        {
+          "kind": {
+            "model_weekly": "Opus"
+          },
+          "used_pct": 3.0,
+          "window_min": 300
+        },
+        {
+          "kind": "monthly",
+          "used_pct": 1.0,
+          "window_min": 300,
+          "resets_at_ms": 4102444800000
+        }
+      ],
+      "status": "ok",
+      "source": "claude_oauth",
+      "observed_at_ms": 1765612345000,
+      "checked_at_ms": 1765612345000
+    },
+    {
+      "provider": "codex",
+      "env": "native",
+      "windows": [],
+      "status": "error",
+      "failure": "rate_limited",
+      "message": "slow down",
+      "source": "codex_http",
+      "observed_at_ms": 1765612345000,
+      "checked_at_ms": 1765612345000,
+      "retry_at_ms": 4102444800000
+    },
+    {
+      "provider": "copilot",
+      "env": "native",
+      "windows": [
+        {
+          "kind": {
+            "bucket": "AIC"
+          },
+          "used_pct": 93.0,
+          "window_min": 300,
+          "resets_at_ms": 4102444800000
+        }
+      ],
+      "status": "unavailable",
+      "failure": "cli_unavailable",
+      "source": "copilot_gh",
+      "observed_at_ms": 1765612345000,
+      "checked_at_ms": 1765612345000
+    }
+  ],
+  "backoff": [
+    {
+      "provider": "codex",
+      "fail_streak": 2,
+      "retry_at_ms": 4102444800000
+    }
+  ]
+}
