@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "docs/RULES.md"
 TITLE = "recurring CI failure: "
+ISSUE_MARKER = "_Updated by ci-failures.yml (ci/ci-failures.py)._"
 # Failed step name → class, whatever the job (the names ci.yml's steps carry).
 STEP_CLASSES = {
     "fmt": "rustfmt",
@@ -225,16 +226,20 @@ def render(summary: list[dict], runs: int, failed: int, workflow: str, threshold
 def issue_body(s: dict, runs: int, workflow: str) -> str:
     lines = [f"`{s['class']}` failed CI in {s['seen']} separate runs in the last "
              f"{runs} `{workflow}` runs, and docs/RULES.md pairs it with no enforcer.", "",
-             "| Run | Branch | Commit | Job | Detail |",
-             "|---|---|---|---|---|"]
+             "| Run | Commit |",
+             "|---|---|"]
     for o in sorted(s["occurrences"], key=lambda o: o["at"], reverse=True)[:30]:
-        lines.append(f"| [{o['at'][:10]}]({o['url']}) | {cell(o['branch'])} | {o['sha'][:8]} | {cell(o['job'])} | "
-                     f"{cell(o['detail'])} |")
+        lines.append(f"| [{o['at'][:10]}]({o['url']}) | `{o['sha'][:8]}` |")
     lines += ["", "AGENTS.md: whoever hits a recurring failure class adds its enforcer and a docs/RULES.md row in the "
               "same PR, at the highest level that works: architecture, then types, then a lint or check that runs "
               "before push (`.githooks/`, `just precheck`), then a test; docs last. The issue closes with that PR.",
-              "", "_Updated by ci-failures.yml (ci/ci-failures.py)._"]
+              "", ISSUE_MARKER]
     return "\n".join(lines) + "\n"
+
+
+def tracked_issue(issues: list[dict], title: str) -> dict | None:
+    return next((i for i in issues if i["title"] == title and ISSUE_MARKER in (i.get("body") or "")
+                 and (i.get("user") or {}).get("login") == "github-actions[bot]"), None)
 
 
 # ---- IO -------------------------------------------------------------------------------------------------------------
@@ -289,11 +294,11 @@ def open_issues(repo: str, summary: list[dict], runs: int, workflow: str) -> Non
             cls = cls[:180] + "-" + hashlib.sha256(cls.encode()).hexdigest()
         title = TITLE + cls
         body = issue_body(s, runs, workflow)
-        same = [i for i in found if i["title"] == title]
-        if same:
-            gh("issue", "edit", str(same[0]["number"]), "--repo", repo, "--body-file", "-", stdin=body)
-            print(f"ci-failures: updated #{same[0]['number']} {title}", file=sys.stderr)
-        else:
+        same = tracked_issue(found, title)
+        if same is not None:
+            gh("issue", "edit", str(same["number"]), "--repo", repo, "--body-file", "-", stdin=body)
+            print(f"ci-failures: updated #{same['number']} {title}", file=sys.stderr)
+        elif not any(i["title"] == title for i in found):
             url = gh("issue", "create", "--repo", repo, "--title", title, "--body-file", "-", stdin=body).strip()
             found.append({"title": title})
             print(f"ci-failures: opened {url} {title}", file=sys.stderr)
@@ -404,6 +409,12 @@ def selftest() -> int:
     body = issue_body(summary[0], 100, "ci.yml")
     if "docs/RULES.md row in the same PR" not in body or body.count("| [2026-12-18](u) | ") != 3:
         failures.append(f"issue body lost the AGENTS.md rule or the evidence rows:\n{body}")
+    issue = {"title": TITLE + "workflow-shape", "body": body, "number": 7,
+             "user": {"login": "github-actions[bot]"}}
+    manual = {**issue, "number": 1, "user": {"login": "maintainer"}}
+    other_bot = {**issue, "number": 2, "body": "Other automation"}
+    expect("only update the recurrence tracker", tracked_issue([manual, other_bot, issue], issue["title"]), issue)
+    expect("no tracker when titles only match", tracked_issue([manual, other_bot], issue["title"]), None)
     real = parse_ledger(LEDGER.read_text(encoding="utf-8")) if LEDGER.exists() else []
     for cls in ("rustfmt", "clippy-windows", "file-size", "ac-id-duplicate", "workflow-shape", "notices-drift"):
         if enforcer_of(cls, real) is None:

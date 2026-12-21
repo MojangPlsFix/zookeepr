@@ -210,9 +210,10 @@ def check_ci_failures(lint, rel: str, text: str, doc) -> None:
         return
     if job.get("permissions") != {"contents": "read", "actions": "read", "issues": "write"}:
         err("job `recurring` must have exactly `contents: read`, `actions: read`, `issues: write`")
-    if str(job.get("if", "")).replace(" ", "") != \
-            "github.event_name!='workflow_run'||github.event.workflow_run.conclusion=='failure'":
-        err("job `recurring` must run only for a failed workflow_run (or the schedule and dispatch)")
+    condition = "".join(str(job.get("if", "")).split())
+    if condition != ("github.event_name!='workflow_run'||"
+                     "(github.event.workflow_run.event=='push'&&github.event.workflow_run.conclusion=='failure')"):
+        err("job `recurring` must run only for a failed main-branch push (or the schedule and dispatch)")
     for s in lint.steps_of(job):
         if str(s.get("uses", "")).startswith("actions/checkout@") and \
                 (s.get("with") or {}).get("persist-credentials") is not False:
