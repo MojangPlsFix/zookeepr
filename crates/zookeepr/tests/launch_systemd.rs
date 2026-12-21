@@ -130,9 +130,17 @@ fn systemd_service_env_and_unit_isolated() {
     wait_inactive(&unit.name, &runtime);
 }
 
+#[track_caller]
 fn wait_inactive(unit: &str, runtime: &str) {
+    wait_inactive_while(unit, runtime, || {});
+}
+
+/// Waits until `unit` is inactive, calling `each` before every look at it.
+#[track_caller]
+fn wait_inactive_while(unit: &str, runtime: &str, mut each: impl FnMut()) {
     let start = Instant::now();
     loop {
+        each();
         let state = systemctl(&["show", unit, "-p", "ActiveState", "--value"], runtime);
         if state.trim() == "inactive" || state.trim().is_empty() {
             break;
@@ -217,16 +225,19 @@ fn no_persistent_unit_registered() {
         unit.name.starts_with(&layout.unit_prefix()),
         "the daemon runs as a transient unit: {units}"
     );
-    // Idle exit: no client and nothing running, 60 s on the virtual clock.
+    // Idle exit: no client and nothing running for 60 s on the virtual clock.
     let mut clock = zookeepr_testkit::wire::RawConn::connect_as(&layout.socket, "reporter").unwrap();
     let start = Instant::now();
     while cli(&["core", "status"])["result"]["live_terminals"] != 0 {
         assert!(start.elapsed() < DEADLINE, "the command did not end");
         thread::sleep(Duration::from_millis(20));
     }
-    let _ = clock.call("test.clock", serde_json::json!({"advance_ms": 60_000}));
+    // The daemon sees the last `core status` leave on its own thread, maybe only after an advance, and is idle from
+    // then on: each advance runs out a minute after it. The one that ends the daemon may go unanswered.
+    wait_inactive_while(&unit.name, &runtime, || {
+        let _ = clock.call("test.clock", serde_json::json!({"advance_ms": 60_000}));
+    });
     drop(clock);
-    wait_inactive(&unit.name, &runtime);
     // A second autostart, ended by `core stop`.
     assert_eq!(cli(&["terminal", "list"])["ok"], true);
     assert_eq!(cli(&["core", "stop"])["ok"], true);
