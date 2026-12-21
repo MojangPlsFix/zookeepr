@@ -94,6 +94,27 @@ fn a_claude_agent_quit_before_its_first_message_starts_fresh() {
 }
 
 #[test]
+fn a_claude_agent_without_a_known_id_starts_fresh() {
+    let inst = instance();
+    let (t, u, _) = spawn_claude(&inst);
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    let path = inst.state().join("workspace.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let rec = doc["terminals"].as_array_mut().unwrap().iter_mut()
+        .find(|r| r["id"] == t).unwrap();
+    rec["kind"]["session_id"] = json!("");
+    std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    inst.start_daemon_direct();
+    let fresh = wait_for("the fresh launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
+    let args = argv(&fresh);
+    assert_eq!(&args[..2], ["claude", "--session-id"]);
+    assert_ne!(args[2], u);
+    assert_eq!(launches(&inst, &t).len(), 2);
+}
+
+#[test]
 fn a_claude_agent_with_its_transcript_resumes() {
     // AC-RESUME-35, AC-RESUME-01
     let inst = instance();

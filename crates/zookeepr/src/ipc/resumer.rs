@@ -495,7 +495,7 @@ impl Resumer {
                 let available = if harness == crate::agent::harness::Harness::Claude {
                     rec.typed_agent.as_ref().is_some_and(|typed| {
                         if let Some(path) = &typed.path {
-                            std::path::Path::new(path).exists()
+                            std::path::Path::new(path).is_file()
                         } else {
                             shared.hooks.claude_dir()
                                 .and_then(|dir| crate::agent::harness::session_file(harness, &dir, &cwd, &typed.session_id))
@@ -542,7 +542,7 @@ impl Resumer {
             Respawn::Agent { harness, session, cwd } => {
                 let on_disk = session.as_deref().and_then(|id| {
                     let dir = shared.hooks.claude_dir()?;
-                    crate::agent::harness::session_file(harness, &dir, &cwd, id).map(|file| file.exists())
+                    crate::agent::harness::session_file(harness, &dir, &cwd, id).map(|file| file.is_file())
                 });
                 let kind = if harness == crate::agent::harness::Harness::Claude && on_disk != Some(true) {
                     Kind::New { prompt: None }

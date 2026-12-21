@@ -372,10 +372,10 @@ fn restart_and_sigterm_resume() {
     assert_eq!(all.len(), 1, "never relaunched: {all:?}");
     assert_eq!(all[0]["pid"], pid);
     assert_eq!(argv(&all[0])[0], "pi");
-    // The agent still answers: its program is the same one.
-    inst.fake().ctl(pid.as_u64().unwrap()).send("exit 0");
+    // The agent still answers: its program is the same one. A nonzero exit retains the agent record.
+    inst.fake().ctl(pid.as_u64().unwrap()).send("exit 3");
     wait_for("the agent's exit", PATIENCE, || (!running(&inst, &agent)).then_some(()));
-    assert_eq!(state(&inst, &agent), json!({"type":"exited","code":0}));
+    assert_eq!(state(&inst, &agent), json!({"type":"exited","code":3}));
 }
 
 #[test]

@@ -147,10 +147,18 @@ fn agent_resumes_from_the_table_never_the_stored_argv() {
             cwd: "/w".into()
         })
     );
+    for unknown in ["", "x; touch pwned"] {
+        assert_eq!(
+            decide(&agent(3, "claude", unknown, 0), &Fake::new(&["/w"])),
+            Decision::Respawn(Respawn::Agent {
+                harness: Harness::Claude,
+                session: None,
+                cwd: "/w".into()
+            })
+        );
+    }
     for (harness, bad) in [
-        ("claude", "x; touch pwned"),
-        ("claude", ""),
-        ("pi", &U.to_uppercase()),
+        ("pi", U.to_uppercase().as_str()),
         ("codex", "../x"),
         ("codex", &U[..35]),
         ("vim", U),

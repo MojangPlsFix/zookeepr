@@ -140,8 +140,12 @@ fn codex_trusts(dir: &Path, (g, h): (usize, usize), handler: &Value, matcher: &V
 
 /// `session hook`: harness `harness`'s installed session hook for session `id` started as `source`.
 pub fn run(home: &Path, harness: &str, id: &str, source: &str) -> Result<(), String> {
-    let transcript = home.join("fake").join("sessions").join(id);
     let cwd = std::env::current_dir().unwrap_or_default();
+    let transcript = if harness == "claude" {
+        crate::fake_harness::claude_transcript(&config_dir(home, "claude", "CLAUDE_CONFIG_DIR"), &cwd, id)
+    } else {
+        home.join("fake").join("sessions").join(id)
+    };
     let input = json!({
         "session_id": id, "transcript_path": transcript, "cwd": cwd,
         "hook_event_name": "SessionStart", "source": source,
