@@ -8,14 +8,18 @@
 //! aliases with `<EnumType>_<VARIANT>` constants (e.g. `GhosttyResult_GHOSTTY_SUCCESS`). Function-like macros and
 //! the `static inline` helpers in `modes.h` (`ghostty_mode_new` and the `GHOSTTY_MODE_*` values) have no bindings.
 //!
+//! macOS (Apple Silicon, the CI spike only) links the same archive with the same bindings.
+//!
 //! Windows (x86_64 MSVC) links `ghostty-vt.dll` through its import lib (S2, D16 DLL mode; see build.rs) and exposes
 //! `bindings_windows.rs`, generated the same way for `x86_64-pc-windows-msvc`.
+//!
+//! The two files differ in the C ABI, not the OS: MSVC's enums are `int`, everyone else's `unsigned int`.
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_env = "msvc"))]
 mod bindings_linux;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_env = "msvc"))]
 pub use bindings_linux::*;
-#[cfg(target_os = "windows")]
+#[cfg(target_env = "msvc")]
 mod bindings_windows;
-#[cfg(target_os = "windows")]
+#[cfg(target_env = "msvc")]
 pub use bindings_windows::*;

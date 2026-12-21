@@ -1,5 +1,4 @@
 //! Frames from the render state: colours, wide cells, cursor, dirty bits and row ids (M1.T2).
-#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use std::sync::Arc;
 use std::time::Instant;

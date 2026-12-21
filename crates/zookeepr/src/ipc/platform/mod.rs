@@ -1,5 +1,10 @@
-//! Platform socket syscalls of the core server: the listener and stream types, the owner-only bind, the
-//! socket-path probe and the peer uid (`SO_PEERCRED`). Thin `sys_*` wrappers only; decisions live in `server`.
+//! Platform syscalls of the core server and its launcher: the listener and stream types, the owner-only bind, the
+//! socket-path probe, the peer's user, the boot facts, the detached start and private files. Thin `sys_*` wrappers only;
+//! decisions live in `server`, `daemon` and `launch`.
+//!
+//! Each OS answers with the same functions: Windows in `windows*.rs`; a Unix with what they all share (`unix*.rs`) and a
+//! file of its own, `linux.rs`. Another Unix gets a file beside it; until then `unported.rs` refuses what it cannot
+//! answer.
 
 mod pindir;
 pub use pindir::PinnedDir;
@@ -12,6 +17,15 @@ pub use unix::*;
 mod unix_file;
 #[cfg(unix)]
 pub use unix_file::*;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;
+#[cfg(all(unix, not(target_os = "linux")))]
+mod unported;
+#[cfg(all(unix, not(target_os = "linux")))]
+pub use unported::*;
 
 #[cfg(windows)]
 mod windows;

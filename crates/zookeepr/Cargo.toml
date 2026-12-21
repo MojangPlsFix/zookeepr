@@ -42,9 +42,9 @@ hmac = "0.13"
 zeroize = "1"
 
 # PTY layer (D20): openpt/grantpt/unlockpt, termios, setsid + TIOCSCTTY, poll, waitid, killpg.
-# `net` (M1.D6): `SO_PEERCRED` peer uid check on the core socket (D45).
+# `net` (M1.D6): `SO_PEERCRED` peer uid check on the core socket (D45). `system`: the host name (`uname`).
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", features = ["event", "fs", "net", "process", "pty", "stdio", "termios"] }
+rustix = { version = "1.1", features = ["event", "fs", "net", "process", "pty", "stdio", "system", "termios"] }
 # Lifecycle (M1.D8): SIGTERM handler registration for the resumable planned shutdown; already in the tree via gpui.
 signal-hook-registry = "1.4"
 # Launcher (M1.D5): `fork` + `_exit` for the double-fork `setsid` detach without systemd; rustix offers `fork`

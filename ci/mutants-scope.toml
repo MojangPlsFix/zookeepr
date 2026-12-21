@@ -60,6 +60,8 @@ must_exclude = [
   "crates/zookeepr-testkit/**",            # test-only crate
   "crates/zookeepr/src/pty/mod.rs",         # platform syscalls
   "crates/zookeepr/src/pty/unix.rs",
+  "crates/zookeepr/src/pty/linux.rs",
+  "crates/zookeepr/src/pty/unported.rs",
   "crates/zookeepr/src/pty/windows.rs",
   "crates/zookeepr/src/pty/windows/**",
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls

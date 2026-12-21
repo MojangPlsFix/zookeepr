@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{AtFlags, Mode, OFlags, linkat, openat, unlinkat};
 use rustix::io::Errno;
 
+use super::super as platform;
 use super::{refused, regular};
 
 /// See the module header: an open skill root.
@@ -74,36 +75,21 @@ impl PinnedDir {
         })
     }
 
-    /// Renames `from` to `to` unless `to` exists (`AlreadyExists` then): `renameat2(RENAME_NOREPLACE)`, else, where
-    /// the file system has no such flag, a hard link and the unlink of `from`.
+    /// Renames `from` to `to` unless `to` exists (`AlreadyExists` then): in one step, else, where the system or the
+    /// file system cannot, a hard link and the unlink of `from`.
     pub fn rename_noreplace(&self, from: &str, to: &str) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            use rustix::fs::{RenameFlags, renameat_with};
-            match renameat_with(&self.dir, from, &self.dir, to, RenameFlags::NOREPLACE) {
-                Err(Errno::INVAL | Errno::NOSYS) => {}
-                done => return done.map_err(io::Error::from),
-            }
+        match platform::rename_noreplace_at(&self.dir, from, &self.dir, to) {
+            Err(err) if err.kind() == io::ErrorKind::Unsupported => {}
+            done => return done,
         }
         linkat(&self.dir, from, &self.dir, to, AtFlags::empty())?;
         unlinkat(&self.dir, from, AtFlags::empty()).map_err(io::Error::from)
     }
 
-    /// Swaps the files `a` and `b` in one step (`renameat2(RENAME_EXCHANGE)`), so both names hold a file
-    /// throughout. `Unsupported` where the kernel or the file system has no such call; `NotFound` when either is
-    /// missing.
-    #[cfg(target_os = "linux")]
+    /// Swaps the files `a` and `b` in one step, so both names hold a file throughout. `Unsupported` where the system or
+    /// the file system has no such call; `NotFound` when either is missing.
     pub fn exchange(&self, a: &str, b: &str) -> io::Result<()> {
-        use rustix::fs::{RenameFlags, renameat_with};
-        renameat_with(&self.dir, a, &self.dir, b, RenameFlags::EXCHANGE).map_err(|errno| match errno {
-            Errno::INVAL | Errno::NOSYS => io::ErrorKind::Unsupported.into(),
-            errno => errno.into(),
-        })
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    pub fn exchange(&self, _a: &str, _b: &str) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
+        platform::exchange_at(&self.dir, a, b)
     }
 
     /// Deletes the file `name`.

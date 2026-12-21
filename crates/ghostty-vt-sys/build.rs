@@ -14,7 +14,10 @@
 //! copied into the profile directory (`target/<profile>/`) beside the built exes. `GHOSTTY_VT_WIN_DIR` points at an
 //! unpacked zip elsewhere (scratch copies of the tree).
 //!
-//! Other targets link nothing and the crate exposes no bindings.
+//! macOS on Apple Silicon (the CI spike `macos-spike.yml` only, not a supported platform): as Linux, for the Zig
+//! target `aarch64-macos`.
+//!
+//! Any other target fails here.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -28,9 +31,10 @@ fn main() {
     println!("cargo::rerun-if-env-changed=GHOSTTY_VT_LIB_DIR");
     println!("cargo::rerun-if-env-changed=GHOSTTY_VT_WIN_DIR");
     match var("CARGO_CFG_TARGET_OS").as_str() {
-        "linux" => link_linux(),
+        "linux" => link_static(&linux_target()),
+        "macos" => link_static(&macos_target()),
         "windows" => link_windows(),
-        _ => {}
+        os => panic!("ghostty-vt-sys: unsupported target OS `{os}`"),
     }
 }
 
@@ -90,17 +94,30 @@ fn var(key: &str) -> String {
     env::var(key).unwrap_or_else(|_| panic!("cargo did not set {key}"))
 }
 
-fn link_linux() {
+fn macos_target() -> String {
+    let arch = var("CARGO_CFG_TARGET_ARCH");
+    assert!(
+        arch == "aarch64",
+        "ghostty-vt-sys: unsupported macOS architecture `{arch}` (aarch64 only)"
+    );
+    "aarch64-macos".to_owned()
+}
+
+fn linux_target() -> String {
     let arch = var("CARGO_CFG_TARGET_ARCH");
     let abi = var("CARGO_CFG_TARGET_ENV");
     assert!(
         abi == "gnu" || abi == "musl",
         "ghostty-vt-sys: unsupported Linux target env `{abi}` (gnu or musl)"
     );
-    let zig_target = format!("{arch}-linux-{abi}");
+    format!("{arch}-linux-{abi}")
+}
+
+/// Links `libghostty-vt.a` for `zig_target`: the prebuilt archive, else a Zig build of it.
+fn link_static(zig_target: &str) {
     // Scratch copies of the tree (cargo-mutants) carry no `third_party/` or `target/`: they point here instead.
     if let Ok(dir) = env::var("GHOSTTY_VT_LIB_DIR") {
-        let dir = PathBuf::from(dir).join(&zig_target).join("lib");
+        let dir = PathBuf::from(dir).join(zig_target).join("lib");
         assert!(
             dir.join("libghostty-vt.a").is_file(),
             "GHOSTTY_VT_LIB_DIR: {} has no libghostty-vt.a",
@@ -116,12 +133,12 @@ fn link_linux() {
         .nth(2)
         .expect("crates/ghostty-vt-sys sits two levels below the workspace");
 
-    let prebuilt = root.join("target/ghostty-vt").join(&zig_target).join("lib");
+    let prebuilt = root.join("target/ghostty-vt").join(zig_target).join("lib");
     let lib_dir = if prebuilt.join("libghostty-vt.a").is_file() {
         println!("cargo::rerun-if-changed={}", prebuilt.join("libghostty-vt.a").display());
         prebuilt
     } else {
-        zig_build(root, &zig_target)
+        zig_build(root, zig_target)
     };
     println!("cargo::rustc-link-search=native={}", lib_dir.display());
     println!("cargo::rustc-link-lib=static=ghostty-vt");
