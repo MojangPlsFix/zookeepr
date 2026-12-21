@@ -429,10 +429,10 @@ Then one review of the merged result, the release checks on the new commit, and 
 - [ ] **Clean up prototypes.** Retire a prototype-only workflow and its source only after mapping the behavior it
   proves to an equivalent current check, or preserving the uncovered repro. Keep `docs/spikes/` as decision
   evidence and keep the software-rendering tools used by `just ui-soft-gl`.
-- [ ] **Commit resume decisions atomically** (`ipc/resumer.rs`, `resume/plan.rs`). Persist a terminal's queued or
+- [x] **Commit resume decisions atomically** (`ipc/resumer.rs`, `resume/plan.rs`). Persist a terminal's queued or
   stopped state together with any decision to forget its saved agent session. Test a failed write and two records
   claiming the same session: no launch from a partially committed plan and no duplicate resume.
-- [ ] **Restore the full record on failed spawn** (`term/registry.rs`). Keep one record-local transition and undo
+- [x] **Restore the full record on failed spawn** (`term/registry.rs`). Keep one record-local transition and undo
   for local and held startup. On failure, restore all fields the attempted start changed without overwriting a
   newer stop or close. Test that a failed typed-agent launch leaves the session eligible for valid recovery.
 - [ ] **Give holder startup one cleanup owner** (`ipc/holder/link.rs`). A provisional owner cleans up until both

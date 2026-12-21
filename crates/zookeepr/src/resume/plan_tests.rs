@@ -413,7 +413,12 @@ fn a_commit_takes_only_the_records_still_as_planned() {
     let plan = plan(&records, Gate::Resume, false, &world);
     assert_eq!(plan.stops, [(id(3), WORKTREE_MISSING)]);
     let deferred = |id: &TerminalId| *id == TerminalId::from_u32(2);
-    let commit = |rec: &TerminalRec| plan.commit(&records, rec, deferred);
+    let commit = |rec: &TerminalRec| {
+        let mut next = rec.clone();
+        let committed = plan.commit(&records, &mut next, deferred);
+        assert_eq!(committed, next != *rec);
+        committed.then_some(next.state)
+    };
     let stopped = TermState::Stopped {
         reason: WORKTREE_MISSING.into(),
     };
@@ -435,7 +440,41 @@ fn a_commit_takes_only_the_records_still_as_planned() {
         now.state = state;
         assert_eq!(commit(&now), None, "{at}");
     }
-    assert_eq!(plan.commit(&records[1..], &records[0], deferred), None, "unread");
+    assert!(!plan.commit(&records[1..], &mut records[0].clone(), deferred), "unread");
+}
+
+/// A plan applies to the version of a record it was made from, and a duplicate hand-typed session is forgotten
+/// in the change that queues its shell.
+#[test]
+fn a_commit_forgets_with_the_state_and_only_on_the_version_planned() {
+    let records = vec![typed_shell(1, "codex", U, 100), typed_shell(2, "codex", U, 200)];
+    let plan = plan(&records, Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
+    assert_eq!(plan.forget, [id(1)]);
+    let mut duplicate = records[0].clone();
+    assert!(plan.commit(&records, &mut duplicate, |_| false));
+    assert_eq!((duplicate.state, duplicate.typed_agent), (TermState::Pending, None));
+    let mut kept = records[1].clone();
+    assert!(plan.commit(&records, &mut kept, |_| false));
+    assert_eq!(kept.typed_agent, records[1].typed_agent);
+    let newer: [fn(&mut TerminalRec); 4] = [
+        |rec| rec.kind = TermKind::Command { argv: Vec::new() },
+        |rec| rec.typed_agent = None,
+        |rec| {
+            rec.retry = Some(zookeepr_proto::model::Retry {
+                failures: 1,
+                next_at_ms: 0,
+                eligible: true,
+            });
+        },
+        |rec| rec.pid_start = Some((1, 2)),
+    ];
+    for (at, change) in newer.into_iter().enumerate() {
+        let mut now = records[0].clone();
+        change(&mut now);
+        let before = now.clone();
+        assert!(!plan.commit(&records, &mut now, |_| false), "{at}");
+        assert_eq!(now, before, "{at}");
+    }
 }
 
 /// A shell whose hand-typed agent ran with session `session` of `harness`.

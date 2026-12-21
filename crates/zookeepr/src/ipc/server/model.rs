@@ -75,13 +75,10 @@ impl Model {
         }))
     }
 
-    /// Lifecycle transitions of many records in one durable write (the resume start); the ids that changed.
-    pub(crate) fn set_states(
-        &self,
-        next: impl FnMut(&TerminalRec) -> Option<TermState>,
-    ) -> Result<Vec<TermId>, ErrorBody> {
-        self.change(false, |model| model.set_terminal_states(next).map(unchanged))
-            .unwrap_or(Ok(Vec::new()))
+    /// Changes to many records in one durable write (the resume plan, [`Projects::update_terminals`]).
+    pub(crate) fn update_all(&self, change: impl FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
+        self.change(false, |model| model.update_terminals(change).map(unchanged))
+            .map_or(Ok(()), |done| done.map(drop))
     }
 
     /// Removing worktree `path` (`worktree.remove`): checks its terminals ([`control::removal_set`]) and forgets
