@@ -19,7 +19,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 /// The harness's config dir: `var`, else `<h>/providers/<harness>`.
-fn config_dir(home: &Path, harness: &str, var: &str) -> PathBuf {
+pub fn config_dir(home: &Path, harness: &str, var: &str) -> PathBuf {
     std::env::var_os(var)
         .filter(|v| !v.is_empty())
         .map_or_else(|| home.join("providers").join(harness), PathBuf::from)

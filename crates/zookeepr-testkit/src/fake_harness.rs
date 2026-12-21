@@ -199,6 +199,22 @@ pub fn session_line(id: &str, harness: &str, cwd: &Path) -> String {
     serde_json::json!({"id": id, "harness": harness, "cwd": cwd}).to_string()
 }
 
+/// Where the fake Claude Code keeps session `id` started in `cwd`, as Claude Code does: its config dir `config`
+/// (`CLAUDE_CONFIG_DIR`, else the isolated instance's `<h>/providers/claude`), then
+/// `projects/<cwd with every UTF-16 unit but an ASCII letter or digit as '-'>/<id>.jsonl`. A test removes it to
+/// model a session quit before its first message, which Claude Code never writes.
+pub fn claude_transcript(config: &Path, cwd: &Path, id: &str) -> std::path::PathBuf {
+    let name: String = cwd
+        .to_string_lossy()
+        .chars()
+        .flat_map(|c| {
+            let (keep, units) = if c.is_ascii_alphanumeric() { (c, 1) } else { ('-', c.len_utf16()) };
+            std::iter::repeat_n(keep, units)
+        })
+        .collect();
+    config.join("projects").join(name).join(format!("{id}.jsonl"))
+}
+
 /// The newest session of `harness` created in `cwd`, from `sessions.jsonl`.
 pub fn last_session(log: &str, harness: &str, cwd: &Path) -> Option<String> {
     let cwd = cwd.to_string_lossy();

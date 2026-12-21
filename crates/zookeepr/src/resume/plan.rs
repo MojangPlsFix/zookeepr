@@ -4,8 +4,9 @@
 //! (no 7577 resume when that dir is gone), else the owner's, else as it would without it. A shell is a login shell
 //! in its last cwd (else its start cwd, else home); a command never runs again: a fresh login shell in its last cwd
 //! says so; an agent runs its harness's resume argv, built only from the harness table and the stored session id
-//! (never from a stored argv), in its start cwd; a Codex agent without a captured id runs `resume --last` in its
-//! worktree (D40), and at most one such guess per worktree runs at a time. A shell whose hand-typed agent ran with a
+//! (never from a stored argv), in its start cwd, or a fresh session when its session file is gone ([`agent_start`]);
+//! a Codex agent without a captured id runs `resume --last` in its worktree (D40), and at most one such guess per
+//! worktree runs at a time. A shell whose hand-typed agent ran with a
 //! known session ([`TerminalRec::typed_agent`], reported by its hook) is a login shell in its last cwd that then
 //! runs that harness's resume argv, queued like an agent; a record that does not validate, whose session file is
 //! gone, that was lost again within its resume's early window, or whose session another shell of the plan resumes
@@ -17,6 +18,7 @@ use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
 
 use super::program::Identity;
 use crate::agent::harness::Harness;
+use crate::agent::launch::Kind;
 
 /// `stopped` reasons of terminals that do not come back.
 pub const SAFE_MODE: &str = "safe_mode";
@@ -69,6 +71,19 @@ impl Respawn {
             self,
             Respawn::Agent { .. } | Respawn::Typed { .. } | Respawn::Reported { .. }
         )
+    }
+}
+
+/// How a [`Respawn::Agent`] with the stored `session` starts (Agent decisions 2026-12-21, retest 5): through its harness's
+/// resume of that id while its session file is there (`on_disk` `Some(true)`) or zookeepr cannot tell (`None`, see
+/// [`crate::agent::harness::session_file`]); as a fresh session when the file is gone (`Some(false)`: Claude Code
+/// writes it only at the first message, and `claude --resume` of an id quit before one fails); without an id,
+/// Codex's latest session in the worktree (D40).
+pub fn agent_start(session: Option<&str>, on_disk: Option<bool>) -> Kind<'_> {
+    match (session, on_disk) {
+        (Some(_), Some(false)) => Kind::New { prompt: None },
+        (Some(id), _) => Kind::Resume(id),
+        (None, _) => Kind::Continue,
     }
 }
 
@@ -210,14 +225,15 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
                 return Decision::Stop(SESSION_INVALID);
             };
             let session = match session_id.as_str() {
-                "" if harness == Harness::Codex => None,
+                "" if matches!(harness, Harness::Codex | Harness::Claude) => None,
                 id if is_uuid(id) => Some(id.to_owned()),
                 _ => return Decision::Stop(SESSION_INVALID),
             };
             // A guess is made in the worktree, the scope that keeps two panes off one guessed session.
             let cwds = match session {
                 Some(_) => [start, Some(worktree)],
-                None => [Some(worktree), None],
+                None if harness == Harness::Codex => [Some(worktree), None],
+                None => [start, Some(worktree)],
             };
             let Some(cwd) = cwds.into_iter().flatten().find(|p| world.is_dir(p)) else {
                 return Decision::Stop(WORKTREE_MISSING);

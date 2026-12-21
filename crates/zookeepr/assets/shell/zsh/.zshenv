@@ -65,13 +65,17 @@ if [[ -o interactive ]]; then
     }
 
     # Runs once, at the first prompt (after every startup file): the terminal's own CLI first in PATH, and the
-    # hooks in their place, the first before and the last after hooks the user's files added.
+    # hooks in their place, the first before and the last after hooks the user's files added. zsh runs this round's
+    # hooks as the list stood when it began, so a hook the user's files added after this one (a theme such as Oh My
+    # Posh setting PS1) still runs after the marks went into PS1 and may replace them: the first prompt's start is
+    # printed here as well, or a program that ends before it (a resumed agent) would never see its prompt return.
     __zk_first_precmd() {
         if [[ -n $ZOOKEEPR_BIN_DIR && ${path[1]} != $ZOOKEEPR_BIN_DIR ]]; then
             path=($ZOOKEEPR_BIN_DIR $path)
         fi
         precmd_functions=(__zk_precmd ${precmd_functions:#(__zk_precmd|__zk_prompt_marks|__zk_first_precmd)} __zk_prompt_marks)
         __zk_report_cwd
+        printf '\e]133;A\a'
         __zk_prompt_marks
     }
 

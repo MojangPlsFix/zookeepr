@@ -97,6 +97,8 @@ Not covered here (owned by sibling files; referenced by area prefix only):
 
 ---
 
+| AC-AGENT-49 | A UI-launched agent exiting 0 leaves its tab open as a login shell in the same cwd with agent status and resume records cleared; a nonzero exit retains the exited agent and its actions, including early-resume backoff. Applies on Linux, WSL and Windows. | integration | `crates/zookeepr/tests/agent_quit.rs::an_agent_quit_with_0_drops_to_a_shell_in_its_tab`, `an_agent_that_fails_keeps_its_exited_tab` | User decisions 2026-12-21 "agent exit and resume" | M3 |
+
 ## RESUME — auto-resume and manual resume
 
 | ID | Statement | Verify | Test | Source | M |
@@ -137,6 +139,8 @@ Not covered here (owned by sibling files; referenced by area prefix only):
 | AC-RESUME-34 | OSC 7577 rules (unit): the spec's example reports authenticate with the spec token; a wrong `mac`, a missing `mac` or `time`, a `mac` that is not last and a `time` over 60 s away are ignored; malformed pairs, repeated keys, an unknown `need`, bad or partial padding, control characters, more than 64 elements, a relative cwd and an `argv[0]` that is neither absolute nor a bare name (per system: Windows drives and shares) reject; a sequence over 8 KiB is ignored. An owner must run as this user and descend from the root with each parent started no later than its child; an ancestor's record wins over its descendant's, else the newest; an earlier `time` for an owner is ignored; a rejection removes its owner's record; an owner seen gone keeps its record for 2 s; a rearmed terminal resumes nothing; the saved state never shows its token or commands in debug output. A lost terminal's plan runs a record before its hand-typed agent, in the reported cwd (gone: no 7577 resume), else the owner's cwd, else the kind's chain. | unit | `crates/zookeepr/src/resume/osc7577_tests.rs`, `crates/zookeepr/src/resume/program_tests.rs`, `crates/zookeepr/src/resume/plan_tests.rs::a_reported_command_comes_back_inside_its_shell_before_a_hand_typed_agent` | User decisions 2026-12-20 | M3 |
 
 ---
+
+| AC-RESUME-35 | A Claude session whose transcript is unavailable or cannot be established is never resumed: a dedicated tab starts a fresh session, and a hand-typed agent leaves a shell. An available transcript resumes normally. | integration | `crates/zookeepr/tests/resume_fresh.rs::a_claude_agent_quit_before_its_first_message_starts_fresh`, `a_claude_agent_with_its_transcript_resumes` | User decisions 2026-12-21 "agent exit and resume" | M3 |
 
 ## CLI — agent-control contract
 

@@ -901,6 +901,12 @@ Accepted defaults:
   against a damaged or swapped download, not a compromised release, since `SHA256SUMS` comes from the same release.
   A trusted digest or signature waits for signing (D55).
 
+## User decisions (2026-12-21): agent exit and resume
+
+- A UI-launched agent that exits successfully leaves its tab open with the user's login shell in the same cwd, clearing its agent status and resume records, on Linux, WSL and Windows. Nonzero exits retain D41's exited-agent behavior, including early-resume backoff.
+- A Claude session whose transcript cannot be established must not be resumed: a hand-typed agent leaves a shell and a dedicated agent starts a fresh session. An explicit existing transcript remains resumable. OSC 7577 reports retain their existing priority and semantics.
+- Returning to a zsh prompt clears a hand-typed agent's stale status and icon, including when a theme replaces the first prompt.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

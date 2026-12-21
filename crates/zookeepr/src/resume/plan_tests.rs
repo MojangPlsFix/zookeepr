@@ -720,3 +720,13 @@ fn reported_commands_queue_as_agents_after_the_duplicate_and_worktree_guards() {
         Decision::Stop(WORKTREE_MISSING)
     );
 }
+
+#[test]
+fn a_spawned_agent_whose_session_file_is_gone_starts_fresh() {
+    // Agent decisions 2026-12-21, retest 5: a Claude Code id quit before its first message has no transcript to resume.
+    assert_eq!(agent_start(Some(U), Some(true)), Kind::Resume(U));
+    assert_eq!(agent_start(Some(U), None), Kind::Resume(U), "a store zookeepr cannot read still resumes");
+    assert_eq!(agent_start(Some(U), Some(false)), Kind::New { prompt: None });
+    assert_eq!(agent_start(None, Some(false)), Kind::Continue);
+    assert_eq!(agent_start(None, None), Kind::Continue);
+}

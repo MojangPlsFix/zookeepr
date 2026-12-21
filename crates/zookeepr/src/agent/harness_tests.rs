@@ -295,3 +295,29 @@ fn claude_statusline_respects_switches() {
         s(&["claude", "--resume", U])
     );
 }
+
+#[test]
+fn claude_session_file_follows_its_project_store_name() {
+    // Agent decisions 2026-12-21, retest 5: the transcript a resume of a spawned Claude Code agent needs.
+    let dir = std::path::Path::new("/c");
+    let file = |cwd: &str| session_file(Harness::Claude, dir, cwd, U);
+    assert_eq!(
+        file("/home/u/zk-wt/.tmp/w1"),
+        Some(dir.join("projects").join("-home-u-zk-wt--tmp-w1").join(format!("{U}.jsonl")))
+    );
+    assert_eq!(
+        file(r"C:\Users\fabro\Desktop"),
+        Some(dir.join("projects").join("C--Users-fabro-Desktop").join(format!("{U}.jsonl")))
+    );
+    // One dash per UTF-16 unit, as Claude Code's JavaScript replaces them: `ü` is one, `🦒` two.
+    assert_eq!(
+        file("/a ü🦒"),
+        Some(dir.join("projects").join("-a----").join(format!("{U}.jsonl")))
+    );
+    let at_most = format!("/{}", "a".repeat(199));
+    assert!(file(&at_most).is_some());
+    assert_eq!(file(&format!("{at_most}b")), None, "a shortened name is not derived");
+    for other in [Harness::Codex, Harness::Omp, Harness::Pi] {
+        assert_eq!(session_file(other, dir, "/w", U), None, "{other:?}");
+    }
+}

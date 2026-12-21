@@ -408,7 +408,13 @@ impl Terminals {
                     if stored.state != rec.state {
                         return;
                     }
-                    before = Some((stored.state.clone(), stored.retry.clone(), stored.session_ambiguous));
+                    before = Some((
+                        stored.state.clone(),
+                        stored.retry.clone(),
+                        stored.session_ambiguous,
+                        stored.kind.clone(),
+                    ));
+                    stored.kind.clone_from(&rec.kind);
                     stored.argv.clone_from(&launched);
                     stored.size = (cols, rows);
                     stored.state = TermState::Running;
@@ -488,10 +494,11 @@ impl Terminals {
             self.running.fetch_sub(1, Ordering::AcqRel);
             let undone = match &before {
                 None => self.records.remove(&id),
-                Some((state, retry, ambiguous)) => self.records.update(&id, &mut |stored| {
+                Some((state, retry, ambiguous, kind)) => self.records.update(&id, &mut |stored| {
                     stored.state = state.clone();
                     stored.retry.clone_from(retry);
                     stored.session_ambiguous = *ambiguous;
+                    stored.kind.clone_from(kind);
                 }),
             };
             if let Err(undo) = undone {

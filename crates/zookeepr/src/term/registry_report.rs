@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, TermState};
+use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
 use zookeepr_proto::notify::Attention;
 
@@ -98,12 +98,69 @@ impl Report {
         }
     }
 
+    /// A spawned agent the user quit (Agent decisions 2026-12-21, retest 5, [`quits_to_shell`]): its record becomes a shell's,
+    /// `pending` without the agent's status, session or OSC 7577 records, and the resume engine starts a login shell
+    /// in its cwd at once, in the same tab. Nothing announces the exit: a tab that ended with 0 would close. Returns
+    /// whether it did (never without a resume engine, nor once a user stop or a close took the record).
+    fn quit_to_shell(&self, terminal: &TerminalId, exit: Exit) -> bool {
+        let Some(watch) = &self.watch else {
+            return false;
+        };
+        let now = self.host.wall_ms();
+        let mut shelled = None;
+        let updated = self.records.update(terminal, &mut |rec| {
+            if quits_to_shell(rec, exit.code) {
+                to_shell(rec, now);
+                shelled = Some(rec.status.clone());
+            }
+        });
+        let Some(status) = shelled.filter(|_| updated.is_ok()) else {
+            return false;
+        };
+        if let Some(program) = &self.program {
+            program.forget();
+        }
+        {
+            let mut info = lock(&self.info);
+            info.exit = Some(exit);
+            info.state = Some(TermState::Pending);
+            info.harness = None;
+            info.typed = None;
+            info.status = status;
+            if !info.removed {
+                status_changed(terminal, &info.status, &*self.host, &*self.records);
+                self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
+            }
+        }
+        watch.requeue(terminal);
+        true
+    }
+
     /// The pane reported its harness session id (Codex, M3.A7): stored durably unless the tab was removed.
     pub(super) fn session(&self, terminal: &TerminalId, session: &str) {
         if !lock(&self.info).removed {
             self.records.set_session(terminal, session);
         }
     }
+}
+
+/// Whether the end of `rec`'s program with exit `code` leaves its tab to a login shell (Agent decisions 2026-12-21, retest 5):
+/// a spawned agent that still ran and quit cleanly (exit 0: the user's `/exit`), as a hand-typed one leaves its
+/// shell. A crash, a signal or a non-zero exit keeps the exited tab with its actions (D41, AC-STATE-16), and a
+/// record a user stop already took keeps that.
+pub(super) fn quits_to_shell(rec: &TerminalRec, code: Option<i32>) -> bool {
+    matches!(rec.kind, TermKind::Agent { .. }) && rec.state == TermState::Running && code == Some(0)
+}
+
+/// The record of a spawned agent that [`quits_to_shell`] at `now_ms`: a shell's, queued to start (`pending`), with
+/// no retry, session or ambiguity label, and none of the agent's status ([`status::lost`]).
+pub(super) fn to_shell(rec: &mut TerminalRec, now_ms: u64) {
+    rec.kind = TermKind::Shell;
+    rec.state = TermState::Pending;
+    rec.retry = None;
+    rec.session_ambiguous = false;
+    rec.typed_agent = None;
+    status::lost(&mut rec.status, now_ms);
 }
 
 /// The harness a shell tab shows after `event`: a report names it by its latest root `app`; the prompt's return
@@ -191,6 +248,9 @@ impl Sink for Report {
         let retry = failed.as_ref().map(|(retry, _)| retry);
         let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
         self.host.set_live(live);
+        if failed.is_none() && self.quit_to_shell(terminal, exit) {
+            return;
+        }
         // Whether the record took this end (a user stop or a newer start keeps its own).
         let mut took = false;
         let ended = if retry.is_none() && prev.is_none() {
