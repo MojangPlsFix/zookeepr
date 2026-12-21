@@ -251,7 +251,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - every stream-0 frame captured from a subscribed client;
   - every response to the wire `usage.refresh` and to `events.subscribe`.
 - **Verify:** e2e; security
-- **Test:** `crates/zookeepr/tests/usage_e2e.rs::sentinel_token_never_leaves_daemon`
+- **Test:** `crates/zookeepr/tests/usage_e2e.rs::no_sentinel_reaches_a_file_or_a_reply`
 - **Source:** D49, D51; PLAN §Security and ToS risk handling; ROADMAP M4 exit criteria
 - **Milestone:** M4
 
@@ -262,7 +262,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - `FakeRunner` and the e2e process audit show no `claude` or `codex` process started by usage code;
   - no file outside `<h>/state` and `<h>/run` was written, except the fixture transport's own request log `<h>/test/http-requests.jsonl`, which the filesystem assertion excludes. Every production file (`core.log`, `usage.json`, state and run files) stays in the token scan.
 - **Verify:** e2e; security
-- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_watched_polling_to_auth_hold` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_watched_polling_to_auth_hold`; `crates/zookeepr/tests/usage_e2e.rs::no_sentinel_reaches_a_file_or_a_reply`
 - **Source:** D51; PLAN §Security and ToS risk handling
 - **Milestone:** M4
 

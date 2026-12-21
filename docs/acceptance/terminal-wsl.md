@@ -1090,7 +1090,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-SHELL-22 · Terminal env is never persisted
 - **Statement:** With `ZOOKEEPR_TEST_SECRET_SENTINEL=<uuid>` in the daemon's env, after spawning 3 terminals, `core stop`, and an autostart, no file under `ZOOKEEPR_HOME` contains `<uuid>`.
 - **Verify:** security
-- **Test:** `crates/zookeepr/tests/terminal_env.rs::env_never_persisted`
+- **Test:** `crates/zookeepr/tests/usage_e2e.rs::no_sentinel_reaches_a_file_or_a_reply`
 - **Source:** D22; PLAN §Security ("terminal env is never persisted")
 - **Milestone:** M1
 

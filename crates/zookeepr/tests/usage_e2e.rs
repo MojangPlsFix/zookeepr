@@ -1,8 +1,14 @@
 //! INT-14 · readings per environment (D49, D52; AC-USE-21): two daemons in separate isolated homes, each with its
 //! own Claude credentials and fixture answers, serve only their own readings, read from their own
 //! `<h>/providers/`, tagged with their own environment. The scripted flows of the usage service (watch, throttles,
-//! holds, switches, leaks, persistence) are journey E2E-10. Helpers come from `just e2e-build`.
+//! holds, switches, persistence) are journey E2E-10. `sentinels` searches everything a daemon left behind for the
+//! provider token, the screen content and a secret of its environment (AC-USE-22, AC-USE-23, AC-PERSIST-18,
+//! AC-SHELL-22). Helpers come from `just e2e-build`.
 #![cfg(feature = "test-hooks")]
+
+#[cfg(unix)]
+#[path = "usage_e2e/sentinels.rs"]
+mod sentinels;
 
 use serde_json::{Value, json};
 use zookeepr_proto::msg::Reply;
