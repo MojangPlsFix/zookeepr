@@ -485,11 +485,15 @@ impl Terminals {
             Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone(), None),
             None => hooks,
         };
-        let as_sink = Arc::clone(&sink) as Arc<dyn Sink>;
-        let session = match self.holders.get() {
-            Some(holders) => Session::spawn_held(id.clone(), &spec, settings.scrollback, hooks, as_sink, holders),
-            None => Session::spawn(id.clone(), &spec, settings.scrollback, hooks, as_sink),
-        };
+        let session = Session::spawn_managed(
+            id.clone(),
+            &spec,
+            settings.scrollback,
+            hooks,
+            sink,
+            self.holders.get().map(Arc::as_ref),
+            note.as_deref(),
+        );
         let session = session.map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
             // Another terminal's change may have recorded the count with this one in it.
@@ -512,9 +516,6 @@ impl Terminals {
             watch.started(session.pid());
         }
         self.host.set_live(&self.running);
-        if let Some(note) = note {
-            session.vt().write(note.as_bytes());
-        }
         // The duplicate guard's identity of the direct child (Unix), durable before anyone can crash on it.
         if let Some(pid_start) = crate::pty::sys_pid_start(session.pid())
             && let Err(err) = self

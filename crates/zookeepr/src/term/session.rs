@@ -217,21 +217,20 @@ impl Session {
         clock: Arc<dyn Clock>,
     ) -> io::Result<Session> {
         let parts = Parts::new(terminal, spec.size, scrollback, hooks, sink, clock, Arc::default())?;
-        let (output, exited, writer) = parts.callbacks();
-        let pty = Pty::spawn(spec, output, exited, writer)?;
-        Ok(parts.session(Program::Local(pty)))
+        parts.spawn(spec, None, None)
     }
 
-    /// [`Session::spawn`] in a PTY holder of `holders` (`core serve`): the program outlives this core.
-    pub fn spawn_held(
+    /// Starts a registered terminal, using a PTY holder when available. Put any restore notice on the VT before
+    /// the program can write its first bytes.
+    pub(super) fn spawn_managed(
         terminal: TerminalId,
         spec: &Spawn,
         scrollback: Scrollback,
         hooks: Hooks,
         sink: Arc<dyn Sink>,
-        holders: &Holders,
+        holders: Option<&Holders>,
+        note: Option<&str>,
     ) -> io::Result<Session> {
-        let name = terminal.to_string();
         let parts = Parts::new(
             terminal,
             spec.size,
@@ -241,9 +240,7 @@ impl Session {
             Arc::new(SystemClock),
             Arc::default(),
         )?;
-        let (output, exited, writer) = parts.callbacks();
-        let remote = Remote::spawn(holders, &name, spec, output, exited, writer)?;
-        Ok(parts.session(Program::Held(remote)))
+        parts.spawn(spec, holders, note)
     }
 
     /// Takes over the program a PTY holder kept across a core restart (`held`): its screen rebuilt as
@@ -385,6 +382,25 @@ impl Parts {
             }
         });
         Ok(Parts { shared, reporter })
+    }
+
+    fn spawn(self, spec: &Spawn, holders: Option<&Holders>, note: Option<&str>) -> io::Result<Session> {
+        if let Some(note) = note {
+            self.shared.vt().write(note.as_bytes());
+        }
+        let (output, exited, writer) = self.callbacks();
+        let program = match holders {
+            Some(holders) => Program::Held(Remote::spawn(
+                holders,
+                &self.reporter.terminal.to_string(),
+                spec,
+                output,
+                exited,
+                writer,
+            )?),
+            None => Program::Local(Pty::spawn(spec, output, exited, writer)?),
+        };
+        Ok(self.session(program))
     }
 
     /// The program's output and exit callbacks and its input, as `Pty::spawn` takes them.
