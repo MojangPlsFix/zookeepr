@@ -74,12 +74,18 @@ fn selected(list: &str) -> Vec<Fixture> {
 }
 
 /// `just ui-shots [scenario…]`: renders scenarios at every fixture scale to target/ui-shots/<platform>/.
+/// `ZOOKEEPR_TEST_UI_SHOTS_SCALE=2` renders them at that one scale instead (`just site-assets`).
 #[test]
 #[ignore = "recipe entry point: just ui-shots"]
 fn ui_shots() {
     let list = harness::env_var("ZOOKEEPR_TEST_UI_SHOTS").unwrap_or_else(|| "all".into());
+    let only: Option<f32> = harness::env_var("ZOOKEEPR_TEST_UI_SHOTS_SCALE").map(|s| {
+        s.parse()
+            .unwrap_or_else(|e| panic!("ZOOKEEPR_TEST_UI_SHOTS_SCALE={s}: {e}"))
+    });
     for fixture in selected(&list) {
-        for &scale in &fixture.scales {
+        let scales = only.map_or_else(|| fixture.scales.clone(), |s| vec![s]);
+        for &scale in &scales {
             let shot = Scenario::new(&fixture.id).scale(scale).render();
             match shot.save(&report::shots_dir()) {
                 Some(path) => println!("{}", path.display()),

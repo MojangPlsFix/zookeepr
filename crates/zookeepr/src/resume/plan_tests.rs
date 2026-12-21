@@ -12,6 +12,8 @@ struct Fake {
     files: HashSet<&'static str>,
     worktrees: HashSet<&'static str>,
     alive: Vec<(u32, u64)>,
+    /// OSC 7577 records by terminal.
+    reported: Vec<(TerminalId, Reported)>,
 }
 
 impl Fake {
@@ -21,6 +23,7 @@ impl Fake {
             files: HashSet::new(),
             worktrees: HashSet::from(["/w"]),
             alive: Vec::new(),
+            reported: Vec::new(),
         }
     }
 }
@@ -40,6 +43,12 @@ impl World for Fake {
     }
     fn home(&self) -> &str {
         "/home/u"
+    }
+    fn reported(&self, rec: &TerminalRec) -> Option<Reported> {
+        self.reported
+            .iter()
+            .find(|(id, _)| *id == rec.id)
+            .map(|(_, r)| r.clone())
     }
 }
 
@@ -572,4 +581,142 @@ fn hand_typed_agent_that_exited_is_not_resumed() {
     let mut exited = typed_shell(2, "claude", U, 0);
     exited.state = TermState::Exited { code: Some(0) };
     assert_eq!(plan(&[exited], Gate::Resume, false, &world), Plan::default());
+}
+
+/// The process every test record comes from.
+const OWNER: Identity = Identity { pid: 40, start: 4 };
+
+/// An OSC 7577 record of `argv` with the reported `cwd` and the owner's `owner_cwd`.
+fn reported(argv: &[&str], cwd: Option<&str>, owner_cwd: Option<&str>) -> Reported {
+    Reported {
+        owner: OWNER,
+        argv: typed_argv(argv),
+        cwd: cwd.map(str::to_owned),
+        owner_cwd: owner_cwd.map(str::to_owned),
+    }
+}
+
+fn with_record(mut fake: Fake, n: u32, record: Reported) -> Fake {
+    fake.reported.push((id(n), record));
+    fake
+}
+
+#[test]
+fn a_reported_command_comes_back_inside_its_shell_before_a_hand_typed_agent() {
+    let dirs = ["/w", "/w/sub", "/src/app", "/owner"];
+    let fake = |record| with_record(Fake::new(&dirs), 1, record);
+    let shell = typed_shell(1, "claude", U, 0);
+    let omp = reported(&["/opt/bin/omp", "--restore", "/s"], Some("/src/app"), Some("/owner"));
+    assert_eq!(
+        decide(&shell, &fake(omp)),
+        Decision::Respawn(Respawn::Reported {
+            owner: OWNER,
+            harness: Some(Harness::Omp),
+            argv: typed_argv(&["/opt/bin/omp", "--restore", "/s"]),
+            cwd: "/src/app".into(),
+            in_shell: true,
+        })
+    );
+    // Without a reported cwd: the owner's, else the shell's own chain.
+    let in_cwd = |record: Reported| match decide(&shell, &fake(record)) {
+        Decision::Respawn(Respawn::Reported { cwd, harness, .. }) => (cwd, harness),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        in_cwd(reported(&["nvim"], None, Some("/owner"))),
+        ("/owner".into(), None)
+    );
+    assert_eq!(
+        in_cwd(reported(&["pi.exe"], None, Some("/gone"))),
+        ("/w/sub".into(), Some(Harness::Pi))
+    );
+    assert_eq!(
+        in_cwd(reported(&[r"C:\bin\codex.exe"], None, None)),
+        ("/w/sub".into(), Some(Harness::Codex))
+    );
+    // A reported cwd that is gone resumes no record: the hand-typed agent's table resume runs instead.
+    assert!(matches!(
+        decide(&shell, &fake(reported(&["omp"], Some("/gone"), Some("/owner")))),
+        Decision::Respawn(Respawn::Typed { .. })
+    ));
+    // A command terminal runs it inside a shell too.
+    let command = rec(
+        2,
+        TermKind::Command {
+            argv: typed_argv(&["lazygit"]),
+        },
+    );
+    assert_eq!(
+        decide(
+            &command,
+            &with_record(Fake::new(&dirs), 2, reported(&["lazygit"], None, None))
+        ),
+        Decision::Respawn(Respawn::Reported {
+            owner: OWNER,
+            harness: None,
+            argv: typed_argv(&["lazygit"]),
+            cwd: "/w".into(),
+            in_shell: true,
+        })
+    );
+}
+
+#[test]
+fn an_agent_resumes_its_reported_command_as_its_program() {
+    let codex = agent(1, "codex", U, 0);
+    let record = || reported(&["/x/codex", "resume", U], None, None);
+    assert_eq!(
+        decide(&codex, &with_record(Fake::new(&["/w"]), 1, record())),
+        Decision::Respawn(Respawn::Reported {
+            owner: OWNER,
+            harness: Some(Harness::Codex),
+            argv: typed_argv(&["/x/codex", "resume", U]),
+            cwd: "/w".into(),
+            in_shell: false,
+        })
+    );
+    // Its start cwd first, then its worktree.
+    let mut elsewhere = agent(1, "codex", U, 0);
+    elsewhere.start_cwd = EnvPath("/w/sub".into());
+    elsewhere.last_cwd = Some(EnvPath("/last".into()));
+    let cwd = |dirs: &[&'static str]| match decide(&elsewhere, &with_record(Fake::new(dirs), 1, record())) {
+        Decision::Respawn(Respawn::Reported { cwd, .. }) => cwd,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(cwd(&["/w", "/w/sub", "/last"]), "/w/sub");
+    assert_eq!(cwd(&["/w", "/last"]), "/w");
+    // A gone reported cwd leaves the table resume.
+    let gone = reported(&["/x/codex", "resume", U], Some("/gone"), None);
+    assert!(matches!(
+        decide(&codex, &with_record(Fake::new(&["/w"]), 1, gone)),
+        Decision::Respawn(Respawn::Agent { .. })
+    ));
+}
+
+#[test]
+fn reported_commands_queue_as_agents_after_the_duplicate_and_worktree_guards() {
+    let records = [rec(1, TermKind::Shell), rec(2, TermKind::Shell)];
+    let fake = with_record(Fake::new(&["/w"]), 1, reported(&["nvim"], None, None));
+    let plan = plan(&records, Gate::Resume, false, &fake);
+    assert_eq!((plan.shells, plan.agents), (vec![id(2)], vec![id(1)]));
+    assert!(
+        Respawn::Reported {
+            owner: OWNER,
+            harness: None,
+            argv: Vec::new(),
+            cwd: String::new(),
+            in_shell: true
+        }
+        .is_agent()
+    );
+    let mut running = rec(1, TermKind::Shell);
+    running.pid_start = Some((5, 6));
+    let mut fake = with_record(Fake::new(&["/w"]), 1, reported(&["nvim"], None, None));
+    fake.alive.push((5, 6));
+    assert_eq!(decide(&running, &fake), Decision::Stop(STILL_RUNNING));
+    let fake = with_record(Fake::new(&[]), 1, reported(&["nvim"], None, None));
+    assert_eq!(
+        decide(&rec(1, TermKind::Shell), &fake),
+        Decision::Stop(WORKTREE_MISSING)
+    );
 }

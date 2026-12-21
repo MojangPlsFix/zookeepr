@@ -12,7 +12,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{Shown, TermState};
 use zookeepr_proto::msg::{EventBody, RecordKind, TerminalClosed, TerminalTarget};
 
-use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, record, upsert};
+use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, program, record, upsert};
 use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::status;
 use crate::term::ExitWait;
@@ -87,6 +87,7 @@ impl Terminals {
         let Ok(entry) = self.find(id) else {
             self.persisted(id).ok_or_else(|| not_found(id))?;
             self.records.remove(id)?;
+            program::forget(&self.facts, id);
             self.cancel_retry(id);
             self.publish_removed(id);
             return Ok(TerminalClosed { closed: true });
@@ -99,6 +100,8 @@ impl Terminals {
             self.records.remove(id)?;
             info.removed = true;
         }
+        // Closed on purpose: its OSC 7577 records go with it.
+        program::forget(&self.facts, id);
         self.cancel_retry(id);
         {
             let mut inner = self.lock();

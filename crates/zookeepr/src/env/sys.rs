@@ -37,20 +37,43 @@ pub fn shell() -> Option<PathBuf> {
     None
 }
 
-/// Queues `shell -l -c <path script>` on the runner, killed after `timeout`; `None` when the shell's path is not
-/// UTF-8 (the runner takes text argv).
+/// Queues the first of [`probe::login_runs`] for `shell` on the runner (`shell -i -l -c <path script>` for bash,
+/// zsh and fish), killed after `timeout`; `None` when the shell's path is not UTF-8 (the runner takes text argv).
 pub fn login_shell(shell: &Path, timeout: Duration) -> Option<Pending> {
-    let req = ExecRequest::new([shell.to_str()?, "-l", "-c", probe::path_script().as_str()]).timeout(timeout);
-    Some(exec::submit(req))
+    let shell = shell.to_str()?;
+    Some(exec::submit(login_request(shell, probe::login_runs(shell)[0], timeout)))
 }
 
-/// What the queued login shell printed ([`probe::path_script`]); `None` when it failed or timed out.
-pub fn login_output(pending: Pending) -> Option<String> {
-    let out = pending
+/// What the login shell printed ([`probe::path_script`]): the queued first run's output when it holds the PATH
+/// marker, else that of the next of [`probe::login_runs`], each run only then and killed after `timeout`
+/// ([`probe::first_answer`]); `None` when no run answered.
+pub fn login_output(pending: Pending, shell: &str, timeout: Duration) -> Option<String> {
+    let later = probe::login_runs(shell)[1..]
+        .iter()
+        .map(|flags| exec::submit(login_request(shell, flags, timeout)));
+    let answer = probe::first_answer(std::iter::once(pending).chain(later).map(run_output));
+    if answer.is_none() {
+        tracing::warn!("no login-shell run reported a PATH; terminals and the harness lookup keep the daemon's PATH");
+    }
+    answer
+}
+
+/// `shell <flags…> <path script>`, with [`probe::RESOLVING_VAR`] set.
+fn login_request(shell: &str, flags: &[&str], timeout: Duration) -> ExecRequest {
+    let script = probe::path_script();
+    let argv = std::iter::once(shell)
+        .chain(flags.iter().copied())
+        .chain([script.as_str()]);
+    ExecRequest::new(argv).env(probe::RESOLVING_VAR, "1").timeout(timeout)
+}
+
+/// The stdout of one login-shell run; `None` when it failed or timed out.
+fn run_output(pending: Pending) -> Option<String> {
+    pending
         .wait()
-        .inspect_err(|err| tracing::warn!(%err, "login-shell probe failed; terminals keep the daemon's PATH"))
-        .ok()?;
-    Some(out.stdout)
+        .inspect_err(|err| tracing::warn!(%err, "a login-shell probe run failed"))
+        .ok()
+        .map(|out| out.stdout)
 }
 
 pub fn automount_root() -> String {

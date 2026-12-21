@@ -157,3 +157,63 @@ fn hand_typed_claude_resumes_inside_pwsh() {
     });
     assert!(running(&inst, &t));
 }
+
+#[test]
+fn a_reported_program_that_is_gone_resumes_through_its_harness() {
+    // AC-RESUME-33: a spawned Codex agent's OSC 7577 record names an executable that is gone by the loss. Its launch
+    // fails before any process runs; the record is dropped and the agent comes back through its harness's resume
+    // of the session the record named, instead of retrying the gone executable for ever.
+    const U: &str = "0b4c5c1e-1111-4222-8333-444455556666";
+    let inst = Instance::builder().fake_harnesses(&["codex"]).build();
+    inst.fake().plan(
+        "[default]\nscript = \"hold.zkfake\"\n\
+         [[launch]]\nharness = \"codex\"\nscript = \"agent.zkfake\"\ntimes = 1\n",
+    );
+    inst.fake().script("hold.zkfake", "print resumed\nwait ctl\n");
+    inst.fake()
+        .script("agent.zkfake", &format!("emit 7577 {U}\nprint reported\nwait ctl\n"));
+    let cwd = inst.path("src/w");
+    let gone = inst.path("gone/codex.exe");
+    let b64 = |text: &str| zookeepr_testkit::script::base64(text.as_bytes());
+    inst.fake().script(
+        "7577.fixture",
+        &format!(
+            "pid={{pid}}:time={{time}}:argv={},{},{{uuid64}}:cwd={}:mac={{mac}}",
+            b64(&gone.to_string_lossy()),
+            b64("resume"),
+            b64(&cwd.to_string_lossy())
+        ),
+    );
+    inst.start_daemon_direct();
+    inst.add_folder(&cwd);
+    let cwd = cwd.to_string_lossy().into_owned();
+    let spawned = inst
+        .cli()
+        .args(["agent", "spawn", "codex", "--cwd", &cwd])
+        .run()
+        .assert_ok()
+        .clone();
+    let t = spawned["terminal"]["id"].as_str().unwrap().to_owned();
+    let first = wait_for("the first launch", PATIENCE, || launches(&inst, &t).first().cloned());
+    if first["env"]["OSC7577_TOKEN"].is_null() {
+        eprintln!("skipped: an elevated daemon hands out no OSC 7577 token");
+        return;
+    }
+    let file = inst.state().join(format!("resume/programs/{t}.json"));
+    wait_for("the record saved", PATIENCE, || {
+        std::fs::read_to_string(&file).ok().filter(|text| text.contains("gone"))
+    });
+
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+    let resumed = wait_for("the harness resume", PATIENCE, || launches(&inst, &t).get(1).cloned());
+    let args = zookeepr_testkit::fake_harness::launch_argv(&resumed);
+    assert_eq!(resumed["name"], "codex");
+    assert!(
+        args.iter().any(|arg| arg == "resume") && args.iter().any(|arg| arg == U),
+        "{args:?}"
+    );
+    wait_for("the agent running", PATIENCE, || running(&inst, &t).then_some(()));
+}

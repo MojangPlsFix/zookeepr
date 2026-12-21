@@ -12,6 +12,25 @@ pub fn stat_start(stat: &str) -> Option<u64> {
     fields.nth(18)?.parse().ok()
 }
 
+/// The parent pid (field 4) and start time of a live process in a `/proc/<pid>/stat` line.
+pub fn stat_parent_start(stat: &str) -> Option<(u32, u64)> {
+    let parent = stat[stat.rfind(')')? + 1..]
+        .split_ascii_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    Some((parent, stat_start(stat)?))
+}
+
+/// The effective uid in a `/proc/<pid>/status` text (`Uid:` real, effective, saved, filesystem).
+pub fn status_uid(status: &str) -> Option<&str> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_ascii_whitespace()
+        .nth(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,5 +50,18 @@ mod tests {
         assert_eq!(stat_start(&line.replace(") S ", ") Z ")), None);
         assert_eq!(stat_start(&line.replace(") S ", ") X ")), None);
         assert_eq!(stat_start(&line.replace(") S ", ") R ")), Some(987_654));
+    }
+
+    #[test]
+    fn parent_and_uid_come_from_their_fields() {
+        let line = "4242 (a) b (c)) S 77 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1000 10 18446744073709551615";
+        assert_eq!(stat_parent_start(line), Some((77, 987_654)));
+        assert_eq!(stat_parent_start(&line.replace(") S ", ") Z ")), None);
+        assert_eq!(stat_parent_start("4242 (x) S nope 1"), None);
+        assert_eq!(stat_parent_start("no parens"), None);
+        let status = "Name:\tsh\nUid:\t1000\t1001\t1000\t1000\nGid:\t5\n";
+        assert_eq!(status_uid(status), Some("1001"));
+        assert_eq!(status_uid("Name:\tsh\n"), None);
+        assert_eq!(status_uid("Uid:\t1000\n"), None);
     }
 }

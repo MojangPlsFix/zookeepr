@@ -3,7 +3,8 @@
 # (~/.local/share), except the opt-in links in ~/.local/bin; sudo is never used.
 #
 #   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--global]
-#   install.sh --uninstall [--purge]
+#   install.sh --uninstall [--purge [--force]]
+#   curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 #
 # Where the release comes from, first match wins:
 #   --archive FILE   a zookeepr-<ver>-linux-x86_64.tar.gz, verified against SHA256SUMS (--checksums, default: the file
@@ -13,23 +14,27 @@
 #   the unpacked tarball this script sits in (bin/zookeepr-app beside it): when <folder name>.tar.gz and SHA256SUMS sit
 #                    beside the folder, that tarball is verified and installed; otherwise there is nothing to verify, and
 #                    it says so
+#   otherwise        (`curl … | bash`) downloads the release named by $ZOOKEEPR_VERSION, else the latest one (its
+#                    SHA256SUMS first, which names the tarball); $ZOOKEEPR_RELEASE_URL overrides where from
 #
 # Files go to ${XDG_DATA_HOME:-~/.local/share}/zookeepr/{bin,LICENSE,THIRD-PARTY-NOTICES,licenses} (its core/ directory,
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
 # hicolor icons. --global also links ~/.local/bin/zookeepr and zookeepr-app. Every installed path is listed in
 # <install dir>/.install-manifest, which --uninstall follows. --purge (with --uninstall) also stops the core and deletes
-# the install dir completely, the state (~/.local/state/zookeepr) and the config (~/.config/zookeepr).
+# the install dir completely, the state (~/.local/state/zookeepr) and the config (~/.config/zookeepr). Run inside a
+# terminal of this install, --purge would end that terminal with the core: it is refused there unless --force is given,
+# and with --force the core stop and the removal finish detached from that terminal (a log in $TMPDIR says how).
 set -euo pipefail
 umask 022
 
-REPO_URL=https://github.com/MojangPlsFix/zookeepr/releases/download
+RELEASES=https://github.com/MojangPlsFix/zookeepr/releases
 MANIFEST_NAME=.install-manifest
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 note() { echo "install.sh: $*"; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]:-/dev/null}" | sed '$d; s/^# \{0,1\}//'; }
 
-archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0
+archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0 force=0
 while (($#)); do
     case $1 in
         --archive) (($# > 1)) || die "$1 needs a value"; archive=$2; shift 2 ;;
@@ -39,11 +44,13 @@ while (($#)); do
         --global) global=1; shift ;;
         --uninstall) uninstall=1; shift ;;
         --purge) purge=1; shift ;;
+        --force) force=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "unknown argument $1" ;;
     esac
 done
 ((!purge || uninstall)) || die "--purge goes with --uninstall"
+((!force || purge)) || die "--force goes with --purge"
 [[ -n ${HOME:-} && $HOME == /* ]] || die "HOME is not an absolute path"
 
 data=${XDG_DATA_HOME:-}
@@ -73,12 +80,39 @@ remove_links() {
     done
 }
 
-do_uninstall() {
-    local rel
-    remove_links
-    if ((purge)) && [[ -x $dest/bin/zookeepr ]]; then
-        "$dest/bin/zookeepr" core stop >/dev/null 2>&1 || true
+# This install's core, never the one of the terminal this runs in (a dev instance's, for one).
+stop_core() {
+    [[ -x $dest/bin/zookeepr ]] || return 0
+    env -u ZOOKEEPR_SOCKET -u ZOOKEEPR_TERMINAL_ID -u ZOOKEEPR_ENV -u ZOOKEEPR_BIN_DIR -u ZOOKEEPR_HOME \
+        -u ZOOKEEPR_STATE_DIR "$dest/bin/zookeepr" core stop >/dev/null 2>&1 || true
+}
+
+# Stopping the core of this install hangs up the terminal this runs in: SIGHUP, then SIGKILL for its process groups,
+# and with systemd the end of its PTY holder's unit, whose control group this process is in. So the stop and the
+# removal run as a new session (setsid), in a unit of their own where systemd runs the cores, writing to a log.
+detach_purge() {
+    local log worker v setenv=()
+    log=$(mktemp "${TMPDIR:-/tmp}/zookeepr-uninstall.XXXXXX")
+    worker="exec >>$(printf %q "$log") 2>&1 </dev/null
+$(declare -p data dest manifest config state purge MANIFEST_NAME)
+$(declare -f note stop_core remove_files)
+stop_core
+remove_files"
+    for v in HOME PATH XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR; do
+        [[ -z ${!v:-} ]] || setenv+=("--setenv=$v=${!v}")
+    done
+    note "stopping the core ends this terminal; the purge finishes on its own (log: $log)"
+    # Ignored from before the fork: this script's exit hangs the terminal up before setsid may have run.
+    trap '' HUP
+    if ! { [[ -e ${XDG_RUNTIME_DIR:-/nonexistent}/systemd/private ]] && command -v systemd-run >/dev/null &&
+        systemd-run --user --collect --quiet "${setenv[@]}" "$BASH" -c "$worker" >/dev/null 2>&1; }; then
+        setsid "$BASH" -c "$worker" </dev/null >/dev/null 2>&1 &
     fi
+}
+
+# Everything after the links: the manifest's files, the app's login entry and, with --purge, the data.
+remove_files() {
+    local rel
     if [[ -f $manifest ]]; then
         while IFS= read -r rel; do
             [[ -n $rel && $rel != /* && $rel != *..* ]] || continue
@@ -104,6 +138,22 @@ do_uninstall() {
         rmdir -- "$dest" 2>/dev/null || true
         note "uninstalled; $dest/core, $state/zookeepr and $config/zookeepr are kept (--purge removes them)"
     fi
+}
+
+do_uninstall() {
+    # A terminal of this install runs its versioned core copy (ZOOKEEPR_BIN_DIR) from $dest/core.
+    local own=0
+    [[ -n ${ZOOKEEPR_TERMINAL_ID:-} && ${ZOOKEEPR_BIN_DIR:-} == "$dest/core/"* ]] && own=1
+    if ((purge && own && !force)); then
+        die "--purge stops the core of this install, which ends the terminal it runs in ($ZOOKEEPR_TERMINAL_ID): run it outside zookeepr, or add --force"
+    fi
+    remove_links
+    if ((purge && own)); then
+        detach_purge
+        return
+    fi
+    ((!purge)) || stop_core
+    remove_files
 }
 
 if ((uninstall)); then
@@ -147,16 +197,28 @@ verify() {
     note "SHA256 ok: $name"
 }
 
+# download [V]: the SHA256SUMS and tarball of release V, or of the latest release, whose SHA256SUMS names its tarball.
+download() {
+    local v=$1 base name
+    base=${base_url:-${ZOOKEEPR_RELEASE_URL:-}}
+    if [[ -z $base && -n $v ]]; then base=$RELEASES/download/v$v; elif [[ -z $base ]]; then base=$RELEASES/latest/download; fi
+    if [[ -n $v ]]; then note "downloading zookeepr $v from $base"; else note "downloading the latest zookeepr from $base"; fi
+    fetch "${base%/}/SHA256SUMS" "$tmp/SHA256SUMS" || die "cannot download SHA256SUMS from $base"
+    name=zookeepr-$v-linux-x86_64.tar.gz
+    if [[ -z $v ]]; then
+        name=$(awk '{ f = $2; sub(/^\*/, "", f) } f ~ /^zookeepr-.+-linux-x86_64\.tar\.gz$/ { print f }' "$tmp/SHA256SUMS")
+        [[ -n $name && $name != *$'\n'* ]] || die "SHA256SUMS at $base does not name one Linux tarball"
+    fi
+    archive=$tmp/$name
+    fetch "${base%/}/$name" "$archive" || die "cannot download $name from $base"
+    checksums=$tmp/SHA256SUMS
+}
+
 payload=''
 if [[ -n $archive ]]; then
     [[ -f $archive ]] || die "archive $archive not found"
 elif [[ -n $version ]]; then
-    base=${base_url:-$REPO_URL/v$version}
-    archive=$tmp/zookeepr-$version-linux-x86_64.tar.gz
-    note "downloading $base/$(basename "$archive")"
-    fetch "${base%/}/$(basename "$archive")" "$archive" || die "cannot download the archive from $base"
-    fetch "${base%/}/SHA256SUMS" "$tmp/SHA256SUMS" || die "cannot download SHA256SUMS from $base"
-    checksums=$tmp/SHA256SUMS
+    download "$version"
 elif [[ -n $script_dir ]]; then
     shopt -s nullglob
     found=("$script_dir"/zookeepr-*-linux-x86_64.tar.gz)
@@ -175,7 +237,11 @@ elif [[ -n $script_dir ]]; then
         fi
     fi
 fi
-[[ -n $archive || -n $payload ]] || { usage >&2; die "no release to install: pass --archive FILE or --version V"; }
+# Nothing local (`curl … | bash` has no script folder): a download.
+if [[ -z $archive && -z $payload ]]; then
+    version=${ZOOKEEPR_VERSION:-}
+    download "${version#v}"
+fi
 
 if [[ -n $archive ]]; then
     verify "$archive" "${checksums:-$(dirname -- "$archive")/SHA256SUMS}"

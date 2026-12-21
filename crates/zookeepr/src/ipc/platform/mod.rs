@@ -69,6 +69,18 @@ pub fn owner_only_sddl(sddl: &str, user: &str) -> bool {
         })
 }
 
+/// The SDDL that makes a Windows object private to the user `sid`: a protected DACL with one Allow ACE, full control
+/// for `sid` (inherited by files and subdirectories when `dir`), and `sid` as the owner only for an `elevated` token.
+/// Such a token gives what it creates to Administrators, which [`owner_only_sddl`] refuses; a normal token's objects
+/// are the user's already, and setting the owner there too made every non-elevated core fail to bind its socket in
+/// the run dir ("Access is denied").
+#[cfg_attr(not(windows), allow(dead_code))] // pure, so its tests run everywhere
+pub fn owner_only_descriptor(sid: &str, dir: bool, elevated: bool) -> String {
+    let owner = if elevated { format!("O:{sid}") } else { String::new() };
+    let inherit = if dir { "OICI" } else { "" };
+    format!("{owner}D:P(A;{inherit};FA;;;{sid})")
+}
+
 /// What exists at the socket path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathKind {
@@ -80,7 +92,7 @@ pub enum PathKind {
 
 #[cfg(test)]
 mod tests {
-    use super::owner_only_sddl;
+    use super::{owner_only_descriptor, owner_only_sddl};
 
     const ME: &str = "S-1-5-21-1-2-3-1001";
 
@@ -107,5 +119,20 @@ mod tests {
         ] {
             assert!(!owner_only_sddl(&shared, ME), "{shared}");
         }
+    }
+
+    /// An elevated token's files would belong to Administrators, so it names the user as owner; a normal token
+    /// keeps the owner it created them with (the user), since setting it broke the non-elevated socket bind.
+    #[test]
+    fn only_an_elevated_token_sets_the_owner_of_a_private_file() {
+        assert_eq!(owner_only_descriptor(ME, false, false), format!("D:P(A;;FA;;;{ME})"));
+        assert_eq!(owner_only_descriptor(ME, true, false), format!("D:P(A;OICI;FA;;;{ME})"));
+        let elevated = owner_only_descriptor(ME, true, true);
+        assert_eq!(elevated, format!("O:{ME}D:P(A;OICI;FA;;;{ME})"));
+        assert!(owner_only_sddl(&elevated, ME));
+        assert_eq!(
+            owner_only_descriptor(ME, false, true),
+            format!("O:{ME}D:P(A;;FA;;;{ME})")
+        );
     }
 }

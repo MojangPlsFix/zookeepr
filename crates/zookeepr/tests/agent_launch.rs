@@ -2,8 +2,8 @@
 //! session ids per harness (AC-AGENT-22…24), the cached Codex `--no-daemon` probe (AC-AGENT-25), argv-only
 //! prompts (AC-AGENT-26, 27), the login-shell wrapper and its fallbacks (AC-AGENT-29, 30), a missing harness
 //! (AC-AGENT-31), a non-ASCII cwd (AC-AGENT-32), concurrent durable spawns (AC-AGENT-33), the headless grid
-//! (AC-AGENT-34), the result's persistence (AC-AGENT-35), the `harnesses` list, and no harness config written
-//! (AC-AGENT-16).
+//! (AC-AGENT-34), the result's persistence (AC-AGENT-35), the `harnesses` list and its lookup environment
+//! (AC-AGENT-47), and no harness config written (AC-AGENT-16).
 //! Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
@@ -573,6 +573,41 @@ fn harnesses_lists_what_is_on_path() {
         (status["harnesses"] == json!(["claude", "omp"])).then_some(status)
     });
     assert_eq!(status["harnesses"], json!(["claude", "omp"]));
+}
+
+/// AC-AGENT-47: a harness whose folder only the user's interactive startup file puts on `PATH` (`.bashrc` behind
+/// the usual "not interactive: return" guard, `.zshrc`, which a non-interactive login zsh never reads) is listed in
+/// `core.status` `harnesses`, the list the new-tab chooser offers. zsh when installed.
+#[test]
+fn harnesses_include_what_the_interactive_rc_adds() {
+    for (shell, rc) in [("bash", ".bashrc"), ("zsh", ".zshrc")] {
+        let Some(program) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(shell))
+            .find(|path| path.is_file())
+        else {
+            assert_ne!(shell, "bash", "bash is required");
+            continue;
+        };
+        let inst = Instance::builder()
+            .bootstrap_env("SHELL", program.to_str().unwrap())
+            .build();
+        // Outside the fake home, which an isolated instance's lookup skips (D52).
+        let rc_bin = inst.path("rc");
+        zookeepr_testkit::FakeHarness::install_at(&rc_bin, &inst.helper("zk-fake-harness"), &["claude"]);
+        let file = inst.path("home").join(rc);
+        let before = fs::read_to_string(&file).unwrap_or_default();
+        let add = format!(
+            "case $- in *i*) ;; *) return;; esac\nexport PATH=\"{}:$PATH\"\n{before}",
+            rc_bin.join("fakebin").display()
+        );
+        fs::write(&file, add).unwrap();
+        inst.start_daemon_direct();
+        let status = wait_for(&format!("claude from {rc}"), PATIENCE, || {
+            let status = inst.cli().args(["core", "status"]).run().assert_ok().clone();
+            (status["harnesses"] == json!(["claude"])).then_some(status)
+        });
+        assert_eq!(status["harnesses"], json!(["claude"]), "{shell}");
+    }
 }
 
 #[test]

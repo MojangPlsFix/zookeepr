@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::time::Instant;
 
 use zookeepr_proto::error::ErrorBody;
@@ -44,8 +45,9 @@ pub trait Host: Send + Sync {
     /// Sends the app-only event `body` to the attached app; dropped when none is attached. Returns whether it was
     /// sent.
     fn to_app(&self, body: &EventBody) -> bool;
-    /// `live` terminals are running now.
-    fn set_live(&self, live: u32);
+    /// The live-terminal count `running` changed: the host records it read under its own lock, so of concurrent
+    /// changes (a start and an exit) the last to record it records the final count, never a stale one.
+    fn set_live(&self, running: &AtomicU32);
     /// Calls [`registry::Terminals::flush`] for `key` at or after `at`.
     fn flush_at(&self, key: u64, at: Instant);
     /// Wall-clock Unix ms on the daemon clock (virtual in tests).

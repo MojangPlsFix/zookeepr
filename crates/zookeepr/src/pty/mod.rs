@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{Front, Kill, Pty, foreground_of, front_of};
+pub use unix::{Front, Kill, Pty, foreground_of, front_of, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
@@ -94,6 +94,69 @@ pub fn sys_pid_start(pid: u32) -> Option<(u32, u64)> {
 /// No process identity outside Linux: the duplicate guard never holds a resume back there.
 #[cfg(not(target_os = "linux"))]
 pub fn sys_pid_start(_pid: u32) -> Option<(u32, u64)> {
+    None
+}
+
+/// What the system says about process `pid` (OSC 7577 owner validation): its identity, parent and effective uid
+/// from `/proc`; a zombie is gone.
+#[cfg(target_os = "linux")]
+pub fn sys_process(pid: u32) -> crate::resume::program::Proc {
+    use crate::resume::pid;
+    use crate::resume::program::{Identity, Proc};
+    let read = |file: &str| match std::fs::read_to_string(format!("/proc/{pid}/{file}")) {
+        Ok(text) => Ok(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound || err.raw_os_error() == Some(libc::ESRCH) => {
+            Err(Proc::Gone)
+        }
+        Err(_) => Err(Proc::Unknown),
+    };
+    let facts = read("stat").and_then(|stat| {
+        let (parent, start) = pid::stat_parent_start(&stat).ok_or(Proc::Gone)?;
+        let status = read("status")?;
+        let user = pid::status_uid(&status).ok_or(Proc::Unknown)?.to_owned();
+        Ok(Proc::Alive {
+            identity: Identity { pid, start },
+            parent,
+            user,
+        })
+    });
+    facts.unwrap_or_else(|state| state)
+}
+
+/// What the system says about process `pid`: its identity, parent and user SID.
+#[cfg(windows)]
+pub fn sys_process(pid: u32) -> crate::resume::program::Proc {
+    windows::process::process(pid)
+}
+
+/// No process facts elsewhere.
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn sys_process(_pid: u32) -> crate::resume::program::Proc {
+    crate::resume::program::Proc::Unknown
+}
+
+/// The user this daemon accepts OSC 7577 reports as: Linux its uid, when real and effective agree and it is not
+/// root; Windows its SID, when not elevated. `None` gives no terminal a token.
+pub fn sys_resume_user() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return Some(rustix::process::getuid())
+        .filter(|uid| *uid == rustix::process::geteuid() && !uid.is_root())
+        .map(|uid| uid.as_raw().to_string());
+    #[cfg(windows)]
+    return windows::process::user();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    None
+}
+
+/// The working directory of process `pid`, when readable.
+pub fn sys_process_cwd(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()
+        .and_then(|cwd| cwd.into_os_string().into_string().ok());
+    #[cfg(windows)]
+    return windows::process::cwd(pid);
+    #[cfg(not(any(target_os = "linux", windows)))]
     None
 }
 
@@ -201,5 +264,25 @@ mod tests {
     #[test]
     fn no_process_identity_elsewhere() {
         assert_eq!(sys_pid_start(std::process::id()), None);
+    }
+
+    /// OSC 7577 owner validation reads these facts: this test process is alive as this user below a live parent,
+    /// with a cwd; a pid nobody has is gone.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn own_process_facts_name_this_user_and_a_live_parent() {
+        use crate::resume::program::Proc;
+        let me = std::process::id();
+        let Proc::Alive { identity, parent, user } = sys_process(me) else {
+            panic!("this process is alive");
+        };
+        assert_eq!(identity.pid, me);
+        assert_eq!(sys_process(me), sys_process(me), "a stable identity");
+        assert!(matches!(sys_process(parent), Proc::Alive { identity: up, .. } if up.start <= identity.start));
+        if let Some(resume_user) = sys_resume_user() {
+            assert_eq!(user, resume_user);
+        }
+        assert_eq!(sys_process(u32::MAX - 1), Proc::Gone);
+        assert!(sys_process_cwd(me).is_some_and(|cwd| !cwd.is_empty()));
     }
 }

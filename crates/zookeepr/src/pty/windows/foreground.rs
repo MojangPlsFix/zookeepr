@@ -75,7 +75,7 @@ pub(super) fn open(pid: u32, access: u32) -> io::Result<OwnedHandle> {
     Ok(unsafe { owned(handle) })
 }
 
-fn basic_info(process: &OwnedHandle) -> io::Result<PROCESS_BASIC_INFORMATION> {
+pub(super) fn basic_info(process: &OwnedHandle) -> io::Result<PROCESS_BASIC_INFORMATION> {
     // SAFETY: an all-zero PROCESS_BASIC_INFORMATION is a valid out-parameter.
     let mut basic: PROCESS_BASIC_INFORMATION = unsafe { zeroed() };
     // SAFETY: `basic` is writable for the given size.

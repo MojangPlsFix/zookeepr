@@ -136,7 +136,7 @@ impl Host for Events {
         true
     }
 
-    fn set_live(&self, _live: u32) {}
+    fn set_live(&self, _running: &std::sync::atomic::AtomicU32) {}
 
     fn flush_at(&self, _key: u64, at: Instant) {
         *lock(&self.flush) = Some(at);
@@ -499,7 +499,14 @@ fn sleeper() -> TerminalNew {
 
 #[cfg(target_os = "linux")]
 fn respawn(f: &Fixture, rec: TerminalRec) -> Result<TerminalInfo, ErrorBody> {
-    f.terms.respawn(rec, sleeper(), None, None, &Settings::default(), None)
+    f.terms.respawn(
+        rec,
+        sleeper(),
+        None,
+        super::Resumed::default(),
+        &Settings::default(),
+        None,
+    )
 }
 
 /// A resume decided on a record that a user stop (or a close) changed meanwhile never starts over it.

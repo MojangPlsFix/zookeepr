@@ -3,6 +3,7 @@
 //! `.claim`), checks that it is a private regular file of this user, deletes it, changes to its cwd and hands the
 //! process over to the agent. A failure prints one line and returns 1, so the shell carries on.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use std::process::Command;
 
 use super::relaunch::{ENV, LaunchFile};
 use crate::ipc::platform;
+use crate::term::spawn::{self, Os};
 
 /// Where the launch files of the instance whose state dir is `state` live.
 pub fn dir(state: &Path) -> PathBuf {
@@ -98,6 +100,21 @@ fn claim(path: &Path) -> Option<LaunchFile> {
     file
 }
 
+/// What the launch file's program `name` runs from: on Windows a bare name is looked up on the shell's `PATH`
+/// (`env()`) with its `PATHEXT` ([`spawn::resolve`]: npm installs `pi` as `pi.cmd`, and `Command` alone tries `.exe`
+/// only), else as given; Unix's `exec` searches `PATH` itself.
+fn program(
+    os: Os,
+    name: &str,
+    env: impl FnOnce() -> Vec<(OsString, OsString)>,
+    executable: &dyn Fn(&Path) -> bool,
+) -> PathBuf {
+    match os {
+        Os::Windows => spawn::resolve(os, OsStr::new(name), &env(), executable).unwrap_or_else(|| PathBuf::from(name)),
+        Os::Unix => PathBuf::from(name),
+    }
+}
+
 /// One line on stderr.
 fn say(line: &str) {
     let _ = writeln!(io::stderr(), "zookeepr: {line}");
@@ -114,17 +131,23 @@ pub fn run() -> i32 {
         say("nothing to resume (the launch file is gone or not private)");
         return 1;
     };
-    let program = &file.argv[0];
+    let name = &file.argv[0];
     if let Err(err) = std::env::set_current_dir(&file.cwd) {
-        say(&format!("could not resume {program}: {}: {err}", file.cwd));
+        say(&format!("could not resume {name}: {}: {err}", file.cwd));
         return 1;
     }
-    let mut cmd = Command::new(program);
+    let found = program(
+        Os::HOST,
+        name,
+        || std::env::vars_os().collect(),
+        &crate::pty::executable,
+    );
+    let mut cmd = Command::new(found);
     cmd.args(&file.argv[1..]).env("PWD", &file.cwd).env_remove(ENV);
     match platform::sys_hand_over(&mut cmd) {
         Ok(code) => code,
         Err(err) => {
-            say(&format!("could not resume {program}: {err}"));
+            say(&format!("could not resume {name}: {err}"));
             1
         }
     }
@@ -241,6 +264,44 @@ mod tests {
         let made = dir(tmp.path());
         write(&made, "t4", &launch()).unwrap();
         assert_eq!(fs::metadata(&made).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    /// A bare name runs from the shell's `PATH` with its `PATHEXT` on Windows (npm's `pi.cmd`); a name not found
+    /// there, or any name on Unix, runs as given.
+    #[test]
+    fn a_bare_name_takes_the_shells_pathext_on_windows() {
+        let env = || {
+            vec![
+                (OsString::from("Path"), OsString::from(r"C:\bin;C:\npm")),
+                (OsString::from("PATHEXT"), OsString::from(".EXE;.CMD")),
+            ]
+        };
+        let on_disk = |path: &Path| path.as_os_str() == r"C:\npm\pi.CMD";
+        assert_eq!(
+            program(Os::Windows, "pi", env, &on_disk),
+            PathBuf::from(r"C:\npm\pi.CMD")
+        );
+        assert_eq!(program(Os::Windows, "omp", env, &on_disk), PathBuf::from("omp"));
+        let untouched = || -> Vec<(OsString, OsString)> { panic!("Unix reads no environment") };
+        assert_eq!(program(Os::Unix, "pi", untouched, &|_| true), PathBuf::from("pi"));
+    }
+
+    /// On Windows a `.cmd` shim found by its bare name runs; `Command` alone would not find it.
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_shim_runs_from_its_bare_name() {
+        let tmp = super::super::scratch::Scratch::new("relaunch-pathext");
+        fs::write(tmp.path().join("pi.cmd"), "@exit /b 7\r\n").unwrap();
+        let env = || {
+            vec![
+                (OsString::from("PATH"), tmp.path().as_os_str().to_owned()),
+                (OsString::from("PATHEXT"), OsString::from(".com;.exe;.bat;.cmd")),
+            ]
+        };
+        assert!(Command::new("pi").env("PATH", tmp.path()).status().is_err());
+        let found = program(Os::Windows, "pi", env, &crate::pty::executable);
+        assert_eq!(found, tmp.path().join("pi.cmd"));
+        assert_eq!(Command::new(found).status().unwrap().code(), Some(7));
     }
 
     #[test]

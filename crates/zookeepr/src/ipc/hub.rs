@@ -12,7 +12,7 @@
 //! The hub is also the terminals' [`Host`]: their events, their live count and their coalescing deadlines.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -341,10 +341,12 @@ impl Hub {
         reg.retime();
     }
 
-    /// Updates the live-terminal count only.
-    pub(crate) fn set_live(&self, live_terminals: u32) {
+    /// Updates the live-terminal count only, read from `running` under the registry lock: a count read before the
+    /// lock could be overtaken by a later change's update and then overwrite it (a start's count landing after the
+    /// exit that followed it would keep a daemon with no terminal from ever going idle).
+    pub(crate) fn set_live(&self, running: &AtomicU32) {
         let mut reg = self.lock();
-        reg.gate.set_live(live_terminals);
+        reg.gate.set_live(running.load(Ordering::Acquire));
         reg.retime();
     }
 
@@ -680,8 +682,8 @@ impl Host for Hub {
         Hub::to_app(self, body)
     }
 
-    fn set_live(&self, live: u32) {
-        Hub::set_live(self, live);
+    fn set_live(&self, running: &AtomicU32) {
+        Hub::set_live(self, running);
     }
 
     fn flush_at(&self, key: u64, at: Instant) {

@@ -1,37 +1,53 @@
 <#
 .SYNOPSIS
-    zookeepr installer for Windows (M5.B2, D55; AC-PKG-07 ... AC-PKG-13). Per user, never elevated.
+    zookeepr installer and uninstaller for Windows (M5.B2, M5.B7, D55; AC-PKG-07 ... 13, 27, 28). Per user, never
+    elevated.
 
 .DESCRIPTION
     Verifies the release zip against SHA256SUMS, expands it to %LOCALAPPDATA%\Programs\zookeepr, adds a Start-menu
-    shortcut that carries the toast AppUserModelID "zookeepr.app" (the id the app raises its toasts under), and starts
-    zookeepr-app.exe. It refuses while zookeepr-app.exe (or a zookeepr.exe) from the install directory is running; a
-    native core runs from its own copy under %LOCALAPPDATA%\zookeepr\core and is left alone.
+    shortcut with the toast AppUserModelID "zookeepr.app", registers zookeepr under "Installed apps" (HKCU; its
+    Uninstall runs the installed copy of this script, the running script's own text whatever the zip bundles) and
+    starts zookeepr-app.exe. It refuses while zookeepr-app.exe (or a zookeepr.exe) from the install directory runs; a
+    native core runs from its own copy and is left alone.
+
+    The one-line install (nothing it fetches carries a Mark of the Web):
+      irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
+      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.2
 
     The release comes from, first match wins:
-      -Archive FILE    a zookeepr-<ver>-windows-x86_64.zip; its hash is looked up in SHA256SUMS (-Checksums, default:
-                       the file beside the zip)
-      -Version V       downloads that release's zip and SHA256SUMS (-BaseUrl overrides the GitHub release URL; a
-                       local directory works too)
+      -Archive FILE    a zookeepr-<ver>-windows-x86_64.zip, checked against SHA256SUMS (-Checksums, default: beside it)
+      -Version V       downloads that release's zip and SHA256SUMS
       a zip beside this script, with the SHA256SUMS beside it
-      the extracted zip this script sits in (zookeepr-app.exe beside it): when <folder name>.zip and SHA256SUMS sit
-                       beside the folder (or beside the folder holding it), that zip is verified and installed; otherwise there is nothing to verify, and
-                       it says so
+      the extracted zip this script sits in: <folder name>.zip and SHA256SUMS beside the folder (or one level up) are
+                       verified and installed; without them the folder is installed unverified, which it says
+      otherwise        downloads the release $env:ZOOKEEPR_VERSION names, else the latest (its SHA256SUMS names the zip)
+    Downloads come from -BaseUrl, else $env:ZOOKEEPR_RELEASE_URL, else the GitHub release; a local directory works too.
 
-    PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall removes the install directory, the shortcut,
-    the HKCU Run value `zookeepr`, the toast registration and the PATH entry, and keeps %APPDATA%\zookeepr and
-    %LOCALAPPDATA%\zookeepr; with -Purge it first runs `zookeepr.exe core stop`, then deletes both as well.
+    PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall stops zookeepr-app.exe (asking first when
+    interactive), the cores and PTY holders (`zookeepr core stop`) and removes zookeepr's session hooks (`zookeepr agent
+    hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
+    the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
+    "Also delete settings and history?" (No by default; never with -Quiet or without a console): Yes, or -Purge, deletes
+    %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr (an isolated ZOOKEEPR_HOME instead) and the zookeepr state in those
+    distros too. The instance is the installed one: the ZOOKEEPR_* variables its Start-menu shortcut gets (the user's
+    environment in the registry), never this process's, which in a zookeepr terminal name that terminal's instance.
 
 .PARAMETER InstallDir
     Default %LOCALAPPDATA%\Programs\zookeepr.
 .PARAMETER StartMenuDir
     Default %APPDATA%\Microsoft\Windows\Start Menu\Programs.
+.PARAMETER Quiet
+    With -Uninstall: asks nothing (a running app is stopped; data is kept unless -Purge).
 .PARAMETER RegistryRoot
     Where HKCU is: the default `HKCU:`. Testing points it at a scratch key.
+.PARAMETER Wsl
+    The wsl.exe the uninstall runs. Testing points it at a stub.
+.EXAMPLE
+    irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\install.ps1 -Archive .\zookeepr-0.1.0-windows-x86_64.zip
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -Purge
+    powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall -Purge
 #>
 [CmdletBinding()]
 param(
@@ -42,20 +58,33 @@ param(
     [switch]$AddToPath,
     [switch]$Uninstall,
     [switch]$Purge,
+    [switch]$Quiet,
     [switch]$NoLaunch,
     [string]$InstallDir,
     [string]$StartMenuDir,
-    [string]$RegistryRoot = 'HKCU:'
+    [string]$RegistryRoot = 'HKCU:',
+    [string]$Wsl
 )
 
+# Its own scope: `irm | iex` runs this text in the caller's scope, whose preferences, strict mode and functions
+# would otherwise change for the rest of the session.
+& {
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Aumid = 'zookeepr.app'                     # vm::attention::AUMID
-$script:ReleaseUrl = 'https://github.com/MojangPlsFix/zookeepr/releases/download'
-$script:ShortcutName = 'zookeepr.lnk'
-$script:RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
-$script:AumidKey = 'Software\Classes\AppUserModelId\' + $script:Aumid   # vm::attention::AUMID_KEY
+$Aumid = 'zookeepr.app'                     # vm::attention::AUMID
+$ReleaseUrl = 'https://github.com/MojangPlsFix/zookeepr/releases'
+$ShortcutName = 'zookeepr.lnk'
+$RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
+$AumidKey = 'Software\Classes\AppUserModelId\' + $Aumid   # vm::attention::AUMID_KEY
+$UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr'
+if (-not $Wsl) { $Wsl = Join-Path $env:SystemRoot 'System32\wsl.exe' }
+# A zookeepr terminal's variables: they name the core hosting it.
+$TerminalVars = 'ZOOKEEPR_SOCKET', 'ZOOKEEPR_TERMINAL_ID', 'ZOOKEEPR_ENV', 'ZOOKEEPR_BIN_DIR'
+# The variables that choose an instance (D52).
+$InstanceVars = 'ZOOKEEPR_HOME', 'ZOOKEEPR_STATE_DIR', 'ZOOKEEPR_ALLOW_REAL_HOME', 'ZOOKEEPR_ALLOW_NETWORK'
+# This script's text (from its file, `irm | iex` or a scriptblock): the installed uninstaller.
+$SelfText = {}.Ast.Extent.StartScriptPosition.GetFullScript()
 
 function Fail([string]$Message) { throw $Message }
 function Say([string]$Message) { Write-Host "install.ps1: $Message" }
@@ -184,7 +213,7 @@ function Get-Locations {
         Install  = $install
         Staging  = $install + '.new'
         Previous = $install + '.old'
-        Shortcut = Join-Path ([IO.Path]::GetFullPath($menu)) $script:ShortcutName
+        Shortcut = Join-Path ([IO.Path]::GetFullPath($menu).TrimEnd('\')) $ShortcutName
         AppData  = Join-Path $env:APPDATA 'zookeepr'
         LocalData = Join-Path $env:LOCALAPPDATA 'zookeepr'
     }
@@ -207,10 +236,35 @@ function Get-RegRaw([string]$Sub, [string]$Name) {
     }
 }
 
-function Set-RegRaw([string]$Sub, [string]$Name, [string]$Value, $Kind) {
+function Set-RegRaw([string]$Sub, [string]$Name, $Value, $Kind) {
     $path = Get-RegKey $Sub
     if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
     Set-ItemProperty -LiteralPath $path -Name $Name -Value $Value -Type $Kind
+}
+
+# The installed instance's variables: those its Start-menu shortcut and login entry start with, from the user's
+# environment in the registry (else the machine's), relative paths against the install dir (the shortcut's working
+# directory); the terminal variables unset ($null).
+function Get-InstanceEnv([string]$Dir) {
+    $vars = @{}
+    foreach ($name in $TerminalVars) { $vars[$name] = $null }
+    foreach ($name in $InstanceVars) {
+        $raw = Get-RegRaw 'Environment' $name
+        $v = if ($raw -and $raw.Kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($raw.Value) }
+            elseif ($raw) { $raw.Value }
+            elseif ($RegistryRoot -eq 'HKCU:') { [Environment]::GetEnvironmentVariable($name, 'Machine') }
+        if ($v -and $name -in 'ZOOKEEPR_HOME', 'ZOOKEEPR_STATE_DIR') { $v = [IO.Path]::GetFullPath([IO.Path]::Combine($Dir, $v)) }
+        $vars[$name] = if ($v) { $v } else { $null }
+    }
+    $vars
+}
+
+# Runs $Body with this process's environment set to $Vars (Get-InstanceEnv), restored after: what $Body starts runs
+# as the installed instance.
+function Invoke-AsInstance([hashtable]$Vars, [scriptblock]$Body) {
+    $saved = @{}
+    foreach ($k in $Vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $Vars[$k]) }
+    try { & $Body } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
 }
 
 function Notify-EnvironmentChange {
@@ -244,16 +298,154 @@ function Remove-PathEntry([string]$Dir) {
     Say "removed $Dir from your PATH"
 }
 
-# ---- running processes -----------------------------------------------------------------------------------------------
+# The "Installed apps" entry (HKCU); its Uninstall runs the installed copy of this script.
+function Register-Uninstall($Loc, [string]$Ver) {
+    $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $cmd = "`"$shell`" -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Loc.Install 'install.ps1')`" -Uninstall " +
+        "-InstallDir `"$($Loc.Install)`" -StartMenuDir `"$(Split-Path -Parent $Loc.Shortcut)`""
+    $size = (Get-ChildItem -LiteralPath $Loc.Install -Recurse -File -Force | Measure-Object -Property Length -Sum).Sum
+    $values = [ordered]@{
+        DisplayName = 'zookeepr'; DisplayVersion = $Ver; Publisher = 'zookeepr contributors'
+        InstallLocation = $Loc.Install; DisplayIcon = (Join-Path $Loc.Install 'icons\zookeepr.ico')
+        UninstallString = $cmd; QuietUninstallString = "$cmd -Quiet"
+    }
+    foreach ($name in $values.Keys) { Set-RegRaw $UninstallKey $name $values[$name] 'String' }
+    foreach ($name in 'NoModify', 'NoRepair') { Set-RegRaw $UninstallKey $name 1 'DWord' }
+    Set-RegRaw $UninstallKey 'EstimatedSize' ([int][Math]::Ceiling($size / 1KB)) 'DWord'
+    Say 'registered under Installed apps (Settings, Apps)'
+}
+
+# ---- processes -------------------------------------------------------------------------------------------------------
+
+function Get-Running([string]$Dir) {
+    @(Get-Process -Name 'zookeepr-app', 'zookeepr' -ErrorAction SilentlyContinue |
+        Where-Object { try { Test-Under $_.Path $Dir } catch { $false } })
+}
 
 function Assert-NotRunning([string]$Dir) {
-    $running = @(Get-Process -Name 'zookeepr-app', 'zookeepr' -ErrorAction SilentlyContinue |
-        Where-Object { try { Test-Under $_.Path $Dir } catch { $false } })
+    $running = @(Get-Running $Dir)
     if ($running.Count -gt 0) {
         $first = $running[0]
         Fail ("$($first.ProcessName).exe is running from $Dir (pid $($first.Id)). Quit it first (tray icon, Quit), then run " +
             'install.ps1 again. A zookeepr core running from its own directory does not matter; it keeps its terminals.')
     }
+}
+
+# Whether someone can answer a question: a console on both ends, no -Quiet, no -NonInteractive.
+function Test-Interactive {
+    -not $Quiet -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and
+        -not [Console]::IsOutputRedirected -and -not ([Environment]::GetCommandLineArgs() -match '^-noni')
+}
+
+function Ask([string]$Question) {
+    try { (Read-Host "$Question [y/N]") -match '^\s*y' } catch { $false }
+}
+
+# Uninstall: stops what runs from the install dir, asking first when someone can answer.
+function Stop-App([string]$Dir) {
+    $running = @(Get-Running $Dir)
+    if ($running.Count -eq 0) { return }
+    if ((Test-Interactive) -and -not (Ask "zookeepr is running (pid $($running[0].Id)). Quit it and uninstall?")) {
+        Fail 'zookeepr is still running; nothing was uninstalled'
+    }
+    foreach ($p in $running) {
+        try { $p.Kill() } catch { if (-not $p.HasExited) { throw } }
+        if (-not $p.WaitForExit(5000)) { Fail "$($p.ProcessName).exe (pid $($p.Id)) did not quit" }
+    }
+    Say 'stopped zookeepr'
+}
+
+# Runs $File (stdin $Stdin), killed after $Ms; returns its exit code (-1: killed or not started) and output.
+function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Ms, [string]$Stdin = $null, $Encoding = $null) {
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $File
+    $psi.Arguments = ($Arguments | ForEach-Object { if ($_ -match '[\s"]' -or -not $_) { '"' + $_ + '"' } else { $_ } }) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = $null -ne $Stdin
+    if ($Encoding) { $psi.StandardOutputEncoding = $Encoding; $psi.EnvironmentVariables.Remove('WSL_UTF8') }
+    try { $p = [Diagnostics.Process]::Start($psi) } catch { return @{ Code = -1; Out = $_.Exception.Message } }
+    $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
+    if ($null -ne $Stdin) { $p.StandardInput.Write($Stdin); $p.StandardInput.Close() }
+    if (-not $p.WaitForExit($Ms)) {
+        try { $p.Kill() } catch {}
+        return @{ Code = -1; Out = "$(Split-Path -Leaf $File) $($Arguments -join ' ') did not finish in $($Ms / 1000) s" }
+    }
+    $p.WaitForExit()
+    @{ Code = $p.ExitCode; Out = ($out.Result + $err.Result).Trim() }
+}
+
+# ---- environments: cores, PTY holders, session hooks -----------------------------------------------------------------
+
+# The instance's root in a WSL distro (relative to $HOME) and whether it is isolated: an isolated ZOOKEEPR_HOME has
+# `.zookeepr-home/<FNV-1a 32 of its normalized full path>` (D52, D54; deploy::root).
+function Get-WslRoot([string]$ZkHome) {
+    if (-not $ZkHome) { return @('.local/share/zookeepr', '0') }
+    $path = [IO.Path]::GetFullPath($ZkHome)
+    if ($path.Length -gt 3) { $path = $path.TrimEnd('\') }
+    [uint64]$h = 2166136261
+    foreach ($b in [Text.Encoding]::UTF8.GetBytes($path.ToLowerInvariant())) {
+        $h = ([uint64]($h -bxor [uint64]$b) * [uint64]16777619) % [uint64]4294967296
+    }
+    @(".zookeepr-home/$(([uint32]$h).ToString('x8'))", '1')
+}
+
+# `sh -s <stop|purge> <root> <isolated>` in a distro: `stop` exits 3 after stopping this install's core and hooks
+# there (0: none); `purge` deletes the instance's files. WSLENV may carry the caller's instance in: never used.
+$WslScript = @'
+unset ZOOKEEPR_SOCKET ZOOKEEPR_TERMINAL_ID ZOOKEEPR_ENV ZOOKEEPR_BIN_DIR ZOOKEEPR_HOME ZOOKEEPR_STATE_DIR
+root=$HOME/$2
+bin=$root/bin/zookeepr
+case $1 in
+stop)
+    [ -x "$bin" ] || exit 0
+    [ "$3" = 1 ] && export ZOOKEEPR_HOME="$root"
+    "$bin" core stop
+    "$bin" agent hooks remove
+    exit 3 ;;
+purge)
+    if [ "$3" = 1 ]; then
+        rm -rf "$root"
+    else
+        rm -rf "$root/core" "${XDG_STATE_HOME:-$HOME/.local/state}/zookeepr" "${XDG_CONFIG_HOME:-$HOME/.config}/zookeepr"
+        [ -L "$bin" ] && rm -f "$bin"
+    fi ;;
+esac
+exit 0
+'@ -replace "`r", ''
+
+function Get-Distros {
+    if (-not (Test-Path -LiteralPath $Wsl -PathType Leaf)) { return @() }
+    $r = Invoke-Bounded $Wsl @('-l', '-q') 15000 -Encoding ([Text.Encoding]::Unicode)
+    if ($r.Code -ne 0) { return @() }
+    # Docker Desktop's distros never get a core (wsl.rs).
+    @($r.Out -split "`r?`n" | ForEach-Object { $_.Trim([char]0, ' ', "`t") } | Where-Object { $_ -and $_ -notlike 'docker-desktop*' })
+}
+
+function Invoke-InDistro([string]$Distro, [string]$Mode, $Inst) {
+    $root = Get-WslRoot $Inst.ZOOKEEPR_HOME
+    $r = Invoke-Bounded $Wsl @('-d', $Distro, '--exec', '/bin/sh', '-s', $Mode, $root[0], $root[1]) 60000 $WslScript
+    foreach ($line in @($r.Out -split "`r?`n" | Where-Object { $_ })) { Say "[$Distro] $line" }
+    $r.Code
+}
+
+# Stops the installed instance's ($Inst, Get-InstanceEnv) cores and PTY holders and removes its hooks, natively and
+# in each WSL distro with its core (best effort, bounded); returns those distros.
+function Stop-Environments($Loc, $Inst) {
+    $cli = Join-Path $Loc.Install 'zookeepr.exe'
+    if (Test-Path -LiteralPath $cli -PathType Leaf) {
+        Invoke-AsInstance $Inst {
+            $r = Invoke-Bounded $cli @('core', 'stop') 30000
+            # 3: no core reachable
+            if ($r.Code -eq 3) { Say 'no zookeepr core was running' } elseif ($r.Code) { Write-Warning "zookeepr core stop: $($r.Out)" }
+            $r = Invoke-Bounded $cli @('agent', 'hooks', 'remove') 30000
+            if ($r.Out) { Say $r.Out }
+            if ($r.Code) { Write-Warning "zookeepr agent hooks remove exited $($r.Code)" }
+        }
+    }
+    @(foreach ($d in Get-Distros) { if ((Invoke-InDistro $d 'stop' $Inst) -eq 3) { $d } })
 }
 
 # ---- release source --------------------------------------------------------------------------------------------------
@@ -292,20 +484,31 @@ function Get-Remote([string]$Base, [string]$Name, [string]$To) {
     }
 }
 
-# Returns the folder holding the release files (zookeepr-app.exe at its top), extracted or copied to $Work.
+# Downloads SHA256SUMS and the zip of release $V (else the latest, whose SHA256SUMS names it) into $Work.
+function Get-Release([string]$V, [string]$Work) {
+    $v = $V.TrimStart('v')
+    $base = if ($BaseUrl) { $BaseUrl } elseif ($env:ZOOKEEPR_RELEASE_URL) { $env:ZOOKEEPR_RELEASE_URL }
+        elseif ($v) { "$ReleaseUrl/download/v$v" } else { "$ReleaseUrl/latest/download" }
+    $sums = Join-Path $Work 'SHA256SUMS'
+    Say "downloading $(if ($v) { "zookeepr $v" } else { 'the latest zookeepr' }) from $base"
+    Get-Remote $base 'SHA256SUMS' $sums
+    $name = "zookeepr-$v-windows-x86_64.zip"
+    if (-not $v) {
+        $names = @(Get-Content -LiteralPath $sums | ForEach-Object { if ($_ -match '^\s*[0-9a-fA-F]{64}\s+\*?(zookeepr-\S+-windows-x86_64\.zip)\s*$') { $Matches[1] } })
+        if ($names.Count -ne 1) { Fail "SHA256SUMS at $base names $($names.Count) Windows zips, not one" }
+        $name = $names[0]
+    }
+    $zip = Join-Path $Work $name
+    Get-Remote $base $name $zip
+    $zip
+}
+
+# The release's files (extracted to $Work, or the script's folder) and version (from the zip's or folder's name).
 function Get-Payload($Loc, [string]$Work) {
     $payload = $null
     $archive = $Archive
     $sums = $Checksums
-    if (-not $archive -and $Version) {
-        $v = $Version.TrimStart('v')
-        $base = if ($BaseUrl) { $BaseUrl } else { "$script:ReleaseUrl/v$v" }
-        $archive = Join-Path $Work "zookeepr-$v-windows-x86_64.zip"
-        Say "downloading $(Split-Path -Leaf $archive) from $base"
-        Get-Remote $base (Split-Path -Leaf $archive) $archive
-        $sums = Join-Path $Work 'SHA256SUMS'
-        Get-Remote $base 'SHA256SUMS' $sums
-    }
+    if (-not $archive -and $Version) { $archive = Get-Release $Version $Work; $sums = Join-Path $Work 'SHA256SUMS' }
     if (-not $archive -and $PSScriptRoot) {
         $zips = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'zookeepr-*-windows-x86_64.zip' -File)
         if ($zips.Count -gt 1) { Fail "several zips beside the script ($($zips.Name -join ', ')): pick one with -Archive" }
@@ -328,8 +531,13 @@ function Get-Payload($Loc, [string]$Work) {
             }
         }
     }
-    if (-not $archive -and -not $payload) { Fail 'no release to install: pass -Archive FILE or -Version V (see Get-Help .\install.ps1)' }
+    # Nothing local (`irm | iex` has no script folder): a download.
+    if (-not $archive -and -not $payload) {
+        $archive = Get-Release ([string]$env:ZOOKEEPR_VERSION) $Work
+        $sums = Join-Path $Work 'SHA256SUMS'
+    }
 
+    $from = $payload
     if ($archive) {
         if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { Fail "archive $archive not found" }
         if (-not $sums) { $sums = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($archive))) 'SHA256SUMS' }
@@ -342,13 +550,15 @@ function Get-Payload($Loc, [string]$Work) {
             $top = @(Get-ChildItem -LiteralPath $x -Directory)
             if ($top.Count -eq 1 -and (Test-Path -LiteralPath (Join-Path $top[0].FullName 'zookeepr-app.exe'))) { $payload = $top[0].FullName }
         }
+        $from = $archive
     }
     $need = 'zookeepr-app.exe', 'zookeepr.exe', 'ghostty-vt.dll', 'conpty\conpty.dll', 'conpty\x64\OpenConsole.exe',
-        'linux\zookeepr', 'icons\zookeepr.ico'
+        'linux\zookeepr', 'icons\zookeepr.ico', 'install.ps1'
     foreach ($n in $need) {
         if (-not (Test-Path -LiteralPath (Join-Path $payload $n) -PathType Leaf)) { Fail "the release has no $n (is this a zookeepr windows zip?)" }
     }
-    $payload
+    $ver = if ((Split-Path -Leaf $from) -match '^zookeepr-(.+)-windows-x86_64(\.zip)?$') { $Matches[1] } else { '' }
+    [pscustomobject]@{ Path = $payload; Version = $ver }
 }
 
 # ---- install / uninstall ---------------------------------------------------------------------------------------------
@@ -359,7 +569,8 @@ function Invoke-Install($Loc) {
     $work = Join-Path ([IO.Path]::GetTempPath()) ('zookeepr-install-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
-        $payload = Get-Payload $Loc $work
+        $release = Get-Payload $Loc $work
+        $payload = $release.Path
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
         if (Test-Path -LiteralPath $Loc.Staging) { Remove-Item -LiteralPath $Loc.Staging -Recurse -Force }
         if ($payload -eq $PSScriptRoot) {
@@ -367,6 +578,8 @@ function Invoke-Install($Loc) {
         } else {
             Move-Item -LiteralPath $payload -Destination $Loc.Staging
         }
+        # The entry's uninstaller is this script: an older zip's install.ps1 knows neither -Quiet nor the entry.
+        [IO.File]::WriteAllText((Join-Path $Loc.Staging 'install.ps1'), $SelfText, (New-Object Text.UTF8Encoding $true))
         # Swap in: the old tree is renamed aside first, and put back if the new one cannot take its place.
         $hadOld = Test-Path -LiteralPath $Loc.Install
         if ($hadOld) {
@@ -392,61 +605,74 @@ function Invoke-Install($Loc) {
     $exe = Join-Path $Loc.Install 'zookeepr-app.exe'
     New-Item -ItemType Directory -Path (Split-Path -Parent $Loc.Shortcut) -Force | Out-Null
     [Zookeepr.Install.Native]::CreateShortcut($Loc.Shortcut, $exe, $Loc.Install, (Join-Path $Loc.Install 'icons\zookeepr.ico'),
-        'zookeepr', $script:Aumid)
+        'zookeepr', $Aumid)
     Say "Start-menu shortcut: $($Loc.Shortcut)"
+    Register-Uninstall $Loc $release.Version
 
     if ($AddToPath) { Add-PathEntry $Loc.Install }
     else { Say 'PATH is unchanged (zookeepr is on PATH inside its own terminals); -AddToPath puts it on yours' }
 
     if ($NoLaunch) { return }
-    Start-Process -FilePath $exe -WorkingDirectory $Loc.Install | Out-Null
+    Invoke-AsInstance (Get-InstanceEnv $Loc.Install) { Start-Process -FilePath $exe -WorkingDirectory $Loc.Install | Out-Null }
     Say 'started zookeepr-app.exe'
 }
 
-function Remove-IfPresent([string]$Path) {
+function Remove-IfPresent([string]$Path, [switch]$Silent) {
     if (Test-Path -LiteralPath $Path) {
         try { Remove-Item -LiteralPath $Path -Recurse -Force }
         catch { Fail "cannot remove ${Path}: $($_.Exception.Message)" }
-        Say "removed $Path"
+        if (-not $Silent) { Say "removed $Path" }
     }
 }
 
 function Invoke-Uninstall($Loc) {
-    Assert-NotRunning $Loc.Install
-    if ($Purge) {
-        $cli = Join-Path $Loc.Install 'zookeepr.exe'
-        if (Test-Path -LiteralPath $cli -PathType Leaf) {
-            # A core that is not running makes this fail harmlessly. 20 s is more than a stop needs.
-            try {
-                $p = Start-Process -FilePath $cli -ArgumentList 'core', 'stop' -WindowStyle Hidden -PassThru
-                if (-not $p.WaitForExit(20000)) { $p.Kill(); Write-Warning 'zookeepr core stop did not finish in 20 s' }
-            } catch { Write-Warning "zookeepr core stop: $($_.Exception.Message)" }
-        }
+    # Windows does not remove a directory that is a process's working directory, this one's included.
+    $tmp = [IO.Path]::GetTempPath()
+    Set-Location -LiteralPath $tmp
+    [IO.Directory]::SetCurrentDirectory($tmp)
+    $inst = Get-InstanceEnv $Loc.Install
+    Stop-App $Loc.Install
+    $distros = @(Stop-Environments $Loc $inst)
+
+    # Everything but this script first, so a failed uninstall keeps its Installed apps entry and can run again.
+    if (Test-Path -LiteralPath $Loc.Install) {
+        Get-ChildItem -LiteralPath $Loc.Install -Force | Where-Object Name -ne 'install.ps1' |
+            ForEach-Object { Remove-IfPresent $_.FullName -Silent }
     }
-    Remove-IfPresent $Loc.Install
     Remove-IfPresent $Loc.Shortcut
     Remove-PathEntry $Loc.Install
 
     # The app's own registrations: the login entry, and the toast identity whose icon lives in the install dir.
-    $run = Get-RegRaw $script:RunKey 'zookeepr'
+    $run = Get-RegRaw $RunKey 'zookeepr'
     if ($run) {
         if (($run.Value -like "*$($Loc.Install)\*") -or (Test-Under $run.Value.Trim('"') $Loc.Install)) {
-            Remove-ItemProperty -LiteralPath (Get-RegKey $script:RunKey) -Name 'zookeepr'
+            Remove-ItemProperty -LiteralPath (Get-RegKey $RunKey) -Name 'zookeepr'
             Say 'removed the start-at-login entry'
         } else { Say "left the start-at-login entry (it starts $($run.Value), not this install)" }
     }
-    $icon = Get-RegRaw $script:AumidKey 'IconUri'
-    if ((Test-Path -LiteralPath (Get-RegKey $script:AumidKey)) -and (-not $icon -or (Test-Under $icon.Value $Loc.Install))) {
-        Remove-Item -LiteralPath (Get-RegKey $script:AumidKey) -Recurse -Force
+    $icon = Get-RegRaw $AumidKey 'IconUri'
+    if ((Test-Path -LiteralPath (Get-RegKey $AumidKey)) -and (-not $icon -or (Test-Under $icon.Value $Loc.Install))) {
+        Remove-Item -LiteralPath (Get-RegKey $AumidKey) -Recurse -Force
         Say 'removed the toast registration'
     }
-
-    if ($Purge) {
-        Remove-IfPresent $Loc.AppData
-        Remove-IfPresent $Loc.LocalData
-    } else {
-        Say "kept your data: $($Loc.AppData) (config) and $($Loc.LocalData) (state, cores); -Uninstall -Purge deletes them"
+    $entry = Get-RegRaw $UninstallKey 'InstallLocation'
+    if ($entry -and (Same-Dir $entry.Value $Loc.Install)) {
+        Remove-Item -LiteralPath (Get-RegKey $UninstallKey) -Recurse -Force
+        Say 'removed the Installed apps entry'
     }
+    Remove-IfPresent $Loc.Install
+
+    # The instance's settings and state: an isolated home, else the default dirs and a state dir of its own.
+    $data = if ($inst.ZOOKEEPR_HOME) { @($inst.ZOOKEEPR_HOME) }
+        else { @(@($Loc.AppData, $Loc.LocalData, $inst.ZOOKEEPR_STATE_DIR) | Where-Object { $_ }) }
+    $purge = $Purge -or ((Test-Interactive) -and (Ask 'Also delete settings and history?'))
+    if ($purge) {
+        foreach ($dir in $data) { Remove-IfPresent $dir }
+        foreach ($d in $distros) { $null = Invoke-InDistro $d 'purge' $inst; Say "[$d] removed the zookeepr state" }
+    } else {
+        Say "kept your data: $($data -join ', '); -Uninstall -Purge deletes it"
+    }
+    Say 'zookeepr is uninstalled'
 }
 
 function Invoke-Main {
@@ -455,15 +681,18 @@ function Invoke-Main {
     if ($Uninstall) { Invoke-Uninstall $loc } else { Invoke-Install $loc }
 }
 
-# Dot-sourcing (`. .\install.ps1`) only defines the functions.
-if ($MyInvocation.InvocationName -eq '.') { return }
-
 try {
     Invoke-Main
 } catch {
+    if ($Uninstall -and (Test-Interactive)) {
+        # The Installed apps console closes on exit: keep the reason readable.
+        Write-Host "install.ps1: $($_.Exception.Message)"
+        try { Read-Host 'Press Enter to close' | Out-Null } catch {}
+    }
     if ($PSCommandPath) {
         [Console]::Error.WriteLine("install.ps1: $($_.Exception.Message)")
         exit 1
     }
     throw
+}
 }

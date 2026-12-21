@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Scripted stand-in agent for the site and README demo recording (`just site-assets`, ci/site-assets.sh). Installed
+# as `claude`, `codex` and `pi` on the PATH of the demo's throwaway HOME; the name it is called by picks the part
+# it plays. It draws a plausible agent screen and reports its status with OSC 7501, the protocol the real harnesses
+# speak, so zookeepr shows it exactly as it shows them. It never runs anything and never touches the network.
+#
+# claude   works on the landing page, asks before an edit (waits for a key), then finishes
+# codex    works for a few seconds, then finishes
+# pi       sits idle at its prompt
+# Any of them started with `--resume <id>` (or `resume <id>`) prints the session it resumed and goes idle.
+set -u
+
+name=${0##*/}
+session='' resume='' prompt=''
+while (($#)); do
+    case $1 in
+        --session-id) session=${2:-}; shift 2 ;;
+        --resume) resume=${2:-}; shift 2 ;;
+        --settings) shift 2 ;;
+        resume) resume=${2:-}; shift 2 ;;
+        --) prompt=${2:-}; break ;;
+        *) shift ;;
+    esac
+done
+
+dim=$'\e[2m' bold=$'\e[1m' red=$'\e[31m' green=$'\e[32m' blue=$'\e[34m' cyan=$'\e[36m' grey=$'\e[90m' off=$'\e[0m'
+
+status() { # status <state> [msg]
+    local body="state=$1:app=$name"
+    [[ -n ${2:-} ]] && body+=":msg=$(printf %s "$2" | base64 -w0)"
+    printf '\e]7501;%s\e\\' "$body"
+}
+
+beat() { sleep "${1:-0.6}"; }
+line() { printf '%s\n' "$*"; }
+step() { printf '\n%s●%s %s\n' "$green" "$off" "$1"; beat 0.5; [[ -n ${2:-} ]] && printf '  %s└ %s%s\n' "$grey" "$2" "$off"; }
+
+rule() { local s; printf -v s '%*s' "$1" ''; printf '%s' "${s// /─}"; }
+boxed() { printf '%s│%s %s%-64s%s %s│%s\n' "$grey" "$off" "${2:-}" "$1" "$off" "$grey" "$off"; }
+
+idle_prompt() {
+    printf '\n%s>%s ' "$grey" "$off"
+    status idle
+    while :; do read -rsn1 _ || sleep 3600; done
+}
+
+if [[ -n $resume ]]; then
+    case $name in
+        claude) line "${bold}✻ Claude Code${off}  ${dim}claude --resume ${resume}${off}" ;;
+        codex) line "${bold}>_ OpenAI Codex${off}  ${dim}codex resume ${resume}${off}" ;;
+        *) line "${bold}${name}${off}  ${dim}${name} --session-id ${resume}${off}" ;;
+    esac
+    line "${dim}  ~/src/${PWD##*/src/}${off}"
+    line ""
+    line "${grey}  … 14 earlier messages${off}"
+    line ""
+    case $name in
+        claude) line "${green}●${off} The landing page builds with 0 warnings. Ready for review." ;;
+        codex) line "• CSV export is done; 31 tests pass." ;;
+    esac
+    idle_prompt
+fi
+
+case $name in
+claude)
+    line "${bold}✻ Claude Code${off}  ${dim}session ${session:0:8}${off}"
+    line "${dim}  ~/src/${PWD##*/src/}${off}"
+    line ""
+    line "${grey}>${off} ${prompt:-Build the landing page in site/}"
+    status working "Reading docs/perf.md"
+    step "Read(docs/perf.md)" "Read 296 lines"
+    step "Read(docs/mockups/layout-c3.html)" "Read 507 lines"
+    status working "Writing site/index.html"
+    step "Write(site/index.html)" "Wrote 318 lines"
+    step "Write(site/style.css)" "Wrote 412 lines"
+    beat 0.8
+    status blocked "Allow edit to site/index.html?"
+    printf '\n%s╭─ Edit file %s╮%s\n' "$grey" "$(rule 54)" "$off"
+    boxed "site/index.html" "$bold"
+    boxed ""
+    boxed " 40   <h1>zookeepr</h1>"
+    boxed " 41 - <p>A terminal multiplexer for coding agents.</p>" "$red"
+    boxed " 41 + <p>Run Claude Code, Codex, omp and Pi side by side.</p>" "$green"
+    boxed " 42   <pre class=\"install\">"
+    printf '%s╰%s╯%s\n' "$grey" "$(rule 66)" "$off"
+    line "Do you want to make this edit to index.html?"
+    line "${cyan}› 1. Yes${off}"
+    line "  2. Yes, and don't ask again this session (shift+tab)"
+    line "  3. No, and tell Claude what to do differently (esc)"
+    read -rsn1 _
+    status working "Running the link check"
+    step "Update(site/index.html)" "Updated site/index.html with 1 addition and 1 removal"
+    step "Bash(git diff --stat)" "2 files changed, 731 insertions(+), 1 deletion(-)"
+    beat 0.6
+    printf '\n%s●%s The landing page builds with 0 warnings. Ready for review.\n' "$green" "$off"
+    status done "Landing page builds, 0 warnings"
+    printf '\n%s>%s ' "$grey" "$off"
+    while :; do read -rsn1 _ || sleep 3600; done
+    ;;
+codex)
+    line "${bold}>_ OpenAI Codex${off}  ${dim}~/src/${PWD##*/src/}${off}"
+    line ""
+    line "${grey}›${off} ${prompt:-Add CSV export to the invoice list}"
+    status working "Adding CSV export to invoices"
+    step "Explored" "Read src/invoices/list.rs, src/export/mod.rs"
+    step "Edited src/export/csv.rs ${green}+84${off} ${red}-0${off}"
+    step "Edited src/invoices/list.rs ${green}+12${off} ${red}-3${off}"
+    beat 2.5
+    step "Ran cargo test -p ledgerline export" "test result: ok. 31 passed; 0 failed"
+    beat 0.5
+    printf '\n• CSV export is done; 31 tests pass.\n'
+    status done "CSV export done, 31 tests pass"
+    printf '\n%s›%s ' "$grey" "$off"
+    while :; do read -rsn1 _ || sleep 3600; done
+    ;;
+*)
+    line "${bold}${blue}π${off} ${bold}pi${off}  ${dim}~/${PWD##*/home/}${off}"
+    idle_prompt
+    ;;
+esac

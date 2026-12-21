@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25): checksum refusal, layout, desktop
-# entry, no write outside the data directory, opt-in links, upgrade and uninstall. Every case runs under a throwaway
-# HOME. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an error).
+# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28): checksum refusal, layout,
+# desktop entry, no write outside the data directory, opt-in links, upgrade, uninstall and the piped one-line install.
+# Every case runs under a throwaway HOME; downloads come from a local directory (ZOOKEEPR_RELEASE_URL, `zk_release`),
+# never the network. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an
+# error).
 # Run: dist/tests/install_sh.sh [case…]   (`just installers-check`)
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -45,8 +47,9 @@ new_home() {
     printf '#!/bin/sh\necho "$@" >>"%s/sudo.log"\nexit 1\n' "$home" >"$home/bin-stub/sudo"
     chmod +x "$home/bin-stub/sudo"
 }
-run() { # args… (HOME and XDG vars isolated)
-    env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" bash "$@"
+run() { # args… (HOME and XDG vars isolated; $zk_release and $zk_version set the download variables)
+    env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" \
+        ZOOKEEPR_RELEASE_URL="${zk_release:-file://$work/no-release}" ${zk_version:+ZOOKEEPR_VERSION="$zk_version"} bash "$@"
 }
 # snapshot of everything under HOME outside .local/share (paths, modes, content hashes)
 outside() {
@@ -222,6 +225,25 @@ case_sources_extracted_tree_and_download() {
     run "$work/empty-$case_name/install.sh" >/dev/null 2>&1 && bad "installed from nothing"
 }
 
+# `curl … | bash`: no script folder, so the latest release's SHA256SUMS names the tarball, which is verified and
+# installed; ZOOKEEPR_VERSION picks one; a tampered download installs nothing.
+case_piped_one_line_install() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name out
+    out=$(zk_release=file://$rel run -s <"$installer" 2>&1) || { bad "piped install failed: $out"; return; }
+    grep -q "SHA256 ok: zookeepr-$ver-linux-x86_64.tar.gz" <<<"$out" || bad "the latest tarball was not verified: $out"
+    [[ $("$home/$share/zookeepr/bin/zookeepr") == "zookeepr v1" ]] || bad "piped install did not install"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1
+    out=$(zk_release=file://$rel zk_version=9.9.9 run -s <"$installer" 2>&1) && bad "installed a missing version"
+    grep -q "zookeepr-9.9.9-linux-x86_64.tar.gz" <<<"$out" || bad "missing version message: $out"
+    out=$(zk_release=file://$rel zk_version=v$ver run -s <"$installer" 2>&1) || bad "ZOOKEEPR_VERSION install failed: $out"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1
+    tamper "$rel/zookeepr-$ver-linux-x86_64.tar.gz"
+    out=$(zk_release=file://$rel run -s <"$installer" 2>&1) && bad "installed a tampered latest tarball"
+    grep -q SHA256 <<<"$out" || bad "tampered latest tarball: $out"
+    [[ ! -e $home/$share/zookeepr/bin ]] || bad "tampered latest tarball installed"
+}
+
 case_purge_and_autostart() {
     new_home; make_release "$work/rel-$case_name"
     local rel=$work/rel-$case_name
@@ -236,6 +258,79 @@ case_purge_and_autostart() {
     run "$rel/install.sh" >/dev/null 2>&1; run "$rel/install.sh" --uninstall --purge >/dev/null 2>&1 || bad "purge failed"
     [[ ! -e $home/.local/state/zookeepr && ! -e $home/.config/zookeepr && ! -e $home/$share/zookeepr ]] || bad "purge left data"
     [[ -f $home/.config/autostart/zookeepr.desktop ]] || bad "purge removed the user's own autostart file"
+}
+
+# Dogfooding (DECISIONS, Agent decisions 2026-12-20): --purge inside a terminal of this install would end that terminal
+# with the core, so it needs --force there; its `core stop` always targets this install, never the terminal's own core.
+case_purge_inside_its_own_terminal() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name dest out
+    dest=$home/$share/zookeepr
+    in_terminal() { # BIN_DIR args…: install.sh in a zookeepr terminal whose core runs from BIN_DIR
+        local bin=$1; shift
+        env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" ZOOKEEPR_TERMINAL_ID=t_1 ZOOKEEPR_ENV=native \
+            ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$bin" bash "$rel/install.sh" "$@"
+    }
+    stub_core() { printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | sort; } >>"%s/stop.log"\n' "$home" >"$dest/bin/zookeepr"; }
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    mkdir -p "$home/.local/state/zookeepr" "$dest/core/0.0.1-abcd1234"
+    stub_core
+    out=$(in_terminal "$dest/core/0.0.1-abcd1234" --uninstall --purge 2>&1) && bad "purge inside its own terminal was not refused"
+    grep -q -- "--force" <<<"$out" || bad "the refusal does not name --force: $out"
+    [[ -x $dest/bin/zookeepr && -d $home/.local/state/zookeepr && ! -e $home/stop.log ]] || bad "the refused purge changed something"
+    # With --force, in a real terminal (a python pty.fork holds the pty, as the PTY holder does): the stub core stop hangs that
+    # terminal up as stopping the real core does, by ending its holder (SIGKILL, so the pty closes); the purge, detached
+    # first, still finishes.
+    printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | sort; } >>"%s/stop.log"\n' "$home" >"$dest/bin/zookeepr"
+    printf 'for i in $(seq 100); do [ -s "%s/pty.pid" ] && break; sleep 0.05; done\nkill -KILL "$(cat "%s/pty.pid")" 2>/dev/null\n' \
+        "$home" "$home" >>"$dest/bin/zookeepr"
+    local holder='import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+while True:
+    try:
+        b = os.read(fd, 4096)
+    except OSError:
+        break
+    if not b:
+        break
+    os.write(1, b)
+os.waitpid(pid, 0)'
+    python3 -c "$holder" env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" ZOOKEEPR_TERMINAL_ID=t_1 \
+        ZOOKEEPR_ENV=native ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" \
+        bash "$rel/install.sh" --uninstall --purge --force </dev/null >"$home/pty.out" 2>&1 &
+    echo $! >"$home/pty.pid"
+    purged() { local _; for _ in $(seq 100); do [[ -e $dest ]] || return 0; sleep 0.05; done; return 1; }
+    purged || bad "purge --force in its own terminal left $dest: $(cat "$home/pty.out")"
+    wait "$(cat "$home/pty.pid")" || true
+    [[ ! -e $home/.local/state/zookeepr ]] || bad "purge --force left the state"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop ran with the terminal's variables: $(cat "$home/stop.log" 2>/dev/null)"
+    grep -q 'purge finishes on its own (log: ' "$home/pty.out" || bad "no word of the detached purge: $(cat "$home/pty.out")"
+    # Where systemd runs the cores, the detached purge is a unit of its own (out of the holder's control group).
+    rm -f "$home/stop.log" "$home/pty.pid"
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
+    mkdir -p "$home/.local/state/zookeepr" "$dest/core/0.0.1-abcd1234" "$home/rt/systemd"
+    : >"$home/rt/systemd/private"
+    stub_core
+    printf '#!/bin/bash\nopts=()\nwhile [[ $1 == --* ]]; do opts+=("$1"); shift; done\necho "${opts[*]}" >>"%s/systemd-run.log"\nsetsid "$@" </dev/null >/dev/null 2>&1 &\n' \
+        "$home" >"$home/bin-stub/systemd-run"
+    chmod +x "$home/bin-stub/systemd-run"
+    env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" XDG_RUNTIME_DIR="$home/rt" ZOOKEEPR_TERMINAL_ID=t_1 \
+        ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" \
+        bash "$rel/install.sh" --uninstall --purge --force >/dev/null 2>&1 || bad "purge --force under systemd failed"
+    purged || bad "purge --force under systemd left $dest"
+    [[ $(cat "$home/systemd-run.log" 2>/dev/null) == "--user --collect --quiet --setenv=HOME=$home --setenv=PATH=$home/bin-stub:/usr/bin:/bin --setenv=XDG_RUNTIME_DIR=$home/rt" ]] ||
+        bad "systemd-run: $(cat "$home/systemd-run.log" 2>/dev/null)"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop under systemd: $(cat "$home/stop.log" 2>/dev/null)"
+    rm -rf "$home/rt" "$home/bin-stub/systemd-run"
+    # A terminal of another instance (a dev build's) is not ended: no --force needed, and its core is left alone.
+    rm -f "$home/stop.log"
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
+    stub_core
+    in_terminal "$home/dev/.dev-home/core/0.0.1-abcd1234" --uninstall --purge >/dev/null 2>&1 || bad "purge from another instance's terminal failed"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop reached the terminal's core: $(cat "$home/stop.log" 2>/dev/null)"
+    run "$rel/install.sh" --uninstall --force >/dev/null 2>&1 && bad "--force without --purge was accepted"
 }
 
 cases=("$@")

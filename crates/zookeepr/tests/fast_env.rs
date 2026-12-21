@@ -17,6 +17,57 @@ fn marker_output_ignores_motd_junk() {
     assert_eq!(probe::parse_marker_output(&format!("{MARKER}{MARKER}")), None);
 }
 
+/// bash, zsh and fish run interactive first (their rc files extend PATH), then plain login; other shells plain only.
+#[test]
+fn login_runs_start_interactive_for_rc_shells() {
+    for shell in ["/bin/bash", "/usr/bin/zsh", "/opt/shells/bin/fish", "zsh"] {
+        assert_eq!(
+            probe::login_runs(shell),
+            [probe::INTERACTIVE_LOGIN, probe::LOGIN],
+            "{shell}"
+        );
+    }
+    for shell in ["/bin/sh", "/usr/bin/dash", "/x/recsh", "/usr/bin/nu", "/bin/bash5", ""] {
+        assert_eq!(probe::login_runs(shell), [probe::LOGIN], "{shell}");
+    }
+    assert_eq!(probe::INTERACTIVE_LOGIN, ["-i", "-l", "-c"]);
+    assert_eq!(probe::LOGIN, ["-l", "-c"]);
+}
+
+/// The first output holding a PATH answers; a failed run (`None`) or one with no marker (an rc that `exec`ed
+/// something else) falls through, and no run after the answer is pulled.
+#[test]
+fn first_answer_falls_back_and_stops_at_the_answer() {
+    let marked = |path: &str| Some(format!("motd {MARKER}{path}{MARKER}"));
+    assert_eq!(
+        probe::first_answer([None, marked("/b")]),
+        marked("/b"),
+        "a timed-out interactive run falls back"
+    );
+    assert_eq!(
+        probe::first_answer([Some("tmux: not a terminal".to_owned()), marked("/b")]),
+        marked("/b")
+    );
+    assert_eq!(
+        probe::first_answer([Some(format!("{MARKER}{MARKER}")), marked("/b")]),
+        marked("/b"),
+        "an empty PATH is no answer"
+    );
+    assert_eq!(probe::first_answer([marked("/a"), marked("/b")]), marked("/a"));
+    assert_eq!(probe::first_answer([None, Some("junk".to_owned())]), None);
+    assert_eq!(probe::first_answer(std::iter::empty()), None);
+    let pulled = AtomicUsize::new(0);
+    let runs = [marked("/a"), marked("/b")].into_iter().inspect(|_| {
+        pulled.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(probe::first_answer(runs), marked("/a"));
+    assert_eq!(
+        pulled.load(Ordering::SeqCst),
+        1,
+        "the fallback run never starts after an answer"
+    );
+}
+
 #[test]
 fn path_script_contains_marker() {
     assert!(probe::path_script().contains(MARKER));
@@ -84,7 +135,7 @@ fn login_path_parses_through_noisy_shell() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let queued = sys::login_shell(&sh, Duration::from_secs(5)).expect("queued");
-    let out = sys::login_output(queued).expect("output");
+    let out = sys::login_output(queued, sh.to_str().unwrap(), Duration::from_secs(5)).expect("output");
     assert!(probe::parse_marker_output(&out).is_some_and(|p| !p.is_empty()));
     // The harness config dirs come from the same run (D41 session hooks); unset ones are absent.
     assert_eq!(
@@ -95,7 +146,68 @@ fn login_path_parses_through_noisy_shell() {
     std::fs::write(&hang, "#!/bin/sh\nsleep 5\n").unwrap();
     std::fs::set_permissions(&hang, std::fs::Permissions::from_mode(0o755)).unwrap();
     let queued = sys::login_shell(&hang, Duration::from_millis(100)).expect("queued");
-    assert_eq!(sys::login_output(queued), None);
+    assert_eq!(
+        sys::login_output(queued, hang.to_str().unwrap(), Duration::from_millis(100)),
+        None
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A shell named `bash` is probed interactive first, with `ZOOKEEPR_RESOLVING_ENVIRONMENT=1`, in a session of its
+/// own (no controlling terminal); when that run hangs past the timeout or prints no marker, the plain login run
+/// answers.
+#[cfg(unix)]
+#[test]
+fn interactive_run_falls_back_to_plain_login() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("zk-env-fallback-{}", std::process::id()));
+    let bash = |name: &str, interactive: &str| {
+        let sub = dir.join(name);
+        std::fs::create_dir_all(&sub).unwrap();
+        let sh = sub.join("bash");
+        let script = format!(
+            "#!/bin/sh\n[ \"$ZOOKEEPR_RESOLVING_ENVIRONMENT\" = 1 ] && export CODEX_HOME=/plain\n\
+             if [ \"$1\" = -i ]; then {interactive}; fi\nshift; shift\neval \"$1\"\n"
+        );
+        std::fs::write(&sh, script).unwrap();
+        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh
+    };
+    let probe_of = |sh: &std::path::Path, timeout: Duration| {
+        let queued = sys::login_shell(sh, timeout).expect("queued");
+        sys::login_output(queued, sh.to_str().unwrap(), timeout).expect("an answer")
+    };
+    // Interactive answers: its PATH, from a session leader without a terminal.
+    let rc = bash(
+        "rc",
+        "PATH=/rc:$PATH; read -r _ _ _ _ _ sid _ < /proc/$$/stat; [ \"$sid\" = $$ ] && export CODEX_HOME=/leader; shift",
+    );
+    let out = probe_of(&rc, Duration::from_secs(5));
+    assert!(
+        probe::parse_marker_output(&out).is_some_and(|p| p.starts_with("/rc:")),
+        "{out}"
+    );
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        probe::parse_vars(&out),
+        [("CODEX_HOME".to_owned(), "/leader".to_owned())]
+    );
+    // Hangs: killed at the timeout, then the plain login run answers.
+    let hang = bash("hang", "exec sleep 5");
+    let start = std::time::Instant::now();
+    let out = probe_of(&hang, Duration::from_millis(50));
+    assert!(start.elapsed() < Duration::from_secs(4), "the hung run was not killed");
+    assert_eq!(
+        probe::parse_vars(&out),
+        [("CODEX_HOME".to_owned(), "/plain".to_owned())]
+    );
+    // No marker (an rc that execs another program): the plain login run answers.
+    let gone = bash("gone", "echo tmux: not a terminal; exit 1");
+    let out = probe_of(&gone, Duration::from_secs(5));
+    assert_eq!(
+        probe::parse_vars(&out),
+        [("CODEX_HOME".to_owned(), "/plain".to_owned())]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

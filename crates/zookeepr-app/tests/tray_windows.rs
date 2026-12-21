@@ -115,7 +115,7 @@ fn close_keeps_the_app_in_the_tray_and_open_restores_it() {
     let home = std::env::temp_dir().join(format!("zktraywin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).expect("home");
-    let child = Command::new(env!("CARGO_BIN_EXE_zookeepr-app"))
+    let child = zookeepr_testkit::outside_terminal(&mut Command::new(env!("CARGO_BIN_EXE_zookeepr-app")))
         .env("ZOOKEEPR_HOME", &home)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

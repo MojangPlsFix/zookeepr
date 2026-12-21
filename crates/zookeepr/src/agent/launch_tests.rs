@@ -15,7 +15,7 @@ fn s(items: &[&str]) -> Vec<String> {
 fn bash_and_zsh_run_the_posix_script_login_interactive() {
     for shell in ["/bin/bash", "/usr/bin/zsh", "bash"] {
         assert_eq!(
-            unix_wrap(Some(shell), s(&["claude", "x y"])),
+            unix_wrap(Some(shell), "", s(&["claude", "x y"])),
             s(&[shell, "-lic", POSIX_SCRIPT, "zookeepr", "claude", "x y"])
         );
     }
@@ -24,16 +24,70 @@ fn bash_and_zsh_run_the_posix_script_login_interactive() {
 #[test]
 fn fish_gets_its_own_script() {
     assert_eq!(
-        unix_wrap(Some("/usr/bin/fish"), s(&["omp"])),
+        unix_wrap(Some("/usr/bin/fish"), "", s(&["omp"])),
         s(&["/usr/bin/fish", "-lic", FISH_SCRIPT, "omp"])
     );
+}
+
+/// A tail ([`unix_tail`]) goes to the tail form of each script as its first argument.
+#[test]
+fn a_path_tail_is_the_first_argument_of_the_tail_script() {
+    assert_eq!(
+        unix_wrap(Some("/bin/zsh"), "/h/a:/h/b", s(&["/h/a/pi"])),
+        s(&[
+            "/bin/zsh",
+            "-lic",
+            POSIX_TAIL_SCRIPT,
+            "zookeepr",
+            "/h/a:/h/b",
+            "/h/a/pi"
+        ])
+    );
+    assert_eq!(
+        unix_wrap(Some("/usr/bin/fish"), "/h/a", s(&["/h/a/pi"])),
+        s(&["/usr/bin/fish", "-lic", FISH_TAIL_SCRIPT, "/h/a", "/h/a/pi"])
+    );
+    assert_eq!(
+        unix_wrap(None, "/h/a", s(&["/h/a/pi"])),
+        s(&["/bin/sh", "-c", POSIX_TAIL_SCRIPT, "zookeepr", "/h/a", "/h/a/pi"])
+    );
+    let target = Target::Unix {
+        program: "/h/a/pi".to_owned(),
+        shell: None,
+        tail: "/h/a".to_owned(),
+    };
+    let continued = plan(Harness::Pi, Kind::Continue, None, &Options::default(), &target);
+    assert_eq!(
+        continued.map(|plan| plan.argv),
+        Ok(s(&[
+            "/bin/sh",
+            "-c",
+            POSIX_TAIL_SCRIPT,
+            "zookeepr",
+            "/h/a",
+            "/h/a/pi",
+            "--continue"
+        ]))
+    );
+}
+
+/// A harness found in an install folder appends all of them; one the login `PATH` found appends none.
+#[test]
+fn only_a_harness_found_in_an_install_folder_gets_the_path_tail() {
+    let installs = unix_install_dirs("/h", &s(&["v22.1.0"]));
+    let all = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin:/h/.nvm/versions/node/v22.1.0/bin";
+    assert_eq!(unix_tail("/h/.nvm/versions/node/v22.1.0/bin/pi", &installs), all);
+    assert_eq!(unix_tail("/h/.npm-global/bin/pi", &installs), all);
+    assert_eq!(unix_tail("/usr/bin/pi", &installs), "");
+    assert_eq!(unix_tail("/h/.nvm/versions/node/v22.1.0/bin/sub/pi", &installs), "");
+    assert_eq!(unix_tail("pi", &installs), "");
 }
 
 #[test]
 fn other_shells_fall_back_to_bin_sh() {
     for shell in [Some("/usr/bin/nu"), Some("/opt/bashful"), Some("/bin/sh"), None] {
         assert_eq!(
-            unix_wrap(shell, s(&["pi"])),
+            unix_wrap(shell, "", s(&["pi"])),
             s(&["/bin/sh", "-c", POSIX_SCRIPT, "zookeepr", "pi"]),
             "{shell:?}"
         );
@@ -68,6 +122,38 @@ fn unix_find_walks_path_in_order_skipping_empty_relative_and_windows_dirs() {
         Some("/mnt/c/bin/claude")
     );
     assert_eq!(unix_find("claude", "/x", None, is_file), None);
+}
+
+/// The install folders come after the login PATH, so its own order wins; nvm versions newest first by number,
+/// not by text (`v9` before `v10` lexically).
+#[test]
+fn the_unix_search_adds_install_folders_after_the_login_path() {
+    let installs = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin";
+    assert_eq!(
+        unix_search_path("/usr/bin:/bin", &unix_install_dirs("/h", &[])),
+        format!("/usr/bin:/bin:{installs}")
+    );
+    assert_eq!(unix_search_path("", &unix_install_dirs("/h/", &[])), installs);
+    let nvm = s(&["v9.11.2", "v26.15.0", "v26.4.1", "v10.0.0", "system"]);
+    assert_eq!(
+        unix_search_path("/bin", &unix_install_dirs("/h", &nvm)),
+        format!(
+            "/bin:{installs}:/h/.nvm/versions/node/v26.15.0/bin:/h/.nvm/versions/node/v26.4.1/bin:\
+             /h/.nvm/versions/node/v10.0.0/bin:/h/.nvm/versions/node/v9.11.2/bin:/h/.nvm/versions/node/system/bin"
+        )
+    );
+    let files = [
+        "/h/.bun/bin/omp",
+        "/usr/bin/omp",
+        "/h/.nvm/versions/node/v26.15.0/bin/codex",
+    ];
+    let is_file = |f: &str| files.contains(&f);
+    let path = unix_search_path("/usr/bin", &unix_install_dirs("/h", &nvm));
+    assert_eq!(unix_find("omp", &path, None, is_file).as_deref(), Some("/usr/bin/omp"));
+    assert_eq!(
+        unix_find("codex", &path, None, is_file).as_deref(),
+        Some("/h/.nvm/versions/node/v26.15.0/bin/codex")
+    );
 }
 
 #[test]
@@ -326,6 +412,7 @@ fn bash() -> Target {
     Target::Unix {
         program: "/opt/bin/claude".to_owned(),
         shell: Some("/bin/bash".to_owned()),
+        tail: String::new(),
     }
 }
 
@@ -399,6 +486,7 @@ fn resume_and_continue_carry_no_prompt() {
     let target = Target::Unix {
         program: "/x/pi".to_owned(),
         shell: None,
+        tail: String::new(),
     };
     let resumed = plan(Harness::Pi, Kind::Resume(U), Some("other"), &opts, &target);
     assert_eq!(
@@ -475,6 +563,7 @@ fn typed_resume_is_the_table_argv_at_the_found_program_unwrapped() {
     let unix = Target::Unix {
         program: "/opt/bin/claude".to_owned(),
         shell: Some("/bin/zsh".to_owned()),
+        tail: "/opt/bin".to_owned(),
     };
     let claude =
         || crate::agent::harness::typed_argv(Harness::Claude, crate::agent::harness::SessionRef::Id(U)).unwrap();

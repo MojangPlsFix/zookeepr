@@ -57,6 +57,14 @@ pub fn shown(view: Option<&StatusView>, resuming: bool) -> Option<TabStatus> {
     })
 }
 
+/// Whether status `view` still holds what a program reported (a word, `app` or `msg`). A shell tab whose agent is
+/// gone, or a terminal resumed as a fresh program, keeps a record with none of them (Agent decisions 2026-12-20):
+/// it lists as the shell it is.
+pub fn reported(view: &StatusView) -> bool {
+    let status = &view.status;
+    status.word.is_some() || status.app.is_some() || status.msg.is_some()
+}
+
 /// The harness of a terminal: its record's harness (`agent spawn`), else the OSC 7501 `app` of a hand-typed agent
 /// (PLAN §Agents: `claude-code` → claude, `codex`, `pi`, `omp`/`oh-my-pi` → omp); `None` for a shell or another
 /// program.

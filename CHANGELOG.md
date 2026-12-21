@@ -9,12 +9,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- One-line install: `irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex` in
+  PowerShell, or `curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash` on
+  Linux, downloads the latest release, checks it against `SHA256SUMS` and installs it (`ZOOKEEPR_VERSION` picks
+  another release). On Windows there is no SmartScreen prompt this way.
+- Windows: zookeepr shows under Settings › Apps › Installed apps, with Uninstall. Uninstalling stops the app (it asks
+  first), stops zookeepr's cores and the terminals they keep, removes the session hooks from Claude Code, Codex, omp
+  and Pi, natively and in WSL, removes the shortcut, `PATH` entry and start-at-login entry, and then asks "Also delete
+  settings and history?" (No keeps them). `install.ps1 -Uninstall` does the same.
 - Claude Code, Codex, omp and Pi sessions you start by hand in a terminal tab come back in the same conversation
   after zookeepr's core restarts, updates or the machine reboots. zookeepr adds a small session hook to each
   harness's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) the first time its core
   starts, and says so once; `/clear` and forks are followed. Set `harness_hooks = false` under `[resume]` to remove
   the hooks. Everything else in those files stays as it was: comments, symlinks, permissions and your own Codex
   hooks' trust. The agent now starts from the shell's own startup files, and quitting it leaves you in that shell.
+- Programs that support the Program Resume Protocol (OSC 7577) come back after a reboot or a lost terminal with
+  the command they reported, in the folder they reported, in any tab: omp 19.4.1 and later, Pi 1.7.0 and later,
+  Codex 0.176.0 and later (Linux and WSL), and editors or tools that implement it. Each terminal gets a secret token
+  of its own; reports that do not carry it are ignored, and the records are kept in a file only you can read. Where a
+  program reports this way, its report is used instead of the session hook; the hooks stay for older versions and
+  for Claude Code.
 - Image paste works with every paste chord and in every agent (Claude Code, Codex, omp, Pi), also in WSL: the
   screenshot is saved next to the terminal (on the WSL side for a WSL tab, removed with the tab) and its path pasted,
   which the agent attaches. "Sending image…" shows when it takes a moment.
@@ -24,6 +38,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Ctrl+C` copies the selection when there is one, like Windows Terminal; without a selection it interrupts as
   before.
 - A multi-line paste into a program without bracketed paste asks before sending ("Paste N lines?").
+- `zookeepr core stop --force`. Without `--force`, `core stop` typed in a zookeepr terminal of the core it would stop
+  is refused, since it would end that terminal too; `core restart` keeps every terminal and is never refused.
+  `install.sh --uninstall --purge` asks for `--force` the same way; with `--force` the purge finishes on its own after
+  the terminal closes (a log in `$TMPDIR` says how it went). Its `core stop` (also `install.ps1`'s, and the Windows
+  uninstall's hook removal and `-Purge`) reaches the installed instance, not the one of the terminal it runs in.
+- Windows: the Installed apps entry's Uninstall is always the `install.ps1` that installed, so installing an older
+  release with a newer `install.ps1` keeps a working Uninstall.
+- `docs/dogfooding.md`: using the released alpha as your daily terminal while developing zookeepr in it.
 
 ### Security
 
@@ -98,14 +120,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   outbound call unless `ZOOKEEPR_ALLOW_NETWORK=1`.
 - Release downloads: each release publishes `zookeepr-<version>-windows-x86_64.zip` (both programs with
   `ghostty-vt.dll`, the bundled ConPTY, the Linux core for WSL, icons and licences),
-  `zookeepr-<version>-linux-x86_64.tar.gz` (the app, the static core, the desktop entry and icons) and `SHA256SUMS`;
-  alpha and other pre-release versions are marked as GitHub prereleases. The release notes list the Linux runtime
-  packages.
+  `zookeepr-<version>-linux-x86_64.tar.gz` (the app, the static core, the desktop entry and icons), `install.ps1`,
+  `install.sh` and `SHA256SUMS`; every release, alphas included, is marked as the latest one, so the one-line installs
+  find it. The release notes list the Linux runtime packages.
 - `zookeepr-app --smoke` opens the main window, draws one frame and exits 0 (1 when no window can be shown), without
   reading or writing any state or starting a core: a quick check that the app can render on this machine.
 
 ### Changed
 
+- Turning `harness_hooks` off in one zookeepr instance (a dev build next to your installed one) leaves the session
+  hook in place while another instance on the machine still keeps it, so that instance's terminals keep reporting
+  their agents' sessions.
 - Chrome icons (rail environments, search and settings, harness icons, tree folders and chevrons, `+`, `⋯`, `×`,
   Hide/Show panel, caption buttons, usage providers, status glyphs) are drawn from SVG instead of the icon font, so
   they stay sharp and anti-aliased at 125 % and 150 % display scaling. Shapes and sizes are unchanged.
@@ -125,6 +150,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Coding agents that your shell's interactive startup file puts on `PATH` (`~/.zshrc`, `~/.bashrc`, `config.fish`)
+  are offered in the new-tab chooser, also in WSL; before, only Shell was offered when, say, `~/.zshrc` added
+  `~/.local/bin`. zookeepr also looks in `~/.local/bin`, `~/.bun/bin`, `~/.npm-global/bin` and nvm's node versions.
+  Your startup file can check `ZOOKEEPR_RESOLVING_ENVIRONMENT=1` to skip what only a terminal needs.
 - A PTY holder that no core can reach any more, because its runtime dir or the whole `ZOOKEEPR_HOME` was removed,
   now ends its terminals and exits instead of keeping their programs running forever.
 - On Windows, symbols the terminal font lacks and that default to text presentation, such as the `✔` of Claude

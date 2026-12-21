@@ -1,8 +1,10 @@
-//! The `<terminal>` selector of the terminal and agent verbs (D44, PLAN §Conventions): an id, or `current`, the
-//! managed terminal the CLI runs in (`ZOOKEEPR_TERMINAL_ID`). Pure.
+//! The managed terminal the CLI runs in (`ZOOKEEPR_TERMINAL_ID`): the `<terminal>` selector of the terminal and
+//! agent verbs (D44, PLAN §Conventions), an id or `current`; and the guard of `core stop`, which would end that
+//! terminal with its core (DECISIONS, Agent decisions 2026-12-20: dogfooding). Pure.
 
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::layout::SocketSource;
 
 use super::args::Call;
 
@@ -45,11 +47,41 @@ pub fn resolve_current(call: &mut Call, caller: Option<&str>) -> Result<(), Erro
     Ok(())
 }
 
+/// `core stop` without `force` in a terminal of the core it would stop (the caller names its terminal, and the
+/// socket is the one its `ZOOKEEPR_SOCKET` names): refused, since that terminal ends with the core. `core restart`
+/// keeps every terminal (its PTY holder hands them over) and is never refused.
+pub fn stop_guard(force: bool, socket: SocketSource, caller: Option<&str>) -> Option<ErrorBody> {
+    let hosted = socket == SocketSource::Explicit && caller.is_some_and(|t| !t.is_empty());
+    (hosted && !force).then(|| {
+        ErrorBody::new(
+            ErrorCode::CallerInside,
+            "core stop would end every terminal of this core, including the one it runs in",
+        )
+        .with_hint("run it outside zookeepr or add --force; core restart keeps the terminals running")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn core_stop_is_refused_only_inside_a_terminal_of_that_core() {
+        // AC-CLI-44.
+        let refused = stop_guard(false, SocketSource::Explicit, Some("t_1")).expect("refused");
+        assert_eq!(refused.code, ErrorCode::CallerInside);
+        assert!(refused.message.contains("the one it runs in"), "{}", refused.message);
+        assert!(refused.hint.is_some_and(|h| h.contains("--force")));
+        assert_eq!(stop_guard(true, SocketSource::Explicit, Some("t_1")), None);
+        // Outside a terminal, or for a socket the caller's terminal does not name, nothing ends with it.
+        assert_eq!(stop_guard(false, SocketSource::Explicit, None), None);
+        assert_eq!(stop_guard(false, SocketSource::Explicit, Some("")), None);
+        for other in [SocketSource::Home, SocketSource::Runtime, SocketSource::StateRun] {
+            assert_eq!(stop_guard(false, other, Some("t_1")), None, "{other:?}");
+        }
+    }
 
     fn call(method: &'static str, params: Value) -> Call {
         Call { method, params }

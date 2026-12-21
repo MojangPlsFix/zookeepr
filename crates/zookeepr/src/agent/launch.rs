@@ -4,7 +4,8 @@
 //! - Unix/WSL: through the user's login-interactive shell so `PATH` and env match a typed command, which then
 //!   `exec`s the harness at the path the lookup found (never a name the shell looks up again):
 //!   `$SHELL -lic 'PATH="$ZOOKEEPR_BIN_DIR:$PATH"; exec "$@"' zookeepr <argv…>` for bash and zsh, `exec $argv` for
-//!   fish, `/bin/sh -c` for any other shell.
+//!   fish, `/bin/sh -c` for any other shell. A harness found in an install folder the login `PATH` lacks gets those
+//!   folders appended to it ([`unix_tail`]), so its `#!/usr/bin/env node` finds nvm's node.
 //! - Windows: a real `<harness>.exe` on `PATH` first, then the node entry point behind an npm `.cmd` shim
 //!   (`node.exe <entry.js> …`), and only then the shim itself, which the PTY runs via `cmd.exe /d /s /c`.
 //!
@@ -27,22 +28,45 @@ use crate::pty::win_plan;
 pub const POSIX_SCRIPT: &str = r#"PATH="$ZOOKEEPR_BIN_DIR:$PATH"; exec "$@""#;
 /// The fish script: fish passes the arguments after `-c` as `$argv`.
 pub const FISH_SCRIPT: &str = "set -gx PATH $ZOOKEEPR_BIN_DIR $PATH; exec $argv";
+/// [`POSIX_SCRIPT`] that also appends its first argument, `:`-separated folders ([`unix_tail`]), to `PATH`.
+pub const POSIX_TAIL_SCRIPT: &str = r#"PATH="$ZOOKEEPR_BIN_DIR:$PATH:$1"; shift; exec "$@""#;
+/// [`FISH_SCRIPT`] that also appends its first argument, `:`-separated folders ([`unix_tail`]), to `PATH`.
+pub const FISH_TAIL_SCRIPT: &str =
+    "set -gx PATH $ZOOKEEPR_BIN_DIR $PATH (string split : -- $argv[1]); exec $argv[2..-1]";
 /// The shell for every shell without a known login-interactive form.
 pub const FALLBACK_SHELL: &str = "/bin/sh";
 /// `$0` of the POSIX script.
 const ARG0: &str = "zookeepr";
 
-/// `argv` wrapped in the login shell `shell` (`$SHELL`; `None` when unset).
-pub fn unix_wrap(shell: Option<&str>, argv: Vec<String>) -> Vec<String> {
+/// `argv` wrapped in the login shell `shell` (`$SHELL`; `None` when unset), which appends `tail` ([`unix_tail`]) to
+/// its `PATH` unless empty.
+pub fn unix_wrap(shell: Option<&str>, tail: &str, argv: Vec<String>) -> Vec<String> {
     let name = shell.map(|s| s.rsplit('/').next().unwrap_or(s));
-    let head: [&str; 4] = match (shell, name) {
-        (Some(shell), Some("bash" | "zsh")) => [shell, "-lic", POSIX_SCRIPT, ARG0],
-        (Some(shell), Some("fish")) => [shell, "-lic", FISH_SCRIPT, ""],
-        _ => [FALLBACK_SHELL, "-c", POSIX_SCRIPT, ARG0],
+    let (posix, fish) = if tail.is_empty() {
+        (POSIX_SCRIPT, FISH_SCRIPT)
+    } else {
+        (POSIX_TAIL_SCRIPT, FISH_TAIL_SCRIPT)
+    };
+    let head: [&str; 5] = match (shell, name) {
+        (Some(shell), Some("bash" | "zsh")) => [shell, "-lic", posix, ARG0, tail],
+        (Some(shell), Some("fish")) => [shell, "-lic", fish, "", tail],
+        _ => [FALLBACK_SHELL, "-c", posix, ARG0, tail],
     };
     let mut out: Vec<String> = head.iter().filter(|s| !s.is_empty()).map(|s| (*s).to_owned()).collect();
     out.extend(argv);
     out
+}
+
+/// The folders a Unix launch of `program` appends to the login shell's `PATH`, `:`-separated: all of `installs`
+/// ([`unix_install_dirs`]) when the lookup found it in one of them, so a `#!/usr/bin/env node` launcher finds the
+/// node beside it (nvm) or in another of them; else none, the login `PATH` having found it.
+pub fn unix_tail(program: &str, installs: &[String]) -> String {
+    let dir = program.rsplit_once('/').map_or("", |(dir, _)| dir);
+    if installs.iter().any(|install| install == dir) {
+        installs.join(":")
+    } else {
+        String::new()
+    }
 }
 
 /// The first `<dir>/<program>` of the `:`-separated `path` that `usable` (an executable file the [`Fence`]
@@ -53,6 +77,42 @@ pub fn unix_find(program: &str, path: &str, skip: Option<&str>, usable: impl Fn(
         .filter(|dir| dir.starts_with('/') && !skip.is_some_and(|skip| dir.starts_with(skip)))
         .map(|dir| format!("{}/{program}", dir.trim_end_matches('/')))
         .find(|file| usable(file))
+}
+
+/// Where harness installers put their programs, under the home: `~/.local/bin` (Claude Code's and Codex's
+/// installers), `~/.bun/bin` (omp and pi through bun) and `~/.npm-global/bin` (a common npm prefix); nvm's node
+/// versions follow them ([`unix_search_path`]).
+pub const INSTALL_DIRS: [&str; 3] = [".local/bin", ".bun/bin", ".npm-global/bin"];
+
+/// The harness install folders under `home`: [`INSTALL_DIRS`], then the `bin` of nvm's `nvm` versions newest first.
+pub fn unix_install_dirs(home: &str, nvm: &[String]) -> Vec<String> {
+    let home = home.trim_end_matches('/');
+    let mut versions: Vec<&String> = nvm.iter().collect();
+    versions.sort_by_cached_key(|name| std::cmp::Reverse(node_version(name)));
+    let installs = INSTALL_DIRS.iter().map(|dir| format!("{home}/{dir}"));
+    let nvm = versions
+        .iter()
+        .map(|version| format!("{home}/.nvm/versions/node/{version}/bin"));
+    installs.chain(nvm).collect()
+}
+
+/// The Unix search path: `path` (the login shell's), then the harness install folders `installs`
+/// ([`unix_install_dirs`]), so a harness is found even when the startup file that adds its folder could not be
+/// probed, as Orca's lookup does.
+pub fn unix_search_path(path: &str, installs: &[String]) -> String {
+    let parts: Vec<&str> = std::iter::once(path)
+        .filter(|path| !path.is_empty())
+        .chain(installs.iter().map(String::as_str))
+        .collect();
+    parts.join(":")
+}
+
+/// The numbers of an nvm version folder name (`v26.15.0` → `[26, 15, 0]`); a part that is no number counts 0.
+fn node_version(name: &str) -> Vec<u64> {
+    name.trim_start_matches('v')
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
 }
 
 /// The Windows search path: the daemon's own `PATH`, then `fresh`, the `PATH` a new terminal gets from the
@@ -253,10 +313,12 @@ pub fn npm_entry(shim: &str, text: &str) -> Option<String> {
 /// Where the harness was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// `program` on the Unix login `PATH`; run through `shell` (`$SHELL`).
+    /// `program` on the Unix search path; run through `shell` (`$SHELL`), which appends `tail` ([`unix_tail`]) to
+    /// the login `PATH`.
     Unix {
         program: String,
         shell: Option<String>,
+        tail: String,
     },
     Windows(Resolved),
 }
@@ -336,12 +398,12 @@ pub fn plan(
     }
     let argv = harness::argv(harness, start, opts);
     let argv = match target {
-        Target::Unix { program, shell } => {
+        Target::Unix { program, shell, tail } => {
             prompt.map_or(Ok(()), prompt::check_unix).map_err(LaunchError::Prompt)?;
             let argv = std::iter::once(program.clone())
                 .chain(argv.into_iter().skip(1))
                 .collect();
-            unix_wrap(shell.as_deref(), argv)
+            unix_wrap(shell.as_deref(), tail, argv)
         }
         Target::Windows(resolved) => {
             let argv = resolved.argv(argv);

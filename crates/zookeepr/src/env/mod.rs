@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use crate::exec::Pending;
 
-/// Bound on the one login-shell run at daemon start.
-pub const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bound on each login-shell run of the probe at daemon start ([`probe::login_runs`]): an interactive rc file can be
+/// slow (VS Code and Orca allow 10 s too).
+pub const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Bound on `git --version`.
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -30,7 +31,7 @@ pub struct Probe {
     pub shell: Option<PathBuf>,
     /// Always ends in `/`.
     pub automount_root: String,
-    /// The login shell queued at start, until its PATH is first asked for.
+    /// The first login-shell run, queued at start, until its PATH is first asked for.
     login: Mutex<Option<Pending>>,
     /// PATH reported by the login shell; `None` if it failed or timed out.
     login_path: OnceLock<Option<String>>,
@@ -52,7 +53,7 @@ impl std::fmt::Debug for Probe {
 }
 
 impl Probe {
-    /// Probes the real system: reads home, shell and automount root now and queues the one login-shell run on
+    /// Probes the real system: reads home, shell and automount root now and queues the first login-shell run on
     /// the runner (M1.D10) without waiting for it; [`Probe::login_path`] waits on first use.
     #[must_use]
     pub fn detect() -> Self {
@@ -91,12 +92,16 @@ impl Probe {
         }
     }
 
-    /// The PATH the login shell reported; waits for the queued run on the first call, cached after.
+    /// The PATH the login shell reported; waits for the queued run (and the fallback run when it gives no answer)
+    /// on the first call, cached after.
     pub fn login_path(&self) -> Option<&str> {
         self.login_path
             .get_or_init(|| {
                 let queued = self.login.lock().unwrap_or_else(PoisonError::into_inner).take();
-                let out = queued.and_then(sys::login_output);
+                let shell = self.shell.as_deref().and_then(std::path::Path::to_str);
+                let out = queued
+                    .zip(shell)
+                    .and_then(|(run, shell)| sys::login_output(run, shell, LOGIN_SHELL_TIMEOUT));
                 let _ = self
                     .login_vars
                     .set(out.as_deref().map(probe::parse_vars).unwrap_or_default());

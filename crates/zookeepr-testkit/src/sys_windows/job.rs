@@ -11,16 +11,32 @@ use super::{owned, raw, wide};
 
 /// A new kill-on-close Job Object named `name`: closing the handle ends everything in it.
 pub fn kill_on_close_job(name: &str) -> io::Result<OwnedHandle> {
+    use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    job(Some(name), JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+}
+
+/// A new unnamed Job Object that allows breakaway, the one nextest runs each test in. A process started with
+/// `CREATE_BREAKAWAY_FROM_JOB` from inside it leaves it and every enclosing job up to the first that forbids
+/// breakaway, so a test run outside nextest joins one (with [`assign_current`]) to start persistent cores the way it
+/// does under nextest, also below a launcher job without breakaway (a CI runner step's).
+pub fn breakaway_ok_job() -> io::Result<OwnedHandle> {
+    use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    job(None, JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+}
+
+/// A new Job Object, named `name` when given, with the limit flags `flags`.
+fn job(name: Option<&str>, flags: u32) -> io::Result<OwnedHandle> {
     use windows_sys::Win32::System::JobObjects::{
-        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
+        CreateJobObjectW, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
     };
-    let name = wide(OsStr::new(name));
-    // SAFETY: a NUL-terminated name and default security.
-    let job = owned(unsafe { CreateJobObjectW(null(), name.as_ptr()) }).ok_or_else(io::Error::last_os_error)?;
+    let name = name.map(|n| wide(OsStr::new(n)));
+    // SAFETY: a NUL-terminated name or null (unnamed), and default security.
+    let job = owned(unsafe { CreateJobObjectW(null(), name.as_ref().map_or(null(), |n| n.as_ptr())) })
+        .ok_or_else(io::Error::last_os_error)?;
     // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is valid (no limits).
     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = flags;
     // SAFETY: `limits` is a valid JOBOBJECT_EXTENDED_LIMIT_INFORMATION of the given size.
     let set = unsafe {
         SetInformationJobObject(

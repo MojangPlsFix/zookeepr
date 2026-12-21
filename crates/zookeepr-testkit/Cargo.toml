@@ -113,6 +113,13 @@ name = "int_isolation"
 path = "tests/int_isolation.rs"
 required-features = ["test-hooks"]
 
+# The dogfooding canary (docs/dogfooding.md): dev workflows run with a canary terminal's variables and must leave that
+# instance untouched. `#[ignore]`: `just dogfood-check` runs it outside cargo.
+[[test]]
+name = "dogfood"
+path = "tests/dogfood.rs"
+required-features = ["test-hooks"]
+
 # The M1 performance budget rows on release binaries (M1.X2; `just perf` writes docs/perf.md). `#[ignore]`.
 [[test]]
 name = "perf_m1"

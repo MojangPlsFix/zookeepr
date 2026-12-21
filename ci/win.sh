@@ -4,7 +4,8 @@
 #   sync          make the Windows clone C:\dev\zookeepr equal to this WSL revision (a temp commit for dirty trees)
 #   stage-linux   copy the musl `zookeepr` to C:\dev\zookeepr\target\stage\linux\zookeepr
 #   build         run `just build-win` inside the Windows clone
-#   launch        start the staged app with a dev ZOOKEEPR_HOME that may use the real home (harnesses, hooks)
+#   launch        start the staged app with a dev ZOOKEEPR_HOME that may use the real home (harnesses, hooks), without
+#                 the variables of a zookeepr terminal it is run in (ci/dev-launch.ps1)
 #   run RECIPE…   `just fetch`, then `just RECIPE…` inside the Windows clone (`just win-test-int`, `just win-e2e`)
 #   wsl-setup [--wsl2|--remove]   import (or unregister) the WSL test distros with ci/wsl/setup.ps1 (testing/E2E.md §5.3)
 #   stage-wsl     copy target/e2e/bin/linux/ (`just e2e-build-wsl`) into the Windows clone's target/e2e/bin/linux/
@@ -262,21 +263,11 @@ wsl2_record() {
     echo "win: recorded $(tr -d '\r' <"$file" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"])') for ${sha:0:12} in refs/notes/e2e-wsl2; push it: git push origin refs/notes/e2e-wsl2"
 }
 
-launch() {
-    ps '
-$ErrorActionPreference = "Stop"
-$dir = Join-Path $env:LOCALAPPDATA "zookeepr-dev"
-$zkHome = Join-Path $env:LOCALAPPDATA "zookeepr-dev-home"
-$exe = Join-Path $dir "zookeepr-app.exe"
-if (-not (Test-Path $exe)) { throw "$exe is missing: the build did not stage it" }
-New-Item -ItemType Directory -Force $zkHome | Out-Null
-$env:ZOOKEEPR_HOME = $zkHome
 # The dev app is the real test install of the user: its cores find the real harnesses and install their session hooks
-# into the real harness config dirs (Windows and WSL), User decisions 2026-12-19.
-$env:ZOOKEEPR_ALLOW_REAL_HOME = "1"
-Start-Process -FilePath $exe -WorkingDirectory $dir
-"win: launched $exe with ZOOKEEPR_HOME=$zkHome and ZOOKEEPR_ALLOW_REAL_HOME=1"
-'
+# into the real harness config dirs (Windows and WSL), User decisions 2026-12-19. The script travels as source, so the
+# Windows clone need not be synced.
+launch() {
+    ps "& { $(<ci/dev-launch.ps1) }"
 }
 
 # gc: delete every entry under C:\dev that starts with zk- (agent clones, their bare repos, logs, scratch). The shared

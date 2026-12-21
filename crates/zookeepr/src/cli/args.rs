@@ -359,7 +359,11 @@ pub enum CoreVerb {
     /// The daemon's status; `{"running":false}` when none runs (never starts one).
     Status,
     /// Stop the daemon; its terminals are not resumed.
-    Stop,
+    Stop {
+        /// Stop it also from inside one of its own terminals, which ends with it.
+        #[arg(long)]
+        force: bool,
+    },
     /// Restart the daemon with this build; its terminals resume.
     Restart {
         /// Refuse with `busy` while terminals or work are live.
@@ -382,6 +386,8 @@ pub enum Plan {
     Wire(Call),
     /// A management-envelope command; never autostarts.
     Core(CoreCmd),
+    /// `core stop`: the management command, refused without `force` inside a terminal of the core it stops.
+    Stop { force: bool },
     /// `skill`: the guide as plain text, from this binary; no daemon, socket or layout is touched.
     Guide,
 }
@@ -457,7 +463,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
             cmd: Some(SkillCmd::Remove { target }),
         } => wire("skill.remove", fields([("target", target.and_then(choice))])),
         Noun::Core(CoreVerb::Status) => Plan::Core(CoreCmd::Status),
-        Noun::Core(CoreVerb::Stop) => Plan::Core(CoreCmd::Stop),
+        Noun::Core(CoreVerb::Stop { force }) => Plan::Stop { force },
         Noun::Core(CoreVerb::Restart { if_idle }) => Plan::Core(CoreCmd::Restart { if_idle }),
     }
 }

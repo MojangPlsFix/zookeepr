@@ -28,9 +28,11 @@ use super::server::Shared;
 use crate::agent::launch::Kind;
 use crate::agent::sys::Request;
 use crate::core::info::DaemonInfo;
-use crate::resume::plan::{self, Decision, Gate, Respawn, World};
+use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
+use crate::resume::program::Proc;
 use crate::resume::retry;
 use crate::resume::sched::{Lane, Sched};
+use crate::term::registry::{Resumed, Terminals};
 use crate::term::{Records, Watch};
 
 /// The resume engine of one daemon.
@@ -58,16 +60,18 @@ const EXIT_GRACE: Duration = Duration::from_secs(2);
 const EXIT_POLL: Duration = Duration::from_millis(50);
 
 /// The system facts of resume decisions.
-struct Real {
+struct Real<'a> {
+    terminals: &'a Terminals,
     worktrees: Vec<String>,
     home: String,
     /// The end of the duplicate guard's wait.
     grace: Instant,
 }
 
-impl Real {
-    fn of(shared: &Shared) -> Real {
+impl Real<'_> {
+    fn of(shared: &Shared) -> Real<'_> {
         Real {
+            terminals: &shared.terminals,
             worktrees: shared.projects.worktree_paths(),
             home: shared.info.env.home.clone(),
             grace: Instant::now() + EXIT_GRACE,
@@ -75,7 +79,25 @@ impl Real {
     }
 }
 
-impl World for Real {
+impl World for Real<'_> {
+    fn reported(&self, rec: &TerminalRec) -> Option<Reported> {
+        let programs = self.terminals.program_records(&rec.id)?;
+        if crate::pty::sys_resume_user().as_ref() != Some(&programs.user) {
+            return None;
+        }
+        let record = programs.resumable()?;
+        // Its owner still runs (a terminal no core adopted): it is not started twice.
+        if matches!(crate::pty::sys_process(record.owner.pid), Proc::Alive { identity, .. } if identity == record.owner)
+        {
+            return None;
+        }
+        Some(Reported {
+            owner: record.owner,
+            argv: record.argv.clone(),
+            cwd: record.reported_cwd.clone(),
+            owner_cwd: record.owner_cwd.clone(),
+        })
+    }
     fn is_dir(&self, path: &str) -> bool {
         Path::new(path).is_dir()
     }
@@ -315,11 +337,47 @@ impl Resumer {
                 return;
             }
         };
-        let lane = if respawn.is_agent() { Lane::Agent } else { Lane::Shell };
-        match self.spawn(shared, rec.clone(), respawn) {
+        let (started, lane) = self.launch(shared, &rec, respawn, &|_| Ok(()));
+        match started {
             Ok(_) => {}
             Err(err) if superseded(&err) => self.change(|sched| sched.cancel(id)),
             Err(err) => self.failed(shared, &rec, lane, &err),
+        }
+    }
+
+    /// Starts `rec` as `respawn`, once `vet` lets it. An agent terminal's reported program that cannot start (its
+    /// executable is gone) loses its OSC 7577 record, and `rec` is decided again without it (its harness's resume),
+    /// so a later attempt never picks it again. Returns the last attempt and its lane.
+    fn launch(
+        &self,
+        shared: &Shared,
+        rec: &TerminalRec,
+        mut respawn: Respawn,
+        vet: &dyn Fn(&Respawn) -> Result<(), ErrorBody>,
+    ) -> (Result<TerminalInfo, ErrorBody>, Lane) {
+        loop {
+            let lane = if respawn.is_agent() { Lane::Agent } else { Lane::Shell };
+            if let Err(err) = vet(&respawn) {
+                return (Err(err), lane);
+            }
+            let owner = match &respawn {
+                Respawn::Reported {
+                    owner, in_shell: false, ..
+                } => Some(*owner),
+                _ => None,
+            };
+            let started = self.spawn(shared, rec.clone(), respawn);
+            let (Err(err), Some(owner)) = (&started, owner) else {
+                return (started, lane);
+            };
+            if superseded(err) || !shared.terminals.invalidate_program(&rec.id, owner) {
+                return (started, lane);
+            }
+            tracing::warn!(terminal = %rec.id, error = %err.message, "the reported program cannot start; resuming without its record");
+            respawn = match plan::decide(rec, &Real::of(shared)) {
+                Decision::Respawn(respawn) => respawn,
+                Decision::Stop(_) => return (started, lane),
+            };
         }
     }
 
@@ -397,18 +455,22 @@ impl Resumer {
                 return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {reason}")));
             }
         };
-        if matches!(respawn, Respawn::Agent { session: None, .. }) && plan::guess_taken(&records, &rec) {
-            return Err(ErrorBody::new(
-                ErrorCode::Conflict,
-                format!(
-                    "another Codex terminal in {} already resumes its latest session",
-                    rec.worktree.as_str()
-                ),
-            ));
-        }
+        let taken = plan::guess_taken(&records, &rec).then(|| {
+            format!(
+                "another Codex terminal in {} already resumes its latest session",
+                rec.worktree.as_str()
+            )
+        });
+        let vet = |respawn: &Respawn| match &taken {
+            Some(why) if matches!(respawn, Respawn::Agent { session: None, .. }) => {
+                Err(ErrorBody::new(ErrorCode::Conflict, why.clone()))
+            }
+            _ => Ok(()),
+        };
+        vet(&respawn)?;
         self.change(|sched| sched.cancel(id));
         rec.retry = None;
-        let started = self.spawn(shared, rec.clone(), respawn);
+        let (started, _) = self.launch(shared, &rec, respawn, &vet);
         match &started {
             Ok(_) => {}
             Err(err) if superseded(err) => self.change(|sched| sched.cancel(id)),
@@ -425,20 +487,43 @@ impl Resumer {
     fn spawn(&self, shared: &Shared, mut rec: TerminalRec, respawn: Respawn) -> Result<TerminalInfo, ErrorBody> {
         let (settings, display) = shared.prefs_now();
         let agent = respawn.is_agent();
-        let mut run = None;
+        let mut run = Resumed::default();
         let (cwd, argv, note) = match respawn {
             Respawn::Shell { cwd } => (cwd, Vec::new(), None),
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
-                run = shared.agents.typed_resume(harness, argv).map(|argv| (harness, argv));
+                run.inside = shared
+                    .agents
+                    .typed_resume(harness, argv)
+                    .map(|argv| (Some(harness), argv));
                 match rec.typed_agent.as_mut() {
                     // Until its early window has passed (`recovered`): a loss before that drops it.
-                    Some(typed) if run.is_some() => typed.resumed = true,
+                    Some(typed) if run.inside.is_some() => typed.resumed = true,
                     _ => {
                         tracing::warn!(terminal = %rec.id, harness = harness.key(), "harness not found; the shell resumes without its agent")
                     }
                 }
                 (cwd, Vec::new(), None)
+            }
+            Respawn::Reported {
+                harness,
+                argv,
+                cwd,
+                in_shell,
+                ..
+            } => {
+                // Until its early window has passed (`recovered`), a loss resumes neither its new records nor the
+                // hand-typed agent the record may also hold.
+                run.reported = true;
+                if let Some(typed) = rec.typed_agent.as_mut() {
+                    typed.resumed = true;
+                }
+                if in_shell {
+                    run.inside = Some((harness, argv));
+                    (cwd, Vec::new(), None)
+                } else {
+                    (cwd, shared.agents.reported(argv), None)
+                }
             }
             Respawn::Agent { harness, session, cwd } => {
                 let kind = session.as_deref().map_or(Kind::Continue, Kind::Resume);

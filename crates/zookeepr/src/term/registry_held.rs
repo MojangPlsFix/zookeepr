@@ -14,7 +14,8 @@ use zookeepr_proto::msg::{Display, Settings, TerminalKind};
 use zookeepr_vt::Hooks;
 
 use super::report::{self, Report};
-use super::{Entry, Info, Session, Sink, Terminals, VtEvent, colors, flush_due, lock, owned, program_name};
+use super::{Entry, Info, Session, Sink, Terminals, VtEvent, colors, flush_due, lock, owned, program, program_name};
+use crate::agent::harness::Harness;
 use crate::agent::relaunch_sys;
 use crate::core::holder::{self as rules, Adopt};
 use crate::core::holder_proto::Screen;
@@ -53,6 +54,16 @@ impl Terminals {
                 )
             }
         };
+        // A shell adopted without its hand-typed agent's session runs no harness its status may still name (a
+        // record from before the prompt's return cleared it): that status goes (Agent decisions 2026-12-20).
+        if rec.kind == TermKind::Shell
+            && report::settle(&mut rec.status, false, harness.as_deref(), self.host.wall_ms())
+            && let Err(err) = self
+                .records
+                .update(&id, &mut |stored| stored.status.clone_from(&rec.status))
+        {
+            tracing::warn!(terminal = %id, error = %err.message, "cannot clear an adopted shell's stale status");
+        }
         let info = Arc::new(Mutex::new(Info {
             user_title: rec.title_user.clone(),
             vt_title: String::new(),
@@ -72,12 +83,15 @@ impl Terminals {
             attention_ms: None,
             last_active_ms: self.host.wall_ms(),
             typed: rec.typed_agent.clone(),
+            prompt_back: false,
         }));
         let key = {
             let mut inner = self.lock();
             inner.last_key += 1;
             inner.last_key
         };
+        let codex = matches!(&rec.kind, TermKind::Agent { harness, .. } if harness == Harness::Codex.key());
+        let program = program::adopt(&self.facts, &id, codex, held.pid);
         let sink = Arc::new(Report {
             key,
             info: Arc::clone(&info),
@@ -86,6 +100,7 @@ impl Terminals {
             running: Arc::clone(&self.running),
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
+            program: program.clone(),
         });
         self.running.fetch_add(1, Ordering::AcqRel);
         let quiet = Arc::new(AtomicBool::new(false));
@@ -97,11 +112,18 @@ impl Terminals {
                 }
             }
         });
+        // Reports in old output rebuilt quietly were taken by an earlier core; the gap's are new.
+        let hooks = match &program {
+            Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone(), Some(Arc::clone(&quiet))),
+            None => hooks,
+        };
         let as_sink = Arc::clone(&sink) as Arc<dyn Sink>;
         let session = match Session::adopt(id.clone(), held, settings.scrollback, hooks, as_sink, quiet, safe_mode) {
             Ok(session) => session,
             Err(err) => {
                 self.running.fetch_sub(1, Ordering::AcqRel);
+                // Another terminal's change may have recorded the count with this one in it.
+                self.host.set_live(&self.running);
                 tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
                 if err.kind() == io::ErrorKind::NotConnected {
                     // Its holder died first: lost, so the start's auto-resume plans it.
@@ -110,14 +132,20 @@ impl Terminals {
                 return;
             }
         };
-        self.host.set_live(self.running.load(Ordering::Acquire));
+        self.host.set_live(&self.running);
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
         {
             tracing::warn!(terminal = %id, %err, "cannot apply the display colours");
         }
         tracing::info!(terminal = %id, pid = session.pid(), "adopted a held terminal");
-        let entry = Arc::new(Entry { key, id, session, info });
+        let entry = Arc::new(Entry {
+            key,
+            id,
+            session,
+            info,
+            program,
+        });
         self.insert(Arc::clone(&entry));
         report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
         flush_due(&entry, Some(Instant::now()));
@@ -146,6 +174,11 @@ impl Terminals {
             let live: Vec<TerminalId> = self.lock().entries.iter().map(|entry| entry.id.clone()).collect();
             relaunch_sys::sweep(&resume.dir, &|terminal| live.iter().any(|id| id.as_str() == terminal));
         }
+        // The OSC 7577 records of every terminal that still has a record stay: a lost one resumes from them.
+        let known = self.records.terminals();
+        program::sweep(&self.facts, &|terminal| {
+            known.iter().any(|rec| rec.id.as_str() == terminal)
+        });
     }
 
     /// A planned restart's handover: every session's queued input and replies reach the holder first.

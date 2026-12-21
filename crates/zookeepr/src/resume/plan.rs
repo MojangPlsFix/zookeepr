@@ -1,4 +1,7 @@
-//! Which lost terminals come back, and as what (D41, PLAN §Persistence and auto-resume). A shell is a login shell
+//! Which lost terminals come back, and as what (D41, PLAN §Persistence and auto-resume). A terminal whose program
+//! reported an OSC 7577 record ([`World::reported`], DECISIONS 2026-12-20) runs that command first of all: a shell
+//! or command terminal as a login shell that then runs it, an agent terminal as its program, in the reported cwd
+//! (no 7577 resume when that dir is gone), else the owner's, else as it would without it. A shell is a login shell
 //! in its last cwd (else its start cwd, else home); a command never runs again: a fresh login shell in its last cwd
 //! says so; an agent runs its harness's resume argv, built only from the harness table and the stored session id
 //! (never from a stored argv), in its start cwd; a Codex agent without a captured id runs `resume --last` in its
@@ -12,6 +15,7 @@
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
 
+use super::program::Identity;
 use crate::agent::harness::Harness;
 
 /// `stopped` reasons of terminals that do not come back.
@@ -45,13 +49,63 @@ pub enum Respawn {
         argv: Vec<String>,
         cwd: String,
     },
+    /// The command `argv` an OSC 7577 record of `owner` reported, in `cwd`: run by a login shell that stays when it
+    /// ends (`in_shell`: a shell or command terminal), else as the agent terminal's own program. `harness` is the
+    /// one the tab shows, when known.
+    Reported {
+        owner: Identity,
+        harness: Option<Harness>,
+        argv: Vec<String>,
+        cwd: String,
+        in_shell: bool,
+    },
 }
 
 impl Respawn {
-    /// Whether it waits for an agent slot: an agent, in its own terminal or inside its shell.
+    /// Whether it waits for an agent slot: an agent, in its own terminal or inside its shell, or a reported
+    /// program.
     pub fn is_agent(&self) -> bool {
-        matches!(self, Respawn::Agent { .. } | Respawn::Typed { .. })
+        matches!(
+            self,
+            Respawn::Agent { .. } | Respawn::Typed { .. } | Respawn::Reported { .. }
+        )
     }
+}
+
+/// The OSC 7577 record a lost terminal would resume ([`crate::resume::program::Programs::resumable`]), its owner no
+/// longer running and its user this daemon's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reported {
+    /// The process that reported it.
+    pub owner: Identity,
+    pub argv: Vec<String>,
+    /// The report's `cwd`: required to exist.
+    pub cwd: Option<String>,
+    /// The owner's directory when the report was accepted.
+    pub owner_cwd: Option<String>,
+}
+
+/// The [`Respawn::Reported`] of `rec`, if its program reported one: in the reported cwd (none when it is gone),
+/// else the owner's, else the first of `fallback` that is a dir, else home.
+fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_shell: bool) -> Option<Respawn> {
+    let reported = world.reported(rec)?;
+    let cwd = match &reported.cwd {
+        Some(cwd) if world.is_dir(cwd) => cwd.clone(),
+        Some(_) => return None,
+        None => match reported.owner_cwd.as_deref().filter(|cwd| world.is_dir(cwd)) {
+            Some(cwd) => cwd.to_owned(),
+            None => first_dir(world, fallback),
+        },
+    };
+    let name = reported.argv.first()?.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    Some(Respawn::Reported {
+        owner: reported.owner,
+        harness: Harness::from_key(name),
+        argv: reported.argv,
+        cwd,
+        in_shell,
+    })
 }
 
 /// The hand-typed agent `rec` comes back with ([`crate::agent::typed::resume_argv`]): its harness and the table's
@@ -98,6 +152,8 @@ pub trait World {
     /// The process `pid` started at `start` still runs (Unix duplicate guard; always `false` elsewhere).
     fn alive(&self, pid_start: (u32, u64)) -> bool;
     fn home(&self) -> &str;
+    /// The OSC 7577 record `rec`'s program reported, if one resumes.
+    fn reported(&self, rec: &TerminalRec) -> Option<Reported>;
 }
 
 /// Whether `id` is a canonical lowercase UUID (`8-4-4-4-12` hex digits).
@@ -132,6 +188,11 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     }
     let last = rec.last_cwd.as_ref().map(|cwd| cwd.as_str());
     let start = Some(rec.start_cwd.as_str());
+    let agent = matches!(rec.kind, TermKind::Agent { .. });
+    let fallback = if agent { [start, Some(worktree)] } else { [last, start] };
+    if let Some(respawn) = reported(rec, world, &fallback, !agent) {
+        return Decision::Respawn(respawn);
+    }
     Decision::Respawn(match &rec.kind {
         TermKind::Shell => {
             let cwd = first_dir(world, &[last, start]);
@@ -269,6 +330,7 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
             Decision::Respawn(Respawn::Typed { cwd, .. }) => agents.push((rec, Some(cwd))),
+            Decision::Respawn(Respawn::Reported { .. }) => agents.push((rec, None)),
             Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, None)),
             Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.is_some() => {
                 plan.shells.push(rec.id.clone());
