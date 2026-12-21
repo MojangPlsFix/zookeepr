@@ -1,5 +1,11 @@
 # M0.S6: AF_UNIX on Windows through `uds_windows` (D45)
 
+The spike code (`spikes/s6-uds`, `spike-s6.yml`) has been removed; this report is the evidence. Paths below refer to
+commit c46c8be8, the last that has them: [spikes/s6-uds](https://github.com/MojangPlsFix/zookeepr/tree/c46c8be8/spikes/s6-uds),
+[spike-s6.yml](https://github.com/MojangPlsFix/zookeepr/blob/c46c8be8/.github/workflows/spike-s6.yml). The product checks echo and non-ASCII paths in
+`crates/zookeepr/tests/uds_windows.rs`, the DACLs in `core_windows.rs`; the second-user denial has the manual repro
+`ci/second-user-socket.ps1`.
+
 Date: 2026-12-14. Ran only on a GitHub `windows-2022` runner (image `20261207.389.1`, Windows Server 2022 Datacenter 10.0.20348, runner user `runneradmin`, which is the built-in Administrator, RID 500, elevated). No local Windows run: this box has no MSVC.
 Spike: `spikes/s6-uds/` (standalone cargo project, `uds_windows =1.2.1`) driven by `spikes/s6-uds/run-gate.ps1`; workflow `.github/workflows/spike-s6.yml` (push to `spike/s6`, `workflow_dispatch`). Raw logs and `verdicts.md` are in the run's `s6-results` artifact.
 

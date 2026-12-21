@@ -1,5 +1,9 @@
 # M0.S3 (b) GPUI 0.3.0 gate: Linux / WSLg half
 
+The spike code (`spikes/s3-gpui`, with its scripts and raw `out/` logs) has been removed; this report is the evidence.
+Paths and commands below refer to commit c46c8be8, the last that has them: [spikes/s3-gpui](https://github.com/MojangPlsFix/zookeepr/tree/c46c8be8/spikes/s3-gpui).
+`fetch-egl.sh` lives on as `ci/fetch-egl.sh` (extracts into `target/egl`).
+
 Run on 2026-12-14. Covers the WSLg Wayland, WSLg X11 and llvmpipe columns of the S3 gate row (ROADMAP §M0), the headless checks of `ui/TEST-PLAN.md` §12, the `AppDriver` question (`testing/E2E.md` §2.6) and the M0.S7 accessibility investigation. The Windows native, Windows WARP and IME/dead-key rows are **NOT-RUN**: the Windows side has no MSVC Build Tools, and the IME/dead-key checks are manual.
 
 Spike: `spikes/s3-gpui/`, a standalone cargo project (the root workspace has `exclude = ["spikes"]`).

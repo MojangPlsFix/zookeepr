@@ -2,7 +2,7 @@
 
 D25 ledger. Each patched crate is a full copy of the crates.io release under `vendor/<crate>-<version>/`. It is wired in with `[patch.crates-io]`, and its diff against the published source is in `vendor/<crate>-<version>.diff`.
 
-The workspace root `Cargo.toml` applies these patches through `[patch.crates-io]`; the M0.S3 spike (`spikes/s3-gpui/Cargo.toml`) applies the first two. S3's Linux half passed with these fixes (user signed off 2026-12-14, D25a). The copies live in `vendor/`, the location PLAN's tree reserves.
+The workspace root `Cargo.toml` applies these patches through `[patch.crates-io]`; the removed M0.S3 spike ([`spikes/s3-gpui/Cargo.toml`](https://github.com/MojangPlsFix/zookeepr/blob/c46c8be8/spikes/s3-gpui/Cargo.toml)) applied the first two. S3's Linux half passed with these fixes (user signed off 2026-12-14, D25a). The copies live in `vendor/`, the location PLAN's tree reserves.
 
 Measurements are in `docs/spikes/b-gpui.md` ("Fallback rerun").
 

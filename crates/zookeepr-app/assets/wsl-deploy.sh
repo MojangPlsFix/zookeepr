@@ -1,6 +1,5 @@
 set -eu
-# D54 deploy over the wsl.exe pipe (M1.W2, PLAN §WSL deploy, connect, keepalive; tested prototype:
-# spikes/s5-wsl/deploy.sh). The app runs it as
+# D54 deploy over the wsl.exe pipe (M1.W2, PLAN §WSL deploy, connect, keepalive). The app runs it as
 #   wsl.exe -d <distro> --exec /bin/sh -c '<this script>' sh <check|deploy> <root> <ver>-<hash8> <bytes> <sha256>
 # <root> is relative to $HOME unless absolute (`.local/share/zookeepr`, or `.zookeepr-home/<hash8>` for an isolated
 # ZOOKEEPR_HOME). The last stdout line is `<status> <absolute root>`:
