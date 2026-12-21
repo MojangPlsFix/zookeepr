@@ -828,6 +828,9 @@ fn discard_ends_once_released_and_exited() {
 #[path = "registry_race_tests.rs"]
 mod races;
 
+#[path = "registry_held_tests.rs"]
+mod adoption;
+
 #[path = "registry_quit_tests.rs"]
 mod quit;
 

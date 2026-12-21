@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
   unseen.
+- A failure while showing the output of a terminal that stays open across core restarts now ends that terminal,
+  instead of leaving its program running behind a frozen screen. A terminal that cannot be taken over after a
+  restart is restored like other lost terminals.
 
 ## [0.1.0-alpha.2] - 2026-12-21
 

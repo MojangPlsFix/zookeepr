@@ -453,7 +453,7 @@ Then one review of the merged result, the release checks on the new commit, and 
 - [ ] **The client engine runs without the GUI** (Fable review 5). `zookeepr-app/src/conn/` builds and tests without
   `gpui`, and its decisions are in the mutation scope. A second client's shared part is extracted only when it exists.
 - [ ] **One rule for hidden characters** in titles, statuses and notifications (Fable review 8), in `zookeepr-proto`.
-- [ ] **Holder follow-ups:** a panic of a held terminal's delivery thread ends that terminal; a link whose reader never
+- [x] **Holder follow-ups:** a panic of a held terminal's delivery thread ends that terminal; a link whose reader never
   started is not used; a failed adoption updates its record.
 - [ ] **Two intermittent failures of the 2026-12-21 nightly** (run 50908339399), fixed at their cause with the items they
   belong to: `attach_repaint::close_reasons` (a viewer missed the `Lost` close reason) and
