@@ -1199,7 +1199,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | Change touches | Run while working | Before hand-off |
 |---|---|---|
 | Pure logic (`core/`, `agent/`, `usage/`, `git/` parsers, `worktree/` decisions, `cli/` mapping, `zookeepr-proto`, app `vm/`) | `just test-unit <crate>` | `just mutants-diff` (no missed mutants), plus the journeys that list the task's ACs |
-| Frame codec or protocol | `just test-unit zookeepr-proto`, `just test-int INT-01` | `just test-int INT-02 INT-03`, `just e2e E2E-03` |
+| Frame codec or protocol | `just test-unit zookeepr-proto`, `just test-int INT-01` | `just test-int INT-03`, `just e2e E2E-03` |
 | Daemon lifecycle, persistence, resume | `just test-int core` | `just e2e E2E-04 E2E-05 E2E-16` (+ E2E-06 for upgrade code) |
 | PTY, VT, attach, input | `just test-int pty` | `just test-int INT-03`, `just e2e E2E-03 E2E-14` |
 | Git, projects, worktrees | `just test-int git` | `just e2e E2E-01 E2E-07 E2E-08 E2E-09` |
@@ -1237,7 +1237,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | Recipe | Does |
 |---|---|
 | `just test-unit [crate]` | `cargo nextest run --profile default -E 'kind(lib) \| kind(bin) \| binary(/^fast_/)' [-p crate]` |
-| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`) or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
+| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`; suites and areas are declared in `ci/test-areas.txt`), a test target's name or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
 | `just e2e [E2E-nn…] [--tier fast\|full] [--seed S] [--repeat N] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile e2e -E 'binary(e2e_journeys) \| binary(e2e_windows)'`. Ids map to `test(/^e2e_<nn>_/)`; the default is `--tier fast` |
 | `just e2e <id>` | the same, for one journey (`just e2e E2E-04`) |
 | `just e2e-build-wsl` | (Linux) builds the musl `zookeepr` with `test-hooks` and the testkit helpers (`zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`) for `x86_64-unknown-linux-musl` into `target/e2e/bin/linux/`, which the WSL tests pipe into the distro (the app's deploy finds `linux/zookeepr` beside it) |
