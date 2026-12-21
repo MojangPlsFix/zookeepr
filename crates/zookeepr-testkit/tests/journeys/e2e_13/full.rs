@@ -1,4 +1,4 @@
-//! E2E-13's full-tier M3 journeys: resume after a daemon kill (AC-RESUME-24) and the install dir (AC-UPG-02).
+//! E2E-13's full-tier M3 journeys: resume after terminal loss (AC-RESUME-24) and the install dir (AC-UPG-02).
 
 use super::*;
 
@@ -22,7 +22,7 @@ zk_journey! {
         let pid_of = |l: &serde_json::Value| u32::try_from(l["pid"].as_u64().expect("pid")).expect("pid");
 
         j.step(
-            "daemon killed: no claude.exe of the old tree survives, so exactly one resume runs after the next start",
+            "core and holders killed: no claude.exe of the old tree survives, so exactly one resume runs after the next start",
             &["AC-RESUME-24"],
             || {
                 let r = inst.cli().args(["agent", "spawn", "claude", "--cwd", &cwd]).run().assert_ok().clone();
@@ -33,13 +33,13 @@ zk_journey! {
                 let old_start = procs::start_time(old).expect("the first claude.exe runs");
 
                 let mut daemon = inst.daemon();
-                daemon.kill9();
+                daemon.kill9_with_holders();
                 daemon.wait_exit(PATIENCE);
                 inst.start_daemon_direct();
                 let resumed = wait_for("the resume launch", PATIENCE, || launches(&t).get(1).cloned());
                 let args = zookeepr_testkit::fake_harness::launch_argv(&resumed);
                 assert_eq!((resumed["name"].as_str(), args), (Some("claude"), vec!["--resume".to_owned(), u]));
-                assert!(!procs::alive(old, old_start), "the old claude.exe {old} survived the daemon");
+                assert!(!procs::alive(old, old_start), "the old claude.exe {old} survived terminal loss");
                 let new = pid_of(&resumed);
                 assert!(procs::start_time(new).is_some_and(|s| procs::alive(new, s)), "the resumed claude.exe runs");
                 assert_eq!(launches(&t).len(), 2, "exactly one resume");

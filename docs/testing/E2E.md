@@ -518,7 +518,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
   - Agents: `claude` (U1), `pi` (U2), `codex` that emitted `7577` (U3), and a second `codex` with no registration.
   - A terminal that exited with code 0, and one the user killed.
 - **Steps:**
-  1. **Crash.** `inst.daemon().kill9()`.
+  1. **Crash and terminal loss.** `inst.daemon().kill9_with_holders()` kills the core and its PTY holders.
      - The app dims the screen and shows the disconnected banner (AC-STATE-08).
      - The bridge's stdout reaches EOF and the bridge exits within 1 s (AC-PROTO-35).
      - The stale socket is replaced only by the next lock holder (AC-CORE-06).
@@ -539,7 +539,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
      - `welcome.safe_mode` and `zookeepr status` `core.safe_mode` are true, and lost terminals are `Stopped{safe_mode}` (AC-RESUME-20).
      - The app shows the safe-mode banner (AC-STATE-14). After `advance` past the fallback, it shows reconnect-failed copy while no core runs (AC-STATE-09).
   5. **Resume all.** `click term.banner:safe_mode` action sends `core.resume_all`. Safe mode is left and every lost terminal resumes (AC-RESUME-22). The CLI variant uses `zookeepr agent resume --all`, and `agent resume <t>` resumes a single one (AC-RESUME-23).
-- **Windows:** step 1 uses `TerminateProcess`. No fake `claude.exe` from the old tree is alive when the resume launches (AC-RESUME-24).
+- **Windows:** step 1 terminates the core and PTY holders to model terminal loss. No fake `claude.exe` from the old tree is alive when the resume launches (AC-RESUME-24).
 - **WSL:** step 1 and the resume of step 2 in a real distro (`e2e_04_wsl_crash_resume_full`, WSL1 in CI): `kill -9` of the in-distro core, the app's reconnect starts a new one through the deploy, and the shell and the fake agent resume.
 - **PR fast tier:** steps 1–2 and 4–5; step 3 nightly.
 - **ACs:** AC-CORE-06, AC-PROTO-35, AC-PERSIST-13, AC-PERSIST-14, AC-RESUME-01, AC-RESUME-03, AC-RESUME-06, AC-RESUME-07, AC-RESUME-09, AC-RESUME-10, AC-RESUME-11, AC-RESUME-15, AC-RESUME-16, AC-RESUME-19, AC-RESUME-20, AC-RESUME-22, AC-RESUME-23, AC-RESUME-24, AC-AGENT-23, AC-AGENT-40, AC-STATE-08, AC-STATE-09, AC-STATE-10, AC-STATE-14, AC-STATE-15, AC-STATE-21, AC-STAT-08.
@@ -715,7 +715,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   - (b) **Inbox ConPTY.** `ZOOKEEPR_TEST_CONPTY=inbox`: the welcome warning is `conpty_inbox`, and the environment tooltip says "Status degraded (inbox ConPTY)" (AC-PTY-21, AC-STATE-17).
   - (c) **Close a tab.** Closing a tab whose pwsh started a `zk-test-block` grandchild kills that job tree only; the other tab lives (AC-PTY-23). Ctrl+C reaches the foreground program only (AC-PTY-25).
   - (d) **App killed.** `TerminateProcess` on the app: the app's job closes, the bridges die, and the daemon and terminals live (AC-CORE-34, AC-PROTO-35). The bridge's handles do not keep pipes open (AC-CORE-32).
-  - (e) **Daemon killed.** `TerminateProcess` on the daemon: every terminal tree is gone (AC-CORE-33, AC-PTY-24). The next start resumes without a duplicate `claude.exe` (AC-RESUME-24).
+  - (e) **Core and holder loss.** A core-only kill preserves the terminal tree; terminating the core and PTY holders ends it (AC-CORE-33, AC-PTY-24). The next start resumes without a duplicate `claude.exe` (AC-RESUME-24).
   - (f) **Launcher jobs.** The app runs inside a test outer job with `KILL_ON_JOB_CLOSE` and without `BREAKAWAY_OK`: the native core still starts, outside the app's job but inside the outer one, and reports `persistence:"degraded"` with "won't survive closing" (AC-WSL-11). A bridge started directly in a job without `BREAKAWAY_OK` fails with `breakaway_denied` and never leaves a daemon running (AC-CORE-31); the app's banner for that error is AC-STATE-18.
   - (g) **Harness resolution (M3).** A real `.exe` is preferred over `.cmd` (AC-AGENT-36). An npm shim resolves to its node entry (AC-AGENT-37). Shim-only prompt limits fail closed (AC-AGENT-38). A long prompt works with a real exe (AC-AGENT-39).
   - (h) **Install dir.** The install-dir exe can be replaced while the daemon runs (AC-UPG-02).
