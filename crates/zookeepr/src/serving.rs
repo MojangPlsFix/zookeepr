@@ -43,10 +43,11 @@ pub fn install(state: &Path, serving: &Path) -> io::Result<()> {
     let bin = dir(state);
     if !exe(state).is_file() {
         let tmp = state.join("bin.tmp");
-        remove(&tmp)?;
+        // Leftovers in the way (a crashed publish, a `bin` that lost its executable): what cannot be removed fails
+        // the next step.
+        let _ = fs::remove_dir_all(&tmp);
         copy::fill(&tmp, serving)?;
-        // A `bin` that lost its executable is in the way of the rename.
-        remove(&bin)?;
+        let _ = fs::remove_dir_all(&bin);
         rename_over(&tmp, &bin)?;
     }
     platform::sys_private_dir(&bin)?;
@@ -56,13 +57,6 @@ pub fn install(state: &Path, serving: &Path) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     rename_over(&tmp, &bin.join(POINTER))
-}
-
-fn remove(dir: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(dir) {
-        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
-        _ => Ok(()),
-    }
 }
 
 /// The executable `bin/serving` names.
