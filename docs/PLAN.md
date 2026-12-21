@@ -445,7 +445,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `core.resume_all` | → ok, leaves safe mode, resumes every `Lost`/`Stopped{safe_mode}` terminal | app banner, `agent resume --all` |
 | `op.result` | `{op}` → final result or `pending` | CLI after a timeout |
 | `display.set` | `{fg, bg, cursor, palette, cell:[w,h], grid:[cols,rows]}` → ok | app on connect / theme / font change |
-| `events.subscribe` | → `{seq, projects, worktrees, terminals, agents, usage, core}`; events follow | app |
+| `events.subscribe` | → `{seq, projects, worktrees, terminals, agents, usage, core}`; events follow. `projects`, `worktrees`, `terminals` and `agents` are empty (filling them waits for the browser client): the app reads them with `terminal.list`, `project.list` and `worktree.list` | app |
 | `app.view` | `{visible, focused, selected_project?, visible_terminal?}` → ok; `visible` is true only on the connection of the **selected** environment while the window is shown; connection-scoped, cleared on EOF | app on every change (git refresh D36, seen D39, usage predicate D50) |
 | `app.activate` | `{project?, worktree?, terminal?}` → `{shown:bool}` | second `zookeepr-app` launch, via the native core (D9) |
 | `fs.complete` | `{prefix}` → `[path]`: the folders matching the text as typed; `~`, `~/…`, a relative path and an empty prefix start at the environment's home, and the answers keep the typed spelling (`~/src` → `~/src/app`); UNC prefixes are refused | palette add-project prompt |
@@ -467,6 +467,8 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 Requests that create entities accept `focus:bool`; on success with `focus:true` the daemon routes a `focus_requested` event to the attached app.
 
 ### Events (stream 0, no `id`, monotonically increasing `seq`)
+
+List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `usage.show`) keep their place in this order (AC-PROTO-47): a client that applies replies and events as they arrive never ends at an older row. A list is built without the registry lock and built again while events touch it, at most three times; the last build is followed by the events it missed, under new `seq`s.
 
 | `ev` | Data | Notes |
 |---|---|---|
@@ -921,7 +923,7 @@ sequenceDiagram
   D->>D: spawn claude --session-id uuid with prompt argv
   D-->>C: ok, agent started, persistence durable
   C-->>A: JSON result, exit 0
-  Note over D: next app attach sees new tabs via events.subscribe snapshot
+  Note over D: next app attach sees new tabs via terminal.list after events.subscribe
 ```
 
 If the daemon was autostarted by this CLI call, it first launches its own Windows-side keeper; without interop the result says `persistence:"degraded"`. No relay through Windows and no TCP; the CLI itself never uses interop. A Windows-tab agent does the same against `%LOCALAPPDATA%\zookeepr\run\core.sock`. Agents in Codex/Claude sandboxes may be denied `connect()`; they get `sandbox_denied` and the skill tells them to escalate.

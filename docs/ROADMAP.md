@@ -446,7 +446,7 @@ Then one review of the merged result, the release checks on the new commit, and 
   envelope and of the additive messages gets an unknown case; one undecodable row or event costs that row, not the link.
 - [ ] **Old files stay readable** (Fable review 3; gate for the tag). Every state file has a version and a migration path
   in the core and the app, and a fixture as the alpha writes it. An older build never quarantines or empties a newer file.
-- [ ] **Lists and events keep their order** (Fable review 4). A list reply built while an event is published must not bring
+- [x] **Lists and events keep their order** (Fable review 4). A list reply built while an event is published must not bring
   back the older row in the client. Fix it in the core (`ipc/hub.rs`, `ipc/conn.rs`), once for every client.
 - [ ] **`just test-affected` knows every test target** (Fable review 6): a check that each integration target is in a suite
   and each suite name exists.

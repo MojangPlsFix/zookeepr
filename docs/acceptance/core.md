@@ -217,6 +217,7 @@ Status: planning, 2026-12-14. Scope: daemon lifecycle (**CORE**), wire protocol 
 | AC-PROTO-44 | Unknown fields are ignored (additive protocol), including request params. `group.create {name:"g", parent:"g_x"}` succeeds and returns a top-level group (the unknown `parent` field is ignored and not echoed as a parent); `group.list` shows no nesting, and no request ever produces a nested group. A request with an unknown extra param on any other method succeeds as if the param were absent. | e2e | `crates/zookeepr/tests/protocol.rs::unknown_params_ignored_no_nesting` | D11, D31, PLAN §Handshake | M2 |
 | AC-PROTO-45 | Withdrawn (scope review): `env list` cut. | — | — | DECISIONS §Scope review | — |
 | AC-PROTO-46 | Config reload on focus (unit, app, injected clock and fake FS): when the window gains focus and `config.toml`'s mtime differs from the last load, the app re-reads it and sends `core.settings` once. When the mtime is unchanged, a focus gain re-reads nothing and sends nothing. The explicit "Reload config" action reloads and pushes regardless of mtime. | unit | `crates/zookeepr-app/tests/fast_config.rs::reload_on_focus_when_mtime_changes` | D52, ROADMAP M1.U20 | M1 |
+| AC-PROTO-47 | Lists and events keep their order: with a `terminal.list` (or `project.list`) reply held once built, a `terminal.update` title (a `project.rename`) is published and the hold released. The subscriber that applies the reply and the events as they arrive ends at the new value. A list under events that never stop is built at most three times and followed by the events the last build missed, under greater `seq`s. | e2e; unit | `crates/zookeepr/tests/list_order.rs::a_terminal_change_during_a_list_is_not_lost`, `crates/zookeepr/tests/list_order.rs::a_project_change_during_a_list_is_not_lost`, `crates/zookeepr/src/ipc/hub_tests.rs::lists::under_constant_events_the_last_build_is_followed_by_what_it_missed` | PLAN §Events | M5 |
 
 ---
 
@@ -365,6 +366,7 @@ Spec gaps found while writing these criteria. Each criterion below picks one rea
 | `crates/zookeepr/tests/resize_owner.rs` | AC-PROTO-27 to AC-PROTO-29 | M1.T10 |
 | `crates/zookeepr/tests/input_admission.rs` | AC-PROTO-30 to AC-PROTO-33 | M1.T7, M1.X4 |
 | `crates/zookeepr/tests/bridge_eof.rs` | AC-PROTO-35, AC-PROTO-36 | M1.W3, M1.X4 |
+| `crates/zookeepr/tests/list_order.rs`, `crates/zookeepr/src/ipc/hub_tests.rs` | AC-PROTO-47 | Phase 1 refactoring |
 | `crates/zookeepr/tests/app_routing.rs` | AC-CORE-38, AC-PROTO-08, AC-PROTO-37, AC-PROTO-39 to AC-PROTO-43 | M1.D9, M1.U21 |
 | `crates/zookeepr/tests/persistence.rs` | AC-PERSIST-01, AC-PERSIST-06, AC-PERSIST-13 to AC-PERSIST-15, AC-PERSIST-17 to AC-PERSIST-19, AC-PERSIST-23, AC-PERSIST-26, AC-PERSIST-28 | M1.D3, M1.D7, M1.U13 |
 | `crates/zookeepr/tests/upgrade.rs` | AC-UPG-01 to AC-UPG-03, AC-UPG-05, AC-UPG-09 (e2e), AC-UPG-10, AC-UPG-11 (e2e), AC-UPG-12, AC-UPG-13 | M1.D5 (AC-UPG-09, 11, 12 in M5.D1) |

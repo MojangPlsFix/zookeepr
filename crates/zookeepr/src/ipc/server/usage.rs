@@ -12,9 +12,10 @@ use zookeepr_proto::usage::UsageList;
 use super::Shared;
 use super::git::worktree::finish;
 use crate::core::dispatch::{Outbound, UsageOp, done, result};
+use crate::core::list_order::List;
 use crate::ipc::clock::DaemonClock;
 use crate::ipc::conn::{ClientQueue, encode};
-use crate::ipc::hub::Hub;
+use crate::ipc::hub::{ClientId, Hub};
 use crate::usage::{Host, Usage};
 
 /// The usage service's window on the daemon: the clock, the hub's events and the timer thread.
@@ -58,16 +59,21 @@ impl Shared {
         self.usage.watch(watched);
     }
 
-    /// Performs a decoded `usage.*` request for the client behind `queue`; `false` when it is gone.
-    pub(crate) fn usage_op(self: &Arc<Self>, request: u64, op: UsageOp, queue: &Arc<ClientQueue>) -> bool {
+    /// Performs a decoded `usage.*` request of client `id` behind `queue`; `false` when it is gone.
+    pub(crate) fn usage_op(
+        self: &Arc<Self>,
+        (id, request): (ClientId, u64),
+        op: UsageOp,
+        queue: &Arc<ClientQueue>,
+    ) -> bool {
         let send = move |queue: &ClientQueue, response: Response| {
             encode(&Outbound::Response(response)).is_some_and(|frame| queue.push(frame))
         };
         match op {
-            UsageOp::Show => {
+            UsageOp::Show => self.hub.reply_list(id, List::Usage, || {
                 let readings = self.usage.readings();
-                send(queue, result(request, Ok(UsageList { readings })))
-            }
+                result(request, Ok(UsageList { readings }))
+            }),
             UsageOp::Statusline(post) => {
                 self.usage.statusline(&post, &self.prefs_now().0.usage);
                 send(queue, done(request))
