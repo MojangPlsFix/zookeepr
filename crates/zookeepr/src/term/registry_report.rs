@@ -189,8 +189,8 @@ impl Sink for Report {
             None => (None, None),
         };
         let retry = failed.as_ref().map(|(retry, _)| retry);
-        let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
-        self.host.set_live(live);
+        self.running.fetch_sub(1, Ordering::AcqRel);
+        self.host.set_live(&self.running);
         // Whether the record took this end (a user stop or a newer start keeps its own).
         let mut took = false;
         let ended = if retry.is_none() && prev.is_none() {

@@ -192,6 +192,42 @@ fn admitted_work_is_pending_until_done_and_a_stop_closes_admission() {
 }
 
 #[test]
+fn a_start_and_its_quick_exit_leave_no_live_terminal_whatever_order_they_record_in() {
+    // A program that exits at once: its start records the count while its exit drops it on another thread.
+    // Whichever records last, the daemon ends with no live terminal and its idle deadline armed (E2E-16).
+    let (timer, _rx) = mpsc::channel();
+    let clock = Arc::new(DaemonClock::virtual_at(0));
+    let hub = Hub::with_idle(
+        IdleHook {
+            clock: Arc::clone(&clock),
+            timer,
+        },
+        0,
+        0,
+    );
+    let running = AtomicU32::new(0);
+    for round in 0..2_000 {
+        running.fetch_add(1, Ordering::AcqRel);
+        let gate = Barrier::new(2);
+        std::thread::scope(|s| {
+            let (hub, running, gate) = (&hub, &running, &gate);
+            s.spawn(move || {
+                gate.wait();
+                hub.set_live(running);
+            });
+            s.spawn(move || {
+                gate.wait();
+                running.fetch_sub(1, Ordering::AcqRel);
+                hub.set_live(running);
+            });
+        });
+        assert_eq!(hub.live().live_terminals, 0, "round {round}");
+    }
+    clock.advance(60_000);
+    assert!(hub.close_if_idle(), "idle exit is due 60 s after the last exit");
+}
+
+#[test]
 fn idle_exit_closes_admission_only_once_due() {
     let (timer, _rx) = mpsc::channel();
     let clock = Arc::new(DaemonClock::virtual_at(0));

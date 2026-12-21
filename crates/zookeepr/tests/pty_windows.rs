@@ -456,7 +456,7 @@ impl Host for Events {
         false
     }
 
-    fn set_live(&self, _: u32) {}
+    fn set_live(&self, _: &AtomicU32) {}
 
     fn flush_at(&self, _: u64, _: Instant) {}
 

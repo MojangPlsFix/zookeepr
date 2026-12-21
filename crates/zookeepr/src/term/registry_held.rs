@@ -122,6 +122,8 @@ impl Terminals {
             Ok(session) => session,
             Err(err) => {
                 self.running.fetch_sub(1, Ordering::AcqRel);
+                // Another terminal's change may have recorded the count with this one in it.
+                self.host.set_live(&self.running);
                 tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
                 if err.kind() == io::ErrorKind::NotConnected {
                     // Its holder died first: lost, so the start's auto-resume plans it.
@@ -130,7 +132,7 @@ impl Terminals {
                 return;
             }
         };
-        self.host.set_live(self.running.load(Ordering::Acquire));
+        self.host.set_live(&self.running);
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
         {

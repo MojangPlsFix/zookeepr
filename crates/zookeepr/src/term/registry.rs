@@ -486,6 +486,8 @@ impl Terminals {
         };
         let session = session.map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
+            // Another terminal's change may have recorded the count with this one in it.
+            self.host.set_live(&self.running);
             let undone = match &before {
                 None => self.records.remove(&id),
                 Some((state, retry, ambiguous)) => self.records.update(&id, &mut |stored| {
@@ -502,7 +504,7 @@ impl Terminals {
         if let Some(watch) = &resume_watch {
             watch.started(session.pid());
         }
-        self.host.set_live(self.running.load(Ordering::Acquire));
+        self.host.set_live(&self.running);
         if let Some(note) = note {
             session.vt().write(note.as_bytes());
         }

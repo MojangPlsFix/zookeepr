@@ -136,7 +136,7 @@ impl Host for Events {
         true
     }
 
-    fn set_live(&self, _live: u32) {}
+    fn set_live(&self, _running: &std::sync::atomic::AtomicU32) {}
 
     fn flush_at(&self, _key: u64, at: Instant) {
         *lock(&self.flush) = Some(at);
