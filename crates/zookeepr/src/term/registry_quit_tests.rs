@@ -8,11 +8,21 @@ use super::*;
 
 const U: &str = "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
 
-/// The resume engine's side: which terminals were queued again.
+/// The resume engine's side: which terminals were queued again, and how many live terminals held the daemon open.
 #[cfg(target_os = "linux")]
-#[derive(Default)]
 struct Engine {
-    requeued: Mutex<Vec<TerminalId>>,
+    running: Arc<AtomicU32>,
+    requeued: Mutex<Vec<(TerminalId, u32)>>,
+}
+
+#[cfg(target_os = "linux")]
+impl Engine {
+    fn new(f: &Fixture) -> Arc<Self> {
+        Arc::new(Self {
+            running: Arc::clone(&f.terms.running),
+            requeued: Mutex::new(Vec::new()),
+        })
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -28,7 +38,7 @@ impl Watch for Engine {
     fn cancel(&self, _id: &TermId) {}
 
     fn requeue(&self, id: &TermId) {
-        lock(&self.requeued).push(id.clone());
+        lock(&self.requeued).push((id.clone(), self.running.load(Ordering::Acquire)));
     }
 }
 
@@ -48,7 +58,9 @@ fn ended_agent(f: &Fixture, script: &str) -> TerminalId {
         .create_agent(params, kind, Creator::App, &Settings::default(), None)
         .expect("spawned")
         .id;
-    wait_until("the agent's end", || !f.terms.is_live(&id));
+    wait_until("the agent's end", || {
+        !f.terms.is_live(&id) && f.terms.running.load(Ordering::Acquire) == 0
+    });
     id
 }
 
@@ -78,12 +90,16 @@ fn last_upsert(f: &Fixture, id: &TerminalId) -> serde_json::Value {
 #[test]
 fn an_agent_quit_with_0_becomes_a_pending_shell_in_its_tab() {
     let f = fixture(Vec::new(), None);
-    let engine = Arc::new(Engine::default());
+    let engine = Engine::new(&f);
     f.terms.set_watch(Arc::clone(&engine) as Arc<dyn Watch>);
     let id = ended_agent(&f, "exit 0");
     let rec = f.recs().into_iter().find(|rec| rec.id == id).expect("kept");
     assert_eq!((&rec.kind, &rec.state), (&TermKind::Shell, &TermState::Pending));
-    assert_eq!(lock(&engine.requeued).as_slice(), std::slice::from_ref(&id));
+    let queued = lock(&engine.requeued);
+    assert!(
+        matches!(queued.as_slice(), [(queued_id, 1)] if queued_id == &id),
+        "the shell was not queued while the agent still held the daemon open: {queued:?}"
+    );
     let upsert = last_upsert(&f, &id);
     assert_eq!(upsert["running"], false);
     assert_eq!(
@@ -99,7 +115,7 @@ fn an_agent_quit_with_0_becomes_a_pending_shell_in_its_tab() {
 #[test]
 fn any_other_end_of_an_agent_stays_an_exited_agent() {
     let f = fixture(Vec::new(), None);
-    let engine = Arc::new(Engine::default());
+    let engine = Engine::new(&f);
     f.terms.set_watch(Arc::clone(&engine) as Arc<dyn Watch>);
     let id = ended_agent(&f, "exit 3");
     let rec = f.recs().into_iter().find(|rec| rec.id == id).expect("kept");

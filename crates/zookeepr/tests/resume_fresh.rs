@@ -50,8 +50,11 @@ fn lose(inst: &Instance) {
 
 /// A claude agent in `<h>/src/w`, once launched: (terminal, session, its transcript).
 fn spawn_claude(inst: &Instance) -> (String, String, std::path::PathBuf) {
-    let dir = inst.path("src/w");
-    inst.add_folder(&dir);
+    spawn_claude_in(inst, &inst.path("src/w"))
+}
+
+fn spawn_claude_in(inst: &Instance, dir: &std::path::Path) -> (String, String, std::path::PathBuf) {
+    inst.add_folder(dir);
     let cwd = dir.to_string_lossy().into_owned();
     let r = ok(inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
     let t = r["terminal"]["id"].as_str().unwrap().to_owned();
@@ -60,7 +63,7 @@ fn spawn_claude(inst: &Instance) -> (String, String, std::path::PathBuf) {
         (launches(inst, &t).len() == 1).then_some(())
     });
     // The fake logs its launch before it creates the session.
-    let transcript = claude_transcript(&inst.path("providers/claude"), &dir, &u);
+    let transcript = claude_transcript(&inst.path("providers/claude"), dir, &u);
     wait_for("the transcript", PATIENCE, || transcript.is_file().then_some(()));
     (t, u, transcript)
 }
@@ -126,6 +129,20 @@ fn a_claude_agent_with_its_transcript_resumes() {
     // AC-RESUME-35, AC-RESUME-01
     let inst = instance();
     let (t, u, _) = spawn_claude(&inst);
+    lose(&inst);
+    let resumed = wait_for("the resume launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
+    assert_eq!(argv(&resumed), ["claude", "--resume", u.as_str()]);
+    assert_eq!(record(&inst, &t)["kind"]["session_id"], u.as_str());
+}
+
+#[test]
+fn a_claude_agent_with_an_unknown_store_lets_claude_resolve_it() {
+    // AC-RESUME-35: past 200 characters Claude can hash the project directory; the core cannot derive its store.
+    let inst = instance();
+    let parent = inst.path("src");
+    let prefix = parent.to_string_lossy().encode_utf16().count() + 1;
+    let dir = parent.join("x".repeat(215_usize.saturating_sub(prefix).max(1)));
+    let (t, u, _) = spawn_claude_in(&inst, &dir);
     lose(&inst);
     let resumed = wait_for("the resume launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
     assert_eq!(argv(&resumed), ["claude", "--resume", u.as_str()]);

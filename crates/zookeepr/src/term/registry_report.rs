@@ -246,9 +246,11 @@ impl Sink for Report {
             None => (None, None),
         };
         let retry = failed.as_ref().map(|(retry, _)| retry);
+        // Keep the terminal counted until its replacement shell is queued; an idle restart must see one or the other.
+        let shelled = failed.is_none() && self.quit_to_shell(terminal, exit);
         self.running.fetch_sub(1, Ordering::AcqRel);
         self.host.set_live(&self.running);
-        if failed.is_none() && self.quit_to_shell(terminal, exit) {
+        if shelled {
             return;
         }
         // Whether the record took this end (a user stop or a newer start keeps its own).

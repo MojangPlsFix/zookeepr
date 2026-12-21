@@ -31,6 +31,10 @@ zk_journey! {
                 let first = wait_for("the first launch", PATIENCE, || launches(&t).first().cloned());
                 let old = pid_of(&first);
                 let old_start = procs::start_time(old).expect("the first claude.exe runs");
+                let transcript = zookeepr_testkit::fake_harness::claude_transcript(
+                    &inst.path("providers/claude"), std::path::Path::new(&cwd), &u,
+                );
+                wait_for("the first Claude transcript", PATIENCE, || transcript.is_file().then_some(()));
 
                 let mut daemon = inst.daemon();
                 daemon.kill9_with_holders();

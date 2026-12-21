@@ -77,7 +77,7 @@ impl Respawn {
 /// How a [`Respawn::Agent`] with the stored `session` starts (Agent decisions 2026-12-21, retest 5): through its harness's
 /// resume of that id while its session file is there (`on_disk` `Some(true)`) or zookeepr cannot tell (`None`);
 /// as a fresh session when the file is gone (`Some(false)`); without an id, Codex's latest session in the worktree
-/// (D40). Claude's caller requires a known existing transcript and selects a fresh session otherwise.
+/// (D40). Claude's caller selects a fresh session when there is no usable id.
 pub fn agent_start(session: Option<&str>, on_disk: Option<bool>) -> Kind<'_> {
     match (session, on_disk) {
         (Some(_), Some(false)) => Kind::New { prompt: None },
