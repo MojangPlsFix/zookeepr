@@ -1259,10 +1259,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 516 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 519 |
 | … exercised by at least one E2E journey (§7.2) | 221 |
-| … not in a journey but in a named INT suite INT-01 … INT-07 | 67 |
-| … in neither, assigned below (§7.3) | 228 |
+| … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
+| … in neither, assigned below (§7.3) | 230 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1304,7 +1304,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | INT-04 | AC-AGENT-33, AC-PTY-15, AC-WTREE-14, AC-WTREE-15, AC-WTREE-31, AC-UPG-03, AC-UPG-09, AC-PROTO-15, AC-CLI-07, AC-CLI-38, AC-CORE-50, AC-GIT-04, AC-GIT-16 |
 | INT-05 | AC-PERSIST-05, AC-PERSIST-06, AC-PERSIST-08, AC-PERSIST-14, AC-PERSIST-15, AC-PERSIST-17, AC-PERSIST-18, AC-PERSIST-19, AC-PERSIST-23, AC-PERSIST-26, AC-USE-44 |
 | INT-06 | AC-GIT-01, AC-GIT-02, AC-GIT-03, AC-GIT-06, AC-GIT-07, AC-GIT-08, AC-GIT-09, AC-GIT-10, AC-GIT-11, AC-WTREE-01, AC-WTREE-04, AC-WTREE-05, AC-WTREE-10, AC-WTREE-11, AC-WTREE-13, AC-WTREE-19, AC-WTREE-20 |
-| INT-07 | AC-SHELL-01, AC-SHELL-02, AC-SHELL-03, AC-SHELL-04, AC-SHELL-05, AC-SHELL-06, AC-SHELL-07, AC-SHELL-08, AC-SHELL-09, AC-SHELL-10, AC-SHELL-11, AC-SHELL-12, AC-SHELL-13, AC-SHELL-14, AC-SHELL-16, AC-SHELL-17, AC-SHELL-18, AC-SHELL-19, AC-SHELL-23, AC-SHELL-24, AC-SHELL-25 |
+| INT-07 | AC-SHELL-01, AC-SHELL-02, AC-SHELL-03, AC-SHELL-04, AC-SHELL-05, AC-SHELL-06, AC-SHELL-07, AC-SHELL-08, AC-SHELL-09, AC-SHELL-10, AC-SHELL-11, AC-SHELL-12, AC-SHELL-13, AC-SHELL-14, AC-SHELL-16, AC-SHELL-17, AC-SHELL-18, AC-SHELL-19, AC-SHELL-23, AC-SHELL-24, AC-SHELL-25, AC-SHELL-26 |
 
 ### 7.3 Criteria with `e2e`, `integration`, `windows` or `wsl` verification that no journey covers, and where they run
 
@@ -1314,7 +1314,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 |---|---|
 | INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-SEC-01, AC-SEC-02 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
-| INT-10 Agents and resume | AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33 |
+| INT-10 Agents and resume | AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35 |
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |
 | INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32, AC-WTREE-33 |
 | INT-13 WSL logic on Linux | AC-WSL-02, AC-WSL-03, AC-WSL-05, AC-WSL-06, AC-WSL-27, AC-WSL-28, AC-WSL-29, AC-WSL-30, AC-WSL-34, AC-WSL-35, AC-WSL-42, AC-WSL-46 |
