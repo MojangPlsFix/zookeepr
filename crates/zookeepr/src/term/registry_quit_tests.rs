@@ -82,7 +82,11 @@ fn an_agent_quit_with_0_becomes_a_pending_shell_in_its_tab() {
     assert_eq!(*lock(&engine.requeued), [id.clone()]);
     let upsert = last_upsert(&f, &id);
     assert_eq!(upsert["running"], false);
-    assert_eq!(upsert["exit_code"], serde_json::Value::Null, "an exit 0 would close the tab");
+    assert_eq!(
+        upsert["exit_code"],
+        serde_json::Value::Null,
+        "an exit 0 would close the tab"
+    );
     assert_eq!(upsert["harness"], serde_json::Value::Null);
     assert!(!f.log().iter().any(|line| line.starts_with("end ")), "{:?}", f.log());
 }
@@ -119,17 +123,26 @@ fn only_a_running_agent_that_exits_0_quits_to_a_shell() {
     let rec = |kind: &TermKind, state: TermState| earlier(1, kind.clone(), &["claude"], state);
     assert!(report::quits_to_shell(&rec(&agent, TermState::Running), Some(0)));
     for code in [Some(1), Some(-1), None] {
-        assert!(!report::quits_to_shell(&rec(&agent, TermState::Running), code), "{code:?}");
+        assert!(
+            !report::quits_to_shell(&rec(&agent, TermState::Running), code),
+            "{code:?}"
+        );
     }
     let stopped = TermState::Stopped {
         reason: STOPPED_BY_USER.to_owned(),
     };
-    assert!(!report::quits_to_shell(&rec(&agent, stopped), Some(0)), "a user stop keeps its own");
+    assert!(
+        !report::quits_to_shell(&rec(&agent, stopped), Some(0)),
+        "a user stop keeps its own"
+    );
     let command = TermKind::Command {
         argv: vec!["make".to_owned()],
     };
     for kind in [TermKind::Shell, command] {
-        assert!(!report::quits_to_shell(&rec(&kind, TermState::Running), Some(0)), "{kind:?}");
+        assert!(
+            !report::quits_to_shell(&rec(&kind, TermState::Running), Some(0)),
+            "{kind:?}"
+        );
     }
 }
 

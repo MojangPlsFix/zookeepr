@@ -208,7 +208,11 @@ pub fn claude_transcript(config: &Path, cwd: &Path, id: &str) -> std::path::Path
         .to_string_lossy()
         .chars()
         .flat_map(|c| {
-            let (keep, units) = if c.is_ascii_alphanumeric() { (c, 1) } else { ('-', c.len_utf16()) };
+            let (keep, units) = if c.is_ascii_alphanumeric() {
+                (c, 1)
+            } else {
+                ('-', c.len_utf16())
+            };
             std::iter::repeat_n(keep, units)
         })
         .collect();

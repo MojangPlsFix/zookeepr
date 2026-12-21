@@ -303,11 +303,19 @@ fn claude_session_file_follows_its_project_store_name() {
     let file = |cwd: &str| session_file(Harness::Claude, dir, cwd, U);
     assert_eq!(
         file("/home/u/zk-wt/.tmp/w1"),
-        Some(dir.join("projects").join("-home-u-zk-wt--tmp-w1").join(format!("{U}.jsonl")))
+        Some(
+            dir.join("projects")
+                .join("-home-u-zk-wt--tmp-w1")
+                .join(format!("{U}.jsonl"))
+        )
     );
     assert_eq!(
         file(r"C:\Users\fabro\Desktop"),
-        Some(dir.join("projects").join("C--Users-fabro-Desktop").join(format!("{U}.jsonl")))
+        Some(
+            dir.join("projects")
+                .join("C--Users-fabro-Desktop")
+                .join(format!("{U}.jsonl"))
+        )
     );
     // One dash per UTF-16 unit, as Claude Code's JavaScript replaces them: `ü` is one, `🦒` two.
     assert_eq!(

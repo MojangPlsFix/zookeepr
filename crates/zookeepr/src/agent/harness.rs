@@ -245,7 +245,11 @@ pub fn session_file(harness: Harness, claude_dir: &std::path::Path, cwd: &str, i
     let name: String = cwd
         .chars()
         .flat_map(|c| {
-            let (keep, units) = if c.is_ascii_alphanumeric() { (c, 1) } else { ('-', c.len_utf16()) };
+            let (keep, units) = if c.is_ascii_alphanumeric() {
+                (c, 1)
+            } else {
+                ('-', c.len_utf16())
+            };
             std::iter::repeat_n(keep, units)
         })
         .collect();

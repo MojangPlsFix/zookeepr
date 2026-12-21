@@ -114,7 +114,9 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
         zookeepr_testkit::fake_harness::claude_transcript(&inst.path("providers/claude"), &dir, U)
     } else {
         inst.path(&format!("fake/sessions/{U}"))
-    }.to_string_lossy().into_owned();
+    }
+    .to_string_lossy()
+    .into_owned();
     wait_for("the session on the record", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
         (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == file.as_str()).then_some(())
@@ -148,7 +150,11 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
         (agent_of(&inst, &t) == (Value::Null, Value::Null, Value::Null)).then_some(())
     });
     assert!(
-        !ok(&inst, &["agent", "list"]).as_array().unwrap().iter().any(|row| row["terminal"] == t),
+        !ok(&inst, &["agent", "list"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["terminal"] == t),
         "the shell must not appear as an agent"
     );
     assert!(running(&inst, &t));
@@ -166,11 +172,18 @@ fn hand_typed_claude_resumes_inside_its_shell() {
 /// A reported transcript takes priority; without one Claude resumes only when the derived transcript is known.
 #[test]
 fn hand_typed_claude_checks_explicit_and_derived_transcripts() {
-    for case in ["available", "missing", "unknown", "explicit_available", "explicit_missing"] {
+    for case in [
+        "available",
+        "missing",
+        "unknown",
+        "explicit_available",
+        "explicit_missing",
+    ] {
         let inst = Instance::builder().fake_harnesses(&["claude"]).build();
         std::fs::create_dir_all(inst.path("providers/claude")).unwrap();
         inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
-        inst.fake().script("hold.zkfake", &format!("session hook {U}\nwait ctl\n"));
+        inst.fake()
+            .script("hold.zkfake", &format!("session hook {U}\nwait ctl\n"));
         inst.start_daemon_direct();
         wait_for("the hook installed", PATIENCE, || {
             std::fs::read_to_string(hook_file(&inst, "claude"))
@@ -184,22 +197,29 @@ fn hand_typed_claude_checks_explicit_and_derived_transcripts() {
         };
         inst.add_folder(&dir);
         let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
-            .as_str().unwrap().to_owned();
-        ok(&inst, &["terminal", "send", &t, inst.path("fakebin/claude").to_str().unwrap()]);
+            .as_str()
+            .unwrap()
+            .to_owned();
+        ok(
+            &inst,
+            &["terminal", "send", &t, inst.path("fakebin/claude").to_str().unwrap()],
+        );
         wait_for("the session reported", PATIENCE, || {
             (record(&inst, &t)["typed_agent"]["session_id"] == U).then_some(())
         });
-        let transcript = zookeepr_testkit::fake_harness::claude_transcript(
-            &inst.path("providers/claude"), &dir, U,
-        );
+        let transcript = zookeepr_testkit::fake_harness::claude_transcript(&inst.path("providers/claude"), &dir, U);
         assert!(transcript.is_file());
         let mut daemon = inst.daemon();
         daemon.kill9_with_holders();
         daemon.wait_exit(PATIENCE);
         let path = inst.state().join("workspace.json");
         let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let rec = doc["terminals"].as_array_mut().unwrap().iter_mut()
-            .find(|r| r["id"] == t).unwrap();
+        let rec = doc["terminals"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["id"] == t)
+            .unwrap();
         if case.starts_with("explicit_") {
             rec["typed_agent"]["path"] = json!(transcript);
         } else {

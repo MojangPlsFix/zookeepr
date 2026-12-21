@@ -232,9 +232,14 @@ fn zsh_first_prompt_marked_under_a_theme() {
         return;
     };
     // Up to the prompt's text: an A here comes before it.
-    let first = rig.step_from(0, "the themed first prompt", |bytes| visible(bytes).ends_with("THEME> "));
+    let first = rig.step_from(0, "the themed first prompt", |bytes| {
+        visible(bytes).ends_with("THEME> ")
+    });
     let tokens = marks(&first);
-    assert!(tokens.iter().any(|t| t == "A"), "no prompt start before the first prompt: {tokens:?}");
+    assert!(
+        tokens.iter().any(|t| t == "A"),
+        "no prompt start before the first prompt: {tokens:?}"
+    );
     let tokens = marks(&rig.run("true"));
     assert_in_order(&tokens, &["C", "D0", "A", "B"]);
     assert_eq!(rig.exit().code, Some(0));

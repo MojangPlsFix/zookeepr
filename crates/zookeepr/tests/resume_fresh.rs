@@ -89,7 +89,10 @@ fn a_claude_agent_quit_before_its_first_message_starts_fresh() {
     wait_for("the agent running", PATIENCE, || {
         (record(&inst, &t)["state"] == json!({"type": "running"})).then_some(())
     });
-    assert_eq!(record(&inst, &t)["kind"], json!({"type": "agent", "harness": "claude", "session_id": v}));
+    assert_eq!(
+        record(&inst, &t)["kind"],
+        json!({"type": "agent", "harness": "claude", "session_id": v})
+    );
     assert_eq!(launches(&inst, &t).len(), 2, "no failed resume, no retry");
 }
 
@@ -102,8 +105,12 @@ fn a_claude_agent_without_a_known_id_starts_fresh() {
     daemon.wait_exit(PATIENCE);
     let path = inst.state().join("workspace.json");
     let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let rec = doc["terminals"].as_array_mut().unwrap().iter_mut()
-        .find(|r| r["id"] == t).unwrap();
+    let rec = doc["terminals"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["id"] == t)
+        .unwrap();
     rec["kind"]["session_id"] = json!("");
     std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
     inst.start_daemon_direct();

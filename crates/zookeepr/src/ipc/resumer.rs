@@ -497,15 +497,21 @@ impl Resumer {
                         if let Some(path) = &typed.path {
                             std::path::Path::new(path).is_file()
                         } else {
-                            shared.hooks.claude_dir()
-                                .and_then(|dir| crate::agent::harness::session_file(harness, &dir, &cwd, &typed.session_id))
+                            shared
+                                .hooks
+                                .claude_dir()
+                                .and_then(|dir| {
+                                    crate::agent::harness::session_file(harness, &dir, &cwd, &typed.session_id)
+                                })
                                 .is_some_and(|file| file.is_file())
                         }
                     })
                 } else {
                     true
                 };
-                run.inside = available.then(|| shared.agents.typed_resume(harness, argv)).flatten()
+                run.inside = available
+                    .then(|| shared.agents.typed_resume(harness, argv))
+                    .flatten()
                     .map(|argv| (Some(harness), argv));
                 if !available {
                     rec.typed_agent = None;

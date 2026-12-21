@@ -53,8 +53,10 @@ fn spawn_claude(inst: &Instance) -> (String, String, u64) {
 fn instance() -> Instance {
     let inst = Instance::builder().fake_harnesses(&["claude"]).build();
     inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
-    inst.fake()
-        .script("hold.zkfake", "print ready\nemit 7501 state=idle app=claude-code\nwait ctl\n");
+    inst.fake().script(
+        "hold.zkfake",
+        "print ready\nemit 7501 state=idle app=claude-code\nwait ctl\n",
+    );
     inst.start_daemon_direct();
     inst
 }
@@ -92,7 +94,11 @@ fn an_agent_quit_with_0_drops_to_a_shell_in_its_tab() {
     assert_eq!(rec["state"]["type"], "running", "{rec}");
     let agents = ok(&inst, &["agent", "list"]);
     assert!(
-        !agents.as_array().unwrap().iter().any(|row| row["terminal"] == t.as_str()),
+        !agents
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["terminal"] == t.as_str()),
         "{agents}"
     );
     app.drain_for(Duration::from_millis(50));
