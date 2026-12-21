@@ -318,9 +318,16 @@ fn program_status_reaches_record_and_events() {
     use zookeepr_proto::model::{Shown, Word};
 
     let f = fixture(Vec::new(), None);
-    let script =
-        r"printf '\033]7501;state=working:app=pi\033\\\033]7501;state=done:id=sub\033\\\033]7501;state=done\033\\'";
+    let script = r"read -r go; printf '\033]7501;state=working:app=pi\033\\\033]7501;state=done:id=sub\033\\\033]7501;state=done\033\\'";
     let info = create(&f, &["sh", "-c", script]).expect("created");
+    // The program reports only now: a fast one could otherwise be ahead of `create`'s reply.
+    assert_eq!(info.status, None, "no record before the first report");
+    f.terms
+        .find(&info.id)
+        .expect("live")
+        .session
+        .send(b"\n".to_vec())
+        .expect("go");
     wait_until("the exit", || f.log().contains(&"upsert running=false".to_owned()));
     let status = f.recs()[0].status.clone();
     assert_eq!((status.word, status.app.as_deref()), (Some(Word::Done), Some("pi")));
@@ -336,7 +343,6 @@ fn program_status_reaches_record_and_events() {
         })
         .collect();
     assert_eq!(shown, [serde_json::json!("working"), serde_json::json!("done")]);
-    assert_eq!(info.status, None, "no record before the first report");
     let listed = f.terms.list()[0]
         .status
         .clone()
@@ -828,8 +834,15 @@ fn discard_ends_once_released_and_exited() {
 #[path = "registry_race_tests.rs"]
 mod races;
 
+#[path = "registry_held_tests.rs"]
+mod adoption;
+
 #[path = "registry_quit_tests.rs"]
 mod quit;
+
+#[cfg(target_os = "linux")]
+#[path = "registry_resume_tests.rs"]
+mod resume_start;
 
 #[path = "registry_files_tests.rs"]
 mod files;

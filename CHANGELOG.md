@@ -14,6 +14,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Terminals that stay open across an upgrade now use the new version's `zookeepr`: CLI commands, the agent session
   hooks and the Claude usage statusline keep working in them, and `zookeepr core restart` typed there no longer starts
   the old version again. Terminals opened before this update still use the old one until reopened.
+- A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.
+- In a distro that mounts Windows drives somewhere other than `/mnt/`, choosing an icon image and "Open in Explorer"
+  now use that folder. A path Explorer cannot open safely shows an error instead.
+- Auto-resume records what it starts and which hand-typed sessions it drops in one write: a failed write no longer
+  starts anything, drops a session on its own, or lets two shells resume the same session.
+- A terminal whose resume cannot start keeps its record as it was, so a hand-typed agent still comes back at the
+  next recovery, and a stop or close made meanwhile stays.
+- A failure while showing the output of a terminal that stays open across core restarts now ends that terminal,
+  instead of leaving its program running behind a frozen screen. A terminal that cannot be taken over after a
+  restart is restored like other lost terminals.
 
 ## [0.1.0-alpha.2] - 2026-12-21
 

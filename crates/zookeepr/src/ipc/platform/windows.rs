@@ -181,7 +181,7 @@ pub fn sys_peer_uid(_stream: &Stream) -> io::Result<u32> {
     Ok(sys_euid())
 }
 
-/// User-only DACLs (S6, `spikes/s6-uds/src/acl.rs`): built from SDDL with the user's SID, applied protected.
+/// User-only DACLs (S6, docs/spikes/e-uds.md): built from SDDL with the user's SID, applied protected.
 #[path = "windows_acl.rs"]
 pub(super) mod acl;
 

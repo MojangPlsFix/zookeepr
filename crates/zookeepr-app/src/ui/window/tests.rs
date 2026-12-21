@@ -117,6 +117,30 @@ fn environments_list_registry_distros_minus_hidden_and_docker_desktop() {
     assert_eq!(config.generation(), 1);
 }
 
+/// AC-RAIL-22: a distro hidden under another case (`wsl:ubuntu`) gets no launch although it runs; it stays registered,
+/// so a reload that drops the entry connects it without rediscovery.
+#[test]
+fn a_hidden_running_distro_gets_no_launch_and_stays_for_a_reload() {
+    let fs = MemFs::default();
+    fs.put(
+        1,
+        "[environments]\nhidden = [\"wsl:ubuntu\", \"wsl:MY-DOCKER-DESKTOP\"]\n",
+    );
+    let paths = ConfigPaths::new(Path::new("/h/config"), Path::new("/h/state"));
+    let mut distros = wsl::rail_distros(&wsl::discover(&Registry, &[]).distros);
+    distros[0].state = crate::vm::rail::EnvState::Connected;
+    let mut config = AppConfig::new(Box::new(fs.clone()), paths, distros);
+    assert_eq!(ids(&config), ["native", "wsl:Debian"]);
+    assert_eq!(config.distros()[0].name, "Ubuntu");
+
+    fs.put(2, "[environments]\nhidden = []\n");
+    assert!(config.check(Trigger::Focus));
+    assert_eq!(
+        ids(&config),
+        ["native", "wsl:Ubuntu", "wsl:Debian", "wsl:my-docker-desktop"]
+    );
+}
+
 /// `core.settings` per environment: a distro core always takes `[shell] unix`; the native core this OS's.
 #[test]
 fn settings_follow_the_core_os() {

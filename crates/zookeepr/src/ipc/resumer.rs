@@ -3,7 +3,7 @@
 //! has not passed), then launched by the schedule ([`crate::resume::sched`]) on a launch thread the timer wakes;
 //! exits, output and user ends come back through [`Watch`]. `core.resume_all` leaves safe mode and resumes what it
 //! held back; `terminal.resume` starts one agent now. Every planner and launch round runs under one lock, and a
-//! plan commits only the records still in the state it read them in.
+//! plan commits in one write, only the records still in the version it read them in.
 //!
 //! The terminals waiting to come back are kept in the hub: they are the daemon's pending work (idle exit,
 //! `restart_if_idle`; until the plan, the lost records are) and the `core` banner's `resuming` in every snapshot and
@@ -216,21 +216,15 @@ impl Resumer {
         self.begin(shared, Gate::Resume, true)
     }
 
-    /// Plans the records under `gate`, commits every stop and `pending` in one durable write, then queues, arms and
-    /// publishes the banner. At the daemon start a retry whose recorded delay has not passed is `backoff` until
+    /// Plans the records under `gate`, commits every stop, `pending` and forgotten hand-typed agent in one durable
+    /// write ([`plan::Plan::commit`]), then queues, arms and publishes the banner. At the daemon start a retry whose recorded delay has not passed is `backoff` until
     /// then; `by_user` (`core.resume_all`) also takes `stopped{safe_mode}` terminals, starts every one now and,
     /// once the plan is committed, leaves safe mode. A record that changed since it was read (a `terminal.resume`,
-    /// a stop or a close came first) keeps its newer state and is not queued.
+    /// a stop or a close came first) keeps its newer version and is not queued.
     fn begin(&self, shared: &Shared, gate: Gate, by_user: bool) -> Result<Vec<TerminalId>, ErrorBody> {
         let _round = lock(&self.launching);
         let records = shared.projects.terminals();
         let plan = plan::plan(&records, gate, by_user, &Real::of(shared));
-        // Dropped before any of them is launched, so the launch round decides each as a plain shell.
-        for id in &plan.forget {
-            if let Err(err) = shared.projects.update(id, &mut |stored| stored.typed_agent = None) {
-                tracing::error!(terminal = %id, error = %err.message, "cannot drop a hand-typed agent");
-            }
-        }
         // One reading of both clocks: a deferred retry is due at its recorded time, however late it is scheduled.
         let (wall, mono) = (self.clock.wall_ms(), self.clock.mono_ms());
         let wait = |id: &TerminalId| {
@@ -241,12 +235,12 @@ impl Resumer {
                 .filter(|_| !by_user)
         };
         let mut taken = Vec::new();
-        let committed = shared.projects.set_states(|rec| {
-            let next = plan.commit(&records, rec, |id| wait(id).is_some());
-            if matches!(next, Some(TermState::Pending | TermState::Backoff)) {
+        let committed = shared.projects.update_all(|rec| {
+            let committed = plan.commit(&records, rec, |id| wait(id).is_some());
+            if committed && matches!(rec.state, TermState::Pending | TermState::Backoff) {
                 taken.push(rec.id.clone());
             }
-            next
+            committed
         });
         if let Err(err) = committed {
             self.sync(&lock(&self.sched), true);
@@ -651,3 +645,7 @@ impl Watch for Resumer {
         self.change(|sched| sched.queue([id.clone()], []));
     }
 }
+
+#[cfg(test)]
+#[path = "resumer_tests.rs"]
+mod tests;

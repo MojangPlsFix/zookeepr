@@ -177,7 +177,7 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new(
+    pub(super) fn new(
         hub: Hub,
         config: Config,
         clock: Arc<DaemonClock>,

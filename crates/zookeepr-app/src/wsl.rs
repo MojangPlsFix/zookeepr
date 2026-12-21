@@ -13,7 +13,7 @@
 
 use std::fmt;
 
-use crate::vm::rail;
+use crate::vm::{rail, wsl_id};
 
 #[cfg(windows)]
 #[path = "wsl_sys.rs"]
@@ -25,22 +25,6 @@ pub use wsl_sys::SystemHost;
 // ---------------------------------------------------------------------------------------------------------
 // Discovery (W1)
 // ---------------------------------------------------------------------------------------------------------
-
-/// Logical environment id prefix for a WSL distro (`wsl:<name>`).
-const ENV_PREFIX: &str = "wsl:";
-
-/// Registry subkey names / WSL listings of Docker Desktop's internal distros start with this.
-const DOCKER_DESKTOP_PREFIX: &str = "docker-desktop";
-
-/// Logical environment id of a distro: `wsl:<name>`.
-pub fn env_id(distro: &str) -> String {
-    format!("{ENV_PREFIX}{distro}")
-}
-
-/// The distro name inside a `wsl:<name>` environment id; `None` for any other id or an empty name.
-pub fn distro_of_env_id(id: &str) -> Option<&str> {
-    id.strip_prefix(ENV_PREFIX).filter(|name| !name.is_empty())
-}
 
 /// Whether a distro is running. Unknown when the state was not (or could not be) queried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -65,7 +49,7 @@ pub struct Distro {
 
 impl Distro {
     pub fn env_id(&self) -> String {
-        env_id(&self.name)
+        rail::wsl_env_id(&self.name)
     }
 }
 
@@ -208,17 +192,6 @@ pub fn parse_list_verbose(bytes: &[u8]) -> Vec<VerboseEntry> {
     entries
 }
 
-fn same_name(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
-}
-
-/// Whether the distro is one of Docker Desktop's internal distros (`docker-desktop`, `docker-desktop-data`).
-/// `my-docker-desktop` is a user distro and is kept.
-pub fn is_docker_desktop(name: &str) -> bool {
-    name.get(..DOCKER_DESKTOP_PREFIX.len())
-        .is_some_and(|p| p.eq_ignore_ascii_case(DOCKER_DESKTOP_PREFIX))
-}
-
 /// Registrations from an enumerated `Lxss` key; the default distro first, then registry order.
 /// Subkeys without a `DistributionName` are skipped.
 pub fn registrations(lxss: &Lxss) -> Vec<Distro> {
@@ -227,7 +200,10 @@ pub fn registrations(lxss: &Lxss) -> Vec<Distro> {
         .iter()
         .filter_map(|key| {
             let name = key.name.as_deref().filter(|n| !n.is_empty())?;
-            let is_default = lxss.default_guid.as_deref().is_some_and(|g| same_name(g, &key.guid));
+            let is_default = lxss
+                .default_guid
+                .as_deref()
+                .is_some_and(|g| wsl_id::same_name(g, &key.guid));
             Some(Distro {
                 name: name.to_owned(),
                 guid: Some(key.guid.clone()),
@@ -257,18 +233,11 @@ pub fn from_quiet_list(names: Vec<String>) -> Vec<Distro> {
         .collect()
 }
 
-/// Removes `docker-desktop*` and user-hidden distros. `hidden` holds environment ids (`wsl:Debian`) as in
-/// `[environments] hidden`; docker-desktop stays hidden regardless of that list.
+/// Removes the distros [`wsl_id::is_hidden`] hides; `hidden` is `[environments] hidden`.
 pub fn visible(distros: Vec<Distro>, hidden: &[String]) -> Vec<Distro> {
     distros
         .into_iter()
-        .filter(|d| !is_docker_desktop(&d.name))
-        .filter(|d| {
-            !hidden
-                .iter()
-                .filter_map(|id| distro_of_env_id(id))
-                .any(|h| same_name(h, &d.name))
-        })
+        .filter(|d| !wsl_id::is_hidden(&d.name, hidden))
         .collect()
 }
 
@@ -276,7 +245,7 @@ pub fn visible(distros: Vec<Distro>, hidden: &[String]) -> Vec<Distro> {
 /// otherwise stopped.
 pub fn apply_running(distros: &mut [Distro], running: &[String]) {
     for d in distros {
-        let is_running = running.iter().any(|r| same_name(r, &d.name));
+        let is_running = running.iter().any(|r| wsl_id::same_name(r, &d.name));
         d.state = if is_running {
             DistroState::Running
         } else {
@@ -290,7 +259,7 @@ pub fn apply_verbose(distros: &mut [Distro], rows: &[VerboseEntry]) {
     for d in distros {
         d.state = rows
             .iter()
-            .find(|r| same_name(&r.name, &d.name))
+            .find(|r| wsl_id::same_name(&r.name, &d.name))
             .map_or(DistroState::Unknown, |r| r.state);
     }
 }
@@ -377,7 +346,7 @@ pub fn distro_running(name: &str) -> Option<bool> {
 /// [`distro_running`] against `host`: one `list_running`, `None` when it fails.
 pub fn distro_running_on(host: &impl WslHost, name: &str) -> Option<bool> {
     let bytes = host.list_running().ok()?;
-    Some(parse_list_quiet(&bytes).iter().any(|n| same_name(n, name)))
+    Some(parse_list_quiet(&bytes).iter().any(|n| wsl_id::same_name(n, name)))
 }
 
 /// Queries running state with exactly one `wsl.exe -l --running -q` (none when there is nothing to
@@ -406,9 +375,6 @@ pub fn refresh_running(host: &impl WslHost, distros: &mut [Distro]) -> Result<()
 
 /// UNC host names under which Windows exposes WSL distro file systems.
 const UNC_PREFIXES: [&str; 2] = ["//wsl.localhost/", "//wsl$/"];
-
-/// Default automount root when `/etc/wsl.conf` has no `[automount] root`.
-pub const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";
 
 /// Why a path cannot be converted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -463,7 +429,7 @@ pub struct GuestLocation {
 impl GuestLocation {
     /// `wsl:<distro>`.
     pub fn env_id(&self) -> String {
-        env_id(&self.distro)
+        rail::wsl_env_id(&self.distro)
     }
 }
 
@@ -533,7 +499,7 @@ pub fn guest_path(path: &str, distro: &str) -> Option<String> {
         return Some(path.to_owned());
     }
     unc_to_guest(path)
-        .filter(|loc| same_name(&loc.distro, distro))
+        .filter(|loc| wsl_id::same_name(&loc.distro, distro))
         .map(|loc| loc.path)
 }
 
@@ -609,7 +575,7 @@ pub fn windows_to_linux(path: &str, distro: &str, automount_root: &str) -> Resul
         return Ok(path.to_owned());
     }
     if let Some(loc) = unc_to_guest(path) {
-        return if same_name(&loc.distro, distro) {
+        return if wsl_id::same_name(&loc.distro, distro) {
             Ok(loc.path)
         } else {
             Err(PathError::ForeignDistro(loc.distro))

@@ -16,7 +16,7 @@ mod sys;
 mod writer;
 
 #[cfg(test)]
-mod memfs;
+pub(crate) mod memfs;
 #[cfg(test)]
 mod tests;
 
