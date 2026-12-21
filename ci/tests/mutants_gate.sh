@@ -24,6 +24,19 @@ out=""
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [[ ${args[i]} == --output ]] && out=${args[i + 1]}; done
 echo "$*" >"$out/stub-args"
+if [[ -n ${STUB_TOTAL:-} ]]; then
+    mkdir -p "$out/mutants.out"
+    jq -n --argjson count "$STUB_TOTAL" '[range($count) | {}]' >"$out/mutants.out/mutants.json"
+fi
+if [[ -n ${STUB_PROGRESS_LOG:-} ]]; then
+    printf '{"total_mutants":1}\n' >"$out/mutants.out/outcomes.json"
+    # The child doesn't finish until the log proves the reporter tracked a partial result live.
+    for ((i = 0; i < 250; i++)); do
+        grep -Fq 'mutants-progress: 1 of 3 checked' "$STUB_PROGRESS_LOG" && break
+        sleep 0.02
+    done
+    grep -Fq 'mutants-progress: 1 of 3 checked' "$STUB_PROGRESS_LOG" || exit 98
+fi
 if [[ -n ${STUB_OUTCOMES:-} ]]; then
     mkdir -p "$out/mutants.out"
     cp "$STUB_OUTCOMES" "$out/mutants.out/outcomes.json"
@@ -69,13 +82,36 @@ grep -q -- '--in-diff .* --package foo' "$work/o$n/stub-args" || check "pr: --in
 grep -q -- '--jobs 2' "$work/o$n/stub-args" || check "pr: --jobs 2 missing"
 
 # shard mode: results are published on 0, 2 and 3; anything else fails the shard.
-gate "shard clean" 0 0 caught-only shard --shard 0/8
+STUB_TOTAL=3 gate "shard clean" 0 0 caught-only shard --shard 0/8
+grep -Fq 'mutants-progress: 3 of 3 checked' "$work/log$n" || check "a successful shard did not log its count"
+STUB_TOTAL=0 gate "shard empty" 0 0 - shard --shard 0/8
+grep -Fq 'mutants-progress: 0 of 0 checked' "$work/log$n" || check "an empty shard did not log 0 of 0"
 gate "shard missed (exit 2)" 0 2 timeout-missed shard --shard 0/8
 gate "shard timeouts (exit 3)" 0 3 caught-timeout shard --shard 0/8
-gate "shard baseline failing (exit 4)" 1 4 - shard --shard 0/8
+STUB_TOTAL=3 gate "shard baseline failing (exit 4)" 1 4 - shard --shard 0/8
+grep -Fq 'mutants-progress: 0 of 3 checked' "$work/log$n" || check "a failed baseline was counted as a mutant"
 gate "shard internal (exit 70)" 1 70 - shard --shard 0/8
 gate "shard args" 0 0 caught-only shard --shard 3/8 --sharding round-robin --no-shuffle
 grep -q -- '--shard 3/8 --sharding round-robin --no-shuffle' "$work/o$n/stub-args" || check "shard: arguments not passed: $(cat "$work/o$n/stub-args")"
+
+# Exercise the same runner with a short interval, and require a partial count before the child can exit.
+mkdir -p "$work/live"
+# The stub deliberately reads the append-only progress log while its parent writes it.
+# shellcheck disable=SC2094
+if ! (cd "$work" && PATH="$work/bin:$PATH" STUB_TOTAL=3 STUB_PROGRESS_LOG="$work/live.log" \
+    STUB_OUTCOMES="$fx/caught-only.json" python3 - "$root/ci/mutants-progress.py" "$work/live" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+
+run = runpy.run_path(sys.argv[1])["run"]
+output = Path(sys.argv[2])
+sys.exit(run(output / "mutants.out", ["cargo", "mutants", "--output", str(output)], interval=0.02))
+PY
+) >"$work/live.log" 2>&1; then
+    check "shard did not report progress while running ($(cat "$work/live.log"))"
+fi
+grep -Fq 'mutants-progress: 3 of 3 checked' "$work/live.log" || check "live shard did not log its final count"
 
 # usage
 n=$((n + 1))
