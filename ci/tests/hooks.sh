@@ -76,6 +76,19 @@ commit_refused "$repo" "a duplicate AC id" "AC-FX-01 is defined 2 times"
 
 tr -d '\r' <"$repo/THIRD-PARTY-NOTICES" >"$work/lf" && cp "$work/lf" "$repo/THIRD-PARTY-NOTICES"
 commit_refused "$repo" "a byte-exact file rewritten with LF endings" "lost all 2 CRs"
+
+# The attributes in the index, not an unstaged edit, determine whether the staged blob is byte-exact.
+cp "$work/lf" "$repo/THIRD-PARTY-NOTICES"
+git -C "$repo" add THIRD-PARTY-NOTICES
+: >"$repo/.gitattributes"
+if git -C "$repo" commit -q -m "unstaged attributes" 2>"$work/err"; then
+    bad "unstaged attributes allowed a CR-stripped staged file"
+    git -C "$repo" reset -q --hard HEAD~1
+elif ! grep -q "lost all 2 CRs" "$work/err"; then
+    bad "unstaged attributes: refusal did not identify lost CRs: $(cat "$work/err")"
+fi
+git -C "$repo" reset -q --hard HEAD
+
 printf 'more\n' >>"$repo/THIRD-PARTY-NOTICES"
 git -C "$repo" commit -q -am "notices grow" 2>"$work/err" || bad "an edit keeping the CRs was refused: $(cat "$work/err")"
 

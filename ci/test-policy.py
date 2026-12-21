@@ -13,8 +13,8 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    (`from_mode(0o5xx)` and other modes without owner write, `set_readonly(true)`) unless the file checks
                    for root (`is_root`, `geteuid`, `getuid`): CI runs the unit tier as root, which ignores them
                    (docs/RULES.md `root-assumption`, wave20's files_tests.rs)
-  no-long-sleep    no test source (crates/*/tests, `*_tests.rs`/`tests.rs` under src, the testkit) sleeps a literal over
-                   100 ms (AGENTS.md: use an injected clock or wait for the event)
+  no-long-sleep    no test source (crates/*/tests, `*_tests.rs`/`tests.rs` under src, the testkit, inline `#[cfg(test)]`
+                   modules and `#[test]` functions) sleeps a literal over 100 ms (AGENTS.md: use an injected clock)
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
@@ -25,6 +25,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from e2e_acs import block_end
 
 ROOT = Path(__file__).resolve().parent.parent
 RETRIES_TOML = re.compile(r"^\s*retries\s*=\s*(.+?)\s*(#.*)?$")
@@ -78,9 +80,26 @@ def check_unit_root_safe(root: Path, files: list[Path]) -> list[str]:
 
 
 def test_sources(root: Path) -> list[Path]:
-    files = set(root.glob("crates/*/tests/**/*.rs")) | set(root.glob("crates/zookeepr-testkit/src/**/*.rs"))
-    files |= {p for p in root.glob("crates/*/src/**/*.rs") if p.name == "tests.rs" or p.name.endswith("_tests.rs")}
-    return sorted(files)
+    return sorted(set(root.glob("crates/*/tests/**/*.rs")) | set(root.glob("crates/*/src/**/*.rs")))
+
+
+# Hide comments and strings before counting braces, keeping offsets and newlines for diagnostics. Raw Rust strings
+# can contain quotes and braces; character literals must not consume lifetime annotations.
+RUST_NONCODE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?\*/|(?:br|r)(?P<hash>#{0,255})"[\s\S]*?"(?P=hash)'
+    r'|b?"(?:\\.|[^"\\])*"|b?\'(?:\\.|[^\'\\\n])\''
+)
+INLINE_TEST = re.compile(
+    r'#\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]'
+    r'(?:\s|#\[[^\]]*\])*'
+    r'(?:pub(?:\([^)]*\))?\s+)?(?:mod\s+\w+\s*\{|(?:async\s+)?fn\s+\w+\s*'
+    r'(?:<[^{};]*>)?\s*\([^{};]*\)[^{};]*\{)'
+)
+
+
+def inline_test_ranges(text: str) -> list[tuple[int, int]]:
+    masked = RUST_NONCODE.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+    return [(m.start(), block_end(masked, m.end() - 1)) for m in INLINE_TEST.finditer(masked)]
 
 
 def check_no_long_sleep(root: Path, files: list[Path]) -> list[str]:
@@ -88,15 +107,22 @@ def check_no_long_sleep(root: Path, files: list[Path]) -> list[str]:
     for path in files:
         text = path.read_text(encoding="utf-8")
         consts = {name: millis(unit, num) for name, unit, num in DURATION_CONST.findall(text)}
-        lines = text.splitlines()
+        lines = text.splitlines(keepends=True)
+        rel = path.relative_to(root)
+        full_test = "tests" in rel.parts or rel.parts[1] == "zookeepr-testkit" or \
+            path.name == "tests.rs" or path.name.endswith("_tests.rs")
+        ranges = [] if full_test else inline_test_ranges(text)
+        offset = 0
         for i, line in enumerate(lines):
-            found = [millis(u, n) for u, n in LONG_SLEEP.findall(line)]
-            found += [consts[name] for name in SLEEP_NAMED.findall(line) if name in consts]
-            for ms in found:
-                if ms > 100 and not exempt(lines, i, "sleep"):
+            found = [(m.start(), millis(*m.groups())) for m in LONG_SLEEP.finditer(line)]
+            found += [(m.start(), consts[m.group(1)]) for m in SLEEP_NAMED.finditer(line) if m.group(1) in consts]
+            for pos, ms in found:
+                in_test = full_test or any(start <= offset + pos < end for start, end in ranges)
+                if in_test and ms > 100 and not exempt(lines, i, "sleep"):
                     problems.append(
                         f"no-long-sleep: {path.relative_to(root)}:{i + 1}: sleeps {ms} ms (over 100 ms): advance the "
                         "injected clock or wait for the event (AGENTS.md Tests)")
+            offset += len(line)
     return problems
 
 
@@ -217,7 +243,16 @@ def selftest() -> int:
 
         (src / "x_tests.rs").write_text("fn t() {\n    sleep(Duration::from_millis(100));\n"
                                         "    thread::sleep(Duration::from_millis(1_500));\n}\n")
-        (src / "prod.rs").write_text("fn backoff() { sleep(Duration::from_secs(5)); }\n")
+        (src / "prod.rs").write_text(
+            "fn backoff() { sleep(Duration::from_secs(5)); }\n"
+            "#[cfg(test)]\nmod tests {\n"
+            "    fn helper() { let s = \"}\"; sleep(Duration::from_secs(1)); }\n"
+            "}\n"
+            "#[test]\nfn inline_test() {\n"
+            "    thread::sleep(Duration::from_millis(101));\n}\n"
+            "fn backoff_again() { sleep(Duration::from_secs(5)); } #[test] fn short() { sleep(Duration::from_millis(1)); }\n"
+            "// #[test] fn fake() { sleep(Duration::from_secs(5)); }\n"
+        )
         (tests / "int_wait.rs").write_text("fn t() {\n    // sleep: bounds an orphaned helper\n"
                                            "    std::thread::sleep(std::time::Duration::from_secs(60));\n"
                                            "    sleep(Duration::from_secs(1));\n}\n"
@@ -226,7 +261,8 @@ def selftest() -> int:
                                            "fn u() {\n    thread::sleep(SETTLE);\n    thread::sleep(TICK);\n}\n")
         got = check_no_long_sleep(root, test_sources(root))
         where = sorted(re.search(r"(\S+:\d+):", p).group(1) for p in got)
-        want = ["crates/a/src/x_tests.rs:3", "crates/a/tests/int_wait.rs:4", "crates/a/tests/int_wait.rs:9"]
+        want = ["crates/a/src/prod.rs:4", "crates/a/src/prod.rs:8", "crates/a/src/x_tests.rs:3",
+                "crates/a/tests/int_wait.rs:4", "crates/a/tests/int_wait.rs:9"]
         if where != want:
             failures.append(f"no-long-sleep flagged {where}, expected {want}")
     for f in failures:
