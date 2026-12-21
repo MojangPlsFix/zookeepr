@@ -175,6 +175,15 @@ fn a_file_from_before_it_had_a_version_is_at_version_one() {
 }
 
 #[test]
+fn the_names_beside_a_file_and_its_envelope() {
+    let file = Path::new("/s/ui.json");
+    assert_eq!(bak_path(file), Path::new("/s/ui.json.bak"));
+    assert_eq!(tmp_path(file, 7), Path::new("/s/ui.json.tmp.7"));
+    assert!(has_envelope(br#"{"version":1}"#));
+    assert!(!has_envelope(br#"{"items":[]}"#));
+}
+
+#[test]
 fn quarantine_names_count_up() {
     let file = Path::new("/s/ui.json");
     assert_eq!(quarantine_name(file, 7, 0), Path::new("/s/ui.json.corrupt-7"));

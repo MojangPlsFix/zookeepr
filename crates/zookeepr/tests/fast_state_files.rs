@@ -242,10 +242,17 @@ fn a_newer_workspace_is_refused_and_left_as_it_is() {
             fs::write(bak_path(&file), bak).unwrap();
             let before = dir.files();
             let refused = open_workspace(file).err();
-            assert!(
-                matches!(refused, Some(OpenError::Load(LoadError::TooNew { .. }))),
-                "{what}: {refused:?}"
-            );
+            let Some(OpenError::Load(err @ LoadError::TooNew { .. })) = &refused else {
+                panic!("{what}: {refused:?}");
+            };
+            // A higher version is told apart from values this build does not know at its own.
+            let said = err.to_string();
+            let by = if what == "a higher version" {
+                "has version 3, this build supports up to 2"
+            } else {
+                "(version 2) holds data of a newer build"
+            };
+            assert!(said.contains(by), "{what}: {said}");
             assert_eq!(dir.files(), before, "{what}");
         }
     }

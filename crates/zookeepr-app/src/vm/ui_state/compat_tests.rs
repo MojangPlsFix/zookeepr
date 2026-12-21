@@ -119,10 +119,11 @@ fn an_older_file_migrates_instead_of_being_set_aside() {
 #[test]
 fn a_newer_file_is_left_as_it_is() {
     let current = String::from_utf8(fixture(StateFile::Ui, 1)).expect("utf-8");
-    for (from, to) in [
-        ("\"version\": 1", "\"version\": 2"),
-        ("\"zoom\": 2", "\"zoom\": 2, \"theme\": \"light\""),
-        ("\"width\": 300", "\"width\": 300, \"side\": \"right\""),
+    let by_value = "holds data of a newer build";
+    for (from, to, said) in [
+        ("\"version\": 1", "\"version\": 2", "version 2 is newer than 1"),
+        ("\"zoom\": 2", "\"zoom\": 2, \"theme\": \"light\"", by_value),
+        ("\"width\": 300", "\"width\": 300, \"side\": \"right\"", by_value),
     ] {
         let newer = current.replacen(from, to, 1);
         assert_ne!(newer, current, "{from} is not in the fixture");
@@ -136,7 +137,7 @@ fn a_newer_file_is_left_as_it_is() {
             let mut store = ui(&fs);
             let got = store.load(NOW);
             assert_eq!(got.source, Source::Refused, "{to} {primary:?}");
-            assert!(got.problems.iter().any(|p| p.contains("newer")), "{:?}", got.problems);
+            assert!(got.problems.iter().any(|p| p.contains(said)), "{:?}", got.problems);
             let err = store.save(&got.state, NOW).expect_err("blocked");
             assert_eq!(err.stage, Stage::Blocked);
             assert_eq!(fs.names(), before);
