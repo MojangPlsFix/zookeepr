@@ -147,17 +147,19 @@ fn agent_resumes_from_the_table_never_the_stored_argv() {
             cwd: "/w".into()
         })
     );
-    for unknown in ["", "x; touch pwned"] {
-        assert_eq!(
-            decide(&agent(3, "claude", unknown, 0), &Fake::new(&["/w"])),
-            Decision::Respawn(Respawn::Agent {
-                harness: Harness::Claude,
-                session: None,
-                cwd: "/w".into()
-            })
-        );
-    }
+    assert_eq!(
+        decide(&agent(3, "claude", "", 0), &Fake::new(&["/w"])),
+        Decision::Respawn(Respawn::Agent {
+            harness: Harness::Claude,
+            session: None,
+            cwd: "/w".into()
+        })
+    );
     for (harness, bad) in [
+        ("claude", "x; touch pwned"),
+        ("claude", &U[..35]),
+        ("omp", ""),
+        ("pi", ""),
         ("pi", U.to_uppercase().as_str()),
         ("codex", "../x"),
         ("codex", &U[..35]),
@@ -193,6 +195,25 @@ fn agent_runs_in_its_start_cwd_else_its_worktree() {
     };
     assert_eq!(cwd(&Fake::new(&["/w", "/w/sub"])), "/w");
     assert_eq!(decide(&codex, &loose), Decision::Stop(WORKTREE_MISSING));
+
+    let mut fresh_claude = agent(3, "claude", "", 0);
+    fresh_claude.start_cwd = EnvPath("/w/sub".into());
+    assert_eq!(
+        decide(&fresh_claude, &Fake::new(&["/w", "/w/sub"])),
+        Decision::Respawn(Respawn::Agent {
+            harness: Harness::Claude,
+            session: None,
+            cwd: "/w/sub".into()
+        })
+    );
+    assert_eq!(
+        decide(&fresh_claude, &Fake::new(&["/w"])),
+        Decision::Respawn(Respawn::Agent {
+            harness: Harness::Claude,
+            session: None,
+            cwd: "/w".into()
+        })
+    );
 }
 
 #[test]

@@ -25,7 +25,7 @@ pub const SAFE_MODE: &str = "safe_mode";
 pub const DISABLED: &str = "resume_disabled";
 pub const WORKTREE_MISSING: &str = "worktree_missing";
 pub const STILL_RUNNING: &str = "still_running";
-/// A non-Claude stored session id is not a canonical UUID (or the harness is unknown): it is never put in an argv.
+/// A nonempty stored session id is not a canonical UUID (or the harness is unknown): it is never put in an argv.
 pub const SESSION_INVALID: &str = "session_invalid";
 /// A second Codex terminal without a captured id in the same worktree: `resume --last` would guess the same one.
 pub const SESSION_AMBIGUOUS: &str = "session_ambiguous";
@@ -77,7 +77,7 @@ impl Respawn {
 /// How a [`Respawn::Agent`] with the stored `session` starts (Agent decisions 2026-12-21, retest 5): through its harness's
 /// resume of that id while its session file is there (`on_disk` `Some(true)`) or zookeepr cannot tell (`None`);
 /// as a fresh session when the file is gone (`Some(false)`); without an id, Codex's latest session in the worktree
-/// (D40). Claude's caller selects a fresh session when there is no usable id.
+/// (D40). Claude's caller selects a fresh session when its id is empty.
 pub fn agent_start(session: Option<&str>, on_disk: Option<bool>) -> Kind<'_> {
     match (session, on_disk) {
         (Some(_), Some(false)) => Kind::New { prompt: None },
@@ -223,17 +223,12 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
             let Some(harness) = Harness::from_key(harness) else {
                 return Decision::Stop(SESSION_INVALID);
             };
-            let session = match session_id.as_str() {
-                id if is_uuid(id) => Some(id.to_owned()),
-                _ if harness == Harness::Claude => None,
-                "" if harness == Harness::Codex => None,
+            let (session, cwds) = match (harness, session_id.as_str()) {
+                // A guess is made in the worktree, keeping two panes off one guessed session.
+                (Harness::Codex, "") => (None, [Some(worktree), None]),
+                (Harness::Claude, "") => (None, [start, Some(worktree)]),
+                (_, id) if is_uuid(id) => (Some(id.to_owned()), [start, Some(worktree)]),
                 _ => return Decision::Stop(SESSION_INVALID),
-            };
-            // A guess is made in the worktree, the scope that keeps two panes off one guessed session.
-            let cwds = match session {
-                Some(_) => [start, Some(worktree)],
-                None if harness == Harness::Codex => [Some(worktree), None],
-                None => [start, Some(worktree)],
             };
             let Some(cwd) = cwds.into_iter().flatten().find(|p| world.is_dir(p)) else {
                 return Decision::Stop(WORKTREE_MISSING);
