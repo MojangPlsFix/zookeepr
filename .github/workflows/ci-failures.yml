@@ -1,0 +1,46 @@
+# Recurring CI failures (AC-BUILD-29, docs/RULES.md): ci/ci-failures.py groups the failed jobs, steps and tests of the
+# last 100 ci.yml runs by mistake class and opens or updates an issue "recurring CI failure: <class>" for every class
+# seen in two or more runs that docs/RULES.md pairs with no enforcer. Weekly, and after a ci.yml run on `main`
+# fails. Read-only on the code; it writes issues only. `just ci-lint` guards its shape (rule `ci-failures-shape`,
+# ci/ci_lint_nightly.py).
+name: ci-failures
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-failures-issues
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  recurring:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: recurring failure classes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 ci/ci-failures.py --selftest
+          python3 ci/ci-failures.py --runs 100 --issues >>"$GITHUB_STEP_SUMMARY"

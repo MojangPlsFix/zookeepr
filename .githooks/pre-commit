@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# pre-commit (docs/RULES.md): the seconds-fast checks of what this commit contains. `.githooks/pre-merge-commit` runs
+# it for merges too. SKIP_ZK_HOOKS=1 skips it; CI runs every check anyway.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+
+staged=$(git diff --cached --name-only --diff-filter=ACMRT)
+
+# Byte-exact files (`-text` in .gitattributes: licence texts, fixtures, THIRD-PARTY-NOTICES) keep their CRs: a tool
+# that rewrote one with LF endings leaves none where HEAD had some (wave21's stale notices, docs/RULES.md).
+while IFS= read -r path; do
+    [[ -n $path && $(git check-attr text -- "$path") == *": text: unset" ]] || continue
+    before=$({ git cat-file blob "HEAD:$path" 2>/dev/null || true; } | tr -cd '\r' | wc -c)
+    after=$(git cat-file blob ":$path" | tr -cd '\r' | wc -c)
+    if ((before > 0 && after == 0)); then
+        fail "$path is byte-exact (-text) but lost all $before CRs: a tool rewrote its line endings; restore it (\`git checkout HEAD -- $path\`) or regenerate it (\`just notices\` for THIRD-PARTY-NOTICES)"
+    fi
+done <<<"$staged"
+
+# Check the index, not unstaged working-tree edits. Git's private index also works in linked worktrees.
+snapshot=$(mktemp -d)
+trap 'rm -rf "$snapshot"' EXIT
+git checkout-index --all --prefix="$snapshot/"
+drop_git_env
+cd "$snapshot"
+git init -q
+git add -f -A
+
+if grep -q '\.rs$' <<<"$staged"; then
+    echo "zk-hooks: $hook: cargo fmt --all -- --check" >&2
+    cargo fmt --all -- --check || fail "unformatted Rust (diff above): run \`just fmt\` and stage the result"
+fi
+run "$python" ci/file-size-check.py
+run "$python" ci/ac-ids-check.py
+if grep -q -E '^(\.github/|justfile$|ci/ci-lint\.py$|ci/ci_lint_[a-z_]+\.py$)' <<<"$staged"; then
+    run env CI_LINT_REQUIRE_ACTIONLINT=1 "$python" ci/ci-lint.py
+fi

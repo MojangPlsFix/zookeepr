@@ -9,6 +9,13 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    the justfile or a ci/ script (a flaky test is fixed, never retried)
   fast-no-testkit  no `fast_*` test target (the mutation suite, which runs per mutant) names `zookeepr_testkit`, in its
                    root file or in the modules under the directory of the same stem
+  unit-root-safe   no unit-tier source (crates/*/src, `fast_*` targets) makes IO fail through permission bits
+                   (`from_mode(0o5xx)` and other modes without owner write, `set_readonly(true)`) unless the file checks
+                   for root (`is_root`, `geteuid`, `getuid`): CI runs the unit tier as root, which ignores them
+                   (docs/RULES.md `root-assumption`, wave20's files_tests.rs)
+  no-long-sleep    no test source (crates/*/tests, `*_tests.rs`/`tests.rs` under src, the testkit) sleeps a literal over
+                   100 ms (AGENTS.md: use an injected clock or wait for the event)
+  Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
@@ -24,6 +31,73 @@ RETRIES_TOML = re.compile(r"^\s*retries\s*=\s*(.+?)\s*(#.*)?$")
 RETRIES_FLAG = re.compile(r"--retries\b|\bNEXTEST_RETRIES\b")
 # The checker itself and ci-lint name the flag in order to forbid it.
 FLAG_EXEMPT = {"ci/test-policy.py", "ci/ci-lint.py"}
+# A mode whose owner digit lacks the write bit (0o555, 0o500, 0o000, 0o444, 0o1555), or a read-only flag.
+READ_ONLY = re.compile(r"from_mode\(\s*0o[0-7]?[0145][0-7]{2}\s*\)|set_readonly\(\s*true\s*\)")
+ROOT_CHECK = re.compile(r"\bis_root\b|\bgeteuid\b|\bgetuid\b")
+DURATION = r"(?:std::time::)?Duration::from_(secs|millis)\(\s*([\d_]+)\s*\)"
+LONG_SLEEP = re.compile(rf"sleep\(\s*{DURATION}")
+DURATION_CONST = re.compile(rf"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*(?:std::time::)?Duration\s*=\s*{DURATION}")
+SLEEP_NAMED = re.compile(r"sleep\(\s*([A-Z][A-Z0-9_]*)\s*\)")
+
+
+def millis(unit: str, num: str) -> int:
+    return int(num.replace("_", "")) * (1000 if unit == "secs" else 1)
+
+
+def exempt(lines: list[str], i: int, tag: str) -> bool:
+    """`// <tag>: <reason>` on line i (0-based) or the line above."""
+    pat = re.compile(rf"//\s*{tag}:\s*\S")
+    return bool(pat.search(lines[i]) or (i > 0 and pat.search(lines[i - 1])))
+
+
+def unit_tier_files(root: Path, metadata: dict) -> list[Path]:
+    files = sorted(root.glob("crates/*/src/**/*.rs"))
+    for _, src in fast_targets(metadata):
+        files.append(src)
+        if src.with_suffix("").is_dir():
+            files += sorted(src.with_suffix("").rglob("*.rs"))
+    return files
+
+
+def check_unit_root_safe(root: Path, files: list[Path]) -> list[str]:
+    problems = []
+    for path in files:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if not READ_ONLY.search(text) or ROOT_CHECK.search(text):
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if READ_ONLY.search(line) and not exempt(lines, i, "root-safe"):
+                problems.append(
+                    f"unit-root-safe: {path.relative_to(root)}:{i + 1}: makes IO fail through permission bits, which "
+                    "root ignores (CI runs unit tests as root): put a file where the dir belongs or inject the error; "
+                    "else guard with is_root()")
+    return problems
+
+
+def test_sources(root: Path) -> list[Path]:
+    files = set(root.glob("crates/*/tests/**/*.rs")) | set(root.glob("crates/zookeepr-testkit/src/**/*.rs"))
+    files |= {p for p in root.glob("crates/*/src/**/*.rs") if p.name == "tests.rs" or p.name.endswith("_tests.rs")}
+    return sorted(files)
+
+
+def check_no_long_sleep(root: Path, files: list[Path]) -> list[str]:
+    problems = []
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        consts = {name: millis(unit, num) for name, unit, num in DURATION_CONST.findall(text)}
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            found = [millis(u, n) for u, n in LONG_SLEEP.findall(line)]
+            found += [consts[name] for name in SLEEP_NAMED.findall(line) if name in consts]
+            for ms in found:
+                if ms > 100 and not exempt(lines, i, "sleep"):
+                    problems.append(
+                        f"no-long-sleep: {path.relative_to(root)}:{i + 1}: sleeps {ms} ms (over 100 ms): advance the "
+                        "injected clock or wait for the event (AGENTS.md Tests)")
+    return problems
 
 
 def check_no_retries(root: Path) -> list[str]:
@@ -126,6 +200,35 @@ def selftest() -> int:
         flagged = sorted(re.search(r"`(\w+)`", p).group(1) for p in got)
         if flagged != ["fast_bad", "fast_deep"]:
             failures.append(f"fast-no-testkit flagged {flagged}, expected ['fast_bad', 'fast_deep']")
+
+        src = root / "crates/a/src"
+        src.mkdir(parents=True)
+        (src / "chmod.rs").write_text("fn t() {\n    set_permissions(p, Permissions::from_mode(0o555));\n}\n")
+        (src / "guarded.rs").write_text("fn t() {\n    if is_root() { return; }\n    from_mode(0o000);\n}\n")
+        (src / "private.rs").write_text("fn t() {\n    from_mode(0o600);\n    from_mode(0o700);\n}\n")
+        (src / "readonly.rs").write_text("fn t() {\n    // root-safe: only reads the mode back\n"
+                                         "    perms.set_readonly(true);\n    perms.set_readonly(true);\n}\n")
+        (tests / "fast_ok/sub.rs").write_text("fn f() { from_mode(0o1500); }\n")
+        got = check_unit_root_safe(root, unit_tier_files(root, meta))
+        where = sorted(re.search(r"(\S+:\d+):", p).group(1) for p in got)
+        want = ["crates/a/src/chmod.rs:2", "crates/a/src/readonly.rs:4", "crates/a/tests/fast_ok/sub.rs:1"]
+        if where != want:
+            failures.append(f"unit-root-safe flagged {where}, expected {want}")
+
+        (src / "x_tests.rs").write_text("fn t() {\n    sleep(Duration::from_millis(100));\n"
+                                        "    thread::sleep(Duration::from_millis(1_500));\n}\n")
+        (src / "prod.rs").write_text("fn backoff() { sleep(Duration::from_secs(5)); }\n")
+        (tests / "int_wait.rs").write_text("fn t() {\n    // sleep: bounds an orphaned helper\n"
+                                           "    std::thread::sleep(std::time::Duration::from_secs(60));\n"
+                                           "    sleep(Duration::from_secs(1));\n}\n"
+                                           "const SETTLE: Duration = Duration::from_millis(1800);\n"
+                                           "const TICK: Duration = Duration::from_millis(20);\n"
+                                           "fn u() {\n    thread::sleep(SETTLE);\n    thread::sleep(TICK);\n}\n")
+        got = check_no_long_sleep(root, test_sources(root))
+        where = sorted(re.search(r"(\S+:\d+):", p).group(1) for p in got)
+        want = ["crates/a/src/x_tests.rs:3", "crates/a/tests/int_wait.rs:4", "crates/a/tests/int_wait.rs:9"]
+        if where != want:
+            failures.append(f"no-long-sleep flagged {where}, expected {want}")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -137,7 +240,10 @@ def selftest() -> int:
 def main() -> int:
     if "--selftest" in sys.argv[1:]:
         return selftest()
-    problems = check_no_retries(ROOT) + check_fast_no_testkit(cargo_metadata(ROOT))
+    metadata = cargo_metadata(ROOT)
+    problems = check_no_retries(ROOT) + check_fast_no_testkit(metadata)
+    problems += check_unit_root_safe(ROOT, unit_tier_files(ROOT, metadata))
+    problems += check_no_long_sleep(ROOT, test_sources(ROOT))
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:

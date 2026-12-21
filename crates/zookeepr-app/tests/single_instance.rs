@@ -57,7 +57,7 @@ fn hold_helper() {
     let mut out = std::io::stdout();
     writeln!(out, "{HELD}").expect("holder: stdout");
     out.flush().expect("holder: stdout");
-    // Killed by the test long before this ends; the deadline only bounds an orphaned holder.
+    // sleep: killed by the test long before this ends; the deadline only bounds an orphaned holder.
     std::thread::sleep(Duration::from_secs(60));
     drop(lock);
 }
