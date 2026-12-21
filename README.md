@@ -80,14 +80,15 @@ Screenshots come from the UI test harness at 2x, with its fixture data (`just si
 | omp | `Ctrl+Shift+4` | `omp --session-id <id>` |
 | Pi | `Ctrl+Shift+5` | `pi --session-id <id>` |
 
-Status comes from OSC 7501, the open status protocol these agents speak; any program that prints it gets a status, and anything else runs as a plain terminal. Coming from another tool: [Orca](https://github.com/stablyai/orca) is a full agent IDE (chat, diffs, browser, bots, mobile) where zookeepr is only terminals, worktrees and status; [Herdr](https://github.com/herdrdev/herdr-app), zookeepr's closest relative and the source of some of its code, also runs on macOS and remote machines, while zookeepr focuses on Windows with WSL and Linux and resumes agents after a reboot; tmux works everywhere over SSH but has no idea what an agent is doing.
+Status uses [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status), the open Program Status Protocol
+[written by Mitchell Hashimoto](https://mitchellh.com/writing/program-status-osc7501). zookeepr shows valid root
+status reports. Other programs still run in terminals.
 
 ## Status and roadmap
 
 **Alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/). Inspired by [Herdr](https://github.com/herdrdev/herdr-app) and [Orca](https://github.com/stablyai/orca).
 
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
-- Releases are not code-signed yet (the one-line installs avoid SmartScreen's prompt; see [Install](#install)).
 - The Linux app needs a Vulkan driver and `libxkbcommon-x11`, also on Wayland.
 - Screen contents are not saved: a resumed agent redraws its own history.
 - Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: scrollback search, clickable plain URLs, saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
@@ -106,7 +107,10 @@ Paste this into PowerShell (no admin rights needed):
 irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
 ```
 
-It downloads the latest release and its `SHA256SUMS`, checks the zip against it, copies the files to `%LOCALAPPDATA%\Programs\zookeepr`, adds zookeepr to the Start menu and to Settings › Apps › Installed apps, and starts it. Nothing it downloads carries the browser's download mark, so Windows shows no SmartScreen prompt. It stops if zookeepr is running. It does not touch `PATH`. For a specific version, or to put zookeepr on your `PATH`:
+It downloads the latest release and its `SHA256SUMS`, checks the zip against it, copies the files to
+`%LOCALAPPDATA%\Programs\zookeepr`, adds zookeepr to the Start menu and Settings › Apps › Installed apps, and starts it.
+It stops if zookeepr is running and does not touch `PATH`. Signing is not required for this installer.
+For a specific version, or to put zookeepr on your `PATH`:
 
 ```powershell
 & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.2 -AddToPath
@@ -126,7 +130,9 @@ On Linux: `u=https://github.com/MojangPlsFix/zookeepr/releases/latest/download; 
 
 **From the zip.** Download `zookeepr-<version>-windows-x86_64.zip` and `SHA256SUMS` from the [Releases](../../releases) page, unzip, and run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip when the zip and `SHA256SUMS` sit beside the script or beside the unzipped folder; from a bare unzipped folder it installs without a check and says so. The unzipped folder also runs as it is: start `zookeepr-app.exe`, keeping the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
 
-**SmartScreen (zip only).** Releases are not code-signed yet, so for files downloaded with a browser Windows may say "Windows protected your PC" when you start `zookeepr-app.exe` or `install.ps1`. Check the zip's hash against `SHA256SUMS` first, then choose **More info › Run anyway**. If the warning shows for every file, unblock the zip before unzipping (file Properties › Unblock, or `Unblock-File .\zookeepr-<version>-windows-x86_64.zip`). Antivirus tools may also look closely at the unsigned executables; that is the same cause.
+**Unsigned Windows builds.** Windows may warn when you open a browser-downloaded build. Check the zip against
+`SHA256SUMS`. The PowerShell installer does not guarantee that Windows security settings or workplace policies
+will allow an unsigned app to run.
 
 **Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the session hooks it added to your agents' configs (also in WSL), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking).
 

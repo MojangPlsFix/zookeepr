@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zookeepr · Agents run wild. You hold the keys.</title>
-<meta name="description" content="Agents run wild. You hold the keys. A terminal multiplexer: run Claude Code, Codex, omp and Pi in real terminals, grouped by project and git worktree. See which agent is working, blocked or done, and get them back after a reboot. Windows with WSL, and Linux.">
+<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp and Pi in terminals grouped by project and Git worktree. See reported agent status and resume eligible sessions after a reboot. Windows with WSL and Linux.">
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="zookeepr">
 <meta property="og:description" content="Agents run wild. You hold the keys. A terminal multiplexer for coding agents. Windows with WSL, and Linux.">
@@ -37,7 +37,7 @@
         <p class="eyebrow"><span class="dot" aria-hidden="true"></span>v0.1 alpha · Windows + WSL · Linux</p>
         <h1 id="title">See which agent needs you.</h1>
         <p class="tagline">Agents run wild. You hold the keys.</p>
-        <p class="lede">zookeepr runs <strong>Claude Code, Codex, omp and Pi</strong> in real terminals, sorted by project and git worktree. Every agent is marked working, blocked or done, and comes back in the same session after a reboot.</p>
+        <p class="lede">Run <strong>Claude Code, Codex, omp and Pi</strong> in real terminals, grouped by project and Git worktree. See the status agents report and pick up eligible sessions after a reboot.</p>
       </div>
       <ul class="hero-side" aria-label="Works with">
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-claude"/></svg>Claude Code<kbd>Ctrl+Shift+2</kbd></li>
@@ -52,7 +52,7 @@
         <button role="tab" aria-selected="false" data-os="linux"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-env-ubuntu"/></svg>Linux</button>
       </div>
       <div class="cmd" data-os="win">
-        <pre><span class="os">Windows 10 22H2 / 11, PowerShell</span><span class="p">PS&gt; </span>irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex</pre>
+        <pre><span class="os">Windows 10 22H2 / 11 x64, PowerShell</span><span class="p">PS&gt; </span>irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex</pre>
         <button class="copy" type="button" aria-label="Copy the Windows install command"><svg class="i cp" aria-hidden="true"><use href="assets/icons.svg#i-shell"/></svg><svg class="i ok" aria-hidden="true"><use href="assets/icons.svg#i-check"/></svg><span>Copy</span></button>
       </div>
       <div class="cmd" data-os="linux">
@@ -60,7 +60,8 @@
         <button class="copy" type="button" aria-label="Copy the Linux install command"><svg class="i cp" aria-hidden="true"><use href="assets/icons.svg#i-shell"/></svg><svg class="i ok" aria-hidden="true"><use href="assets/icons.svg#i-check"/></svg><span>Copy</span></button>
       </div>
       <div class="install-foot">
-        <span>Checks the download against <code>SHA256SUMS</code>.</span>
+        <span>Uses the latest published release. The script runs first, then checks the archive against <code>SHA256SUMS</code>. Windows builds are unsigned.</span>
+        <a href="https://github.com/MojangPlsFix/zookeepr#install">Install details</a>
         <a href="https://github.com/MojangPlsFix/zookeepr/releases">All releases</a>
       </div>
     </div>
@@ -175,7 +176,7 @@
         <li class="step" data-step="0"><span class="bar"></span><b>01</b><span class="k" style="background:var(--working)"></span>An agent works</li>
         <li class="step on" data-step="1"><span class="bar"></span><b>02</b><span class="k" style="background:var(--blocked)"></span>It needs you: badge, Attention row, notification</li>
         <li class="step" data-step="2"><span class="bar"></span><b>03</b><span class="k" style="background:var(--done)"></span>It is done, and so is the other one</li>
-        <li class="step" data-step="3"><span class="bar"></span><b>04</b><span class="k" style="background:var(--idle)"></span>After a reboot it is back in the same session</li>
+        <li class="step" data-step="3"><span class="bar"></span><b>04</b><span class="k" style="background:var(--idle)"></span>After a simulated reboot, a saved session resumes</li>
       </ol>
     </div>
   </div>
@@ -183,7 +184,7 @@
 
 <section class="what reveal" aria-label="What zookeepr is">
   <div class="wrap">
-    <p><strong>A terminal multiplexer for coding agents.</strong> Projects and their git worktrees down the side, real terminals in tabs, and a status for every agent you run.</p>
+    <p><strong>A terminal multiplexer for coding agents.</strong> Projects and their Git worktrees down the side, real terminals in tabs, and a status for agents that report one.</p>
   </div>
 </section>
 
@@ -191,15 +192,15 @@
   <div class="wrap">
     <div class="feat-head reveal">
       <div><p class="label">Features</p><h2 id="features-title">Small, and built around the agents.</h2></div>
-      <p>Every image here is the real app, rendered by its UI test harness from the same fixture data its tests use.</p>
+      <p>App screenshots are rendered from test fixtures. The paste example is an illustration.</p>
     </div>
     <div class="features">
       <article class="f reveal">
         <span class="n">01</span>
         <div class="txt">
           <h3>Windows and WSL, side by side</h3>
-          <p>Windows itself and every WSL distro sit in the rail on the left, each with its own projects, terminals and agents. Pick one, and the panel shows it.</p>
-          <p>Nothing to install inside WSL: the first connection copies zookeepr's small Linux core into the distro and checks it on every start.</p>
+          <p>Switch between Windows and your visible WSL distros in the left rail. Each environment has its own projects, terminals and agents.</p>
+          <p>No manual zookeepr setup inside WSL: the app deploys its Linux core on first connection and checks it on reconnect.</p>
         </div>
         <figure>
           <div class="pair">
@@ -212,12 +213,12 @@
       <article class="f flip reveal">
         <span class="n">02</span>
         <div class="txt">
-          <h3>Agents survive restarts and reboots</h3>
-          <p>Every terminal runs in a small PTY holder process, outside the window and the core. Close the window, update zookeepr or let it crash: the programs keep running.</p>
-          <p>After a reboot, agents come back in the same conversation, <code>claude --resume</code>, <code>codex resume</code>, <code>omp</code> or <code>pi --session-id</code>, and shells in their last directory. A small session hook in each harness's own config covers agents you started by hand.</p>
+          <h3>Keep terminals running across core updates</h3>
+          <p>A separate process holds the terminals, so closing the window or restarting the core normally leaves programs running.</p>
+          <p>A reboot ends the running programs. With recovery enabled, zookeepr reopens shells and resumes eligible saved agent sessions. Session hooks or a program’s own resume report can help restore agents you started by hand.</p>
         </div>
         <figure>
-          <img src="assets/resuming-crop.webp" width="536" height="290" alt="A Codex tab marked resuming after a restart, back in its session" loading="lazy" decoding="async">
+          <img src="assets/resuming-crop.webp" width="536" height="290" alt="A Codex tab marked resuming in the app" loading="lazy" decoding="async">
         </figure>
       </article>
 
@@ -225,8 +226,8 @@
         <span class="n">03</span>
         <div class="txt">
           <h3>Attention and notifications</h3>
-          <p>An agent that waits for you goes to the top of the panel with its question; one that finished stays there until you look. The rail counts them per environment.</p>
-          <p>When an agent you are not looking at is blocked, fails or finishes, a desktop notification says so. Clicking it opens the tab.</p>
+          <p>Reported blocks and unseen results appear in Attention. If an agent includes a message, the panel shows it with the status.</p>
+          <p>Eligible background events can show a desktop notification. Click it to open the corresponding tab.</p>
         </div>
         <figure>
           <div class="pair">
@@ -240,7 +241,7 @@
         <span class="n">04</span>
         <div class="txt">
           <h3>Usage meters</h3>
-          <p>Claude, Codex and Copilot usage in the rail, from 5-hour to weekly windows. The core reads the credentials those tools already have, never stores or refreshes them, and sends them only to the provider's own server.</p>
+          <p>The rail shows available Claude, Codex and Copilot usage. Claude and Codex can use existing local OAuth credentials without storing or refreshing them. Copilot uses an authenticated <code>gh</code> session or a local cache. Readings depend on the account and login method.</p>
         </div>
         <figure>
           <img src="assets/usage-popover.webp" width="370" height="300" alt="The usage popover: Claude, Codex and Copilot limits with reset times" loading="lazy" decoding="async">
@@ -251,12 +252,12 @@
         <span class="n">05</span>
         <div class="txt">
           <h3>Image paste and drag-drop</h3>
-          <p>Paste a screenshot into any agent. zookeepr saves it as a PNG next to the terminal, on the WSL side for a WSL tab, and pastes its path; Claude Code, Codex, omp and Pi attach it.</p>
-          <p>Files dropped on a terminal paste their paths, quoted for the shell or the agent in front, with <code>C:\x</code> turned into <code>/mnt/c/x</code> in WSL.</p>
+          <p>Paste an image to save a PNG on the terminal’s machine and insert its path. How the agent reads or attaches that file depends on the harness.</p>
+          <p>Drop files to paste their paths. zookeepr quotes them for the target and translates Windows drive paths using the WSL distro’s automount root.</p>
         </div>
         <figure>
           <div class="paste"><span class="dim">&gt;</span> why does the tab strip overflow here? ~/.local/state/zookeepr/files/t_3ed3ddda/image.png<span class="dim"> ▏</span></div>
-          <figcaption>What lands in the agent's prompt after <kbd>Ctrl+V</kbd> with an image on the clipboard.</figcaption>
+          <figcaption>Example of an image path inserted by <kbd>Ctrl+V</kbd>.</figcaption>
         </figure>
       </article>
 
@@ -264,9 +265,9 @@
         <span class="n">06</span>
         <div class="txt">
           <h3>Keyboard first</h3>
-          <p>Only <kbd>Ctrl+Shift</kbd> chords, <kbd>Ctrl+Tab</kbd> and the zoom keys are zookeepr's. Everything else reaches the program in the terminal, and every chord can be rebound.</p>
+          <p>App shortcuts mostly use <kbd>Ctrl+Shift</kbd>. By default <kbd>Ctrl+V</kbd> pastes, and <kbd>Ctrl+C</kbd> copies a selection or goes to the terminal if nothing is selected. App bindings can be changed.</p>
           <div class="keys">
-            <kbd>Ctrl+Shift+P</kbd><span>Command palette, with every action and its key</span>
+            <kbd>Ctrl+Shift+P</kbd><span>Command palette with actions and their bindings</span>
             <kbd>Ctrl+Shift+2</kbd><span>A Claude Code tab here (3 Codex, 4 omp, 5 Pi)</span>
             <kbd>Ctrl+Shift+O</kbd><span>Go to any session, across environments</span>
             <kbd>Ctrl+Shift+]</kbd><span>Next worktree</span>
@@ -280,16 +281,16 @@
       <article class="f reveal">
         <span class="n">07</span>
         <div class="txt">
-          <h3>Tiny and fast</h3>
-          <p>Rust, <a href="https://github.com/ghostty-org/ghostty">libghostty-vt</a> for the terminal and <a href="https://www.gpui.rs/">GPUI</a> for the window. No Electron, no web view. Idle means idle: zero wakeups with four quiet terminals.</p>
-          <p>Measured on Linux (release build); method, budgets and the Windows numbers are in <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/docs/perf.md">docs/perf.md</a>.</p>
+          <h3>Native app, measured on the alpha</h3>
+          <p>Rust, <a href="https://github.com/ghostty-org/ghostty">libghostty-vt</a> for the terminal and <a href="https://www.gpui.rs/">GPUI</a> for the window. No Electron or embedded web view.</p>
+          <p>Reference measurements from the Linux release build on a Fedora/WSLg development machine, not target hardware certification. See the <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/docs/perf.md#010-alpha1">full reports</a> for conditions and Windows numbers.</p>
         </div>
         <figure>
           <div class="nums">
-            <div class="num"><b>0.00/s</b><span>wakeups of core, bridge and app, 4 quiet terminals</span></div>
-            <div class="num"><b>0.2 MB</b><span>core private memory with no terminal; 34 MB with 4 full scrollbacks</span></div>
-            <div class="num"><b>122 ms</b><span>first frame after launch, warm, p50</span></div>
-            <div class="num"><b>8.4 MB</b><span>the static <code>zookeepr</code> core binary</span></div>
+            <div class="num"><b>0.08/s</b><span>app context switches with four idle terminals; none observed for the core or bridge in three 60-second windows</span></div>
+            <div class="num"><b>0.2 MB</b><span>core-only private memory with no terminals; 34 MB with four full scrollbacks</span></div>
+            <div class="num"><b>260 ms</b><span>warm first frame, p50; 346 ms p95 over 30 launches</span></div>
+            <div class="num"><b>9.33 MB</b><span>static Linux core binary, excluding the app and other release files</span></div>
           </div>
         </figure>
       </article>
@@ -306,41 +307,41 @@
     <div class="video reveal">
       <video src="assets/demo.webm" poster="assets/demo-poster.webp" width="1280" height="800" muted loop playsinline preload="none" controls></video>
     </div>
-    <p class="video-cap">zookeepr on Linux, recorded at 2x: an agent asks for permission, another finishes, then every process is killed like a power loss and the app starts again. The agents in it are scripted stand-ins that speak the same status protocol as the real ones; <code>just site-assets</code> regenerates it.</p>
+    <p class="video-cap">The app and core on Linux, shown at 2× speed. Scripted stand-ins emit agent status. The recording kills the demo instance’s processes to simulate a reboot; it is not a real-agent recovery test. <code>just site-assets</code> regenerates it.</p>
   </div>
 </section>
 
 <section id="works-with" aria-labelledby="works-title">
   <div class="wrap">
-    <div class="reveal"><p class="label">Works with</p><h2 id="works-title">Four agents, nothing to configure.</h2></div>
+    <div class="reveal"><p class="label">Works with</p><h2 id="works-title">Four supported coding agents.</h2><p>Install and sign in to the agents you use. The table shows default shortcuts and typical resume commands for dedicated tabs.</p></div>
     <div class="harnesses reveal">
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-claude"/></svg><h3>Claude Code</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+2</kbd></dd><dt>Resumes with</dt><dd><code>claude --resume &lt;id&gt;</code></dd></dl></div>
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-codex"/></svg><h3>Codex</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+3</kbd></dd><dt>Resumes with</dt><dd><code>codex resume &lt;id&gt;</code></dd></dl></div>
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-omp"/></svg><h3>omp</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+4</kbd></dd><dt>Resumes with</dt><dd><code>omp --session-id &lt;id&gt;</code></dd></dl></div>
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-pi"/></svg><h3>Pi</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+5</kbd></dd><dt>Resumes with</dt><dd><code>pi --session-id &lt;id&gt;</code></dd></dl></div>
     </div>
-    <p class="osc reveal">Status comes from <a href="https://herdr.dev/">OSC 7501</a>, the open status protocol these agents speak. Any program that prints it gets a status too, and anything else still runs as a plain terminal. Agents can drive zookeepr as well: <code>zookeepr agent spawn</code>, <code>send</code> and <code>wait</code> work from inside any of its terminals.</p>
+    <p class="osc reveal">Status uses <a href="https://www.superlogical.com/rex/docs/build/program-status">OSC 7501</a>, the open Program Status Protocol <a href="https://mitchellh.com/writing/program-status-osc7501">written by Mitchell Hashimoto</a>. zookeepr shows valid root status reports. Other programs still run in terminals. The local CLI provides <code>zookeepr agent spawn</code>, <code>send</code> and <code>wait</code> for managed sessions.</p>
   </div>
 </section>
 
 <section id="compare" aria-labelledby="compare-title">
   <div class="wrap">
-    <div class="reveal"><p class="label">Coming from</p><h2 id="compare-title">Good tools. Here is how zookeepr differs.</h2></div>
+    <div class="reveal"><p class="label">Coming from</p><h2 id="compare-title">Different tools for different workflows.</h2></div>
     <div class="compare reveal">
       <div class="c">
         <h3>Orca <span>agent IDE</span></h3>
-        <p>Orca is a full agent IDE: chat or terminal, diff review, a browser, bots in Slack and GitHub, mobile and remote machines, on macOS too.</p>
-        <p><strong>zookeepr does much less on purpose:</strong> terminals, worktrees and status, in a native window with no chat view, diff UI or accounts.</p>
+        <p>Orca combines agent chats and terminals with diff review and an integrated browser.</p>
+        <p><strong>zookeepr is a smaller desktop app:</strong> terminals, worktrees and agent status, without a separate chat view, browser or diff reviewer.</p>
       </div>
       <div class="c">
-        <h3>Herdr <span>native agent app</span></h3>
-        <p>zookeepr's closest relative, and part of its code comes from Herdr. Herdr also runs on macOS, reaches other machines over SSH, has phone apps, and lets your agent reshape its UI.</p>
-        <p><strong>zookeepr focuses on Windows with WSL and on Linux</strong>, and resumes agents in their session after a reboot, where Herdr brings panes back as shells.</p>
+        <h3>Herdr <span>agent terminal</span></h3>
+        <p>Herdr inspired zookeepr’s session restore, and some of zookeepr’s code comes from Herdr.</p>
+        <p><strong>zookeepr’s focus:</strong> a fixed layout for projects and worktrees, with native Windows and WSL environments side by side and a native Linux build.</p>
       </div>
       <div class="c">
         <h3>tmux <span>terminal multiplexer</span></h3>
-        <p>tmux is everywhere, works over SSH and keeps sessions while detached. It doesn't know what an agent is doing, and a reboot ends its sessions unless you add plugins.</p>
-        <p><strong>zookeepr is a GUI app</strong> with per-agent status, git worktrees and resume. It has no remote machines and no split panes.</p>
+        <p>tmux is a terminal-native multiplexer for panes and detachable sessions, including over SSH.</p>
+        <p><strong>zookeepr is a GUI app</strong> organized around worktrees and agent status. It doesn’t currently offer remote hosts or split panes.</p>
       </div>
     </div>
   </div>
@@ -352,17 +353,16 @@
     <div class="status-grid reveal">
       <div class="alpha">
         <span class="tag"><i></i>v0.1 alpha</span>
-        <p>Expect rough edges and breaking changes between releases. Your terminals and settings stay on your machine; only your user can reach them.</p>
+        <p>Expect rough edges and breaking changes between releases. Settings and session metadata are stored locally. Processes running as your user can control your terminals; this is not agent isolation.</p>
         <p><a href="https://github.com/MojangPlsFix/zookeepr/issues">Report a bug</a> · <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/CHANGELOG.md">Changelog</a></p>
       </div>
       <div>
         <h3>Known limits</h3>
         <ul>
-          <li><strong>Windows 10 22H2 / 11 x64 and Linux x86_64 only.</strong> No macOS build, no arm64 yet.</li>
-          <li><strong>Not code-signed yet.</strong> The one-line install skips SmartScreen's prompt; a zip downloaded in a browser gets it. Check zips against <code>SHA256SUMS</code>.</li>
-          <li><strong>Linux needs a Vulkan driver</strong> and <code>libxkbcommon-x11</code>, also on Wayland.</li>
-          <li><strong>Screens are not saved.</strong> A resumed agent redraws its own history; a crash keeps the last 1 MiB of output.</li>
-          <li><strong>Not planned for v1:</strong> split panes, remote machines, a chat view, diff review. <strong>Later:</strong> scrollback search, clickable plain URLs.</li>
+          <li><strong>Windows 10 22H2 / 11 x64 and Linux x86_64.</strong> WSL2 is the target for WSL environments. No macOS or arm64 build.</li>
+          <li><strong>Linux requires glibc 2.35+, a Vulkan driver and <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/ci/runtime-packages.txt">desktop runtime libraries</a>.</strong></li>
+          <li><strong>Screens are not saved to disk.</strong> After a core crash, a surviving PTY holder can replay up to 1 MiB per terminal. A reboot loses that in-memory output.</li>
+          <li><strong>Not planned for v1:</strong> split panes, remote machines, a chat view or diff review. Scrollback search and clickable plain URLs are deferred beyond v1.</li>
         </ul>
       </div>
     </div>
