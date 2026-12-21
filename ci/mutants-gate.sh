@@ -43,7 +43,8 @@ vt_lib() {
 }
 # Test binaries run under an address-space limit (ci/mutants-limit-mem.sh): a mutant that loops while pushing into a
 # Vec must fail its test, not starve the machine (cargo-mutants' timeout only fires after seconds of allocation).
-export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mutants-limit-mem.sh
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$here/mutants-limit-mem.sh
 out=${MUTANTS_OUTPUT:-.}
 mkdir -p "$out"
 
@@ -51,8 +52,13 @@ command -v jq >/dev/null || { echo "mutants-gate: jq is required" >&2; exit 1; }
 
 run_mutants() {
     vt_lib
+    local cmd=(cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" "$@")
     set +e
-    cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" "$@"
+    if [[ $mode == shard && ! -t 1 ]]; then
+        python3 "$here/mutants-progress.py" "$out/mutants.out" "${cmd[@]}"
+    else
+        "${cmd[@]}"
+    fi
     rc=$?
     set -e
 }
