@@ -49,7 +49,7 @@ def milestones(text: str) -> list[int]:
 
 
 def parse_acceptance(text: str, columns: dict[str, int]) -> dict[str, dict]:
-    """id → {stmt, verify, ms, line, cells} for both layouts; `columns` maps a field to its table column."""
+    """id → {stmt, verify, ms, test, line, cells} for both layouts; `columns` maps a field to its table column."""
     out: dict[str, dict] = {}
     cur = None
     for n, line in enumerate(text.splitlines(), 1):
@@ -67,8 +67,8 @@ def parse_acceptance(text: str, columns: dict[str, int]) -> dict[str, dict]:
             cur = None
         elif cur:
             b = BULLET.match(line)
-            if b and b.group(1) != "Test":
-                key = {"Statement": "stmt", "Verify": "verify", "Milestone": "ms"}[b.group(1)]
+            if b:
+                key = {"Statement": "stmt", "Verify": "verify", "Milestone": "ms", "Test": "test"}[b.group(1)]
                 out[cur][key] = b.group(2)
     return out
 
