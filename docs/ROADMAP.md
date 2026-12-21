@@ -440,7 +440,8 @@ Then one review of the merged result, the release checks on the new commit, and 
   adoption. Verify no orphan, duplicate exit callback or wrong live count.
 - [ ] **Two intermittent failures of the 2026-12-21 nightly** (run 50908339399), fixed at their cause with the items they
   belong to: `attach_repaint::close_reasons` (a viewer missed the `Lost` close reason) and
-  `launch_systemd::no_persistent_unit_registered` (the unit was still active 10 s after the stop).
+  `launch_systemd::no_persistent_unit_registered` (fixed: the test moved the virtual clock once, sometimes before the
+  daemon had seen its last client leave, so the idle exit never came due).
 - [ ] **Unify WSL visibility** (`vm/config.rs`, `vm/rail.rs`, `wsl.rs`). Discovery, rail and connection setup use
   the same case-insensitive distro policy. Test that a hidden running distro gets no connection but remains
   available for config reload.
@@ -455,7 +456,7 @@ Then one review of the merged result, the release checks on the new commit, and 
   callers. For recurring mistakes, pair the higher-level constraint and its check in the [rules ledger](RULES.md).
   No new trait or crate without a concrete boundary or a second caller.
 
-- [ ] **Prepare for another OS** (`pty/`, `ipc/platform/`). Keep terminal lifecycle policy in the core; isolate
+- [x] **Prepare for another OS** (`pty/`, `ipc/platform/`; remaining Darwin work: [darwin-port.md](research/darwin-port.md)). Keep terminal lifecycle policy in the core; isolate
   OS-specific PTY and process identity, peer-user checks, and detached launch behind narrow platform calls.
   Separate Linux-only `/proc`, `SO_PEERCRED` and systemd code from portable Unix behavior rather than treating
   `cfg(unix)` as Linux. Exercise the same terminal launch, restart and cleanup contracts on existing platforms.
