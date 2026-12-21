@@ -11,7 +11,6 @@
 //! Click counting, timing and drag autoscroll are UI policy: the app maps a click count with
 //! [`Gesture::for_click_count`] and calls [`Terminal::select`] with the press cell as `anchor` and the pointer cell
 //! as `to`. Nothing here depends on the viewport position except cells given in [`Space::Viewport`] coordinates.
-#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use crate::terminal::{Error, Terminal, check};
 use ghostty_vt_sys::*;
