@@ -32,7 +32,7 @@ use crate::core::dispatch::{
     aged_one, clock_reply, decode, done, notify_reply, on_msg, prefs_reply, result, snapshot,
 };
 use crate::core::fs_complete;
-use crate::core::list_order::List;
+use crate::core::list_order::{List, RecordReply};
 use crate::core::queue::{OutQueue, Pop, Push};
 use crate::git::resolve;
 use crate::model::{Choices, Outcome};
@@ -303,6 +303,14 @@ fn reply(queue: &ClientQueue, response: Response) -> bool {
     encode(&Outbound::Response(response)).is_some_and(|frame| queue.push(frame))
 }
 
+/// Queues `response` for client `id`, one with a `record` in the order of the events.
+fn answer(shared: &Shared, id: ClientId, queue: &ClientQueue, record: Option<RecordReply>, response: Response) -> bool {
+    match record {
+        Some(record) => shared.reply_record(id, record, response, None),
+        None => reply(queue, response),
+    }
+}
+
 /// Answers request `request` with what `run` returns, on a [`worker`] thread. The reply goes through the client's
 /// queue; the admitted `work` stays pending until just before it.
 fn offload(
@@ -379,12 +387,18 @@ fn perform(
             });
         }),
         Action::Project { id: request, op } if op.blocks() => {
-            offload((id, request), queue, shared, work, move |shared| {
-                project(request, op, shared)
+            worker((id, request), queue, shared, move |shared, queue| {
+                let record = RecordReply::of(&op);
+                let response = project(request, op, shared);
+                drop(work);
+                answer(shared, id, queue, record, response);
             })
         }
-        Action::Project { id: request, op } => reply(queue, project(request, op, shared)),
-        Action::Long { id: request, op } => shared.git.start_long(request, op, work, queue),
+        Action::Project { id: request, op } => {
+            let record = RecordReply::of(&op);
+            answer(shared, id, queue, record, project(request, op, shared))
+        }
+        Action::Long { id: request, op } => shared.git.start_long((id, request), op, work, queue),
         Action::OpResult { id: request, op } => {
             let poll = shared
                 .ops
@@ -393,6 +407,9 @@ fn perform(
                 .poll(&op, shared.clock.wall_ms());
             reply(queue, result(request, poll))
         }
+        // A `core.status` here was read under the lock already released: a `core` banner published since reaches
+        // the client first, and its `safe_mode` is then overwritten until the next banner. Queuing under that lock
+        // would send `welcome` before its role is recorded.
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
         Action::View { id: request, view } => {
@@ -731,7 +748,7 @@ fn terminal(
                 value["focused"] = Value::Bool(focused);
                 Ok(value)
             });
-            reply(queue, result(request, created))
+            shared.reply_record(id, RecordReply::NewTerminal, result(request, created), None)
         }
         TermOp::List(scope, caller) => shared.hub.reply_list(id, List::Terminals, || {
             let listed = result(request, term_ops::listed(shared, &scope, &caller));
@@ -739,8 +756,10 @@ fn terminal(
             listed
         }),
         // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
-        TermOp::Spawn { params, by, caller } => offload((id, request), queue, shared, work, move |shared| {
-            result(request, agent_ops::spawn(shared, params, by, &caller))
+        TermOp::Spawn { params, by, caller } => worker((id, request), queue, shared, move |shared, _| {
+            let spawned = result(request, agent_ops::spawn(shared, params, by, &caller));
+            drop(work);
+            shared.reply_record(id, RecordReply::SpawnedAgent, spawned, None);
         }),
         TermOp::Send(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, term_ops::send(shared, &params))

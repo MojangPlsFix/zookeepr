@@ -4,10 +4,16 @@
 //! none, and the reply is queued as it is; some, and it is built again. A core that publishes all the time must not
 //! starve a list, so build [`LIST_BUILDS`] is queued whatever came in, followed at once by the touching events
 //! published since the build before it ended, under new `seq`s: applied in order, they end at the newest values.
+//!
+//! A reply carrying one record the client upserts ([`RecordReply`]) keeps the order the same way: the record is read
+//! again when the reply is queued, under the watch of what changes it.
 
 use std::sync::{Mutex, PoisonError};
 
+use serde_json::Value;
 use zookeepr_proto::msg::{EventBody, RecordKind};
+
+use super::dispatch::ProjectOp;
 
 /// The most times one list reply is built.
 pub const LIST_BUILDS: u32 = 3;
@@ -43,6 +49,77 @@ impl List {
             _ => false,
         }
     }
+}
+
+/// A reply whose `ok` value holds a record the client upserts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordReply {
+    /// `terminal.new`: the value is the terminal.
+    NewTerminal,
+    /// `agent.spawn`: its `terminal`.
+    SpawnedAgent,
+    /// `project.add`: the value is the project.
+    AddedProject,
+    /// `worktree.create` (its reply and its `op.done`): its `worktree`.
+    CreatedWorktree,
+    /// `worktree.hide`: the value is the worktree.
+    HiddenWorktree,
+}
+
+impl RecordReply {
+    /// The record reply a `project.*` / `worktree.*` request has, if any.
+    pub fn of(op: &ProjectOp) -> Option<RecordReply> {
+        match op {
+            ProjectOp::Add(_) => Some(RecordReply::AddedProject),
+            ProjectOp::WorktreeHide(..) => Some(RecordReply::HiddenWorktree),
+            _ => None,
+        }
+    }
+
+    pub fn kind(self) -> RecordKind {
+        match self {
+            RecordReply::NewTerminal | RecordReply::SpawnedAgent => RecordKind::Terminal,
+            RecordReply::AddedProject => RecordKind::Project,
+            RecordReply::CreatedWorktree | RecordReply::HiddenWorktree => RecordKind::Worktree,
+        }
+    }
+
+    /// The JSON pointer to the record in the `ok` value.
+    pub fn pointer(self) -> &'static str {
+        match self {
+            RecordReply::SpawnedAgent => "/terminal",
+            RecordReply::CreatedWorktree => "/worktree",
+            RecordReply::NewTerminal | RecordReply::AddedProject | RecordReply::HiddenWorktree => "",
+        }
+    }
+
+    /// The test hold point between the reply being made and queued: the name of the method, or of the event that
+    /// repeats the reply (`worktree.create` already holds before it touches git).
+    pub fn hold(self) -> &'static str {
+        match self {
+            RecordReply::NewTerminal => "terminal.new",
+            RecordReply::SpawnedAgent => "agent.spawn",
+            RecordReply::AddedProject => "project.add",
+            RecordReply::CreatedWorktree => "op.done",
+            RecordReply::HiddenWorktree => "worktree.hide",
+        }
+    }
+
+    /// What is watched while the record is read: the events that change it.
+    pub fn watched(self) -> List {
+        match self.kind() {
+            RecordKind::Terminal => List::Terminals,
+            RecordKind::Project | RecordKind::Worktree => List::Projects,
+        }
+    }
+}
+
+/// Puts the record `now` in a reply's `slot`, keeping `focused`, the one field a reply adds to its record.
+pub fn splice(slot: &mut Value, mut now: Value) {
+    if let (Some(focused), Some(fields)) = (slot.get("focused"), now.as_object_mut()) {
+        fields.insert("focused".to_owned(), focused.clone());
+    }
+    *slot = now;
 }
 
 /// One list being built: the events that touched it since its last build.
@@ -83,7 +160,7 @@ impl Watch {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use serde_json::json;
     use zookeepr_proto::ids::TerminalId;
 
     use super::*;
@@ -163,5 +240,63 @@ mod tests {
         let watch = Watch::new(List::Terminals);
         watch.saw(&removed("t_1"));
         assert_eq!(watch.settle(1, false), Some(Vec::new()));
+    }
+
+    #[test]
+    fn each_record_reply_names_its_record_and_what_changes_it() {
+        use RecordReply::{AddedProject, CreatedWorktree, HiddenWorktree, NewTerminal, SpawnedAgent};
+        let table = [
+            (NewTerminal, RecordKind::Terminal, "", "terminal.new", List::Terminals),
+            (
+                SpawnedAgent,
+                RecordKind::Terminal,
+                "/terminal",
+                "agent.spawn",
+                List::Terminals,
+            ),
+            (AddedProject, RecordKind::Project, "", "project.add", List::Projects),
+            (
+                CreatedWorktree,
+                RecordKind::Worktree,
+                "/worktree",
+                "op.done",
+                List::Projects,
+            ),
+            (
+                HiddenWorktree,
+                RecordKind::Worktree,
+                "",
+                "worktree.hide",
+                List::Projects,
+            ),
+        ];
+        for (reply, kind, pointer, hold, watched) in table {
+            assert_eq!(
+                (reply.kind(), reply.pointer(), reply.hold(), reply.watched()),
+                (kind, pointer, hold, watched),
+                "{reply:?}"
+            );
+        }
+        let add = ProjectOp::Add(serde_json::from_value(json!({"path": "/p"})).unwrap());
+        let hide = ProjectOp::WorktreeHide(
+            serde_json::from_value(json!({"id": "w_1"})).unwrap(),
+            Default::default(),
+        );
+        assert_eq!(RecordReply::of(&add), Some(AddedProject));
+        assert_eq!(RecordReply::of(&hide), Some(HiddenWorktree));
+        assert_eq!(RecordReply::of(&ProjectOp::List), None);
+    }
+
+    #[test]
+    fn a_newer_record_replaces_the_old_one_but_keeps_focused() {
+        // A field the newer record no longer has goes with the old one.
+        let mut slot = json!({"id": "a", "title": "old", "state": "pending", "focused": true});
+        splice(&mut slot, json!({"id": "a", "title": "new"}));
+        assert_eq!(slot, json!({"id": "a", "title": "new", "focused": true}));
+        splice(&mut slot, json!({"id": "a"}));
+        assert_eq!(slot, json!({"id": "a", "focused": true}));
+        let mut plain = json!({"id": "a"});
+        splice(&mut plain, json!({"id": "b"}));
+        assert_eq!(plain, json!({"id": "b"}));
     }
 }

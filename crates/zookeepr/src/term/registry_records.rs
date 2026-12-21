@@ -2,6 +2,19 @@
 
 use super::*;
 
+impl Terminals {
+    /// Terminal `id`'s record as its next `upsert` would say it; `None` once its tab is gone.
+    pub fn current(&self, id: &TerminalId) -> Option<TerminalInfo> {
+        match self.find(id) {
+            Ok(entry) => {
+                let info = lock(&entry.info);
+                (!info.removed).then(|| record(id, &info, &self.facts))
+            }
+            Err(_) => self.persisted(id).map(|rec| dormant(&rec, &self.facts)),
+        }
+    }
+}
+
 pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
     let title = info
         .user_title

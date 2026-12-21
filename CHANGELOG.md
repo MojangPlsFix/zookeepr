@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A tab no longer stays at an old state (for example an agent shown as working after it finished) when the change
-  happened while the list of terminals, projects or worktrees was being read.
+  happened while the list of terminals, projects or worktrees was being read, or while a new terminal, agent,
+  project or worktree was being announced.
 - A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
   unseen.
 - A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.

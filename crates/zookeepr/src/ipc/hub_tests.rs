@@ -377,4 +377,61 @@ mod lists {
         assert!(!hub.reply_list(id, List::Terminals, || done(2)));
         assert_eq!(got(&queue), []);
     }
+
+    #[test]
+    fn a_gone_record_is_removed_after_its_reply_and_before_what_it_missed() {
+        let (hub, _rx) = hub();
+        let (id, queue, _sock) = client(&hub, true);
+        let mut builds = 0;
+        assert!(hub.reply_ordered(id, List::Terminals, || {
+            builds += 1;
+            remove(&hub, "t_other");
+            Answer {
+                response: done(builds),
+                announce: Some(EventBody::Activity {
+                    terminal: TerminalId::from_u32(9),
+                }),
+                gone: Some(EventBody::Remove {
+                    kind: RecordKind::Terminal,
+                    id: "t_gone".into(),
+                }),
+            }
+        }));
+        let n = u64::from(LIST_BUILDS);
+        let tail = &got(&queue)[usize::try_from(n).unwrap()..];
+        assert_eq!(
+            tail,
+            [
+                Got::Reply(n),
+                Got::Activity(n + 1),
+                Got::Removed(n + 2, "t_gone".into()),
+                Got::Removed(n + 3, "t_other".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_goes_with_a_reply_reaches_the_others_without_the_requester() {
+        let (hub, _rx) = hub();
+        let (watcher, watching, _a) = client(&hub, true);
+        let (id, queue, _b) = client(&hub, false);
+        let answer = || Answer {
+            response: done(1),
+            announce: Some(EventBody::Activity {
+                terminal: TerminalId::from_u32(9),
+            }),
+            gone: Some(EventBody::Remove {
+                kind: RecordKind::Terminal,
+                id: "t_gone".into(),
+            }),
+        };
+        // Without events of its own the requester gets the reply alone; the others get what is broadcast.
+        assert!(hub.reply_ordered(id, List::Terminals, answer));
+        assert_eq!(got(&queue), [Got::Reply(1)]);
+        assert_eq!(got(&watching), [Got::Activity(1)]);
+        hub.remove(id);
+        assert!(!hub.reply_ordered(id, List::Terminals, answer));
+        assert_eq!(got(&watching), [Got::Activity(2)]);
+        hub.remove(watcher);
+    }
 }
