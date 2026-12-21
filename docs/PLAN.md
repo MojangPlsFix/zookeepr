@@ -469,7 +469,7 @@ Requests that create entities accept `focus:bool`; on success with `focus:true` 
 
 ### Events (stream 0, no `id`, monotonically increasing `seq`)
 
-List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `usage.show`) keep their place in this order (AC-PROTO-47): a client that applies replies and events as they arrive never ends at an older row. A list is built without the registry lock and built again while events touch it, at most three times; the last build is followed by the events it missed, under new `seq`s.
+List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `usage.show`) keep their place in this order (AC-PROTO-47): a client that applies replies and events as they arrive never ends at an older row. A list is built without the registry lock and built again while events touch it, at most three times; the last build is followed by the events it missed, under new `seq`s. The replies whose record a client upserts (`terminal.new`, `agent.spawn`, `project.add`, `worktree.create`, `worktree.hide`) keep it the same way: the record is read again when the reply is queued, a record gone meanwhile is followed by its `remove`, and a created worktree's `op.done` follows its reply with the same record.
 
 | `ev` | Data | Notes |
 |---|---|---|

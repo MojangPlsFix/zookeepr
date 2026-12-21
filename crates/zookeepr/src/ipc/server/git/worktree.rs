@@ -22,13 +22,14 @@ use zookeepr_proto::worktree::{
 use super::{Git, Scope, lock};
 use crate::core::app;
 use crate::core::dispatch::LongOp;
+use crate::core::list_order::RecordReply;
 use crate::exec::{ExecError, ExecOutput, ExecRequest};
 use crate::git::porcelain;
 use crate::git::run::GitIo;
 use crate::git::{Runner, list};
 use crate::ipc::agent_ops;
 use crate::ipc::conn::{ClientQueue, encode};
-use crate::ipc::hub::Work;
+use crate::ipc::hub::{ClientId, Work};
 use crate::ipc::server::Shared;
 use crate::model::{PathStyle, Workspace, contains, normalize};
 use crate::term::ExitWait;
@@ -365,7 +366,13 @@ impl Git {
     /// Starts long operation `op` for request `request` of the client behind `queue`: the op id goes out now, the
     /// result when the operation ends, on its own thread; the admitted `work` is pending until then. `false` when
     /// the client is gone.
-    pub(crate) fn start_long(&self, request: u64, op: LongOp, work: Option<Work>, queue: &Arc<ClientQueue>) -> bool {
+    pub(crate) fn start_long(
+        &self,
+        (client_id, request): (ClientId, u64),
+        op: LongOp,
+        work: Option<Work>,
+        queue: &Arc<ClientQueue>,
+    ) -> bool {
         let send = move |queue: &ClientQueue, reply: Reply| {
             encode(&crate::core::dispatch::Outbound::Response(Response {
                 id: request,
@@ -387,7 +394,12 @@ impl Git {
                 LongOp::WorktreeRemove { params, caller } => worker.git.remove(&worker, params, caller),
             };
             drop(work);
-            finish(&worker, &op_id, outcome, &|reply| send(&client, reply));
+            match outcome {
+                Ok(value) if matches!(op, LongOp::WorktreeCreate { .. }) => {
+                    created(&worker, (client_id, request), &op_id, value);
+                }
+                outcome => finish(&worker, &op_id, outcome, &|reply| send(&client, reply)),
+            }
         });
         if let Err(err) = started {
             tracing::error!(%err, "cannot start a long operation");
@@ -396,6 +408,18 @@ impl Git {
         }
         sent
     }
+}
+
+/// A created worktree: the requester's reply and then `op.done`, both with the worktree as it is when they are
+/// queued ([`Shared::reply_record`]).
+fn created(shared: &Shared, (id, request): (ClientId, u64), op: &OpId, value: Value) {
+    lock(&shared.ops).finish(op, OpOutcome::Ok(value.clone()), shared.clock.wall_ms());
+    let response = Response {
+        id: request,
+        reply: Reply::Ok(value),
+    };
+    // The requester may have left; `op.done` is told all the same.
+    shared.reply_record(id, RecordReply::CreatedWorktree, response, Some(op));
 }
 
 /// Records `op`'s outcome, tells subscribers (`op.done`) and answers the requester.

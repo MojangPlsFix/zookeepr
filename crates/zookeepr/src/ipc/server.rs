@@ -40,6 +40,7 @@ mod git;
 mod holding;
 mod hooks;
 mod model;
+mod records;
 mod usage;
 
 use crate::usage::Usage;

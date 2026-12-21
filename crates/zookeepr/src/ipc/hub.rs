@@ -482,6 +482,11 @@ impl Hub {
     /// runs without the registry lock and runs again while events touch the list, bounded (`core::list_order`).
     /// `false` when the client is gone or the reply cannot be encoded.
     pub(crate) fn reply_list(&self, id: ClientId, list: List, mut build: impl FnMut() -> Response) -> bool {
+        self.reply_ordered(id, list, || build().into())
+    }
+
+    /// [`Hub::reply_list`] for an [`Answer`]: what goes with its reply is queued with it, under the same lock.
+    pub(crate) fn reply_ordered(&self, id: ClientId, list: List, mut build: impl FnMut() -> Answer) -> bool {
         let watch = Arc::new(Watch::new(list));
         {
             let mut reg = self.lock();
@@ -491,17 +496,31 @@ impl Hub {
         let mut built = 0;
         loop {
             built += 1;
-            let frame = encode(&Outbound::Response(build()));
+            let Answer {
+                response,
+                announce,
+                gone,
+            } = build();
+            let frame = encode(&Outbound::Response(response));
             let mut reg = self.lock();
             let Some(entry) = reg.clients.get(&id) else {
+                // The requester left; what everyone is told is told all the same.
+                if let Some(body) = &announce {
+                    reg.broadcast(body);
+                }
                 return false;
             };
-            let Some(replay) = watch.settle(built, entry.subscribed) else {
+            let subscribed = entry.subscribed;
+            let Some(replay) = watch.settle(built, subscribed) else {
                 continue;
             };
             let queued = frame.is_some_and(|frame| entry.queue.push(frame));
-            if queued {
-                for body in &replay {
+            if let Some(body) = &announce {
+                reg.broadcast(body);
+            }
+            if queued && subscribed {
+                // The `remove` first: a record of that id made again since is in `replay`, after it.
+                for body in gone.iter().chain(&replay) {
                     reg.push_event(id, body);
                 }
             }
@@ -739,6 +758,25 @@ impl Host for Hub {
     fn watched(&self, terminal: &zookeepr_proto::ids::TerminalId) -> bool {
         self.app_view()
             .is_some_and(|view| crate::status::watched(&view, terminal))
+    }
+}
+
+/// What [`Hub::reply_ordered`] queues.
+pub(crate) struct Answer {
+    pub(crate) response: Response,
+    /// Broadcast right behind the reply: the `op.done` that repeats it.
+    pub(crate) announce: Option<EventBody>,
+    /// The record the reply carries is gone: the `remove` that says so follows it.
+    pub(crate) gone: Option<EventBody>,
+}
+
+impl From<Response> for Answer {
+    fn from(response: Response) -> Answer {
+        Answer {
+            response,
+            announce: None,
+            gone: None,
+        }
     }
 }
 
