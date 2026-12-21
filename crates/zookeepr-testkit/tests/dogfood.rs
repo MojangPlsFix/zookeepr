@@ -10,7 +10,8 @@
 //! terminal, `core stop` is refused and `core restart` keeps the terminal.
 //!
 //! Run outside cargo and nextest (the recipe copies the binary): the workflows run nextest themselves, and on
-//! Windows a persistent core cannot start inside cargo's kill-on-close job.
+//! Windows a persistent core cannot start inside cargo's kill-on-close job. On Windows the test joins a job that
+//! allows breakaway, as nextest gives each test.
 #![cfg(any(target_os = "linux", windows))]
 
 use std::collections::BTreeMap;
@@ -327,6 +328,16 @@ fn dev_launch(canary: &Instance, env: &BTreeMap<String, String>, home: &Path) {
 #[test]
 #[ignore = "run by `just dogfood-check`: it runs other suites"]
 fn dogfood_check() {
+    // Windows: in a job that allows breakaway, as nextest runs every test. Outside it the immediate job is the
+    // launcher's (a CI runner step's forbids breakaway), where the canary's autostarted core is refused
+    // (`breakaway_denied`, D10); from inside it the core breaks away into the launcher's job, as under nextest.
+    #[cfg(windows)]
+    let _job = {
+        use zookeepr_testkit::sys_windows::{assign_current, breakaway_ok_job};
+        let job = breakaway_ok_job().must("a breakaway job");
+        assign_current(&job).must("join the breakaway job");
+        job
+    };
     // The run-level holder audit of `ci/holder-audit.sh` (its binary: on Windows a bare `bash` may be WSL's).
     let audit = zookeepr_testkit::bin_dir().join(format!("zk-holder-audit{}", std::env::consts::EXE_SUFFIX));
     let audit = audit.to_str().must("UTF-8").to_owned();
