@@ -113,8 +113,8 @@ def check_gates(lint, rel: str, jobs: dict) -> None:
         if "gate/notes-e2e.md" not in lint.job_runs(pub):
             lint.err(E2E_GATE, f"{rel}: job `publish` must append gate/notes-e2e.md (the test report) to the release body")
         downloads = [s.get("with") or {} for s in lint.steps_of(pub) if isinstance(s, dict)]
-        if any(w.get("name") == "e2e-gate" and w.get("path") == "assets" for w in downloads):
-            lint.err(E2E_GATE, f"{rel}: the e2e-gate artifact must not land in assets/ (the release has exactly five assets)")
+        if any(w.get("name") == "e2e-gate" and w.get("path") == "release-assets" for w in downloads):
+            lint.err(E2E_GATE, f"{rel}: the e2e-gate artifact must not land in release-assets/ (the release has exactly five assets)")
     # The required groups live in ci/release-gate.py; the nightly must define the ones that can run today.
     m = re.search(r"^REQUIRED_E2E = \((.*?)\)", gate_text, re.M)
     required = re.findall(r'"([^"]+)"', m.group(1)) if m else []
@@ -201,6 +201,13 @@ def check_release(lint, rel: str, text: str, doc, pins: dict, linux_image) -> No
             err(f"job `{name}`: only `publish` has `contents: write`")
     if (doc.get("permissions") or {}).get("contents") != "read":
         err("top-level `permissions: contents: read` is required")
+    # `publish` checks the repository out first: a tracked directory of the same name adds its files to the assets
+    # (v0.1.0-alpha.1 failed on assets/). A dry run skips `publish`, so only this check sees it before a tag.
+    for step in lint.steps_of(pub):
+        if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/download-artifact@"):
+            path = (step.get("with") or {}).get("path")
+            if not path or (lint.ROOT / path).exists():
+                err(f"job `publish` downloads an artifact into `{path}`: use a path that does not exist in the repository")
     named = steps_named(lint, pub)
     if "sha256sum -c SHA256SUMS" not in str(named.get("sha256sums-verify", {}).get("run", "")):
         err("job `publish` needs a `sha256sums-verify` step running `sha256sum -c SHA256SUMS` (AC-PKG-05)")

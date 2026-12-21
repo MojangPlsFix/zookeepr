@@ -7,13 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.1] - 2026-12-21
+## [0.1.0-alpha.2] - 2026-12-21
 
 First public alpha for Windows x64 (with WSL) and Linux x86_64. zookeepr groups Claude Code, Codex, omp
 and Pi by project and git worktree, shows which agents need input, and keeps terminals running across core updates.
 This is an alpha: keep your existing terminal available while trying it. The
 [performance reports](https://github.com/MojangPlsFix/zookeepr/blob/main/docs/perf.md#010-alpha1) include reference
 measurements from the development machine, not certification on the target hardware profiles.
+`v0.1.0-alpha.1` was tagged but never published: its release job stopped before uploading anything.
 
 ### Added
 
