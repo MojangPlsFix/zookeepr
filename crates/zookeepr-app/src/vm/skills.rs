@@ -29,6 +29,7 @@ pub fn status_label(state: SkillState) -> &'static str {
         SkillState::Installed => "Installed",
         SkillState::UpdateAvailable => "Update available",
         SkillState::Modified => "Modified by you",
+        SkillState::Unknown => "Unknown",
     }
 }
 
@@ -37,6 +38,7 @@ pub fn target_label(target: SkillTarget) -> &'static str {
     match target {
         SkillTarget::Claude => "Claude Code",
         SkillTarget::Agents => "Codex, Pi, omp",
+        SkillTarget::Unknown => "Other",
     }
 }
 
@@ -45,6 +47,7 @@ pub fn target_harnesses(target: SkillTarget) -> &'static [Harness] {
     match target {
         SkillTarget::Claude => &[Harness::Claude],
         SkillTarget::Agents => &[Harness::Codex, Harness::Pi, Harness::Omp],
+        SkillTarget::Unknown => &[],
     }
 }
 
@@ -67,6 +70,7 @@ pub fn target_key(target: SkillTarget) -> &'static str {
     match target {
         SkillTarget::Claude => "claude",
         SkillTarget::Agents => "agents",
+        SkillTarget::Unknown => "unknown",
     }
 }
 
@@ -99,7 +103,7 @@ pub fn action_for(state: SkillState) -> Option<Action> {
         SkillState::NotInstalled => Some(Action::Install),
         SkillState::UpdateAvailable => Some(Action::Update),
         SkillState::Installed => Some(Action::Remove),
-        SkillState::Modified => None,
+        SkillState::Modified | SkillState::Unknown => None,
     }
 }
 
@@ -359,11 +363,11 @@ impl Page {
                 return;
             }
             let Body::Rows(rows) = &mut section.body else {
-                section.body = Body::Rows(status.targets.iter().map(row_of).collect());
+                section.body = Body::Rows(known_targets(status).map(row_of).collect());
                 sort_rows(&mut section.body);
                 return;
             };
-            for reply in &status.targets {
+            for reply in known_targets(status) {
                 match rows.iter_mut().find(|r| r.target == reply.target) {
                     Some(row) => {
                         let mut new = row_of(reply);
@@ -463,6 +467,11 @@ impl Page {
         let stop = self.focused()?;
         self.activate(&stop)
     }
+}
+
+/// The rows of the targets this build knows; a newer core's other targets are left out.
+fn known_targets(status: &SkillStatus) -> impl Iterator<Item = &SkillRow> {
+    status.targets.iter().filter(|row| row.target != SkillTarget::Unknown)
 }
 
 fn row_of(reply: &SkillRow) -> Row {

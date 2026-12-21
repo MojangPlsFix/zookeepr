@@ -19,6 +19,9 @@ pub const SKILL_REMOVE: &str = "skill.remove";
 pub enum SkillTarget {
     Claude,
     Agents,
+    /// A target a newer build names; nothing is written for it.
+    #[serde(other)]
+    Unknown,
 }
 
 impl SkillTarget {
@@ -38,6 +41,9 @@ pub enum SkillState {
     UpdateAvailable,
     /// Edited, unmarked or unreadable: never overwritten or deleted.
     Modified,
+    /// A state a newer daemon sends; like [`SkillState::Modified`], nothing is offered for it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `skill.install` / `skill.remove` params: one target, or both when omitted.

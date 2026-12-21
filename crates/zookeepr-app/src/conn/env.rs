@@ -60,6 +60,7 @@ pub const PROJECT_REMOVE: &str = "project.remove";
 pub const WORKTREE_HIDE: &str = "worktree.hide";
 
 mod incoming;
+mod lenient;
 mod projects;
 
 /// What an environment is and how to reach it.
@@ -327,10 +328,6 @@ fn skill_params(target: SkillTarget) -> Value {
     serde_json::to_value(SkillParams { target: Some(target) }).unwrap_or(Value::Null)
 }
 
-fn project_view(value: Value) -> Option<ProjectView> {
-    serde_json::from_value(value).ok()
-}
-
 /// One environment's connection.
 pub struct EnvConn {
     pub index: usize,
@@ -369,6 +366,8 @@ pub struct EnvConn {
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
     resuming: Vec<TerminalId>,
+    /// What this core sent that could not be read.
+    skipped: lenient::Skipped,
     pub settings: Settings,
     pub display: Display,
     /// The core's usage readings (M4.U2).
@@ -400,6 +399,7 @@ impl EnvConn {
             link_build: None,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
+            skipped: Default::default(),
             settings,
             display,
             usage: UsageStore::default(),
@@ -788,6 +788,8 @@ impl EnvConn {
 mod resume_tests;
 #[cfg(test)]
 mod skill_tests;
+#[cfg(test)]
+mod skip_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

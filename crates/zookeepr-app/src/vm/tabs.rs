@@ -10,6 +10,7 @@
 //! `terminal.update {id, order}` and `terminal.update {id, title}`; the daemon owns the order (PLAN §Tab strip).
 
 use unicode_segmentation::UnicodeSegmentation;
+use zookeepr_proto::text::hidden;
 
 use crate::icons::Icon;
 use crate::vm::rail::{Tone, Tooltip};
@@ -339,12 +340,6 @@ fn is_spinner(c: char) -> bool {
         | '\u{25d0}'..='\u{25d3}' | '\u{25f4}'..='\u{25f7}')
 }
 
-/// Invisible characters a title could use to hide or reorder text: zero-width space, bidi marks and controls.
-fn is_invisible(c: char) -> bool {
-    matches!(c,
-        '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-}
-
 /// A title as the strip shows it: controls, invisible marks and spinner glyphs removed, whitespace runs
 /// collapsed to one space, trimmed, at most [`TITLE_MAX_CHARS`] grapheme clusters (AC-TABS-10).
 pub fn sanitize_title(raw: &str) -> String {
@@ -353,7 +348,7 @@ pub fn sanitize_title(raw: &str) -> String {
     for c in raw.chars() {
         if c.is_whitespace() || c.is_control() {
             space = !clean.is_empty();
-        } else if !is_spinner(c) && !is_invisible(c) && !(c == '\u{b7}' && clean.is_empty()) {
+        } else if !is_spinner(c) && !hidden(c) && !(c == '\u{b7}' && clean.is_empty()) {
             if space {
                 clean.push(' ');
                 space = false;

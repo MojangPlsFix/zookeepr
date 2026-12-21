@@ -117,6 +117,7 @@ pub(crate) fn welcome_with(persistence: Persistence, safe_mode: bool, harnesses:
             vec!["no_interop".into()]
         },
         harnesses: harnesses.iter().map(|h| (*h).to_owned()).collect(),
+        harness_descriptors: Vec::new(),
     }))
 }
 

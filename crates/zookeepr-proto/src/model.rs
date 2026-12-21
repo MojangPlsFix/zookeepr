@@ -9,6 +9,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ids::{ProjectId, WorktreeId};
+use crate::unknown::Unrecognized;
 
 pub use crate::ids::TerminalId as TermId;
 
@@ -101,6 +102,9 @@ pub fn worktree_id(env: &EnvId, path: &EnvPath) -> WorktreeId {
 pub enum ProjectKind {
     Git,
     Folder,
+    /// A kind a newer build sends: no git operation is offered or run on it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `{"nf": "<name or U+XXXX>"}` or `{"image": "<path>"}`.
@@ -109,6 +113,9 @@ pub enum ProjectKind {
 pub enum Icon {
     Nf(String),
     Image(EnvPath),
+    /// An icon form a newer build sends; shown like no chosen icon.
+    #[serde(untagged)]
+    Unknown(Unrecognized),
 }
 
 /// The eight muted swatches a colour may name (D31), in picker order.
@@ -345,8 +352,16 @@ impl Worktree {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TermKind {
     Shell,
-    Agent { harness: String, session_id: String },
-    Command { argv: Vec<String> },
+    Agent {
+        harness: String,
+        session_id: String,
+    },
+    Command {
+        argv: Vec<String>,
+    },
+    /// A kind a newer build sends: nothing is launched or resumed for it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,6 +378,9 @@ pub enum TermState {
     Stopped {
         reason: String,
     },
+    /// A state a newer build sends: no program is assumed to run, and none is started.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,6 +391,9 @@ pub enum Word {
     Done,
     Blocked,
     Error,
+    /// A word a newer build sends: no state is claimed for it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -381,6 +402,9 @@ pub enum BlockKind {
     Permission,
     Question,
     Auth,
+    /// Blocked on something a newer build names.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +413,9 @@ pub enum Completion {
     Done,
     Error,
     IdleAfterWorking,
+    /// A result a newer build names.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -401,6 +428,9 @@ pub enum Reason {
     Exited,
     /// `state=clear` for the root, or OSC 133 A while working or blocked.
     Cleared,
+    /// A reason a newer build names.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The displayed agent state (D39); no record shows no badge.
@@ -413,6 +443,9 @@ pub enum Shown {
     /// A result not yet seen.
     Done,
     Idle,
+    /// A display state a newer daemon sends; shown like no state.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The `status` event's payload and an agent row: the record, its display state, whether that is an unseen error
@@ -461,6 +494,9 @@ pub enum Creator {
         #[serde(default)]
         caller: Option<TermId>,
     },
+    /// A creator a newer build names.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The harness agent the user typed into a shell tab, while it runs (D41, User decisions 2026-12-19): reported by
@@ -530,7 +566,7 @@ pub struct TerminalRec {
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum ProjectEvent {
     /// Boxed: a project view is an order of magnitude larger than a removal.

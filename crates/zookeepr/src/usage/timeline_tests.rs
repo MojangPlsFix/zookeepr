@@ -105,6 +105,7 @@ impl UsageProvider for Handle {
             Provider::Claude => Source::ClaudeOauth,
             Provider::Codex => Source::CodexHttp,
             Provider::Copilot => Source::CopilotGh,
+            Provider::Unknown => Source::Unknown,
         };
         match self.0.script.lock().unwrap().pop_front().unwrap_or(Ok(())) {
             Err(err) => Err(err),

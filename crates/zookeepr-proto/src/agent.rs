@@ -43,6 +43,9 @@ pub struct AgentSpawn {
 pub enum PromptDelivery {
     Argv,
     None,
+    /// A way a newer daemon reports.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `agent.spawn` result: `{terminal, harness, session_id?, prompt, focused, persistence}` (AC-CLI-26).
@@ -129,6 +132,9 @@ pub struct Agent {
 pub enum Until {
     #[serde(rename = "turn-end")]
     TurnEnd,
+    /// A mode a newer client asks for; the daemon refuses it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The default `agent wait` timeout, in seconds; it stays under Claude's 2-minute Bash default.
@@ -199,7 +205,8 @@ mod tests {
         assert_eq!(w.timeout_s(), 600);
         let w: AgentWait = serde_json::from_value(json!({"ids":["t_1"],"until":"turn-end","timeout_s":601})).unwrap();
         assert_eq!(w.timeout_s(), WAIT_TIMEOUT_MAX_S, "capped");
-        assert!(serde_json::from_value::<AgentWait>(json!({"ids":["t_1"],"until":"idle"})).is_err());
+        let w: AgentWait = serde_json::from_value(json!({"ids":["t_1"],"until":"idle"})).unwrap();
+        assert_eq!(w.until, Until::Unknown, "the core refuses it");
         let list: AgentList = serde_json::from_value(json!({"state":"blocked"})).unwrap();
         assert_eq!(list.state, Some(Shown::Blocked));
     }
