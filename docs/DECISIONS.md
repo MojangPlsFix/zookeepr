@@ -1053,3 +1053,9 @@ Cut items get no tasks and no acceptance criteria.
 ## Remaining open questions
 
 None.
+
+## Agent decision (2026-12-21): the core socket may inherit its ACE
+
+- **AC-WSL-17: `<h>/run` has a protected DACL with explicit ACEs for the current user only, and `core.sock` grants the
+  current user only, explicitly or inherited from `<h>/run`** (agent). The socket's only ACE is inherited from the
+  protected run directory, which gives the same protection as an explicit one (docs/spikes/e-uds.md).
