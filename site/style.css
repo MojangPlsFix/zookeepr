@@ -92,7 +92,8 @@ h1 {
   letter-spacing: -0.045em;
   max-width: 11ch;
 }
-.lede { margin: 26px 0 0; max-width: 52ch; color: var(--muted); font-size: 18px; line-height: 1.55; }
+.tagline { margin: 22px 0 0; color: var(--fg-strong); font-weight: 500; font-size: clamp(17px, 2vw, 22px); line-height: 1.3; letter-spacing: -0.02em; }
+.lede { margin: 16px 0 0; max-width: 52ch; color: var(--muted); font-size: 18px; line-height: 1.55; }
 .lede strong { color: var(--fg); font-weight: 500; }
 
 .hero-side { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }

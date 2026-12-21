@@ -901,6 +901,14 @@ Accepted defaults:
   against a damaged or swapped download, not a compromised release, since `SHA256SUMS` comes from the same release.
   A trusted digest or signature waits for signing (D55).
 
+## Agent decisions (2026-12-21): tagline
+
+- **The catchphrase is "Agents run wild. You hold the keys."** (agent, from five candidates; user asked for a cheeky
+  line in the spirit of "Your client to keep them animals in check"): the landing page's small line under the H1, its
+  `<title>`, meta description and `og:description`, and the README line under the logo. The others: "Feed the agents.
+  Keep the keys.", "Every agent in its own enclosure.", "The zoo is loud. zookeepr says who is screaming.", "Your
+  client to keep the animals in check."
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).
