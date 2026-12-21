@@ -1067,7 +1067,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | INT-13 | WSL deploy, bridge and keeper logic, simulated on Linux (deploy script under `sh` in a temp HOME; fake interop launcher). Real-WSL legs run in E2E-20/21 | `zookeepr-app/tests/wsl_deploy.rs`, `bridge.rs`, `wsl_keepalive.rs`, `env_probe.rs`, `wsl_paths_state.rs` | L | L + WSL |
 | INT-14 | Usage reporter, HTTP client parameters, isolated-mode network, credential routing | `usage_reporter.rs`, `usage_http.rs`, `security_network.rs`, `usage_e2e.rs` | L | L, W |
 | INT-15 | App-side integration with one real daemon: tray lifecycle and notifications on a private D-Bus, single instance, autostart registration, window identity, env snapshots | `zookeepr-app/tests/{tray_lifecycle,notify_dbus,single_instance,autostart,smoke_identity,env_snapshot,unc_routing}.rs` | L | L, W |
-| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
+| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `ci/second-user-socket.ps1` (e2e-nightly.yml), `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
 
 ---
 

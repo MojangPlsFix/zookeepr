@@ -36,7 +36,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-02 · Bundled ConPTY round-trips DA1, DSR and the 7501 probe
 - **Statement:** Through the bundled ConPTY, with a libghostty-vt instance answering on the input side, `zk-probe` sends DA1 (`ESC[c`), DSR (`ESC[6n`) and `ESC]7501;? ESC\` in turn. Each query gets exactly one reply back through ConPTY within 2 s: DA1 = `ESC[?62;22c`, DSR = `ESC[<row>;<col>R` matching the cursor, and the 7501 probe reply equal to the AC-VT-03 fixture. `zk-probe` exits 0 for all three.
 - **Verify:** windows
-- **Test:** `crates/zookeepr/tests/conpty_passthrough.rs::bundled_round_trips_da1_dsr_7501_probe`
+- **Test:** `crates/zookeepr/tests/int_pty_windows.rs::probe_detached_exactly_one_reply_each`, `::probe_attached_still_exactly_one_reply_each`
 - **Source:** D20; ROADMAP S4 gate; RA-F23
 - **Milestone:** M0
 
@@ -314,7 +314,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-06 · Parse throughput and musl slowdown
 - **Statement:** Parsing the fixed 100 MB mixed-ANSI fixture into a 130×48 terminal with 10,000-line scrollback runs at ≥ 100 MB/s with the glibc release build (best of 5). The musl build's time is ≤ 1.25 × the glibc time on the same machine. S1 records the numbers on the dev box; M1.X2 and M5.X5 re-check ≥ 100 MB/s on P1.
 - **Verify:** perf
-- **Test:** `crates/zookeepr-vt/benches/parse_throughput.rs::cat_100mb_glibc_vs_musl`
+- **Test:** `crates/zookeepr-vt/tests/parse.rs::throughput_100mb_mixed_ansi` (on demand, once per libc)
 - **Source:** D16, D23; ROADMAP S1 gate; PLAN §Performance budgets (Throughput)
 - **Milestone:** M0
 
@@ -614,21 +614,21 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-16 · Socket path stays within 106 encoded bytes
 - **Statement:** Two parts. (a) Platform-default resolution (`%LOCALAPPDATA%\zookeepr\run\core.sock`) is a unit test with **injected platform facts**: for the non-ASCII profile `C:\Users\Zoë-Δοκιμή\AppData\Local` the resolved path's UTF-8 length is ≤ 106 bytes (106 bytes plus the terminating NUL), and a resolved path of ≥ 107 bytes fails at resolution with an error naming the path and its byte length; it is never truncated. (b) The real bind runs in isolated mode under the temporary root: a socket in `<h>/run` whose directory name contains the same non-ASCII characters (path length ≤ 106 bytes) binds and accepts a connection. The real `%LOCALAPPDATA%` is never read or bound. The S6 report documents the longest supported `%LOCALAPPDATA%`.
 - **Verify:** unit (layout, injected facts), windows (bind under temp root)
-- **Test:** `crates/zookeepr-proto/src/layout.rs::tests::socket_path_byte_limit`, `crates/zookeepr/tests/uds_windows.rs::non_ascii_profile_binds`
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::socket_path_byte_limit`, `crates/zookeepr/tests/uds_windows.rs::non_ascii_profile_binds`
 - **Source:** D45; ROADMAP S6 gate; RA-F22; shared contract (socket path length)
 - **Milestone:** M0
 
 #### AC-WSL-17 · Run dir and socket are user-only
 - **Statement:** In isolated mode the daemon creates `<h>/run` and `core.sock` under the temporary root. `icacls` on `<h>/run` and on `core.sock` shows explicit (not `(I)` inherited) ACEs. No ACE exists for `Everyone`, `BUILTIN\Users`, `Authenticated Users` or any other user SID.
 - **Verify:** security (windows)
-- **Test:** `crates/zookeepr/tests/uds_windows.rs::run_dir_and_socket_acl_user_only`
+- **Test:** `crates/zookeepr/tests/core_windows.rs::core_serve_status_and_a_terminal_over_the_socket`
 - **Source:** D45; ROADMAP S6 gate; PLAN §Security
 - **Milestone:** M0
 
 #### AC-WSL-18 · A second local user is denied
 - **Statement:** A second standard local user (created by the test on the CI runner) tries to connect to the first user's `core.sock` and gets an access-denied error. The daemon logs no accepted connection from that user.
 - **Verify:** security (windows, automatable on the runner)
-- **Test:** `crates/zookeepr/tests/uds_windows.rs::second_user_connect_denied`
+- **Test:** `ci/second-user-socket.ps1`, run by `.github/workflows/e2e-nightly.yml::e2e-windows-full/second-user-socket`
 - **Source:** D45; ROADMAP S6 gate
 - **Milestone:** M0
 
@@ -1153,7 +1153,8 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 
 | Test file | Criteria | Created by |
 |---|---|---|
-| `crates/zookeepr/tests/conpty_passthrough.rs` (+ `crates/zookeepr-testkit/src/bin/zk-probe.rs`) | AC-PTY-01, 02 | M0.S4 (kept, extended in M1.X2) |
+| `crates/zookeepr/tests/conpty_passthrough.rs` | AC-PTY-01 | M0.S4 |
+| `crates/zookeepr/tests/int_pty_windows.rs` (+ `crates/zookeepr-testkit/src/bin/zk-probe.rs`) | AC-PTY-02 | M1.X1 |
 | `scripts/tests/fetch_hash.sh` | AC-PTY-03, AC-VT-01 | M0.B4 |
 | `docs/spikes/*.md` (`a-ghostty.md`, `c-conpty.md`, `d-wsl.md`, `e-uds.md`; the only home of spike evidence) | AC-PTY-03, AC-VT-05 (fresh distro), AC-VT-07, AC-WSL-08, 09, 10 (matrix), 12, 14, 19 | M0 close (S1–S6 verdicts) |
 | `.github/workflows/ci.yml` jobs (`linux`, `smoke-2204`, `windows`) | AC-VT-01, 05, 08, 10, 11 | M0.B6 (AC-VT-11 step added in M1.T1) |
@@ -1163,7 +1164,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr-vt/tests/paint.rs` | AC-VT-04, 20 | M0.S1; M1.T9 |
 | `crates/zookeepr-vt/tests/options.rs` | AC-VT-23, 24, 26 | M1.T1 |
 | `crates/zookeepr-vt/tests/input.rs` | AC-VT-25 | M1.T3 |
-| `crates/zookeepr-vt/benches/parse_throughput.rs` | AC-VT-06 | M0.S1; M1.X2 |
+| `crates/zookeepr-vt/tests/parse.rs` (`throughput_100mb_mixed_ansi`) | AC-VT-06 | M0.S1; M1.X2 |
 | `crates/zookeepr/benches/daemon_rss.rs` | AC-VT-23 | M1.X2 |
 | `crates/zookeepr/tests/pty_unix.rs` | AC-PTY-04 – 19 | M1.T5 (AC-PTY-17, 18, 19 with M1.T7) |
 | `crates/zookeepr-testkit/src/bin/zk-test-block.rs` | AC-PTY-09, 10, 12, 13, 14, 15 (blocking child workload) | M1.X7 (used from M1.T5) |
@@ -1181,7 +1182,9 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr/benches/bridge_pump.rs` | AC-WSL-07 | M0.S5; M1.X2 |
 | `crates/zookeepr/tests/launcher_windows.rs` | AC-WSL-10, 11 | M0.S5; M1.D5 |
 | `crates/zookeepr/tests/systemd_launch.rs` | AC-WSL-13, 55 | M0.S5; M1.D5 |
-| `crates/zookeepr/tests/uds_windows.rs` | AC-WSL-15 – 18 | M0.S6 |
+| `crates/zookeepr/tests/uds_windows.rs` | AC-WSL-15, 16 | M0.S6 |
+| `crates/zookeepr/tests/core_windows.rs` | AC-WSL-17 | M0.S6 |
+| `ci/second-user-socket.ps1` (e2e-nightly.yml `e2e-windows-full`) | AC-WSL-18 | M0.S6 |
 | `crates/zookeepr-app/tests/wsl_discovery.rs` | AC-WSL-20 – 25 | M1.W1 |
 | `crates/zookeepr-app/tests/wsl_connect.rs` | AC-WSL-32, 36, 43 | M1.W3, M1.U12 |
 | `crates/zookeepr/tests/bridge.rs` | AC-WSL-33, 34, 35 | M1.W3 / M1.X4 |

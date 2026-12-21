@@ -1482,7 +1482,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 #### AC-BUD-13 — musl parse slowdown (S1 gate)
 - **Statement:** The 100 MB parse benchmark through the FFI test binary runs at ≥ 100 MB/s on glibc. The musl build is at most 25 % slower than glibc. If it is slower, the allocator fallback is applied and the same benchmark is rerun.
 - **Verify:** perf
-- **Test:** `crates/zookeepr-vt/tests/perf_parse.rs::glibc_vs_musl_parse` (`docs/spikes/a-ghostty.md` verdict)
+- **Test:** `crates/zookeepr-vt/tests/parse.rs::throughput_100mb_mixed_ansi` (on demand, once per libc) (`docs/spikes/a-ghostty.md` verdict)
 - **Source:** D16; ROADMAP M0 S1 gate
 - **Milestone:** M0
 
