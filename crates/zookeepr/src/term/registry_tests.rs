@@ -831,5 +831,9 @@ mod races;
 #[path = "registry_quit_tests.rs"]
 mod quit;
 
+#[cfg(target_os = "linux")]
+#[path = "registry_resume_tests.rs"]
+mod resume_start;
+
 #[path = "registry_files_tests.rs"]
 mod files;

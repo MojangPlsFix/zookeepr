@@ -204,7 +204,7 @@ fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe
 }
 
 impl Shared {
-    fn new(
+    pub(super) fn new(
         hub: Hub,
         config: Config,
         clock: Arc<DaemonClock>,
