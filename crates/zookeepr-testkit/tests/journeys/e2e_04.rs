@@ -563,7 +563,7 @@ zk_journey! {
         let mut app = AppDriver::launch(&inst);
         connected(&mut app);
         let dir = inst.path("src/w");
-        std::fs::create_dir_all(&dir).expect("dir");
+        inst.add_folder(&dir);
         let r = cli_ok(&inst, &["agent", "spawn", "pi", "--cwd", dir.to_str().expect("UTF-8")]);
         let t = r["terminal"]["id"].as_str().expect("id").to_owned();
         wait_for("the launch", PATIENCE, || launches(&inst, &t).first().cloned());
