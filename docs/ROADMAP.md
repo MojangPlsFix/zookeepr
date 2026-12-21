@@ -417,10 +417,14 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 
 ---
 
-## Phase 1 after alpha: cleanup, refactoring and extensibility
+## Phase 1 before the first published alpha: cleanup, refactoring and extensibility
 
-Do this before new features. Keep the desktop's behavior except for the bugs these changes fix. Each item is
-independently reviewable; none blocks the first alpha or requires reorganizing the Cargo workspace.
+The next release attempt and all new features wait for this phase (user, 2026-12-21). Keep the desktop's behavior except
+for the bugs these changes fix. Each item is independently reviewable; none requires reorganizing the Cargo workspace.
+
+Order: the first wave is prototypes, resume and rollback, holder startup, the three WSL items and the OS seams, in
+parallel, since they own different files. The harness item follows, because it shares the paste code with the WSL items.
+Then one review of the merged result, the release checks on the new commit, and the tag.
 
 - [ ] **Clean up prototypes.** Retire a prototype-only workflow and its source only after mapping the behavior it
   proves to an equivalent current check, or preserving the uncovered repro. Keep `docs/spikes/` as decision
@@ -434,6 +438,9 @@ independently reviewable; none blocks the first alpha or requires reorganizing t
 - [ ] **Give holder startup one cleanup owner** (`ipc/holder/link.rs`). A provisional owner cleans up until both
   I/O threads start; after that, the live attachment owns cleanup. Inject failure at both starts for spawn and
   adoption. Verify no orphan, duplicate exit callback or wrong live count.
+- [ ] **Two intermittent failures of the 2026-12-21 nightly** (run 50908339399), fixed at their cause with the items they
+  belong to: `attach_repaint::close_reasons` (a viewer missed the `Lost` close reason) and
+  `launch_systemd::no_persistent_unit_registered` (the unit was still active 10 s after the stop).
 - [ ] **Unify WSL visibility** (`vm/config.rs`, `vm/rail.rs`, `wsl.rs`). Discovery, rail and connection setup use
   the same case-insensitive distro policy. Test that a hidden running distro gets no connection but remains
   available for config reload.
@@ -443,8 +450,8 @@ independently reviewable; none blocks the first alpha or requires reorganizing t
 - [ ] **Reuse WSL path conversion for Explorer reveal** (`reveal_plan.rs`). Use the same mount context and
   converter so `/mnt/c` is not assumed to be a Windows drive in a distro mounted elsewhere. Test ordinary paths,
   a custom root and refused conversions; keep native Explorer and `xdg-open` behavior unchanged.
-- [ ] **Enforce the shared foundations.** Check the GPUI-free view-model boundary before push and in CI. Put
-  shared rules in one pure function, type or state transition, and test the same contract across its real
+- [ ] **Enforce the shared foundations.** CI already tests the GPUI-free view-model boundary
+  (`zookeepr-app/tests/vm_boundary.rs`); run it before the push too. Put shared rules in one pure function, type or state transition, and test the same contract across its real
   callers. For recurring mistakes, pair the higher-level constraint and its check in the [rules ledger](RULES.md).
   No new trait or crate without a concrete boundary or a second caller.
 
@@ -472,7 +479,7 @@ terminal scrollback search · plain-URL detection and link opening (OSC 8 is par
 
 ### Phase 2 after alpha: new features
 
-This phase starts after [Phase 1](#phase-1-after-alpha-cleanup-refactoring-and-extensibility) exits. Browser work
+This phase starts after [Phase 1](#phase-1-before-the-first-published-alpha-cleanup-refactoring-and-extensibility) exits. Browser work
 uses the shared contracts rather than adding a second implementation of existing behavior. D2 still applies.
 
 #### Browser companion
