@@ -1,5 +1,10 @@
 # M0.S4: ConPTY (bundled and inbox) with pwsh 7
 
+The spike code (`spikes/s4-conpty`, `spike-s4.yml`) has been removed; this report is the evidence. Paths and commands
+below refer to commit c46c8be8, the last that has them: [spikes/s4-conpty](https://github.com/MojangPlsFix/zookeepr/tree/c46c8be8/spikes/s4-conpty),
+[spike-s4.yml](https://github.com/MojangPlsFix/zookeepr/blob/c46c8be8/.github/workflows/spike-s4.yml). The product checks the pin's gate in
+`crates/zookeepr/tests/{conpty_passthrough,int_pty_windows}.rs`.
+
 Date: 2026-12-14. Scope: ROADMAP M0.S4 and the §M0 gate row **S4**, plus D20 (ConPTY version). The spike ran on GitHub
 Actions Windows runners because the local Windows box has no MSVC Build Tools.
 

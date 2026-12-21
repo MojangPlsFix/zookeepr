@@ -1,7 +1,7 @@
 //! M1.X3 isolation sentinel (AC-ENV-11, the M1 parts of AC-ENV-13, the daemon part of AC-PERSIST-21; D1, D5, D52,
 //! D54): a full daemon + CLI + WSL deploy run under a temp `ZOOKEEPR_HOME` changes nothing outside it and writes
 //! nothing under the app's `<state>/envs/`, and two homes with the same basename map to different instances (units,
-//! sockets, locks, WSL instance roots). Automates what S5 ran by hand (`spikes/s5-wsl/run-linux.sh`).
+//! sockets, locks, WSL instance roots). Automates what S5 ran by hand (`docs/spikes/d-wsl.md`).
 //!
 //! The sentinels are the instance's fake HOME (`.claude`, `.agents`, `.codex`, `.config`, `.local`, read-only),
 //! plus `$XDG_RUNTIME_DIR`, `$XDG_CACHE_HOME` and `$TMPDIR` dirs outside `<h>` that every call carries. Their

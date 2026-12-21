@@ -1,6 +1,5 @@
 [workspace]
 resolver = "3"
-exclude = ["spikes"]
 members = [
     "crates/ghostty-vt-sys",
     "crates/zookeepr-vt",
@@ -47,7 +46,7 @@ panic = "unwind"
 opt-level = 2
 debug = false
 
-# Vendored backend fixes (D25a), each logged in PATCHES.md; the M0.S3 spike carries the first two.
+# Vendored backend fixes (D25a), each logged in PATCHES.md.
 [patch.crates-io]
 blocking = { path = "vendor/blocking-1.7.0" }
 gpui_platform_linux = { path = "vendor/gpui_platform_linux-0.3.0" }

@@ -337,7 +337,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-09 · Windows runtime parse and probe in both link configurations
 - **Statement:** Two S2 test executables, linked exactly like `zookeepr.exe` (console) and `zookeepr-app.exe` (GUI subsystem), each run the AC-VT-02 parse check and the AC-VT-03 probe check at runtime and exit 0. In DLL mode, `ghostty-vt.dll` sits beside each exe. `docs/spikes/a-ghostty.md` records the chosen mode, and D16 and D55 are updated. If static linking failed, the DLL mode's own rerun of this criterion is recorded.
 - **Verify:** windows
-- **Test:** `crates/ghostty-vt-sys/tests/smoke.rs::parse_red_cell` and `crates/zookeepr-vt/tests/hooks.rs::osc7501_callback_and_probe_reply` run on windows-2025, plus `spikes/s2/run.ps1`
+- **Test:** `crates/ghostty-vt-sys/tests/smoke.rs::parse_red_cell` and `crates/zookeepr-vt/tests/hooks.rs::osc7501_callback_and_probe_reply` run on windows-2025 (the S2 executables are removed; [source](https://github.com/MojangPlsFix/zookeepr/tree/c46c8be8/spikes/s2-ghostty-win), verdict in `docs/spikes/a-ghostty.md`)
 - **Source:** D16, D55; ROADMAP S2 gate and fail action
 - **Milestone:** M0
 
@@ -1158,7 +1158,6 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `docs/spikes/*.md` (`a-ghostty.md`, `c-conpty.md`, `d-wsl.md`, `e-uds.md`; the only home of spike evidence) | AC-PTY-03, AC-VT-05 (fresh distro), AC-VT-07, AC-WSL-08, 09, 10 (matrix), 12, 14, 19 | M0 close (S1–S6 verdicts) |
 | `.github/workflows/ci.yml` jobs (`linux`, `smoke-2204`, `windows`) | AC-VT-01, 05, 08, 10, 11 | M0.B6 (AC-VT-11 step added in M1.T1) |
 | `crates/ghostty-vt-sys/tests/smoke.rs` | AC-VT-02, 09 | M0.S1 / M0.B5a (AC-VT-02); M0.S2 / M0.B5b (AC-VT-09) |
-| `spikes/s2/run.ps1` | AC-VT-09 | M0.S2 |
 | `crates/zookeepr-vt/tests/parse.rs` | AC-VT-30 | M1.T1 |
 | `crates/zookeepr-vt/tests/hooks.rs` (+ `fixtures/osc7501_*.bin`) | AC-VT-03, 15, 16, 19 | M0.S1 fixtures; M1.T1 |
 | `crates/zookeepr-vt/tests/paint.rs` | AC-VT-04, 20 | M0.S1; M1.T9 |

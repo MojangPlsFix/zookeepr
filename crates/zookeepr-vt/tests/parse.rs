@@ -145,3 +145,38 @@ fn out_of_range_cells_are_errors() {
     assert!(t.cell(80, 0).is_err());
     assert!(t.cell(0, 24).is_err());
 }
+
+/// AC-VT-06 (the S1 gate, docs/spikes/a-ghostty.md): ≥ 100 MB/s into 130×48 with scrollback, best of 5; musl within
+/// 1.25 × of glibc. A measurement, so it runs on demand, once per libc:
+/// `cargo test --release -p zookeepr-vt --test parse -- --ignored --nocapture` and the same with
+/// `--target x86_64-unknown-linux-musl` (`CC_x86_64_unknown_linux_musl=$PWD/ci/zig-cc-musl.sh`).
+#[test]
+#[ignore = "perf measurement: release build on an idle machine"]
+fn throughput_100mb_mixed_ansi() {
+    const BYTES: usize = 100_000_000;
+    let mut fixture = Vec::with_capacity(BYTES + 128);
+    let mut line = 0usize;
+    while fixture.len() < BYTES {
+        let sgr = 31 + line % 7;
+        let colour = line % 256;
+        fixture.extend_from_slice(
+            format!("\x1b[1;{sgr}m{line:08}\x1b[0m plain words, wide 漢字, \x1b[38;5;{colour}mcolour\x1b[m\r\n")
+                .as_bytes(),
+        );
+        line += 1;
+    }
+    let best = (0..5)
+        .map(|_| {
+            let mut t = term(130, 48);
+            let start = std::time::Instant::now();
+            for chunk in fixture.chunks(64 * 1024) {
+                t.write(chunk);
+            }
+            start.elapsed()
+        })
+        .min()
+        .unwrap();
+    let rate = fixture.len() as f64 / 1e6 / best.as_secs_f64();
+    println!("parse: {rate:.0} MB/s ({best:?} best of 5)");
+    assert!(rate >= 100.0, "{rate:.0} MB/s");
+}
