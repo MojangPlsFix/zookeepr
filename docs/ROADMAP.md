@@ -417,10 +417,100 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 
 ---
 
+## Phase 1 after alpha: cleanup, refactoring and extensibility
+
+Do this before new features. Keep the desktop's behavior except for the bugs these changes fix. Each item is
+independently reviewable; none blocks the first alpha or requires reorganizing the Cargo workspace.
+
+- [ ] **Clean up prototypes.** Retire a prototype-only workflow and its source only after mapping the behavior it
+  proves to an equivalent current check, or preserving the uncovered repro. Keep `docs/spikes/` as decision
+  evidence and keep the software-rendering tools used by `just ui-soft-gl`.
+- [ ] **Commit resume decisions atomically** (`ipc/resumer.rs`, `resume/plan.rs`). Persist a terminal's queued or
+  stopped state together with any decision to forget its saved agent session. Test a failed write and two records
+  claiming the same session: no launch from a partially committed plan and no duplicate resume.
+- [ ] **Restore the full record on failed spawn** (`term/registry.rs`). Keep one record-local transition and undo
+  for local and held startup. On failure, restore all fields the attempted start changed without overwriting a
+  newer stop or close. Test that a failed typed-agent launch leaves the session eligible for valid recovery.
+- [ ] **Give holder startup one cleanup owner** (`ipc/holder/link.rs`). A provisional owner cleans up until both
+  I/O threads start; after that, the live attachment owns cleanup. Inject failure at both starts for spawn and
+  adoption. Verify no orphan, duplicate exit callback or wrong live count.
+- [ ] **Unify WSL visibility** (`vm/config.rs`, `vm/rail.rs`, `wsl.rs`). Discovery, rail and connection setup use
+  the same case-insensitive distro policy. Test that a hidden running distro gets no connection but remains
+  available for config reload.
+- [ ] **Share the WSL mount context for choosing and pasting files** (`ui/root/editing.rs`, `conn/paste_path.rs`).
+  Use the selected distro's reported root and the existing converter. Preserve each caller's refusal or fallback
+  policy. Test default and custom roots, native paths and same-distro versus foreign-distro paths.
+- [ ] **Reuse WSL path conversion for Explorer reveal** (`reveal_plan.rs`). Use the same mount context and
+  converter so `/mnt/c` is not assumed to be a Windows drive in a distro mounted elsewhere. Test ordinary paths,
+  a custom root and refused conversions; keep native Explorer and `xdg-open` behavior unchanged.
+- [ ] **Enforce the shared foundations.** Check the GPUI-free view-model boundary before push and in CI. Put
+  shared rules in one pure function, type or state transition, and test the same contract across its real
+  callers. For recurring mistakes, pair the higher-level constraint and its check in the [rules ledger](RULES.md).
+  No new trait or crate without a concrete boundary or a second caller.
+
+- [ ] **Prepare for another OS** (`pty/`, `ipc/platform/`). Keep terminal lifecycle policy in the core; isolate
+  OS-specific PTY and process identity, peer-user checks, and detached launch behind narrow platform calls.
+  Separate Linux-only `/proc`, `SO_PEERCRED` and systemd code from portable Unix behavior rather than treating
+  `cfg(unix)` as Linux. Exercise the same terminal launch, restart and cleanup contracts on existing platforms.
+  Use an Apple Silicon macOS CI compile/link and core/PTY smoke spike to validate the boundary and identify
+  remaining Darwin work, not to declare macOS supported.
+- [ ] **Prepare for another harness** (`agent/harness.rs`, `agent/hooks/`, app harness and paste policy). Share
+  stable harness IDs and capability data where the core and app both need them. Keep detection and launch, resume
+  strategy, status/session reporting, optional hook installation and attachment behavior explicit per harness.
+  Keep process and config I/O in the adapter that owns it. Exercise those contracts for Claude Code, Codex, omp
+  and Pi with fake executables and isolated homes; add a fake harness to prove the extension path doesn't copy
+  lifecycle, IPC or UI policy. No runtime plugin system or custom hook requirement for every harness.
+
+**Exit:** Phase 1 items are merged with targeted regression tests and green Linux/Windows checks. Startup,
+resume, WSL paths and harness behavior have explicit ownership and shared contracts. The Apple Silicon spike
+records what passes and any remaining blockers; a shipping macOS build or a new real harness is not a Phase 1 gate.
+
 ## Deferred past v1
 
 Per DECISIONS "Deferred past v1"; none of these is v1 work, and each needs its own decision to return:
 terminal scrollback search · plain-URL detection and link opening (OSC 8 is parsed, no click action) · debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
+
+### Phase 2 after alpha: new features
+
+This phase starts after [Phase 1](#phase-1-after-alpha-cleanup-refactoring-and-extensibility) exits. Browser work
+uses the shared contracts rather than adding a second implementation of existing behavior. D2 still applies.
+
+#### Browser companion
+
+**Goal:** host a web client on the machine running zookeepr, while keeping the native GUI. The two can be open
+at the same time and see the same live sessions. The browser does not run the daemon or store its own copy of
+projects, worktrees or session records.
+
+- [ ] **Prove the loopback companion with one environment.** A host-side gateway serves the web UI and reaches
+  the existing daemon through `zookeepr core connect`, not a public core socket. Start with agent status, attaching
+  to an existing terminal and replying. Desktop keeps setup and worktree management. Test that either client can
+  close or reconnect without ending the terminal, and that attaching the browser does not steal desktop focus,
+  notification routing or resize ownership. Keep browser access authenticated and same-origin even on loopback.
+- [ ] **Reuse decisions when the browser is a real second caller.** Keep PTYs, session restore, status and
+  persisted project/worktree state authoritative in the core. Reuse shared protocol types and the attach/repaint
+  contract; the gateway adapts them without inventing a second state model. Share pure view decisions and test
+  fixtures where both clients actually need them. Add native and WSL environments through the existing host-side
+  discovery/deploy and bridge paths. The two renderers, clipboard integration and desktop chrome stay separate.
+- [ ] **Decide private remote hosting separately.** A browser with terminal input can execute commands as the
+  host user. Before binding beyond loopback, define authentication, authorization, HTTPS/WSS, origin checks and
+  session revocation. Test rejected access, reconnect and cleanup with isolated instances. Static site hosting
+  alone does not provide terminal access; the gateway must run on, or have an authorized connection to, the
+  machine with the core. Public multi-user hosting and full desktop feature parity are not part of this plan.
+
+#### macOS support
+
+- [ ] Finish the Apple Silicon port from the Phase 1 spike. Verify native terminal launch, clipboard and keyboard
+  behavior, agent detection, restart and restore, and window/tray behavior on a Mac desktop. Add packaging and
+  decide signing/notarization separately before publishing. Until these checks pass and D3 is updated, do not list
+  macOS as supported.
+
+## Parallel workstream: additional harness support
+
+Adding real harnesses is independent of the macOS and browser work and is not an exit condition for either
+post-alpha phase. Start each integration when its harness adapter contract is ready.
+
+- [ ] Add harnesses individually against the shared contract. Record the OS versions and capabilities actually
+  verified; retain the plain-terminal fallback where a harness does not report status or support automatic resume.
 
 ---
 
