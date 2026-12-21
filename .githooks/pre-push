@@ -6,8 +6,8 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 head=
-while read -r local_ref local_sha _ _; do
-    [[ $local_sha =~ ^0+$ ]] && continue
+while read -r local_ref local_sha remote_ref _; do
+    [[ $local_sha =~ ^0+$ || $remote_ref == refs/notes/* ]] && continue
     head=${head:-$(git rev-parse --verify HEAD)}
     pushed=$(git rev-parse --verify "${local_sha}^{commit}" 2>/dev/null) || fail "$local_ref does not point to a commit"
     [[ $pushed == "$head" ]] || fail "check out the commit for $local_ref and push it separately"

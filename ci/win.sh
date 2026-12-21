@@ -166,7 +166,8 @@ sync() {
         ref=refs/heads/wsl-head
         kind=clean
     fi
-    git push --quiet --force "$bare_wsl" "$sha:$ref"
+    # This local relay moves a source snapshot to the Windows checker; it does not publish a branch.
+    SKIP_ZK_HOOKS=1 git push --quiet --force "$bare_wsl" "$sha:$ref"
     if [[ ! -d $clone_wsl/.git ]]; then
         cmd git -c core.autocrlf=false clone --quiet --no-checkout "$WIN_BARE" "$WIN_CLONE"
     fi

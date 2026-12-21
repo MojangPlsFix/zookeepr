@@ -901,6 +901,17 @@ Accepted defaults:
   against a damaged or swapped download, not a compromised release, since `SHA256SUMS` comes from the same release.
   A trusted digest or signature waits for signing (D55).
 
+## User decisions (2026-12-21): agent exit and resume
+
+- A UI-launched agent that exits successfully leaves the tab open in a login shell in the same directory, clearing
+  its agent status and resume records on Windows, WSL and Linux. Nonzero exits keep D41's exited-agent behavior,
+  including early-resume backoff.
+- If a hand-typed Claude session has no available transcript, restore a shell instead. A dedicated Claude tab with
+  a known missing transcript starts a fresh session; an unknown store still lets Claude resolve its own session.
+  OSC 7577 keeps its priority.
+- Returning to a zsh prompt clears a hand-typed agent's stale status and icon, including when a theme replaces the
+  first prompt.
+
 ## Agent decisions (2026-12-21): commit rules
 
 From the user's request for commit rules "so things like lint do not fail on GitHub", following pstack's `/correct`

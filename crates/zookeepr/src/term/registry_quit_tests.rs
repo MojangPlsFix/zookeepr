@@ -9,11 +9,13 @@ use super::*;
 const U: &str = "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
 
 /// The resume engine's side: which terminals were queued again.
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Engine {
     requeued: Mutex<Vec<TerminalId>>,
 }
 
+#[cfg(target_os = "linux")]
 impl Watch for Engine {
     fn output(&self, _id: &TermId) {}
 
@@ -31,6 +33,7 @@ impl Watch for Engine {
 }
 
 /// A Claude Code agent whose program runs `script`, its status idle as its harness reported, once it ended.
+#[cfg(target_os = "linux")]
 fn ended_agent(f: &Fixture, script: &str) -> TerminalId {
     let params = TerminalNew {
         argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
@@ -59,6 +62,7 @@ fn idle() -> AgentStatus {
 }
 
 /// The last upsert of `id`.
+#[cfg(target_os = "linux")]
 fn last_upsert(f: &Fixture, id: &TerminalId) -> serde_json::Value {
     lock(&f.events.bodies)
         .iter()

@@ -134,6 +134,9 @@ HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin hook-check 2>"$work/err"
 touch "$repo/precheck-fails"
 HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin :refs/tags/hook-check 2>"$work/err" ||
     bad "a deletion-only push was refused: $(cat "$work/err")"
+git -C "$repo" notes --ref e2e-wsl2 add -m "test evidence"
+HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin refs/notes/e2e-wsl2 2>"$work/err" ||
+    bad "an evidence notes push was refused: $(cat "$work/err")"
 
 if ((fail)); then
     exit 1
