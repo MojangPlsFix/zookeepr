@@ -152,6 +152,8 @@ pub enum Cmd {
     WaitInput(Vec<u8>),
     WaitSignal(String),
     Cli(Vec<String>),
+    /// Runs the `--settings` statusline command of this launch with the text on its stdin, as Claude Code does.
+    Statusline(String),
     SpawnChild {
         setsid: bool,
         ignore_hup: bool,
@@ -235,6 +237,7 @@ pub fn parse_line(line: &str) -> Result<Option<Cmd>, String> {
         ("wait", Some("input")) => Cmd::WaitInput(unescape(&rest[1..].join(" "))?),
         ("wait", Some("signal")) => Cmd::WaitSignal(one(&rest[1..], "wait signal")?),
         ("cli", Some(_)) => Cmd::Cli(rest.to_vec()),
+        ("statusline", _) => Cmd::Statusline(one(rest, "statusline")?),
         ("spawn-child", _) => {
             let (mut setsid, mut ignore_hup, mut args) = (false, false, Vec::new());
             for word in rest {
@@ -515,6 +518,10 @@ mod tests {
         assert_eq!(p(r"wait input y\r"), Cmd::WaitInput(b"y\r".to_vec()));
         assert_eq!(p("wait signal TERM"), Cmd::WaitSignal("TERM".to_owned()));
         assert_eq!(p("cli worktree current"), Cmd::Cli(s(&["worktree", "current"])));
+        assert_eq!(
+            p(r#"statusline "{\"a\": 1}""#),
+            Cmd::Statusline(r#"{"a": 1}"#.to_owned())
+        );
         assert_eq!(
             p("spawn-child --setsid --ignore-hup zk-test-block /p --ignore-hup"),
             Cmd::SpawnChild {

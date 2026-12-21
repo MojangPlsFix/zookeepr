@@ -926,6 +926,20 @@ upgrade, so three things are gates for its tag (ROADMAP Phase 1): terminals that
 build, old readers tolerate new values, and state files are versioned with fixtures of what the alpha writes. D11's exact
 protocol match stays: no N-1 support. Support for several clients at once waits for the browser companion.
 
+## Agent decision (2026-12-21): terminals run the serving core's build
+
+First gate of "what the alpha freezes". Amends where D11's and D22's `ZOOKEEPR_BIN_DIR` points.
+
+- A terminal's `ZOOKEEPR_BIN_DIR` and first `PATH` entry are `<state>/bin`, not the versioned dir of the core that
+  started it; the session hooks and the injected statusline run the `zookeepr` there.
+- `<state>/bin/serving` holds the absolute UTF-8 path of the serving core's executable, replaced atomically by every
+  core before it serves. The `zookeepr` beside it hands over to that executable. The copy in `bin` is published once
+  and never replaced: Windows cannot overwrite a running exe, and renaming it aside would leave a moment without one.
+  The file's format is frozen, because an instance keeps the copy its first core made.
+- The version GC keeps the dir the file names.
+- Re-running the serving build only after a protocol refusal was rejected: every in-terminal caller would need the
+  rule, and `core restart` would still start the old build when the protocol matches.
+
 ## Agent decision (2026-12-21): the CI budget counts work, not queues
 
 - `ci/budget.sh` leaves out the time a job waits for a runner (testing/E2E.md §1.3). A nightly started beside a `main` run

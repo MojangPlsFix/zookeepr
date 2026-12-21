@@ -475,7 +475,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 - **Setup:** E2E-01's project, with worktree `login-fix` running a fake `claude` whose script runs `cli` commands, and a plan for `codex` (emits `7577`, working, done).
 - **Steps:**
   1. **Close the window.** `window close`. The window, renderer and atlases are dropped while the process stays (AC-TRAY-01). `zookeepr status` from the agent's terminal shows `app_attached:true`, `focused:false` and no `visible_terminal` (AC-CORE-41, AC-CORE-51).
-  2. **The agent inspects.** It runs `cli worktree current`, which returns `login-fix` from `ZOOKEEPR_TERMINAL_ID` (AC-WTREE-29, AC-CLI-40). Its `hello.caller` carries the terminal and cwd (AC-CLI-09). `command -v zookeepr` is `$ZOOKEEPR_BIN_DIR/zookeepr` inside the daemon's versioned dir (AC-UPG-05, AC-PKG-25, AC-SHELL-20).
+  2. **The agent inspects.** It runs `cli worktree current`, which returns `login-fix` from `ZOOKEEPR_TERMINAL_ID` (AC-WTREE-29, AC-CLI-40). Its `hello.caller` carries the terminal and cwd (AC-CLI-09). `command -v zookeepr` is `$ZOOKEEPR_BIN_DIR/zookeepr`, in `<state>/bin` (AC-UPG-05, AC-PKG-25, AC-SHELL-20).
   3. **The agent creates.** It runs `cli worktree create api-fix --agent codex --prompt "add tests"`.
      - The command returns at once with `agent_terminal` (AC-AGENT-45).
      - Codex launches with the probed `--no-daemon` and the prompt as argv (AC-AGENT-24).
@@ -1259,10 +1259,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 519 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 520 |
 | … exercised by at least one E2E journey (§7.2) | 221 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
-| … in neither, assigned below (§7.3) | 230 |
+| … in neither, assigned below (§7.3) | 231 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1312,7 +1312,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 
 | Assigned to | Criteria |
 |---|---|
-| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-SEC-01, AC-SEC-02 |
+| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-SEC-01, AC-SEC-02, AC-UPG-15 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
 | INT-10 Agents and resume | AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35 |
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |

@@ -59,8 +59,8 @@ pub fn codex_hash(command: &str, matcher: &Value, timeout: u64) -> String {
     )
 }
 
-/// Runs `command` as a hook (`shell` from its handler) with `input` on stdin, until it ends.
-fn run_command(command: &str, shell: Option<&str>, input: &str) -> Result<(), String> {
+/// Runs `command` as a hook or statusline (`shell` from its handler) with `input` on stdin, until it ends.
+pub fn run_command(command: &str, shell: Option<&str>, input: &str) -> Result<(), String> {
     let mut cmd = if cfg!(windows) {
         let mut cmd = if shell == Some("powershell") {
             let mut cmd = Command::new("powershell");

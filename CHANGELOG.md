@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
   unseen.
+- Terminals that stay open across an upgrade now use the new version's `zookeepr`: CLI commands, the agent session
+  hooks and the Claude usage statusline keep working in them, and `zookeepr core restart` typed there no longer starts
+  the old version again. Terminals opened before this update still use the old one until reopened.
 
 ## [0.1.0-alpha.2] - 2026-12-21
 

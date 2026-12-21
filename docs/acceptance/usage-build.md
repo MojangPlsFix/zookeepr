@@ -35,7 +35,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 ### Claude statusline injection and reporter
 
 #### AC-USE-01 — Statusline injected when none is configured
-- **Statement:** With `usage.claude.enabled` and `usage.claude.statusline` both true (the defaults), and no `statusLine` key in the **user-scoped** settings (`$CLAUDE_CONFIG_DIR/settings.json`, default `~/.claude/settings.json`), nor in the project (`<cwd>/.claude/settings.json`) or local (`<cwd>/.claude/settings.local.json`) settings, `agent spawn claude` launches argv containing `--settings` followed by exactly `{"statusLine":{"type":"command","command":"<abs path of the versioned zookeepr> usage report-claude"}}`. The argv contains no `--chain`. (A project or local `statusLine` suppresses the injection altogether: AC-USE-46.)
+- **Statement:** With `usage.claude.enabled` and `usage.claude.statusline` both true (the defaults), and no `statusLine` key in the **user-scoped** settings (`$CLAUDE_CONFIG_DIR/settings.json`, default `~/.claude/settings.json`), nor in the project (`<cwd>/.claude/settings.json`) or local (`<cwd>/.claude/settings.local.json`) settings, `agent spawn claude` launches argv containing `--settings` followed by exactly `{"statusLine":{"type":"command","command":"<state>/bin/zookeepr usage report-claude"}}`. The argv contains no `--chain`. (A project or local `statusLine` suppresses the injection altogether: AC-USE-46.)
 - **Verify:** unit; integration (a fake `claude` script on PATH records its argv)
 - **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_statusline_injected_when_unset`; `crates/zookeepr/tests/usage_reporter.rs::spawn_passes_settings_argv`
 - **Source:** D48; PLAN §Usage › Sources and priority; M4.Q11
@@ -1247,7 +1247,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-25 — `zookeepr` is on PATH only inside managed terminals
 - **Statement:**
-  - **Inside.** In a managed terminal, the first `PATH` entry is `$ZOOKEEPR_BIN_DIR`, which is the daemon's versioned dir, and `zookeepr --version` there prints the daemon's `build`.
+  - **Inside.** In a managed terminal, the first `PATH` entry is `$ZOOKEEPR_BIN_DIR`, which is `<state>/bin`, and `zookeepr --version` there prints the daemon's `build`.
   - **Outside, Linux.** After a default install, `bash -lc 'command -v zookeepr'` exits 1.
   - **Outside, Windows.** After a default install, `where.exe zookeepr` in a new `cmd` window exits 1.
 - **Verify:** integration (managed terminal); windows / integration (default install)
@@ -1282,7 +1282,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D55, User decisions 2026-12-20; M5.B7
 #### AC-PKG-29 — Uninstalling from inside zookeepr
 - **Statement:**
-  - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`. With `--force`, in a real terminal of the install whose pty closes when the core stops, the installer names a log and the core stop and the purge still finish (detached: a `systemd-run --user` unit where systemd runs the cores, else a new session).
+  - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` its `<state>/bin` or, from an older core, under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`. With `--force`, in a real terminal of the install whose pty closes when the core stops, the installer names a log and the core stop and the purge still finish (detached: a `systemd-run --user` unit where systemd runs the cores, else a new session).
   - **Windows.** `install.ps1 -Uninstall` runs its native `zookeepr.exe core stop` and `zookeepr.exe agent hooks remove` without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` and `ZOOKEEPR_BIN_DIR`, and with the installed instance's `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR` (AC-PKG-13), not the terminal's; `-Purge` there deletes the installed instance's data and leaves the terminal instance's home and state dir (it stops the app first, asking when interactive).
 - **Verify:** integration
 - **Test:** `dist/tests/install_sh.sh::purge_inside_its_own_terminal`; `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`

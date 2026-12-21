@@ -438,10 +438,12 @@ Then one review of the merged result, the release checks on the new commit, and 
 - [x] **Give holder startup one cleanup owner** (`ipc/holder/link.rs`). A provisional owner cleans up until both
   I/O threads start; after that, the live attachment owns cleanup. Inject failure at both starts for spawn and
   adoption. Verify no orphan, duplicate exit callback or wrong live count.
-- [ ] **Terminals that outlive an upgrade keep working** (Fable review 1; gate for the tag). A terminal's `PATH`,
+- [x] **Terminals that outlive an upgrade keep working** (Fable review 1; gate for the tag). A terminal's `PATH`,
   `ZOOKEEPR_BIN_DIR`, session hook and usage reporter name the versioned directory of the core that started it. After an
   upgrade that changes the protocol they fail silently, and `core restart` typed there starts the old build again. They
   must always run the serving core's build. Test the direction that is missing: an old terminal against a new core.
+  (Done: terminals use `<state>/bin`, whose `zookeepr` hands over to the serving core's build (`serving.rs`,
+  Agent decisions 2026-12-21; AC-UPG-15).)
 - [ ] **Old readers survive new values on the wire** (Fable review 2; gate for the tag). Every enum of the management
   envelope and of the additive messages gets an unknown case; one undecodable row or event costs that row, not the link.
 - [ ] **Old files stay readable** (Fable review 3; gate for the tag). Every state file has a version and a migration path

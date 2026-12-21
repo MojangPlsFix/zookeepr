@@ -85,8 +85,8 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Fills `tmp` with the executable (and the sidecars next to it).
-fn fill(tmp: &Path, source: &Path) -> io::Result<()> {
+/// Fills `tmp`, which it creates, with the executable (and the sidecars next to it).
+pub(crate) fn fill(tmp: &Path, source: &Path) -> io::Result<()> {
     fs::create_dir(tmp)?;
     copy_tree(source, &tmp.join(exe_name()))?;
     if let Some(src_dir) = source.parent() {
@@ -215,7 +215,9 @@ pub fn collect(layout: &Layout, current: &VersionedCopy) -> io::Result<Vec<Strin
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let victims = versions::gc_victims(&entries, &current_name, &in_use(&layout.core), now_ms);
+    let mut used = in_use(&layout.core);
+    used.extend(crate::serving::version_dir(&layout.state, &layout.core));
+    let victims = versions::gc_victims(&entries, &current_name, &used, now_ms);
     Ok(victims
         .into_iter()
         .filter(|name| discard(&layout.core, name).is_ok())

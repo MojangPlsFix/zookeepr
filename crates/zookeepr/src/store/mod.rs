@@ -26,5 +26,6 @@ pub use load::{LoadError, LoadReport, Loaded, Source, load, quarantine};
 pub use publish::{PublishError, Stage, publish};
 pub use recover::{Plan, bak_path, decide, quarantine_name, tmp_path};
 pub use schema::{Kind, Migration, Parsed, Schema, has_envelope, migrate, parse, to_bytes, version_of};
+pub(crate) use sys::rename_over;
 pub use sys::{RealFs, SystemClock};
 pub use writer::Writer;

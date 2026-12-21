@@ -78,7 +78,8 @@ with `--folder`), `path_not_found`, `path_exists`, `invalid_name`, `invalid_bran
 `locked_worktree`, `is_main_worktree`, `caller_inside` (you run inside the worktree you are removing),
 `git_missing`, `git_too_old`, `git_failed`, `harness_not_found`, `prompt_too_long`, `prompt_unencodable`,
 `spawn_failed`, `input_overflow`, `usage_disabled`, `timeout` (a long operation outlived the CLI: the hint names
-its op, and `zookeepr status` shows the result), `proto_mismatch` (run `zookeepr core restart`), `breakaway_denied`
+its op, and `zookeepr status` shows the result), `proto_mismatch` (a
+`zookeepr` of another build than the core, never the one in zookeepr's terminals: run `zookeepr core restart`), `breakaway_denied`
 and `internal`. Exit 3 carries `unavailable` (no daemon and none could start) or `sandbox_denied`.
 
 ## WSL
