@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A tab no longer stays at an old state (for example an agent shown as working after it finished) when the change
+  happened while the list of terminals, projects or worktrees was being read.
 - A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
   unseen.
 - Terminals that stay open across an upgrade now use the new version's `zookeepr`: CLI commands, the agent session

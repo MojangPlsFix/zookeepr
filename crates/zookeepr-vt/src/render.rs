@@ -17,7 +17,6 @@
 //! The terminal is only touched in [`RenderState::update`] (libghostty's `begin_update`), so a caller that shares the
 //! terminal behind a lock can release it before [`RenderState::frame`] reads the rows.
 
-#![cfg(any(target_os = "linux", target_os = "windows"))]
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
 

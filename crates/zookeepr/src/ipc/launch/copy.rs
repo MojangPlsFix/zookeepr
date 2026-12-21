@@ -181,20 +181,20 @@ fn modified_ms(md: &fs::Metadata) -> u64 {
 }
 
 /// Names of the version dirs that hold a running executable.
-fn in_use(core: &Path) -> Vec<String> {
+fn in_use(core: &Path) -> io::Result<Vec<String>> {
     let core = fs::canonicalize(core).unwrap_or_else(|_| core.to_path_buf());
-    platform::sys_running_exes()
+    Ok(platform::sys_running_exes()?
         .into_iter()
         .filter_map(|exe| {
             let rest = exe.strip_prefix(&core).ok()?;
             let first = rest.components().next()?;
             Some(first.as_os_str().to_string_lossy().into_owned())
         })
-        .collect()
+        .collect())
 }
 
-/// Collects old copies, keeping `current`, the newest two and every copy in use. Returns what it removed;
-/// a copy that cannot be removed (in use on Windows) is skipped.
+/// Collects old copies, keeping `current`, the newest two and every copy in use (none goes when that is unknown).
+/// Returns what it removed; a copy that cannot be removed (in use on Windows) is skipped.
 pub fn collect(layout: &Layout, current: &VersionedCopy) -> io::Result<Vec<String>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(&layout.core)? {
@@ -215,7 +215,7 @@ pub fn collect(layout: &Layout, current: &VersionedCopy) -> io::Result<Vec<Strin
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut used = in_use(&layout.core);
+    let mut used = in_use(&layout.core)?;
     used.extend(crate::serving::version_dir(&layout.state, &layout.core));
     let victims = versions::gc_victims(&entries, &current_name, &used, now_ms);
     Ok(victims

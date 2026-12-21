@@ -245,3 +245,136 @@ fn idle_exit_closes_admission_only_once_due() {
     assert!(hub.close_if_idle());
     assert!(hub.draining());
 }
+
+/// List replies against the events published while they are built.
+#[cfg(unix)]
+mod lists {
+    use std::os::unix::net::UnixStream;
+
+    use zookeepr_proto::frame::{Origin, read_frame};
+    use zookeepr_proto::msg::{DaemonMsg, decode_daemon_msg};
+
+    use super::*;
+    use crate::core::dispatch::done;
+    use crate::core::list_order::LIST_BUILDS;
+    use crate::core::queue::{CLIENT_QUEUE_CAP, Pop};
+    use crate::ipc::conn::Out;
+
+    /// One thing a client got: an event with its `seq`, or the reply to the request with that id.
+    #[derive(Debug, PartialEq)]
+    enum Got {
+        Removed(u64, String),
+        Activity(u64),
+        Reply(u64),
+    }
+
+    /// A connected client, subscribed or not, with the other end of its socket.
+    fn client(hub: &Hub, subscribed: bool) -> (ClientId, Arc<ClientQueue>, UnixStream) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let queue = Arc::new(ClientQueue::new(CLIENT_QUEUE_CAP, ours));
+        let id = hub.add(Arc::clone(&queue));
+        if subscribed {
+            hub.subscribe(id, |_, _, _| encode(&Outbound::Response(done(0))));
+            assert_eq!(got(&queue), [Got::Reply(0)]);
+        }
+        (id, queue, theirs)
+    }
+
+    fn got(queue: &ClientQueue) -> Vec<Got> {
+        std::iter::from_fn(|| match queue.next(false) {
+            Pop::Item(Out::Msg(frame)) => Some(frame),
+            _ => None,
+        })
+        .map(|frame| {
+            let frame = read_frame(&mut &frame[..], Origin::Daemon).unwrap().unwrap();
+            match decode_daemon_msg(frame.payload()).unwrap() {
+                DaemonMsg::Response(reply) => Got::Reply(reply.id),
+                DaemonMsg::Event(event) => match event.body {
+                    EventBody::Remove { id, .. } => Got::Removed(event.seq, id),
+                    EventBody::Activity { .. } => Got::Activity(event.seq),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            }
+        })
+        .collect()
+    }
+
+    fn remove(hub: &Hub, id: &str) {
+        hub.publish(&EventBody::Remove {
+            kind: RecordKind::Terminal,
+            id: id.to_owned(),
+        });
+    }
+
+    fn activity(hub: &Hub) {
+        hub.publish(&EventBody::Activity {
+            terminal: TerminalId::from_u32(9),
+        });
+    }
+
+    #[test]
+    fn a_list_touched_while_built_is_built_again() {
+        let (hub, _rx) = hub();
+        let (id, queue, _sock) = client(&hub, true);
+        let mut builds = 0;
+        assert!(hub.reply_list(id, List::Terminals, || {
+            builds += 1;
+            if builds == 1 {
+                remove(&hub, "t_1");
+            }
+            // Touches no row: never a reason to build again.
+            activity(&hub);
+            done(builds)
+        }));
+        assert_eq!(builds, 2);
+        assert_eq!(
+            got(&queue),
+            [
+                Got::Removed(1, "t_1".into()),
+                Got::Activity(2),
+                Got::Activity(3),
+                Got::Reply(2)
+            ]
+        );
+    }
+
+    #[test]
+    fn under_constant_events_the_last_build_is_followed_by_what_it_missed() {
+        let (hub, _rx) = hub();
+        let (id, queue, _sock) = client(&hub, true);
+        let mut builds = 0;
+        assert!(hub.reply_list(id, List::Terminals, || {
+            builds += 1;
+            remove(&hub, &format!("t_{builds}"));
+            done(builds)
+        }));
+        assert_eq!(builds, u64::from(LIST_BUILDS));
+        let mut expected: Vec<Got> = (1..=builds).map(|n| Got::Removed(n, format!("t_{n}"))).collect();
+        // The reply, then the last build's event once more under the next `seq`: applied after the rows.
+        expected.push(Got::Reply(builds));
+        expected.push(Got::Removed(builds + 1, format!("t_{builds}")));
+        assert_eq!(got(&queue), expected);
+        // The list is no longer watched, and the next one is built once.
+        remove(&hub, "t_0");
+        assert!(hub.reply_list(id, List::Terminals, || done(99)));
+        assert_eq!(got(&queue), [Got::Removed(builds + 2, "t_0".into()), Got::Reply(99)]);
+        assert_eq!(hub.lock().lists.len(), 1, "finished lists are dropped");
+    }
+
+    #[test]
+    fn a_client_without_events_is_answered_after_one_build_and_a_gone_one_never() {
+        let (hub, _rx) = hub();
+        let (id, queue, _sock) = client(&hub, false);
+        let mut builds = 0;
+        assert!(hub.reply_list(id, List::Terminals, || {
+            builds += 1;
+            remove(&hub, "t_1");
+            done(builds)
+        }));
+        assert_eq!(got(&queue), [Got::Reply(1)]);
+        hub.remove(id);
+        assert!(!hub.reply_list(id, List::Terminals, || done(2)));
+        assert_eq!(got(&queue), []);
+    }
+}

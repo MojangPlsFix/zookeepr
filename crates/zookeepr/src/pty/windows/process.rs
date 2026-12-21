@@ -71,13 +71,13 @@ fn account(process: HANDLE, unelevated: bool) -> Option<String> {
 }
 
 /// The user this daemon accepts reports as: its own SID, `None` when it runs elevated (no report is accepted then).
-pub(crate) fn user() -> Option<String> {
+pub fn sys_resume_user() -> Option<String> {
     // SAFETY: the pseudo handle of this process, never closed.
     account(unsafe { GetCurrentProcess() }, true)
 }
 
 /// What the system says about `pid`.
-pub(crate) fn process(pid: u32) -> Proc {
+pub fn sys_process(pid: u32) -> Proc {
     let handle = match open(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
         Ok(handle) => handle,
         Err(err) if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => return Proc::Gone,
@@ -113,9 +113,15 @@ pub(crate) fn process(pid: u32) -> Proc {
 }
 
 /// `pid`'s working directory, from its PEB.
-pub(crate) fn cwd(pid: u32) -> Option<String> {
+pub fn sys_process_cwd(pid: u32) -> Option<String> {
     read_process(pid)
         .ok()
         .map(|front| front.cwd.to_string_lossy().into_owned())
         .filter(|cwd| !cwd.is_empty())
+}
+
+/// No process identity for the duplicate guard: it never holds a resume back here, where a terminal's programs end with
+/// its kill-on-close job.
+pub fn sys_pid_start(_pid: u32) -> Option<(u32, u64)> {
+    None
 }

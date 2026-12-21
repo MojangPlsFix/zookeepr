@@ -1,5 +1,4 @@
 //! Parse and cell readback through the safe wrapper (AC-VT-30), split sequences and resize.
-#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 mod common;
 

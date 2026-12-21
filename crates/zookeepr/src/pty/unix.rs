@@ -1,4 +1,4 @@
-//! Unix PTY on `rustix` (D20, PLAN §PTY layer).
+//! The PTY of every Unix, on `rustix` (D20, PLAN §PTY layer). What it reads about processes is the OS's own (`linux.rs`).
 //!
 //! One descriptor model: a single nonblocking master shared by the reader, the writer and the control calls,
 //! plus a per-terminal cancel pipe. The reader blocks in `poll([master POLLIN, cancel])` and then reads until
@@ -18,7 +18,6 @@
 #![allow(unsafe_code)]
 
 use std::ffi::OsStr;
-use std::fs;
 use std::io::{self, PipeReader, PipeWriter};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -34,10 +33,9 @@ use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
-use rustix::pty::OpenptFlags;
 use rustix::termios::{InputModes, OptionalActions, Winsize};
 
-use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation};
+use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation, os};
 
 /// Stack size of the reader, writer and waiter threads.
 const THREAD_STACK: usize = 128 * 1024;
@@ -164,12 +162,11 @@ impl Pty {
         Ok(rustix::termios::tcsetwinsize(&self.shared.master, winsize(size))?)
     }
 
-    /// The foreground process group's leader, read from `<proc>/<pgid>/{comm,cmdline,cwd}` (`proc` is `/proc`
-    /// outside tests). Only ever called on demand.
+    /// The foreground process group's leader, read below `proc` (Linux: `/proc` outside tests). Only ever called on
+    /// demand.
     pub fn foreground(&self, proc: &Path) -> io::Result<Foreground> {
         let group = rustix::termios::tcgetpgrp(&self.shared.master)?;
-        let pid = group.as_raw_nonzero().get().unsigned_abs();
-        read_process(&proc.join(pid.to_string()), pid)
+        os::read_process(proc, group.as_raw_nonzero().get().unsigned_abs())
     }
 
     /// Starts killing the program: `SIGHUP` (and `SIGCONT`) to its process group and the foreground group now.
@@ -335,7 +332,7 @@ impl Shared {
 /// Opens a master/slave pair: the master nonblocking, both close-on-exec and neither a controlling terminal of
 /// this process; `IUTF8` and the size set.
 fn open_pty(size: Size) -> io::Result<(OwnedFd, OwnedFd, PathBuf)> {
-    let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
+    let master = os::open_master()?;
     rustix::pty::grantpt(&master)?;
     rustix::pty::unlockpt(&master)?;
     let name = rustix::pty::ptsname(&master, Vec::new())?;
@@ -511,83 +508,7 @@ fn wait(shared: &Shared, mut child: Child, reader: JoinHandle<()>, exited: impl 
     exited(exit);
 }
 
-fn read_process(dir: &Path, pid: u32) -> io::Result<Foreground> {
-    let comm = fs::read_to_string(dir.join("comm"))?;
-    let cmdline = fs::read(dir.join("cmdline"))?;
-    Ok(Foreground {
-        pid,
-        comm: comm.strip_suffix('\n').unwrap_or(&comm).to_owned(),
-        cmdline: split_cmdline(&cmdline),
-        cwd: fs::read_link(dir.join("cwd"))?,
-    })
-}
-
-/// The foreground process group's leader of the terminal whose session leader is `leader` (a program a PTY holder
-/// runs: the core has no descriptor of its terminal), from the `tpgid` of `<proc>/<leader>/stat`.
-pub fn foreground_of(leader: u32, proc: &Path) -> io::Result<Foreground> {
-    let group = tpgid(proc, leader)?;
-    read_process(&proc.join(group.to_string()), group)
-}
-
-/// [`Front::pid`] of the terminal whose session leader is `leader`: its foreground group's leader while that is
-/// not `leader` itself.
-pub fn front_of(leader: u32) -> Option<u32> {
-    let group = tpgid(Path::new("/proc"), leader).ok()?;
-    (group != leader).then_some(group)
-}
-
-/// Field 8 of `<proc>/<pid>/stat`: the foreground group of the process's controlling terminal.
-fn tpgid(proc: &Path, pid: u32) -> io::Result<u32> {
-    let stat = fs::read_to_string(proc.join(pid.to_string()).join("stat"))?;
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "no foreground process group");
-    let (_, fields) = stat.rsplit_once(')').ok_or_else(invalid)?;
-    // `fields` starts at field 3 (state): field 8 is its sixth.
-    let group: i64 = fields
-        .split_whitespace()
-        .nth(5)
-        .and_then(|field| field.parse().ok())
-        .ok_or_else(invalid)?;
-    u32::try_from(group).ok().filter(|group| *group > 0).ok_or_else(invalid)
-}
-
-/// `/proc/<pid>/cmdline`: NUL-terminated arguments, empty for a zombie or a process inside `exec`.
-fn split_cmdline(raw: &[u8]) -> Vec<String> {
-    let raw = raw.strip_suffix(b"\0").unwrap_or(raw);
-    if raw.is_empty() {
-        return Vec::new();
-    }
-    raw.split(|byte| *byte == 0)
-        .map(|arg| String::from_utf8_lossy(arg).into_owned())
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn foreground_fields_come_from_the_given_proc_root() {
-        let root = std::env::temp_dir().join(format!("zk-pty-proc-{}", std::process::id()));
-        let dir = root.join("4242");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("comm"), "zk-test-block\n").unwrap();
-        fs::write(dir.join("cmdline"), b"zk-test-block\0--ignore-hup\0two words\0").unwrap();
-        std::os::unix::fs::symlink("/tmp/zk-ü 空 白", dir.join("cwd")).unwrap();
-        let found = read_process(&dir, 4242);
-        fs::remove_dir_all(&root).unwrap();
-        assert_eq!(
-            found.unwrap(),
-            Foreground {
-                pid: 4242,
-                comm: "zk-test-block".into(),
-                cmdline: vec!["zk-test-block".into(), "--ignore-hup".into(), "two words".into()],
-                cwd: PathBuf::from("/tmp/zk-ü 空 白"),
-            }
-        );
-    }
-
-    #[test]
-    fn zombie_cmdline_is_empty() {
-        assert!(split_cmdline(b"").is_empty());
-    }
+/// This machine's name as shells put it in OSC 7.
+pub fn hostname() -> String {
+    rustix::system::uname().nodename().to_string_lossy().into_owned()
 }

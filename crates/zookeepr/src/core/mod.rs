@@ -15,6 +15,7 @@
 //! - `keeper`: the WSL keeper's launch schedule and argv, and the persistence the daemon reports.
 //! - `ops`: long operations (op ids, pending/done state, results kept 10 min).
 //! - `holder`, `holder_proto`: the PTY holder's rules (tail, drain, versions, replay, handover) and its wire.
+//! - `list_order`: list replies in the order of the events.
 
 pub mod app;
 pub mod boot;
@@ -26,6 +27,7 @@ pub mod idle;
 pub mod info;
 pub mod keeper;
 pub mod lifecycle;
+pub mod list_order;
 pub mod ops;
 pub mod queue;
 pub mod restart;

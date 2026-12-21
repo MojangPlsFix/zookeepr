@@ -3,6 +3,9 @@
 //! Lock order is always registry → client queue, and `agent wait`s → registry: a terminal change takes its `seq`
 //! and reaches the waiters under the waits lock, so they get changes in `seq` order.
 //!
+//! List replies join the event order without the registry lock held while they are built ([`Hub::reply_list`],
+//! `core::list_order`); a list's watch is locked under the registry lock and locks nothing itself.
+//!
 //! With idle exit enabled, every change of the load (a client added or removed, a role accepted, the terminal
 //! counts) re-evaluates the idle deadline under the lock and re-arms the timer thread when it moved.
 //!
@@ -14,22 +17,23 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Instant;
 
 use serde::Serialize;
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::msg::{AppView, EventBody};
+use zookeepr_proto::msg::{AppView, EventBody, Response};
 
 use super::agent_verbs;
 use super::clock::DaemonClock;
 use super::conn::{ClientQueue, encode};
 use crate::agent::wait::Change;
 use crate::core::app::{self, AppConn};
-use crate::core::dispatch::Admission;
+use crate::core::dispatch::{Admission, Outbound};
 use crate::core::idle::{IdleTimer, Load, counted};
 use crate::core::info::{DaemonInfo, Live};
+use crate::core::list_order::{List, Watch};
 use crate::core::restart::Gate;
 use crate::core::timer::Cmd;
 use crate::term::Host;
@@ -99,6 +103,8 @@ struct Registry {
     safe_mode: bool,
     /// The terminals waiting to be resumed (`ipc::resumer`): the `core` banner's `resuming`, and `pending`.
     resuming: Vec<TerminalId>,
+    /// The lists being built ([`Hub::reply_list`]).
+    lists: Vec<Weak<Watch>>,
 }
 
 impl Registry {
@@ -120,6 +126,9 @@ impl Registry {
     fn broadcast(&mut self, body: &EventBody) -> u64 {
         self.seq += 1;
         let seq = self.seq;
+        for watch in self.lists.iter().filter_map(Weak::upgrade) {
+            watch.saw(body);
+        }
         let Some(frame) = encode(&EventRef { seq, body }) else {
             return seq;
         };
@@ -465,6 +474,38 @@ impl Hub {
         let frame = reply(reg.seq, reg.live(), &reg.resuming);
         if let (Some(frame), Some(entry)) = (frame, reg.clients.get_mut(&id)) {
             entry.subscribed = entry.queue.push(frame);
+        }
+    }
+
+    /// Queues the reply `build` returns, a `list`, for client `id` in the order of the events: what the client has
+    /// after applying both in the order it gets them is never older than an event it got before the reply. `build`
+    /// runs without the registry lock and runs again while events touch the list, bounded (`core::list_order`).
+    /// `false` when the client is gone or the reply cannot be encoded.
+    pub(crate) fn reply_list(&self, id: ClientId, list: List, mut build: impl FnMut() -> Response) -> bool {
+        let watch = Arc::new(Watch::new(list));
+        {
+            let mut reg = self.lock();
+            reg.lists.retain(|other| other.strong_count() > 0);
+            reg.lists.push(Arc::downgrade(&watch));
+        }
+        let mut built = 0;
+        loop {
+            built += 1;
+            let frame = encode(&Outbound::Response(build()));
+            let mut reg = self.lock();
+            let Some(entry) = reg.clients.get(&id) else {
+                return false;
+            };
+            let Some(replay) = watch.settle(built, entry.subscribed) else {
+                continue;
+            };
+            let queued = frame.is_some_and(|frame| entry.queue.push(frame));
+            if queued {
+                for body in &replay {
+                    reg.push_event(id, body);
+                }
+            }
+            return queued;
         }
     }
 
