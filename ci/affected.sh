@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What a change needs tested (`just test-affected`, AGENTS.md §Tests): maps the files changed since BASE (default: the
+# What a change needs tested (`just test-affected`, the zk-verify skill): maps the files changed since BASE (default: the
 # merge base with origin/main, plus uncommitted and untracked files) to the `just test-int` suites, whether the e2e
 # journeys and the UI suite are needed, and whether the change has Windows-specific code. CI still runs everything;
 # this only picks the local runs before a push.

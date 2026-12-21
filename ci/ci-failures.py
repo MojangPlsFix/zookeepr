@@ -39,6 +39,7 @@ STEP_CLASSES = {
     "e2e-coverage": "e2e-traceability",
     "ui-coverage": "ui-traceability",
     "ac-ids": "ac-id-duplicate",
+    "agent docs": "agent-docs",
     "boundary-checks": "crate-boundary",
     "testkit boundary rule": "crate-boundary",
     "bindings-fresh": "bindings-drift",
@@ -371,6 +372,7 @@ def selftest() -> int:
     expect("test-policy rules", classes("test-policy", ["policy"], "test-policy: unit-root-safe: a.rs:3: makes IO\n"
                                         "test-policy: selftest ok\ntest-policy: 1 problem(s)\n"),
            ["test-policy:unit-root-safe"])
+    expect("agent docs", classes("test-policy", ["agent docs"]), ["agent-docs"])
     expect("leaked holders", classes("linux", ["test-unit"], "zk-holder-audit: 2 PTY holders of this run outlived "
                                      "their test homes (killed now):\n"), ["leaked-processes"])
     expect("docker", classes("linux", ["Initialize containers"]), ["infra:container"])

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Parallel agent slots (AGENTS.md §Parallel agents): each agent works in its own git worktree with its own target/,
+# Parallel agent slots (the zk-parallel-agents skill): each agent works in its own git worktree with its own target/,
 # so no agent builds against a peer's half-written edit or waits on another build's cargo lock. Compiled
 # dependencies are shared through sccache; the worktree paths are fixed slots so sccache's base dirs never change.
 #

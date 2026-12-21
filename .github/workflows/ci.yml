@@ -823,6 +823,9 @@ jobs:
         run: |
           python3 ci/test-policy.py --selftest
           python3 ci/test-policy.py
+      # AGENTS.md's line budget, and the project skills' frontmatter, links and references (docs/RULES.md).
+      - name: agent docs
+        run: just agent-docs
       - name: testkit boundary rule
         run: just boundary-check
       # Recipes run without a zookeepr terminal's instance variables (AC-ENV-22, docs/dogfooding.md).

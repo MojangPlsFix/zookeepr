@@ -154,6 +154,7 @@ zookeepr/
 ├─ justfile                # every recipe, with its owning ROADMAP task, is in the canonical table under Build/CI › Recipes
 ├─ ci/                     # test-hook-names.txt (M1.X7, read by `just no-test-hooks`), mutants-gate.sh (M0.B10), images, wsl provisioning, lint fixtures
 ├─ AGENTS.md               # contributor + coding-agent rules; CLAUDE.md = "@AGENTS.md"
+├─ .agents/skills/         # procedures as skills; .claude/skills links to them
 ├─ CHANGELOG.md
 ├─ PATCHES.md              # created only when a vendored crate patch is needed (D25)
 ├─ assets/fonts/           # Geist[wght].ttf, JetBrainsMono[wght].ttf, JetBrainsMono-Italic[wght].ttf, SymbolsNerdFontMono-Regular.ttf (≥ v3.5.1)

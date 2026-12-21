@@ -262,7 +262,7 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **Remove dialogs approved:** the remove-worktree, remove-from-list-while-running, discard-and-delete and
   remove-project copy in ui-spec `[copy]` are accepted defaults, no longer PROPOSED.
 - **Row action icon:** worktree rows' `⋯` action uses the codicon ellipsis (`[icons] more`).
-- **Review council per wave** and subagent models by task (AGENTS.md §Review council).
+- **Review council per wave** and subagent models by task (`.agents/skills/zk-parallel-agents`).
 - **CI layout** (consistency with D18/D18b, no gate removed): the int and e2e jobs run as one job per OS
   (`int-e2e-linux`, `int-e2e-windows`), doctests run inside `linux`/`windows`, the Linux jobs use the pinned ghcr image
   built from `ci/images/linux/Dockerfile`, doc-only PRs skip the build and test jobs, and mutant builds compile only
@@ -911,6 +911,13 @@ Accepted defaults:
   OSC 7577 keeps its priority.
 - Returning to a zsh prompt clears a hand-typed agent's stale status and icon, including when a theme replaces the
   first prompt.
+
+## User decision (2026-12-21): project skills
+
+- `AGENTS.md` loads in every agent session, so it holds only what every task needs, in at most 120 lines. Procedures
+  (verifying, writing rules, parallel agents, releasing) are project skills in `.agents/skills/zk-*`, loaded on demand.
+- One copy of each skill: omp and Codex read `.agents/skills`, and `.claude/skills` links to it for Claude Code.
+  `just agent-docs` checks the budget, the frontmatter, the links and the recipes and paths they name.
 
 ## Agent decisions (2026-12-21): commit rules
 

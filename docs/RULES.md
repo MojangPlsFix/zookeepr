@@ -2,7 +2,8 @@
 
 Mistakes that reached CI more than once, each paired with what now stops it, at the highest level that works:
 architecture, then types, then a check that runs before the push (a lint or script in a git hook), then a test; prose
-in AGENTS.md only for judgement calls. Method: pstack's `/correct` (cursor/plugins, `pstack/skills/correct`).
+only for judgement calls. The `zk-rules` skill (`.agents/skills/zk-rules/`) is the procedure, after pstack's `/correct`
+(cursor/plugins, `pstack/skills/correct`).
 
 ## Where checks run
 
@@ -38,12 +39,13 @@ nothing. A test that fails in two or more runs gets its own `test:<name>` issue:
 | `e2e-traceability`, `ui-traceability` | E2E.md §7 rows or AC assignments out of step with the acceptance files; a due UI AC without its test | `just e2e-coverage`, `just ui-coverage` | pre-push, CI `test-policy` | 2026-12-15: `ui-coverage` (ui-ci-fixturecore); d4523eea, c493d7d0 |
 | `mutants-scope` | A new logic module outside `ci/mutants-scope.toml`'s globs | `just mutants-scope-check` | pre-push, CI `mutants-pr-checks` | 2026-12-19: c493d7d0 |
 | `mutants-filter`, `mutants-skips` | The mutation suite admits a slow or testkit target; a skip without its reason | `just mutants-filter-check`, `just mutants-skips-check` | CI `mutants-pr-checks` (the filter check times the suite) | 2026-12-18: wave15, twice |
-| `missed-mutants` | Changed logic without a unit test that kills its mutants | `just mutants-diff <base>` (Definition of done 3) | before hand-off, CI `mutants-pr` | 2026-12-15: `conn_state.rs`; wave15 `wsl.rs`; wave20 `term/files.rs` |
+| `missed-mutants` | Changed logic without a unit test that kills its mutants | `just mutants-diff <base>` (zk-verify skill) | before hand-off, CI `mutants-pr` | 2026-12-15: `conn_state.rs`; wave15 `wsl.rs`; wave20 `term/files.rs` |
 | `herdr-notices`, `licenses` | A Herdr-derived file missing from THIRD-PARTY-NOTICES' list, or listed without its header; licence texts and hashes | `just licenses-check` (rule `herdr-headers`) | pre-push, CI `deny` | 2026-12-17: f3db10d1; c493d7d0 |
 | `notices-drift` | `Cargo.lock` changed without `just notices`; a byte-exact (`-text`) file such as THIRD-PARTY-NOTICES rewritten with LF endings | `just notices-check`; `.githooks/pre-commit` refuses a `-text` file that lost every CR | pre-commit, pre-push, CI `lint-linux` | 2026-12-20: wave21 (the unicode-script licence lost its CRLF; fixed in 96c1277e) |
 | `test-policy:unit-root-safe` | Unit tests that make IO fail through permission bits, which root ignores (CI runs the unit tier as root); Windows tests that assume a non-elevated token | `ci/test-policy.py` rule `unit-root-safe`; `ZOOKEEPR_ALLOW_ELEVATED` in ci.yml's env | pre-push, CI `test-policy` | 2026-12-17: 4fe65569 (elevated runners); 2026-12-20 `files_tests.rs` as root (e7f2f789) |
 | `test-policy:no-long-sleep`, `test-policy:no-retries` | Timing flakes under load: fixed sleeps, wall-clock deadlines, retries | `ci/test-policy.py` rules `no-long-sleep`, `no-retries`; e2e-nightly `flake-hunt` and the quarantine policy (E2E.md §5.6) | pre-push, CI `test-policy`, nightly | 2026-12-17: 6359f3fe (four parallel-load flakes); 56a51b75 |
 | `test-policy:*` | The other test-policy rules (no testkit in a `fast_*` target) | `ci/test-policy.py` (`just test-policy`) | pre-push, CI `test-policy` | — |
+| `agent-docs` | AGENTS.md growing into a manual every session loads; a skill that a harness can't load or that names a recipe or path that is gone | `just agent-docs` (`ci/agent-docs-check.py`) | pre-push, CI `test-policy` | 2026-12-21: AGENTS.md at 166 lines, a procedure in most sections |
 | `leaked-processes` | Tests that leave PTY holders or cores running | `ci/holder-audit.sh` in `just test-unit`, `test-int`, `e2e` | local test runs, CI | 2026-12-20: 0e70cce6 |
 | `workflow-shape` | Workflow shape: an unpinned action, a job outside the documented set, shellcheck findings in `run:` scripts | `just ci-lint` with actionlint and shellcheck required (`CI_LINT_REQUIRE_ACTIONLINT=1`) | pre-commit (workflow, action or justfile staged), pre-push, CI `deny/ci-lint` | 2026-12-14: SC2012 three times on ci/b1; 2026-12-17 SC2086 (wave13, 5889dc2b) |
 | `crate-boundary` | A crate dependency D14 forbids | `just boundary-check` | pre-push, CI `test-policy` | 2026-12-14 |
