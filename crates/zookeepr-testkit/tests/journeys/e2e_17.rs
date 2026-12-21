@@ -34,7 +34,7 @@ const STATUSLINE: &str = r#"{"rate_limits":{"five_hour":{"used_percentage":63.0,
 
 /// The product run of step 1 on `inst`: app, project, shell tab, an agent of each fake harness, a usage reload and
 /// a reporter post, `core restart`, the app's reconnect, Quit.
-fn product_run(inst: &Instance) {
+fn product_run(inst: &Instance) -> std::path::PathBuf {
     let mut app = AppDriver::launch(inst);
     connected(&mut app);
     let proj = app.add_folder_project("proj");
@@ -42,6 +42,7 @@ fn product_run(inst: &Instance) {
     app.type_text("echo zk-isolated\n");
     app.wait(json!({"path": "$.screen", "contains": "zk-isolated"}));
     let mut claude_terminal = String::new();
+    let mut claude_transcript = None;
     for harness in HARNESSES {
         let made = inst
             .cli()
@@ -51,7 +52,7 @@ fn product_run(inst: &Instance) {
             .as_str()
             .must("terminal id")
             .to_owned();
-        wait_for(&format!("the fake {harness} runs"), PATIENCE, || {
+        let launch = wait_for(&format!("the fake {harness} runs"), PATIENCE, || {
             inst.fake()
                 .launches()
                 .into_iter()
@@ -59,6 +60,12 @@ fn product_run(inst: &Instance) {
         });
         if harness == "claude" {
             claude_terminal = t;
+            let id = launch["session"].as_str().must("Claude session id");
+            let path = zookeepr_testkit::fake_harness::claude_transcript(&inst.path("providers/claude"), &proj, id);
+            wait_for("the fake Claude transcript", PATIENCE, || {
+                (std::fs::read(&path).ok().as_deref() == Some(b"{}\n")).then_some(())
+            });
+            claude_transcript = Some(path);
         }
     }
     app.action("usage.refresh");
@@ -104,6 +111,7 @@ fn product_run(inst: &Instance) {
     let status = app.wait_exit(PATIENCE).expect("Quit exits the app");
     assert!(status.success(), "{status}");
     inst.cli().args(["core", "stop"]).run().assert_ok();
+    claude_transcript.must("Claude transcript")
 }
 
 /// The files the daemon's session hooks add to the isolated provider homes (User decisions 2026-12-19,
@@ -146,14 +154,19 @@ fn contents(dir: &Path) -> Vec<(std::path::PathBuf, Option<Vec<u8>>)> {
 }
 
 /// Removes what appeared under `providers` since `before` (its [`tree`] then), after checking that it is only the
-/// session hooks' files and the dirs holding them.
-fn remove_hooks(providers: &Path, before: &[std::path::PathBuf]) {
-    let hooks: Vec<std::path::PathBuf> = HOOK_FILES.iter().map(|f| providers.join(f)).collect();
+/// session hooks' files, the fake Claude transcript, and the dirs holding them.
+fn remove_hooks(providers: &Path, before: &[std::path::PathBuf], transcript: &Path) {
+    assert_eq!(
+        std::fs::read(transcript).must("read the fake Claude transcript"),
+        b"{}\n"
+    );
+    let mut hooks: Vec<std::path::PathBuf> = HOOK_FILES.iter().map(|f| providers.join(f)).collect();
+    hooks.push(transcript.to_path_buf());
     let mut added: Vec<std::path::PathBuf> = tree(providers).into_iter().filter(|p| !before.contains(p)).collect();
     for path in &added {
         assert!(
             hooks.iter().any(|hook| hook.starts_with(path)),
-            "{} is no session hook's",
+            "{} is neither a session hook nor the fake Claude transcript",
             path.display()
         );
     }
@@ -196,11 +209,11 @@ zk_journey! {
                 http_script(&inst, &json!({"claude": [claude_200(42.0, 18.0)]}));
                 let providers = contents(&inst.path("providers"));
                 let before: Vec<std::path::PathBuf> = providers.iter().map(|(path, _)| path.clone()).collect();
-                product_run(&inst);
-                remove_hooks(&inst.path("providers"), &before);
+                let transcript = product_run(&inst);
+                remove_hooks(&inst.path("providers"), &before, &transcript);
                 assert!(
                     contents(&inst.path("providers")) == providers,
-                    "the harness homes under <h>/providers/ are unchanged but for the session hooks"
+                    "the harness homes under <h>/providers/ are unchanged but for the session hooks and fake transcript"
                 );
                 // An agent spawn resolves `$HOME` itself, never anything under it: the isolated harness lookup fences
                 // the home off (`agent::sys::fence`).
