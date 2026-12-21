@@ -438,6 +438,23 @@ Then one review of the merged result, the release checks on the new commit, and 
 - [x] **Give holder startup one cleanup owner** (`ipc/holder/link.rs`). A provisional owner cleans up until both
   I/O threads start; after that, the live attachment owns cleanup. Inject failure at both starts for spawn and
   adoption. Verify no orphan, duplicate exit callback or wrong live count.
+- [ ] **Terminals that outlive an upgrade keep working** (Fable review 1; gate for the tag). A terminal's `PATH`,
+  `ZOOKEEPR_BIN_DIR`, session hook and usage reporter name the versioned directory of the core that started it. After an
+  upgrade that changes the protocol they fail silently, and `core restart` typed there starts the old build again. They
+  must always run the serving core's build. Test the direction that is missing: an old terminal against a new core.
+- [ ] **Old readers survive new values on the wire** (Fable review 2; gate for the tag). Every enum of the management
+  envelope and of the additive messages gets an unknown case; one undecodable row or event costs that row, not the link.
+- [ ] **Old files stay readable** (Fable review 3; gate for the tag). Every state file has a version and a migration path
+  in the core and the app, and a fixture as the alpha writes it. An older build never quarantines or empties a newer file.
+- [ ] **Lists and events keep their order** (Fable review 4). A list reply built while an event is published must not bring
+  back the older row in the client. Fix it in the core (`ipc/hub.rs`, `ipc/conn.rs`), once for every client.
+- [ ] **`just test-affected` knows every test target** (Fable review 6): a check that each integration target is in a suite
+  and each suite name exists.
+- [ ] **The client engine runs without the GUI** (Fable review 5). `zookeepr-app/src/conn/` builds and tests without
+  `gpui`, and its decisions are in the mutation scope. A second client's shared part is extracted only when it exists.
+- [ ] **One rule for hidden characters** in titles, statuses and notifications (Fable review 8), in `zookeepr-proto`.
+- [ ] **Holder follow-ups:** a panic of a held terminal's delivery thread ends that terminal; a link whose reader never
+  started is not used; a failed adoption updates its record.
 - [ ] **Two intermittent failures of the 2026-12-21 nightly** (run 50908339399), fixed at their cause with the items they
   belong to: `attach_repaint::close_reasons` (a viewer missed the `Lost` close reason) and
   `launch_systemd::no_persistent_unit_registered` (the unit was still active 10 s after the stop).
@@ -493,6 +510,9 @@ projects, worktrees or session records.
   to an existing terminal and replying. Desktop keeps setup and worktree management. Test that either client can
   close or reconnect without ending the terminal, and that attaching the browser does not steal desktop focus,
   notification routing or resize ownership. Keep browser access authenticated and same-origin even on loopback.
+- [ ] **Several clients at once** (Fable review 7). The core sends app-only events, "watched" and seen to one current app,
+  and a second size owner detaches the first. Move notification routing, its rate limit and the size-owner policy to the
+  core for several clients. Roll-ups, Attention order and status pacing stay in each client.
 - [ ] **Reuse decisions when the browser is a real second caller.** Keep PTYs, session restore, status and
   persisted project/worktree state authoritative in the core. Reuse shared protocol types and the attach/repaint
   contract; the gateway adapts them without inventing a second state model. Share pure view decisions and test

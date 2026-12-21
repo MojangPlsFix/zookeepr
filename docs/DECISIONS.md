@@ -919,6 +919,13 @@ Accepted defaults:
 - One copy of each skill: omp and Codex read `.agents/skills`, and `.claude/skills` links to it for Claude Code.
   `just agent-docs` checks the budget, the frontmatter, the links and the recipes and paths they name.
 
+## Agent decision (2026-12-21): what the alpha freezes
+
+From the Fable review of the refactoring phase, which the user asked for. An installed alpha is the old side of every later
+upgrade, so three things are gates for its tag (ROADMAP Phase 1): terminals that outlive an upgrade use the serving core's
+build, old readers tolerate new values, and state files are versioned with fixtures of what the alpha writes. D11's exact
+protocol match stays: no N-1 support. Support for several clients at once waits for the browser companion.
+
 ## Agent decision (2026-12-21): the CI budget counts work, not queues
 
 - `ci/budget.sh` leaves out the time a job waits for a runner (testing/E2E.md §1.3). A nightly started beside a `main` run
