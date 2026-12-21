@@ -219,6 +219,32 @@ fn zsh_user_zdotdir_and_hooks_preserved() {
     rig.exit();
 }
 
+/// AC-SHELL-26: a theme's `precmd` hook that runs after ours in the first round replaces the marked PS1; the first
+/// prompt still starts with A, so a resumed agent that ends before it sees its prompt return.
+#[test]
+fn zsh_first_prompt_marked_under_a_theme() {
+    let Some((mut rig, _)) = start(Shell::Zsh, |temp| {
+        temp.write_home(
+            ".zshrc",
+            "autoload -Uz add-zsh-hook\n__theme() { PS1='THEME> ' }\nadd-zsh-hook precmd __theme\n",
+        );
+    }) else {
+        return;
+    };
+    // Up to the prompt's text: an A here comes before it.
+    let first = rig.step_from(0, "the themed first prompt", |bytes| {
+        visible(bytes).ends_with("THEME> ")
+    });
+    let tokens = marks(&first);
+    assert!(
+        tokens.iter().any(|t| t == "A"),
+        "no prompt start before the first prompt: {tokens:?}"
+    );
+    let tokens = marks(&rig.run("true"));
+    assert_in_order(&tokens, &["C", "D0", "A", "B"]);
+    assert_eq!(rig.exit().code, Some(0));
+}
+
 /// AC-SHELL-09 (when fish is installed).
 #[test]
 fn fish_user_prompt_preserved() {

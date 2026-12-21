@@ -33,7 +33,9 @@ mod imp {
 
     use serde_json::{Value, json};
     use zookeepr_testkit::emit::AnsiMix;
-    use zookeepr_testkit::fake_harness::{Mode, invocation, last_session, personality, session_line, version_line};
+    use zookeepr_testkit::fake_harness::{
+        Mode, claude_transcript, invocation, last_session, personality, session_line, version_line,
+    };
     use zookeepr_testkit::fake_hooks as hooks;
     use zookeepr_testkit::procs;
     use zookeepr_testkit::script::{Cmd, osc, parse_plan, parse_script, registration};
@@ -125,13 +127,26 @@ mod imp {
         std::env::current_dir().unwrap_or_default()
     }
 
-    /// Creates the session `id` (once), recording its harness and directory for `--continue`.
+    /// The transcript the fake Claude Code keeps for session `id` started in the current dir.
+    fn transcript(home: &Path, id: &str) -> PathBuf {
+        claude_transcript(&hooks::config_dir(home, "claude", "CLAUDE_CONFIG_DIR"), &cwd(), id)
+    }
+
+    /// Creates the session `id` (once), recording its harness and directory for `--continue`; Claude Code's also
+    /// gets its transcript (which a test removes to model a session quit before its first message).
     fn create_session(home: &Path, name: &str, id: &str) -> Result<(), String> {
         let path = home.join("fake").join("sessions").join(id);
         if path.is_dir() {
             return Ok(());
         }
         fs::create_dir_all(&path).map_err(err)?;
+        if name == "claude" {
+            let file = transcript(home, id);
+            if let Some(dir) = file.parent() {
+                fs::create_dir_all(dir).map_err(err)?;
+            }
+            fs::write(&file, "{}\n").map_err(err)?;
+        }
         append_line(
             &home.join("fake").join("sessions.jsonl"),
             &session_line(id, name, &cwd()),
@@ -367,6 +382,11 @@ mod imp {
                 let id = session.as_deref().ok_or("--resume needs a session id")?;
                 if !session_exists(&home, id) {
                     eprintln!("no such session: {id}");
+                    return Ok(1);
+                }
+                // Claude Code resumes from its transcript in this dir's project store, as the real one does.
+                if name == "claude" && !transcript(&home, id).is_file() {
+                    eprintln!("No conversation found with session ID: {id}");
                     return Ok(1);
                 }
             }

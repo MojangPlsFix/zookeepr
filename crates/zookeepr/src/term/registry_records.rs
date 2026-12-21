@@ -17,7 +17,12 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         kind: info.kind,
         harness: info.harness.clone(),
         running: info.exit.is_none(),
-        exit_code: info.exit.and_then(|exit| exit.code),
+        // A terminal queued to start again (a spawned agent the user quit, now a shell) shows no exit: an exit 0
+        // would close its tab.
+        exit_code: info
+            .exit
+            .and_then(|exit| exit.code)
+            .filter(|_| info.state != Some(TermState::Pending)),
         persistence: facts.persistence.get(),
         foreground: None,
         status: status_view(&info.status),

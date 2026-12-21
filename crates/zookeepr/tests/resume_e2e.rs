@@ -6,7 +6,6 @@
 //! (AC-RESUME-16), a user stop ends retries (AC-RESUME-18), the retry count survives a crash (AC-RESUME-19), a
 //! crash loop enters safe mode (AC-RESUME-20), `agent resume --all` leaves it (AC-RESUME-22) and `agent resume`
 //! brings back a terminal of this run (AC-RESUME-23) but never a second guessed Codex session (AC-RESUME-04).
-//! Exited and stopped records are never planned, so they are in their final state as soon as the daemon serves.
 //! Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
@@ -372,10 +371,10 @@ fn restart_and_sigterm_resume() {
     assert_eq!(all.len(), 1, "never relaunched: {all:?}");
     assert_eq!(all[0]["pid"], pid);
     assert_eq!(argv(&all[0])[0], "pi");
-    // The agent still answers: its program is the same one.
-    inst.fake().ctl(pid.as_u64().unwrap()).send("exit 0");
+    // The agent still answers: its program is the same one. A nonzero exit retains the agent record.
+    inst.fake().ctl(pid.as_u64().unwrap()).send("exit 3");
     wait_for("the agent's exit", PATIENCE, || (!running(&inst, &agent)).then_some(()));
-    assert_eq!(state(&inst, &agent), json!({"type":"exited","code":0}));
+    assert_eq!(state(&inst, &agent), json!({"type":"exited","code":3}));
 }
 
 #[test]

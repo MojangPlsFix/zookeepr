@@ -110,7 +110,13 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     let program = inst.path(&format!("fakebin/{harness}"));
     ok(&inst, &["terminal", "send", &t, program.to_str().unwrap()]);
     wait_for("the typed agent", PATIENCE, || launches(&inst, &t).first().cloned());
-    let file = inst.path(&format!("fake/sessions/{U}")).to_string_lossy().into_owned();
+    let file = if harness == "claude" {
+        zookeepr_testkit::fake_harness::claude_transcript(&inst.path("providers/claude"), &dir, U)
+    } else {
+        inst.path(&format!("fake/sessions/{U}"))
+    }
+    .to_string_lossy()
+    .into_owned();
     wait_for("the session on the record", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
         (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == file.as_str()).then_some(())
@@ -140,6 +146,17 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     wait_for("the agent forgotten", PATIENCE, || {
         record(&inst, &t).get("typed_agent").is_none().then_some(())
     });
+    wait_for("the agent indicator cleared", PATIENCE, || {
+        (agent_of(&inst, &t) == (Value::Null, Value::Null, Value::Null)).then_some(())
+    });
+    assert!(
+        !ok(&inst, &["agent", "list"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["terminal"] == t),
+        "the shell must not appear as an agent"
+    );
     assert!(running(&inst, &t));
     lose(&inst);
     wait_for("the shell back", PATIENCE, || running(&inst, &t).then_some(()));
@@ -150,6 +167,80 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
 #[test]
 fn hand_typed_claude_resumes_inside_its_shell() {
     hand_typed_agent_resumes_inside_its_shell("claude", "claude-code", &["--resume", U]);
+}
+
+/// A reported transcript takes priority; without one Claude resumes only when the derived transcript is known.
+#[test]
+fn hand_typed_claude_checks_explicit_and_derived_transcripts() {
+    for case in [
+        "available",
+        "missing",
+        "unknown",
+        "explicit_available",
+        "explicit_missing",
+    ] {
+        let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+        std::fs::create_dir_all(inst.path("providers/claude")).unwrap();
+        inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
+        inst.fake()
+            .script("hold.zkfake", &format!("session hook {U}\nwait ctl\n"));
+        inst.start_daemon_direct();
+        wait_for("the hook installed", PATIENCE, || {
+            std::fs::read_to_string(hook_file(&inst, "claude"))
+                .ok()
+                .filter(|text| text.contains("report-session"))
+        });
+        let dir = if case == "unknown" {
+            inst.path(&format!("src/{}", "a".repeat(195)))
+        } else {
+            inst.path("src/w")
+        };
+        inst.add_folder(&dir);
+        let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        ok(
+            &inst,
+            &["terminal", "send", &t, inst.path("fakebin/claude").to_str().unwrap()],
+        );
+        wait_for("the session reported", PATIENCE, || {
+            (record(&inst, &t)["typed_agent"]["session_id"] == U).then_some(())
+        });
+        let transcript = zookeepr_testkit::fake_harness::claude_transcript(&inst.path("providers/claude"), &dir, U);
+        assert!(transcript.is_file());
+        let mut daemon = inst.daemon();
+        daemon.kill9_with_holders();
+        daemon.wait_exit(PATIENCE);
+        let path = inst.state().join("workspace.json");
+        let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let rec = doc["terminals"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["id"] == t)
+            .unwrap();
+        if case.starts_with("explicit_") {
+            rec["typed_agent"]["path"] = json!(transcript);
+        } else {
+            rec["typed_agent"].as_object_mut().unwrap().remove("path");
+        }
+        std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        if case.ends_with("missing") {
+            std::fs::remove_file(transcript).unwrap();
+        }
+        inst.start_daemon_direct();
+        if case.ends_with("available") {
+            let launch = wait_for("the resumed agent", PATIENCE, || launches(&inst, &t).get(1).cloned());
+            assert_eq!(argv(&launch), ["claude", "--resume", U]);
+        } else {
+            wait_for("the plain shell", PATIENCE, || {
+                (running(&inst, &t) && record(&inst, &t).get("typed_agent").is_none()).then_some(())
+            });
+            assert_eq!(launches(&inst, &t).len(), 1, "{case} must not resume");
+            assert_eq!(listed(&inst, &t)["harness"], Value::Null);
+        }
+    }
 }
 
 #[test]

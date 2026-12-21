@@ -359,11 +359,11 @@ fn wait_turn_end_reasons() {
         let gen_ = waited["completion_gen"].as_u64().unwrap();
         assert_eq!(gen_ > 0, result, "{reason}: {waited}");
     }
-    // Process exit while working.
+    // A nonzero process exit while working leaves an exited agent.
     let (t, ctl) = agent_in(&inst, "claude", "gone");
     report(&inst, &t, &ctl, &["emit 7501 state=working"], "working");
     let waited = driving(&inst, &["agent", "wait", &t, "--until", "turn-end"], || {
-        ctl.send("exit 0");
+        ctl.send("exit 3");
     });
     assert_eq!(waited["reason"], "exited", "{waited}");
     assert_eq!(waited["timed_out"], false);
