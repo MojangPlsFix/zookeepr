@@ -448,8 +448,22 @@ independently reviewable; none blocks the first alpha or requires reorganizing t
   callers. For recurring mistakes, pair the higher-level constraint and its check in the [rules ledger](RULES.md).
   No new trait or crate without a concrete boundary or a second caller.
 
-**Exit:** Phase 1 items are merged with targeted regression tests and green Linux/Windows checks. Existing
-startup, resume and path behavior has an explicit owner and contract before adding another frontend.
+- [ ] **Prepare for another OS** (`pty/`, `ipc/platform/`). Keep terminal lifecycle policy in the core; isolate
+  OS-specific PTY and process identity, peer-user checks, and detached launch behind narrow platform calls.
+  Separate Linux-only `/proc`, `SO_PEERCRED` and systemd code from portable Unix behavior rather than treating
+  `cfg(unix)` as Linux. Exercise the same terminal launch, restart and cleanup contracts on existing platforms.
+  Use an Apple Silicon macOS CI compile/link and core/PTY smoke spike to validate the boundary and identify
+  remaining Darwin work, not to declare macOS supported.
+- [ ] **Prepare for another harness** (`agent/harness.rs`, `agent/hooks/`, app harness and paste policy). Share
+  stable harness IDs and capability data where the core and app both need them. Keep detection and launch, resume
+  strategy, status/session reporting, optional hook installation and attachment behavior explicit per harness.
+  Keep process and config I/O in the adapter that owns it. Exercise those contracts for Claude Code, Codex, omp
+  and Pi with fake executables and isolated homes; add a fake harness to prove the extension path doesn't copy
+  lifecycle, IPC or UI policy. No runtime plugin system or custom hook requirement for every harness.
+
+**Exit:** Phase 1 items are merged with targeted regression tests and green Linux/Windows checks. Startup,
+resume, WSL paths and harness behavior have explicit ownership and shared contracts. The Apple Silicon spike
+records what passes and any remaining blockers; a shipping macOS build or a new real harness is not a Phase 1 gate.
 
 ## Deferred past v1
 
@@ -482,6 +496,21 @@ projects, worktrees or session records.
   session revocation. Test rejected access, reconnect and cleanup with isolated instances. Static site hosting
   alone does not provide terminal access; the gateway must run on, or have an authorized connection to, the
   machine with the core. Public multi-user hosting and full desktop feature parity are not part of this plan.
+
+#### macOS support
+
+- [ ] Finish the Apple Silicon port from the Phase 1 spike. Verify native terminal launch, clipboard and keyboard
+  behavior, agent detection, restart and restore, and window/tray behavior on a Mac desktop. Add packaging and
+  decide signing/notarization separately before publishing. Until these checks pass and D3 is updated, do not list
+  macOS as supported.
+
+## Parallel workstream: additional harness support
+
+Adding real harnesses is independent of the macOS and browser work and is not an exit condition for either
+post-alpha phase. Start each integration when its harness adapter contract is ready.
+
+- [ ] Add harnesses individually against the shared contract. Record the OS versions and capabilities actually
+  verified; retain the plain-terminal fallback where a harness does not report status or support automatic resume.
 
 ---
 
