@@ -348,12 +348,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-linux
-          path: assets
+          path: release-assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-windows
-          path: assets
-      # Outside assets/: the release has exactly five assets; the report goes into the body (AC-PKG-06).
+          path: release-assets
+      # Outside release-assets/ (which must not exist in the repository, ci-lint): the release has exactly five assets; the report goes into the body (AC-PKG-06).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-gate
@@ -361,14 +361,14 @@ jobs:
       - name: sha256sums
         run: |
           set -euo pipefail
-          cp dist/install.ps1 dist/install.sh assets/
-          cd assets
+          cp dist/install.ps1 dist/install.sh release-assets/
+          cd release-assets
           sha256sum -- "zookeepr-$VERSION-linux-x86_64.tar.gz" "zookeepr-$VERSION-windows-x86_64.zip" install.ps1 install.sh >SHA256SUMS
           cat SHA256SUMS
       - name: sha256sums-verify
         run: |
           set -euo pipefail
-          cd assets
+          cd release-assets
           # Exactly the five release assets, one SHA256SUMS line per other asset (AC-PKG-05).
           want=$(printf '%s\n' SHA256SUMS "zookeepr-$VERSION-linux-x86_64.tar.gz" "zookeepr-$VERSION-windows-x86_64.zip" \
             install.ps1 install.sh | LC_ALL=C sort)
@@ -389,6 +389,6 @@ jobs:
           echo "release notes: $chars characters"
           [[ $chars -le 124000 ]]
           # Marked latest, never a prerelease: /releases/latest/download/ is the one-line installs' URL (DECISIONS 2026-12-20).
-          gh release create "$TAG" --verify-tag --latest --title "zookeepr $VERSION" --notes-file notes.md assets/SHA256SUMS \
-            "assets/zookeepr-$VERSION-linux-x86_64.tar.gz" "assets/zookeepr-$VERSION-windows-x86_64.zip" \
-            assets/install.ps1 assets/install.sh
+          gh release create "$TAG" --verify-tag --latest --title "zookeepr $VERSION" --notes-file notes.md release-assets/SHA256SUMS \
+            "release-assets/zookeepr-$VERSION-linux-x86_64.tar.gz" "release-assets/zookeepr-$VERSION-windows-x86_64.zip" \
+            release-assets/install.ps1 release-assets/install.sh
