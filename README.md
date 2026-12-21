@@ -2,7 +2,9 @@
 
 <h1 align="center">zookeepr</h1>
 
-<p align="center"><b>A terminal multiplexer for coding agents.</b><br>Claude Code, Codex, omp and Pi in real terminals, grouped by project and git worktree, with a status for every agent.<br>Windows with WSL, and Linux.</p>
+<p align="center"><b>Agents run wild. You hold the keys.</b></p>
+
+<p align="center">A terminal multiplexer for coding agents.<br>Claude Code, Codex, omp and Pi in real terminals, grouped by project and git worktree, with a status for every agent.<br>Windows with WSL, and Linux.</p>
 
 <p align="center">
   <a href="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml"><img src="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
