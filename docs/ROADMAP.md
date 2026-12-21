@@ -444,7 +444,7 @@ Then one review of the merged result, the release checks on the new commit, and 
   must always run the serving core's build. Test the direction that is missing: an old terminal against a new core.
 - [ ] **Old readers survive new values on the wire** (Fable review 2; gate for the tag). Every enum of the management
   envelope and of the additive messages gets an unknown case; one undecodable row or event costs that row, not the link.
-- [ ] **Old files stay readable** (Fable review 3; gate for the tag). Every state file has a version and a migration path
+- [x] **Old files stay readable** (Fable review 3; gate for the tag). Every state file has a version and a migration path
   in the core and the app, and a fixture as the alpha writes it. An older build never quarantines or empties a newer file.
 - [x] **Lists and events keep their order** (Fable review 4). A list reply built while an event is published must not bring
   back the older row in the client. Fix it in the core (`ipc/hub.rs`, `ipc/conn.rs`), once for every client.

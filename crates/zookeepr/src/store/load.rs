@@ -4,12 +4,12 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::io::Env;
 use super::publish::{PublishError, publish};
-use super::recover::{Plan, bak_path, decide, quarantine_name};
-use super::schema::{Kind, Parsed, Schema, parse};
+use super::{Kind, Parsed, Plan, Schema, bak_path, decide, parse, quarantine_name};
 
 /// Where the loaded value came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +44,8 @@ pub enum LoadError {
         path: PathBuf,
         source: io::Error,
     },
-    /// The file was written by a newer build. Nothing was modified.
+    /// The file was written by a newer build (`found == supported`: with values this build does not know). Nothing
+    /// was modified.
     TooNew {
         path: PathBuf,
         found: u32,
@@ -58,10 +59,17 @@ impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LoadError::Io { path, source } => write!(f, "cannot read {}: {source}", path.display()),
-            LoadError::TooNew { path, found, supported } => {
+            LoadError::TooNew { path, found, supported } if found > supported => {
                 write!(
                     f,
                     "{} has version {found}, this build supports up to {supported}",
+                    path.display()
+                )
+            }
+            LoadError::TooNew { path, found, .. } => {
+                write!(
+                    f,
+                    "{} (version {found}) holds data of a newer build that this one does not know",
                     path.display()
                 )
             }
@@ -86,7 +94,7 @@ impl<T> Probe<T> {
     }
 }
 
-fn probe<T: DeserializeOwned>(env: &Env, path: &Path, schema: &Schema) -> Result<Probe<T>, LoadError> {
+fn probe<T: DeserializeOwned + Serialize>(env: &Env, path: &Path, schema: &Schema) -> Result<Probe<T>, LoadError> {
     match env.fs.read(path) {
         Ok(Some(bytes)) => Ok(Probe::Found(parse(&bytes, schema))),
         Ok(None) => Ok(Probe::Missing),
@@ -137,7 +145,7 @@ fn describe<T>(path: &Path, probe: &Probe<T>) -> Option<String> {
 ///   writes nothing else: the next ordinary write republishes the primary.
 /// - Neither usable: the bad files are quarantined and `value` is `None`; `report.problems` names both files.
 /// - A file from a newer build is an error and nothing is touched.
-pub fn load<T: DeserializeOwned>(env: &Env, file: &Path, schema: &Schema) -> Result<Loaded<T>, LoadError> {
+pub fn load<T: DeserializeOwned + Serialize>(env: &Env, file: &Path, schema: &Schema) -> Result<Loaded<T>, LoadError> {
     let bak = bak_path(file);
     let primary = probe::<T>(env, file, schema)?;
     let backup = if primary.kind() == Kind::Ok {

@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "saved_ms": 1765612345123,
+  "env": "wsl:Ubuntu",
+  "name": "Ubuntu",
+  "guid": "{12345678-1234-1234-1234-123456789abc}",
+  "had_live_agents": true,
+  "projects": [
+    {
+      "id": "p_9f0c11aa",
+      "name": "app",
+      "alias": "My app",
+      "icon": {
+        "nf": "nf-dev-rust"
+      },
+      "color": "teal",
+      "kind": "git",
+      "root": "/home/u/src/app",
+      "groups": [
+        {
+          "name": "Features",
+          "icon": {
+            "image": "/home/u/icons/f.svg"
+          },
+          "color": "#aabbcc"
+        }
+      ],
+      "default_branch": "main",
+      "worktrees": [
+        {
+          "id": "w_5d1c9a07",
+          "path": "/home/u/src/app.worktrees/login",
+          "name": "Login rework",
+          "branch": "feat/login",
+          "main": false,
+          "group": "Features",
+          "alias": "Login rework",
+          "detached": "1a2b3c4d"
+        }
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "id": "t_00000001"
+    }
+  ],
+  "tabs": [
+    {
+      "id": "t_00000001",
+      "title": "bash",
+      "env": "wsl:Ubuntu",
+      "cwd": "/home/u/src/app.worktrees/login",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": "shell",
+      "harness": "claude",
+      "running": true,
+      "persistence": "durable",
+      "status": {
+        "word": "blocked",
+        "kind": "permission",
+        "app": "claude-code",
+        "msg": "approve Bash: cargo test",
+        "seq": 41,
+        "completion_gen": 3,
+        "completion": "idle_after_working",
+        "seen_gen": 2,
+        "last_reason": "blocked",
+        "since_ms": 1765612345123,
+        "state": "blocked",
+        "error": false,
+        "seen": false
+      },
+      "last_active_ms": 1765612345123
+    },
+    {
+      "id": "t_00000002",
+      "title": "bash",
+      "env": "wsl:Ubuntu",
+      "cwd": "/home/u/src/app.worktrees/login",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": "shell",
+      "running": false,
+      "exit_code": 1,
+      "persistence": "degraded",
+      "state": {
+        "type": "exited",
+        "code": 1
+      }
+    }
+  ]
+}

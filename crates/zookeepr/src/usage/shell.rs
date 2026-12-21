@@ -6,7 +6,7 @@
 //! readings under the hub lock, and a `usage.changed` is built under it); the state lock is never held while
 //! publishing or while writing a file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
@@ -19,8 +19,8 @@ use zookeepr_proto::usage::{Provider, Reading, RefreshResult, Statusline, UsageR
 use super::provider::{FetchCtx, Providers};
 use super::scheduler::Scheduler;
 use super::state::{Delta, UsageState};
-use super::store::{SavePolicy, UsageFile};
-use crate::store::to_bytes;
+use super::store::{SCHEMA, SavePolicy, UsageFile};
+use crate::store::{self, Loaded, Writer, to_bytes};
 
 /// What the service needs from the daemon.
 pub trait Host: Send + Sync {
@@ -43,6 +43,27 @@ pub trait Committer: Send + Sync {
 impl Committer for crate::store::Writer {
     fn commit(&self, bytes: &[u8]) -> Result<(), String> {
         crate::store::Writer::commit(self, bytes).map_err(|err| err.to_string())
+    }
+}
+
+/// Where the readings of a `usage.json` that did not load go: nowhere. A newer build wrote it (or it cannot be
+/// read), so it is left as it is.
+struct Untouched;
+
+impl Committer for Untouched {
+    fn commit(&self, _: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Loads `usage.json` at `path`: where later readings are saved, and what it holds (`None`: it did not load).
+pub fn open_file(env: &store::Env, path: &Path) -> (Arc<dyn Committer>, Option<Loaded<UsageFile>>) {
+    match store::load::<UsageFile>(env, path, &SCHEMA) {
+        Ok(loaded) => (Writer::new(env.clone(), path), Some(loaded)),
+        Err(err) => {
+            tracing::warn!(file = %path.display(), %err, "starting without readings; usage.json stays as it is");
+            (Arc::new(Untouched), None)
+        }
     }
 }
 
