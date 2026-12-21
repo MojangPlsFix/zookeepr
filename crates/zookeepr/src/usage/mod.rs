@@ -41,4 +41,4 @@ pub use cred_fs_sys::StdFs;
 pub use creds_sys::{fingerprinter, signature_of};
 pub use http_sys::UreqTransport;
 pub use inject_sys::settings as claude_settings;
-pub use shell::{Committer, Host, Usage};
+pub use shell::{Committer, Host, Usage, open_file};

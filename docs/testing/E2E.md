@@ -302,7 +302,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | `ZOOKEEPR_TEST_CLOCK=virtual` + wire `test.clock {advance_ms}`. It also covers idle exit; there is no `ZOOKEEPR_TEST_IDLE_MS` | §2.8 | most journeys |
 | `ZOOKEEPR_TEST_BOOT_ID_FILE` | §2.8 | E2E-05, INT-08 |
 | `ZOOKEEPR_TEST_BUILD=<ver+hash>`: overrides the reported build and the versioned-dir name, so an "old core" can run without an old binary | E2E-06 |
-| `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`, `serve.signals`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
+| `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`, `serve.signals`, `terminal.list`, `project.list`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |
 | App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env, stopped?}]`, listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows); on Windows a `{id: "wsl:<distro>", real: true}` entry is a real distro instead: its running state from `wsl.exe -l --running -q`, the production deploy and `wsl.exe` bridge (§3.3) | §2.6, E2E-15, E2E-18, E2E-30, E2E-20 … E2E-23 |
@@ -475,7 +475,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 - **Setup:** E2E-01's project, with worktree `login-fix` running a fake `claude` whose script runs `cli` commands, and a plan for `codex` (emits `7577`, working, done).
 - **Steps:**
   1. **Close the window.** `window close`. The window, renderer and atlases are dropped while the process stays (AC-TRAY-01). `zookeepr status` from the agent's terminal shows `app_attached:true`, `focused:false` and no `visible_terminal` (AC-CORE-41, AC-CORE-51).
-  2. **The agent inspects.** It runs `cli worktree current`, which returns `login-fix` from `ZOOKEEPR_TERMINAL_ID` (AC-WTREE-29, AC-CLI-40). Its `hello.caller` carries the terminal and cwd (AC-CLI-09). `command -v zookeepr` is `$ZOOKEEPR_BIN_DIR/zookeepr` inside the daemon's versioned dir (AC-UPG-05, AC-PKG-25, AC-SHELL-20).
+  2. **The agent inspects.** It runs `cli worktree current`, which returns `login-fix` from `ZOOKEEPR_TERMINAL_ID` (AC-WTREE-29, AC-CLI-40). Its `hello.caller` carries the terminal and cwd (AC-CLI-09). `command -v zookeepr` is `$ZOOKEEPR_BIN_DIR/zookeepr`, in `<state>/bin` (AC-UPG-05, AC-PKG-25, AC-SHELL-20).
   3. **The agent creates.** It runs `cli worktree create api-fix --agent codex --prompt "add tests"`.
      - The command returns at once with `agent_terminal` (AC-AGENT-45).
      - Codex launches with the probed `--no-daemon` and the prompt as argv (AC-AGENT-24).
@@ -1067,7 +1067,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | INT-13 | WSL deploy, bridge and keeper logic, simulated on Linux (deploy script under `sh` in a temp HOME; fake interop launcher). Real-WSL legs run in E2E-20/21 | `zookeepr-app/tests/wsl_deploy.rs`, `bridge.rs`, `wsl_keepalive.rs`, `env_probe.rs`, `wsl_paths_state.rs` | L | L + WSL |
 | INT-14 | Usage reporter, HTTP client parameters, isolated-mode network, credential routing | `usage_reporter.rs`, `usage_http.rs`, `security_network.rs`, `usage_e2e.rs` | L | L, W |
 | INT-15 | App-side integration with one real daemon: tray lifecycle and notifications on a private D-Bus, single instance, autostart registration, window identity, env snapshots | `zookeepr-app/tests/{tray_lifecycle,notify_dbus,single_instance,autostart,smoke_identity,env_snapshot,unc_routing}.rs` | L | L, W |
-| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
+| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `ci/second-user-socket.ps1` (e2e-nightly.yml), `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
 
 ---
 
@@ -1105,6 +1105,8 @@ These hold the integration criteria that no journey and no named suite above cov
 - `flake-review` builds `flake-report.md` from the last 7 nightlies and the `main` PR runs (§5.6).
 
 **`ci.yml`** also runs `e2e-wsl` (the same job, `pr` scale) on a pull request when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`: the app's WSL and connection code, the daemon's IPC, keeper, environment and layout code, the protocol, the WSL tests and `ci/wsl/`); `ci-passed` accepts its skip only then.
+
+**`macos-spike.yml`** (`workflow_dispatch` only, required by nothing): builds libghostty-vt and the core crates on an Apple Silicon runner, then runs the PTY and daemon smoke as far as they get. macOS is not supported (D3); see `docs/research/darwin-port.md`.
 
 **`release.yml`** gains `e2e-gate`, which the publishing job needs. It requires green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results for the tagged commit, dispatching `e2e-nightly.yml` on that commit if none exist, and for a stable tag a passing WSL2 record of the commit (`refs/notes/e2e-wsl2`, §5.3); a pre-release without one publishes with a warning. It sits next to the existing `release-allowlist`, `no-test-hooks` (`just no-test-hooks`, which reads `ci/test-hook-names.txt`; §2.10) and `mutation-gate` jobs.
 
@@ -1199,7 +1201,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | Change touches | Run while working | Before hand-off |
 |---|---|---|
 | Pure logic (`core/`, `agent/`, `usage/`, `git/` parsers, `worktree/` decisions, `cli/` mapping, `zookeepr-proto`, app `vm/`) | `just test-unit <crate>` | `just mutants-diff` (no missed mutants), plus the journeys that list the task's ACs |
-| Frame codec or protocol | `just test-unit zookeepr-proto`, `just test-int INT-01` | `just test-int INT-02 INT-03`, `just e2e E2E-03` |
+| Frame codec or protocol | `just test-unit zookeepr-proto`, `just test-int INT-01` | `just test-int INT-03`, `just e2e E2E-03` |
 | Daemon lifecycle, persistence, resume | `just test-int core` | `just e2e E2E-04 E2E-05 E2E-16` (+ E2E-06 for upgrade code) |
 | PTY, VT, attach, input | `just test-int pty` | `just test-int INT-03`, `just e2e E2E-03 E2E-14` |
 | Git, projects, worktrees | `just test-int git` | `just e2e E2E-01 E2E-07 E2E-08 E2E-09` |
@@ -1237,7 +1239,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | Recipe | Does |
 |---|---|
 | `just test-unit [crate]` | `cargo nextest run --profile default -E 'kind(lib) \| kind(bin) \| binary(/^fast_/)' [-p crate]` |
-| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`) or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
+| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`; suites and areas are declared in `ci/test-areas.txt`), a test target's name or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
 | `just e2e [E2E-nn…] [--tier fast\|full] [--seed S] [--repeat N] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile e2e -E 'binary(e2e_journeys) \| binary(e2e_windows)'`. Ids map to `test(/^e2e_<nn>_/)`; the default is `--tier fast` |
 | `just e2e <id>` | the same, for one journey (`just e2e E2E-04`) |
 | `just e2e-build-wsl` | (Linux) builds the musl `zookeepr` with `test-hooks` and the testkit helpers (`zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`) for `x86_64-unknown-linux-musl` into `target/e2e/bin/linux/`, which the WSL tests pipe into the distro (the app's deploy finds `linux/zookeepr` beside it) |
@@ -1259,10 +1261,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 519 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 524 |
 | … exercised by at least one E2E journey (§7.2) | 221 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
-| … in neither, assigned below (§7.3) | 230 |
+| … in neither, assigned below (§7.3) | 235 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1312,7 +1314,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 
 | Assigned to | Criteria |
 |---|---|
-| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-SEC-01, AC-SEC-02 |
+| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-PROTO-47, AC-SEC-01, AC-SEC-02, AC-PERSIST-29, AC-PERSIST-30, AC-PERSIST-31, AC-UPG-15 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
 | INT-10 Agents and resume | AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35 |
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |

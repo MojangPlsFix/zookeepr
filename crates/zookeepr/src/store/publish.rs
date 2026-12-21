@@ -6,8 +6,7 @@ use std::path::Path;
 
 use super::io::{Env, FaultPoint, Fs};
 use super::load::quarantine;
-use super::recover::{bak_path, tmp_path};
-use super::schema::has_envelope;
+use super::{bak_path, has_envelope, tmp_path};
 
 /// Where a publication failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -17,6 +17,7 @@ use crate::vm::{
     conn_state::Phase,
     palette::{Palette, PaletteItem},
     rail::{EnvButton, EnvState},
+    wsl_id,
 };
 
 /// Prefix of a palette title (`Environment: Arch`): `copy.palette_environment_row` up to its `{name}`.
@@ -64,15 +65,9 @@ const SELECT_IDS: [&str; 32] = [
     "env.select.31",
 ];
 
-const WSL_PREFIX: &str = "wsl:";
-
 /// The distro of a `wsl:<distro>` id (any other id as it is).
 pub fn env_name(env_id: &str) -> &str {
-    env_id.strip_prefix(WSL_PREFIX).unwrap_or(env_id)
-}
-
-fn is_wsl(env_id: &str) -> bool {
-    env_id.strip_prefix(WSL_PREFIX).is_some_and(|d| !d.is_empty())
+    wsl_id::distro_of(env_id).unwrap_or(env_id)
 }
 
 /// What a chooser or confirmation row asks for.
@@ -146,10 +141,7 @@ pub struct Notice {
 
 /// `Arch is stopped` + `Start Arch`, or `Starting Arch`; nothing for a connected or native environment.
 pub fn notice(env_id: &str, state: EnvState) -> Option<Notice> {
-    if !is_wsl(env_id) {
-        return None;
-    }
-    let name = env_name(env_id);
+    let name = wsl_id::distro_of(env_id)?;
     match state {
         EnvState::Connected => None,
         EnvState::Stopped => Some(Notice {
@@ -182,10 +174,10 @@ impl StartPrompt {
 /// a listed WSL distro that is stopped (a starting or connected one never opens it, so a start cannot repeat).
 pub fn start_confirmation(envs: &[EnvButton], env_id: &str) -> Option<(Palette, StartPrompt)> {
     let env = envs.iter().find(|e| e.id == env_id)?;
-    if !is_wsl(env_id) || env.state != EnvState::Stopped {
+    let name = wsl_id::distro_of(env_id)?;
+    if env.state != EnvState::Stopped {
         return None;
     }
-    let name = env_name(env_id);
     let palette = Palette::confirm(format!("Start {name}?"), format!("Start {name}"), START);
     Some((
         palette,

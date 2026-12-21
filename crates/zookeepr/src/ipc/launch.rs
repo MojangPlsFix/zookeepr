@@ -16,7 +16,6 @@ pub mod versions;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -26,7 +25,7 @@ pub use policy::{Caller, LaunchError, LaunchIo, SpawnError, ensure_daemon};
 
 use super::platform::{self, Stream};
 use super::server::CoreLock;
-use detach::{Detach, SESSION_KEYS, WSL_KEYS};
+use detach::{SESSION_KEYS, WSL_KEYS};
 
 /// The fault switch of `test-hooks` builds; `connect.eperm` makes every connect fail with `EPERM`.
 pub const FAULT_HOOK: &str = "ZOOKEEPR_TEST_FAULT";
@@ -50,8 +49,8 @@ pub fn own_build() -> &'static str {
     &BUILD
 }
 
-/// What a direct (non-systemd) spawn starts; the platform turns it into a double-fork `setsid` or a breakaway
-/// `CreateProcessW`.
+/// What a detached start runs; the platform turns it into a transient user service, a double-fork `setsid` or a
+/// breakaway `CreateProcessW`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DaemonCommand {
     pub bin: PathBuf,
@@ -140,20 +139,6 @@ impl<'a> RealIo<'a> {
         }
     }
 
-    fn systemd(&self) -> Detach {
-        detach::choose(detach::systemd_private(self.layout.platform, self.env).is_some_and(|p| p.exists()))
-    }
-
-    /// `systemctl`/`systemd-run` reach the user manager through the caller's runtime dir.
-    fn systemd_tool(&self, program: &str) -> Command {
-        let mut cmd = Command::new(program);
-        if let Some(rt) = self.env.get("XDG_RUNTIME_DIR") {
-            cmd.env("XDG_RUNTIME_DIR", rt);
-        }
-        cmd.stdin(Stdio::null());
-        cmd
-    }
-
     /// The `test-hooks` bootstrap file's `[env]` entries; release builds never open it (AC-CORE-48).
     fn bootstrap(&self) -> Vec<(String, String)> {
         if !cfg!(feature = "test-hooks") {
@@ -165,19 +150,6 @@ impl<'a> RealIo<'a> {
             .and_then(|home| fs::read_to_string(home.join("test").join("bootstrap.toml")).ok())
             .map(|text| detach::parse_bootstrap(&text))
             .unwrap_or_default()
-    }
-
-    fn spawn_systemd(&self, copy: &copy::VersionedCopy, env: &[(String, String)]) -> Result<(), SpawnError> {
-        let argv = detach::systemd_argv(&self.layout.unit_name(&copy.key), &copy.bin, env, &["core", "serve"]);
-        let out = self.systemd_tool(&argv[0]).args(&argv[1..]).output()?;
-        if out.status.success() {
-            return Ok(());
-        }
-        Err(SpawnError::Failed(io::Error::other(format!(
-            "systemd-run exited with {}: {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))))
     }
 }
 
@@ -213,19 +185,7 @@ impl LaunchIo for RealIo<'_> {
         if CoreLock::try_acquire(&self.layout.core_lock())?.is_none() {
             return Ok(false);
         }
-        if self.systemd() == Detach::Direct {
-            return Ok(true);
-        }
-        let listing = self
-            .systemd_tool("systemctl")
-            .args(detach::list_units_argv(&self.layout.unit_prefix()))
-            .output();
-        match listing {
-            Ok(out) => Ok(!detach::units_busy(&String::from_utf8_lossy(&out.stdout))),
-            // No systemctl: `spawn` falls back to setsid, so no unit of ours can exist.
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(true),
-            Err(err) => Err(err),
-        }
+        Ok(!platform::sys_service_busy(&self.layout.unit_prefix(), self.env)?)
     }
 
     fn spawn(&mut self) -> Result<(), SpawnError> {
@@ -235,21 +195,14 @@ impl LaunchIo for RealIo<'_> {
             .ok_or_else(|| io::Error::other("spawn before prepare"))?;
         platform::sys_unlink_stale_socket(&self.layout.socket)?;
         let env = detach::daemon_env(self.layout, self.env, &self.bootstrap());
-        if self.systemd() == Detach::Systemd {
-            match self.spawn_systemd(&copy, &env) {
-                Err(SpawnError::Failed(err)) if err.kind() == io::ErrorKind::NotFound => {
-                    tracing::warn!("systemd-run not found; starting the core with setsid");
-                }
-                other => return other,
-            }
-        }
-        platform::sys_spawn_daemon(&DaemonCommand {
+        let cmd = DaemonCommand {
             bin: copy.bin,
             args: vec!["core".to_owned(), "serve".to_owned()],
             cwd: copy.dir,
             env,
             log: self.layout.core_log(),
-        })
+        };
+        platform::sys_start_detached(&self.layout.unit_name(&copy.key), self.env, &cmd)
     }
 
     fn now(&self) -> Duration {

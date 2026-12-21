@@ -258,33 +258,45 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// The state record `rec`, as stored when the plan is committed, takes: `stopped{reason}` for a stop, `backoff`
-    /// for a queued terminal whose retry is `deferred`, else `pending`. `None` when the plan leaves it, and when it
-    /// is no longer in the state it had in `planned`, the records the plan was made from (a resume, a stop or a
-    /// close came first): it keeps that newer state.
+    /// Applies the plan to record `rec`, as stored when the plan is committed: `stopped{reason}` for a stop,
+    /// `backoff` for a queued terminal whose retry is `deferred`, else `pending`; a shell in `forget` drops its
+    /// hand-typed agent in the same change. Returns whether it did: not when the plan leaves the record, nor when
+    /// it is no longer the version in `planned`, the records the plan was made from (its state, kind, hand-typed
+    /// agent, retry or process changed: a resume, a stop or a close came first): it keeps that newer version.
     pub fn commit(
         &self,
         planned: &[TerminalRec],
-        rec: &TerminalRec,
+        rec: &mut TerminalRec,
         deferred: impl Fn(&TerminalId) -> bool,
-    ) -> Option<TermState> {
-        planned
-            .iter()
-            .find(|read| read.id == rec.id)
-            .filter(|read| read.state == rec.state)?;
-        if let Some((_, reason)) = self.stops.iter().find(|(id, _)| *id == rec.id) {
-            return Some(TermState::Stopped {
-                reason: (*reason).to_owned(),
-            });
+    ) -> bool {
+        let taken = planned.iter().any(|read| {
+            read.id == rec.id
+                && read.state == rec.state
+                && read.kind == rec.kind
+                && read.typed_agent == rec.typed_agent
+                && read.retry == rec.retry
+                && read.pid_start == rec.pid_start
+        });
+        if !taken {
+            return false;
         }
-        let queued = self.shells.iter().chain(&self.agents).any(|id| *id == rec.id);
-        queued.then(|| {
-            if deferred(&rec.id) {
+        if let Some((_, reason)) = self.stops.iter().find(|(id, _)| *id == rec.id) {
+            rec.state = TermState::Stopped {
+                reason: (*reason).to_owned(),
+            };
+        } else if self.shells.iter().chain(&self.agents).any(|id| *id == rec.id) {
+            rec.state = if deferred(&rec.id) {
                 TermState::Backoff
             } else {
                 TermState::Pending
-            }
-        })
+            };
+        } else {
+            return false;
+        }
+        if self.forget.contains(&rec.id) {
+            rec.typed_agent = None;
+        }
+        true
     }
 }
 

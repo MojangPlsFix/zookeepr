@@ -129,11 +129,6 @@ path = "tests/ui/main.rs"
 required-features = ["ui-test"]
 harness = true
 
-# `src/vm/` imports no gpui (AGENTS.md crate boundaries); hermetic, so it joins the mutation suite.
-[[test]]
-name = "fast_vm_boundary"
-path = "tests/vm_boundary.rs"
-
 # `vm/env_snapshot.rs` (M2.D2): snapshot content, a stopped distro from its cache, rename/unregister/re-register;
 # hermetic, so it joins the mutation suite.
 [[test]]

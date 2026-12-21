@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "window": {
+    "x": 120,
+    "y": 80,
+    "w": 1280,
+    "h": 800,
+    "maximized": true
+  },
+  "panel": {
+    "width": 300,
+    "visible": false,
+    "agents_collapsed": true,
+    "attention_height": 120,
+    "agents_height": 200
+  },
+  "collapsed_projects": [
+    "p_1c2d3e4f"
+  ],
+  "zoom": 2,
+  "terminal_zoom": -1,
+  "env_order": [
+    "native",
+    "wsl:Ubuntu"
+  ],
+  "selected_env": "wsl:Ubuntu",
+  "selection": {
+    "wsl:Ubuntu": {
+      "project": "p_9f0c11aa",
+      "worktree": "w_5d1c9a07",
+      "tab_per_worktree": {
+        "w_5d1c9a07": "t_00000001"
+      }
+    }
+  },
+  "last_new_tab_kind": "claude"
+}

@@ -1,5 +1,12 @@
 # M0.S1 + S2: libghostty-vt on Linux and Windows
 
+The spike code (`spikes/s1-ghostty`, `spikes/s2-ghostty-win`, `spike-s2.yml`) has been removed; this report is the evidence.
+Paths and commands below refer to commit c46c8be8, the last that has them:
+[s1-ghostty](https://github.com/MojangPlsFix/zookeepr/tree/c46c8be8/spikes/s1-ghostty), [s2-ghostty-win](https://github.com/MojangPlsFix/zookeepr/tree/c46c8be8/spikes/s2-ghostty-win),
+[spike-s2.yml](https://github.com/MojangPlsFix/zookeepr/blob/c46c8be8/.github/workflows/spike-s2.yml). The product checks the same in `ghostty-vt-sys` and `zookeepr-vt`
+tests (throughput: `zookeepr-vt/tests/parse.rs::throughput_100mb_mixed_ansi`), CI's musl static check and
+`ci/dist-imports.ps1`.
+
 Date: 2026-12-14. Box: Fedora 45 on WSL2 (kernel 6.18.58.1-microsoft-standard-WSL2), AMD Ryzen 7 9800X3D (16 threads), glibc 2.44.
 Scope: ROADMAP M0.S1 and the Linux half of M0.B5 (M0.B5a); S2 and M0.B5b ran on GitHub `windows-2022` runners (see [S2 Windows](#s2-windows)).
 

@@ -29,6 +29,7 @@ pub mod keepalive;
 pub mod keeper;
 pub mod launch;
 pub(crate) mod platform;
+pub use platform::sys_hand_over;
 mod resumer;
 pub mod server;
 mod term_ops;

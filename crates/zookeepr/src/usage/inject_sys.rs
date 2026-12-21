@@ -1,5 +1,6 @@
 //! IO shell of the statusline injection (M4.Q11): reads the user, project and local settings files (never writes
-//! them) and the versioned executable's path; the decision is [`super::inject`].
+//! them) and names the instance's [`crate::serving`] executable, since a harness outlives the core that started
+//! it; the decision is [`super::inject`].
 
 use std::io::Read;
 use std::path::Path;
@@ -37,10 +38,10 @@ pub fn settings(switches: &ClaudeUsage, cwd: Option<&str>) -> Option<String> {
     if !(switches.enabled && switches.statusline) {
         return None;
     }
-    let root = crate::layout::resolve_current().ok()?.providers.claude;
-    let exe = std::env::current_exe().ok()?;
+    let layout = crate::layout::resolve_current().ok()?;
+    let exe = crate::serving::exe(&layout.state);
     let project = cwd.map(|cwd| Path::new(cwd).join(".claude"));
-    let user = read(&root.join("settings.json"));
+    let user = read(&layout.providers.claude.join("settings.json"));
     let project_text = project.as_ref().and_then(|dir| read(&dir.join("settings.json")));
     let local = project.as_ref().and_then(|dir| read(&dir.join("settings.local.json")));
     inject::settings(&Inputs {

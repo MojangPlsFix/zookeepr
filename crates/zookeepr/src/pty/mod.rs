@@ -2,6 +2,10 @@
 //! `windows.rs` with the same shapes; the Windows command line, environment block and foreground choice are the
 //! pure [`win_plan`].
 //!
+//! What a process is (its identity, parent, user, directory and foreground group) every OS answers its own way, with
+//! the same functions: `linux.rs` and `windows/process.rs`. Another Unix gets a file beside `linux.rs`; until then
+//! `unported.rs` refuses.
+//!
 //! A `Pty` runs one program on its own terminal and owns three threads:
 //! - the reader blocks until output (or cancel) and hands every chunk to the `output` callback;
 //! - the writer writes each `input` item whole, blocking only while the kernel buffer is full;
@@ -14,15 +18,25 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod os;
+#[cfg(all(unix, not(target_os = "linux")))]
+#[path = "unported.rs"]
+mod os;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{Front, Kill, Pty, foreground_of, front_of, sys_new_session};
+pub use os::{foreground_of, front_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+#[cfg(unix)]
+pub use unix::{Front, Kill, Pty, hostname, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{Front, Kill, Pty, foreground_of, front_of, profile_dir};
+pub use windows::process::{sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+#[cfg(windows)]
+pub use windows::{Front, Kill, Pty, foreground_of, front_of, hostname, profile_dir};
 
 /// The bytes of an OS string for the PTY holder's wire: Unix, exactly its bytes; Windows, its UTF-8 (an unpaired
 /// surrogate becomes U+FFFD).
@@ -63,17 +77,6 @@ pub fn executable(path: &std::path::Path) -> bool {
     meta.is_file()
 }
 
-/// This machine's name as shells put it in OSC 7 (`/proc/sys/kernel/hostname`; Windows `COMPUTERNAME`); empty
-/// when unreadable.
-pub fn hostname() -> String {
-    #[cfg(windows)]
-    return std::env::var("COMPUTERNAME").unwrap_or_default();
-    #[cfg(not(windows))]
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|name| name.trim().to_owned())
-        .unwrap_or_default()
-}
-
 /// Machine-readable warnings about the PTY layer for the handshake: `conpty_inbox` when Windows runs on the
 /// inbox ConPTY because the bundled one is missing or does not load ("status degraded", D20). Loads ConPTY.
 pub fn warnings() -> Vec<String> {
@@ -81,83 +84,6 @@ pub fn warnings() -> Vec<String> {
     return windows::warnings();
     #[cfg(not(windows))]
     Vec::new()
-}
-
-/// The pid and start time of live process `pid` (the resume duplicate guard's identity, PLAN Risk 6c), read from
-/// `/proc`.
-#[cfg(target_os = "linux")]
-pub fn sys_pid_start(pid: u32) -> Option<(u32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    crate::resume::pid::stat_start(&stat).map(|start| (pid, start))
-}
-
-/// No process identity outside Linux: the duplicate guard never holds a resume back there.
-#[cfg(not(target_os = "linux"))]
-pub fn sys_pid_start(_pid: u32) -> Option<(u32, u64)> {
-    None
-}
-
-/// What the system says about process `pid` (OSC 7577 owner validation): its identity, parent and effective uid
-/// from `/proc`; a zombie is gone.
-#[cfg(target_os = "linux")]
-pub fn sys_process(pid: u32) -> crate::resume::program::Proc {
-    use crate::resume::pid;
-    use crate::resume::program::{Identity, Proc};
-    let read = |file: &str| match std::fs::read_to_string(format!("/proc/{pid}/{file}")) {
-        Ok(text) => Ok(text),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound || err.raw_os_error() == Some(libc::ESRCH) => {
-            Err(Proc::Gone)
-        }
-        Err(_) => Err(Proc::Unknown),
-    };
-    let facts = read("stat").and_then(|stat| {
-        let (parent, start) = pid::stat_parent_start(&stat).ok_or(Proc::Gone)?;
-        let status = read("status")?;
-        let user = pid::status_uid(&status).ok_or(Proc::Unknown)?.to_owned();
-        Ok(Proc::Alive {
-            identity: Identity { pid, start },
-            parent,
-            user,
-        })
-    });
-    facts.unwrap_or_else(|state| state)
-}
-
-/// What the system says about process `pid`: its identity, parent and user SID.
-#[cfg(windows)]
-pub fn sys_process(pid: u32) -> crate::resume::program::Proc {
-    windows::process::process(pid)
-}
-
-/// No process facts elsewhere.
-#[cfg(not(any(target_os = "linux", windows)))]
-pub fn sys_process(_pid: u32) -> crate::resume::program::Proc {
-    crate::resume::program::Proc::Unknown
-}
-
-/// The user this daemon accepts OSC 7577 reports as: Linux its uid, when real and effective agree and it is not
-/// root; Windows its SID, when not elevated. `None` gives no terminal a token.
-pub fn sys_resume_user() -> Option<String> {
-    #[cfg(target_os = "linux")]
-    return Some(rustix::process::getuid())
-        .filter(|uid| *uid == rustix::process::geteuid() && !uid.is_root())
-        .map(|uid| uid.as_raw().to_string());
-    #[cfg(windows)]
-    return windows::process::user();
-    #[cfg(not(any(target_os = "linux", windows)))]
-    None
-}
-
-/// The working directory of process `pid`, when readable.
-pub fn sys_process_cwd(pid: u32) -> Option<String> {
-    #[cfg(target_os = "linux")]
-    return std::fs::read_link(format!("/proc/{pid}/cwd"))
-        .ok()
-        .and_then(|cwd| cwd.into_os_string().into_string().ok());
-    #[cfg(windows)]
-    return windows::process::cwd(pid);
-    #[cfg(not(any(target_os = "linux", windows)))]
-    None
 }
 
 /// Bound on the final-output drain after the direct child exits. A descendant that still holds the terminal
@@ -260,9 +186,9 @@ mod tests {
         assert_eq!(sys_pid_start(u32::MAX), None);
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     #[test]
-    fn no_process_identity_elsewhere() {
+    fn no_process_identity_on_windows() {
         assert_eq!(sys_pid_start(std::process::id()), None);
     }
 

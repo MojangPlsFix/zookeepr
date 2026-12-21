@@ -28,6 +28,7 @@ must_include = [
   "crates/zookeepr/src/layout/**/*.rs",
   "crates/zookeepr/src/model/**/*.rs",
   "crates/zookeepr/src/log.rs",
+  "crates/zookeepr/src/serving.rs",        # the terminals' `zookeepr`: publish, pointer, hand-over, what GC keeps
   "crates/zookeepr/src/term/queue.rs",
   "crates/zookeepr/src/term/coalesce.rs",
   "crates/zookeepr/src/term/spawn.rs",
@@ -60,6 +61,8 @@ must_exclude = [
   "crates/zookeepr-testkit/**",            # test-only crate
   "crates/zookeepr/src/pty/mod.rs",         # platform syscalls
   "crates/zookeepr/src/pty/unix.rs",
+  "crates/zookeepr/src/pty/linux.rs",
+  "crates/zookeepr/src/pty/unported.rs",
   "crates/zookeepr/src/pty/windows.rs",
   "crates/zookeepr/src/pty/windows/**",
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls

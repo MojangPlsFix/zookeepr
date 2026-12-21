@@ -141,9 +141,10 @@ remove_files() {
 }
 
 do_uninstall() {
-    # A terminal of this install runs its versioned core copy (ZOOKEEPR_BIN_DIR) from $dest/core.
-    local own=0
-    [[ -n ${ZOOKEEPR_TERMINAL_ID:-} && ${ZOOKEEPR_BIN_DIR:-} == "$dest/core/"* ]] && own=1
+    # A terminal of this install runs the zookeepr of its state dir (ZOOKEEPR_BIN_DIR); one an older core started,
+    # its versioned core copy from $dest/core.
+    local own=0 bin=${ZOOKEEPR_BIN_DIR:-}
+    [[ -n ${ZOOKEEPR_TERMINAL_ID:-} && ($bin == "$state/zookeepr/bin" || $bin == "$dest/core/"*) ]] && own=1
     if ((purge && own && !force)); then
         die "--purge stops the core of this install, which ends the terminal it runs in ($ZOOKEEPR_TERMINAL_ID): run it outside zookeepr, or add --force"
     fi

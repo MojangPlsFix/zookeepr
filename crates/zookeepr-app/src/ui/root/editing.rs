@@ -9,7 +9,7 @@
 
 use gpui::{AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, PathPromptOptions, Window};
 
-use super::{RootEvent, RootView};
+use super::{RootEvent, RootView, paste};
 use crate::ui::{
     actions,
     edit_modal::{EditModal, ModalEvent, modal_key},
@@ -225,11 +225,10 @@ impl RootView {
     /// `Choose image…` (AC-MODAL-16): the platform chooser; the file, in the selected environment's namespace,
     /// becomes the icon.
     fn choose_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let env = self
-            .session
-            .as_ref()
-            .map(|s| s.env().spec.id.clone())
-            .unwrap_or_default();
+        let (env, root) = self.session.as_ref().map_or_else(Default::default, |s| {
+            let conn = s.env();
+            (conn.spec.id.clone(), paste::automount_root(conn).map(str::to_owned))
+        });
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -241,7 +240,7 @@ impl RootView {
             let Some(path) = paths.first().map(|p| p.to_string_lossy().into_owned()) else {
                 return;
             };
-            let path = crate::conn::env_file_path(&path, &env);
+            let path = crate::conn::env_file_path(&path, &env, root.as_deref());
             // The root or the modal may be gone by now; then nothing changes.
             let _ = this.update_in(cx, |root, window, cx| {
                 if let Some(modal) = root.editing.modal.clone() {

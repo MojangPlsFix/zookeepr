@@ -50,4 +50,5 @@ pub mod tree;
 pub mod ui_state;
 pub mod upgrade;
 pub mod usage;
+pub mod wsl_id;
 pub mod zoom_indicator;

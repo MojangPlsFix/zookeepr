@@ -131,17 +131,12 @@ pub fn usage_json(layout: &Layout) -> PathBuf {
 
 /// Takes the readings a previous run saved (no network involved) and starts saving them.
 fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: PathBuf) {
-    let file = match store::load::<crate::usage::store::UsageFile>(env, &path, &crate::usage::store::SCHEMA) {
-        Ok(loaded) => {
-            report(&path, &loaded.report);
-            loaded.value
-        }
-        Err(err) => {
-            tracing::warn!(file = %path.display(), %err, "usage.json is unreadable; starting without readings");
-            None
-        }
-    };
-    server.attach_usage(Writer::new(env.clone(), path), file, Some(claude_root));
+    let (saves, loaded) = crate::usage::open_file(env, &path);
+    let file = loaded.and_then(|loaded| {
+        report(&path, &loaded.report);
+        loaded.value
+    });
+    server.attach_usage(saves, file, Some(claude_root));
 }
 
 /// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler. In a

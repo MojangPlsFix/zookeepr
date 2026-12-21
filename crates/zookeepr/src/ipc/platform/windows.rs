@@ -31,6 +31,7 @@ use windows_sys::Win32::System::Threading::{
     TerminateProcess, UpdateProcThreadAttribute,
 };
 use windows_sys::core::BOOL;
+use zookeepr_proto::layout::Env;
 
 use super::PathKind;
 use crate::core::boot::{BootFacts, filetime_to_unix_ms, windows_boot_id};
@@ -181,7 +182,7 @@ pub fn sys_peer_uid(_stream: &Stream) -> io::Result<u32> {
     Ok(sys_euid())
 }
 
-/// User-only DACLs (S6, `spikes/s6-uds/src/acl.rs`): built from SDDL with the user's SID, applied protected.
+/// User-only DACLs (S6, docs/spikes/e-uds.md): built from SDDL with the user's SID, applied protected.
 #[path = "windows_acl.rs"]
 pub(super) mod acl;
 
@@ -606,8 +607,18 @@ pub fn sys_join_job(name: &str) -> io::Result<()> {
 }
 
 /// Windows needs no list: a directory whose executable runs cannot be renamed, so the collector skips it.
-pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
-    Vec::new()
+pub fn sys_running_exes() -> io::Result<Vec<std::path::PathBuf>> {
+    Ok(Vec::new())
+}
+
+/// Starts `cmd` detached from this process ([`sys_spawn_daemon`]); Windows has no user services to give it to.
+pub fn sys_start_detached(_unit: &str, _caller: &Env, cmd: &DaemonCommand) -> Result<(), SpawnError> {
+    sys_spawn_daemon(cmd)
+}
+
+/// [`sys_start_detached`] starts no services.
+pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
+    Ok(false)
 }
 
 #[cfg(test)]

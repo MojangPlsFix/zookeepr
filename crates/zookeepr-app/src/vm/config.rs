@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use crate::vm::metrics::TerminalFont;
+use crate::vm::wsl_id;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
 };
@@ -180,14 +181,14 @@ pub struct Environments {
     pub hidden: Vec<String>,
 }
 
-/// Distro-name prefix that is never listed (D37, `ui-spec.toml` `[environments] always_hidden_prefix`).
-const ALWAYS_HIDDEN_PREFIX: &str = "docker-desktop";
-
 impl Environments {
-    /// Whether the environment id (`native`, `wsl:<distro>`) is hidden: listed in `hidden`, or a docker-desktop distro.
+    /// Whether the environment id (`native`, `wsl:<distro>`) is hidden: a distro by [`wsl_id::is_hidden`], any other
+    /// id when `hidden` lists it.
     pub fn is_hidden(&self, env_id: &str) -> bool {
-        let distro = env_id.strip_prefix("wsl:").unwrap_or("");
-        distro.starts_with(ALWAYS_HIDDEN_PREFIX) || self.hidden.iter().any(|h| h == env_id)
+        match wsl_id::distro_of(env_id) {
+            Some(distro) => wsl_id::is_hidden(distro, &self.hidden),
+            None => self.hidden.iter().any(|h| h == env_id),
+        }
     }
 }
 

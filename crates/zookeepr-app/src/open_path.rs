@@ -8,10 +8,11 @@ use std::process::Command;
 use crate::reveal_plan::reveal;
 use crate::vm::remove::HostOs;
 
-/// Opens `path` of environment `env` (`native`, `wsl:<distro>`); an error names what could not start.
-pub fn open(env: &str, path: &str) -> Result<(), String> {
+/// Opens `path` of environment `env` (`native`, `wsl:<distro>`, whose drives are mounted under `automount_root`); an
+/// error names why the path cannot be shown or what could not start.
+pub fn open(env: &str, path: &str, automount_root: Option<&str>) -> Result<(), String> {
     let host = HostOs::from_os(std::env::consts::OS);
-    let (program, arg) = reveal(host, env, path).ok_or_else(|| format!("cannot open {path} of {env} here"))?;
+    let (program, arg) = reveal(host, env, path, automount_root)?;
     let mut command = Command::new(program);
     command.arg(&arg);
     let mut child = spawn(&mut command).map_err(|e| format!("{program} {arg}: {e}"))?;

@@ -9,6 +9,7 @@ use gpui::{AppContext as _, Context, Task, Window};
 use zookeepr_proto::terminal::PUT_FILE_MAX;
 
 use super::{RootView, Session};
+use crate::conn::env::EnvConn;
 use crate::ui::terminal_view::{ClipImage, TerminalEvent};
 use crate::vm::paste::{self, PasteTarget, uploads::Uploads};
 use crate::vm::remove::{Notice, NoticeKind};
@@ -27,7 +28,7 @@ fn targets(s: &Session) -> HashMap<String, PasteTarget> {
     for conn in &s.envs {
         let welcome = conn.welcome.as_ref();
         let shell = welcome.map_or("", |w| w.env.shell.as_str());
-        let root = welcome.and_then(|w| w.env.automount_root.as_deref());
+        let root = automount_root(conn);
         let takes_files = conn.takes_files();
         for t in &conn.terminals {
             let app = t.status.as_ref().and_then(|s| s.status.app.as_deref());
@@ -37,6 +38,11 @@ fn targets(s: &Session) -> HashMap<String, PasteTarget> {
         }
     }
     out
+}
+
+/// The automount root `conn`'s core reported (`welcome`); `None` before that and outside a distro.
+pub(super) fn automount_root(conn: &EnvConn) -> Option<&str> {
+    conn.welcome.as_ref()?.env.automount_root.as_deref()
 }
 
 impl RootView {

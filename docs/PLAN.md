@@ -81,7 +81,7 @@ flowchart LR
 
 - One daemon per environment (`native`, `wsl:<distro>`), identical code everywhere (D6, D7). Native Linux is the left half only: app → `zookeepr core connect` → `$XDG_RUNTIME_DIR/zookeepr/core.sock` → daemon; no keepalive.
 - The app reaches **every** daemon, native included, through a `zookeepr core connect` child process speaking the framed protocol on stdio (Herdr's `hc connect` shape, `research/core-daemon.md §How Herdr does it`; `wsl.exe -d <distro> --exec …` for WSL). Endpoint resolution, autostart, lock handling, the versioned-copy launcher and `uds_windows` live **only** in `zookeepr::ipc`; the app has no socket code and never depends on the `zookeepr` crate (D14).
-- The CLI talks directly to its own environment's socket (D43, D45). Inside a terminal, `PATH` starts with the daemon's versioned dir, so CLI and daemon builds always match (D11, D22).
+- The CLI talks directly to its own environment's socket (D43, D45). Inside a terminal, `PATH` starts with `<state>/bin`, whose `zookeepr` runs the serving core's build, so CLI and daemon builds match also after an upgrade (D11, D22; [Upgrades](#upgrades-and-versioned-copies-d11)).
 - Terminal children run in the environment's **PTY holder** ([PTY holder](#pty-holder)), not in `core serve`: they outlive a core restart, upgrade or crash, and end with their holder (a reboot, a holder crash, `core stop`), after which they are auto-resumed (D10, D41). Windows: per-terminal kill-on-close jobs (a hard guarantee). A packaged app's children (pwsh from the Store) start outside every job, even one that forbids breakaway; while a terminal's own program is packaged, the daemon puts them into its job within 250 ms (only a daemon that dies inside that window leaves one behind), and a tab close puts back the rest first. Linux under systemd: the transient service's cgroup is cleaned up by systemd (default `KillMode`). Linux without systemd: SIGHUP on master close plus `killpg`, which a process that ignores SIGHUP or changes session can escape; before auto-resuming an agent the daemon checks that the recorded pid/start time is gone, and otherwise marks it `Stopped{still_running}` instead of starting a duplicate.
 
 ### State ownership
@@ -267,7 +267,7 @@ Connect sequence for `wsl:<D>`, run only when the distro is already running (`ws
    mv -f "$t" "$b"; trap - EXIT
    ```
 
-   Then, **always** (in both calls, also when the binary already existed), reconcile the stable link: `mkdir -p "$root/bin"; ln -sfn "$b" "$root/bin/zookeepr.tmp"; mv -Tf "$root/bin/zookeepr.tmp" "$root/bin/zookeepr"`. The signal traps make a `wsl.exe` killed mid-pipe leave no temp file (S5); only SIGKILL can, and the age-limited sweep removes those without touching a concurrent deploy's temp (AC-WSL-28). The tested prototype is `spikes/s5-wsl/deploy.sh` (it sweeps every `.z.*`; the product keeps the age limit). Never `/mnt/c`, never cache dirs. GC keeps the newest two dirs not in use.
+   Then, **always** (in both calls, also when the binary already existed), reconcile the stable link: `mkdir -p "$root/bin"; ln -sfn "$b" "$root/bin/zookeepr.tmp"; mv -Tf "$root/bin/zookeepr.tmp" "$root/bin/zookeepr"`. The signal traps make a `wsl.exe` killed mid-pipe leave no temp file (S5); only SIGKILL can, and the age-limited sweep removes those without touching a concurrent deploy's temp (AC-WSL-28). The tested prototype is [`spikes/s5-wsl/deploy.sh`](https://github.com/MojangPlsFix/zookeepr/blob/c46c8be8/spikes/s5-wsl/deploy.sh) (it sweeps every `.z.*`; the product keeps the age limit). Never `/mnt/c`, never cache dirs. GC keeps the newest two dirs not in use.
 3. Bridge: `wsl.exe -d D --exec <bin> core connect` (absolute path; `--exec` avoids `$` expansion and `--cd` pitfalls). stderr lines → app log `bridge[D]`. The bridge is a dumb byte pump; the handshake is end-to-end app↔daemon, so a newer bridge can talk to an older daemon.
 4. Keepalive (D7) is **the daemon's job**, the same whether the first client was the app or a headless CLI. On start, the WSL daemon launches its Windows-side keeper through the **distro init's interop server**: `WSL_INTEROP=/run/WSL/1_interop <wsl.exe> -d "$WSL_DISTRO_NAME" --exec <bin> core keepalive` with stdio on `/dev/null`, detached from the daemon's session so it survives the CLI's shell. `zookeepr` detaches it itself (double fork + `setsid()`, as the launcher does), never through a distro tool: busybox distros (Alpine) have no util-linux `setsid -f`. Never with the daemon's inherited `WSL_INTEROP`: a session's interop socket is served by that session's `wsl.exe`, so the keeper would become its child (inside the app's kill job when the session is a bridge, dying with the app) and the socket disappears with the session, so no relaunch can work (S5 measured both). `/run/WSL/1_interop` (a link to init's socket; `2_interop` under systemd) is served by `wslhost.exe` under `wslservice.exe` for the instance's lifetime, outside every user job; the keeper runs there without a window. `<wsl.exe>` is found as `wslpath -u 'C:\Windows\System32\wsl.exe'`, i.e. under the automount root from the environment probe (M1.W6), never a hard-coded `/mnt/c`. The keeper connects back as `client:"keepalive"` (S5: ≈ 100 ms after launch), blocks, and exits on daemon EOF; the daemon accepts one and refuses a second with `refused{already}`. If the keeper disconnects while the daemon lives, the daemon relaunches it with backoff 0, 1, 2, 5, 10, 30 s. Persistence: when `WSL_INTEROP` is unset in the daemon's environment, interop is off (`[interop] enabled=false`) and the daemon reports `persistence:"degraded"` without launching anything (the `WSLInterop` binfmt entry stays registered and enabled VM-wide, so it is no signal); otherwise it is `degraded` until a keeper's `hello` is accepted, and a launch whose keeper has not connected within 30 s counts as failed (with interop off through `1_interop`, the launched `wsl.exe` hangs instead of failing). `degraded` appears in `welcome`, `status` and every terminal-creating result (`terminal new`, `agent spawn`, `worktree create`); the UI shows `⚠ not durable` on the environment segment. A terminal is reported durable only after the keeper is connected; the daemon never reports `durable` by default. Effect: the distro lives exactly as long as its daemon; after idle exit the keeper exits on EOF and the distro stops ~15 s later (S5: 15.3–15.9 s), the VM ~60 s later (`instanceIdleTimeout`/`vmIdleTimeout` defaults). Without a keeper, closing the last WSL window stops the distro within ~15 s and kills the daemon, with or without systemd (S5).
 5. Isolated instances: when the Windows app runs with `ZOOKEEPR_HOME=<h>`, the WSL-side instance root is `$HOME/.zookeepr-home/<hash8 of the full normalized Windows path of h>`, passed as `ZOOKEEPR_HOME` via `--exec env …` to deploy, connect and (through the daemon) keepalive alike (D52). Two Windows dev homes with the same basename never share WSL state.
@@ -276,7 +276,8 @@ Headless D42: the app is the only writer of `envs/*.json`, so a WSL agent create
 
 ### Upgrades and versioned copies (D11)
 
-- Daemons only run from `…/zookeepr/core/<ver>-<hash8>/` (Windows `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\{zookeepr.exe, conpty\, ghostty-vt.dll}`, Linux `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/zookeepr`, WSL per D54). The launcher in `zookeepr::ipc` copies from the install dir (tmp + rename, idempotent). This sidesteps Windows exe/DLL locks and Linux `ETXTBSY` during app updates; terminals' `ZOOKEEPR_BIN_DIR` points into it.
+- Daemons only run from `…/zookeepr/core/<ver>-<hash8>/` (Windows `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\{zookeepr.exe, conpty\, ghostty-vt.dll}`, Linux `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/zookeepr`, WSL per D54). The launcher in `zookeepr::ipc` copies from the install dir (tmp + rename, idempotent). This sidesteps Windows exe/DLL locks and Linux `ETXTBSY` during app updates.
+- Terminals outlive upgrades, so they never name a versioned dir: their `ZOOKEEPR_BIN_DIR`, first on `PATH`, is `<state>/bin` (owner-only), and the session hooks and the injected statusline run the `zookeepr` there. That executable (with `ghostty-vt.dll` and `conpty\` on Windows) is published once, by renaming a complete dir into place, and never replaced (a running Windows exe cannot be overwritten). Before it serves, every core atomically replaces `<state>/bin/serving` with its own executable's path, and a `zookeepr` started beside that file hands over to the named one (Unix `exec`; Windows runs it and waits, ignoring Ctrl+C). So the CLI, the hook, the reporter and `core restart` typed in an old terminal are the serving build's; the version GC keeps the dir the file names. The format of `serving` (one UTF-8 path) is frozen: each instance keeps the first copy.
 - **Stable management envelope.** `hello`/`welcome`/`refused`, `core.status`, `core.stop` and `core.restart` use a small envelope that every protocol version accepts and that never changes shape ([Protocol](#handshake-and-versioning)). A client of any version can therefore stop or restart a mismatched core.
 - Handshake outcomes in the app (exact protocol match only, no N−1 support, D11): daemon proto = N → connected; if daemon build ≠ app build, mark "core update pending". The app then calls **`core.restart {if_idle:true}`** (`restart_if_idle`), an atomic daemon-side transition: the daemon first stops admitting new work (new spawns/mutations get `busy`), then returns `busy` (and reopens admission) if any live terminal, pending recovery, pending launch or in-flight mutation exists; otherwise it acknowledges and drains. The app never decides from a `live_terminals` snapshot. On `busy`: banner **"Restart core (N terminals keep running)"**, never automatic; the user's confirmation sends `core.restart {if_idle:false}`. Daemon proto ≠ N → `mismatch` state with the same banner; the restart goes through the management envelope; nothing else works until then.
 - Terminals outlive the core's restart through the PTY holder ([PTY holder](#pty-holder), user decision 2026-12-19), not through descriptor passing.
@@ -393,7 +394,7 @@ Crate `zookeepr-proto`; one protocol for the app, the CLI, the keepalive and the
 
 - **Stable management envelope (D11).** `hello`, `welcome`, `refused` and the three management requests `core.status`, `core.stop {}` and `core.restart {if_idle}` have a frozen shape: they are accepted by every daemon regardless of negotiated `proto`, even after `refused`. Only fields are ever added. This is how a client of any version stops or restarts a mismatched core.
 - `harnesses` (also in `core.status`) lists the harness kinds the daemon's launch lookup (D40, M3.A4) finds in its environment (Unix: the login probe's `PATH`, then the harness install folders `~/.local/bin`, `~/.bun/bin`, `~/.npm-global/bin`, nvm's versions; AC-AGENT-47); the app offers only these, plus the shell (§Tab strip). The daemon re-resolves on each `core.status`, which the app sends when the new-tab chooser opens.
-- A daemon speaks exactly one `proto`. Every client sends its single `"proto": N` and requires an exact match (D11), with no range; in-terminal CLIs always match, a global install may not — then exit 3 with hint "run `zookeepr core restart`". Only the management envelope works across a mismatch.
+- A daemon speaks exactly one `proto`. Every client sends its single `"proto": N` and requires an exact match (D11), with no range; in-terminal CLIs always match (they run the serving core's build, §Upgrades), a global install may not — then exit 3 with hint "run `zookeepr core restart`". Only the management envelope works across a mismatch.
 - Within a `proto`, changes are additive: `#[serde(default)]`, unknown fields ignored, optional behaviour behind `features`. Breaking change → bump `proto`. There is no N−1 support and no compat CI job in v1: a mismatch shows "Restart core", and only the management envelope works across it.
 
 ### Attach, repaint, resize, input (D8, D23, D46)
@@ -445,7 +446,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `core.resume_all` | → ok, leaves safe mode, resumes every `Lost`/`Stopped{safe_mode}` terminal | app banner, `agent resume --all` |
 | `op.result` | `{op}` → final result or `pending` | CLI after a timeout |
 | `display.set` | `{fg, bg, cursor, palette, cell:[w,h], grid:[cols,rows]}` → ok | app on connect / theme / font change |
-| `events.subscribe` | → `{seq, projects, worktrees, terminals, agents, usage, core}`; events follow | app |
+| `events.subscribe` | → `{seq, projects, worktrees, terminals, agents, usage, core}`; events follow. `projects`, `worktrees`, `terminals` and `agents` are empty (filling them waits for the browser client): the app reads them with `terminal.list`, `project.list` and `worktree.list` | app |
 | `app.view` | `{visible, focused, selected_project?, visible_terminal?}` → ok; `visible` is true only on the connection of the **selected** environment while the window is shown; connection-scoped, cleared on EOF | app on every change (git refresh D36, seen D39, usage predicate D50) |
 | `app.activate` | `{project?, worktree?, terminal?}` → `{shown:bool}` | second `zookeepr-app` launch, via the native core (D9) |
 | `fs.complete` | `{prefix}` → `[path]`: the folders matching the text as typed; `~`, `~/…`, a relative path and an empty prefix start at the environment's home, and the answers keep the typed spelling (`~/src` → `~/src/app`); UNC prefixes are refused | palette add-project prompt |
@@ -467,6 +468,8 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 Requests that create entities accept `focus:bool`; on success with `focus:true` the daemon routes a `focus_requested` event to the attached app.
 
 ### Events (stream 0, no `id`, monotonically increasing `seq`)
+
+List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `usage.show`) keep their place in this order (AC-PROTO-47): a client that applies replies and events as they arrive never ends at an older row. A list is built without the registry lock and built again while events touch it, at most three times; the last build is followed by the events it missed, under new `seq`s.
 
 | `ev` | Data | Notes |
 |---|---|---|
@@ -921,7 +924,7 @@ sequenceDiagram
   D->>D: spawn claude --session-id uuid with prompt argv
   D-->>C: ok, agent started, persistence durable
   C-->>A: JSON result, exit 0
-  Note over D: next app attach sees new tabs via events.subscribe snapshot
+  Note over D: next app attach sees new tabs via terminal.list after events.subscribe
 ```
 
 If the daemon was autostarted by this CLI call, it first launches its own Windows-side keeper; without interop the result says `persistence:"degraded"`. No relay through Windows and no TCP; the CLI itself never uses interop. A Windows-tab agent does the same against `%LOCALAPPDATA%\zookeepr\run\core.sock`. Agents in Codex/Claude sandboxes may be denied `connect()`; they get `sandbox_denied` and the skill tells them to escalate.
@@ -997,7 +1000,7 @@ pub struct Reading {
 |---|---|---|---|---|
 | `config.toml` (app) | `$XDG_CONFIG_HOME/zookeepr/` | — | `%APPDATA%\zookeepr\` | `<h>/config/` |
 | `ui.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
-| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock` | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `core.sock`, reporter stamps `sl-<terminal>` | `$ZOOKEEPR_SOCKET` › `$XDG_RUNTIME_DIR/zookeepr/` (owned by us, 0700, **not under `/mnt/wslg`**) › `$XDG_STATE_HOME/zookeepr/run/` (owner-checked 0700) | same rule; anything under `/mnt/wslg` is rejected even if owner/mode checks pass (D45) | `%LOCALAPPDATA%\zookeepr\run\` | `<h>/run/` |
 | versioned core | `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/` | `~/.local/share/zookeepr/core/<ver>-<hash8>/` + `bin/zookeepr` link (D54) | `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` | `<h>/core/` (WSL: `$HOME/.zookeepr-home/<hash8 of full Windows path>/core/`) |
 | skill stubs (D47) | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | same, distro home | `%USERPROFILE%\.claude\…`, `%USERPROFILE%\.agents\…` | `<h>/skills/{claude,agents}/` |
@@ -1071,7 +1074,7 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
 
 ```jsonc
 // workspace.json (per env, daemon-owned, D52)
-{ "version": 1, "env": "wsl:Ubuntu",
+{ "version": 2, "env": "wsl:Ubuntu",
   "projects": [ { "id": "p_9f0c11aa", "name": "app", "alias": "My app", "root": "/home/u/src/app", "kind": "git", "order": 0,
                   "groups": [ { "name": "Features" } ],
                   "worktrees": [ { "path": "/home/u/src/app.worktrees/login-fix", "alias": "Login rework", "group": "Features",
@@ -1107,6 +1110,38 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
 
 `envs/wsl-<hash8>.json` (app): `{ "version": 1, "env": "wsl:Ubuntu", "name": "Ubuntu", "guid": "{…}", "saved_ms": …, "had_live_agents": true, "projects": […], "agents": […] }`.
 
+### State files
+
+Every file zookeepr writes and reads back as state. The versions and the pure load rules are `zookeepr_proto::statefile`, used by the core's store and the app's; each side does its own IO. Paths are those of [Paths](#paths), the same on every platform. Each has a fixture per version (`crates/zookeepr/tests/fixtures/state/`, `crates/zookeepr-app/tests/fixtures/state/`).
+
+| File | Version | Written by → read by | An older build meets a newer file | A newer build meets an older file |
+|---|---|---|---|---|
+| `workspace.json` (+`.bak`) | 2 | core → core | the core refuses to start; both files untouched | the ladder (1 → 2) migrates it and publishes it, the old bytes in `.bak` |
+| `core.json` (+`.bak`) | 1 | core → next core | refuses to start on a higher version or unknown value; unknown top-level keys (another feature's) are carried over | ladder |
+| `usage.json` (+`.bak`) | 1 | core → next core | starts without readings and never writes the file | ladder |
+| `resume/programs/<terminal>.json` | 1 (none: 1) | core → the same core, or one adopting the terminal | not read and not replaced: that run keeps its records in memory; the start sweep removes it once no record names the terminal | ladder |
+| `<default state dir>/hooks/<instance8>.json` | 1 (none: 1) | core → every instance of the user, of any build | counts as keeping every config dir while its `home` exists (every version keeps `home`); the same instance's older build does not write over it; that instance's own opt-out removes it | ladder |
+| `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |
+| `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
+| `envs/native.json`, `envs/wsl-<hash8>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
+
+**A newer file** has a higher `version`, or, at the reader's own version, an enum value the reader does not have, or a key or value that reading it and writing it back would drop. It is never renamed, rewritten or replaced with defaults, as the primary or as the `.bak`. Refusing rather than carrying unknown records along is what loses nothing when two builds take turns: a build that cannot interpret a record would still prune, reorder or reconcile the records around it. So **every change of what a file holds raises its version**, adds the ladder rung and a new fixture, and leaves the old fixtures; the unknown-value and unknown-key rules only catch a change that forgot to.
+
+Other files zookeepr writes and reads back carry no state across builds, so they have no version:
+
+| File | What different builds do with it |
+|---|---|
+| `resume/<terminal>-<nonce>.json` (launch file, 0600) | written by a core, read once and removed by the `__resume` helper of the same executable |
+| `core.lock`, `spawn.lock`, `app.lock`, `hooks/lock` | OS locks; the contents are not read |
+| `sl-<terminal>` stamps, `harness-hooks-noticed` | only their mtime or existence |
+| `core/<ver>-<hash8>/` (the binary and shell-integration scripts), WSL `bin/zookeepr` | one directory per build; no build rewrites another's |
+| skill stubs (`SKILL.md`: `v1` marker and digest) | an unedited stub of another build reads as outdated; `skill install`, asked by the user, replaces it with the running build's; an edited one is never touched |
+| harness hook entries and `zookeepr-session.ts` | each build writes its own form at start; only our entry is replaced, the rest of the user's file is kept |
+| `zookeepr-toast.png`, `zookeepr.desktop` / `zookeepr.run`, `HKCU` `Run` and `AppUserModelId` values | rewritten to the running build's |
+| `config.toml` | the user's; the app writes the template once and never rewrites it; unknown keys warn |
+
+Logs and `files/` copies are written and never read back by zookeepr.
+
 ### Atomic writes (D53)
 
 Timing: lifecycle/resume-relevant writes are synchronous ([write discipline](#persistence-and-auto-resume-d41)); cosmetic changes are debounced 300–500 ms; `usage.json` 5 min; everything flushes on clean exit.
@@ -1118,7 +1153,7 @@ Publication procedure (the canonical file always exists):
 3. Replace: Unix `rename(tmp, file)` (atomic over the existing destination) followed by an fsync of the parent directory; Windows `std::fs::rename` (a superseding `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`, POSIX-semantics `FileRenameInfoEx` when the destination is open), retried every 5 ms for up to 40 attempts on `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` (another process, typically an antivirus scan, holds the temp or the destination without `FILE_SHARE_DELETE`). Not `ReplaceFileW`: while it replaces, readers opening the name get `ERROR_FILE_NOT_FOUND` or `ERROR_SHARING_VIOLATION`. The core's store and the app's (`ui.json`, `envs/`) share the retry (`zookeepr_proto::atomic`).
 4. On any failure the temp file is deleted.
 
-Load: a **missing** or unparsable primary → recover from `.bak` (a populated workspace is never mistaken for a new install when `.bak` exists); if the primary was unparsable it is first renamed to `<file>.corrupt-<unix>` (quarantined, never overwritten); both unusable → start empty and log loudly. `version` bump → one-shot migration ladder. Fault injection at each step is part of the store tests.
+Load: a **missing** or unparsable primary → recover from `.bak` (a populated workspace is never mistaken for a new install when `.bak` exists); if the primary was unparsable it is first renamed to `<file>.corrupt-<unix>` (quarantined, never overwritten); both unusable → start empty and log loudly. A newer file ([State files](#state-files)) is refused instead. `version` bump → one-shot migration ladder. Fault injection at each step is part of the store tests.
 
 ---
 

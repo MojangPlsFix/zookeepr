@@ -372,11 +372,12 @@ impl Holders {
             terminals = held.len(),
             "took over a holder"
         );
-        links.push(Arc::clone(&link));
-        drop(links);
         let events = Arc::clone(&self.events);
         let reading = Arc::clone(&link);
         spawn_thread(format!("zk-hold-{key}"), move || read(&reading, reader, &events))?;
+        // Listed only once its reader runs: an unread link never answers a spawn.
+        links.push(link);
+        drop(links);
         Ok(Reached::Taken(held))
     }
 
@@ -606,4 +607,4 @@ fn on_frame(link: &Link, frame: Frame) {
 
 #[cfg(test)]
 #[path = "link_tests.rs"]
-mod tests;
+pub(crate) mod tests;
