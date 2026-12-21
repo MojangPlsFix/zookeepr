@@ -90,3 +90,6 @@ worktree.remove.wait_exit
 usage.after_provider
 resume.spawn
 serve.signals
+
+# The test-only fifth harness (agent/harness/test_harness.rs).
+zk-test-harness

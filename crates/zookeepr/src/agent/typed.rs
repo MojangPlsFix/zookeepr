@@ -11,15 +11,14 @@ use crate::resume::plan::is_uuid;
 
 /// The longest path a report may carry.
 const MAX_PATH: usize = 4096;
-/// The longest omp or Pi session id.
+/// The longest plain-word session id.
 const MAX_ID: usize = 128;
 
 /// Why a report was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
     UnknownHarness,
-    /// A Claude Code or Codex id that is not a canonical UUID, an omp or Pi id that is not a plain word, or no
-    /// session at all.
+    /// An id that is not the harness's kind (a canonical UUID or a plain word), or no session at all.
     BadSession,
     /// Not absolute, a `..` step, a control character, or too long.
     BadPath,
@@ -38,7 +37,7 @@ impl Refused {
     }
 }
 
-/// An omp or Pi session id: a word that never reads as an option.
+/// A plain-word session id: a word that never reads as an option.
 fn plain_id(id: &str) -> bool {
     id.len() <= MAX_ID
         && id.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
@@ -47,12 +46,12 @@ fn plain_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-/// Whether `id` names a session of `harness`: Claude Code and Codex use canonical UUIDs.
+/// Whether `id` names a session of `harness`: a canonical UUID where it uses them, else a plain word.
 fn valid_id(harness: Harness, id: &str) -> bool {
-    if harness.resumes_by_path() {
-        plain_id(id)
-    } else {
+    if harness.spec().uuid_sessions {
         is_uuid(id)
+    } else {
+        plain_id(id)
     }
 }
 
@@ -80,7 +79,7 @@ pub fn validate(report: &SessionReport) -> Result<TypedAgent, Refused> {
     if path.is_some_and(|path| !clean_path(path)) {
         return Err(Refused::BadPath);
     }
-    // Claude Code and Codex resume by id; omp and Pi by either.
+    // Every harness resumes by id, some by the session file too.
     let resumable = id.is_some() || (path.is_some() && harness.resumes_by_path());
     if !resumable {
         return Err(Refused::BadSession);
@@ -114,9 +113,9 @@ pub fn accept(current: Option<&TypedAgent>, new: TypedAgent) -> Result<TypedAgen
 }
 
 /// The table resume argv of the record `typed` and the session file it needs, if any: a harness that resumes from
-/// its session file uses the file when one was reported (it must still exist then); a Claude Code or Codex
-/// transcript must exist too when one was reported (an agent quit before its first message has none, and its id
-/// resumes nothing). `None` when the record does not validate again.
+/// its session file uses the file when one was reported (it must still exist then); any other's reported transcript
+/// must exist too (an agent quit before its first message has none, and its id resumes nothing). `None` when the
+/// record does not validate again.
 pub fn resume_argv(typed: &TypedAgent) -> Option<(Harness, Vec<String>, Option<&str>)> {
     let harness = Harness::from_key(&typed.harness)?;
     let path = typed.path.as_deref().filter(|path| clean_path(path));

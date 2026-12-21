@@ -64,7 +64,7 @@ impl From<PromptError> for ErrorBody {
 /// [`Harness::operand_commands`] (Claude's parser still runs that subcommand), nor a Pi prompt starting with `@`,
 /// which Pi attaches as a file even after `--`.
 pub fn check_text(harness: Harness, prompt: &str) -> Result<(), PromptError> {
-    let file_reference = harness == Harness::Pi && prompt.starts_with('@');
+    let file_reference = harness.spec().at_prompt_is_file && prompt.starts_with('@');
     if file_reference || harness.operand_commands().contains(&prompt) {
         Err(PromptError::NotText)
     } else {

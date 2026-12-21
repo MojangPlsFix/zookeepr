@@ -437,6 +437,10 @@ pub struct AgentStatus {
     pub kind: Option<BlockKind>,
     #[serde(default)]
     pub app: Option<String>,
+    /// The key of the harness whose program `app` names. Filled only in the [`StatusView`] the core sends, never
+    /// stored: clients show the harness from it and keep no `app` table of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     #[serde(default)]
     pub msg: Option<String>,
     #[serde(default)]

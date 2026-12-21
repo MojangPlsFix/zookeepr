@@ -27,7 +27,7 @@ use super::attach::Key;
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use super::{Facts, Host, Records, Watch};
-use crate::agent::harness::Harness;
+use crate::agent::harness::{Harness, captures_session};
 use crate::core::dispatch::TerminalUpdate;
 use crate::core::settings;
 use crate::env::shell_integration;
@@ -339,9 +339,9 @@ impl Terminals {
             integrated,
         };
         let typed = typed::start(&self.facts, &origin, agent.as_ref(), program, shell, (&id, &cwd));
-        let codex = matches!(&agent, Some(TermKind::Agent { harness, .. }) if harness == Harness::Codex.key());
+        let captures = matches!(&agent, Some(TermKind::Agent { harness, .. }) if captures_session(harness));
         let reported = matches!(&origin, Origin::Resume { run, .. } if run.reported);
-        let resume_watch = program::arm(&self.facts, &id, codex, reported, &mut env);
+        let resume_watch = program::arm(&self.facts, &id, captures, reported, &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
         let resolved = spawn::resolve(Os::HOST, &command, &env, &crate::pty::executable)
             .ok_or_else(|| spawn_failed(format!("{}: command not found", command.to_string_lossy())))?;

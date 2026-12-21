@@ -15,7 +15,7 @@ use std::thread;
 use zookeepr_proto::msg::EventBody;
 use zookeepr_proto::notify::Notify;
 
-use crate::agent::harness::Harness;
+use crate::agent::harness::{self, Harness};
 use crate::agent::hooks::{self, sys};
 use crate::env::Probe;
 use crate::ipc::hub::Hub;
@@ -109,11 +109,13 @@ impl Hooks {
         }
     }
 
-    /// Claude Code's config dir in this environment, where its hook goes and its sessions are kept (it may wait for
-    /// the login shell's environment); `None` for a server that keeps no hooks.
-    pub(crate) fn claude_dir(&self) -> Option<PathBuf> {
+    /// The transcript file of session `id` of `harness` started in `cwd`, in this environment's config dirs (it may
+    /// wait for the login shell's environment); `None` when zookeepr cannot tell, as for a server that keeps no hooks.
+    pub(crate) fn transcript(&self, harness: Harness, cwd: &str, id: &str) -> Option<PathBuf> {
+        let dir = harness.spec().transcript?.dir;
         let place = self.place.as_ref()?;
-        Some(sys::login_roots(place.isolated.as_deref(), &place.home, place.probe.as_deref()).claude)
+        let roots = sys::login_roots(place.isolated.as_deref(), &place.home, place.probe.as_deref());
+        harness::session_file(harness, dir(&roots), cwd, id)
     }
 
     /// Installs (`on`) or removes the hooks, after any switch set before, unless that was the last thing done.

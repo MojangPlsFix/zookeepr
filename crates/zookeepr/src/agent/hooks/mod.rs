@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::harness::Harness;
+use super::harness::{Harness, Hook};
 use crate::term::spawn::Os;
 use jsonc::{Malformed, Node};
 
@@ -27,6 +27,14 @@ pub const MATCHER: &str = "^(startup|resume|clear|compact|fork)$";
 pub const TIMEOUT_S: u64 = 10;
 /// What our hook commands contain, and no one else's.
 const MARK: &str = "agent report-session";
+
+/// The harness variables [`roots`] reads; the daemon takes them from the user's login environment.
+pub const CONFIG_VARS: [&str; 4] = [
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "PI_CODING_AGENT_DIR",
+    "PI_CONFIG_DIR",
+];
 
 /// The config dirs the hooks go to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,8 +108,8 @@ pub fn command(harness: Harness, os: Os) -> String {
             let script = format!(
                 "if ($env:ZOOKEEPR_BIN_DIR) {{ & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') {MARK} {key} }}"
             );
-            match harness {
-                Harness::Codex => {
+            match harness.spec().hook {
+                Some((Hook::TrustedHooksJson, _)) => {
                     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
                     format!(
                         "powershell -NoProfile -NonInteractive -EncodedCommand {}",
@@ -138,7 +146,7 @@ pub fn is_ours(command: &str) -> bool {
 /// The `SessionStart` matcher group of `harness` on `os`.
 pub fn group(harness: Harness, os: Os) -> Value {
     let mut handler = json!({"type": "command", "command": command(harness, os), "timeout": TIMEOUT_S});
-    if harness == Harness::Claude && os == Os::Windows {
+    if matches!(harness.spec().hook, Some((Hook::SettingsJson, _))) && os == Os::Windows {
         handler["shell"] = json!("powershell");
     }
     json!({"matcher": MATCHER, "hooks": [handler]})
@@ -281,20 +289,10 @@ pub fn uninstall(text: &str) -> Result<Option<String>, Malformed> {
     Ok((stripped != text).then_some(stripped))
 }
 
-/// The name a notice gives `harness`.
-fn display(harness: Harness) -> &'static str {
-    match harness {
-        Harness::Claude => "Claude Code",
-        Harness::Codex => "Codex",
-        Harness::Omp => "omp",
-        Harness::Pi => "Pi",
-    }
-}
-
 /// The one-time notice (title, body) once hooks are in place for `installed` (accepted default copy, User
 /// decisions 2026-12-19); `None` when there are none.
 pub fn notice(installed: &[Harness]) -> Option<(String, String)> {
-    let names: Vec<&str> = installed.iter().map(|h| display(*h)).collect();
+    let names: Vec<&str> = installed.iter().map(|h| h.name()).collect();
     let list = match names.as_slice() {
         [] => return None,
         [one] => (*one).to_owned(),
@@ -321,17 +319,17 @@ pub fn removal_report(done: &[(Harness, sys::Done)]) -> (String, i32) {
     let mut code = 0;
     for (harness, done) in done {
         match done {
-            sys::Done::Removed => out.push_str(&format!("removed the {} session hook\n", display(*harness))),
+            sys::Done::Removed => out.push_str(&format!("removed the {} session hook\n", harness.name())),
             sys::Done::Failed => {
                 code = 1;
                 out.push_str(&format!(
                     "could not change the {} config; its zookeepr session hook is still there\n",
-                    display(*harness)
+                    harness.name()
                 ));
             }
             sys::Done::Shared => out.push_str(&format!(
                 "left the {} session hook: another zookeepr instance still keeps it\n",
-                display(*harness)
+                harness.name()
             )),
             sys::Done::Installed | sys::Done::Kept | sys::Done::Absent => {}
         }

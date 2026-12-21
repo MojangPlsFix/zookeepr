@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::super::harness::Harness;
+use super::super::harness::{self, Harness};
 use super::Roots;
 use crate::term::spawn::Os;
 
@@ -32,15 +32,15 @@ impl Record {
     }
 }
 
-/// The config dir of each harness in `roots`.
+/// The config dir in `roots` of each harness with a hook.
 pub fn dirs(roots: &Roots) -> Vec<(Harness, PathBuf)> {
-    let mut dirs = vec![
-        (Harness::Claude, roots.claude.clone()),
-        (Harness::Codex, roots.codex.clone()),
-    ];
-    dirs.extend(roots.omp.clone().map(|omp| (Harness::Omp, omp)));
-    dirs.push((Harness::Pi, roots.pi.clone()));
-    dirs
+    harness::ALL
+        .into_iter()
+        .filter_map(|harness| {
+            let (_, dir) = harness.spec().hook?;
+            Some((harness, dir(roots)?.to_path_buf()))
+        })
+        .collect()
 }
 
 /// Where the records live: the default state dir of the user `home` (`$XDG_STATE_HOME`, else `~/.local/state`; on
