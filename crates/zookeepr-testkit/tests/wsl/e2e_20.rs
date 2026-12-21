@@ -249,7 +249,8 @@ zk_journey! {
 
 /// `<ver>+<hash8>` of the versioned dir `dir`: the build its core reports.
 fn build_of(dir: &str) -> serde_json::Value {
-    json!(dir.replacen('-', "+", 1))
+    let (version, hash) = dir.rsplit_once('-').expect("versioned dir ends in a build hash");
+    json!(format!("{version}+{hash}"))
 }
 
 /// Kills the app, stops the side's core, and starts an "old" core: the bundled binary `bundle_dir` holds plus one
