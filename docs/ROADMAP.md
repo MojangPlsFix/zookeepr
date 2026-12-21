@@ -417,10 +417,50 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 
 ---
 
+## After alpha: reliability and shared client contracts
+
+These are independently reviewable fixes, not prerequisites for the first alpha or a workspace reorganization.
+
+- [ ] **Resume and terminal startup.** Commit a resume decision and its session metadata together. A failed
+  spawn must roll back every field it changed without overwriting a newer stop or close. Give held-terminal
+  startup one cleanup owner until the read and write paths start successfully. Inject failures at persistence,
+  spawn and thread setup; verify the retained record, live count, process cleanup and at-most-once exit handling.
+- [ ] **WSL policies.** Use one pure, case-insensitive distro visibility rule for discovery, the rail and
+  connection setup. Pass the selected distro's reported automount root through paste, file choosing and Explorer
+  reveal instead of guessing it per caller. Keep the existing UI decisions about when to refuse a path or show an
+  error. Test mixed-case distro names, default/custom roots, native paths and cross-distro paths against the
+  affected callers.
+- [ ] **Make the seams enforceable.** Check the existing GPUI-free view-model boundary in pre-push and CI.
+  Add shared contract tests where two callers must behave the same, and use the [rules ledger](RULES.md) for
+  recurring failures. Prefer a single state owner, a small type or a pure helper to a new interface when there is
+  no need for runtime substitution.
+
 ## Deferred past v1
 
 Per DECISIONS "Deferred past v1"; none of these is v1 work, and each needs its own decision to return:
 terminal scrollback search · plain-URL detection and link opening (OSC 8 is parsed, no click action) · debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
+
+### Browser companion
+
+**Goal:** host a web client on the machine running zookeepr, while keeping the native GUI. The two can be open
+at the same time and see the same live sessions. The browser does not run the daemon or store its own copy of
+projects, worktrees or session records.
+
+- [ ] **Prove the loopback companion with one environment.** A host-side gateway serves the web UI and reaches
+  the existing daemon through `zookeepr core connect`, not a public core socket. Start with agent status, attaching
+  to an existing terminal and replying. Desktop keeps setup and worktree management. Test that either client can
+  close or reconnect without ending the terminal, and that attaching the browser does not steal desktop focus,
+  notification routing or resize ownership. Keep browser access authenticated and same-origin even on loopback.
+- [ ] **Reuse decisions when the browser is a real second caller.** Keep PTYs, session restore, status and
+  persisted project/worktree state authoritative in the core. Reuse shared protocol types and the attach/repaint
+  contract; the gateway adapts them without inventing a second state model. Share pure view decisions and test
+  fixtures where both clients actually need them. Add native and WSL environments through the existing host-side
+  discovery/deploy and bridge paths. The two renderers, clipboard integration and desktop chrome stay separate.
+- [ ] **Decide private remote hosting separately.** A browser with terminal input can execute commands as the
+  host user. Before binding beyond loopback, define authentication, authorization, HTTPS/WSS, origin checks and
+  session revocation. Test rejected access, reconnect and cleanup with isolated instances. Static site hosting
+  alone does not provide terminal access; the gateway must run on, or have an authorized connection to, the
+  machine with the core. Public multi-user hosting and full desktop feature parity are not part of this plan.
 
 ---
 
