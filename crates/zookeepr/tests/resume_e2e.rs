@@ -6,7 +6,6 @@
 //! (AC-RESUME-16), a user stop ends retries (AC-RESUME-18), the retry count survives a crash (AC-RESUME-19), a
 //! crash loop enters safe mode (AC-RESUME-20), `agent resume --all` leaves it (AC-RESUME-22) and `agent resume`
 //! brings back a terminal of this run (AC-RESUME-23) but never a second guessed Codex session (AC-RESUME-04).
-//! Exited and stopped records are never planned, so they are in their final state as soon as the daemon serves.
 //! Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
