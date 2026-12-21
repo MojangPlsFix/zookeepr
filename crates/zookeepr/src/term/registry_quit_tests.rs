@@ -83,7 +83,7 @@ fn an_agent_quit_with_0_becomes_a_pending_shell_in_its_tab() {
     let id = ended_agent(&f, "exit 0");
     let rec = f.recs().into_iter().find(|rec| rec.id == id).expect("kept");
     assert_eq!((&rec.kind, &rec.state), (&TermKind::Shell, &TermState::Pending));
-    assert_eq!(*lock(&engine.requeued), [id.clone()]);
+    assert_eq!(lock(&engine.requeued).as_slice(), std::slice::from_ref(&id));
     let upsert = last_upsert(&f, &id);
     assert_eq!(upsert["running"], false);
     assert_eq!(
