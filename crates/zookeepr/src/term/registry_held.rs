@@ -3,7 +3,6 @@
 //! screen and pending input over.
 
 use std::ffi::OsString;
-use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,8 +26,8 @@ const INPUT_DRAIN: Duration = Duration::from_secs(2);
 impl Terminals {
     /// Adopts `held` at the daemon start when its record is running (it shows again with the program it runs, its
     /// screen rebuilt as [`Held::replay`] says; `safe_mode` replays no tail); otherwise it is killed and released.
-    /// A resume launch it came from has recovered ([`rules::settle_adopted`]); a holder that died before the
-    /// adoption leaves it lost.
+    /// A resume launch it came from has recovered ([`rules::settle_adopted`]); an adoption that fails (its holder
+    /// died, or its session cannot start: the program ends) leaves it lost, for the start's auto-resume to plan.
     pub fn adopt(&self, held: Held, settings: &Settings, display: Option<&Display>, safe_mode: bool) {
         let rec = held.name.parse::<TerminalId>().ok().and_then(|id| self.persisted(&id));
         let Some(mut rec) = rec.filter(|rec| rules::adopt(Some(&rec.state)) == Adopt::Adopt) else {
@@ -125,10 +124,7 @@ impl Terminals {
                 // Another terminal's change may have recorded the count with this one in it.
                 self.host.set_live(&self.running);
                 tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
-                if err.kind() == io::ErrorKind::NotConnected {
-                    // Its holder died first: lost, so the start's auto-resume plans it.
-                    self.mark_lost(&[id.as_str().to_owned()]);
-                }
+                self.mark_lost(&[id.as_str().to_owned()]);
                 return;
             }
         };
@@ -151,18 +147,21 @@ impl Terminals {
         flush_due(&entry, Some(Instant::now()));
     }
 
-    /// Terminals `names` were lost with their PTY holder: their running records become `lost` (durably) before
-    /// their sessions end, so the end keeps that state and auto-resume plans them.
+    /// Terminals `names` were lost (with their PTY holder, or in a failed adoption): their running records become
+    /// `lost` (durably), their turns over, before any session of theirs ends, so that end keeps the state and
+    /// auto-resume plans them.
     pub fn mark_lost(&self, names: &[String]) {
         for name in names {
             let Ok(id) = name.parse::<TerminalId>() else { continue };
             let marked = self.records.update(&id, &mut |rec| {
                 if rec.state == TermState::Running {
                     rec.state = TermState::Lost;
+                    let at = rec.status.since_ms;
+                    crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
                 }
             });
             if let Err(err) = marked {
-                tracing::error!(terminal = %id, error = %err.message, "cannot record a terminal lost with its holder");
+                tracing::error!(terminal = %id, error = %err.message, "cannot record a lost terminal");
             }
         }
     }
