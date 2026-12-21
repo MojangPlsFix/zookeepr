@@ -723,6 +723,12 @@ jobs:
       - name: quarantined (non-gating)
         if: always()
         run: ci/nightly-run.sh --quarantined e2e-windows-full e2e --tier full
+      # AC-WSL-18, on the bundle's `zookeepr.exe` (unpacked by the runs above): a second local user is denied.
+      - name: second-user-socket
+        if: success() || failure()
+        timeout-minutes: 5
+        shell: pwsh
+        run: ci/second-user-socket.ps1
       - name: upload junit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

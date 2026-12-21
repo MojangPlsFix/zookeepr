@@ -170,11 +170,12 @@ fn sys_euid() -> u32 {
 
 #[cfg(unix)]
 fn sys_stat(path: &Path) -> io::Result<DirFacts> {
-    let st = rustix::fs::stat(path)?;
+    use std::os::unix::fs::MetadataExt;
+    let md = std::fs::metadata(path)?;
     Ok(DirFacts {
-        is_dir: rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Directory,
-        uid: st.st_uid,
-        mode: st.st_mode,
+        is_dir: md.is_dir(),
+        uid: md.uid(),
+        mode: md.mode(),
     })
 }
 

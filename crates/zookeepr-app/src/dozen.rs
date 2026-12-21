@@ -5,8 +5,6 @@
 //! §9.1). `std::env::set_var` is `unsafe` in edition 2024, so the variable goes into a fresh `exec` instead,
 //! which keeps the PID, stdio and every other variable. Any user-set loader driver filter wins and skips it;
 //! the re-executed process has `VK_LOADER_DRIVERS_DISABLE` set, so it never re-executes again.
-//!
-//! Derived from the M0.S3 spike `spikes/s3-gpui/src/main.rs` (`reexec_without_dozen`).
 
 /// Loader variables that select or filter Vulkan drivers; any of them set means the user (or a recipe such as
 /// `just wslg-soft`) already chose, so the app leaves the loader alone.

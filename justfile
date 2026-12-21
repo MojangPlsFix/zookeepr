@@ -208,37 +208,18 @@ git-fixtures-check:
     fi
 
 # Integration suites against real PTYs, sockets and git (INT-nn / area / nextest filter; --seed S, --partition P).
-# Areas: core, pty, cli, git, agent, usage, wsl, app (testing/E2E.md §4, §6). No argument: every int suite.
+# Areas: core, pty, cli, git, agent, usage, wsl, app (ci/test-areas.txt). No argument: every int suite.
 [group('test')]
 test-int *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    declare -A suites=(
-        [INT-01]='proto_fuzz_live|fast_codec_props'
-        [INT-02]='reconnect_storm|int_storms'
-        [INT-03]='attach_repaint|input_admission|input_queue|bridge_eof|resize_owner|backpressure'
-        [INT-04]='concurrent_cli|upgrade'
-        [INT-05]='persist_faults|persistence|fast_store'
-        [INT-06]='fast_git_porcelain|git_status|worktree_create|worktree_remove'
-        [INT-07]='shell_integration|terminal_env'
-        [INT-08]='daemon_lifecycle|list_order|lifecycle_daemon|pty_holder|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
-        [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
-        [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|resume_program|notify_timeline|resume_fresh|agent_quit'
-        [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|security_socket'
-        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
-        [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
-        [INT-14]='usage_reporter|usage_http|security_network|usage_e2e'
-        [INT-15]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
-        [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke|worktree_matrix'
-        [core]='lifecycle_daemon|list_order|daemon_lifecycle|pty_holder|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
-        [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
-        [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|concurrent_cli|security_socket'
-        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
-        [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|resume_program|notify_timeline|resume_fresh|agent_quit'
-        [usage]='usage_reporter|usage_http|security_network|usage_e2e'
-        [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
-        [app]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
-    )
+    # ci/test-areas.txt: a name, then target patterns.
+    declare -A suites=()
+    while read -r name patterns; do
+        [[ -z $name || $name == \#* ]] && continue
+        patterns=${patterns// /|}
+        suites[$name]=${patterns//\*/.*}
+    done < ci/test-areas.txt
     filters=() extra=()
     set -- {{ args }}
     while (($#)); do
@@ -280,7 +261,7 @@ test-int *args:
     fi
 
 # The test policy of CI's test-policy job (ci/test-policy.py: no retries, no testkit in fast_*, root-safe unit tests,
-# no sleep over 100 ms), its selftest first.
+# no sleep over 100 ms, every integration target in a test-int area), its selftest first.
 [group('test')]
 test-policy:
     {{ python }} ci/test-policy.py --selftest
@@ -759,17 +740,18 @@ ui-soft-vk *args:
     [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
     VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_BACKEND=gpu-headless ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)' just ui-test {{ args }}
 
-# Without a system libEGL, EGL_DIR=<dir with usr/lib64 + usr/share/glvnd> points at an extracted copy (b-gpui.md §4.5).
+# Without a system libEGL, ci/fetch-egl.sh extracts a copy into target/egl (b-gpui.md §4.5); EGL_DIR=<dir with
+# usr/lib64 + usr/share/glvnd> points at another one.
 # Local UI run forced onto llvmpipe GL through headless EGL (no display, no Vulkan), asserting that adapter.
 [group('ui')]
 ui-soft-gl *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if ! ldconfig -p 2>/dev/null | grep -q 'libEGL\.so\.1'; then
-        egl=${EGL_DIR:-spikes/s3-gpui/.egl}
-        [[ -e $egl/usr/lib64/libEGL.so.1 ]] || { echo "libEGL.so.1 missing: install libegl1 libegl-mesa0 (or mesa-libEGL libglvnd-egl), or set EGL_DIR" >&2; exit 1; }
-        export LD_LIBRARY_PATH=$PWD/$egl/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-        export __EGL_VENDOR_LIBRARY_DIRS=$PWD/$egl/usr/share/glvnd/egl_vendor.d
+        egl=$(realpath -m "${EGL_DIR:-target/egl}")
+        [[ -e $egl/usr/lib64/libEGL.so.1 ]] || { echo "libEGL.so.1 missing: install libegl1 libegl-mesa0 (or mesa-libEGL libglvnd-egl), run ci/fetch-egl.sh (Fedora, no sudo) or set EGL_DIR" >&2; exit 1; }
+        export LD_LIBRARY_PATH=$egl/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+        export __EGL_VENDOR_LIBRARY_DIRS=$egl/usr/share/glvnd/egl_vendor.d
     fi
     env -u WAYLAND_DISPLAY -u DISPLAY VK_LOADER_DRIVERS_DISABLE='*' LIBGL_ALWAYS_SOFTWARE=1 \
         ZOOKEEPR_TEST_UI_BACKEND=gpu-headless ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(gl)' just ui-test {{ args }}
@@ -788,7 +770,7 @@ fmt:
     cargo fmt --all
 
 # The pre-push hook (docs/RULES.md): every CI check that needs no test run, cheapest first. fmt, file sizes, AC ids,
-# workflow shape (actionlint and shellcheck required), test policy, traceability, licences, crate boundaries, mutation
+# workflow shape (actionlint and shellcheck required), test policy, traceability, licences, crate and view-model boundaries, mutation
 # scope, notices, clippy (Linux, all features) and Windows clippy (cargo-xwin). About a minute once warm.
 [group('check')]
 [unix]
@@ -813,6 +795,7 @@ precheck:
     step just licenses-check
     # The rules only: their 30 s selftest proves the checker itself (`just boundary-check`, CI).
     step ci/boundary-check.sh
+    step just vm-boundary
     step just mutants-scope-check
     step just notices-check
     step cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -1066,6 +1049,12 @@ mutants-canary: _mutants-tools
 boundary-check:
     ci/boundary-check.sh
     ci/boundary-check.sh --selftest
+
+# `zookeepr-app`'s view models (`src/vm/`) and everything they import stay free of GPUI and `ui/`: without the `gui`
+# feature neither exists, so the compiler rejects any path to them (ui/TEST-PLAN.md §2.1).
+[group('check')]
+vm-boundary:
+    cargo clippy --locked -p zookeepr-app --no-default-features --lib --profile test -- -D warnings
 
 # Regenerate assets/icons/ from docs/mockups/logo/*.svg (M5.B5; stdlib Python, no rasterizer needed).
 [group('release')]

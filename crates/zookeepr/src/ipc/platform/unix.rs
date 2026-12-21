@@ -1,5 +1,5 @@
-//! Unix: `AF_UNIX` stream sockets from `std`, owner-only mode, `SO_PEERCRED` through `rustix`; the boot facts,
-//! the SIGTERM watcher and the detached spawn of the daemon lifecycle.
+//! Every Unix: `AF_UNIX` stream sockets from `std`, owner-only mode, the SIGTERM watcher and the double-fork spawn of
+//! the daemon lifecycle. What only Linux has is in `linux.rs`.
 #![allow(unsafe_code)]
 
 use std::io::{self, Read, Write};
@@ -10,7 +10,6 @@ use std::path::Path;
 pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 
 use super::PathKind;
-use crate::core::boot::{BootFacts, parse_btime_ms, parse_linux_boot_id};
 use crate::ipc::launch::{DaemonCommand, SpawnError};
 
 pub fn sys_euid() -> u32 {
@@ -57,29 +56,6 @@ pub fn sys_path_kind(path: &Path) -> io::Result<PathKind> {
     }
 }
 
-/// The peer's effective uid at `connect` time (`SO_PEERCRED`).
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub fn sys_peer_uid(stream: &Stream) -> io::Result<u32> {
-    Ok(rustix::net::sockopt::socket_peercred(stream)?.uid.as_raw())
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-pub fn sys_peer_uid(_stream: &Stream) -> io::Result<u32> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "peer credentials are implemented on Linux only",
-    ))
-}
-
-/// The current boot: the kernel boot id and `btime` (Linux). Unreadable facts are `None`.
-pub fn sys_boot_facts() -> BootFacts {
-    let read = |path: &str| std::fs::read_to_string(path).ok();
-    BootFacts {
-        id: read("/proc/sys/kernel/random/boot_id").and_then(|text| parse_linux_boot_id(&text)),
-        time_ms: read("/proc/stat").and_then(|stat| parse_btime_ms(&stat)),
-    }
-}
-
 /// Calls `on_term` on a dedicated thread each time the process receives SIGTERM. The signal handler only writes
 /// one byte to a non-blocking socket (async-signal-safe); handlers are reset by `exec`, so children never inherit
 /// it.
@@ -105,7 +81,7 @@ pub fn sys_on_terminate(on_term: impl Fn() + Send + 'static) -> io::Result<()> {
         .map(drop)
 }
 
-/// Starts the daemon without systemd (AC-CORE-27): fork, fork again and let the middle process exit, then
+/// Starts the daemon without a service manager (AC-CORE-27): fork, fork again and let the middle process exit, then
 /// `setsid` in the grandchild, so the daemon leads its own session (sid = pid), is not the launcher's child and
 /// no SIGHUP of the caller's terminal or process group reaches it. Only `cmd.env` is its environment; fd 0 is
 /// `/dev/null`, fds 1 and 2 append to the log. An `exec` failure of the grandchild is still reported: std's
@@ -175,41 +151,16 @@ pub fn sys_unlink_stale_socket(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Renames `from` to `to` unless `to` exists (`AlreadyExists` then): `renameat2(RENAME_NOREPLACE)`, else, where the
-/// file system has no such flag, a hard link and the unlink of `from`.
+/// Renames `from` to `to` unless `to` exists (`AlreadyExists` then): in one step, else, where the system or the file
+/// system cannot, a hard link and the unlink of `from`.
 pub fn sys_rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-        use rustix::fs::{CWD, RenameFlags, renameat_with};
-        use rustix::io::Errno;
-        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
-            Err(Errno::INVAL | Errno::NOSYS) => {}
-            done => return done.map_err(io::Error::from),
-        }
+    use rustix::fs::CWD;
+    match super::rename_noreplace_at(CWD, from, CWD, to) {
+        Err(err) if err.kind() == io::ErrorKind::Unsupported => {}
+        done => return done,
     }
     std::fs::hard_link(from, to)?;
     std::fs::remove_file(from)
-}
-
-/// The executables of the processes this user can inspect (`/proc/<pid>/exe`), to keep version dirs in use.
-#[cfg(target_os = "linux")]
-pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
-    let Ok(dir) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    dir.filter_map(Result::ok)
-        .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-        })
-        .filter_map(|e| std::fs::read_link(e.path().join("exe")).ok())
-        .collect()
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
-    Vec::new()
 }
 
 /// Hands this process over to `cmd` (`execvp`, the resume helper, D41): returns only when it could not run.

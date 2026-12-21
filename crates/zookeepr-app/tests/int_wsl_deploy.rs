@@ -1,5 +1,5 @@
 //! The WSL deploy (M1.W2, D54; AC-WSL-01 – 05, 26 – 29, 31): the embedded script driven through `wsl_deploy`, the
-//! same code the app's connect runs, with the S5 cases of `spikes/s5-wsl/run-deploy.sh` (fresh home, second start,
+//! same code the app's connect runs, with the S5 cases of `docs/spikes/d-wsl.md` (fresh home, second start,
 //! missing and wrong link, corrupt and truncated binary, truncated and killed pipe, isolated root) plus wrong hash,
 //! concurrent deploys and a read-only home.
 //!

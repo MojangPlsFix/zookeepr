@@ -15,10 +15,14 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    (docs/RULES.md `root-assumption`, wave20's files_tests.rs)
   no-long-sleep    no test source (crates/*/tests, `*_tests.rs`/`tests.rs` under src, the testkit, inline `#[cfg(test)]`
                    modules and `#[test]` functions) sleeps a literal over 100 ms (AGENTS.md: use an injected clock)
+  test-areas       ci/test-areas.txt (the suites of `just test-int`) matches the targets: every integration target that
+                   is not `fast_*`, an `e2e_*` journey or `ui` is in an area (a line not named `INT-nn`), every pattern
+                   matches a target, and every area ci/affected.sh picks is declared
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
+import fnmatch
 import json
 import re
 import subprocess
@@ -40,6 +44,7 @@ DURATION = r"(?:std::time::)?Duration::from_(secs|millis)\(\s*([\d_]+)\s*\)"
 LONG_SLEEP = re.compile(rf"sleep\(\s*{DURATION}")
 DURATION_CONST = re.compile(rf"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*(?:std::time::)?Duration\s*=\s*{DURATION}")
 SLEEP_NAMED = re.compile(r"sleep\(\s*([A-Z][A-Z0-9_]*)\s*\)")
+AFFECTED_AREA = re.compile(r"\bint\[([\w-]+)\]=1")
 
 
 def millis(unit: str, num: str) -> int:
@@ -169,6 +174,36 @@ def check_fast_no_testkit(metadata: dict) -> list[str]:
     return problems
 
 
+def check_test_areas(root: Path, metadata: dict) -> list[str]:
+    targets = {t["name"] for pkg in metadata["packages"] for t in pkg["targets"] if "test" in t["kind"]}
+    problems, declared, in_area = [], set(), set()
+    for i, line in enumerate((root / "ci/test-areas.txt").read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, *patterns = line.split()
+        where = f"test-areas: ci/test-areas.txt:{i}: `{name}`"
+        if name in declared:
+            problems.append(f"{where} is declared twice (the justfile keeps the last line): merge the lines")
+        declared.add(name)
+        if not patterns:
+            problems.append(f"{where} names no target: add one or delete the line")
+        for pattern in patterns:
+            # The justfile turns a pattern into a regex by replacing `*` alone.
+            found = fnmatch.filter(targets, pattern) if re.fullmatch(r"[a-z0-9_*]+", pattern) else []
+            if not found:
+                problems.append(f"{where}: `{pattern}` matches no test target: fix the name or delete it")
+            if not name.startswith("INT-"):
+                in_area.update(found)
+    for target in sorted(targets - in_area):
+        if not target.startswith(("fast_", "e2e_")) and target != "ui":
+            problems.append(
+                f"test-areas: test target `{target}` is in no area of ci/test-areas.txt, so `just test-affected` never "
+                "picks it: add it to one")
+    for name in sorted(set(AFFECTED_AREA.findall((root / "ci/affected.sh").read_text(encoding="utf-8"))) - declared - {"all"}):
+        problems.append(f"test-areas: ci/affected.sh picks `{name}`, which ci/test-areas.txt does not declare")
+    return problems
+
+
 def cargo_metadata(root: Path) -> dict:
     r = subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"],
@@ -265,6 +300,25 @@ def selftest() -> int:
                 "crates/a/tests/int_wait.rs:4", "crates/a/tests/int_wait.rs:9"]
         if where != want:
             failures.append(f"no-long-sleep flagged {where}, expected {want}")
+
+        areas = root / "ci/test-areas.txt"
+        (root / "ci/affected.sh").write_text("int[core]=1; int[INT-07]=1\n")
+        meta = {"packages": [{"targets": [target("cli_a"), target("cli_b"), target("lonely"), target("fast_x"),
+                                          target("e2e_x"), target("ui"), target("not_a_test", "lib")]}]}
+        areas.write_text("# comment\ncore cli_* lonely\nINT-07 fast_x\n")
+        if got := check_test_areas(root, meta):
+            failures.append(f"a complete area map reported {got}")
+        # A target in no area: a named suite does not count.
+        areas.write_text("core cli_*\nINT-07 lonely\n")
+        got = check_test_areas(root, meta)
+        if len(got) != 1 or "`lonely` is in no area" not in got[0]:
+            failures.append(f"a target in no area: got {got}")
+        # A name that resolves to no target, in an area, a suite and ci/affected.sh.
+        areas.write_text("core cli_* lonely gone\nINT-09 old_*\n")
+        got = check_test_areas(root, meta)
+        want = ["`gone` matches no test target", "`old_*` matches no test target", "picks `INT-07`"]
+        if len(got) != len(want) or not all(w in p for w, p in zip(want, got)):
+            failures.append(f"unresolved names: got {got}")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -280,6 +334,7 @@ def main() -> int:
     problems = check_no_retries(ROOT) + check_fast_no_testkit(metadata)
     problems += check_unit_root_safe(ROOT, unit_tier_files(ROOT, metadata))
     problems += check_no_long_sleep(ROOT, test_sources(ROOT))
+    problems += check_test_areas(ROOT, metadata)
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:

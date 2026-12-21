@@ -210,6 +210,9 @@ jobs:
         run: just fetch-selftest
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The app without `gui`: its view models and their imports reach neither GPUI nor `ui/`.
+      - name: vm-boundary
+        run: just vm-boundary
       # The container runs as root over a checkout the runner user owns: git refuses it without safe.directory.
       - name: file-size
         run: |

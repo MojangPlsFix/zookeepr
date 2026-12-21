@@ -1067,7 +1067,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | INT-13 | WSL deploy, bridge and keeper logic, simulated on Linux (deploy script under `sh` in a temp HOME; fake interop launcher). Real-WSL legs run in E2E-20/21 | `zookeepr-app/tests/wsl_deploy.rs`, `bridge.rs`, `wsl_keepalive.rs`, `env_probe.rs`, `wsl_paths_state.rs` | L | L + WSL |
 | INT-14 | Usage reporter, HTTP client parameters, isolated-mode network, credential routing | `usage_reporter.rs`, `usage_http.rs`, `security_network.rs`, `usage_e2e.rs` | L | L, W |
 | INT-15 | App-side integration with one real daemon: tray lifecycle and notifications on a private D-Bus, single instance, autostart registration, window identity, env snapshots | `zookeepr-app/tests/{tray_lifecycle,notify_dbus,single_instance,autostart,smoke_identity,env_snapshot,unc_routing}.rs` | L | L, W |
-| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
+| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `ci/second-user-socket.ps1` (e2e-nightly.yml), `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
 
 ---
 
@@ -1105,6 +1105,8 @@ These hold the integration criteria that no journey and no named suite above cov
 - `flake-review` builds `flake-report.md` from the last 7 nightlies and the `main` PR runs (§5.6).
 
 **`ci.yml`** also runs `e2e-wsl` (the same job, `pr` scale) on a pull request when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`: the app's WSL and connection code, the daemon's IPC, keeper, environment and layout code, the protocol, the WSL tests and `ci/wsl/`); `ci-passed` accepts its skip only then.
+
+**`macos-spike.yml`** (`workflow_dispatch` only, required by nothing): builds libghostty-vt and the core crates on an Apple Silicon runner, then runs the PTY and daemon smoke as far as they get. macOS is not supported (D3); see `docs/research/darwin-port.md`.
 
 **`release.yml`** gains `e2e-gate`, which the publishing job needs. It requires green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results for the tagged commit, dispatching `e2e-nightly.yml` on that commit if none exist, and for a stable tag a passing WSL2 record of the commit (`refs/notes/e2e-wsl2`, §5.3); a pre-release without one publishes with a warning. It sits next to the existing `release-allowlist`, `no-test-hooks` (`just no-test-hooks`, which reads `ci/test-hook-names.txt`; §2.10) and `mutation-gate` jobs.
 
@@ -1199,7 +1201,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | Change touches | Run while working | Before hand-off |
 |---|---|---|
 | Pure logic (`core/`, `agent/`, `usage/`, `git/` parsers, `worktree/` decisions, `cli/` mapping, `zookeepr-proto`, app `vm/`) | `just test-unit <crate>` | `just mutants-diff` (no missed mutants), plus the journeys that list the task's ACs |
-| Frame codec or protocol | `just test-unit zookeepr-proto`, `just test-int INT-01` | `just test-int INT-02 INT-03`, `just e2e E2E-03` |
+| Frame codec or protocol | `just test-unit zookeepr-proto`, `just test-int INT-01` | `just test-int INT-03`, `just e2e E2E-03` |
 | Daemon lifecycle, persistence, resume | `just test-int core` | `just e2e E2E-04 E2E-05 E2E-16` (+ E2E-06 for upgrade code) |
 | PTY, VT, attach, input | `just test-int pty` | `just test-int INT-03`, `just e2e E2E-03 E2E-14` |
 | Git, projects, worktrees | `just test-int git` | `just e2e E2E-01 E2E-07 E2E-08 E2E-09` |
@@ -1237,7 +1239,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | Recipe | Does |
 |---|---|
 | `just test-unit [crate]` | `cargo nextest run --profile default -E 'kind(lib) \| kind(bin) \| binary(/^fast_/)' [-p crate]` |
-| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`) or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
+| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`; suites and areas are declared in `ci/test-areas.txt`), a test target's name or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
 | `just e2e [E2E-nn…] [--tier fast\|full] [--seed S] [--repeat N] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile e2e -E 'binary(e2e_journeys) \| binary(e2e_windows)'`. Ids map to `test(/^e2e_<nn>_/)`; the default is `--tier fast` |
 | `just e2e <id>` | the same, for one journey (`just e2e E2E-04`) |
 | `just e2e-build-wsl` | (Linux) builds the musl `zookeepr` with `test-hooks` and the testkit helpers (`zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`) for `x86_64-unknown-linux-musl` into `target/e2e/bin/linux/`, which the WSL tests pipe into the distro (the app's deploy finds `linux/zookeepr` beside it) |

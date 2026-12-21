@@ -77,7 +77,7 @@ selftest() {
     local fixtures=ci/boundary-fixtures fx rule crate log n=0
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
-    rsync -a --exclude /target --exclude /third_party --exclude /.git --exclude /spikes --exclude '/mutants.out*' ./ "$scratch"/
+    rsync -a --exclude /target --exclude /third_party --exclude /.git --exclude '/mutants.out*' ./ "$scratch"/
 
     export BOUNDARY_CARGO_FLAGS=--offline
     log=$scratch/log

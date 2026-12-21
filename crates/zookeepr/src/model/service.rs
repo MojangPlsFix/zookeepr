@@ -281,15 +281,29 @@ impl<I: FnMut() -> u32> Service<I> {
         &mut self,
         mut next: impl FnMut(&TerminalRec) -> Option<TermState>,
     ) -> Result<Vec<TermId>, ErrorBody> {
+        self.update_terminals(|rec| {
+            let Some(state) = next(rec).filter(|state| *state != rec.state) else {
+                return false;
+            };
+            if rec.state == TermState::Running {
+                let at = rec.status.since_ms;
+                crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
+            }
+            rec.state = state;
+            true
+        })
+    }
+
+    /// Resume-relevant changes to many records in one durable write: `change` says whether it changed the record.
+    /// On a failed write neither the file nor the records change. Returns the ids that changed, in record order.
+    pub fn update_terminals(
+        &mut self,
+        mut change: impl FnMut(&mut TerminalRec) -> bool,
+    ) -> Result<Vec<TermId>, ErrorBody> {
         let mut ws = self.ws.clone();
         let mut changed = Vec::new();
         for rec in &mut ws.terminals {
-            if let Some(state) = next(rec).filter(|state| *state != rec.state) {
-                if rec.state == TermState::Running {
-                    let at = rec.status.since_ms;
-                    crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
-                }
-                rec.state = state;
+            if change(rec) {
                 changed.push(rec.id.clone());
             }
         }

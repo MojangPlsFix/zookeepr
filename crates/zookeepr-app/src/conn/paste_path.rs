@@ -38,6 +38,7 @@ pub fn paths_paste(paths: &[String], target: &PasteTarget) -> Result<String, Ref
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conn::env_file_path;
 
     fn wsl_target() -> PasteTarget {
         PasteTarget::new("wsl:Ubuntu", "/bin/bash", true, Some("/mnt/"), None, true)
@@ -77,6 +78,35 @@ mod tests {
         assert_eq!(paste_path(r"C:\x", &native("pwsh.exe")), Ok(r"C:\x".into()));
         assert_eq!(paste_path("/tmp/a\nb", &native("pwsh.exe")), Err(Refusal::Control));
         assert_eq!(paste_path("C:\\a\x1bb", &t), Err(Refusal::Control));
+    }
+
+    /// The paste and the image chooser over the same paths, under the default and a custom automount root: paste
+    /// refuses what the chooser leaves unchanged.
+    #[test]
+    fn paste_and_chooser_map_paths_over_the_automount_root() {
+        for (root, path, pasted, chosen) in [
+            ("/mnt/", r"C:\a\b.png", Some("/mnt/c/a/b.png"), "/mnt/c/a/b.png"),
+            ("/win/", r"C:\a\b.png", Some("/win/c/a/b.png"), "/win/c/a/b.png"),
+            ("/win", r"D:\", Some("/win/d"), "/win/d"),
+            ("/win/", r"\\wsl$\ubuntu\home\x.png", Some("/home/x.png"), "/home/x.png"),
+            ("/win/", r"\\wsl.localhost\Other\x", None, r"\\wsl.localhost\Other\x"),
+            ("/win/", r"\\server\share\x", None, r"\\server\share\x"),
+            ("/win/", "/home/n/../x.", Some("/home/n/../x."), "/home/n/../x."),
+            ("/win/", r"C:\a\..\b. ", Some("/win/c/a/../b. "), "/win/c/a/../b. "),
+            ("win", r"C:\x", None, r"C:\x"),
+        ] {
+            let target = PasteTarget::new("wsl:Ubuntu", "/bin/sh", true, Some(root), None, true);
+            assert_eq!(paste_path(path, &target).ok().as_deref(), pasted, "{path} under {root}");
+            assert_eq!(
+                env_file_path(path, "wsl:Ubuntu", Some(root)),
+                chosen,
+                "{path} under {root}"
+            );
+        }
+        assert_eq!(env_file_path(r"C:\x.png", "wsl:Ubuntu", None), "/mnt/c/x.png");
+        for env in ["native", "wsl:"] {
+            assert_eq!(env_file_path(r"C:\x.png", env, Some("/win/")), r"C:\x.png", "{env}");
+        }
     }
 
     #[test]

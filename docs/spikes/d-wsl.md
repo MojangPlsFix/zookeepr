@@ -1,5 +1,10 @@
 # M0.S5: WSL deploy, keepalive, detach (D7, D10, D45, D54)
 
+The spike code (`spikes/s5-wsl`, with its raw `results/`) has been removed; this report is the evidence. Paths and commands
+below refer to commit c46c8be8, the last that has them: [spikes/s5-wsl](https://github.com/MojangPlsFix/zookeepr/tree/c46c8be8/spikes/s5-wsl). The manual rows
+([MANUAL](#manual)) no longer need it: the product is the repro (start `zookeepr-app.exe` the listed way instead of
+`s5-gui.exe` or `run-gui.sh`).
+
 Date: 2026-12-14. Ran locally on the dev box: Windows 11 26H2 (10.0.26300), WSL 3.0.5.0 (kernel 6.18.58.1, WSLg
 1.0.79), VS 2026 Build Tools / MSVC 14.52, Windows Terminal 1.25.3131.0, VS Code 1.146.0. Everything that boots,
 stops or reconfigures a distro ran in a **throwaway distro `zk-s5-test`** (`wsl --install Debian --name zk-s5-test`,

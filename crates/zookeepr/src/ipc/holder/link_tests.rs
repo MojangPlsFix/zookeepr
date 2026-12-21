@@ -2,14 +2,35 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::mpsc::RecvTimeoutError;
 
+use zookeepr_proto::frame::{CloseReason, Decoder, Origin, Payload};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Platform, ProviderRoots, SkillRoots, SocketSource};
+use zookeepr_proto::msg::{InputRejected, Scrollback};
+use zookeepr_vt::Hooks;
 
 use super::*;
 use crate::pty::Spawn;
+use crate::term::attach::{Key, Outlet};
+use crate::term::{Session, Sink, VtEvent};
 
 thread_local! {
     /// The prefix of the thread whose next start from this test thread fails.
     static FAIL_START: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Runs `run` while the OS refuses this thread the next start of a thread named `prefix…`.
+pub(crate) fn with_failing_start<T>(prefix: &'static str, run: impl FnOnce() -> T) -> T {
+    FAIL_START.set(Some(prefix));
+    let ran = run();
+    FAIL_START.set(None);
+    ran
+}
+
+/// A terminal a holder runs that nobody claimed yet, and the sockets of its link.
+pub(crate) fn held_terminal(name: &str) -> (Held, Pair) {
+    let pair = Pair::new();
+    let held = unclaimed(&Arc::new(link(&pair.core)), 1, name, false);
+    (held, pair)
 }
 
 /// Stands in for the OS refusing thread `name`.
@@ -38,7 +59,7 @@ impl Events for Recorder {
 }
 
 /// A connected pair of sockets in a directory of its own (removed on drop).
-struct Pair {
+pub(crate) struct Pair {
     dir: PathBuf,
     core: Stream,
     holder: Stream,
@@ -311,9 +332,9 @@ fn a_spawn_whose_thread_cannot_start_leaves_no_program() {
             size: Size { cols: 80, rows: 24 },
         };
         let (exited, got) = exit_callback();
-        FAIL_START.set(Some(thread_name));
-        let started = Remote::spawn(&holders, "t_new", &spec, |_| {}, exited, Vec::new());
-        FAIL_START.set(None);
+        let started = with_failing_start(thread_name, || {
+            Remote::spawn(&holders, "t_new", &spec, |_| {}, exited, Vec::new())
+        });
         assert!(started.is_err(), "{thread_name}");
         let (mut holder, id) = answer.join().expect("answer");
         assert_cleaned_up(&link, &mut holder, id, &got);
@@ -328,9 +349,7 @@ fn an_adoption_whose_thread_cannot_start_ends_the_program() {
         let held = unclaimed(&link, 4, "t_held", false);
         let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
         let (exited, got) = exit_callback();
-        FAIL_START.set(Some(thread_name));
-        let adopted = Remote::adopt(held, |_| {}, exited, Vec::new());
-        FAIL_START.set(None);
+        let adopted = with_failing_start(thread_name, || Remote::adopt(held, |_| {}, exited, Vec::new()));
         assert!(adopted.is_err(), "{thread_name}");
         assert_cleaned_up(&link, &mut holder, 4, &got);
     }
@@ -343,11 +362,140 @@ fn a_core_handing_over_keeps_the_program_of_a_failed_start() {
     let held = unclaimed(&link, 5, "t_kept", false);
     link.leaving.store(true, Ordering::Release);
     let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
-    FAIL_START.set(Some("pty-w-"));
-    let adopted = Remote::adopt(held, |_| {}, |_| {}, Vec::new());
-    FAIL_START.set(None);
+    let adopted = with_failing_start("pty-w-", || Remote::adopt(held, |_| {}, |_| {}, Vec::new()));
     assert!(adopted.is_err());
     assert_eq!(sent(&link, &mut holder), []);
     // The handover names it, so its record stays running and the next core adopts it.
     assert!(lock(&link.slots).contains_key(&5));
+}
+
+#[test]
+fn a_link_whose_reader_cannot_start_is_not_used() {
+    let pair = Pair::new();
+    let spare = Arc::new(link(&pair.core));
+    let holders = holders(&spare);
+    lock(&holders.links).clear();
+    let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
+    let welcoming = thread::spawn(move || {
+        let hello = proto::read(&mut holder).expect("a frame").expect("not closed");
+        assert_eq!(hello.kind, proto::HELLO);
+        let welcome = proto::Welcome {
+            version: proto::VERSION,
+            build: "test".to_owned(),
+            pid: 1,
+            instance: "i".to_owned(),
+            previous: Previous::Crash,
+            draining: false,
+            terminals: Vec::new(),
+            next_id: 1,
+        };
+        holder
+            .write_all(&proto::json(proto::WELCOME, 0, &welcome))
+            .expect("welcome");
+    });
+    let core = platform::sys_try_clone(&pair.core).expect("clone");
+    let taken = with_failing_start("zk-hold-", || holders.take_over("abc123", core, "token"));
+    welcoming.join().expect("holder");
+    assert!(taken.is_err());
+    // Listed, it would be current with nobody reading it: every spawn would wait for an answer that never comes.
+    assert!(lock(&holders.links).is_empty());
+}
+
+/// A session's client: the frames of its stream, and the writer's notices the test runs.
+struct Client {
+    frames: Sender<Vec<u8>>,
+    written: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Outlet for Client {
+    fn send(&self, frames: Vec<u8>) -> bool {
+        self.frames.send(frames).is_ok()
+    }
+
+    fn after_written(&self, done: Box<dyn FnOnce() + Send>) -> bool {
+        lock(&self.written).push(done);
+        true
+    }
+}
+
+struct Exits(Sender<Exit>);
+
+impl Sink for Exits {
+    fn input_rejected(&self, _rejected: InputRejected) {}
+    fn exited(&self, _terminal: &TerminalId, exit: Exit) {
+        let _ = self.0.send(exit);
+    }
+    fn event(&self, _terminal: &TerminalId, _event: VtEvent) {}
+    fn flush_at(&self, _terminal: &TerminalId, _at: Instant) {}
+}
+
+#[test]
+fn a_panic_of_a_held_terminals_delivery_ends_it_as_lost() {
+    // AC-CORE-21, for a program a holder runs.
+    let pair = Pair::new();
+    let link = Arc::new(link(&pair.core));
+    let held = unclaimed(&link, 6, "t_6", false);
+    let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
+    let hooks = Hooks::new().on_unknown_osc(|_: zookeepr_vt::UnknownOsc<'_>| panic!("injected reader fault"));
+    let (exits, exited) = mpsc::channel();
+    let session = Session::adopt(
+        TerminalId::from_u32(6),
+        held,
+        Scrollback::default(),
+        hooks,
+        Arc::new(Exits(exits)),
+        Arc::default(),
+        false,
+    )
+    .expect("adopted");
+    let (frames, sent_frames) = mpsc::channel();
+    let client = Arc::new(Client {
+        frames,
+        written: Mutex::default(),
+    });
+    let key = Key { conn: 1, stream: 1 };
+    session.attach(key, client.clone(), true, Size { cols: 80, rows: 24 }, (0, 0));
+    for written in std::mem::take(&mut *lock(&client.written)) {
+        written();
+    }
+    let output = |bytes: &[u8]| on_frame(&link, parse_frame(&proto::frame(proto::OUTPUT, 6, bytes)));
+    output(b"\x1b]7577;boom\x07");
+    output(b"more");
+    let tx = lock(&link.slots).get(&6).expect("still held").tx.clone();
+    let (ack, acked) = mpsc::channel();
+    let _ = tx.send(Msg::Barrier(ack));
+    acked
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the terminal is still delivered to");
+    // The adoption's nudge, then the program is ended: nobody parses its output any more.
+    let kill = std::iter::from_fn(|| proto::read(&mut holder).expect("a frame"))
+        .find(|frame| frame.kind != proto::RESIZE)
+        .expect("not closed");
+    assert_eq!((kill.kind, kill.id), (proto::KILL, 6));
+    let exit = ExitMsg {
+        code: None,
+        signal: Some(1),
+    };
+    on_frame(&link, parse_frame(&proto::json(proto::EXITED, 6, &exit)));
+    assert_eq!(
+        exited.recv_timeout(Duration::from_secs(5)).expect("its end").signal,
+        Some(1)
+    );
+    let mut decoder = Decoder::new(Origin::Daemon);
+    let close = loop {
+        if let Some(frame) = decoder.next_frame().expect("frames") {
+            if let Payload::Close(reason) = frame.parse_payload().expect("a payload") {
+                break reason;
+            }
+            continue;
+        }
+        decoder.feed(&sent_frames.recv_timeout(Duration::from_secs(5)).expect("CLOSE"));
+    };
+    assert_eq!(close, Some(CloseReason::Lost));
+    let release = std::iter::from_fn(|| proto::read(&mut holder).expect("a frame"))
+        .find(|frame| frame.kind != proto::RESIZE)
+        .expect("not closed");
+    assert_eq!((release.kind, release.id), (proto::RELEASE, 6));
+    drop(session);
+    assert_eq!(exited.try_iter().count(), 0, "a second exit");
 }
