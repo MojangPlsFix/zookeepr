@@ -312,11 +312,14 @@ e2e *args:
     (($(count "($expr) & !($solo)") == 0)) || batches+=("($expr) & !($solo)")
     (($(count "($expr) & ($solo)") == 0)) || batches+=("($expr) & ($solo)")
     ((${#batches[@]})) || { echo "e2e: no journey matches $expr" >&2; exit 1; }
+    # The unpartitioned selection above must exist, but an individual batch may have no tests in this shard.
+    no_tests=fail
+    ((${#extra[@]} == 0)) || no_tests=pass
     mark=$(ci/holder-audit.sh mark)
     trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
     for ((run = 1; run <= repeat; run++)); do
         for batch in "${batches[@]}"; do
-            "${nextest[@]}" --no-tests=fail -E "$batch" "${extra[@]}" \
+            "${nextest[@]}" --no-tests="$no_tests" -E "$batch" "${extra[@]}" \
                 || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
         done
     done
