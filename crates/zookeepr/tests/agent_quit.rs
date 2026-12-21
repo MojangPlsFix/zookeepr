@@ -88,7 +88,8 @@ fn an_agent_quit_with_0_drops_to_a_shell_in_its_tab() {
     });
     assert_eq!(shell["harness"], Value::Null, "{shell}");
     assert_eq!(shell["status"]["word"], Value::Null, "{shell}");
-    assert_eq!(shell["cwd"], cwd.as_str());
+    let cwd_path = std::path::Path::new(shell["cwd"].as_str().expect("shell cwd"));
+    assert_eq!(cwd_path, std::path::Path::new(&cwd));
     let rec = record(&inst, &t);
     assert_eq!(rec["kind"]["type"], "shell", "{rec}");
     assert_eq!(rec["state"]["type"], "running", "{rec}");
