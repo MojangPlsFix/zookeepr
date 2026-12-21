@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A newer core can be checked, stopped and restarted by this version even when it sends values this version does not
+  know, and the app then skips only the row or event it cannot read instead of reconnecting or emptying a list.
+- Tab titles drop the same invisible characters as status messages (soft hyphen, Arabic letter mark, word joiner
+  and the invisible operators too); zero-width joiners still stay, so joined emoji and Persian or Indic titles show.
 - A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
   unseen.
 - A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.

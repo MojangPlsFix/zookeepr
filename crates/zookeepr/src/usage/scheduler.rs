@@ -63,6 +63,7 @@ fn index(provider: Provider) -> usize {
         Provider::Claude => 0,
         Provider::Codex => 1,
         Provider::Copilot => 2,
+        Provider::Unknown => 3,
     }
 }
 
@@ -83,7 +84,7 @@ struct Slot {
 
 /// The decisions of one environment's usage scheduler.
 pub struct Scheduler {
-    slots: [Slot; 3],
+    slots: [Slot; 4],
     switches: UsageSwitches,
     /// Unix ms the app began watching this environment; `None` while unwatched.
     watched_since_ms: Option<i64>,
@@ -108,6 +109,8 @@ impl Scheduler {
                 slot(Provider::Claude, "claude"),
                 slot(Provider::Codex, "codex"),
                 slot(Provider::Copilot, "copilot"),
+                // Never registered, so never scheduled.
+                slot(Provider::Unknown, "unknown"),
             ],
             switches,
             watched_since_ms: None,

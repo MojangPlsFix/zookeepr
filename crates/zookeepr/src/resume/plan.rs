@@ -215,6 +215,7 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
                 None => Respawn::Shell { cwd },
             }
         }
+        TermKind::Unknown => return Decision::Stop(SESSION_INVALID),
         TermKind::Command { argv } => Respawn::Command {
             cwd: first_dir(world, &[last, start]),
             command: argv.join(" "),

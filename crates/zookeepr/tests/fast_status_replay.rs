@@ -96,6 +96,7 @@ fn name(shown: Option<Shown>) -> &'static str {
         Some(Shown::Blocked) => "blocked",
         Some(Shown::Done) => "done",
         Some(Shown::Idle) => "idle",
+        Some(Shown::Unknown) => "unknown",
     }
 }
 

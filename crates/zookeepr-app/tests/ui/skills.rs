@@ -72,6 +72,7 @@ fn target_name(target: SkillTarget) -> &'static str {
     match target {
         SkillTarget::Claude => "claude",
         SkillTarget::Agents => "agents",
+        SkillTarget::Unknown => "unknown",
     }
 }
 

@@ -62,6 +62,9 @@ pub struct Hello {
 pub enum EnvKind {
     Native,
     Wsl,
+    /// A kind a newer build sends. It is not `Wsl`, so nothing WSL-specific is assumed of it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The daemon's environment.
@@ -86,6 +89,9 @@ pub struct EnvInfo {
 pub enum Persistence {
     Durable,
     Degraded,
+    /// A value a newer daemon sends: survival is not promised, so read it as not `Durable`.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Daemon → client after an accepted `hello`.
@@ -110,6 +116,19 @@ pub struct Welcome {
     /// offers only these.
     #[serde(default)]
     pub harnesses: Vec<String>,
+    /// Every harness the daemon knows, installed or not, so that a client needs no table of its own. Absent from a
+    /// daemon that predates the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub harness_descriptors: Vec<HarnessDescriptor>,
+}
+
+/// One harness of the daemon's table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HarnessDescriptor {
+    /// The wire key, as in [`Welcome::harnesses`] and a terminal's `harness`.
+    pub key: String,
+    /// The display name.
+    pub name: String,
 }
 
 /// Why a `hello` was refused. A separate namespace from [`crate::error::ErrorCode`].
@@ -120,6 +139,9 @@ pub enum RefusedCode {
     ProtoMismatch,
     /// A keeper is already connected (keeper only).
     Already,
+    /// A code a newer daemon sends; the refusal still stands.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Daemon → client after a refused `hello`. Management requests are still answered on the connection.
@@ -200,7 +222,7 @@ impl ConnState {
             ConnState::Refused(RefusedCode::ProtoMismatch) => Err(ErrorBody::proto_mismatch(format!(
                 "{method} is unavailable across a protocol mismatch"
             ))),
-            ConnState::Refused(RefusedCode::Already) => Err(ErrorBody::bad_request(format!(
+            ConnState::Refused(RefusedCode::Already | RefusedCode::Unknown) => Err(ErrorBody::bad_request(format!(
                 "{method} is unavailable on a refused connection"
             ))),
         }

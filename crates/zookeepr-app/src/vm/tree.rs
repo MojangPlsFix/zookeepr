@@ -150,6 +150,7 @@ pub fn icon_draw(icon: Option<&Icon>, curated: &[(&str, char)]) -> Option<IconDr
                 .find(|(n, _)| *n == name)
                 .map(|(_, c)| IconDraw::Glyph(*c))
         }
+        Icon::Unknown(_) => None,
     }
 }
 

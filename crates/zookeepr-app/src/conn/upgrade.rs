@@ -113,6 +113,7 @@ mod tests {
             ghostty: "1.1.0".into(),
             features: vec![PTY_HOLDER.into()],
             harnesses: Vec::new(),
+            harness_descriptors: Vec::new(),
             safe_mode: false,
             live_terminals,
             persistence: Persistence::Durable,

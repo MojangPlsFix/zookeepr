@@ -13,6 +13,7 @@
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, BlockKind, Completion, Reason, Shown, StatusView, Word};
 use zookeepr_proto::msg::AppView;
+use zookeepr_proto::text::{hidden, joiner};
 use zookeepr_vt::{ProgramStatus, StatusKind, StatusState};
 
 use crate::agent::harness::Harness;
@@ -196,6 +197,7 @@ pub fn shown(status: &AgentStatus) -> Option<Shown> {
         Word::Done if unseen(status) => Shown::Done,
         Word::Idle if unseen(status) && status.completion == Some(Completion::IdleAfterWorking) => Shown::Done,
         Word::Error | Word::Done | Word::Idle => Shown::Idle,
+        Word::Unknown => return None,
     })
 }
 
@@ -221,14 +223,12 @@ pub fn watched(view: &AppView, terminal: &TerminalId) -> bool {
 /// `msg` without bidi controls, zero-width and other invisible characters or control characters, cut to at most
 /// [`MSG_MAX`] bytes on a character boundary.
 pub fn sanitize(msg: &str) -> String {
-    let mut clean: String = msg.chars().filter(|&c| !hidden(c)).collect();
+    let mut clean: String = msg
+        .chars()
+        .filter(|&c| !(c.is_control() || hidden(c) || joiner(c)))
+        .collect();
     clean.truncate(clean.floor_char_boundary(MSG_MAX));
     clean
-}
-
-fn hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
 }
 
 #[cfg(test)]

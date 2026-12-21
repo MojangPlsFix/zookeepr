@@ -190,7 +190,7 @@ impl Queue {
 /// are both `input_overflow`.
 pub fn send_error(reason: RejectReason) -> ErrorCode {
     match reason {
-        RejectReason::TooLarge | RejectReason::Overflow => ErrorCode::InputOverflow,
+        RejectReason::TooLarge | RejectReason::Overflow | RejectReason::Unknown => ErrorCode::InputOverflow,
         RejectReason::NotRunning => ErrorCode::NotRunning,
     }
 }

@@ -230,8 +230,13 @@ pub enum Item {
         stream: u32,
         frame: StreamFrame,
     },
-    /// EOF, a read error or an undecodable frame: the link is over.
+    /// EOF, a read error or a frame that breaks the protocol: the link is over.
     Ended(String),
+    /// An event this build cannot read (a newer core's); it is skipped.
+    BadEvent {
+        ev: String,
+        why: String,
+    },
     /// The build of the core the link's bridge starts (`<ver>+<hash8>` of its `zookeepr`), queued before anything
     /// the bridge sends: what the core's `welcome.build` is held against (M5.D1).
     Build(String),
@@ -515,9 +520,7 @@ pub fn decode(frame: &Frame) -> Result<Item, String> {
     let stream = frame.stream();
     let payload = frame.parse_payload().map_err(|e| e.to_string())?;
     let frame = match payload {
-        Payload::Msg(bytes) => {
-            return decode_daemon_msg(bytes).map(Item::Msg).map_err(|bad| bad.error.message);
-        }
+        Payload::Msg(bytes) => return decode_msg(bytes),
         Payload::Data(bytes) => StreamFrame::Data(bytes.to_vec()),
         Payload::PaintBegin(paint) => StreamFrame::PaintBegin(paint),
         Payload::PaintEnd(_) => StreamFrame::PaintEnd,
@@ -528,6 +531,26 @@ pub fn decode(frame: &Frame) -> Result<Item, String> {
         }
     };
     Ok(Item::Stream { stream, frame })
+}
+
+/// A `MSG` payload. An event that cannot be read is skipped; anything else that cannot be read ends the link.
+fn decode_msg(bytes: &[u8]) -> Result<Item, String> {
+    /// What makes a message an event, whatever it carries.
+    #[derive(serde::Deserialize)]
+    struct EventHead {
+        ev: String,
+        #[serde(rename = "seq")]
+        _seq: u64,
+    }
+    match decode_daemon_msg(bytes) {
+        Ok(msg) => Ok(Item::Msg(msg)),
+        Err(bad) => serde_json::from_slice::<EventHead>(bytes)
+            .map(|head| Item::BadEvent {
+                ev: head.ev,
+                why: bad.error.message.clone(),
+            })
+            .map_err(|_| bad.error.message),
+    }
 }
 
 #[cfg(test)]

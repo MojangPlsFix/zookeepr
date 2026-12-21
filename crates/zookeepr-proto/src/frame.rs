@@ -409,6 +409,9 @@ pub enum CloseReason {
     Killed,
     /// A newer owner attachment from another app connection replaced this one.
     Superseded,
+    /// A reason a newer daemon sends; the stream is closed all the same.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `PAINT_BEGIN`: the app discards the stream's mirror and creates a fresh one at `cols`×`rows`.

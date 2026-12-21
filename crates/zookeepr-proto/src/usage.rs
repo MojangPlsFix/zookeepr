@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::TerminalId;
 use crate::model::EnvId;
+use crate::unknown::Unrecognized;
 
 /// `usage.show` `{}` → [`UsageList`]: the cached readings. From an `app` connection only (no CLI verb).
 pub const USAGE_SHOW: &str = "usage.show";
@@ -25,6 +26,9 @@ pub enum Provider {
     Claude,
     Codex,
     Copilot,
+    /// A provider a newer build names: not one of [`Provider::ALL`], so it is neither shown nor fetched.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Provider {
@@ -41,6 +45,9 @@ pub enum Source {
     CodexHttp,
     CopilotGh,
     CopilotCache,
+    /// A source a newer daemon names.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A reading's state.
@@ -51,6 +58,9 @@ pub enum Status {
     Ok,
     Error,
     Unavailable,
+    /// A state a newer daemon sends; its value is not shown.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Why a reading is an error or unavailable (the tooltip explains it; the value is hidden).
@@ -67,6 +77,9 @@ pub enum Failure {
     Parse,
     CliUnavailable,
     Unavailable,
+    /// A failure a newer daemon names.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a window measures.
@@ -80,6 +93,9 @@ pub enum WinKind {
     ModelWeekly(Box<str>),
     /// A named quota bucket (Copilot `AIC`, `Chat`, `Completions`).
     Bucket(Box<str>),
+    /// A window a newer daemon measures.
+    #[serde(untagged)]
+    Unknown(Unrecognized),
 }
 
 /// One usage window.
@@ -129,8 +145,7 @@ pub struct Reading {
 }
 
 /// How alarming a percentage is (D51).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Normal,
     /// From 80 %.
@@ -185,6 +200,9 @@ pub enum ThrottleReason {
     RetryAfter,
     /// Three authentication failures with the same credentials; one manual retry is allowed, then this.
     AuthHold,
+    /// A reason a newer daemon sends.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A provider a manual reload did not fetch, and until when.

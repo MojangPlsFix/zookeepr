@@ -384,6 +384,7 @@ impl Terminals {
                         (None, TerminalKind::Command) => TermKind::Command {
                             argv: params.argv.clone(),
                         },
+                        (None, TerminalKind::Unknown) => TermKind::Unknown,
                     },
                     argv: launched,
                     start_cwd,

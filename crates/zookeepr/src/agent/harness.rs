@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+use zookeepr_proto::handshake::HarnessDescriptor;
+
 use super::hooks::Roots;
 
 mod claude;
@@ -296,6 +298,16 @@ pub fn uuid_v4(mut bytes: [u8; 16]) -> String {
 /// ([`Spec::transcript`]); `None` when zookeepr cannot tell.
 pub fn session_file(harness: Harness, dir: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
     (harness.spec().transcript?.file)(dir, cwd, id)
+}
+
+/// The `harness_descriptors` of `welcome` / `core.status`: every harness of the table, in chooser order.
+pub fn descriptors() -> Vec<HarnessDescriptor> {
+    ALL.into_iter()
+        .map(|h| HarnessDescriptor {
+            key: h.key().to_owned(),
+            name: h.name().to_owned(),
+        })
+        .collect()
 }
 
 /// The `harnesses` list of `welcome` / `core.status`: the keys of the harnesses `found` reports installed, in

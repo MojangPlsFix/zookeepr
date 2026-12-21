@@ -48,8 +48,8 @@ impl Mgmt {
         };
         let hello = json!({"hello":{"proto":PROTO,"client":"cli","build":VERSION}});
         mgmt.send(&hello)?;
-        match mgmt.recv()? {
-            Some(DaemonMsg::Welcome(_) | DaemonMsg::Refused(_)) => Ok(mgmt),
+        match mgmt.recv_payload()? {
+            Some(payload) if is_handshake_reply(&payload) => Ok(mgmt),
             other => Err(io::Error::other(format!("unexpected handshake reply {other:?}"))),
         }
     }
@@ -61,13 +61,16 @@ impl Mgmt {
 
     /// The next stream-0 message; `None` at EOF.
     fn recv(&mut self) -> io::Result<Option<DaemonMsg>> {
+        self.recv_payload()?
+            .map(|payload| decode_daemon_msg(&payload).map_err(|bad| io::Error::other(bad.error.message)))
+            .transpose()
+    }
+
+    /// The next stream-0 payload; `None` at EOF.
+    fn recv_payload(&mut self) -> io::Result<Option<Vec<u8>>> {
         loop {
             match read_frame(&mut self.sock, Origin::Daemon) {
-                Ok(Some(frame)) if frame.kind() == Kind::Msg => {
-                    return decode_daemon_msg(frame.payload())
-                        .map(Some)
-                        .map_err(|bad| io::Error::other(bad.error.message));
-                }
+                Ok(Some(frame)) if frame.kind() == Kind::Msg => return Ok(Some(frame.payload().to_vec())),
                 Ok(Some(_)) => {}
                 Ok(None) => return Ok(None),
                 Err(err) => return Err(io::Error::other(err.to_string())),
@@ -96,6 +99,13 @@ impl Mgmt {
     fn wait_eof(&mut self) {
         while matches!(self.recv(), Ok(Some(_))) {}
     }
+}
+
+/// Whether the core answered `hello`. Nothing inside the answer is read: a management command needs none of it, and
+/// a newer core's `welcome` this build cannot decode must not count as no core running.
+fn is_handshake_reply(payload: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Map<String, Value>>(payload)
+        .is_ok_and(|msg| msg.contains_key("welcome") || msg.contains_key("refused"))
 }
 
 fn print_ok(result: &Value) -> i32 {
@@ -175,4 +185,18 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
         return transport(format!("cannot start the new core: {err}"));
     }
     print_ok(&result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_handshake_reply;
+
+    #[test]
+    fn any_welcome_or_refused_answers_hello_whatever_is_in_it() {
+        assert!(is_handshake_reply(br#"{"welcome":{"env":7}}"#));
+        assert!(is_handshake_reply(br#"{"refused":"reshaped","zz_future":1}"#));
+        for other in [br#"{"id":1,"ok":{}}"#.as_slice(), br#"["welcome"]"#, b"welcome"] {
+            assert!(!is_handshake_reply(other), "{}", String::from_utf8_lossy(other));
+        }
+    }
 }

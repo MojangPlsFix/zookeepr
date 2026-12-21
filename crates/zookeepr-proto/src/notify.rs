@@ -45,4 +45,7 @@ pub enum AttentionReason {
     Error,
     /// A new result: `done`, or idle after a turn from a harness that never reports done (D38).
     Done,
+    /// A reason a newer daemon sends: the agent asks for the user, for something unnamed.
+    #[serde(other)]
+    Unknown,
 }

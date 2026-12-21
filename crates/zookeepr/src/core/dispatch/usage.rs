@@ -7,7 +7,7 @@ use zookeepr_proto::handshake::Role;
 use zookeepr_proto::msg::Request;
 use zookeepr_proto::usage::{Statusline, USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW, UsageRefresh};
 
-use super::{Action, Method, send};
+use super::{Action, Method, known, send};
 
 /// A decoded `usage.*` request.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,7 +42,10 @@ pub fn on_request(method: Method, role: Option<Role>, req: &Request) -> Action {
     let op = match method {
         // No params; unknown ones are ignored (additive protocol).
         Method::UsageShow => Ok(UsageOp::Show),
-        Method::UsageRefresh => req.params::<UsageRefresh>().map(UsageOp::Refresh),
+        Method::UsageRefresh => req
+            .params::<UsageRefresh>()
+            .and_then(known::usage_refresh)
+            .map(UsageOp::Refresh),
         _ => req.params::<Statusline>().map(UsageOp::Statusline),
     };
     match op {

@@ -43,6 +43,7 @@ fn welcome(safe_mode: bool, harnesses: &[&str]) -> Item {
         ghostty: "1.1.0".into(),
         features: Vec::new(),
         harnesses: harnesses.iter().map(|h| (*h).to_owned()).collect(),
+        harness_descriptors: Vec::new(),
         safe_mode,
         live_terminals: 0,
         persistence: Persistence::Durable,

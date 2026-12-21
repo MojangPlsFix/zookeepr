@@ -135,6 +135,7 @@ fn title(reason: AttentionReason, label: &str) -> String {
         AttentionReason::Blocked => format!("{label} needs input"),
         AttentionReason::Error => format!("{label} hit an error"),
         AttentionReason::Done => format!("{label} is done"),
+        AttentionReason::Unknown => format!("{label} needs attention"),
     }
 }
 
@@ -226,7 +227,8 @@ impl Notifier {
             return None;
         };
         let kind = match attention.reason {
-            AttentionReason::Blocked => Kind::Blocked,
+            // A reason from a newer core: the agent still asks for the user.
+            AttentionReason::Blocked | AttentionReason::Unknown => Kind::Blocked,
             AttentionReason::Error => Kind::Error,
             AttentionReason::Done => Kind::Done,
         };

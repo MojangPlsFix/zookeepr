@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 
 use zookeepr_proto::model::{Shown, StatusView, Worktree};
+use zookeepr_proto::text::{hidden, joiner};
 
 use crate::vm::rail::Tooltip;
 use crate::vm::tabs::{Harness, TabStatus};
@@ -54,6 +55,7 @@ pub fn shown(view: Option<&StatusView>, resuming: bool) -> Option<TabStatus> {
         Shown::Blocked => TabStatus::Blocked,
         Shown::Done => TabStatus::Done,
         Shown::Idle => TabStatus::Idle,
+        Shown::Unknown => return None,
     })
 }
 
@@ -210,26 +212,12 @@ pub fn tooltip(status: TabStatus, msg: Option<&str>) -> Tooltip {
     }
 }
 
-/// Bidi controls and invisible characters that never reach the screen (AC-PANEL-23).
-fn hidden(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{FEFF}'
-    )
-}
-
 /// One displayable line: hidden characters removed, other controls (line breaks, tabs) as spaces, trimmed, cut
 /// to at most [`MSG_MAX_BYTES`] bytes with a closing `…` (AC-PANEL-23).
 pub fn sanitize_msg(msg: &str) -> String {
     let line: String = msg
         .chars()
-        .filter(|c| !hidden(*c))
+        .filter(|c| !(hidden(*c) || joiner(*c)))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let line = line.trim();

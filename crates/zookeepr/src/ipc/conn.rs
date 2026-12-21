@@ -501,6 +501,7 @@ fn terminal_row(t: &TerminalRec) -> Value {
         TermKind::Shell => serde_json::json!({"id": t.id, "kind": "shell"}),
         TermKind::Command { .. } => serde_json::json!({"id": t.id, "kind": "command"}),
         TermKind::Agent { harness, .. } => serde_json::json!({"id": t.id, "kind": "agent", "harness": harness}),
+        TermKind::Unknown => serde_json::json!({"id": t.id, "kind": "unknown"}),
     }
 }
 
