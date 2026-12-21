@@ -11,7 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 First public alpha for Windows x64 (with WSL) and Linux x86_64. zookeepr groups Claude Code, Codex, omp
 and Pi by project and git worktree, shows which agents need input, and keeps terminals running across core updates.
-This is an alpha: keep your existing terminal available while trying it.
+This is an alpha: keep your existing terminal available while trying it. The
+[performance reports](https://github.com/MojangPlsFix/zookeepr/blob/main/docs/perf.md#010-alpha1) include reference
+measurements from the development machine, not certification on the target hardware profiles.
 
 ### Added
 

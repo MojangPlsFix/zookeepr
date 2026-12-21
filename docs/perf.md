@@ -8,6 +8,18 @@ re-checks every row on the PLAN profiles: `just perf-budget` writes one dated re
 with shown terminals, tray-only, an unfocused window with usage readings, the terminal's frame trace
 (`ZOOKEEPR_LOG=info,zookeepr::perf::frames=debug`), the CLI round trip and binary sizes.
 
+## 0.1.0-alpha.1
+
+The [Linux](perf/2026-12-21-linux.md) and [Windows](perf/2026-12-21-windows.md) reports are reference measurements
+on P3, not certification of the P1 or P2 budgets. Linux/WSLg's warm first-frame p95 was 346 ms against a 300 ms
+target; Windows CLI status p95 was 11.2 ms against a 10 ms target. The raw reports retain those misses.
+
+The Linux fake-time UI checks initially aborted in the local graphics backend; the Windows run reported an
+unexpected timer in one unfocused scenario. All 18 targeted timer and spinner checks subsequently passed on
+both platforms with the no-GPU backend. The Windows WSL performance sample did not finish: the scratch guest
+used a non-root default user, but the benchmark requires a writable `/root/zk-perf`. These runs do not certify
+WSL performance or replace the manual P1/P2 checks.
+
 ## How the Linux rows are measured
 
 `just perf` builds release binaries (static musl `zookeepr`, `zookeepr-app`, the testkit helpers) into
