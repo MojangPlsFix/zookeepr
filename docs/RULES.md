@@ -49,6 +49,6 @@ nothing. A test that fails in two or more runs gets its own `test:<name>` issue:
 | `leaked-processes` | Tests that leave PTY holders or cores running | `ci/holder-audit.sh` in `just test-unit`, `test-int`, `e2e` | local test runs, CI | 2026-12-20: 0e70cce6 |
 | `workflow-shape` | Workflow shape: an unpinned action, a job outside the documented set, shellcheck findings in `run:` scripts | `just ci-lint` with actionlint and shellcheck required (`CI_LINT_REQUIRE_ACTIONLINT=1`) | pre-commit (workflow, action or justfile staged), pre-push, CI `deny/ci-lint` | 2026-12-14: SC2012 three times on ci/b1; 2026-12-17 SC2086 (wave13, 5889dc2b) |
 | `crate-boundary` | A crate dependency D14 forbids | `just boundary-check` | pre-push, CI `test-policy` | 2026-12-14 |
-| `job-budget` | A CI job slower than its budget | `ci/budget.sh` (runner time: CI only) | CI | 2026-12-14 |
+| `job-budget` | A CI job slower than its budget | `ci/budget.sh` (runner time without queueing: CI only) | CI | 2026-12-14 |
 | `bindings-drift`, `cargo-deny`, `icons` | Stale committed bindings; a denied licence, source or advisory; stale icon assets | `just bindings-check`, `cargo deny check` (`just lint`), `just icons-check` | CI `lint-linux`, `deny` | — |
 | `infra:*` | GitHub's own failures: container pull, artifact transfer, runner set-up | none possible: reported, never flagged | CI | 2026-12-16: Docker pull (wave13) |

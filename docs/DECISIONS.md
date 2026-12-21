@@ -919,6 +919,11 @@ Accepted defaults:
 - One copy of each skill: omp and Codex read `.agents/skills`, and `.claude/skills` links to it for Claude Code.
   `just agent-docs` checks the budget, the frontmatter, the links and the recipes and paths they name.
 
+## Agent decision (2026-12-21): the CI budget counts work, not queues
+
+- `ci/budget.sh` leaves out the time a job waits for a runner (testing/E2E.md §1.3). A nightly started beside a `main` run
+  held `int-e2e-linux` in the queue for 210 s and failed it at 688 s, with 478 s of work. The limits stay the same.
+
 ## Agent decisions (2026-12-21): commit rules
 
 From the user's request for commit rules "so things like lint do not fail on GitHub", following pstack's `/correct`

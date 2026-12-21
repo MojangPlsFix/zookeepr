@@ -19,9 +19,10 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 - [ ] Manual and `human-pending` evidence is in `docs/checklists/release-evidence.md`. Budget misses stay visible in
       `docs/perf.md`.
 - [ ] The PR is green and merged.
-- [ ] Start both slow gates on `main`: `gh workflow run e2e-nightly.yml --ref main` and
+- [ ] CI on `main` is green for the merge commit. Watch it too, not only the slow gates.
+- [ ] Then start both slow gates on `main`: `gh workflow run e2e-nightly.yml --ref main` and
       `gh workflow run mutants-nightly.yml --ref main`. The release reuses runs of the tagged commit. Mutation takes about
-      two hours.
+      two hours, and together they take every hosted runner, so other CI queues behind them.
 - [ ] Merge nothing until the tag is pushed, or tag the exact commit those runs tested.
 - [ ] Both green: tag that commit (annotated), push the tag, watch `release.yml`.
 - [ ] Verify what users get: the release is the latest, its files match `SHA256SUMS`, and both one-line install URLs
