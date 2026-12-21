@@ -209,6 +209,20 @@ fn aces(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// `path`'s security descriptor in SDDL, as `icacls /save` writes it (UTF-16) into `out`.
+fn sddl(path: &Path, out: &Path) -> String {
+    let saved = Command::new("icacls").arg(path).arg("/save").arg(out).output().unwrap();
+    assert!(saved.status.success(), "{}", String::from_utf8_lossy(&saved.stdout));
+    let bytes = std::fs::read(out).unwrap();
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| u16::from_le_bytes(b))
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
 #[test]
 fn core_serve_status_and_a_terminal_over_the_socket() {
     let home = Home::new();
@@ -220,6 +234,10 @@ fn core_serve_status_and_a_terminal_over_the_socket() {
     let dir = aces(run);
     assert_eq!(dir.len(), 1, "{dir:?}");
     assert!(dir[0].contains(&user) && dir[0].contains("(OI)(CI)(F)"), "{dir:?}");
+    // AC-WSL-17: the run dir's ACE is its own and nothing from above can add one; the socket's may come from the dir.
+    assert!(!dir[0].contains("(I)"), "{dir:?}");
+    let descriptor = sddl(run, &home.root.join("run-acl.txt"));
+    assert!(descriptor.contains("D:P"), "the DACL is protected: {descriptor}");
     let sock = aces(&home.layout.socket);
     assert_eq!(sock.len(), 1, "{sock:?}");
     assert!(sock[0].contains(&user) && sock[0].ends_with("(F)"), "{sock:?}");
