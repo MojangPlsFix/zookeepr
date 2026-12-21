@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::wsl_id::DEFAULT_AUTOMOUNT_ROOT;
 use std::cell::{Cell, RefCell};
 
 fn utf16(text: &str, bom: bool) -> Vec<u8> {

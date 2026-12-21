@@ -18,7 +18,7 @@ pub fn reveal(
     match (host, env.strip_prefix(wsl_id::PREFIX)) {
         (HostOs::Windows, None) => Ok(("explorer.exe", path.to_owned())),
         (HostOs::Windows, Some(distro)) => {
-            let root = automount_root.unwrap_or(wsl::DEFAULT_AUTOMOUNT_ROOT);
+            let root = automount_root.unwrap_or(wsl_id::DEFAULT_AUTOMOUNT_ROOT);
             wsl::linux_to_windows(path, distro, root)
                 .map(|windows| ("explorer.exe", windows))
                 .map_err(|e| format!("cannot open {path} of {env}: {e}"))

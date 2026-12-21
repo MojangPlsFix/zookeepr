@@ -376,9 +376,6 @@ pub fn refresh_running(host: &impl WslHost, distros: &mut [Distro]) -> Result<()
 /// UNC host names under which Windows exposes WSL distro file systems.
 const UNC_PREFIXES: [&str; 2] = ["//wsl.localhost/", "//wsl$/"];
 
-/// Default automount root when `/etc/wsl.conf` has no `[automount] root`.
-pub const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";
-
 /// Why a path cannot be converted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathError {
