@@ -543,7 +543,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-KEY-13 | Status, title, cwd and git `upsert` events never move focus or selection. | `c3-main` | unit | D44, PLAN §Attention and notifications | M2 |
 | AC-KEY-14 | Chords appear only on palette action rows and in tooltips: across all scenario text dumps, no other painted text matches a chord pattern. | all mockup scenarios except `f3-tray-toast` | text | R15, DD8 | M1 |
 | AC-KEY-15 | `Ctrl+Shift+O` opens the search from any focus state. Split from AC-KEY-06. | `c3-main` | interact | D29, D30b, M3.U11 | M3 |
-| AC-KEY-16 | `Ctrl+Shift+PageUp`/`PageDown` scroll the visible terminal by its height less one line, `Ctrl+Shift+Home`/`End` to the top and bottom; typing returns to the bottom and the scroll thumb shows as for the wheel. The chords send the program nothing, with mouse reporting and on the alternate screen (where nothing scrolls) too; rebound or `"none"`, the program gets them. The palette lists the actions with their chords. | `c3-main` | interact, unit | D29, user 2026-12-22 | M1 |
+| AC-KEY-16 | `Ctrl+Shift+PageUp`/`PageDown` scroll the visible terminal by its height less one line, `Ctrl+Shift+Home`/`End` to the top and bottom; typing returns to the bottom and the scroll thumb shows as for the wheel. The chords send the program nothing, with mouse reporting too. On the alternate screen, where nothing scrolls, the program gets the plain `PageUp`, `PageDown`, `Ctrl+Home` or `Ctrl+End` instead. Rebound or `"none"`, the program gets the chord itself. The palette lists the actions with their chords. | `c3-main` | interact, unit | D29, user 2026-12-22 | M1 |
 
 ### A11Y · Accessibility
 

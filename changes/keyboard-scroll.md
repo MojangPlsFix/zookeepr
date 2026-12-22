@@ -1,1 +1,1 @@
-New: Ctrl+Shift+PageUp, PageDown, Home and End scroll the terminal; the palette jumps to the previous or next prompt.
+New: Ctrl+Shift+PageUp, PageDown, Home and End scroll the terminal, full-screen agents included; the palette jumps between prompts.

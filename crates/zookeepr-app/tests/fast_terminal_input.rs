@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use zookeepr_app::vm::scroll_step::ScrollStep;
 use zookeepr_app::{
     font_files::FontFile,
     vm::{
