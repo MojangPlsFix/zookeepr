@@ -16,25 +16,57 @@ fn origin() -> impl Strategy<Value = Origin> {
     prop_oneof![Just(Origin::Client), Just(Origin::Daemon)]
 }
 
+/// Mostly tiny payloads, so headers are a large part of a stream; now and then a full 64 KiB chunk or any length up
+/// to it.
+fn payload() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        18 => proptest::collection::vec(any::<u8>(), 0..=64),
+        1 => Just(vec![0xA5; 65_536]),
+        1 => proptest::collection::vec(any::<u8>(), 0..=65_536),
+    ]
+}
+
 /// A valid frame for `origin`: an allowed kind, the stream rule and the fixed payload length.
-fn valid_frame(origin: Origin) -> impl Strategy<Value = Frame> {
+fn valid_frame(origin: Origin, payload: impl Strategy<Value = Vec<u8>>) -> impl Strategy<Value = Frame> {
     let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(|k| k.sent_by(origin)).collect();
-    (
-        proptest::sample::select(kinds),
-        1..=u32::MAX,
-        proptest::collection::vec(any::<u8>(), 0..=65_536),
-    )
-        .prop_map(|(kind, stream, mut payload)| {
-            if let Some(len) = kind.fixed_len() {
-                payload.resize(len, 0);
-            }
-            let stream = if kind == Kind::Msg { 0 } else { stream };
-            Frame::new(stream, kind, payload).expect("under the cap")
-        })
+    (proptest::sample::select(kinds), 1..=u32::MAX, payload).prop_map(|(kind, stream, mut payload)| {
+        if let Some(len) = kind.fixed_len() {
+            payload.resize(len, 0);
+        }
+        let stream = if kind == Kind::Msg { 0 } else { stream };
+        Frame::new(stream, kind, payload).expect("under the cap")
+    })
 }
 
 fn frames_for(origin: Origin, max: usize) -> impl Strategy<Value = Vec<Frame>> {
-    proptest::collection::vec(valid_frame(origin), 0..max)
+    proptest::collection::vec(valid_frame(origin, payload()), 0..max)
+}
+
+/// Bytes close to a frame stream: mostly valid frames, some headers with any stream and a kind or length off the
+/// rules, and a tail that may end inside a frame.
+fn near_stream(origin: Origin) -> impl Strategy<Value = Vec<u8>> {
+    let near = (
+        prop_oneof![Just(0u32), Just(1u32), any::<u32>()],
+        0u8..=9,
+        0u32..16,
+        proptest::collection::vec(any::<u8>(), 0..16),
+    )
+        .prop_map(|(stream, kind, len, payload)| {
+            let mut bytes = stream.to_le_bytes().to_vec();
+            bytes.push(kind);
+            bytes.extend(len.to_le_bytes());
+            bytes.extend(payload);
+            bytes
+        });
+    let piece = prop_oneof![
+        4 => valid_frame(origin, proptest::collection::vec(any::<u8>(), 0..16)).prop_map(|f| f.to_bytes()),
+        1 => near,
+    ];
+    (
+        proptest::collection::vec(piece, 0..8),
+        proptest::collection::vec(any::<u8>(), 0..2 * HEADER_LEN),
+    )
+        .prop_map(|(pieces, tail)| [pieces.concat(), tail].concat())
 }
 
 fn decode(origin: Origin, chunks: &[&[u8]]) -> Result<Vec<Frame>, FrameError> {
@@ -88,8 +120,7 @@ fn json_value() -> impl Strategy<Value = Value> {
 proptest! {
     /// 1. encode → decode round-trips every valid frame, byte-identically.
     #[test]
-    fn round_trip(origin in origin(), frames in frames_for(Origin::Client, 6), daemon in frames_for(Origin::Daemon, 6)) {
-        let frames = if origin == Origin::Client { frames } else { daemon };
+    fn round_trip((origin, frames) in origin().prop_flat_map(|o| (Just(o), frames_for(o, 6)))) {
         let mut bytes = Vec::new();
         for frame in &frames {
             frame.encode_into(&mut bytes);
@@ -102,9 +133,18 @@ proptest! {
 
     /// 2. Any chunking of a valid stream, including splits inside a header, decodes identically.
     #[test]
-    fn arbitrary_chunking(frames in frames_for(Origin::Daemon, 8), cuts in proptest::collection::vec(any::<prop::sample::Index>(), 0..12)) {
-        let bytes: Vec<u8> = frames.iter().flat_map(Frame::to_bytes).collect();
+    fn arbitrary_chunking(frames in frames_for(Origin::Daemon, 8), cuts in proptest::collection::vec(any::<prop::sample::Index>(), 0..12),
+                          header_cuts in proptest::collection::vec((any::<prop::sample::Index>(), 1..HEADER_LEN), 1..6)) {
+        let mut starts = Vec::new();
+        let mut bytes = Vec::new();
+        for frame in &frames {
+            starts.push(bytes.len());
+            frame.encode_into(&mut bytes);
+        }
         let mut points: Vec<usize> = cuts.iter().map(|i| i.index(bytes.len() + 1)).collect();
+        if !starts.is_empty() {
+            points.extend(header_cuts.iter().map(|(frame, at)| starts[frame.index(starts.len())] + at));
+        }
         points.sort_unstable();
         let mut chunks = Vec::new();
         let mut at = 0;
@@ -118,7 +158,7 @@ proptest! {
 
     /// 3. Arbitrary bytes never panic; whatever decodes obeys the rules, and nothing is buffered beyond the input.
     #[test]
-    fn arbitrary_bytes(origin in origin(), bytes in proptest::collection::vec(any::<u8>(), 0..512), step in 1usize..64) {
+    fn arbitrary_bytes((origin, bytes) in origin().prop_flat_map(|o| (Just(o), near_stream(o))), step in 1usize..64) {
         let mut dec = Decoder::new(origin);
         let mut fed = 0;
         let mut consumed = 0;
@@ -128,6 +168,7 @@ proptest! {
             loop {
                 match dec.next_frame() {
                     Ok(Some(frame)) => {
+                        prop_assert!(bytes[consumed..].starts_with(&frame.to_bytes()), "not the next frame of the input");
                         consumed += HEADER_LEN + frame.payload().len();
                         let header = Header { stream: frame.stream(), kind: frame.kind(), len: frame.payload().len() as u32 };
                         prop_assert!(header_ok(header.stream, header.kind.as_u8(), header.len, origin));

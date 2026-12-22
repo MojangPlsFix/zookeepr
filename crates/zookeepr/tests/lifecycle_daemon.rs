@@ -241,6 +241,8 @@ fn reconcile_then_core_stop_marks_stopped_user() {
     ]);
     let mut daemon = home.serve();
     let states = home.states();
+    let log = std::fs::read_to_string(home.layout.core_log()).expect("core.log");
+    assert!(log.contains("reconciled the previous run's terminals"), "{log}");
     // Reconciled and published before the socket answered; auto-resume (M3.A8) may already have moved the lost
     // shells on.
     for state in &states[..2] {

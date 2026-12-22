@@ -390,6 +390,12 @@ fn dogfood_check() {
     });
     let state_before = files(&[canary.state(), &hooks]);
     let connections_before = connections(&canary);
+    // Positive control of the last check: the canary's own app and `cli send` above were counted.
+    assert!(
+        connections_before > 0,
+        "no `{CONNECTED}` in core.log:\n{}",
+        canary.core_log()
+    );
 
     let env = terminal_env(&terminal);
     workflow("unit tier slice", "just", &["test-unit", "zookeepr"], &env);

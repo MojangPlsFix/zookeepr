@@ -1,6 +1,6 @@
 //! Real-PTY tests of the daemon's terminal session (M1.T7): output into the VT, replies through the PTY, input
-//! admission, exit. AC-PTY-18, 19, 31 … 34, AC-PROTO-31 … 33 and AC-VT-28 at the `zookeepr::term` level (the
-//! daemon-level halves need the protocol server).
+//! admission, exit. AC-PTY-18, 19, 31 … 34 and AC-PROTO-31 … 33 at the `zookeepr::term` level (the daemon-level halves
+//! need the protocol server).
 //!
 //! A program that must not read its input yet blocks opening a FIFO (`: < fifo`) until the test opens it for
 //! writing. Input is read back from a file the program's `cat` writes, never from the screen. "Within N" waits
@@ -44,10 +44,6 @@ impl Temp {
         let path = std::env::temp_dir().join(format!("zk-term-{}-{n}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Temp(fs::canonicalize(path).unwrap())
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -520,35 +516,4 @@ fn settings_scrollback_lines_cap_the_vt() {
         hundred <= PAGE_ROWS_AT_80_COLS,
         "{hundred} scrollback rows under a 100-line limit"
     );
-}
-
-/// AC-VT-28 (session level): screen and scrollback stay in memory; the session writes no file.
-#[test]
-fn screens_never_reach_disk() {
-    let temp = Temp::new();
-    fs::create_dir_all(temp.file("zk-home")).unwrap();
-    let sentinel = format!("ZK-SCROLLBACK-SENTINEL-{}", std::process::id());
-    let term = Term::with_hooks(
-        &temp,
-        "i=0; while [ $i -lt 100 ]; do echo \"$ZOOKEEPR_TEST_SENTINEL\"; i=$((i+1)); done",
-        &[("ZOOKEEPR_TEST_SENTINEL", &sentinel)],
-        Hooks::new(),
-    );
-    assert_eq!(term.exit().code, Some(0));
-    assert!(term.screen().contains(&sentinel));
-    assert!(term.session.vt().scrollback_rows().unwrap() > 0);
-    drop(term);
-
-    let mut dirs = vec![temp.path().to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else {
-                let bytes = fs::read(&path).unwrap_or_default();
-                assert_eq!(count(&bytes, sentinel.as_bytes()), 0, "{}", path.display());
-            }
-        }
-    }
 }

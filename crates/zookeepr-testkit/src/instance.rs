@@ -18,7 +18,7 @@
 //!
 //! Windows: `<h>` is `target\zk\<8 hex>` or `C:\zkt\<8 hex>`; the base environment carries the system variables
 //! a Windows process needs (`SystemRoot`, `PATHEXT`, …) with `USERPROFILE`, `HOMEDRIVE`/`HOMEPATH`, `HOME`,
-//! `APPDATA`, `LOCALAPPDATA`, `TEMP` under `<h>`, and `ZOOKEEPR_ALLOW_ELEVATED=1` (E2E.md §2.12 rule 10). The core
+//! `APPDATA`, `LOCALAPPDATA`, `TEMP` under `<h>` (`TMPDIR` on Unix), and `ZOOKEEPR_ALLOW_ELEVATED=1` (E2E.md §2.12 rule 10). The core
 //! keeps that profile for its terminals, so their shells' history, profiles and settings stay in `<h>`.
 
 use std::fs;

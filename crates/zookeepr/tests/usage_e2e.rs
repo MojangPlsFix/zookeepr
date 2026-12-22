@@ -19,8 +19,8 @@ use zookeepr_testkit::usage::{CLAUDE_URL, SENTINEL, claude_200, claude_credentia
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
 /// An instance whose Claude answers `pct` %, refreshed once; returns it with its `events.subscribe` snapshot.
-fn home(pct: f64) -> (Instance, Value, Value) {
-    let inst = Instance::builder().build();
+fn home(pct: f64, distro: &str) -> (Instance, Value, Value) {
+    let inst = Instance::builder().bootstrap_env("WSL_DISTRO_NAME", distro).build();
     claude_credentials(&inst);
     http_script(&inst, &json!({"claude": [claude_200(pct, 1.0)]}));
     let mut app = TestApp::connect(&inst);
@@ -51,8 +51,12 @@ fn claude_pct(snapshot: &Value) -> Vec<f64> {
 
 #[test]
 fn two_envs_never_substitute() {
-    let (a, snap_a, env_a) = home(11.0);
-    let (b, snap_b, env_b) = home(77.0);
+    let (a, snap_a, env_a) = home(11.0, "zk-a");
+    let (b, snap_b, env_b) = home(77.0, "zk-b");
+    // A Linux daemon is its distro's environment; a Windows one is always `native`.
+    if cfg!(unix) {
+        assert_ne!(env_a, env_b);
+    }
     assert_eq!(claude_pct(&snap_a), [11.0], "{snap_a}");
     assert_eq!(claude_pct(&snap_b), [77.0], "{snap_b}");
     for (snapshot, env) in [(&snap_a, &env_a), (&snap_b, &env_b)] {

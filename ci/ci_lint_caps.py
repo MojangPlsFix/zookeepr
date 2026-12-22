@@ -16,6 +16,7 @@ VAR = "ZOOKEEPR_TEST_CAPS"
 CAPS = {
     "root": None, "unprivileged": None, "userns": None, "systemd-user": None, "dbus": None, "zsh": None, "fish": None, "pwsh": None,
     "xvfb": None, "weston": None, "taskbar": None, "pixels": None, "wsl": None,
+    "node": None,
     "drvfs": "a repository on /mnt/c needs WSL2 (the manual git matrix)",
     "pwsh-store": "PowerShell from the Microsoft Store is not on a hosted runner",
 }

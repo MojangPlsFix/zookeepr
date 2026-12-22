@@ -104,17 +104,9 @@ fn same_window_takes_the_larger_percentage_either_way_round() {
 #[test]
 fn reset_times_within_a_minute_are_one_window_beyond_are_two() {
     let old = reading(Source::ClaudeStatusline, NOW - MIN, vec![five(60.0, 1_000_000)]);
-    let near = reading(
-        Source::ClaudeOauth,
-        NOW,
-        vec![five(10.0, 1_000_000 + RESET_TOLERANCE_MS)],
-    );
+    let near = reading(Source::ClaudeOauth, NOW, vec![five(10.0, 1_000_000 + MIN)]);
     assert_eq!(pcts(&merge(Some(&old), near, NOW)), [60.0]);
-    let far = reading(
-        Source::ClaudeOauth,
-        NOW,
-        vec![five(10.0, 1_000_000 + RESET_TOLERANCE_MS + 1)],
-    );
+    let far = reading(Source::ClaudeOauth, NOW, vec![five(10.0, 1_000_000 + MIN + 1)]);
     let merged = merge(Some(&old), far, NOW);
     assert_eq!(
         pcts(&merged),
@@ -188,18 +180,14 @@ fn older_reading_of_the_same_source_is_ignored() {
 
 #[test]
 fn lapsed_statusline_is_replaced_by_a_poll_fresh_one_is_maxed() {
-    let line = reading(
-        Source::ClaudeStatusline,
-        NOW - STATUSLINE_FRESH_MS,
-        vec![five(80.0, 1_000_000)],
-    );
+    let line = reading(Source::ClaudeStatusline, NOW - 10 * MIN, vec![five(80.0, 1_000_000)]);
     assert!(statusline_fresh(&line, NOW));
     let poll = reading(Source::ClaudeOauth, NOW, vec![five(30.0, 1_000_000)]);
     assert_eq!(pcts(&merge(Some(&line), poll.clone(), NOW)), [80.0]);
 
     let lapsed = reading(
         Source::ClaudeStatusline,
-        NOW - STATUSLINE_FRESH_MS - 1,
+        NOW - 10 * MIN - 1,
         vec![five(80.0, 1_000_000)],
     );
     assert!(!statusline_fresh(&lapsed, NOW));
@@ -268,7 +256,7 @@ fn merged_ok_clears_error_state_and_drops_reset_windows() {
 
 #[test]
 fn keep_through_error_limits_thirty_minutes() {
-    let old = reading(Source::ClaudeOauth, NOW - KEEP_MS, vec![five(50.0, 3_600_000)]);
+    let old = reading(Source::ClaudeOauth, NOW - 30 * MIN, vec![five(50.0, 3_600_000)]);
     let kept = merge(Some(&old), error(Failure::Network, NOW), NOW);
     assert_eq!((kept.status, kept.failure), (Status::Error, Some(Failure::Network)));
     assert_eq!(pcts(&kept), [50.0]);
@@ -278,27 +266,31 @@ fn keep_through_error_limits_thirty_minutes() {
     );
     assert_eq!(kept.source, Source::ClaudeOauth);
 
-    let old = reading(Source::ClaudeOauth, NOW - KEEP_MS - 1, vec![five(50.0, 3_600_000)]);
+    let old = reading(Source::ClaudeOauth, NOW - 30 * MIN - 1, vec![five(50.0, 3_600_000)]);
     assert!(merge(Some(&old), error(Failure::Network, NOW), NOW).windows.is_empty());
 }
 
 #[test]
 fn rate_limit_and_stale_token_keep_for_a_day() {
     for failure in [Failure::RateLimited, Failure::StaleToken] {
-        let old = reading(Source::ClaudeOauth, NOW - KEEP_LONG_MS, vec![five(50.0, 3_600_000)]);
+        let old = reading(Source::ClaudeOauth, NOW - 24 * 60 * MIN, vec![five(50.0, 3_600_000)]);
         assert_eq!(
             pcts(&merge(Some(&old), error(failure, NOW), NOW)),
             [50.0],
             "{failure:?}"
         );
-        let old = reading(Source::ClaudeOauth, NOW - KEEP_LONG_MS - 1, vec![five(50.0, 3_600_000)]);
+        let old = reading(
+            Source::ClaudeOauth,
+            NOW - 24 * 60 * MIN - 1,
+            vec![five(50.0, 3_600_000)],
+        );
         assert!(
             merge(Some(&old), error(failure, NOW), NOW).windows.is_empty(),
             "{failure:?}"
         );
     }
-    assert_eq!(keep_limit_ms(None), KEEP_MS);
-    assert_eq!(keep_limit_ms(Some(Failure::Server)), KEEP_MS);
+    assert_eq!(keep_limit_ms(None), 30 * MIN);
+    assert_eq!(keep_limit_ms(Some(Failure::Server)), 30 * MIN);
 }
 
 #[test]
@@ -370,7 +362,7 @@ fn expire_drops_reset_windows_and_lapsed_errors() {
     assert_eq!(ok.windows.len(), 1);
     assert!(!expire(&mut ok, NOW), "nothing left to drop");
 
-    let mut kept = reading(Source::ClaudeOauth, NOW - KEEP_MS, vec![five(1.0, 100)]);
+    let mut kept = reading(Source::ClaudeOauth, NOW - 30 * MIN, vec![five(1.0, 100)]);
     kept.status = Status::Error;
     kept.failure = Some(Failure::Network);
     assert!(!expire(&mut kept, NOW));
@@ -423,13 +415,13 @@ fn keep_through_error_limits() {
     signed_out_unavailable_and_other_account_clear_at_once();
     kept_windows_still_drop_when_their_reset_passes();
     for failure in [Failure::Network, Failure::Server] {
-        let old = reading(Source::ClaudeOauth, NOW - KEEP_MS, vec![five(50.0, 3_600_000)]);
+        let old = reading(Source::ClaudeOauth, NOW - 30 * MIN, vec![five(50.0, 3_600_000)]);
         assert_eq!(
             pcts(&merge(Some(&old), error(failure, NOW), NOW)),
             [50.0],
             "{failure:?}"
         );
-        let old = reading(Source::ClaudeOauth, NOW - KEEP_MS - 1, vec![five(50.0, 3_600_000)]);
+        let old = reading(Source::ClaudeOauth, NOW - 30 * MIN - 1, vec![five(50.0, 3_600_000)]);
         assert!(
             merge(Some(&old), error(failure, NOW), NOW).windows.is_empty(),
             "{failure:?}"
@@ -500,14 +492,6 @@ fn statusline_dedupe_and_stale_window() {
         (renewed.used_pct, renewed.resets_at_ms),
         (5.0, Some(NOW + 3_600_000 + 7_200_000))
     );
-}
-
-#[test]
-fn constants_are_the_documented_durations() {
-    assert_eq!(STATUSLINE_FRESH_MS, 600_000);
-    assert_eq!(KEEP_MS, 1_800_000);
-    assert_eq!(KEEP_LONG_MS, 86_400_000);
-    assert_eq!(RESET_TOLERANCE_MS, 60_000);
 }
 
 #[test]

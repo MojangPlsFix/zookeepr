@@ -109,15 +109,15 @@ fn save_waits_five_minutes_from_the_first_change() {
     assert!(save.is_dirty());
     assert_eq!(
         save.deadline_ms(),
-        Some(1_000 + SAVE_INTERVAL_MS),
+        Some(1_000 + 5 * 60_000),
         "a later change does not push it out"
     );
-    assert!(!save.is_due(1_000 + SAVE_INTERVAL_MS - 1));
-    assert!(save.is_due(1_000 + SAVE_INTERVAL_MS));
+    assert!(!save.is_due(1_000 + 5 * 60_000 - 1));
+    assert!(save.is_due(1_000 + 5 * 60_000));
     save.clear();
     assert!(!save.is_dirty() && !save.is_due(u64::MAX));
     save.mark(900_000);
-    assert_eq!(save.deadline_ms(), Some(900_000 + SAVE_INTERVAL_MS));
+    assert_eq!(save.deadline_ms(), Some(900_000 + 5 * 60_000));
 }
 
 #[test]
@@ -144,9 +144,4 @@ fn usage_json_contents_and_debounce() {
     assert_eq!(keys, ["backoff", "env", "readings", "version"]);
     // Debounce: five minutes after the first unsaved change.
     save_waits_five_minutes_from_the_first_change();
-}
-
-#[test]
-fn save_interval_is_five_minutes() {
-    assert_eq!(SAVE_INTERVAL_MS, 300_000);
 }

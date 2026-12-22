@@ -180,7 +180,16 @@ fn terminal_verbs_autostart_variants() {
 #[test]
 fn cli_lifecycle_durable_before_reply() {
     // AC-PERSIST-26: `kill -9` of the core and its PTY holder (a loss the terminals do not survive) right after
-    // `terminal new` printed its result, 50 times; each run also closes a terminal first.
+    // `terminal new` printed its result, 50 times (ten in each of five homes at once); each run also closes a
+    // terminal first.
+    std::thread::scope(|scope| {
+        for _ in 0..5 {
+            scope.spawn(kill_after_new_and_close);
+        }
+    });
+}
+
+fn kill_after_new_and_close() {
     let home = Home::new();
     let project = home.add_project();
     let kill9 = || {
@@ -196,7 +205,7 @@ fn cli_lifecycle_durable_before_reply() {
             .to_owned()
     };
     let (mut kept, mut closed) = (Vec::new(), Vec::new());
-    for _ in 0..50 {
+    for _ in 0..10 {
         let gone = new();
         assert_eq!(home.run(&["terminal", "close", &gone]).ok()["closed"], true);
         closed.push(gone);

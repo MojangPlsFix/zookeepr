@@ -570,8 +570,7 @@ pub struct TerminalRec {
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "event", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectEvent {
     /// Boxed: a project view is an order of magnitude larger than a removal.
     Upsert {

@@ -248,9 +248,8 @@ fn concurrent_panes_never_share_id() {
         let spawns: Vec<_> = (0..3).map(|_| s.spawn(|| spawn(&inst, "codex", &cwd))).collect();
         spawns.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    // A rollout file written while they run is never scanned (the fixture's Codex home: the test HOME's `.codex` is
-    // a read-only sentinel).
-    let rollouts = inst.path("codex-home/sessions/2026/12/16");
+    // A rollout file written under the daemon's Codex home while they run is never scanned.
+    let rollouts = inst.layout().providers.codex.join("sessions/2026/12/16");
     fs::create_dir_all(&rollouts).unwrap();
     fs::write(rollouts.join(format!("rollout-2026-12-16T10-00-00-{U3}.jsonl")), "{}\n").unwrap();
     for t in &ids {

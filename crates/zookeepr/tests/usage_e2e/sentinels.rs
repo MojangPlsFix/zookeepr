@@ -1,6 +1,6 @@
 //! One daemon life with three sentinels and one search over every file under `<h>`: the provider token (AC-USE-22,
-//! AC-USE-23), the content of a terminal's screen (AC-PERSIST-18) and a secret in the daemon's environment
-//! (AC-SHELL-22).
+//! AC-USE-23), the content of a terminal's screen (AC-PERSIST-18, AC-VT-28) and a secret in the daemon's environment
+//! (AC-SHELL-22). An instance's `TMPDIR` is `<h>/tmp`, so the search covers the files they create there.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -264,6 +264,12 @@ fn no_sentinel_reaches_a_file_or_a_reply() {
         &format!("echo inherited=${{{SECRET_KEY}:+yes}}"),
         "inherited=yes",
     );
+    // Temporary files of this daemon and its successors land under `<h>`, where they are searched.
+    let in_tmp = format!(
+        "test \"$TMPDIR\" = '{}' && echo tmp-$((6*7))",
+        inst.path("tmp").display()
+    );
+    type_and_wait(&inst, &second, &in_tmp, "tmp-42");
     type_and_wait(&inst, &shell, &cat, "done-42");
     let stream = app.attach(&shell, 100, 30, true);
     app.until_painted(stream);
@@ -287,6 +293,7 @@ fn no_sentinel_reaches_a_file_or_a_reply() {
     // The holder keeps a live screen over a restart and a killed core ("PTY holder now", AC-CORE-55/56), so
     // "after resume" is a new program's screen (below); here the sentinel went through both handovers.
     assert!(text(&inst, &shell).contains(&screen));
+    assert_absent(&inst, &needles, "after core restart");
     let mut restarted = inst.daemon();
     restarted.kill9();
     restarted.wait_exit(PATIENCE);
@@ -320,6 +327,7 @@ fn no_sentinel_reaches_a_file_or_a_reply() {
     );
 
     ok(&inst, &["core", "stop"]);
+    assert_absent(&inst, &needles, "after core stop");
     // The autostarting caller holds the secret too: the launcher must not hand it on into a file.
     // Not through `Cli`, whose transcript would name the variable's value.
     let autostart = inst

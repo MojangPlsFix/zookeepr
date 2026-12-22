@@ -240,15 +240,25 @@ fn own_env_only() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let fakes = inst.path("t").join("fakes");
-        fs::create_dir_all(&fakes).unwrap();
+        // In the directory that is first on the daemon's `PATH`: the daemon does every verb's work.
+        let fakes = inst.path("fakebin");
         let log = inst.path("t").join("wsl.log");
+        fs::create_dir_all(inst.path("t")).unwrap();
         for name in ["wsl", "wsl.exe"] {
             let fake = fakes.join(name);
             fs::write(&fake, format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", s(&log))).unwrap();
             fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let path = format!("{}:{}", s(&fakes), std::env::var("PATH").unwrap_or_default());
+        let daemon_path = inst.bootstrap().iter().find(|(k, _)| k == "PATH").unwrap().1.clone();
+        // Positive control: with the daemon's environment the stand-ins run and log.
+        let control = output(
+            inst.command("sh")
+                .envs(inst.bootstrap().iter().map(|(k, v)| (k, v)))
+                .args(["-c", "wsl control; wsl.exe control"]),
+        );
+        assert!(control.status.success(), "{control:?}");
+        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+        fs::remove_file(&log).unwrap();
         let repo = Repo::new(&inst.path("t").join("w"));
         let root = s(&repo.root);
         for argv in [
@@ -266,7 +276,7 @@ fn own_env_only() {
             &["project", "remove", "app"],
         ] {
             inst.cli()
-                .env("PATH", path.clone())
+                .env("PATH", daemon_path.clone())
                 .args(argv.iter().copied())
                 .run()
                 .assert_ok();

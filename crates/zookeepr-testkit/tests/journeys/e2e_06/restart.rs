@@ -391,36 +391,44 @@ zk_journey! {
             },
         );
 
+        // An instance of its own: the install-dir binary must be the file its first launcher ran from.
+        let private = j.instance(|b| b);
         j.step(
             "the install-dir binary is overwritten and then deleted while the daemon serves",
             &["AC-UPG-02"],
             || {
-                let core = inst.daemon();
-                let exe = inst.zookeepr();
+                let exe = private.zookeepr();
                 let original = std::fs::read(&exe).expect("read the install-dir binary");
+                let install = |bytes: &[u8]| {
+                    std::fs::write(&exe, bytes).expect("write the install-dir binary");
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+                    }
+                };
+                // The harness installs a hard link to the shared test binary; a release install is its own file,
+                // and the daemon is started from it.
+                std::fs::remove_file(&exe).expect("detach the hard link");
+                install(&original);
+                private.cli().args(["terminal", "list"]).run().assert_ok();
+                let core = private.daemon();
                 let status = || {
-                    let mut conn = RawConn::connect_as(inst.socket(), "cli").expect("connect to the daemon");
+                    let mut conn = RawConn::connect_as(private.socket(), "cli").expect("connect to the daemon");
                     matches!(conn.call("core.status", json!({})).expect("core.status"), Reply::Ok(_))
                 };
                 assert!(status());
-                // The harness installs a hard link to the shared test binary; a release install is its own file.
-                std::fs::remove_file(&exe).expect("detach the hard link");
-                std::fs::write(&exe, &original).expect("install a private copy");
                 let mut longer = original.clone();
                 longer.push(0);
                 std::fs::write(&exe, &longer).expect("overwrite the install-dir binary");
                 assert!(core.is_alive() && status(), "the daemon serves after the overwrite");
                 std::fs::remove_file(&exe).expect("delete the install-dir binary");
                 assert!(core.is_alive() && status(), "the daemon serves after the delete");
-                // Put it back with its mode: the harness stops the daemon through it.
-                std::fs::write(&exe, &original).expect("restore the install-dir binary");
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-                }
+                // Put it back: the harness stops the daemon through it.
+                install(&original);
             },
         );
+        private.assert_sentinels_untouched();
         inst.assert_sentinels_untouched();
     }
 }

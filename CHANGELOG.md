@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- With `ZOOKEEPR_LOG=debug`, `core.log` records every `git` the core runs.
+
 ### Fixed
 
 - A newer core can be checked, stopped and restarted by this version even when it sends values this version does not

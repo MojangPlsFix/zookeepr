@@ -29,6 +29,10 @@ pub fn is_ours(text: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "ext_run_tests.rs"]
+mod run_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
