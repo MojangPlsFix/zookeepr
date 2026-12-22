@@ -534,7 +534,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-06 · The `/mnt/wslg` runtime dir is rejected
 - **Statement:** Layout resolution with `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir` (owned by the user, mode 0700) and no `ZOOKEEPR_SOCKET` puts the socket at `$XDG_STATE_HOME/zookeepr/run/core.sock`, and the daemon creates that dir with mode 0700. The same holds when `XDG_RUNTIME_DIR` is a symlink that resolves under `/mnt/wslg`. `XDG_RUNTIME_DIR=/run/user/1000` (owned, 0700) is accepted.
 - **Verify:** unit (pure layout), integration (symlink and mode)
-- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::socket_precedence`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::socket_precedence`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked`; `crates/zookeepr/tests/launch.rs::a_runtime_dir_resolving_under_wslg_is_rejected_by_the_daemon`
 - **Source:** D45; ROADMAP S5 gate, M1.D1; RS review D45 note
 - **Milestone:** M0
 
@@ -591,7 +591,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-13 · The production `systemd-run` invocation targets the right instance
 - **Statement:** With a user systemd instance, the launcher starts unit `zookeepr-core-<instance8>-<ver>-<hash8>`. A variable `ZOOKEEPR_TEST_CALLER_ONLY=1` set in the caller is absent from the daemon's `/proc/<pid>/environ`; the allowlisted keys are present with the resolved values. `systemctl --user show -p KillMode <unit>` prints `KillMode=control-group`. Two isolated `ZOOKEEPR_HOME`s of the same build run at once with distinct unit names and socket paths. A fingerprinted sentinel real home is unchanged. In a distro without systemd, the `setsid` path passes the same instance checks.
 - **Verify:** integration (needs user systemd), plus wsl (automatable) with and without systemd
-- **Test:** `crates/zookeepr/tests/launch_systemd.rs::systemd_service_env_and_unit_isolated`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr-testkit/tests/int_isolation.rs::same_basename_homes_map_to_distinct_instances`; `crates/zookeepr-testkit/tests/journeys/e2e_17.rs::e2e_17_isolation` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/launch_systemd.rs::systemd_service_env_and_unit_isolated`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr-testkit/tests/int_isolation.rs::same_basename_homes_map_to_distinct_instances`; `crates/zookeepr-testkit/tests/journeys/e2e_17.rs::e2e_17_isolation`; `crates/zookeepr/tests/launch_systemd.rs::the_setsid_path_passes_the_same_instance_checks`
 - **Source:** D10, D52; ROADMAP S5 gate; RA-F4; RA-F11
 - **Milestone:** M0
 

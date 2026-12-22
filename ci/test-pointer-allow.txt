@@ -6,8 +6,6 @@
 # ---- Security
 AC-PTY-20 partial  # [8] The loaded conpty.dll's full path, the non-loading of decoy DLLs in the daemon's cwd and on PATH, and the absence of conpty_inbox from core.status warnings are not asserted.
 AC-SEC-04 partial  # [8] Nothing asserts that a broader pre-existing ACL makes the daemon refuse to serve (logged reason, `core status` exit 3), or that the default run dir gets the same ACL policy for an injected SID.
-AC-WSL-13 partial  # [6] The systemd-started daemon's /proc/<pid>/environ (caller-only variable absent, allowlisted keys with resolved values) is never asserted, and no shown test runs the instance checks over the setsid path in a distro without systemd.
-AC-WSL-06 partial  # [5] No integration test rejects a real symlink resolving under /mnt/wslg (only an injected fake does), and no test shows the daemon itself creating the state fallback run dir with mode 0700.
 AC-SEC-05 partial  # [4] that Defender stays enabled is not checked, and the manual two-account run on a physical box is not recorded
 AC-PTY-26 partial  # [3] No test asserts that the recorded command line of the spawned child runs through `cmd.exe` with `/d /s /c`; only a planner unit test checks the built string, which has `/e:ON /v:OFF` before those flags.
 
