@@ -1150,8 +1150,10 @@ job blocks the release.
   alternative, asking the installed Claude Code (`IDEAS.md`), was tried and not taken.
 - **The keyboard scrolls the visible terminal** (extends D29). `Ctrl+Shift+PageUp`/`PageDown` by a page,
   `Ctrl+Shift+Home`/`End` to the top and bottom; `Previous prompt` and `Next prompt` (OSC 133) are palette actions
-  without a chord. On the alternate screen there is no scrollback: the chord does nothing and is **not** sent to the
-  program; rebinding or `"none"` under `[keys]` gives it to the program. (agent) A page is the height less one line,
+  without a chord. On the alternate screen there is no scrollback, so the program scrolls itself: it gets the plain
+  `PageUp`, `PageDown`, `Ctrl+Home` or `Ctrl+End`, which fullscreen Claude Code and omp scroll by (first built to do
+  nothing there; the user found it broken in the test version, 2026-12-22). Prompt jumps do nothing there. Rebinding
+  or `"none"` under `[keys]` gives the program the chord itself. (agent) A page is the height less one line,
   at least one. A program that tracks the mouse gets the wheel but not these chords: they scroll the scrollback and
   send nothing, the only way to read it there. The selection stays. Prompt marks are not part of a repaint, so the
   jumps reach the prompts written since the terminal was last attached.

@@ -49,7 +49,8 @@ use crate::{
         input_hold::{HeldInput, InputHold},
         keymap::Keymap,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
-        terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, ScrollStep, Stroke},
+        scroll_step::ScrollStep,
+        terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
     },
 };
 
@@ -407,10 +408,25 @@ impl TerminalView {
         self.term.selection_format_alloc()
     }
 
-    /// Scrolls the viewport by keyboard or palette ([`ScrollStep`]); typing follows the output again.
+    /// Scrolls by keyboard or palette ([`ScrollStep`]): the viewport, which typing returns to the output, or on the
+    /// alternate screen the program itself.
     pub fn scroll_step(&mut self, step: ScrollStep, cx: &mut Context<Self>) {
-        report(self.term.scroll_viewport(step.viewport(self.grid.1)));
+        report(self.try_scroll_step(step));
         cx.notify();
+    }
+
+    fn try_scroll_step(&mut self, step: ScrollStep) -> Result<(), Error> {
+        if !self.any_mode(&terminal_input::ALT_SCREEN)? {
+            return self.term.scroll_viewport(step.viewport(self.grid.1));
+        }
+        if let Some(key) = step.program_key()
+            && !self.input_hold.is_held()
+        {
+            let mut out = Vec::new();
+            self.encode_key(&key, &mut out)?;
+            self.sink.send(&out);
+        }
+        Ok(())
     }
 
     /// Where the viewport sits in the scrollback.

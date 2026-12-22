@@ -1,7 +1,7 @@
 //! Keyboard scrolling (user decision 2026-12-22): the `scroll.*` chords and prompt jumps over a fed terminal view,
 //! and the chords through the real root and a real core.
 
-use zookeepr_app::vm::{keymap::Keymap, terminal_input::ScrollStep};
+use zookeepr_app::vm::{keymap::Keymap, scroll_step::ScrollStep};
 use zookeepr_vt::text::Scrollbar;
 
 use crate::conn::{App, Home};
@@ -36,10 +36,11 @@ fn ac_term_13_prompt_steps_jump_between_shell_prompts() {
     assert!(t.take_sent().is_empty());
 }
 
-/// AC-KEY-16: the chords are the app's, so the program receives nothing, with mouse reporting and on the alternate
-/// screen too, where nothing scrolls; typing returns to the output; a chord bound to `"none"` is the program's.
+/// AC-KEY-16: over the scrollback the chords are the app's, so the program receives nothing, with mouse reporting
+/// too; typing returns to the output. On the alternate screen the program gets the plain scroll key instead, and
+/// nothing for a prompt jump. A chord bound to `"none"` is the program's.
 #[test]
-fn ac_key_16_scroll_chords_never_reach_the_program_unless_unbound() {
+fn ac_key_16_scroll_chords_reach_only_a_fullscreen_program() {
     let mut t = open();
     t.feed(&(0..60).map(|i| format!("line {i}\r\n")).collect::<String>());
     t.feed("\x1b[?1000h\x1b[?1006h");
@@ -52,16 +53,27 @@ fn ac_key_16_scroll_chords_never_reach_the_program_unless_unbound() {
     assert!(t.take_sent().is_empty());
     t.feed("\x1b[?1000l\x1b[?1049h");
     let alternate = bar(&mut t);
-    for s in [
-        ScrollStep::PageUp,
-        ScrollStep::Top,
-        ScrollStep::PageDown,
-        ScrollStep::PreviousPrompt,
-    ] {
+    for s in [ScrollStep::PreviousPrompt, ScrollStep::NextPrompt] {
         assert_eq!(step(&mut t, s), alternate.offset, "{s:?}");
     }
+    assert!(t.take_sent().is_empty(), "no key stands for a prompt jump");
     t.driver.keys(CHORDS);
-    assert!(t.take_sent().is_empty());
+    assert!(t.take_sent().is_empty(), "the view leaves the chord itself to the app");
+    let ends = [
+        ScrollStep::PageUp,
+        ScrollStep::PageDown,
+        ScrollStep::Top,
+        ScrollStep::Bottom,
+    ];
+    for s in ends {
+        assert_eq!(step(&mut t, s), alternate.offset, "{s:?}");
+    }
+    assert_eq!(t.take_sent().concat(), b"\x1b[5~\x1b[6~\x1b[1;5H\x1b[1;5F");
+    t.feed("\x1b[?1049l");
+    for s in ends {
+        step(&mut t, s);
+    }
+    assert!(t.take_sent().is_empty(), "back on the normal screen");
 
     let keys = [("scroll.page_up".to_owned(), "none".to_owned())].into();
     let (keymap, warnings) = Keymap::from_config(&keys, []);

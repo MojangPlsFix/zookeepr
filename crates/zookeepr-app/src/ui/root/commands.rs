@@ -22,8 +22,8 @@ use crate::vm::env_chooser::{Chooser, Command};
 use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
 use crate::vm::palette::{Mode, Palette};
+use crate::vm::scroll_step::ScrollStep;
 use crate::vm::tabs::{self as tabs_vm, Move};
-use crate::vm::terminal_input::ScrollStep;
 
 impl RootView {
     /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
