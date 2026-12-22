@@ -37,13 +37,13 @@ fn child_probe() {
         // not-a-skip: this is the re-executed child's half
         return;
     }
-    init(Path::new("state")).expect("init");
+    init(Path::new("state"), None).expect("init");
     tracing::warn!("zk-warn-line");
     tracing::info!("zk-info-line");
     tracing::debug!("zk-debug-line");
     let caught = std::panic::catch_unwind(|| panic!("zk-panic-sentinel"));
     assert!(caught.is_err());
-    assert!(init(Path::new("state")).is_err(), "a second init is refused");
+    assert!(init(Path::new("state"), None).is_err(), "a second init is refused");
 }
 
 /// Runs the child in `cwd` with `ZOOKEEPR_LOG` = `filter`; returns its `app.log` and stderr.

@@ -33,14 +33,15 @@ fn errors(inst: &Instance) -> Vec<Value> {
 
 /// The planted words in the kept files and in `printed`.
 fn assert_clean(state: &Path, printed: &str) {
-    for name in ["errors.json", "errors.json.bak"] {
-        let text = fs::read_to_string(state.join(name)).unwrap_or_default();
+    let kept = fs::read_to_string(state.join("errors.json")).expect("errors.json");
+    let before = fs::read_to_string(state.join("errors.json.bak")).ok();
+    for text in [Some(kept.as_str()), before.as_deref(), Some(printed)]
+        .into_iter()
+        .flatten()
+    {
         for word in PLANTED {
-            assert!(!text.contains(word), "{name} holds {word}: {text}");
+            assert!(!text.contains(word), "{word} is in: {text}");
         }
-    }
-    for word in PLANTED {
-        assert!(!printed.contains(word), "printed {word}: {printed}");
     }
 }
 

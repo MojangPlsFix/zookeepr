@@ -194,6 +194,12 @@ path = "tests/fast_applog.rs"
 name = "app_log"
 path = "tests/app_log.rs"
 
+# The app's kept errors (AC-ERR-01, 02, 05): real log, file and process ends in re-executed children.
+[[test]]
+name = "app_errors"
+path = "tests/app_errors.rs"
+required-features = ["gui"]
+
 # The bridge job (M1.T13, AC-CORE-34, Windows): flags, bridges die with the app, the daemon survives.
 [[test]]
 name = "windows_job"

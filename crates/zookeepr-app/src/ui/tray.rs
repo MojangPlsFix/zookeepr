@@ -392,7 +392,7 @@ impl TrayApp {
                 let _ = this.update(cx, |this, _| this.window = Some(handle));
             }
             Err(e) => {
-                eprintln!("zookeepr-app: cannot open the window: {e:#}");
+                tracing::error!(error = %format_args!("{e:#}"), "cannot open the window");
                 cx.update(|cx| cx.quit());
             }
         })

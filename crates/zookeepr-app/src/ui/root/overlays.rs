@@ -169,7 +169,7 @@ impl RootView {
     /// Before a palette or dialog opens over nothing: its invoker, the chrome focus stop that has focus (`None`
     /// for the terminal).
     pub(super) fn note_invoker(&mut self, window: &Window, cx: &Context<Self>) {
-        if self.palette.is_none() && self.dialog.is_none() && self.skills.is_none() {
+        if self.palette.is_none() && self.dialog.is_none() && !self.page_open() {
             self.invoker = self.chrome_focus(window, cx);
         }
     }

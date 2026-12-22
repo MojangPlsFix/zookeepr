@@ -19,6 +19,8 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 
+use crate::errors::KeepLayer;
+
 /// The app log file inside the app state dir.
 pub const LOG_FILE: &str = "app.log";
 /// The single rotated generation.
@@ -176,11 +178,12 @@ impl std::fmt::Display for LogError {
 impl std::error::Error for LogError {}
 
 /// App logging: `<state_dir>/app.log` (rotated), `ZOOKEEPR_LOG` over an `info` default, panic hook.
-pub fn init(state_dir: &Path) -> Result<(), LogError> {
+/// Its errors go to `keep` too.
+pub fn init(state_dir: &Path, keep: Option<KeepLayer>) -> Result<(), LogError> {
     let file = RotatingFile::open(state_dir).map_err(LogError::Io)?;
     let spec = std::env::var(FILTER_VAR).ok();
     let (filter, rejected) = parse_filter(spec.as_deref(), DEFAULT);
-    tracing::subscriber::set_global_default(subscriber(file, filter)).map_err(|_| LogError::AlreadySet)?;
+    tracing::subscriber::set_global_default(subscriber(file, filter).with(keep)).map_err(|_| LogError::AlreadySet)?;
     install_panic_hook();
     if let Some(value) = rejected {
         tracing::warn!("ignoring invalid {FILTER_VAR}={value:?}; using {DEFAULT}");
@@ -203,6 +206,7 @@ pub fn install_panic_hook() {
             "panicked: {}",
             panic_message(info.payload()),
         );
+        crate::errors::flush();
     }));
 }
 

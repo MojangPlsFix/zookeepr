@@ -16,10 +16,11 @@ use std::mem::{size_of, zeroed};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command};
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 use std::sync::LazyLock;
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
@@ -29,9 +30,38 @@ use windows_sys::Win32::System::JobObjects::{
     QueryInformationJobObject, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, OpenThread, PROCESS_QUERY_LIMITED_INFORMATION, ResumeThread,
-    THREAD_SUSPEND_RESUME,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, OpenProcessToken, OpenThread,
+    PROCESS_QUERY_LIMITED_INFORMATION, ResumeThread, THREAD_SUSPEND_RESUME,
 };
+
+/// The logon session this process runs in: a number that no two logons since the boot share.
+pub fn logon_session() -> io::Result<u64> {
+    let mut token: HANDLE = null_mut();
+    // SAFETY: the pseudo handle of this process is always valid, and `token` receives a handle.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call above succeeded, so this is a new handle owned only here.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    // SAFETY: an all-zero TOKEN_STATISTICS is valid.
+    let mut stats: TOKEN_STATISTICS = unsafe { zeroed() };
+    let (size, mut written) = (size_of::<TOKEN_STATISTICS>() as u32, 0);
+    // SAFETY: `stats` is a live TOKEN_STATISTICS of the given size, and `written` a live u32.
+    let ok = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenStatistics,
+            (&raw mut stats).cast(),
+            size,
+            &raw mut written,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let id = stats.AuthenticationId;
+    Ok(u64::from(id.HighPart.cast_unsigned()) << 32 | u64::from(id.LowPart))
+}
 
 /// The limits of the bridge job.
 pub const BRIDGE_LIMITS: u32 = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
@@ -198,6 +228,13 @@ mod tests {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         command
+    }
+
+    #[test]
+    fn the_logon_session_stays_the_same() {
+        let id = logon_session().unwrap();
+        assert_ne!(id, 0);
+        assert_eq!(logon_session().unwrap(), id);
     }
 
     #[test]

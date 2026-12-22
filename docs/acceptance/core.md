@@ -311,12 +311,25 @@ Status: planning, 2026-12-14. Scope: daemon lifecycle (**CORE**), wire protocol 
 | AC-ENV-22 | Recipes never inherit a terminal's instance: every `just` recipe runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, with every `PATH` entry equal to that bin dir removed (other entries kept in order); `ci/dev-launch.ps1` (`ci/win.sh launch`) starts the app the same way. | integration | `ci/tests/dogfood_env.sh`; `crates/zookeepr-testkit/tests/dogfood.rs::dogfood_check` | Agent decisions 2026-12-20 (dogfooding) | M5 |
 | AC-ENV-23 | A running instance keeps its run dir: without `ZOOKEEPR_SOCKET` and `ZOOKEEPR_HOME`, when `core.json.run_dir` is another dir than rules (3) and (4) of AC-ENV-04 give, passes their owner and mode check, and a core or a PTY holder listens there, the socket is `<run_dir>/core.sock`; once neither does, or when others may enter that dir, those rules decide (agent decision 2026-12-22). | integration | `crates/zookeepr/tests/fast_layout_fs.rs::a_running_instance_keeps_its_run_dir` | D45 | M5 |
 
+## ERR — errors kept on this computer, `zookeepr errors`
+
+What the window shows of them is AC-ERR-05 and AC-ERR-06 in [`docs/ui/ACCEPTANCE.md`](../ui/ACCEPTANCE.md).
+
+| ID | Statement | Verify | Test | Source | M |
+|---|---|---|---|---|---|
+| AC-ERR-01 | Every error-level event of the core and of the app, a panic included, is a line of `core.log` or `app.log` and is kept in the same state dir (`errors.json`, `app-errors.json`), also when the process ends right after it. The app prints nothing to stderr or stdout instead: `clippy::print_stderr` and `print_stdout` fail the build, and each exception gives its reason. | int; e2e; static | `crates/zookeepr/tests/fast_layout_log.rs`, `crates/zookeepr/tests/cli_errors.rs`, `crates/zookeepr-app/tests/app_errors.rs`, E2E-35 | ROADMAP Alpha 3 | M5 |
+| AC-ERR-02 | An error that happens again is one entry with its count, first and last time and latest build; a time or a process id in its text makes no other error. Each file holds at most 100 errors, the one seen longest ago leaves first. It is versioned like every state file; changes by the core, the app and the CLI at the same time lose nothing. | unit; e2e | `crates/zookeepr-proto/src/errors/tests.rs`, `crates/zookeepr/src/errors/files.rs`, E2E-35 | ROADMAP Alpha 3 | M5 |
+| AC-ERR-03 | `zookeepr errors` lists the errors of the environment's core and of the app, the latest first, each with the log lines around its last time; `--json` gives them in the envelope; `--clear` empties both lists, `.bak` files included, and an open window's list. It reads the files, so it works with no core running, starts none and exits 0 with nothing kept. | unit; int; e2e | `crates/zookeepr/src/cli/errors_tests.rs`, `crates/zookeepr/tests/cli_errors.rs`, E2E-35 | ROADMAP Alpha 3 | M5 |
+| AC-ERR-04 | With a project name, a prompt, a token, an account and a home path planted in what goes wrong, none is in `errors.json`, `app-errors.json`, the text and JSON of `zookeepr errors` or a prefilled report: the home is `~`, zookeepr's dirs are `<state>` and the like, other paths and quoted values are left out, and text of git, a program or the user is only in the log. | unit; int; e2e | `crates/zookeepr-proto/src/errors/tests.rs`, `crates/zookeepr/src/errors/log_lines.rs`, `crates/zookeepr/tests/cli_errors.rs`, `crates/zookeepr-app/tests/app_errors.rs`, E2E-35 | ROADMAP Alpha 3 | M5 |
+| AC-ERR-07 | In a WSL distro `zookeepr errors` also lists the errors of the Windows app, which sends them to each connected distro's core (`errors.app`) when they change; clearing the list in one environment empties the app's own too. | int | `crates/zookeepr/tests/cli_errors.rs` | ROADMAP Alpha 3 | M5 |
+
 ---
 
 ## Coverage
 
 | Decision | AC IDs | Notes |
 |---|---|---|
+| Agent decision 2026-12-22 (errors) | AC-ERR-01 to AC-ERR-04, AC-ERR-07 | AC-ERR-05 and AC-ERR-06 are in `docs/ui/ACCEPTANCE.md`. |
 | D6 | AC-CORE-01, AC-CORE-02, AC-CORE-41, AC-CORE-42 | |
 | D8 | AC-CORE-01, AC-PROTO-17, AC-PROTO-24, AC-PROTO-25, AC-PROTO-33, AC-PROTO-42 | Query replies with no GUI (DA/DSR/7501 probe) are the VT area in `terminal-wsl.md`. |
 | D9 | AC-CORE-38, AC-CORE-39, AC-PROTO-37, AC-PROTO-38, AC-PROTO-39, AC-PROTO-41, AC-PROTO-42, AC-PROTO-46, AC-PERSIST-20, AC-PERSIST-21, AC-PERSIST-23, AC-ENV-15 | Rendering, fonts and the environment rail are in `docs/ui/`. Snapshot use for stopped envs is the PROJ area. |
@@ -345,6 +358,7 @@ Spec gaps found while writing these criteria. Each criterion below picks one rea
 | Test file | ACs | Created by (ROADMAP) |
 |---|---|---|
 | `crates/zookeepr-testkit/tests/dogfood.rs`, `ci/tests/dogfood_env.sh` | AC-ENV-21, AC-ENV-22, AC-CLI-44 (e2e part) | dogfooding (2026-12-20) |
+| `crates/zookeepr-proto/src/errors/tests.rs`, `crates/zookeepr/src/errors/*.rs`, `crates/zookeepr/src/cli/errors_tests.rs`, `crates/zookeepr/tests/cli_errors.rs`, `crates/zookeepr-app/tests/app_errors.rs` | AC-ERR-01 to AC-ERR-04, AC-ERR-07 | Alpha 3 |
 | `crates/zookeepr-proto/tests/frame_codec.rs` | AC-PROTO-01 to AC-PROTO-04 | M1.D4 |
 | `crates/zookeepr-proto/tests/envelope.rs` (+ `tests/fixtures/envelope/proto1/*.json`) | AC-PROTO-06, AC-PROTO-10, AC-PROTO-12, AC-PROTO-13 | M1.D4 |
 | `crates/zookeepr-proto/tests/layout.rs` | AC-ENV-01, AC-ENV-02, AC-ENV-04 to AC-ENV-06, AC-ENV-08, AC-ENV-10, AC-ENV-12, AC-ENV-14, AC-ENV-15 | M1.D1 (AC-ENV-15 extended in M2.D2) |

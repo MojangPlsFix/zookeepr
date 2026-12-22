@@ -9,10 +9,10 @@ use super::editing;
 use super::flows;
 use super::search::SESSION_GOTO;
 use super::{
-    CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH, PROJECT_ADD, PROJECT_MOVE_DOWN,
-    PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_MOVE_LEFT,
-    TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP,
-    WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
+    CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH, PROJECT_ADD,
+    PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, SKILLS_OPEN,
+    TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE,
+    WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
 };
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
@@ -22,6 +22,7 @@ use crate::vm::env_chooser::{Chooser, Command};
 use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
 use crate::vm::palette::{Mode, Palette};
+use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::scroll_step::ScrollStep;
 use crate::vm::tabs::{self as tabs_vm, Move};
 
@@ -51,8 +52,8 @@ impl RootView {
             return true;
         }
         if let Some(step) = ScrollStep::from_action(id) {
-            // The skills page covers the terminal: there is no visible one to scroll.
-            if self.skills.is_none()
+            // The skills page and the error list cover the terminal: there is no visible one to scroll.
+            if !self.page_open()
                 && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
             {
                 view.update(cx, |view, cx| view.scroll_step(step, cx));
@@ -78,7 +79,14 @@ impl RootView {
             }
             CONFIG_OPEN => match AppConfig::get(cx).config_path() {
                 Ok(path) => cx.open_with_system(&path),
-                Err(e) => tracing::error!("config.open: {e}"),
+                Err(e) => {
+                    tracing::error!(shown = true, error = %e, "the config file cannot be opened");
+                    self.notice = Some(Notice::new(
+                        NoticeKind::Error,
+                        format!("Could not open the config file: {e}"),
+                    ));
+                    cx.notify();
+                }
             },
             CONFIG_RELOAD => {
                 if AppConfig::reload(cx, Trigger::Action) {
@@ -104,6 +112,7 @@ impl RootView {
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
             SKILLS_OPEN => self.open_skills(window, cx),
+            ERRORS_OPEN => self.open_errors(window, cx),
             USAGE_REFRESH => self.reload_usage(),
             CORE_STOP => self.open_dialog(quit_stop_dialog(), window, cx),
             TAB_NEW => {
@@ -153,6 +162,7 @@ impl RootView {
             | PANEL_RESET_WIDTH
             | PANEL_RESET_SECTIONS
             | PROJECT_ADD
+            | ERRORS_OPEN
             | LOGS_OPEN => true,
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),

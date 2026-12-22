@@ -128,6 +128,8 @@ must_exclude = [
   "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font bytes, hashes and licence table (data, tested by hash checks)
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
+  "crates/zookeepr-app/src/errors.rs",     # IO shell: the app's kept errors (log layer, file, run note); decisions in zookeepr-proto and vm/errors.rs
+  "crates/zookeepr-app/src/run_sys.rs",    # platform reads: the login or boot the app runs in
   "crates/zookeepr-app/src/open_path.rs",  # file manager spawn IO shell; decision in reveal_plan.rs
   "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs
   "crates/zookeepr-app/src/e2e_control/**",    # its query snapshot (IO shell over the app state)

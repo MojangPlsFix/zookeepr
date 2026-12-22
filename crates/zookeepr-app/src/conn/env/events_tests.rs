@@ -209,10 +209,7 @@ fn a_failed_worktree_list_shows_the_projects() {
         id: list,
         reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("nope")),
     }));
-    assert_eq!(
-        c.on_item(link, err, 3),
-        [Update::Projects, Update::Failed("nope".into())]
-    );
+    assert_eq!(c.on_item(link, err, 3), [Update::Projects]);
     assert_eq!(c.projects().len(), 1);
 }
 

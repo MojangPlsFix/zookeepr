@@ -81,8 +81,8 @@ fn the_errors_come_with_their_log() {
         place: String::new(),
         ..error("it ended", 1_738_324_920_000)
     };
-    home.keep(CORE_FILE, core.clone());
-    home.keep(APP_FILE, app.clone());
+    home.keep(CORE_FILE, core);
+    home.keep(APP_FILE, app);
     let state = &home.layout.state;
     let line = |at: &str, level: &str, text: &str| format!("2025-01-31T12:0{at}.000000Z {level:>5} main x: {text}\n");
     fs::write(state.join("core.log.1"), line("0:59", "INFO", "before")).unwrap();

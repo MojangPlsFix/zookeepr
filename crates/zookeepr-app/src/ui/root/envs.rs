@@ -12,6 +12,7 @@ use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser::{self, Command, EnvOp};
 use crate::vm::palette::{Mode, Palette};
 use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
+use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::wsl_id;
 
 impl RootView {
@@ -213,6 +214,7 @@ impl RootView {
                     }
                 }
             }
+            RailAction::OpenErrors => self.open_errors(window, cx),
             RailAction::OpenSettings => {
                 let items = actions::settings_items(&self.keymap, &|id| self.handles(id, cx));
                 self.open_palette(Palette::open(Mode::Settings, items), window, cx);
@@ -290,10 +292,17 @@ impl RootView {
         }
     }
 
-    pub(super) fn open_logs(&self, cx: &mut Context<Self>) {
+    pub(super) fn open_logs(&mut self, cx: &mut Context<Self>) {
         match crate::ui::window::state_dir() {
             Ok(dir) => cx.open_with_system(&dir),
-            Err(e) => eprintln!("zookeepr-app: ERROR no logs folder: {e}"),
+            Err(why) => {
+                tracing::error!(shown = true, error = why, "no logs folder");
+                self.notice = Some(Notice::new(
+                    NoticeKind::Error,
+                    format!("Could not open the logs folder: {why}"),
+                ));
+                cx.notify();
+            }
         }
     }
 }

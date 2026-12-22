@@ -169,6 +169,13 @@ pub fn config_paths() -> Result<ConfigPaths, String> {
     Ok(ConfigPaths::new(&config, &state))
 }
 
+/// Starts keeping this process's errors beside its log in `state`.
+pub fn keep_errors(state: &Path) -> crate::errors::KeepLayer {
+    let config = config_paths().ok();
+    let config = config.as_ref().and_then(|paths| paths.file().parent());
+    crate::errors::start(state, config.unwrap_or(Path::new("")), || Box::new(StdUiFs))
+}
+
 fn unix_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -178,7 +185,7 @@ pub fn load_ui_state(state_dir: &Path) -> (UiState, UiStore, Source) {
     let mut store = UiStore::new(Box::new(StdUiFs), state_dir, std::process::id());
     let loaded = store.load(unix_secs());
     for problem in &loaded.problems {
-        eprintln!("zookeepr-app: ERROR {problem}");
+        tracing::error!(problem, "the window state was not loaded whole");
     }
     (loaded.state, store, loaded.source)
 }
@@ -257,22 +264,22 @@ pub fn login_location() -> Option<Location> {
 /// Makes the login registration follow `want` for the running executable; problems are logged.
 pub fn reconcile_login(want: bool) {
     let Some(at) = login_location() else {
-        eprintln!("zookeepr-app: ERROR start at login: no HOME to place the autostart entry in");
+        tracing::error!("start at login: no HOME to place the autostart entry in");
         return;
     };
     let exe = match std::env::current_exe().map(|p| p.into_os_string().into_string()) {
         Ok(Ok(exe)) => exe,
         _ => {
-            eprintln!("zookeepr-app: ERROR start at login: the executable path is not valid Unicode");
+            tracing::error!("start at login: the executable path is not valid Unicode");
             return;
         }
     };
     match autostart::reconcile(&mut LoginStore, OS, &at, want, &exe) {
         Ok(Step::Foreign) => {
-            eprintln!("zookeepr-app: WARN start at login: {at:?} is not zookeepr's own entry; left unchanged")
+            tracing::warn!("start at login: {at:?} is not zookeepr's own entry; left unchanged")
         }
         Ok(_) => {}
-        Err(e) => eprintln!("zookeepr-app: ERROR start at login ({at:?}): {e}"),
+        Err(error) => tracing::error!(%error, ?at, "start at login could not be set"),
     }
 }
 
@@ -497,7 +504,7 @@ fn log_reload(reload: &Reload) {
                 tracing::warn!("{warning}");
             }
         }
-        Reload::Failed(e) => tracing::error!("{e}; the previous settings stay in force"),
+        Reload::Failed(e) => tracing::warn!("{e}; the previous settings stay in force"),
     }
 }
 
@@ -609,15 +616,15 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
             Ok(Instance::Secondary) if background => std::process::exit(0),
             Ok(Instance::Secondary) => second_launch(),
             Err(e) => {
-                eprintln!(
-                    "zookeepr-app: ERROR {}: {e}; running without the single-instance lock",
-                    dir.display()
-                );
+                tracing::error!(error = %e, "running without the single-instance lock");
                 None
             }
         },
         Err(_) => None,
     };
+    if lock.is_some() {
+        crate::errors::begin_run(crate::run_sys::session());
+    }
     // A launch that opens the window creates GPUI first and asks for windowed explicitly: the platform then
     // creates the GPU device on a thread (~250 ms on NVIDIA, D25a) while the app loads its state below.
     let early = (!background).then(|| {
@@ -626,7 +633,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     let loaded = match &dir {
         Ok(dir) => Some(load_ui_state(dir)),
         Err(e) => {
-            eprintln!("zookeepr-app: ERROR no state dir, window state is not persisted: {e}");
+            tracing::error!(error = e, "no state dir, the window state is not kept");
             None
         }
     };
@@ -643,7 +650,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     let icon = match tray_sys::start(mark, mailbox.sink()) {
         Ok(icon) => icon,
         Err(e) => {
-            eprintln!("zookeepr-app: ERROR tray icon: {e}; closing the window quits");
+            tracing::error!(error = %e, "no tray icon, closing the window quits");
             None
         }
     };
@@ -667,7 +674,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     application.run(move |cx: &mut App| {
         cx.set_global(mark);
         if let Err(e) = fonts::register(cx) {
-            eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
+            tracing::error!(error = %format_args!("{e:#}"), "the embedded fonts did not load");
         }
         if let Some(toasts) = toasts {
             Toasts::install_platform(cx, toasts);
@@ -695,6 +702,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         crate::ui::root::follow_distros(&root, cx);
         cx.set_global(Main(app));
     });
+    crate::errors::end_run();
     // Held until the app exits.
     drop(lock);
 }
@@ -704,7 +712,8 @@ fn second_launch() -> ! {
     match instance::activate(&native_launch(), instance::ACTIVATE_TIMEOUT) {
         Ok(_) => std::process::exit(0),
         Err(e) => {
-            eprintln!("zookeepr-app: ERROR another zookeepr-app is running and could not be activated: {e}");
+            tracing::error!(error = %e, "another zookeepr-app is running and could not be activated");
+            crate::errors::flush();
             std::process::exit(1)
         }
     }

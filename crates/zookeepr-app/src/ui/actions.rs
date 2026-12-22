@@ -119,6 +119,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("config.open", "Open config", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
     def("skills.open", "Manage agent skills", Ctx::Global),
+    def("errors.open", "Show errors", Ctx::Global),
     def("logs.open", "Open logs folder", Ctx::Global),
     def("core.stop", "Quit and stop all terminals", Ctx::Global),
 ];
@@ -286,6 +287,7 @@ mod tests {
             notes: Default::default(),
             usage: Vec::new(),
             search: None,
+            errors: 0,
         })
         .envs;
         let keymap = Keymap::defaults();

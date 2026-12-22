@@ -229,6 +229,13 @@ fn a_crash_is_told_by_its_place() {
     ] {
         assert_eq!(at(location), want);
     }
+    let mut ended = Raw::at("panic", Some("crates/zookeepr-app/src/errors.rs"), Some(1));
+    ended.field("message", "it ended".into());
+    let kept = keeper().keep(&ended, 0);
+    assert_eq!(
+        (kept.message.as_str(), kept.place.as_str(), kept.crash),
+        ("it ended", "", true)
+    );
     assert_eq!(
         Raw::at("x", Some("crates/zookeepr/build.rs"), None).place,
         "crates/zookeepr/build.rs"
@@ -284,6 +291,31 @@ fn equal_errors_are_counted() {
     // One that comes late (a flush after another process wrote) keeps the newer time.
     add(&mut errors, error("a", 1));
     assert_eq!((errors[0].count, errors[0].first_ms, errors[0].last_ms), (5, 1, 9));
+}
+
+/// AC-ERR-02: a time or a process id in the text makes no other error, a code or a line does; the latest text stays.
+#[test]
+fn a_long_number_makes_no_other_error() {
+    let mut errors = Vec::new();
+    for message in [
+        "kept as ui.json.corrupt-1797975912",
+        "kept as ui.json.corrupt-1797975913",
+        "code 10054",
+        "code 10061",
+        "kept as ui.json.corrupt-179797x5913",
+    ] {
+        add(&mut errors, error(message, 1));
+    }
+    let kept: Vec<_> = errors.iter().map(|e| (e.message.as_str(), e.count)).collect();
+    assert_eq!(
+        kept,
+        [
+            ("kept as ui.json.corrupt-1797975913", 2),
+            ("code 10054", 1),
+            ("code 10061", 1),
+            ("kept as ui.json.corrupt-179797x5913", 1),
+        ]
+    );
 }
 
 /// AC-ERR-02: the list is bounded; the error seen longest ago leaves.

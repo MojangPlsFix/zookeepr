@@ -4,16 +4,23 @@
 use serde_json::{Value, json};
 use zookeepr_proto::agent::AgentSpawned;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::errors::ErrorsList;
 use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
 use zookeepr_proto::model::{ProjectView, StatusView, TermState, Worktree};
 use zookeepr_proto::msg::{
-    CORE_SETTINGS, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
+    CORE_RESUME_ALL, CORE_SETTINGS, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH,
+    TERMINAL_CLOSE, TERMINAL_LIST, TerminalInfo,
 };
 use zookeepr_proto::terminal::TerminalFilePut;
-use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
+use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
-use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST};
+use super::refusal::{log_refusal, refused, unreadable};
+use super::{
+    EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TERMINAL_UPDATE, Update, WORKTREE_HIDE,
+    WORKTREE_LIST,
+};
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
@@ -23,6 +30,8 @@ use crate::vm::upgrade::{Upgrade, Welcomed};
 
 /// Why a request has no answer: its link is gone.
 const LINK_ENDED: &str = "the connection ended";
+/// Why a tab that was attached shows nothing.
+const NO_STREAM: &str = "the core opened no stream";
 
 impl EnvConn {
     /// Whether the link is subscribed and the core's first lists arrived: only then does the app get the core's
@@ -171,6 +180,11 @@ impl EnvConn {
                     self.ops.retain(|_, id| *id != response.id);
                     self.on_reply(pending, reply)
                 }
+                // The strip's own requests (`terminal.update`) are not awaited, only heard of when they fail.
+                (None, Reply::Err(err)) => {
+                    log_refusal(&Pending::Fire(TERMINAL_UPDATE), &err);
+                    refused(TERMINAL_UPDATE, &err)
+                }
                 (None, _) => Vec::new(),
             },
             DaemonMsg::Event(event) => self.on_event(event.body, now),
@@ -181,8 +195,8 @@ impl EnvConn {
     fn connect_sequence(&mut self) {
         let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
         let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-        self.request(CORE_SETTINGS, settings, Pending::Fire);
-        self.request(DISPLAY_SET, display, Pending::Fire);
+        self.request(CORE_SETTINGS, settings, Pending::Fire(CORE_SETTINGS));
+        self.request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
         self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
     }
 
@@ -204,6 +218,7 @@ impl EnvConn {
             Reply::Ok(value) => value,
             Reply::Op(_) => return Vec::new(),
             Reply::Err(err) => {
+                log_refusal(&pending, &err);
                 return match pending {
                     Pending::RestartIfIdle => self.guarded_answer(Err(&err)),
                     // The guard's refusal names the way past it; a core that is stopping is `busy` without one.
@@ -233,7 +248,7 @@ impl EnvConn {
                             return Vec::new();
                         }
                         self.plan.forget(&terminal);
-                        vec![Update::Failed(format!("attach {terminal}: {}", err.message))]
+                        refused(TERMINAL_ATTACH, &err)
                     }
                     Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
                     Pending::TerminalNew { request } | Pending::AgentSpawn { request } => {
@@ -270,11 +285,16 @@ impl EnvConn {
                     }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
-                        vec![Update::Usage, Update::Failed(format!("usage.refresh: {}", err.message))]
+                        let mut updates = vec![Update::Usage];
+                        updates.extend(refused(USAGE_REFRESH, &err));
+                        updates
                     }
                     // The project list waited for this one: the tree shows the projects without their worktrees.
-                    Pending::WorktreeList { project: None } => vec![Update::Projects, Update::Failed(err.message)],
-                    _ => vec![Update::Failed(err.message)],
+                    Pending::WorktreeList { project: None } => vec![Update::Projects],
+                    Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
+                    Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
+                    Pending::Fire(method) => refused(method, &err),
+                    _ => Vec::new(),
                 };
             }
         };
@@ -291,6 +311,7 @@ impl EnvConn {
                 }
                 self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
                 self.request(PROJECT_LIST, json!({}), Pending::ProjectList);
+                self.read_errors();
                 let mut updates = vec![Update::Subscribed, Update::Phase];
                 // The cached readings (AC-USE-21): absent from an older core, which has none to show.
                 if value.get("usage").is_some_and(|usage| self.set_usage(usage.clone())) {
@@ -332,7 +353,7 @@ impl EnvConn {
                     }
                     updates
                 }
-                Err(e) => vec![Update::Failed(format!("worktree.hide: {e}"))],
+                Err(e) => unreadable(WORKTREE_HIDE, &e),
             },
             Pending::CloseCheck { terminal } => {
                 self.set_terminals(value);
@@ -397,7 +418,8 @@ impl EnvConn {
             Pending::Attach { terminal, request } => {
                 let current = self.attach_answered(&terminal, request);
                 let Some(stream) = value.get("stream").and_then(Value::as_u64) else {
-                    return vec![Update::Failed(format!("attach {terminal}: no stream"))];
+                    tracing::error!("the answer to terminal.attach names no stream");
+                    return refused(TERMINAL_ATTACH, &ErrorBody::new(ErrorCode::Internal, NO_STREAM));
                 };
                 let stream = u32::try_from(stream).unwrap_or(0);
                 if !current || !self.plan.is_attached(&terminal) {
@@ -430,7 +452,7 @@ impl EnvConn {
             }
             Pending::Branches { project } => match serde_json::from_value(value) {
                 Ok(branches) => vec![Update::Branches { project, branches }],
-                Err(e) => vec![Update::Failed(format!("worktree.branches {project}: {e}"))],
+                Err(e) => unreadable(WORKTREE_BRANCHES, &e),
             },
             Pending::FsComplete { typed, routed } => {
                 let answers: Vec<String> = serde_json::from_value(value).unwrap_or_default();
@@ -469,7 +491,11 @@ impl EnvConn {
                 call,
                 result: serde_json::from_value(value).map_err(|e| format!("skill reply: {e}")),
             }],
-            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::Fire => Vec::new(),
+            Pending::Errors => {
+                let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
+                vec![Update::Errors(errors)]
+            }
+            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::Fire(_) => Vec::new(),
         }
     }
 
@@ -558,31 +584,6 @@ impl EnvConn {
     /// When the earliest held status is due (ms), if one is held.
     pub fn next_status_due(&self) -> Option<u64> {
         self.pace.next_due()
-    }
-
-    fn upsert_project(&mut self, view: ProjectView) {
-        self.projects.retain(|p| p.project.id != view.project.id);
-        self.projects.push(view);
-        self.projects.sort_by_key(|p| p.project.order);
-        self.sort_worktrees();
-    }
-
-    fn upsert_worktree(&mut self, worktree: Worktree) {
-        match self.worktrees.iter_mut().find(|w| w.id == worktree.id) {
-            Some(slot) => *slot = worktree,
-            None => self.worktrees.push(worktree),
-        }
-        self.sort_worktrees();
-    }
-
-    /// Project order, then worktree order; worktrees of an unknown project last.
-    fn sort_worktrees(&mut self) {
-        let projects = &self.projects;
-        let rank = |w: &Worktree| {
-            let project = projects.iter().position(|p| p.project.id == w.project);
-            (project.unwrap_or(usize::MAX), w.order)
-        };
-        self.worktrees.sort_by_key(rank);
     }
 
     fn on_event(&mut self, body: EventBody, now: u64) -> Vec<Update> {
@@ -674,6 +675,14 @@ impl EnvConn {
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
             EventBody::OpDone(done) => self.on_op_done(done),
+            EventBody::Errors(changed) => {
+                self.read_errors();
+                if changed.cleared {
+                    vec![Update::ErrorsCleared]
+                } else {
+                    Vec::new()
+                }
+            }
             EventBody::UsageChanged { readings, .. } if self.set_usage(readings.clone()) => vec![Update::Usage],
             _ => Vec::new(),
         }

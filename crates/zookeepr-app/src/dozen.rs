@@ -25,6 +25,7 @@ pub fn should_reexec(on_wsl: bool, is_set: impl Fn(&str) -> bool) -> bool {
 
 /// Re-executes the current binary without Dozen when [`should_reexec`] says so. Returns only when it did not
 /// (not WSL, a filter is set, or the exec failed, which is logged and leaves Dozen loaded).
+#[allow(clippy::print_stderr, reason = "before the log starts")]
 pub fn reexec_without_dozen() {
     #[cfg(target_os = "linux")]
     {

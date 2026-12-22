@@ -65,11 +65,22 @@ pub struct KeptError {
     pub shown: bool,
 }
 
+/// The parts of `message` that tell which error it is: a long number, as a time or a process id, differs each time.
+fn told(message: &str) -> impl Iterator<Item = &[u8]> {
+    message
+        .as_bytes()
+        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
+        .map(|part| match part {
+            [b'0'..=b'9', ..] if part.len() >= 6 => &b"0"[..],
+            _ => part,
+        })
+}
+
 /// Adds `new` to `errors`: an equal one is counted, else it joins and the longest unseen one leaves a full list.
 pub fn add(errors: &mut Vec<KeptError>, new: KeptError) {
     if let Some(old) = errors
         .iter_mut()
-        .find(|e| e.crash == new.crash && e.message == new.message)
+        .find(|e| e.crash == new.crash && told(&e.message).eq(told(&new.message)))
     {
         *old = KeptError {
             count: old.count.saturating_add(new.count),
@@ -166,9 +177,12 @@ pub struct Raw {
 impl Raw {
     /// An event at `file`:`line`; `target` is `panic` for the panic hook's.
     pub fn at(target: &str, file: Option<&str>, line: Option<u32>) -> Raw {
+        let crash = target == "panic";
         Raw {
-            crash: target == "panic",
+            crash,
             place: match (file, line) {
+                // The hook's own position says nothing; it names the crash's in `location`.
+                _ if crash => String::new(),
                 (Some(file), Some(line)) => code_place(&format!("{file}:{line}")),
                 (Some(file), None) => code_place(file),
                 _ => String::new(),

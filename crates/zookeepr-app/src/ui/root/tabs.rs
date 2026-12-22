@@ -5,7 +5,6 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
-use super::settle_quit;
 use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
@@ -361,7 +360,7 @@ impl RootView {
                 });
                 let progress = quit.progress();
                 s.quit = Some(quit);
-                settle_quit(s, progress, cx);
+                self.settle_quit(progress, cx);
             }
             Action::Paste { terminal, text } => {
                 if let Some(view) = s.mirrors.view(&terminal) {

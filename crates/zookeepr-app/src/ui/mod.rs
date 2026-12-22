@@ -8,6 +8,7 @@ pub mod clock;
 pub mod close_confirm;
 pub mod edit_modal;
 pub mod env_chooser;
+pub mod errors;
 #[cfg(feature = "ui-test")]
 pub mod fixture;
 pub mod fonts;

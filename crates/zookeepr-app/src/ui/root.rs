@@ -79,6 +79,8 @@ mod e2e_facts;
 /// The Edit modal's actions, keys and saves (M2.U5).
 mod editing;
 mod envs;
+/// The kept errors: the count at the gear and the list.
+mod errors;
 mod flows;
 mod keys;
 mod layout;
@@ -166,12 +168,13 @@ const CONFIG_OPEN: &str = "config.open";
 const CONFIG_RELOAD: &str = "config.reload";
 const LOGS_OPEN: &str = "logs.open";
 const SKILLS_OPEN: &str = "skills.open";
+const ERRORS_OPEN: &str = "errors.open";
 const CORE_STOP: &str = "core.stop";
 /// The grid an attach asks for before the terminal area was laid out.
 const DEFAULT_GRID: (u16, u16) = (80, 24);
 /// The banner row above the terminal (`metrics.strip.height`).
 const BANNER_HEIGHT: f32 = 32.0;
-/// `terminal.update` ids start here, apart from the connection's own request ids (results are not used).
+/// `terminal.update` ids start here, apart from the connection's own request ids (only a refusal is heard).
 const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 /// The chrome's zoom level (`UI zoom: N %`, `ui.json` `zoom`): the rail, the panel and the tab strip scale their
@@ -245,7 +248,7 @@ impl TabUpdates {
         if let Some(wire) = self.wire.borrow().as_ref() {
             let id = self.next.get();
             self.next.set(id + 1);
-            wire.request(id, "terminal.update", params);
+            wire.request(id, crate::conn::env::TERMINAL_UPDATE, params);
         }
     }
 }
@@ -351,25 +354,33 @@ fn discovered(id: &str, cx: &gpui::App) -> EnvState {
         .map_or(EnvState::Connected, |d| d.state)
 }
 
-/// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
-fn record_stop(s: &mut Session, env: usize, result: StopResult, cx: &mut Context<RootView>) {
-    let id = s.envs[env].spec.id.clone();
-    if let Some(progress) = s.quit.as_mut().map(|q| q.record(&id, result)) {
-        settle_quit(s, progress, cx);
-    }
-}
-
-/// Acts on where the quit-and-stop stands: exits, or ends it and stays open when a core did not stop.
-fn settle_quit(s: &mut Session, progress: QuitProgress, cx: &mut Context<RootView>) {
-    match progress {
-        QuitProgress::Exit => cx.quit(),
-        QuitProgress::Failed(failed) => {
-            s.quit = None;
-            for (env, why) in failed {
-                eprintln!("zookeepr-app: ERROR {env} did not stop: {why}");
-            }
+impl RootView {
+    /// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
+    fn record_stop(&mut self, env: usize, result: StopResult, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let id = s.envs[env].spec.id.clone();
+        if let Some(progress) = s.quit.as_mut().map(|q| q.record(&id, result)) {
+            self.settle_quit(progress, cx);
         }
-        QuitProgress::Waiting => {}
+    }
+
+    /// Acts on where the quit-and-stop stands: exits, or ends it and stays open, saying which core did not stop.
+    fn settle_quit(&mut self, progress: QuitProgress, cx: &mut Context<Self>) {
+        match progress {
+            QuitProgress::Exit => cx.quit(),
+            QuitProgress::Failed(failed) => {
+                if let Some(s) = self.session.as_mut() {
+                    s.quit = None;
+                }
+                let shown = self.window.is_some();
+                for (env, why) in &failed {
+                    tracing::error!(shown, env, detail = why, "a core did not stop");
+                }
+                self.notice = Some(crate::vm::remove::not_stopped(&failed));
+                cx.notify();
+            }
+            QuitProgress::Waiting => {}
+        }
     }
 }
 
@@ -411,6 +422,8 @@ pub struct RootView {
     dialog: Option<Entity<ConfirmView>>,
     /// The open Agent skills page (M3.U12).
     skills: Option<Entity<SkillsView>>,
+    /// The kept errors and their open list.
+    errors: errors::Errors,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
     /// Where the rows of the open search go.

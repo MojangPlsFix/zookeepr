@@ -14,10 +14,7 @@ use super::editing;
 use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
-use super::{
-    DEFAULT_GRID, RootView, Session, TAB_UPDATE_IDS, TabUpdates, UiZoom, bind_text_keys, discovered, record_stop,
-    to_u16,
-};
+use super::{DEFAULT_GRID, RootView, Session, TAB_UPDATE_IDS, TabUpdates, UiZoom, bind_text_keys, discovered, to_u16};
 use crate::conn::env::{EnvConn, EnvSpec, Update};
 use crate::conn::{Inbox, Incoming};
 use crate::ui::projects::ProjectsView;
@@ -120,6 +117,7 @@ impl RootView {
             palette: None,
             dialog: None,
             skills: None,
+            errors: super::errors::Errors::watch(cx),
             chooser: None,
             search: None,
             start_prompt: None,
@@ -358,7 +356,7 @@ impl RootView {
             return;
         }
         if let Err(e) = s.envs[env].connect(&s.inbox, now) {
-            eprintln!("zookeepr-app: ERROR {e}");
+            tracing::error!(error = e, "a connection did not start");
             self.schedule_retry(env, cx);
         }
     }
@@ -435,6 +433,8 @@ impl RootView {
                 self.refresh_phase(window, cx);
             }
             Update::Subscribed => {
+                self.send_app_errors(Some(env));
+                let Some(s) = self.session.as_mut() else { return };
                 if selected {
                     *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
                 }
@@ -513,11 +513,10 @@ impl RootView {
                 }
             }
             Update::TerminalNewFailed { request, message } => {
-                eprintln!("zookeepr-app: {message}");
                 if let Some(pending) = s.pending.take(env, request) {
                     // The notice belongs to the selected environment (cleared when another is selected).
-                    if pending.agent && selected {
-                        self.notice = Some(crate::vm::remove::spawn_failed(&message));
+                    if selected {
+                        self.notice = Some(crate::vm::remove::spawn_failed(pending.agent, &message));
                     }
                     self.drop_pending(vec![pending], window, cx);
                 }
@@ -575,7 +574,7 @@ impl RootView {
                 }
                 self.flows_lost();
             }
-            Update::Stopped(result) => record_stop(s, env, result, cx),
+            Update::Stopped(result) => self.record_stop(env, result, cx),
             Update::Activate(target) => self.activate(Focus::activate(env, target), window, cx),
             Update::FocusRequested(target) => self.activate(Focus::requested(env, target), window, cx),
             Update::CloseChecked(id) => {
@@ -589,7 +588,14 @@ impl RootView {
                 }
             }
             Update::Skill { call, result } => self.skills_answer(env, call, result, cx),
-            Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            Update::Refused(notice) => {
+                if selected {
+                    self.notice = Some(notice);
+                    cx.notify();
+                }
+            }
+            Update::Errors(errors) => self.env_errors(env, errors, cx),
+            Update::ErrorsCleared => self.clear_app_errors(cx),
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
             // OS notifications (M3.U9); the attention badges follow the status records instead.
             update @ (Update::Notify(_) | Update::Attention(_)) => {
@@ -706,6 +712,7 @@ impl RootView {
             usage: self.usage_inputs(cx),
             host: super::native_host(cx),
             search: self.rail_search(),
+            errors: self.errors.unseen(),
         };
         let model = RailModel::build(&input);
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));

@@ -244,7 +244,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | Region | Ids |
 |---|---|
 | Window | `window.root`, `tooltip` |
-| Rail | `rail`, `rail.env:<env-id>` (`native`, `wsl:Ubuntu`, `wsl:Arch`), `rail.env.badge:<env-id>`, `rail.search` (panel hidden), `rail.usage:<claude\|codex\|copilot>`, `rail.usage.value:<provider>`, `rail.config` |
+| Rail | `rail`, `rail.env:<env-id>` (`native`, `wsl:Ubuntu`, `wsl:Arch`), `rail.env.badge:<env-id>`, `rail.search` (panel hidden), `rail.usage:<claude\|codex\|copilot>`, `rail.usage.value:<provider>`, `rail.errors`, `rail.errors.count`, `rail.config` |
 | Panel | `panel`, `panel.head`, `panel.head.hide`, `panel.search`, `panel.tree.header.filter`, `panel.filter`, `panel.filter.input`, `panel.attention`, `panel.attention.row:<t-id>`, `panel.attention.row.lead:<t-id>`, `panel.attention.row.glyph:<t-id>`, `panel.attention.row.time:<t-id>`, `panel.attention.more`, `panel.tree`, `panel.tree.row:<p-\|g-\|w-id>`, `panel.tree.row.chevron:<id>`, `panel.tree.row.icon:<p-\|g-id>`, `panel.tree.row.glyph:<w-id>`, `panel.tree.row.name:<id>`, `panel.tree.row.branch:<w-id>`, `panel.tree.row.git:<w-id>`, `panel.tree.row.actions:<id>`, `panel.tree.empty`, `panel.tree.add_project`, `panel.agents`, `panel.agents.row:<t-id>`, `panel.agents.row.lead:<t-id>`, `panel.agents.row.glyph:<t-id>`, `panel.agents.row.time:<t-id>`, `panel.agents.more`, `panel.notice:<kind>` |
 | Section headers | `panel.attention.header`, `panel.tree.header`, `panel.agents.header` |
 | Tab strip | `tabs`, `tabs.worktree` (collapsed panel), `tabs.show_panel`, `tabs.tab:<t-id>`, `tabs.tab.icon:<t-id>`, `tabs.tab.title:<t-id>`, `tabs.tab.glyph:<t-id>`, `tabs.tab.close:<t-id>`, `tabs.add`, `tabs.drag`, `tabs.ctl:<min\|max\|close>` |
@@ -255,6 +255,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | Dialog | `dialog`, `dialog.scrim`, `dialog.title`, `dialog.body`, `dialog.btn:<cancel\|action>` |
 | Usage | `usage.popover`, `usage.popover.ago`, `usage.popover.refresh`, `usage.provider:<p>`, `usage.line:<p>.<window>` (`five_hour`, `weekly`, `weekly_sonnet`, `premium`) |
 | Panel resize | `panel.resize` (the drag handle over the panel's right hairline; not a focus stop), `panel.split:<attention\|agents>` (the section splitters: the band in the gap above the Projects header and the Agents top hairline; not focus stops) |
+| Errors | `errors.page`, `errors.row:<n>`, `errors.report:<n>`, `errors.clear`, `errors.logs`, `errors.none` |
 | Agent skills page | `skills.page`, `skills.env:<env-id>`, `skills.row:<env-id>:<claude\|agents>`, `skills.row.status:<env-id>:<target>`, `skills.row.action:<env-id>:<target>`, `skills.notice:<env-id>` (stopped environment). Provisional until `docs/mockups/skills-page.html` is final |
 
 - Implementation: `fn ui_id<E: IntoElement>(el: E, id: impl Into<SharedString>) -> impl IntoElement` returns `Tracked<E>`, a thin `Element` that delegates `request_layout`/`prepaint`/`paint` to the child.

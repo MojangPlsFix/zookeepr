@@ -67,6 +67,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-os-reduced-motion` | `c3-main` | M3 | Fake platform reports OS reduced motion; `ui.reduce_motion = false`; at +2 s the OS setting turns off. |
 | `s-spinner-steps` | `c3-main` | M3 | The focused window's turning working glyph: its animated sprite and captures at +125, +333, +500 and +1000 ms. |
 | `s-unfocused` | `c3-main` | M1 | Window visible but unfocused. |
+| `s-errors` | `c3-main` | M5 | Fake daemon keeps errors (`errors.list`) or refuses a request; click `rail.errors`. |
 | `s-minimized` | `c3-main` | M1 | Window minimized. |
 | `s-tray-only` | `c3-main` | M1 | Window closed to tray (zero windows); fake daemons keep emitting events. |
 | `s-no-tray-host` | `c3-main` | M1 | Linux with no StatusNotifierItem host; then the window is closed. |
@@ -592,6 +593,13 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-STATE-25 | A stopped environment's panel shows its cached tree (`pkgbuilds › main` in `s-wsl-stopped`) in `colors.muted` without git counters. Split from AC-STATE-06. | `s-wsl-stopped` | probe, unit | PLAN §States, D9, D42, M2.D2 | M2 |
 | AC-STATE-26 | Reload config on focus: when the window gains focus and the mtime of `config.toml` differs from the last load, the app reloads it; with an unchanged mtime a focus event reloads nothing; the palette action `Reload config` (id `config.reload`) reloads regardless. A reload applies changed `[keys]` (the new chord reaches its action and the palette chord labels follow, AC-PAL-07) and `[environments] hidden` (AC-RAIL-22) without a restart; an unparsable file keeps the previous settings in force (derived). | `s-config-reload` | interact, unit | PLAN §config, PLAN §Palette (`Reload config`), D29 | M1 |
 
+### ERR · Errors
+
+| ID | Statement | Scenario | Verify | Source | Milestone |
+|---|---|---|---|---|---|
+| AC-ERR-05 | An action that fails says so in the notice line of the tab area, what could not be done and why. An error in the background, and a last run of the app that crashed or was ended, raise a count: `rail.errors` (a `colors.error` icon and the number, `copy.rail_badge_overflow` above 9) directly above `rail.config`, tooltip `copy.tooltip_errors`. A click, or the palette's `Show errors`, opens the list; the count goes, also at the next start, until something new happens. | `s-errors` | interact, unit | ROADMAP Alpha 3 | M5 |
+| AC-ERR-06 | `errors.page` lists the app's errors and those of every connected environment, the latest first: `errors.row:<n>` with what happened, whose it is (app, or core and environment), how often, when, the build and the system. `copy.errors_report` opens a new GitHub issue in the browser filled in with exactly that, at most 2000 bytes long, and sends nothing itself. `copy.errors_clear` empties the list, which then shows `copy.errors_none`. Every button works with the keyboard; `Escape` closes. | `s-errors` | interact, unit | ROADMAP Alpha 3 | M5 |
+
 ### PERF · UI idle and animation cost
 
 | ID | Statement | Scenario | Verify | Source | Milestone |
@@ -836,13 +844,14 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | KEY | 7 | 4 | 3 | 0 | 0 | 14 | 1 |
 | A11Y | 3 | 0 | 1 | 0 | 7 | 11 | 0 |
 | STATE | 17 | 2 | 4 | 0 | 2 | 25 | 1 |
+| ERR | 0 | 0 | 0 | 0 | 2 | 2 | 0 |
 | PERF | 6 | 1 | 3 | 0 | 2 | 12 | 0 |
 | COPY | 9 | 2 | 2 | 1 | 0 | 14 | 0 |
-| **All** | 135 | 98 | 78 | 27 | 23 | 361 | 9 |
+| **All** | 135 | 98 | 78 | 27 | 25 | 363 | 9 |
 
 New in the 2026-12-14 fix-up (appended; no existing ID renumbered): AC-TYPE-15, AC-RAIL-18–21, AC-PANEL-32–41, AC-TABS-20–21, AC-STAT-15, AC-PAL-24–25, AC-MODAL-38, AC-TRAY-26, AC-KEY-15, AC-STATE-22–25, AC-COPY-13–14. Each "Split from" note names the criterion whose later-milestone part it carries.
 
-Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 370 (361 active, 9 withdrawn).
+Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 372 (363 active, 9 withdrawn).
 
 Scope review (2026-12-14), no ID renumbered. Withdrawn: AC-TOK-13, AC-TABS-11, AC-STAT-11, AC-USAGE-12, AC-PAL-20, AC-TRAY-22, AC-KEY-09, AC-STATE-19. New, appended: AC-RAIL-22, AC-TREE-24, AC-TABS-22, AC-TABS-23, AC-TABS-24, AC-STAT-16, AC-PAL-26, AC-STATE-26.
 
