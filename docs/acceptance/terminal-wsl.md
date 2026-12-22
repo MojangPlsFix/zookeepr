@@ -1074,7 +1074,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-SHELL-19 · Stale terminal variables are stripped
-- **Statement:** The daemon is launched with `TERM_PROGRAM=vscode`, `TERM_PROGRAM_VERSION=1.0`, `TMUX=/tmp/t,1,0`, `TMUX_PANE=%1`, `WT_SESSION=x`, `WT_PROFILE_ID=y`, `VTE_VERSION=7000`, `KITTY_WINDOW_ID=1`, `KITTY_PID=2`, `GHOSTTY_RESOURCES_DIR=/g` and `GHOSTTY_BIN_DIR=/h`. A new terminal's env contains no variable named `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` or `GHOSTTY_*`, and `TERM_PROGRAM`/`TERM_PROGRAM_VERSION` hold zookeepr's values. On Windows, a daemon started from inside Windows Terminal (`WT_SESSION` set) gives terminals without `WT_SESSION`.
+- **Statement:** The daemon is launched with `TERM_PROGRAM=vscode`, `TERM_PROGRAM_VERSION=1.0`, `TMUX=/tmp/t,1,0`, `TMUX_PANE=%1`, `WT_SESSION=x`, `WT_PROFILE_ID=y`, `VTE_VERSION=7000`, `KITTY_WINDOW_ID=1`, `KITTY_PID=2`, `GHOSTTY_RESOURCES_DIR=/g` and `GHOSTTY_BIN_DIR=/h`. A new terminal's env contains no variable named `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` or `GHOSTTY_*`, and `TERM_PROGRAM`/`TERM_PROGRAM_VERSION` hold zookeepr's values. On Windows, a daemon started from inside Windows Terminal (`WT_SESSION` set) gives terminals without `WT_SESSION`, and `PSModulePath` is dropped too: inherited from a PowerShell 7 it keeps Windows PowerShell from its own modules, and each PowerShell builds its own when it is absent (agent decision 2026-12-22). The app removes it for its bridges, WSL included.
 - **Verify:** integration (secondary: windows)
 - **Test:** `crates/zookeepr/tests/fast_spawn.rs::stale_vars_stripped`
 - **Source:** D22; PLAN §Terminal environment

@@ -206,7 +206,9 @@ pub struct EnvFacts<'a> {
 
 /// Whether `name` is a stale terminal variable that never reaches a terminal: `TERM_PROGRAM*`, `TMUX*`,
 /// `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`, and an outer terminal's `OSC7577_TOKEN`
-/// (every terminal gets its own, User decisions 2026-12-20) (PLAN §Terminal environment).
+/// (every terminal gets its own, User decisions 2026-12-20) (PLAN §Terminal environment). On Windows also
+/// `PSModulePath`: a PowerShell 7 that started zookeepr puts its own modules first there, which Windows PowerShell
+/// cannot load; without it every PowerShell finds its own.
 pub fn is_stripped(os: Os, name: &str) -> bool {
     ["TERM_PROGRAM", "TMUX", "KITTY_", "GHOSTTY_"]
         .iter()
@@ -214,6 +216,7 @@ pub fn is_stripped(os: Os, name: &str) -> bool {
         || ["WT_SESSION", "WT_PROFILE_ID", "VTE_VERSION", "OSC7577_TOKEN"]
             .iter()
             .any(|wanted| os.is(name, wanted))
+        || os == Os::Windows && os.is(name, "PSModulePath")
 }
 
 /// `base` with its `PATH` replaced by `login_path`, the PATH the user's login shell reported (probed once per

@@ -87,7 +87,9 @@ fn ac_key_16_scroll_chords_move_the_visible_terminal() {
     let mut home = Home::new();
     let mut app = App::open(&home);
     app.connected(&mut home);
-    app.new_tab_and_run("seq 1 200; echo end", "end");
+    // PowerShell on Windows, the login shell elsewhere.
+    let count = if cfg!(windows) { "1..200" } else { "seq 1 200" };
+    app.new_tab_and_run(&format!("{count}; echo end"), "end");
     let bottom = viewport(&mut app);
     let page = bottom.len - 1;
     let mut to = |keys: &str| {

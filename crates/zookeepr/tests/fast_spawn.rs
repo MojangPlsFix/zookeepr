@@ -129,6 +129,7 @@ fn stale_vars_stripped() {
         ("MY_TMUX", "m"),
         ("TERMINAL", "foot"),
         ("term_program", "lower"),
+        ("PSModulePath", "/m"),
         ("ZOOKEEPR_HOME", "/zk"),
     ];
     let env = Facts::new(EnvId::Native).plan(Os::Unix, &base);
@@ -143,6 +144,7 @@ fn stale_vars_stripped() {
             "MY_TMUX",
             "TERMINAL",
             "term_program",
+            "PSModulePath",
             "ZOOKEEPR_HOME",
             "PATH",
             "TERM",
@@ -173,6 +175,8 @@ fn windows_env_names_ignore_case() {
             ("Path", r"C:\Windows;C:\Tools"),
             ("wt_session", "x"),
             ("Kitty_Pid", "1"),
+            // What a PowerShell 7 that started zookeepr leaves behind.
+            ("PSMODULEPATH", r"C:\Program Files\PowerShell\Modules"),
             ("Term", "cygwin"),
             ("zookeepr_socket", "old"),
             ("SystemRoot", r"C:\Windows"),
