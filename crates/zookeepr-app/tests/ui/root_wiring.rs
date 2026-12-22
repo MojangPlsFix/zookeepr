@@ -21,6 +21,7 @@ use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp};
 use zookeepr_app::vm::conn_state::Phase;
+use zookeepr_app::vm::distro_list::Registered;
 use zookeepr_app::vm::keymap::{Chord, Key, KeyLayout};
 use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
@@ -520,5 +521,6 @@ impl ConfigFs for MemFs {
     }
 }
 
+mod distros;
 pub(crate) mod through_root;
 use through_root::config;

@@ -614,7 +614,7 @@ criteria and mockup with it.
   uninstall and `agent hooks remove` leave the hook in the user's own Codex folder and do not say so.
 - [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
   that kills its core leaves the PTY holder running.
-- [ ] The WSL item [below](#wsl-systems-added-while-zookeepr-runs).
+- [x] The WSL item [below](#wsl-systems-added-while-zookeepr-runs).
 
 ### Alpha 4: update agents before their sessions come back
 
@@ -673,7 +673,7 @@ the PC is off. Comes before the browser companion (user, 2026-12-22); D2 changes
 
 #### WSL systems added while zookeepr runs
 
-- [ ] A distro installed or removed while the app runs appears in or leaves the rail without a restart, and is never booted
+- [x] A distro installed or removed while the app runs appears in or leaves the rail without a restart, and is never booted
   by the check (D37). Today discovery runs only at the app's start.
 
 #### Browser companion

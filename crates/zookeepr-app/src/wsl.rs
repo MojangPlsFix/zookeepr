@@ -5,6 +5,7 @@
 //! `wsl_sys` behind [`WslHost`]. Discovery never boots a distro: the registry read spawns nothing, the
 //! fallback only runs `wsl.exe -l -q` (after the WSL service is confirmed to exist), and running state is
 //! `wsl.exe -l --running -q`, requested explicitly by the caller (app start, chooser open), never polled (D37).
+//! While the app runs, [`watch_app`] reports the registrations again after each change of the registry key.
 //!
 //! The path helpers are derived from Herdr's `wsl.rs` (`guest_path`, `host_path_with`, `decode_output`).
 //!
@@ -13,6 +14,7 @@
 
 use std::fmt;
 
+use crate::vm::distro_list::Registered;
 use crate::vm::{rail, wsl_id};
 
 #[cfg(windows)]
@@ -94,7 +96,15 @@ pub struct LxssKey {
     /// `DistributionName`; a subkey without one is not a usable registration.
     pub name: Option<String>,
     pub version: Option<u32>,
+    /// `State`, a `LxssDistributionState` of WSL's `wslservice.idl`.
+    pub state: Option<u32>,
+    /// `RunOOBE`: 1 from `wsl --install` until the distro's first-run setup ended.
+    pub run_oobe: Option<u32>,
 }
+
+/// `State` of a registration that is not (or no longer) a distro, which `wsl -l` leaves out too: installing (3),
+/// uninstalling (4).
+const UNFINISHED_STATES: [u32; 2] = [3, 4];
 
 /// The enumerated `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss` key.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -193,11 +203,12 @@ pub fn parse_list_verbose(bytes: &[u8]) -> Vec<VerboseEntry> {
 }
 
 /// Registrations from an enumerated `Lxss` key; the default distro first, then registry order.
-/// Subkeys without a `DistributionName` are skipped.
+/// Subkeys without a `DistributionName` are skipped, and ones still installing or uninstalling.
 pub fn registrations(lxss: &Lxss) -> Vec<Distro> {
     let mut distros: Vec<Distro> = lxss
         .subkeys
         .iter()
+        .filter(|key| !key.state.is_some_and(|s| UNFINISHED_STATES.contains(&s)))
         .filter_map(|key| {
             let name = key.name.as_deref().filter(|n| !n.is_empty())?;
             let is_default = lxss
@@ -291,6 +302,34 @@ pub fn discover(host: &impl WslHost, hidden: &[String]) -> Discovery {
         },
     }
 }
+
+/// The installed registrations a running app follows ([`Registered`]), `docker-desktop*` left out; `None` when
+/// `Lxss` cannot be read, which says nothing about what is registered. Spawns nothing.
+pub fn registered(host: &impl WslHost) -> Option<Vec<Registered>> {
+    let lxss = host.read_lxss()?;
+    let distros = visible(registrations(&lxss), &[]);
+    Some(
+        distros
+            .into_iter()
+            .filter_map(|d| {
+                let guid = d.guid?;
+                let setting_up = lxss.subkeys.iter().any(|k| k.guid == guid && k.run_oobe == Some(1));
+                Some(Registered {
+                    name: d.name,
+                    guid,
+                    setting_up,
+                })
+            })
+            .collect(),
+    )
+}
+
+#[cfg(windows)]
+pub use wsl_sys::watch_app;
+
+/// Off Windows there are no registrations to watch.
+#[cfg(not(windows))]
+pub fn watch_app(_report: impl Fn(Vec<Registered>) + Send + 'static) {}
 
 /// The rail's view of discovered distros (`RailInput::distros`): `Running` is usable (`Connected`); `Stopped`
 /// and `Unknown` are `Stopped`, since finding out would mean booting it (D37).

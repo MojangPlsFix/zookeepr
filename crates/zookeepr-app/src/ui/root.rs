@@ -70,6 +70,8 @@ use crate::vm::ui_state::{UiState, UiStore};
 
 mod agents;
 mod commands;
+/// WSL distros installed or unregistered while the app runs (D37).
+mod distros;
 /// The E2E invariant checker's facts (`$.facts`, testing/E2E.md §2.6).
 #[cfg(feature = "test-hooks")]
 mod e2e_facts;
@@ -100,6 +102,7 @@ mod usage;
 /// The terminal zoom pill.
 mod zoom;
 
+pub use distros::follow_distros;
 pub use toasts::Toasts;
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
@@ -428,6 +431,8 @@ pub struct RootView {
     /// `config [terminal]`'s font (size and line height), followed on reload (M1.U8).
     font: TerminalFont,
     session: Option<Session>,
+    /// A registry reading that arrived before the session started.
+    registrations: Option<Vec<crate::vm::distro_list::Registered>>,
     /// The window the root is shown in; `None` while tray-only (M1.U23).
     window: Option<AnyWindowHandle>,
     /// The subscriptions bound to that window, dropped with it.

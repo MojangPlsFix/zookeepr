@@ -223,6 +223,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-RAIL-20 | `rail.search` opens the palette in Go to session mode, and its tooltip reads exactly `copy.tooltip_go_to_session`. Split from AC-RAIL-13 and AC-RAIL-15. | `c3-main` | interact | D26, D29, D30b, R15, M3.U11 | M3 |
 | AC-RAIL-21 | With the panel collapsed the rail keeps the same `rail.usage:*` buttons with identical bounds and values. Split from AC-RAIL-16. | `c3-collapsed` | layout | D26, D51, M4.U4 | M4 |
 | AC-RAIL-22 | Hiding distros: an environment id listed in `config.toml` `[environments] hidden` (here `wsl:Arch`) has no `rail.env:*` button, no Agent skills section, and no rows in the Agents list, Attention, Go to project or Go to session, and adds nothing to a badge or to the window-title count; no connection or distro start is attempted for it. A reload that shows a distro again asks whether it runs at that moment (one `wsl.exe -l --running -q`) and connects it only on a positive answer; a failed or empty answer leaves it stopped, whatever was found at app start. `docker-desktop` and `docker-desktop-data` are never listed even when `hidden` is empty. | `s-hidden-distro` | unit, layout | D37, PLAN §config [environments] | M1 |
+| AC-RAIL-23 | Distros while the app runs: a distro registered then gets a `rail.env:*` button without a restart and connects only if it runs (one `wsl.exe -l --running -q`); a stopped one stays stopped and is never booted, a hidden one and `docker-desktop*` as in AC-RAIL-22, and one in its first-run setup is asked only once that ends. An unregistered one loses its button, lists and Agents, Attention and search rows; if selected, the native environment is shown; its link ends and nothing reconnects. A name registered again with another GUID is a new distro with no cached lists. All of this also with the window closed to the tray. | `s-wsl-stopped` | interact, unit | D37, DECISIONS 2026-12-22 (distros while the app runs) | M5 |
 
 ### PANEL · Panel: head, filter, sections, attention, agents, width; Agent skills page
 
@@ -792,7 +793,7 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | D33a | Worktree sources and reuse | AC-WT-02, AC-WT-04, AC-WT-07, AC-WT-08, AC-WT-09, AC-WT-11, AC-WT-13 |
 | D34 | No setup scripts; UI creates open a shell tab, agents by quick launch (user, 2026-12-14) | AC-WT-05, AC-WT-06, AC-TABS-25 |
 | D35 | Safe worktree removal | AC-MODAL-38 |
-| D37 | Stopped distros never boot implicitly | AC-PAL-18, AC-PANEL-38, AC-STATE-06, AC-RAIL-22 |
+| D37 | Stopped distros never boot implicitly | AC-PAL-18, AC-PANEL-38, AC-STATE-06, AC-RAIL-22, AC-RAIL-23 |
 | D38 | OSC 7501 status | AC-PANEL-23 |
 | D39 | Status display | AC-RAIL-07, AC-TABS-18, AC-STAT-09, AC-STAT-10, AC-STAT-14, AC-STAT-16 |
 | D41 | Auto-resume, safe mode | AC-STAT-08, AC-STATE-14, AC-STATE-21, AC-STATE-22 |

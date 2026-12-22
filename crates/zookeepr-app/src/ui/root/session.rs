@@ -131,6 +131,7 @@ impl RootView {
             _key_layout: key_layout,
             font,
             session: None,
+            registrations: None,
             window: None,
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
@@ -257,7 +258,8 @@ impl RootView {
             _pump: pump,
         });
         self.add_distro_envs(cx);
-        self.open_snapshots(0, cx);
+        let count = self.session.as_ref().map_or(0, |s| s.envs.len());
+        self.open_snapshots(0..count, cx);
         let Some(s) = self.session.as_mut() else { return };
         // The environment selected when the app last ran, while it is listed (AC-RAIL-19).
         s.selected = self.ui.start_env(s.envs.iter().map(|e| e.spec.id.as_str()));
@@ -273,11 +275,14 @@ impl RootView {
             self.spawn_link(env, cx);
         }
         self.show_layout(cx);
+        if let Some(now) = self.registrations.take() {
+            self.distros_registered(now, cx);
+        }
     }
 
     /// Every discovered distro gets a connection, hidden ones included, so a reload that shows one again can
     /// select it; one without a deployed core (M1.W2) never connects.
-    fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
         let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let Some(config) = cx.try_global::<AppConfig>() else {
             return;
@@ -329,7 +334,8 @@ impl RootView {
         }
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_distro_envs(cx);
-        self.open_snapshots(known, cx);
+        let count = self.session.as_ref().map_or(0, |s| s.envs.len());
+        self.open_snapshots(known..count, cx);
         self.follow_hidden(cx);
         self.refresh_rail(cx);
         cx.notify();

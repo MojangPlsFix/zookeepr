@@ -415,6 +415,19 @@ impl EnvConn {
         updates
     }
 
+    /// The environment left (its distro was unregistered): none of its lists or readings stay, so a distro
+    /// registered under the same name starts empty. The link number stays, so what an old link still queued is
+    /// never read as a new one's.
+    pub fn forget(&mut self) {
+        let link_no = self.link_no;
+        let spec = EnvSpec {
+            launch: None,
+            ..self.spec.clone()
+        };
+        *self = EnvConn::new(self.index, spec, self.settings.clone(), self.display.clone());
+        self.link_no = link_no;
+    }
+
     /// The number of the current link: what its items carry, so older links' are dropped.
     #[cfg(feature = "ui-test")]
     pub fn link_no(&self) -> u64 {

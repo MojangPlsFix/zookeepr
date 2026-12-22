@@ -28,6 +28,8 @@ fn key(guid: &str, name: &str, version: u32) -> LxssKey {
         guid: guid.to_owned(),
         name: Some(name.to_owned()),
         version: Some(version),
+        state: Some(1),
+        run_oobe: None,
     }
 }
 
@@ -171,21 +173,51 @@ fn subkeys_without_a_name_are_skipped() {
         default_guid: None,
         subkeys: vec![
             LxssKey {
-                guid: GUID1.into(),
                 name: None,
-                version: Some(2),
+                ..key(GUID1, "Ubuntu", 2)
             },
-            LxssKey {
-                guid: GUID2.into(),
-                name: Some(String::new()),
-                version: None,
-            },
+            key(GUID2, "", 2),
             key(GUID4, "Debian", 2),
         ],
     };
     let r = registrations(&lxss);
     assert_eq!(r.len(), 1);
     assert_eq!(r[0].name, "Debian");
+}
+
+/// AC-WSL-59: a registration still installing or uninstalling is not a distro yet, at start and later; the
+/// readings of a running app leave `docker-desktop*` out, say which distros are in their first-run setup, spawn
+/// nothing, and say nothing when the key cannot be read.
+#[test]
+fn readings_list_installed_registrations_only() {
+    let with = |guid, name, state, run_oobe| LxssKey {
+        state,
+        run_oobe,
+        ..key(guid, name, 2)
+    };
+    let host = FakeHost {
+        lxss: Some(Lxss {
+            default_guid: None,
+            subkeys: vec![
+                with(GUID1, "Installing", Some(3), Some(1)),
+                with(GUID2, "Uninstalling", Some(4), None),
+                with(GUID3, "docker-desktop", Some(1), None),
+                with(GUID4, "Fresh", Some(1), Some(1)),
+                with(GUID5, "Old", None, Some(0)),
+            ],
+        }),
+        ..FakeHost::default()
+    };
+    let read = registered(&host).expect("a readable key");
+    let got: Vec<(&str, &str, bool)> = read
+        .iter()
+        .map(|r| (r.name.as_str(), r.guid.as_str(), r.setting_up))
+        .collect();
+    assert_eq!(got, [("Fresh", GUID4, true), ("Old", GUID5, false)]);
+    let ids: Vec<String> = discover(&host, &[]).distros.iter().map(Distro::env_id).collect();
+    assert_eq!(ids, ["wsl:Fresh", "wsl:Old"]);
+    assert!(host.spawns.borrow().is_empty());
+    assert_eq!(registered(&FakeHost::default()), None);
 }
 
 #[test]

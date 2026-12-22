@@ -1143,3 +1143,11 @@ job blocks the release.
 - **Release notes are short** **[user]**: they start with "In short", at most six plain bullets, then one line per change
   (AC-BUILD-30, AC-PKG-06). Changes collect as one file each in `changes/`, so parallel branches never conflict in
   `CHANGELOG.md` (agent). The test report is no longer part of the notes; a pre-release still says what was not tested.
+- **WSL distros installed or unregistered while the app runs appear in or leave the rail** **[user]**, without a
+  restart and without being booted by the check (D37). The app watches the registration
+  (`HKCU\…\Lxss`) with a registry change notification, which costs nothing while idle (D15) (agent). A new distro
+  behaves as one a config reload shows again: asked whether it runs, connected only on a positive answer. A gone one
+  takes its cached tree, tabs and agent rows with it; its `envs/` file stays on disk, unused, and a name registered
+  again has a new GUID and starts empty (agent). Registrations still installing or uninstalling are not listed, also
+  at app start. One whose first-run setup of `wsl --install` has not ended is listed stopped and asked once the setup
+  ends, so its core is never started as root (agent).
