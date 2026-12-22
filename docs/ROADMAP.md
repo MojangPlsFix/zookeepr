@@ -516,6 +516,15 @@ criteria and mockup with it.
   neutral below 80 %, the blocked colour from 80 %, the error colour from 90 %, as the values today. With
   `show_remaining` the bar shows what is left, like the number. No animation; the number stays, so the bar is never the
   only cue.
+- [ ] **Claude usage without touching the Claude login** (user, who wants no risk for their account; amends D48, D50).
+  Anthropic says developers may not "collect, store, or intermediate" Claude sign-ins
+  (https://code.claude.com/docs/en/legal-and-compliance, read 2026-12-22), and `/api/oauth/usage` is undocumented. So
+  `[usage.claude] poll` becomes `false` by default: the credential file is then not read and nothing is sent, also by the
+  reload button. Claude's numbers come from its documented status line alone (`rate_limits`).
+  - The popover says how old the reading is and that it updates while Claude runs in zookeepr; without one it says that a
+    Claude session brings it, never an error.
+  - Who turns polling on sees what it does and that Anthropic may not allow it, in the settings page and the template.
+  - Check the same question for Codex (`wham/usage`) and Copilot from their own terms, and record the answer here.
 - [ ] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
   The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
   with the same cleaning. The status glyph and the close button keep their own tooltips.
