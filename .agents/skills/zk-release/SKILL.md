@@ -13,8 +13,10 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 `/releases/latest/` (DECISIONS 2026-12-20, revisited at a stable 1.0).
 
 - [ ] The wave or milestone review council is finished and the release's ROADMAP items are ticked.
-- [ ] On a branch `release/<version>`: the version in `Cargo.toml` and `Cargo.lock`, and the version's section in
-      `CHANGELOG.md`. `ci/release-notes.sh <version>` must print it.
+- [ ] On a branch `release/<version>`: the version in `Cargo.toml` and `Cargo.lock`; then
+      `python3 ci/release-changes.py collect <version> <date>` writes the `CHANGELOG.md` section from `changes/`. Write its
+      `### In short` (at most six plain bullets, what the user must do first) and show it to the user.
+      `ci/release-notes.sh <version>` must print the notes.
 - [ ] `just lint`, `just notices-check`, `just licenses-check`, `just installers-check`, `just icons-check`.
 - [ ] Manual and `human-pending` evidence is in `docs/checklists/release-evidence.md`. Budget misses stay visible in
       `docs/perf.md`.

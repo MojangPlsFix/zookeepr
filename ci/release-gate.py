@@ -17,8 +17,8 @@ Both gates judge the nightly run of the tagged commit SHA (`gh`, GH_TOKEN and GH
     WSL2-only tests run on the user's PC (`just win-e2e-wsl2`), whose result is the git note WSL2_NOTES of SHA
     (fetched from origin): a stable tag needs a `pass` record of SHA, a pre-release without one passes with a warning
     in its release notes, and a `fail` record (or one of another commit) fails every tag. Writes DIR/e2e-report.md
-    (the gate result over the nightly's report) and DIR/notes-e2e.md (its "Test report" section of the release body,
-    within GitHub's body limit).
+    (the gate result over the nightly's report) and DIR/notes-e2e.md (its line of the release body: the result, a link
+    and the warning, never the report).
   - mutants: a run qualifies when every shard job `shard (k)` succeeded (a shard with missed mutants succeeds: the
     ratio judges them) and its artifacts hold every `mutants-shard-k` (the shard count is read from the nightly
     workflow). They are downloaded to DIR/shards; ci/mutants-report.sh `--full-tree`, the one place the 90 %
@@ -43,8 +43,6 @@ REQUIRED_E2E = ("e2e-linux-full", "e2e-windows-full", "e2e-wsl", "int-linux-full
 # The local WSL2 run's record (ci/win.sh wsl2-record): JSON with `commit` and `result` (`pass` | `fail`).
 WSL2_NOTES = "refs/notes/e2e-wsl2"
 EVENTS = ("schedule", "workflow_dispatch")
-# GitHub caps a release body at 125 000 characters; the changelog section and the install notes take the rest.
-NOTES_LIMIT = 100_000
 APPEAR_POLLS = 60
 APPEAR_SECONDS = 5
 
@@ -152,17 +150,6 @@ def decide(runs: list, sha: str, judge) -> tuple:
     return ("fail", done[0], verdicts[done[0]["databaseId"]])
 
 
-def truncate_report(text: str, limit: int, link: str) -> str:
-    """text cut at a line boundary to fit `limit` characters, with a pointer to the full file when it was cut."""
-    if len(text) <= limit:
-        return text
-    tail = f"\n\n… cut at {limit:,} characters; the full e2e-report.md is the `e2e-gate` artifact of {link}\n"
-    room = max(limit - len(tail), 0)
-    cut = text[:room]
-    nl = cut.rfind("\n")
-    return (cut[:nl] if nl > 0 else cut) + tail
-
-
 def e2e_header(sha: str, run: dict, verdict: dict, wsl2: dict, prerelease: bool) -> str:
     rows = [f"| `{g}` | {s} | {d} |" for g, (s, d) in verdict["groups"].items()]
     rows.append(f"| WSL2 record (`just win-e2e-wsl2`) | {wsl2['state']} | {wsl2['detail']} |")
@@ -182,9 +169,13 @@ def wsl2_note() -> str:
             "this pre-release was published without a WSL2 record (`just win-e2e-wsl2`).")
 
 
-def e2e_notes(header: str, report: str, evidence_url: str) -> str:
-    body = "### Test report\n\n" + header.replace("## e2e-gate", "#### e2e-gate", 1) + "\n" + report
-    return truncate_report(body, NOTES_LIMIT, evidence_url).rstrip("\n") + "\n"
+def e2e_notes(wsl2: dict, evidence_url: str) -> str:
+    """The tests' line of the release body; the full report is an artifact of the run."""
+    line = f"**Tests:** all release checks passed ([run]({evidence_url}))."
+    if wsl2["state"] == "waived":
+        line += (" The steps only WSL2 has (idle shutdown, `wsl --shutdown` and recovery, systemd, WSLg) were not covered "
+                 "by automated tests for this version.")
+    return line + "\n"
 
 
 def shard_count(workflow_text: str) -> int:
@@ -298,7 +289,7 @@ def gate_e2e(sha: str, ref: str, prerelease: bool, out: Path, evidence_url: str)
         return 1
     header = e2e_header(sha, run, verdict, wsl2, prerelease)
     (out / "e2e-report.md").write_text(header + "\n" + report)
-    (out / "notes-e2e.md").write_text(e2e_notes(header, report, evidence_url))
+    (out / "notes-e2e.md").write_text(e2e_notes(wsl2, evidence_url))
     print(header)
     if not wsl2["ok"]:
         print(f"release-gate: e2e-gate FAILED: {wsl2['detail']}", file=sys.stderr)
@@ -418,14 +409,11 @@ def selftest() -> int:
     except GateError as e:
         check("does not qualify" in str(e) and "x" in str(e), f"fail message: {e}")
 
-    # report text and body limit
-    text = "".join(f"line {i}\n" for i in range(10_000))
-    cut = truncate_report(text, 1000, "URL")
-    check(len(cut) <= 1000 and cut.endswith("artifact of URL\n") and "line 0\n" in cut, f"truncate: {len(cut)}")
-    check(not cut.split("\n\n… cut")[0].endswith("line 9999") and "\nline " in cut, "cut at a line")
-    check(truncate_report("short\n", 1000, "URL") == "short\n", "short text is kept")
-    notes = e2e_notes("## e2e-gate: passed\n", text, "URL")
-    check(len(notes) <= NOTES_LIMIT and notes.startswith("### Test report\n\n#### e2e-gate: passed"), "notes shape and limit")
+    # the release body's line and the report's header
+    waived = e2e_notes(judge_wsl2(None, "abc", True), "URL")
+    check("[run](URL)" in waived and "not covered" in waived and waived.count("\n") == 1, f"waived notes: {waived}")
+    full_notes = e2e_notes(judge_wsl2(passed.replace("s1", "abc"), "abc", False), "URL")
+    check("[run](URL)" in full_notes and "not covered" not in full_notes, f"notes: {full_notes}")
     head = e2e_header("abc", run(2), judge_e2e(full, legs), judge_wsl2(None, "abc", True), True)
     check("WARNING: the WSL2-only tests were not run" in head and "| waived |" in head, f"waiver text: {head}")
     check(head.startswith("## e2e-gate: passed"), f"a waived record passes an alpha: {head}")

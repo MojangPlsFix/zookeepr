@@ -114,7 +114,7 @@ def check_gates(lint, rel: str, jobs: dict) -> None:
         if "e2e-gate" not in [(s.get("with") or {}).get("name") for s in lint.steps_of(pub) if isinstance(s, dict)]:
             lint.err(E2E_GATE, f"{rel}: job `publish` must download the `e2e-gate` artifact")
         if "gate/notes-e2e.md" not in lint.job_runs(pub):
-            lint.err(E2E_GATE, f"{rel}: job `publish` must append gate/notes-e2e.md (the test report) to the release body")
+            lint.err(E2E_GATE, f"{rel}: job `publish` must append gate/notes-e2e.md (the tests' line and its warning) to the release body")
         downloads = [s.get("with") or {} for s in lint.steps_of(pub) if isinstance(s, dict)]
         if any(w.get("name") == "e2e-gate" and w.get("path") == "release-assets" for w in downloads):
             lint.err(E2E_GATE, f"{rel}: the e2e-gate artifact must not land in release-assets/ (the release has exactly five assets)")

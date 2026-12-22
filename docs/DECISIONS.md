@@ -360,8 +360,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   tests against freshly imported WSL2 distros and records the result for the commit (`refs/notes/e2e-wsl2`, pushed with
   the tag), plus the manual checklist M5.X4. The `e2e-gate` requires a green `e2e-wsl` for every tag and, for a stable
   tag, a passing WSL2 record of the tagged commit; a pre-release without one publishes with a warning in its release
-  notes. A failed record blocks every tag. The e2e report goes into the release body, so the release keeps its three
-  assets.
+  notes. A failed record blocks every tag. The e2e report went into the release body until 2026-12-22 (user): one line
+  with a link and the warning replaces it.
 - **Chrome icons are SVG, not icon-font glyphs** **[user]** (amends D28): the rail's Windows and Tux icons looked
   pixelated at 125–150 % display scaling because icon-font glyphs went through text rasterization. Every icon the
   chrome draws is an SVG asset painted with GPUI `svg()`, which rasterizes it at the device scale (anti-aliased),
@@ -1137,3 +1137,9 @@ job blocks the release.
   desktop shell's help, which is not worth it for one click.
 - **The terminals' `zookeepr` never takes itself for another build** when the OS does not tell it its own path, and on
   Windows runs the serving build without a job when the caller's job allows none inside it.
+
+## User decisions (2026-12-22)
+
+- **Release notes are short** **[user]**: they start with "In short", at most six plain bullets, then one line per change
+  (AC-BUILD-30, AC-PKG-06). Changes collect as one file each in `changes/`, so parallel branches never conflict in
+  `CHANGELOG.md` (agent). The test report is no longer part of the notes; a pre-release still says what was not tested.

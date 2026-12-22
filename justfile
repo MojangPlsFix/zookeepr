@@ -286,6 +286,12 @@ agent-docs:
     {{ python }} ci/agent-docs-check.py --selftest
     {{ python }} ci/agent-docs-check.py
 
+# Every changes/*.md is one short line, and product code that differs from `base` comes with one (ci/release-changes.py).
+[group('check')]
+changes-check base="origin/main":
+    {{ python }} ci/release-changes.py --selftest
+    {{ python }} ci/release-changes.py check --base {{ base }}
+
 # E2E journeys (E2E-nn…, --tier fast|full, --seed S, --repeat N, --partition P); the default tier is fast.
 [group('test')]
 e2e *args:
@@ -827,6 +833,7 @@ precheck:
     step env CI_LINT_REQUIRE_ACTIONLINT=1 just ci-lint
     step just test-policy
     step just agent-docs
+    step just changes-check
     step just e2e-coverage
     step just ui-coverage
     step just licenses-check

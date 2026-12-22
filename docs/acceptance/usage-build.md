@@ -996,6 +996,15 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** Agent decisions 2026-12-21 (commit rules); docs/RULES.md
 - **Milestone:** M5
 
+#### AC-BUILD-30 — Short release notes, one line per change
+- **Statement:**
+  - **Lines.** Each `changes/<name>.md` holds one line of at most 160 characters starting with `New:`, `Changed:`, `Fixed:` or `Internal:`. A pull request that changes product code (`crates/*/src` except the testkit, `dist/`) without adding one, or collecting them, fails.
+  - **Release.** `collect` turns the lines into the version's section of `CHANGELOG.md`, grouped by kind and without the internal ones, and deletes the files. The section starts with `### In short`, one to six bullets written by hand; `ci/release-notes.sh` fails without it.
+- **Verify:** integration (CI script)
+- **Test:** `ci/release-changes.py --selftest` (run by `.github/workflows/ci.yml::test-policy/changelog tool`); `.github/workflows/ci.yml::changes/changelog lines`
+- **Source:** User decisions 2026-12-22; docs/RULES.md
+- **Milestone:** M5
+
 ---
 
 ## PKG — artifacts, installers, autostart and icons (D55, D12, D28a)
@@ -1063,7 +1072,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-06 — Tag-driven release, gated by smoke tests
 - **Statement:**
-  - **Publishing.** Pushing tag `v0.1.0` publishes a GitHub Release with exactly `zookeepr-0.1.0-windows-x86_64.zip`, `zookeepr-0.1.0-linux-x86_64.tar.gz`, `install.ps1`, `install.sh` and `SHA256SUMS`, marked latest (never prerelease, alphas included), so `…/releases/latest/download/<asset>` names it. The body is the `0.1.0` section of `CHANGELOG.md`.
+  - **Publishing.** Pushing tag `v0.1.0` publishes a GitHub Release with exactly `zookeepr-0.1.0-windows-x86_64.zip`, `zookeepr-0.1.0-linux-x86_64.tar.gz`, `install.ps1`, `install.sh` and `SHA256SUMS`, marked latest (never prerelease, alphas included), so `…/releases/latest/download/<asset>` names it. The body is the `0.1.0` section of `CHANGELOG.md` (AC-BUILD-30), the install requirements and one line on the tests: a link to the run, and for a pre-release without a WSL2 record what was not covered. The full test report stays an artifact of the run.
   - **Gating.** If any smoke step fails (`--version`: `zookeepr <ver>+<hash8>` (AC-CLI-15) and `zookeepr-app <ver>`, with `<ver>` the tag's version; `--smoke`, the `vcruntime140` import check, AC-PKG-01/04 manifests, the one-line install of AC-PKG-28), no release is created.
   - **Secrets.** The workflow uses no secret other than `GITHUB_TOKEN`, so v1 ships unsigned.
 - **Verify:** integration (release workflow on a throwaway tag `v0.0.0-rc.test` in a fork); manual (the first real tag)
@@ -1580,7 +1589,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D12 | Packaging and autostart only | AC-PKG-09, AC-PKG-13, AC-PKG-17, AC-PKG-18, AC-PKG-19, AC-PKG-20, AC-PKG-21, AC-BUD-05 | Tray menu and close-to-tray behaviour are in the UI areas. The isolated-mode autostart location (`<h>/autostart/`) and the `--background` flag are proposed here; PLAN fixes only the behaviour. |
 | D16 | Toolchain pins and link mode | AC-BUILD-01, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-15, AC-BUILD-16, AC-BUD-13 | The exact Zig patch and the Windows link mode are decided in M0. The criteria test against whatever DECISIONS records. |
 | D17 | Native MSVC driven from WSL | AC-BUILD-13, AC-BUILD-17, AC-BUILD-18 | The WSL-driven path needs a Windows host, so it is manual. |
-| D18 | CI and release profile | AC-BUILD-10, AC-BUILD-11, AC-BUILD-12, AC-BUILD-14, AC-BUILD-20, AC-BUILD-27, AC-BUILD-28, AC-BUILD-29, AC-LIC-02, AC-PKG-06 | AC-BUILD-27 to 29 are the commit rules of Agent decisions 2026-12-21 (`docs/RULES.md`). |
+| D18 | CI and release profile | AC-BUILD-10, AC-BUILD-11, AC-BUILD-12, AC-BUILD-14, AC-BUILD-20, AC-BUILD-27, AC-BUILD-28, AC-BUILD-29, AC-BUILD-30, AC-LIC-02, AC-PKG-06 | AC-BUILD-27 to 29 are the commit rules of Agent decisions 2026-12-21 (`docs/RULES.md`). |
 | D18b | End-to-end and integration tests | AC-BUILD-02 (testkit membership, dev-dependency only, absent from release graphs), AC-BUILD-08 (testkit boundary rule), AC-BUILD-10 (int/e2e/nightly/weekly jobs, `e2e-gate`, no retries), AC-BUILD-19 (hook names absent from release binaries) | Whether the journeys and suites pass is measured by those tests, not by a criterion here: `docs/testing/E2E.md` §7 maps every `e2e`, `integration`, `windows` or `wsl` criterion to a journey or suite, and `just e2e-coverage` (from M2) lints that map. The flake policy (`retries = 0`, quarantine with an issue link and a 2 % cap) is enforced by `test-policy` from M2 and has no criterion of its own. The self-hosted Windows + WSL2 runner is a user action; until it exists the WSL journeys are `human-pending`. |
 | D18a | Mutation testing | AC-BUILD-21 to AC-BUILD-26 | Whether the logic tests are good (mutant kill rate on real modules) is measured by the gate itself, not by a criterion. The criteria test the gate's wiring against fixtures. "Self-validation by the implementation agent" is the Definition of done in `ACCEPTANCE.md`, a process rule with no automated form beyond the PR job. `.cargo/mutants.toml` is the path cargo-mutants reads by default; D18a's `mutants.toml` is that file. |
 | D19 | Licence and notices | AC-LIC-01, AC-LIC-02, AC-LIC-03, AC-LIC-04, AC-LIC-05, AC-LIC-08, AC-LIC-09 | — |

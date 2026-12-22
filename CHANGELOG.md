@@ -9,6 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.1.0-alpha.2] - 2026-12-22
 
+### In short
+
+- First public version, for Windows with WSL and for Linux.
+- Run Claude Code, Codex, omp and Pi side by side, sorted by project and git worktree, and see which one needs you.
+- Close the window or update zookeepr: your terminals keep running.
+- After a reboot, your agents come back in the same conversation.
+- See your Claude, Codex and Copilot limits.
+
+### Details
+
 First public alpha for Windows x64 (with WSL) and Linux x86_64. zookeepr groups Claude Code, Codex, omp
 and Pi by project and git worktree, shows which agents need input, and keeps terminals running across core updates.
 This is an alpha: keep your existing terminal available while trying it. The

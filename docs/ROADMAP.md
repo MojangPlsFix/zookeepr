@@ -594,12 +594,13 @@ criteria and mockup with it.
   the user, and stays silent when that fails. A newer version shows once as a notification and stays visible in the app
   until it is installed, with its release notes and **Update now**: download, check against `SHA256SUMS`, quit the app,
   install, start again. Terminals keep running, as in an update by hand. Nothing is installed without that click, and
-  `config.toml` and the settings page can turn the check off. Test with a fake release server, a failed and a tampered
+  `config.toml` and the settings page can turn the check off. The notice shows the release's **In short**, and so
+  does the app once after an update. Test with a fake release server, a failed and a tampered
   download, and an update with open terminals.
 - [ ] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
   and icon. Mark theirs in the window title, the tray icon and its tooltip, from the isolated `ZOOKEEPR_HOME`; a release
   in the normal home never shows it.
-- [ ] **Short changelogs that write themselves** (user). The notes of alpha 2 were 72,000 characters long: 48,000 of
+- [x] **Short changelogs that write themselves** (user). The notes of alpha 2 were 72,000 characters long: 48,000 of
   changelog and the test report `ci/release-gate.py` appends. From alpha 3:
   - the notes carry one line on the tests with a link and any waiver; the full report is an artifact of the run;
   - a release starts with **In short**: at most six lines in plain words, plus what the user has to do, if anything. Then
@@ -609,7 +610,6 @@ criteria and mockup with it.
     "nothing visible", and when a line is too long;
   - preparing a release collects the lines into `CHANGELOG.md` and removes the files; `ci/release-notes.sh` keeps
     publishing that section. An agent drafts **In short** and the user reads it before the tag;
-  - the update notice shows **In short**, and so does the app once after an update.
 - [ ] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
   uninstall and `agent hooks remove` leave the hook in the user's own Codex folder and do not say so.
 - [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
