@@ -126,6 +126,10 @@ enum Pending {
     CloseCheck {
         terminal: String,
     },
+    /// An unforced `terminal.close` of `terminal`: `busy` ends in [`Update::CloseRefused`].
+    Close {
+        terminal: String,
+    },
     /// `core.stop` of "Quit and stop all terminals".
     Stop,
     /// `worktree.create` of the new-worktree step (a long operation).
@@ -262,6 +266,8 @@ pub enum Update {
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
     CloseChecked(String),
+    /// The core kept the tab: its agent is busy, so closing it takes a confirmation.
+    CloseRefused(String),
     /// `worktree.create` ended: `worktree` was created (or, `created:false`, an existing checkout was reused).
     WorktreeCreated {
         worktree: Worktree,
@@ -390,6 +396,19 @@ impl EnvConn {
             display,
             usage: UsageStore::default(),
         }
+    }
+
+    /// The environment stops being connected (`None`) or may be again (`launch`): the current link ends as a lost
+    /// one does, and the next attempt starts fresh. The lists stay as the cache.
+    pub fn set_launch(&mut self, launch: Option<Launch>, now: u64) -> Vec<Update> {
+        let updates = if self.link.is_some() {
+            self.end_link(now)
+        } else {
+            Vec::new()
+        };
+        self.state = ConnState::new(launch.is_some());
+        self.spec.launch = launch;
+        updates
     }
 
     /// The number of the current link: what its items carry, so older links' are dropped.
@@ -572,10 +591,18 @@ impl EnvConn {
         self.live_request(TERMINAL_LIST, json!({}), pending)
     }
 
-    /// `terminal.close`: kills the program and removes the tab. The user already confirmed (or nothing needed
-    /// confirming), so it is forced past the daemon's busy-agent guard (D44, AC-CLI-25).
+    /// `terminal.close` as the user confirmed it (or for a program that ended): forced past the daemon's
+    /// busy-agent guard (D44, AC-CLI-25). Kills the program and removes the tab.
     pub fn close_terminal(&mut self, id: &str) -> bool {
         self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": true }), Pending::Fire)
+    }
+
+    /// An unconfirmed `terminal.close`: the daemon refuses it while the tab's agent is busy.
+    pub fn try_close(&mut self, id: &str) -> bool {
+        let pending = Pending::Close {
+            terminal: id.to_owned(),
+        };
+        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": false }), pending)
     }
 
     /// `core.status {}`: the harnesses on PATH are read again; the answer comes as [`Update::Harnesses`].

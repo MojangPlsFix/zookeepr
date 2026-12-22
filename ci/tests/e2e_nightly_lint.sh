@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ci-lint rules `e2e-nightly-shape` and `test-weekly-shape` (ROADMAP M2.B1): they pass on the real workflows and name each
 # deliberate break of them (a scratch copy of ci/, .github/ and the justfile is linted, never the real tree). Also rule
-# `test-caps` (testing/E2E.md §2.7) over the same workflows and a test file that needs `pwsh`.
+# `test-caps` (testing/E2E.md §2.7) over the same workflows and a test file that needs `pwsh`, and rule
+# `test-hooks-kept` over macos-spike.yml.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -72,6 +73,8 @@ break_it $wf $rule "a typo" 'unknown capability .fihs.' 's = s.replace("caps: un
 break_it $wf $rule "a test that runs nowhere" 'no CI job declares .pwsh.' 's = s.replace("zsh,fish,pwsh\n", "zsh,fish\n", 1)'
 break_it crates/x/tests/pwsh.rs $rule "wrong OS" 'no CI job on windows declares .pwsh.' 's = "#![cfg(windows)]\n" + s'
 break_it crates/x/tests/pwsh.rs $rule "unchecked name" 'as a string literal' 's = s.replace("\"pwsh\"", "NAME")'
+
+break_it .github/workflows/macos-spike.yml test-hooks-kept "a test run without the hooks" 'pty_smoke' 's = s.replace("--features test-hooks --test pty_smoke", "--test pty_smoke", 1)'
 
 rm "$scratch/.github/workflows/e2e-nightly.yml"
 grep -q 'e2e-nightly-shape: .github/workflows/e2e-nightly.yml does not exist' <<<"$(lint)" || check "a missing workflow passes"

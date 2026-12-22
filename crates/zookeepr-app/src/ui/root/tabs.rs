@@ -5,13 +5,14 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
-use super::status::{tab_harness, tab_msg, tab_status};
+use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitProgress, QuitStop, Subject, TabClose, TabFacts, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitProgress, QuitStop, Subject, TabClose, TabFacts,
+    close_refused, tab_close,
 };
 use crate::vm::conn_state::{ViewInput, view_for};
 use crate::vm::palette::{Palette, Step};
@@ -283,30 +284,46 @@ impl RootView {
 
     /// Closes at once, or asks first when the tab runs something that closing would stop.
     pub(super) fn decide_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = self.judge_close(id, tab_close, cx) else {
+            return;
+        };
+        match step {
+            TabClose::Now(action) => {
+                let Some(env) = self.session.as_ref().map(|s| s.env().spec.id.clone()) else {
+                    return;
+                };
+                self.perform(action, &env, cx);
+            }
+            TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
+        }
+    }
+
+    /// The core kept tab `id` of the selected environment (its agent is busy): ask.
+    pub(super) fn ask_refused_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.judge_close(id, close_refused, cx) {
+            self.open_dialog(dialog, window, cx);
+        }
+    }
+
+    /// `decide` on what the selected environment knows about closing tab `id`; `None` when it lists no such tab.
+    fn judge_close<R>(&self, id: &str, decide: impl FnOnce(&TabFacts<'_>) -> R, cx: &gpui::App) -> Option<R> {
         let worktree = self
             .projects
             .read(cx)
             .tree()
             .selected()
             .map(|w| w.display_name().to_owned());
-        let Some(s) = self.session.as_ref() else { return };
-        let Some(info) = s.env().terminals.iter().find(|t| t.id.as_str() == id) else {
-            return;
-        };
+        let s = self.session.as_ref()?;
+        let info = s.env().terminals.iter().find(|t| t.id.as_str() == id)?;
         let worktree = worktree.unwrap_or_else(|| s.env().spec.name.clone());
-        let facts = TabFacts {
+        Some(decide(&TabFacts {
             id,
             harness: tab_harness(info),
-            status: tab_status(info),
+            status: tab_close_status(info),
             running: info.running,
             foreground_child: info.foreground.as_deref(),
             worktree: &worktree,
-        };
-        let env = s.env().spec.id.clone();
-        match tab_close(&facts) {
-            TabClose::Now(action) => self.perform(action, &env, cx),
-            TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
-        }
+        }))
     }
 
     /// A decided (or confirmed) destructive action on environment `env`'s core.
@@ -320,9 +337,13 @@ impl RootView {
         }
         let Some(s) = self.session.as_mut() else { return };
         match action {
-            Action::CloseTab { id } => {
+            Action::CloseTab { id, force } => {
                 if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
-                    conn.close_terminal(&id);
+                    if force {
+                        conn.close_terminal(&id);
+                    } else {
+                        conn.try_close(&id);
+                    }
                 }
             }
             Action::QuitAndStop => {

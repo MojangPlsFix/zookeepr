@@ -73,6 +73,79 @@ pub(crate) fn silent(label: &str, marker: Option<&Path>) -> Launch {
     }
 }
 
+/// AC-RAIL-22, D37: a reload that shows a hidden distro again connects it when it runs and never boots a stopped one;
+/// hiding the one shown disconnects it and shows the native environment.
+#[test]
+fn ac_rail_22_a_reload_connects_an_unhidden_distro_and_drops_a_hidden_one() {
+    case(
+        "ac_rail_22_a_reload_connects_an_unhidden_distro_and_drops_a_hidden_one",
+        Some("AC-RAIL-22"),
+        "s-hidden-distro",
+        "interact",
+        || {
+            let dir = crate::harness::test_home(true);
+            let (ubuntu, arch) = (dir.join("ubuntu-started"), dir.join("arch-started"));
+            let hide = "[environments]\nhidden = [\"wsl:ubuntu\", \"wsl:Arch\"]\n";
+            let fs = MemFs::default();
+            fs.put(hide);
+            let distro = |name: &str, state| Distro {
+                name: name.into(),
+                state,
+                guid: None,
+            };
+            let distros = vec![distro("Ubuntu", EnvState::Connected), distro("Arch", EnvState::Stopped)];
+            let mut config = config(&fs, distros);
+            let (u, a) = (ubuntu.clone(), arch.clone());
+            config.set_distro_launch(Box::new(move |name| {
+                silent(name, Some(if name == "Ubuntu" { &u } else { &a }))
+            }));
+            let envs = config.environments(silent("native", None));
+            let (mut driver, root) = open_root("s-hidden-distro", config);
+            driver
+                .cx
+                .update_window(driver.window, |_, window, cx| {
+                    root.update(cx, |r, cx| r.connect(envs, Settings::default(), window, cx))
+                })
+                .expect("connect");
+            driver.frame();
+            let reload = |driver: &mut Driver, text: &str| {
+                fs.put(text);
+                assert!(run(driver, &root, "config.reload"));
+                driver.frame();
+            };
+            let started = |driver: &mut Driver, marker: &Path| {
+                let start = Instant::now();
+                while !marker.exists() {
+                    assert!(start.elapsed() < PATIENCE, "{} never started", marker.display());
+                    std::thread::sleep(POLL);
+                    driver.frame();
+                }
+            };
+
+            reload(&mut driver, "");
+            started(&mut driver, &ubuntu);
+            assert!(!arch.exists(), "a stopped distro is not booted (D37)");
+
+            driver.capture();
+            driver.click("rail.env:wsl:Ubuntu");
+            assert_eq!(
+                selected_env(&mut driver, &root).map(|(id, _)| id).as_deref(),
+                Some("wsl:Ubuntu")
+            );
+            reload(&mut driver, hide);
+            assert_eq!(
+                selected_env(&mut driver, &root).map(|(id, _)| id).as_deref(),
+                Some("native")
+            );
+
+            std::fs::remove_file(&ubuntu).expect("marker");
+            reload(&mut driver, "");
+            started(&mut driver, &ubuntu);
+            assert!(!arch.exists());
+        },
+    );
+}
+
 fn palette_titles(driver: &mut Driver, root: &Entity<RootView>) -> Vec<String> {
     driver.cx.update(|cx| {
         root.read(cx)

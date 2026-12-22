@@ -19,8 +19,20 @@ fn confirm(decision: TabClose) -> Dialog {
     }
 }
 
+/// Sent without asking, and so without force.
 fn close_now() -> TabClose {
-    TabClose::Now(Action::CloseTab { id: "t_1".into() })
+    TabClose::Now(Action::CloseTab {
+        id: "t_1".into(),
+        force: false,
+    })
+}
+
+/// An ended program has nothing the core's busy guard should keep.
+fn close_ended() -> TabClose {
+    TabClose::Now(Action::CloseTab {
+        id: "t_1".into(),
+        force: true,
+    })
 }
 
 #[test]
@@ -34,7 +46,13 @@ fn idle_shell_closes_at_once_and_shell_child_asks() {
         "nvim is still running in Login rework. Closing the tab stops it."
     );
     assert_eq!(d.confirm, "Close tab");
-    assert_eq!(d.action, Action::CloseTab { id: "t_1".into() });
+    assert_eq!(
+        d.action,
+        Action::CloseTab {
+            id: "t_1".into(),
+            force: true
+        }
+    );
 }
 
 #[test]
@@ -69,10 +87,26 @@ fn working_and_blocked_agents_ask_with_the_mockup_copy() {
 fn an_exited_tab_never_asks() {
     let mut shell = facts(Harness::Shell, None, Some("nvim"));
     shell.running = false;
-    assert_eq!(tab_close(&shell), close_now());
+    assert_eq!(tab_close(&shell), close_ended());
     let mut agent = facts(Harness::Codex, Some(TabStatus::Working), None);
     agent.running = false;
-    assert_eq!(tab_close(&agent), close_now());
+    assert_eq!(tab_close(&agent), close_ended());
+}
+
+#[test]
+fn a_refused_close_asks_and_its_confirm_forces() {
+    let forced = Action::CloseTab {
+        id: "t_1".into(),
+        force: true,
+    };
+    for status in [None, Some(TabStatus::Idle), Some(TabStatus::Working)] {
+        let d = close_refused(&facts(Harness::Omp, status, None));
+        assert_eq!((d.title.as_str(), &d.action), (TITLE_WORKING, &forced), "{status:?}");
+    }
+    for status in [TabStatus::Blocked, TabStatus::Error] {
+        let d = close_refused(&facts(Harness::Claude, Some(status), None));
+        assert_eq!((d.title.as_str(), &d.action), (TITLE_BLOCKED, &forced), "{status:?}");
+    }
 }
 
 #[test]

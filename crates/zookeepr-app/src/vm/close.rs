@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use crate::vm::{
     keymap::{Chord, Key},
     rail::{EnvButton, EnvState},
+    status::counts_blocked,
     tabs::{Harness, TabStatus},
 };
 
@@ -43,8 +44,9 @@ pub const ACTION_RESTART: &str = "Restart";
 /// What a confirmed dialog does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// `terminal.close {id}`: the daemon kills the process tree and removes the tab.
-    CloseTab { id: String },
+    /// `terminal.close {id, force}`: the daemon kills the process tree and removes the tab. `force` (past its
+    /// busy-agent guard) once the user confirmed, or when the program already ended.
+    CloseTab { id: String, force: bool },
     /// `core.stop` to every connected core, then exit ([`QuitStop`]).
     QuitAndStop,
     /// `worktree.remove` (M2.U3, `vm/remove.rs`).
@@ -99,7 +101,7 @@ impl Dialog {
     /// Cancel.
     pub fn subject(&self) -> Subject<'_> {
         match &self.action {
-            Action::CloseTab { id } | Action::Paste { terminal: id, .. } => Subject::Tab(id),
+            Action::CloseTab { id, .. } | Action::Paste { terminal: id, .. } => Subject::Tab(id),
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
@@ -159,49 +161,74 @@ pub enum TabClose {
     Confirm(Dialog),
 }
 
-fn close_action(id: &str) -> Action {
-    Action::CloseTab { id: id.to_string() }
+fn close_action(id: &str, force: bool) -> Action {
+    Action::CloseTab {
+        id: id.to_string(),
+        force,
+    }
 }
 
-/// The decision for `tab.close` (AC-TABS-13, AC-TABS-20).
-pub fn tab_close(tab: &TabFacts<'_>) -> TabClose {
-    let confirm = |title: &str, body: String| {
-        TabClose::Confirm(Dialog {
-            title: title.to_string(),
-            body,
-            confirm: ACTION_CLOSE_TAB.to_string(),
-            action: close_action(tab.id),
-            alternate: None,
-            option: None,
-        })
-    };
-    if !tab.running {
-        return TabClose::Now(close_action(tab.id));
+/// A close-tab question; its confirm forces the close.
+fn ask(tab: &TabFacts<'_>, title: &str, body: String) -> Dialog {
+    Dialog {
+        title: title.to_string(),
+        body,
+        confirm: ACTION_CLOSE_TAB.to_string(),
+        action: close_action(tab.id, true),
+        alternate: None,
+        option: None,
     }
-    let name = tab.harness.name();
+}
+
+fn ask_working(tab: &TabFacts<'_>) -> Dialog {
+    let body = format!(
+        "{} is still working in {}. Closing the tab stops it.",
+        tab.harness.name(),
+        tab.worktree
+    );
+    ask(tab, TITLE_WORKING, body)
+}
+
+fn ask_blocked(tab: &TabFacts<'_>) -> Dialog {
+    let body = format!(
+        "{} is waiting for input in {}. Closing the tab stops it.",
+        tab.harness.name(),
+        tab.worktree
+    );
+    ask(tab, TITLE_BLOCKED, body)
+}
+
+/// The decision for `tab.close` (AC-TABS-13, AC-TABS-20). A close nobody confirmed is not forced: the core's busy
+/// guard answers it when it knows better than the tab ([`close_refused`]). An ended program has nothing to guard.
+pub fn tab_close(tab: &TabFacts<'_>) -> TabClose {
+    if !tab.running {
+        return TabClose::Now(close_action(tab.id, true));
+    }
+    let unasked = || TabClose::Now(close_action(tab.id, false));
     match (tab.harness, tab.status) {
         (Harness::Shell, _) => match tab.foreground_child.filter(|c| !c.is_empty()) {
-            Some(child) => confirm(
-                TITLE_RUNNING,
-                format!(
+            Some(child) => {
+                let body = format!(
                     "{child} is still running in {}. Closing the tab stops it.",
                     tab.worktree
-                ),
-            ),
-            None => TabClose::Now(close_action(tab.id)),
+                );
+                TabClose::Confirm(ask(tab, TITLE_RUNNING, body))
+            }
+            None => unasked(),
         },
-        (_, Some(TabStatus::Working)) => confirm(
-            TITLE_WORKING,
-            format!("{name} is still working in {}. Closing the tab stops it.", tab.worktree),
-        ),
-        (_, Some(TabStatus::Blocked)) => confirm(
-            TITLE_BLOCKED,
-            format!(
-                "{name} is waiting for input in {}. Closing the tab stops it.",
-                tab.worktree
-            ),
-        ),
-        _ => TabClose::Now(close_action(tab.id)),
+        (_, Some(TabStatus::Working)) => TabClose::Confirm(ask_working(tab)),
+        (_, Some(TabStatus::Blocked)) => TabClose::Confirm(ask_blocked(tab)),
+        _ => unasked(),
+    }
+}
+
+/// The question after the core refused an unforced close as `busy`: the blocked agent's when the tab shows one (an
+/// unseen error is blocked, D39), else the working agent's.
+pub fn close_refused(tab: &TabFacts<'_>) -> Dialog {
+    if tab.status.is_some_and(counts_blocked) {
+        ask_blocked(tab)
+    } else {
+        ask_working(tab)
     }
 }
 

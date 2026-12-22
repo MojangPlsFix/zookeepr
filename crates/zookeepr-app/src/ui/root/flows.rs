@@ -5,7 +5,7 @@
 
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div};
 
-use super::status::{tab_harness, tab_status};
+use super::status::{tab_close_status, tab_harness};
 use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, not_connected, paste, render::banner_glyph};
 use crate::conn::env::Update;
 use crate::ui::{test_ids::ui_id, theme};
@@ -129,7 +129,7 @@ impl RootView {
             .filter(|t| t.running && tab_worktree(&t.worktree, &t.cwd) == path.as_str())
             .map(|t| RunningTab {
                 harness: tab_harness(t),
-                status: tab_status(t),
+                status: tab_close_status(t),
                 foreground_child: t.foreground.as_deref(),
             })
             .collect();

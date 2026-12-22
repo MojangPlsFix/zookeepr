@@ -185,6 +185,8 @@ measurements from the development machine, not certification on the target hardw
   hooks and the Claude usage statusline keep working in them, and `zookeepr core restart` typed there no longer starts
   the old version again. Terminals opened before this update still use the old one until reopened.
 - A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.
+- A WSL distro taken off `[environments] hidden` connects as soon as the config is reloaded, instead of only after an
+  app restart (a stopped one still starts only when you start it); a newly hidden one is disconnected.
 - In a distro that mounts Windows drives somewhere other than `/mnt/`, choosing an icon image and "Open in Explorer"
   now use that folder. A path Explorer cannot open safely shows an error instead.
 - Auto-resume records what it starts and which hand-typed sessions it drops in one write: a failed write no longer

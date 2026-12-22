@@ -287,10 +287,9 @@ impl Watch {
             for report in programs.start(root) {
                 apply(&mut programs, report, now);
             }
-            // The root is saved with the token: an adopting core checks it.
-            self.save(&mut programs);
         }
-        self.capture_session();
+        // The root is saved with the token: an adopting core checks it.
+        self.keep();
     }
 
     /// A report from the terminal, applied under its lock so records change in report order.
@@ -306,9 +305,15 @@ impl Watch {
             if !apply(&mut programs, report, now) {
                 return;
             }
-            self.save(&mut programs);
         }
+        self.keep();
+    }
+
+    /// Stores the session the records name, then saves them: a loss in between finds the session on the terminal's
+    /// record, so a saved file never names a session its terminal does not.
+    fn keep(&self) {
         self.capture_session();
+        self.save(&mut lock(&self.programs));
     }
 
     /// The chosen record of a capturing agent names its session: stored when it changed.

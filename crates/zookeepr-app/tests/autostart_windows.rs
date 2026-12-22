@@ -26,6 +26,21 @@ fn query(program: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).to_lowercase()
 }
 
+/// The `HKCU` Run key's values, lower-cased; empty while the account has no such key. `reg` exits 1 for a missing
+/// key as for any other failure, so the key above it, which every account has, is queried: that proves the query
+/// works, and it lists `Run` when there is one.
+fn run_key() -> String {
+    let (parent, name) = RUN_KEY.rsplit_once('\\').expect("a key below another");
+    let run = format!(r"\{parent}\{name}").to_lowercase();
+    let registered = query("reg", &["query", &format!(r"HKCU\{parent}")])
+        .lines()
+        .any(|line| line.trim_end().ends_with(&run));
+    if !registered {
+        return String::new();
+    }
+    query("reg", &["query", &format!(r"HKCU\{RUN_KEY}")])
+}
+
 #[test]
 fn only_app_run_entry() {
     let inst = Instance::builder().build();
@@ -47,7 +62,7 @@ fn only_app_run_entry() {
     inst.cli().args(["core", "stop"]).run().assert_ok();
 
     let root = inst.root().to_string_lossy().to_lowercase();
-    let run = query("reg", &["query", &format!(r"HKCU\{RUN_KEY}")]);
+    let run = run_key();
     let tasks = query("schtasks", &["/query", "/fo", "csv", "/v"]);
     for (what, text) in [("HKCU Run", &run), ("Task Scheduler", &tasks)] {
         assert!(

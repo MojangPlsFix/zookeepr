@@ -208,7 +208,7 @@ impl Host {
 
     fn perform(&mut self, action: Action) {
         match action {
-            Action::CloseTab { id } => self.daemon.borrow_mut().push(Request::TerminalClose(id)),
+            Action::CloseTab { id, .. } => self.daemon.borrow_mut().push(Request::TerminalClose(id)),
             Action::QuitAndStop => {
                 let stop = close::QuitStop::new(&envs());
                 for env in stop.targets() {
