@@ -826,7 +826,7 @@ win-check:
     #!/usr/bin/env bash
     set -euo pipefail
     command -v cargo-xwin >/dev/null || { echo "cargo-xwin is missing: just install-tools" >&2; exit 1; }
-    cargo xwin clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+    cargo xwin clippy --locked --workspace --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
 
 # ---- bindings, notices, release ---------------------------------------------------------------------------------
 

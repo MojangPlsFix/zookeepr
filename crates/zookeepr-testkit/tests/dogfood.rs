@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use zookeepr_testkit::{Cli, Instance, Must, PATIENCE, TERMINAL_VARS, TerminalEnv, TestApp, fnv64, wait_for};
@@ -167,7 +167,7 @@ fn shell_prefix(canary: &Instance) -> String {
 
 /// A display for the dev app: the developer's, else a private Xvfb (its process, to stop afterwards).
 #[cfg(unix)]
-fn display(env: &mut BTreeMap<String, String>) -> Option<Child> {
+fn display(env: &mut BTreeMap<String, String>) -> Option<std::process::Child> {
     if env.contains_key("DISPLAY") || env.contains_key("WAYLAND_DISPLAY") {
         return None;
     }
@@ -193,11 +193,11 @@ fn display(env: &mut BTreeMap<String, String>) -> Option<Child> {
 /// `home`: it must connect its own core, never the canary's. Stops the app and that core afterwards.
 fn dev_launch(canary: &Instance, env: &BTreeMap<String, String>, home: &Path) {
     eprintln!("dogfood: == dev launch into {}", home.display());
-    let mut env = env.clone();
     let start = Instant::now();
     #[cfg(unix)]
     let (mut app, xvfb) = {
         use std::os::unix::process::CommandExt;
+        let mut env = env.clone();
         let xvfb = display(&mut env);
         env.insert("ZK_DEV_HOME".to_owned(), home.to_string_lossy().into_owned());
         if env.contains_key("ZOOKEEPR_NEXTEST_ARCHIVE") {
@@ -212,7 +212,7 @@ fn dev_launch(canary: &Instance, env: &BTreeMap<String, String>, home: &Path) {
         (app, xvfb)
     };
     #[cfg(windows)]
-    let mut app = {
+    let app = {
         // The isolated dev home lists no WSL distro: the launch must not deploy into the developer's distros.
         let config = home.join("config");
         std::fs::create_dir_all(&config).must("create the dev config dir");
@@ -256,7 +256,7 @@ fn dev_launch(canary: &Instance, env: &BTreeMap<String, String>, home: &Path) {
                 home.to_str().must("UTF-8"),
                 "-Isolated",
             ],
-            &env,
+            env,
         )
         .output()
         .must("run ci/dev-launch.ps1");
