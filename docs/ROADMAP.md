@@ -570,7 +570,7 @@ criteria and mockup with it.
     distro, and says what it skipped and why;
   - **Nothing is written before the user says so, once:** the first start with a harness and no setup asks "Set up your
     agents?" with Install all, Choose and Not now, in place of today's hook that is added first and announced later. The
-    question names what each part is for, so nobody loses hand-typed agents without knowing (agent's proposal);
+    question names what each part is for, so nobody loses hand-typed agents without knowing (user, 2026-12-22);
   - an install of alpha 2 has the hook without the skill: it keeps the hook and gets the same question once;
   - a harness installed while the core runs is noticed when the page opens, not only at the next core start
     (`ipc/server/hooks.rs` `reconcile` applies a switch once), and is offered the same way.
