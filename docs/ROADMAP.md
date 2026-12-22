@@ -526,6 +526,16 @@ criteria and mockup with it.
   - the file is read again before each write, and a symlinked one is written where it points;
   - a file that does not parse is never written: the page names the error and offers to open the file;
   - key bindings are recorded by pressing them, and a clash is shown before it is saved.
+- [ ] **Config problems are visible** (after the user's question; amends D52, AC-STATE-26, AC-PROTO-46). Today they only
+  go to `app.log`:
+  - an unusable file, an unknown key or a bad shortcut shows a notice with the line and what is wrong, and opens the file;
+  - one wrong value falls back alone; today it makes the whole file count for nothing;
+  - a file that is broken when the app starts no longer sends the defaults to the cores, which would, for example, put
+    session hooks back that `harness_hooks = false` removed: the cores keep their last settings until it is fixed.
+    Start at login is left alone too (`ui/window.rs` `reconcile_login` runs on the defaults today);
+  - a saved change applies while the window has focus too. Today the file is checked only when the window gains focus, so
+    an edit in a zookeepr terminal waits for the next switch or "Reload config";
+  - `[log] level` works. It is read, but `applog.rs` only follows `ZOOKEEPR_LOG`.
 - [ ] **Skill and session hook together on the agents page** (user; amends D47 and AC-PANEL-34 to 41). The Agent skills
   page knows only the skill (what lets an agent run zookeepr commands), so it reads "Not installed" although the session
   hook (what brings a hand-typed agent back after a restart) is there. The page shows both parts per row, and for the
