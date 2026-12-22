@@ -266,10 +266,16 @@ case_purge_inside_its_own_terminal() {
     new_home; make_release "$work/rel-$case_name"
     local rel=$work/rel-$case_name dest out
     dest=$home/$share/zookeepr
+    # Another instance (a dev build's): its home, which its terminals name in their variables.
+    local dev=$home/dev/.dev-home dev_vars
+    mkdir -p "$dev/state" "$dev/config"
+    echo kept >"$dev/state/workspace.json"; echo kept >"$dev/config/config.toml"
+    dev_vars=(ZOOKEEPR_HOME="$dev" ZOOKEEPR_STATE_DIR="$dev/state")
+    dev_kept() { [[ $(cat "$dev/state/workspace.json" "$dev/config/config.toml" 2>/dev/null) == $'kept\nkept' ]] || bad "$1 touched the other instance"; }
     in_terminal() { # BIN_DIR args…: install.sh in a zookeepr terminal whose core runs from BIN_DIR
         local bin=$1; shift
         env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" ZOOKEEPR_TERMINAL_ID=t_1 ZOOKEEPR_ENV=native \
-            ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$bin" bash "$rel/install.sh" "$@"
+            ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$bin" "${dev_vars[@]}" bash "$rel/install.sh" "$@"
     }
     stub_core() { printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | sort; } >>"%s/stop.log"\n' "$home" >"$dest/bin/zookeepr"; }
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
@@ -299,7 +305,7 @@ while True:
     os.write(1, b)
 os.waitpid(pid, 0)'
     python3 -c "$holder" env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" ZOOKEEPR_TERMINAL_ID=t_1 \
-        ZOOKEEPR_ENV=native ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" \
+        ZOOKEEPR_ENV=native ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" "${dev_vars[@]}" \
         bash "$rel/install.sh" --uninstall --purge --force </dev/null >"$home/pty.out" 2>&1 &
     echo $! >"$home/pty.pid"
     purged() { local _; for _ in $(seq 100); do [[ -e $dest ]] || return 0; sleep 0.05; done; return 1; }
@@ -318,7 +324,7 @@ os.waitpid(pid, 0)'
         "$home" >"$home/bin-stub/systemd-run"
     chmod +x "$home/bin-stub/systemd-run"
     env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" XDG_RUNTIME_DIR="$home/rt" ZOOKEEPR_TERMINAL_ID=t_1 \
-        ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" \
+        ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" "${dev_vars[@]}" \
         bash "$rel/install.sh" --uninstall --purge --force >/dev/null 2>&1 || bad "purge --force under systemd failed"
     purged || bad "purge --force under systemd left $dest"
     [[ $(cat "$home/systemd-run.log" 2>/dev/null) == "--user --collect --quiet --setenv=HOME=$home --setenv=PATH=$home/bin-stub:/usr/bin:/bin --setenv=XDG_RUNTIME_DIR=$home/rt" ]] ||
@@ -331,6 +337,8 @@ os.waitpid(pid, 0)'
     stub_core
     in_terminal "$home/dev/.dev-home/state/bin" --uninstall --purge >/dev/null 2>&1 || bad "purge from another instance's terminal failed"
     [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop reached the terminal's core: $(cat "$home/stop.log" 2>/dev/null)"
+    [[ ! -e $dest && ! -e $home/.local/state/zookeepr ]] || bad "purge from another instance's terminal left this install"
+    dev_kept "uninstall and purge"
     run "$rel/install.sh" --uninstall --force >/dev/null 2>&1 && bad "--force without --purge was accepted"
 }
 

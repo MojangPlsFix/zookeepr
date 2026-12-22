@@ -114,8 +114,8 @@ fn per_command_requests() {
 
 #[test]
 fn results_need_success_and_a_parse() {
-    assert_eq!(list_result(&out(0, b"worktree /a\nHEAD 1\n")), Some(vec![wt("/a")]));
-    assert_eq!(list_result(&out(128, b"worktree /a\nHEAD 1\n")), None);
+    assert_eq!(list_result(&out(0, b"worktree /a\nHEAD 1\n\n")), Some(vec![wt("/a")]));
+    assert_eq!(list_result(&out(128, b"worktree /a\nHEAD 1\n\n")), None);
     assert_eq!(list_result(&out(0, b"")), None, "the main worktree is always listed");
     assert_eq!(list_result(&out(0, b"HEAD 1\n")), None);
     assert_eq!(refs_result(&out(0, b"")), Some(vec![]));
@@ -146,7 +146,7 @@ fn batch_output_failure_markers_and_timings() {
     let (b, t) = parse_batch_output(ok);
     assert_eq!((b.refs, t), (Some(vec![]), vec![Duration::from_millis(2500)]));
     assert_eq!(b.status.len(), 1);
-    let (b, t) = parse_batch_output(b"\x1eL\0worktree /a\n\x1eR\0\x1eFR\0\x1eT/a\0\n");
+    let (b, t) = parse_batch_output(b"\x1eL\0worktree /a\n\n\x1eR\0\x1eFR\0\x1eT/a\0\n");
     assert_eq!((b.refs, b.worktrees.map(|w| w.len()), t), (None, Some(1), vec![]));
 }
 
@@ -274,9 +274,9 @@ fn reply_ok(ms: u64) -> Reply {
     Arc::new(move |req| {
         let a = &req.argv;
         let root = dir(a);
-        let listing = format!("worktree {root}\nHEAD 1\n\nworktree {root}/a\nHEAD 2\n");
+        let listing = format!("worktree {root}\nHEAD 1\n\nworktree {root}/a\nHEAD 2\n\n");
         let body: Vec<u8> = if a[0] == "sh" {
-            let mut b = format!("\x1eL\0{listing}\n\x1eR\0").into_bytes();
+            let mut b = format!("\x1eL\0{listing}\x1eR\0").into_bytes();
             for p in [root.to_owned(), format!("{root}/a")] {
                 b.extend_from_slice(format!("\x1eS{p}\0").as_bytes());
                 b.extend_from_slice(STATUS);
@@ -441,6 +441,26 @@ fn batch_fills_missed_worktrees_with_direct_status() {
             status_request("/p/n\nl", Untracked::Normal).argv
         ]
     );
+}
+
+#[test]
+fn a_shell_that_did_not_finish_listed_nothing() {
+    // AC-GIT-07: the batch was killed between two records, so what arrived looks like a whole listing.
+    let reply: Reply = Arc::new(|req| {
+        if req.argv[0] != "sh" {
+            return Ok(out(0, STATUS));
+        }
+        let mut killed = out(0, b"\x1eL\0worktree /p\nHEAD 1\n\n");
+        killed.code = None;
+        Ok(killed)
+    });
+    let (runner, log, _, _) = fake(reply, None);
+    let r = Refresher::new(Mode::Batch, runner);
+    let (cb, rx) = sink();
+    r.request("/p", Scope::Project, cb());
+    let o = rx.recv_timeout(WAIT).unwrap().unwrap();
+    assert_eq!(o.batch.worktrees, None);
+    assert_eq!(log.lock().unwrap().len(), 1, "no status for worktrees nothing listed");
 }
 
 #[test]

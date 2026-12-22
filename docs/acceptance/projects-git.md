@@ -120,7 +120,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-PROJ-10 · Project remove with working agents needs `--force`
 - **Statement:** A terminal in the project has emitted OSC 7501 `working`. `project remove app` returns `busy`, and the project and the terminal remain. `project remove app --force` then succeeds and closes that terminal. This needs the status store, so the criterion belongs to M3. M2 has no working-agent state; plain terminals never make `project remove` busy (AC-PROJ-09).
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/src/model/workspace_tests.rs::remove_is_refused_while_an_agent_in_any_worktree_is_busy` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/src/model/workspace_tests.rs::remove_is_refused_while_an_agent_in_any_worktree_is_busy`; `crates/zookeepr/tests/cli_worktree.rs::project_remove_needs_force_for_a_working_agent_and_keeps_every_file`
 - **Source:** PLAN §Command table `project remove` (`busy`); M3.A1
 - **Milestone:** M3
 
@@ -453,7 +453,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 
   A truncated final record is dropped, and the listing is reported as failed rather than partially applied.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/tests/fast_git_porcelain.rs::worktree_list_newline_and_z_agree`; `crates/zookeepr/src/git/porcelain.rs::worktree_reasons`; `crates/zookeepr/src/git/list.rs::listing_maps_heads_locks_and_prunes_and_skips_bare`; `crates/zookeepr/tests/git_status.rs::worktree_list_follows_plain_git` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/fast_git_porcelain.rs::worktree_list_newline_and_z_agree`; `crates/zookeepr/src/git/porcelain.rs::worktree_reasons`; `crates/zookeepr/src/git/list.rs::listing_maps_heads_locks_and_prunes_and_skips_bare`; `crates/zookeepr/tests/git_status.rs::worktree_list_follows_plain_git`; `crates/zookeepr/tests/fast_git_porcelain.rs::a_cut_off_worktree_listing_fails_instead_of_applying_a_part`; `crates/zookeepr/tests/fast_git_refresh.rs::a_shell_that_did_not_finish_listed_nothing`; `crates/zookeepr/tests/git_status.rs::a_cut_off_listing_changes_nothing`
 - **Source:** D31; M2.G1
 - **Milestone:** M2
 

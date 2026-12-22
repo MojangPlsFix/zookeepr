@@ -156,6 +156,17 @@ fn sentinel_home_untouched_by_daemon_cli_and_deploy() {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), v.display().to_string()))
         .collect();
+    // The distro's own default instance, as a real install leaves it: the fingerprint below holds it unchanged.
+    let default_state = fake_home.join(".local/share/zookeepr/state");
+    let sealed = default_state
+        .ancestors()
+        .find(|dir| dir.is_dir())
+        .expect("the fake HOME");
+    let mode = fs::metadata(sealed).expect("stat").permissions();
+    fs::set_permissions(sealed, fs::Permissions::from_mode(0o700)).expect("unseal");
+    fs::create_dir_all(&default_state).expect("default state");
+    fs::write(default_state.join("workspace.json"), "{}").expect("default workspace");
+    fs::set_permissions(sealed, mode).expect("seal");
     let audit = FsAudit::install(&inst);
     let home_names = names(&fake_home);
     let before: Vec<(PathBuf, Vec<String>)> = [fake_home.clone(), outside]
@@ -163,6 +174,17 @@ fn sentinel_home_untouched_by_daemon_cli_and_deploy() {
         .map(|d| (d.clone(), fingerprint(&d)))
         .collect();
 
+    let wsl_root_rel = format!(
+        ".zookeepr-home/{}",
+        hash8(&normalize_windows_path(r"C:\dev\zk\.dev-home"))
+    );
+    // Snapshots as the app leaves them, in both instances of the run.
+    let envs = [inst.state(), &fake_home.join(&wsl_root_rel).join("state")].map(|state| state.join(ENVS_DIR));
+    for (dir, env) in envs.iter().zip(["native", "wsl:Ubuntu"]) {
+        fs::create_dir_all(dir).expect("envs dir");
+        let snapshot = json!({"version": 1, "env": env, "projects": [], "agents": []});
+        fs::write(dir.join("native.json"), snapshot.to_string()).expect("snapshot");
+    }
     // Daemon + CLI + wire under <h>.
     let folder = inst.path("src");
     let added = cli(&inst, &extra)
@@ -201,17 +223,13 @@ fn sentinel_home_untouched_by_daemon_cli_and_deploy() {
             .unwrap_or_default()
             .to_owned()
     };
-    let root_rel = format!(
-        ".zookeepr-home/{}",
-        hash8(&normalize_windows_path(r"C:\dev\zk\.dev-home"))
-    );
     let mut deploy = Command::new("/bin/sh")
         .args([
             "-c",
             DEPLOY_SCRIPT,
             "sh",
             "deploy",
-            &root_rel,
+            &wsl_root_rel,
             &key,
             &core.len().to_string(),
             &sha,
@@ -227,7 +245,7 @@ fn sentinel_home_untouched_by_daemon_cli_and_deploy() {
     std::io::Write::write_all(&mut deploy.stdin.take().expect("stdin"), &core).expect("pipe the core");
     let out = deploy.wait_with_output().expect("deploy");
     assert!(out.status.success(), "deploy failed");
-    let root = fake_home.join(&root_rel);
+    let root = fake_home.join(&wsl_root_rel);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim_end(),
         format!("deployed {}", root.display())
@@ -260,6 +278,19 @@ fn sentinel_home_untouched_by_daemon_cli_and_deploy() {
         deployed,
         "the daemon runs the deployed binary, not a second copy"
     );
+    // AC-WSL-31: connect as the app's bridge does and run a terminal in the isolated instance.
+    let mut bridge = Command::new(&wsl_traced);
+    bridge
+        .args(["core", "connect"])
+        .env_clear()
+        .envs(wsl_env.iter().map(|(k, v)| (k, v)));
+    let mut app = TestApp::connect_with(&inst, bridge, "app");
+    let id = app.terminal(&["sh", "-c", "echo ran-here; exec cat"], Some(&folder));
+    wait_for("the isolated terminal's output", PATIENCE, || {
+        app.read(&id, 20).to_string().contains("ran-here").then_some(())
+    });
+    app.ok("terminal.close", json!({"id": id, "force": true}));
+    drop(app);
     let (code, stopped) = traced_run(&["core", "stop"]);
     assert_eq!(code, 0, "{stopped}");
 
@@ -270,13 +301,9 @@ fn sentinel_home_untouched_by_daemon_cli_and_deploy() {
         exact: vec![outside_root.join("run-user/systemd/private")],
     };
     audit.assert_clean(&[fake_home.clone(), outside_root], &allow);
-
-    // AC-PERSIST-21 (daemon part): `<state>/envs/` is the app's alone; no daemon or CLI run created it.
-    assert!(
-        !inst.state().join(ENVS_DIR).exists(),
-        "a daemon or CLI process wrote under {}/envs",
-        inst.state().display()
-    );
+    // AC-PERSIST-21: `<state>/envs/` is the app's alone. No daemon or CLI process of the run opened the snapshot
+    // the app had written there, or anything else under it.
+    audit.assert_clean(&envs, &Default::default());
 
     // Nothing outside <h>'s own dirs changed; the fake HOME only gained the WSL instance root.
     let mut expected_names = home_names;

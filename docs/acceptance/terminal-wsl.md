@@ -570,7 +570,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-10 · GUI → jobbed bridge → detached daemon chain survives the GUI
 - **Statement:** A test GUI creates a Job Object with `KILL_ON_JOB_CLOSE | BREAKAWAY_OK` and starts the bridge in it. The bridge spawns the daemon detached with `CREATE_BREAKAWAY_FROM_JOB`. `IsProcessInJob(daemon, app_job)` is false. After the GUI is terminated, the daemon, the WSL keeper and a PTY child are still alive 5 s later. Manually, the same chain started from Explorer, Windows Terminal and VS Code passes.
 - **Verify:** windows (automatable part), manual (launcher matrix)
-- **Test:** checklist `docs/spikes/d-wsl.md#s5-launcher-matrix`; `crates/zookeepr-app/tests/windows_job.rs::bridge_job_flags_and_daemon_survival`; `crates/zookeepr/src/ipc/launch/detach_tests.rs::spawn_flags` (partly: see ci/test-pointer-allow.txt)
+- **Test:** checklist `docs/spikes/d-wsl.md#s5-launcher-matrix`; `crates/zookeepr-app/tests/windows_job.rs::bridge_job_flags_and_daemon_survival`; `crates/zookeepr/src/ipc/launch/detach_tests.rs::spawn_flags`; `crates/zookeepr/tests/detach_windows.rs::a_bridge_started_core_and_its_terminals_outlive_the_launchers_job`; `crates/zookeepr-testkit/tests/wsl/e2e_21.rs::e2e_21_app_kill_wsl2_full` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D7, D10; ROADMAP S5 gate; RA-F3
 - **Milestone:** M0
 
@@ -723,7 +723,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-31 · Isolated instances map to a per-path WSL root
 - **Statement:** Windows-side `ZOOKEEPR_HOME=C:\a\.dev-home` maps to the WSL root `$HOME/.zookeepr-home/<h1>/`, and `C:\b\.dev-home` maps to a different `<h2>`. `C:\a\.dev-home\` and `C:/a/.dev-home` both map to `<h1>`. Deploy, bridge and keeper argv all carry the same `ZOOKEEPR_HOME=$HOME/.zookeepr-home/<h1>` (spawn recorder). After a full deploy, connect and terminal run, the real `$HOME/.local/share/zookeepr` fingerprint is unchanged.
 - **Verify:** unit (mapping), wsl (automatable)
-- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::wsl_instance_root_full_path_hash`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::isolated_instance_roots` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::wsl_instance_root_full_path_hash`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::isolated_instance_roots`; `crates/zookeepr-app/src/vm/deploy.rs::bridge_execs_the_versioned_binary_with_the_isolated_home`; `crates/zookeepr/tests/wsl_keepalive.rs::daemon_launches_one_detached_keeper`; `crates/zookeepr-testkit/tests/int_isolation.rs::sentinel_home_untouched_by_daemon_cli_and_deploy`
 - **Source:** D52, D54; PLAN §WSL deploy step 5; RA-F18; RS-F17
 - **Milestone:** M1
 

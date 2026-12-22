@@ -477,7 +477,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Start.** On daemon start the file is loaded, and readings appear in the `events.subscribe` snapshot, with 0 network calls until the predicate holds.
   - **Corruption.** A corrupt `usage.json` is quarantined, never overwritten in place.
 - **Verify:** unit; integration
-- **Test:** `crates/zookeepr/src/usage/store.rs::tests::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/store_tests.rs::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/shell_tests.rs::saves_five_minutes_after_the_first_change_and_arms_the_timer_once`; `crates/zookeepr/src/usage/shell_tests.rs::attach_loads_the_saved_state_without_publishing` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/src/usage/store.rs::tests::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/store_tests.rs::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/shell_tests.rs::saves_five_minutes_after_the_first_change_and_arms_the_timer_once`; `crates/zookeepr/src/usage/shell_tests.rs::attach_loads_the_saved_state_without_publishing`; `crates/zookeepr/tests/usage_e2e.rs::a_reading_is_saved_at_the_clean_exit_and_shown_after_a_start_with_no_call`; `crates/zookeepr/tests/usage_e2e.rs::a_corrupt_usage_file_is_set_aside_with_its_bytes`
 - **Source:** D49, D53; PLAN §Atomic writes; M4.Q13
 - **Milestone:** M4
 
@@ -1285,7 +1285,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` its `<state>/bin` or, from an older core, under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`. With `--force`, in a real terminal of the install whose pty closes when the core stops, the installer names a log and the core stop and the purge still finish (detached: a `systemd-run --user` unit where systemd runs the cores, else a new session).
   - **Windows.** `install.ps1 -Uninstall` runs its native `zookeepr.exe core stop` and `zookeepr.exe agent hooks remove` without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` and `ZOOKEEPR_BIN_DIR`, and with the installed instance's `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR` (AC-PKG-13), not the terminal's; `-Purge` there deletes the installed instance's data and leaves the terminal instance's home and state dir (it stops the app first, asking when interactive).
 - **Verify:** integration
-- **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`; `dist/tests/install_sh.sh::case_purge_inside_its_own_terminal` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`; `dist/tests/install_sh.sh::case_purge_inside_its_own_terminal`; `dist/tests/install_ps1.Tests.ps1::uninstall_stops_the_app_asking_first`
 - **Source:** Agent decisions 2026-12-20 (dogfooding), D55
 - **Milestone:** M5
 

@@ -7,9 +7,12 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec, Word};
-use zookeepr_proto::msg::{EventBody, RecordKind};
+use zookeepr_proto::msg::{EventBody, RecordKind, Reply, Response};
 
+use super::Shared;
 use super::git::Git;
+use crate::core::dispatch::StopKind;
+use crate::core::lifecycle::final_state;
 use crate::ipc::hub::Hub;
 use crate::model::{Outcome, Service};
 use crate::term::{Host, Records, control};
@@ -19,6 +22,39 @@ pub type Projects = Service<Box<dyn FnMut() -> u32 + Send>>;
 
 /// The timer key of the workspace's debounced writes (terminal keys start at 1).
 pub(super) const WORKSPACE_FLUSH: u64 = 0;
+
+impl Shared {
+    /// Closes admission: from now on every request is answered `busy` and no program starts (one under way has
+    /// started when this returns, so the hang-up ends it).
+    pub(super) fn close_admission(&self) {
+        self.hub.close_admission();
+        self.git.stop();
+        self.terminals.close_starts();
+        self.resumer.close();
+    }
+
+    /// The reply to an accepted stop. `core.stop` is answered only once every terminal is `stopped` on disk, so a
+    /// core killed right after the answer cannot bring one back (AC-PERSIST-14); admission closes first, so the
+    /// set stays whole and no exit overwrites it. A failed write answers with its error; the core stops anyway.
+    pub(crate) fn before_stop(&self, kind: StopKind, response: Response) -> Response {
+        if kind != StopKind::Stop {
+            return response;
+        }
+        self.close_admission();
+        let committed = self
+            .projects
+            .lock()
+            .as_mut()
+            .map(|model| model.set_terminal_states(|rec| final_state(kind, &rec.state, false)));
+        match committed {
+            Some(Err(err)) => Response {
+                id: response.id,
+                reply: Reply::Err(err),
+            },
+            _ => response,
+        }
+    }
+}
 
 /// The workspace model `project.*` and the terminals' records run on: `None` without one (or once the drain took
 /// it back), when nothing persists. Its events are published after its lock is released.

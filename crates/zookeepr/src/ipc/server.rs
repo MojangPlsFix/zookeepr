@@ -342,7 +342,7 @@ pub struct Server {
     listener: Option<Listener>,
     accept: Option<JoinHandle<()>>,
     timer: Option<JoinHandle<()>>,
-    _lock: CoreLock,
+    lock: Option<CoreLock>,
 }
 
 impl Server {
@@ -468,7 +468,7 @@ impl Server {
             listener: Some(listener),
             accept: None,
             timer,
-            _lock: lock,
+            lock: Some(lock),
         })
     }
 
@@ -513,13 +513,9 @@ impl Server {
         self.shared.projects.lock().take()
     }
 
-    /// Closes admission: from now on every request is answered `busy` and no program starts (one under way has
-    /// started when this returns, so the hang-up ends it).
+    /// Closes admission (`Shared::close_admission`).
     pub fn close_admission(&self) {
-        self.shared.hub.close_admission();
-        self.shared.git.stop();
-        self.shared.terminals.close_starts();
-        self.shared.resumer.close();
+        self.shared.close_admission();
     }
 
     /// Updates the live-terminal and pending counts that `core.status`, `restart_if_idle` and idle exit see.
@@ -584,6 +580,13 @@ impl Server {
 
     /// Drains and stops serving (the same as dropping the server).
     pub fn shutdown(self) {}
+
+    /// [`Server::shutdown`] for `core serve`: `core.lock` stays taken until this process ends, so a successor
+    /// starts only once the whole process is gone, not while it still waits for children (AC-UPG-13).
+    pub fn shutdown_for_exit(mut self) {
+        // Never closed: the OS releases it with the process.
+        std::mem::forget(self.lock.take());
+    }
 
     /// Starts saving the usage readings through `store` (`usage.json`), first taking what `file` holds.
     pub fn attach_usage(

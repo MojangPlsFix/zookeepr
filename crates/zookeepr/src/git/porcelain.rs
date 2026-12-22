@@ -74,10 +74,21 @@ fn record_start(line: &[u8]) -> Result<Worktree, ParseError> {
     }
 }
 
+/// git ends every record of a worktree listing with an empty line, so output that does not end in `end` was cut
+/// off (a capped or killed run): the whole listing is unusable, not just its last record.
+fn whole(out: &[u8], end: &[u8]) -> Result<(), ParseError> {
+    if out.is_empty() || out.ends_with(end) {
+        Ok(())
+    } else {
+        Err(ParseError("worktree listing is cut off"))
+    }
+}
+
 /// Parses `git worktree list --porcelain` (newline-terminated). git prints the path raw, so a path containing
 /// a newline continues on the following lines until a known attribute; lock and prune reasons with special
 /// characters are C-quoted. Prefer [`parse_worktree_list_z`] (git ≥ 2.36), which is unambiguous.
 pub fn parse_worktree_list(out: &[u8]) -> Result<Vec<Worktree>, ParseError> {
+    whole(out, b"\n\n")?;
     let mut list = Vec::new();
     let mut cur: Option<Worktree> = None;
     let mut in_path = false;
@@ -102,12 +113,12 @@ pub fn parse_worktree_list(out: &[u8]) -> Result<Vec<Worktree>, ParseError> {
             }
         }
     }
-    list.extend(cur);
     Ok(list)
 }
 
 /// Parses `git worktree list --porcelain -z`: NUL-terminated attributes, an empty field ends a record.
 pub fn parse_worktree_list_z(out: &[u8]) -> Result<Vec<Worktree>, ParseError> {
+    whole(out, b"\0\0")?;
     let mut list = Vec::new();
     let mut cur: Option<Worktree> = None;
     for field in out.split(|&c| c == 0) {
@@ -122,7 +133,6 @@ pub fn parse_worktree_list_z(out: &[u8]) -> Result<Vec<Worktree>, ParseError> {
             }
         }
     }
-    list.extend(cur);
     Ok(list)
 }
 
@@ -414,20 +424,20 @@ pub struct Batch {
 }
 
 /// Parses the RS-sectioned refresh batch: `L` worktree list (newline or `-z`, detected), `R` for-each-ref,
-/// `S<path>` status per worktree. Unknown tags are ignored. An empty `L` body is a failure (the main worktree
-/// is always listed); an empty `R` body is a valid empty ref list.
+/// `S<path>` status per worktree. Unknown tags are ignored. An `L` section without a single worktree is a failure
+/// (the main worktree is always listed); an empty `R` body is a valid empty ref list.
 pub fn parse_batch(out: &[u8]) -> Batch {
     let mut b = Batch::default();
     for s in split_batch(out) {
         match s.tag {
-            b'L' if !s.body.is_empty() => {
+            b'L' => {
                 let z = s.body.contains(&0);
                 let parsed = if z {
                     parse_worktree_list_z(s.body)
                 } else {
                     parse_worktree_list(s.body)
                 };
-                b.worktrees = parsed.ok();
+                b.worktrees = parsed.ok().filter(|l| !l.is_empty());
             }
             b'R' => b.refs = parse_for_each_ref(s.body).ok(),
             b'S' => b.status.push((text(s.arg), parse_status_v2(s.body).ok())),
@@ -455,7 +465,7 @@ mod tests {
 
     #[test]
     fn worktree_unknown_line_after_attribute_is_not_path() {
-        let l = parse_worktree_list(b"worktree /a\nHEAD 1\nfuture-key x\nmore\n").unwrap();
+        let l = parse_worktree_list(b"worktree /a\nHEAD 1\nfuture-key x\nmore\n\n").unwrap();
         assert_eq!(l[0].path, "/a");
     }
 
@@ -469,7 +479,7 @@ mod tests {
 
     #[test]
     fn worktree_reasons() {
-        let l = parse_worktree_list(b"worktree /a\nlocked\nprunable \"x\\ty\"\n").unwrap();
+        let l = parse_worktree_list(b"worktree /a\nlocked\nprunable \"x\\ty\"\n\n").unwrap();
         assert_eq!(l[0].locked.as_deref(), Some(""));
         assert_eq!(l[0].prunable.as_deref(), Some("x\ty"));
         let z = parse_worktree_list_z(b"worktree /a\0locked \"q\"\0detached\0\0worktree /b\0\0").unwrap();
@@ -622,9 +632,10 @@ u UU N... 1 2 3 4 h1 h2 h3 c f\0? u t\0! ig\0";
         assert_eq!(b, Batch::default());
         let z = parse_batch(b"\x1eL\0worktree /a\0HEAD 1\0\0");
         assert_eq!(z.worktrees.unwrap()[0].head.as_deref(), Some("1"));
-        assert_eq!(parse_batch(b"\x1eL\0nope\n").worktrees, None);
+        assert_eq!(parse_batch(b"\x1eL\0nope\n\n").worktrees, None);
+        assert_eq!(parse_batch(b"\x1eL\0\n\n").worktrees, None, "no worktree at all");
         assert_eq!(
-            parse_batch(b"\x1eL\0worktree /a\nb\n").worktrees.unwrap()[0].path,
+            parse_batch(b"\x1eL\0worktree /a\nb\n\n").worktrees.unwrap()[0].path,
             "/a\nb"
         );
     }

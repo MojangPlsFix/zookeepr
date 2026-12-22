@@ -43,7 +43,8 @@ class Stub {
         string log = Environment.GetEnvironmentVariable("ZK_STUB_LOG");
         string line = name + " " + string.Join(" ", a);
         // The instance a native zookeepr process would reach.
-        foreach (string v in new[] { "ZOOKEEPR_SOCKET", "ZOOKEEPR_HOME", "ZOOKEEPR_STATE_DIR" }) {
+        foreach (string v in new[] { "ZOOKEEPR_SOCKET", "ZOOKEEPR_TERMINAL_ID", "ZOOKEEPR_ENV", "ZOOKEEPR_BIN_DIR",
+                                     "ZOOKEEPR_HOME", "ZOOKEEPR_STATE_DIR" }) {
             string value = Environment.GetEnvironmentVariable(v);
             if (name != "wsl.exe" && !string.IsNullOrEmpty(value)) line += " " + v + "=" + value;
         }
@@ -468,7 +469,8 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             $dev = Join-Path $sb.Root 'dev'
             foreach ($d in 'home', 'state') { New-Item -ItemType Directory (Join-Path $dev $d) -Force | Out-Null; Set-Content (Join-Path $dev "$d\keep") 'x' }
             $terminal = @{ ZOOKEEPR_HOME = (Join-Path $dev 'home'); ZOOKEEPR_STATE_DIR = (Join-Path $dev 'state')
-                ZOOKEEPR_SOCKET = (Join-Path $dev 'home\run\core.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native' }
+                ZOOKEEPR_SOCKET = (Join-Path $dev 'home\run\core.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native'
+                ZOOKEEPR_BIN_DIR = (Join-Path $dev 'state\bin') }
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
             $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal
@@ -508,7 +510,63 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Assert-True ((Test-Path (Join-Path $sb.Data 'config.toml')) -and (Test-Path (Join-Path $sb.LocalData 'workspace.json'))) 'the isolated purge deleted the default data'
             Assert-True ((Test-Path (Join-Path $dev 'home\keep')) -and (Test-Path (Join-Path $dev 'state\keep'))) 'the isolated purge deleted the dev instance'
             Assert-True (@(Get-Content $sb.Log) -match '^wsl\.exe -d Ubuntu --exec /bin/sh -s purge \.zookeepr-home/[0-9a-f]{8} 1 \+script$') "isolated purge in WSL: $(Get-Content $sb.Log -Raw)"
+            # A state dir of the installed instance's own (the user's environment) is the one the calls get and -Purge
+            # deletes; the terminal's stays.
+            $own = Join-Path $sb.Root 'own-state'
+            Remove-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_HOME
+            Set-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_STATE_DIR -Value $own
+            Prepare
+            New-Item -ItemType Directory $own -Force | Out-Null
+            Remove-Item $sb.Log -ErrorAction SilentlyContinue
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal; Assert-True ($r.Code -eq 0) "purge with a state dir failed: $($r.Out)"
+            $log = @(Get-Content $sb.Log)
+            Assert-True ($log -contains "zookeepr.exe core stop ZOOKEEPR_STATE_DIR=$own") "core stop ran as: $($log -join ' | ')"
+            Assert-True ($log -contains "zookeepr.exe agent hooks remove ZOOKEEPR_STATE_DIR=$own") "hook removal ran as: $($log -join ' | ')"
+            Assert-True (-not (Test-Path $own)) 'the purge left the installed state dir'
+            Assert-True ((Test-Path (Join-Path $dev 'home\keep')) -and (Test-Path (Join-Path $dev 'state\keep'))) 'the purge deleted the dev instance'
             $r = Invoke-Installer @('-Purge'); Assert-True ($r.Code -ne 0) '-Purge without -Uninstall was accepted'
+        }
+    }
+
+    # AC-PKG-29: uninstall stops the installed app first; someone who can answer is asked, and a "no" changes nothing.
+    It 'uninstall_stops_the_app_asking_first' {
+        Invoke-InShells 'stopapp' {
+            $sb = $ctx.Sb
+            $rel = New-Release (Join-Path $sb.Root 'rel') 'v1'
+            $i = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $exe = Join-Path $sb.Install 'zookeepr-app.exe'
+            New-Item -ItemType Directory $sb.Data -Force | Out-Null
+            Set-Content (Join-Path $sb.Data 'config.toml') 'a=1' -Encoding ASCII
+            $app = Start-Stub $exe
+            $r = Invoke-Installer @('-Uninstall', '-Purge')
+            Assert-True ($r.Code -eq 0) "purge with the app running failed: $($r.Out)"
+            Assert-True ($app.WaitForExit(5000)) 'the app still runs'
+            Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Data)) 'the purge left files'
+
+            # With a console there is a question first. A child's console cannot be answered from here: the script's own
+            # functions run with the two console probes replaced.
+            $i = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($i.Code -eq 0) "reinstall failed: $($i.Out)"
+            $app = Start-Stub $exe
+            $ast = [Management.Automation.Language.Parser]::ParseFile($ctx.Installer, [ref]$null, [ref]$null)
+            $defs = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
+                    $n.Name -in 'Fail', 'Say', 'Test-Under', 'Get-Running', 'Stop-App' }, $true)
+            Assert-True ($defs.Count -eq 5) "found $($defs.Count) of the functions"
+            $asked = Join-Path $sb.Root 'asked.txt'
+            function Invoke-StopApp([string]$Answer) {
+                & {
+                    foreach ($d in $defs) { . ([scriptblock]::Create($d.Extent.Text)) }
+                    function Test-Interactive { $true }
+                    function Ask([string]$Question) { Set-Content -LiteralPath $asked -Value $Question; $Answer -eq 'y' }
+                    Stop-App $sb.Install
+                }
+            }
+            $refused = $null
+            try { Invoke-StopApp 'n' } catch { $refused = $_.Exception.Message }
+            Assert-True ($refused -like '*nothing was uninstalled*') "a no was not refused: $refused"
+            Assert-True ((Get-Content $asked) -like "*running*pid $($app.Id)*") "asked: $(Get-Content $asked)"
+            Assert-True (-not $app.HasExited) 'the app was stopped against the answer'
+            Invoke-StopApp 'y'
+            Assert-True ($app.WaitForExit(5000)) 'a yes left the app running'
         }
     }
 
