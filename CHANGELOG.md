@@ -35,6 +35,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   worktrees that still exist and close their terminals.
 - `core stop` answers only once the terminals are recorded as stopped: a core that died right after the answer could
   bring them back at the next start.
+- A core restart starts the new core only once the old one has exited, also while it still waits for its terminals'
+  processes.
 
 ## [0.1.0-alpha.2] - 2026-12-21
 
