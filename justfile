@@ -447,6 +447,30 @@ no-test-hooks *bins:
     ((status == 0)) && echo "no-test-hooks: ok (${#names[@]} names, ${bins[*]})"
     exit "$status"
 
+# What a release build ignores (AC-CORE-48, AC-SEC-11): the tests of `release_build` against the binary `just
+# no-test-hooks` checked (default: the release build of this tree). Linux.
+[group('test')]
+release-allowlist bin="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bin='{{ bin }}'
+    args=(--run-ignored all -E 'binary(release_build)')
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        [[ -n $bin ]] || { echo "release-allowlist: name the release binary" >&2; exit 2; }
+        args+=(--archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap .)
+    else
+        if [[ -z $bin ]]; then
+            cargo build --release --locked -p zookeepr
+            bin=${CARGO_TARGET_DIR:-target}/release/zookeepr
+        fi
+        just e2e-build
+        [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
+        args+=(--locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests)
+    fi
+    mark=$(ci/holder-audit.sh mark)
+    trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
+    ZOOKEEPR_TEST_RELEASE_BIN=$(realpath "$bin") cargo nextest run "${args[@]}"
+
 # Traceability lint (testing/E2E.md §6, §7): §7 ids exist, every e2e/integration/windows/wsl criterion is assigned,
 # every due journey has `e2e_<nn>_*` tests whose AC tags match its §7.2 row. In the milestone in progress a journey
 # is due once the ROADMAP tasks naming it are ticked (all tasks if none does). `--milestone M3` lints as if M3 were in progress.

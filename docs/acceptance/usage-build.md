@@ -615,7 +615,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - the proxy sees only `CONNECT api.anthropic.com:443` or `CONNECT chatgpt.com:443`;
   - the proxy never sees an `Authorization` header in cleartext.
 - **Verify:** unit; integration (local recording proxy)
-- **Test:** `crates/zookeepr/tests/usage_http.rs::proxy_sees_only_connect`; `crates/zookeepr/tests/fast_usage_http.rs::limits_and_hosts_are_the_decided_ones`; `crates/zookeepr/src/usage/codex_tests.rs::unusable_credentials_not_sent` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/usage_http.rs::proxy_sees_only_connect`; `crates/zookeepr/tests/fast_usage_http.rs::limits_and_hosts_are_the_decided_ones`; `crates/zookeepr/src/usage/codex_tests.rs::unusable_credentials_not_sent`; `crates/zookeepr/tests/release_build.rs::a_release_build_sends_credentials_only_to_the_two_provider_hosts`
 - **Source:** D51; PLAN §Security and ToS risk handling
 - **Milestone:** M4
 

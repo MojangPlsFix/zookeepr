@@ -6,8 +6,6 @@
 # ---- Security
 AC-PTY-20 partial  # [8] The loaded conpty.dll's full path, the non-loading of decoy DLLs in the daemon's cwd and on PATH, and the absence of conpty_inbox from core.status warnings are not asserted.
 AC-SEC-04 partial  # [8] Nothing asserts that a broader pre-existing ACL makes the daemon refuse to serve (logged reason, `core status` exit 3), or that the default run dir gets the same ACL policy for an injected SID.
-AC-CORE-48 partial  # [7] No shown test runs a release build with bootstrap.toml and hostile caller variables to prove that the autostarted daemon's environment excludes them, the bootstrap file is never opened, and the real clock and 60 s idle timeout are kept; argv and test.clock are covered only at unit level.
-AC-SEC-11 partial  # [6] No test shows the destinations stay fixed under every [usage] config key and ZOOKEEPR_* env var, and the proxy test does not assert that the proxy saw nothing beyond its two token-matched exchanges.
 AC-WSL-13 partial  # [6] The systemd-started daemon's /proc/<pid>/environ (caller-only variable absent, allowlisted keys with resolved values) is never asserted, and no shown test runs the instance checks over the setsid path in a distro without systemd.
 AC-WSL-06 partial  # [5] No integration test rejects a real symlink resolving under /mnt/wslg (only an injected fake does), and no test shows the daemon itself creating the state fallback run dir with mode 0700.
 AC-SEC-02 partial  # [4] No shown test runs `zookeepr core status` against a bad <h>/run (only the `status` verb), and the other-owner case is asserted only at layout resolution with injected facts, not as a client exit 3 with nothing bound on a real filesystem.
