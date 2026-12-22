@@ -46,6 +46,7 @@ use zookeepr_proto::msg::TerminalInfo;
 use crate::conn::env::{EnvConn, Update};
 use crate::conn::{Inbox, Incoming, Wire};
 use crate::ui::theme::Hairlines as _;
+use crate::ui::window::dev_mark;
 use crate::ui::{
     close_confirm::ConfirmView,
     palette::PaletteView,
@@ -548,8 +549,10 @@ impl RootView {
     }
 
     /// The window title for the selected environment's phase (what [`Window::set_window_title`] last got).
-    pub fn title(&self) -> Option<String> {
-        self.session.as_ref().map(|s| s.env().state.title(self.title_count()))
+    pub fn title(&self, cx: &gpui::App) -> Option<String> {
+        self.session
+            .as_ref()
+            .map(|s| dev_mark(cx).window_title(s.env().state.title(self.title_count())))
     }
 
     /// `(env id, pid)` of every environment's running bridge (`core connect` / `wsl.exe`).

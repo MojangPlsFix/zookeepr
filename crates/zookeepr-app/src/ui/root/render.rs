@@ -18,6 +18,7 @@ use crate::ui::icons::icon;
 use crate::ui::motion::Leaving;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::Hairlines as _;
+use crate::ui::window::dev_mark;
 use crate::ui::{fonts, panel, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
@@ -225,6 +226,7 @@ impl RootView {
             self.shown_panel_width(),
             UiZoom::get(cx),
             env,
+            dev_mark(cx).label(),
             self.tool("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
             body,
             window,

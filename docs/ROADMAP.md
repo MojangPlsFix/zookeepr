@@ -519,7 +519,7 @@ criteria and mockup with it.
 - [ ] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
   The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
   with the same cleaning. The status glyph and the close button keep their own tooltips.
-- [ ] **Scroll the terminal with the keyboard** (user, from the research of 2026-12-22). `Ctrl+Shift+PageUp`/`PageDown` by a
+- [x] **Scroll the terminal with the keyboard** (user, from the research of 2026-12-22). `Ctrl+Shift+PageUp`/`PageDown` by a
   page, `Ctrl+Shift+Home`/`End` to the top and bottom; "Previous prompt" and "Next prompt" in the palette. The wrapper has
   it (`zookeepr-vt` `Scroll`), the app uses only the wheel. The chords can be rebound for programs that read them.
 - [ ] **Mark as unread** (user, same). An action on an agent whose last turn is done or failed: it returns to Attention and
@@ -600,7 +600,7 @@ criteria and mockup with it.
   `config.toml` and the settings page can turn the check off. The notice shows the release's **In short**, and so
   does the app once after an update. Test with a fake release server, a failed and a tampered
   download, and an update with open terminals.
-- [ ] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
+- [x] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
   and icon. Mark theirs in the window title, the tray icon and its tooltip, from the isolated `ZOOKEEPR_HOME`; a release
   in the normal home never shows it.
 - [x] **Short changelogs that write themselves** (user). The notes of alpha 2 were 72,000 characters long: 48,000 of

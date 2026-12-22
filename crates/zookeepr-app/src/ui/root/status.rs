@@ -135,9 +135,9 @@ impl RootView {
     }
 
     /// The OS window's title follows the selected environment's connection and the blocked count.
-    pub(super) fn refresh_title(&self, window: &mut Window) {
-        if let Some(s) = self.session.as_ref() {
-            window.set_window_title(&s.env().state.title(self.title_count()));
+    pub(super) fn refresh_title(&self, window: &mut Window, cx: &gpui::App) {
+        if let Some(title) = self.title(cx) {
+            window.set_window_title(&title);
         }
     }
 

@@ -29,13 +29,20 @@ use crate::{
 const HEAD_TEXT_SIZE: f32 = 13.0;
 const HEAD_TEXT_WEIGHT: u16 = 500;
 
+/// `type.roles.secondary`: the dev build's label after the name, in `colors.muted`.
+const DEV_TEXT_SIZE: f32 = 12.0;
+const DEV_TEXT_WEIGHT: u16 = 400;
+/// `metrics.panel.dev_label_gap`.
+const DEV_LABEL_GAP: f32 = 8.0;
+
 /// The `panel` slot, `width` px wide including its right hairline: the `panel.head` (the selected environment's
-/// `name` at its left, `tool` at its right end; AC-PANEL-02) over `body`, the head as tall as the tab strip at UI
+/// `name` at its left, a dev build's `dev` label after it, `tool` at its right end; AC-PANEL-02) over `body`, the head as tall as the tab strip at UI
 /// zoom `zoom`.
 pub fn slot(
     width: u32,
     zoom: ZoomStep,
     name: Option<SharedString>,
+    dev: Option<&'static str>,
     tool: impl IntoElement,
     body: impl IntoElement,
     window: &Window,
@@ -52,6 +59,18 @@ pub fn slot(
                 .text_color(theme::FG_STRONG)
                 .child(name),
             "panel.head.name",
+        )
+    });
+    let dev = dev.map(|label| {
+        ui_id(
+            div()
+                .flex_none()
+                .ml(px(DEV_LABEL_GAP))
+                .font(fonts::ui_font(DEV_TEXT_WEIGHT))
+                .text_size(px(zoom.scaled(DEV_TEXT_SIZE)))
+                .text_color(theme::MUTED)
+                .child(label),
+            "panel.head.dev",
         )
     });
     ui_id(
@@ -72,6 +91,7 @@ pub fn slot(
                     .pl(px(HEAD_PADDING_LEFT))
                     .pr(px(HEAD_PADDING_RIGHT))
                     .children(name)
+                    .children(dev)
                     .child(div().flex_1())
                     .child(tool)
                     .hairlines(theme::Sides::BOTTOM, theme::LINE, window),

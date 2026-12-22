@@ -520,7 +520,7 @@ fn ac_tray_23_window_title_counts_blocked_agents() {
                 let (mut driver, _) = open(id);
                 crate::harness::fake_core::settle(&mut driver);
                 let root = root_of(&mut driver);
-                driver.cx.update(|cx| root.read(cx).title())
+                driver.cx.update(|cx| root.read(cx).title(cx))
             };
             assert_eq!(title("c3-main").as_deref(), Some("(1) zookeepr"));
             assert_eq!(title("s-attention-empty").as_deref(), Some("zookeepr"));
