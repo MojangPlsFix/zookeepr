@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -245,9 +246,26 @@ impl Holders {
     /// At the start: takes over every holder still running and returns what they hold. A holder of another build
     /// (or a second one of this build) drains, as does one of another wire version, which only names its
     /// terminals; a record whose holder is gone is forgotten.
-    pub fn connect_all(&self) -> Found {
+    ///
+    /// Fails when a holder that lives cannot be taken over: its programs run on, and a start that went ahead would
+    /// mark their records lost and run them a second time. So does a holder still running under `previous`, the run
+    /// dir the last core used, when this one uses another (`XDG_RUNTIME_DIR` differs).
+    pub fn connect_all(&self, previous: Option<&Path>) -> io::Result<Found> {
+        if let Some(run) = previous.filter(|run| *run != self.layout.run) {
+            let mut there = self.layout.clone();
+            there.run = run.to_owned();
+            if super::any_live(&there) {
+                return Err(io::Error::other(format!(
+                    "a PTY holder of the last core still runs terminals under {}, and this start uses {}; start \
+                     zookeepr with the same XDG_RUNTIME_DIR, or delete {} to end them",
+                    run.display(),
+                    self.layout.run.display(),
+                    run.join("h-*.json").display()
+                )));
+            }
+        }
         let mut found = Found::default();
-        for key in super::keys(&self.layout) {
+        for key in super::keys(&self.layout)? {
             match self.connect(&key) {
                 Ok(Reached::Taken(held)) => found.held.extend(held),
                 Ok(Reached::Old(old)) => {
@@ -260,14 +278,21 @@ impl Holders {
                     );
                     found.old.extend(old.terminals);
                 }
-                Err(err) if matches!(err.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
-                    tracing::info!(holder = %key, "holder gone; forgetting its record");
-                    super::forget(&self.layout, &key);
+                Err(err) if super::live(&self.layout, &key) => {
+                    return Err(io::Error::new(
+                        err.kind(),
+                        format!(
+                            "cannot take over the PTY holder {key} ({err}); its terminals run on, so the core does \
+                             not start rather than run their programs a second time. Try again; to end them, delete \
+                             {}",
+                            super::record_path(&self.layout, &key).display()
+                        ),
+                    ));
                 }
-                Err(err) => tracing::warn!(holder = %key, %err, "cannot take over a holder"),
+                Err(err) => tracing::info!(holder = %key, %err, "holder gone; forgetting its record"),
             }
         }
-        found
+        Ok(found)
     }
 
     fn connect(&self, key: &str) -> io::Result<Reached> {
@@ -446,7 +471,7 @@ impl Holders {
     /// pending input, `screens` gives each terminal's exact screen, which the holder keeps for the next core
     /// (`done` → `stored`). Returns the terminals whose holder still runs them: their records stay running.
     pub fn hand_over(&self, flush: &dyn Fn(), screens: &dyn Fn(&str) -> Option<Screen>) -> HashSet<String> {
-        self.leaving.store(true, Ordering::Release);
+        self.leave();
         let links: Vec<Arc<Link>> = lock(&self.links).clone();
         for link in &links {
             link.step(Step::Goodbye);
@@ -488,9 +513,14 @@ impl Holders {
             .collect()
     }
 
+    /// The core is leaving: from now on a dropped session does not end its program, which stays with its holder.
+    pub fn leave(&self) {
+        self.leaving.store(true, Ordering::Release);
+    }
+
     /// `core stop`: every holder ends its programs and exits.
     pub fn shutdown(&self) {
-        self.leaving.store(true, Ordering::Release);
+        self.leave();
         let links: Vec<Arc<Link>> = lock(&self.links).clone();
         for link in &links {
             link.step(Step::Goodbye);

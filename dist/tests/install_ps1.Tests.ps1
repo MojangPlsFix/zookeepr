@@ -570,6 +570,30 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
         }
     }
 
+    # In a terminal of the installed instance the core stop would end the uninstall half done: refused before anything
+    # is stopped or removed. The terminal names that instance's socket, or its ZOOKEEPR_BIN_DIR a dir of it.
+    It 'uninstall_refused_in_its_own_terminal' {
+        Invoke-InShells 'ownterminal' {
+            $sb = $ctx.Sb
+            $rel = New-Release (Join-Path $sb.Root 'rel') 'v1'
+            $i = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $own = @(
+                @{ ZOOKEEPR_SOCKET = (Join-Path $sb.LocalData 'run\core.sock') },
+                @{ ZOOKEEPR_SOCKET = (Join-Path $sb.LocalData 'RUN\.\core.sock') },
+                @{ ZOOKEEPR_BIN_DIR = (Join-Path $sb.LocalData 'terminal-bin') },
+                @{ ZOOKEEPR_BIN_DIR = (Join-Path $sb.LocalData 'core\0.0.1-abcd1234') })
+            $app = Start-Stub (Join-Path $sb.Install 'zookeepr-app.exe')
+            Remove-Item $sb.Log -ErrorAction SilentlyContinue
+            foreach ($terminal in $own) {
+                $terminal.ZOOKEEPR_TERMINAL_ID = 't_1'
+                $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal
+                $what = $terminal.Values -join ' '
+                Assert-True ($r.Code -ne 0 -and $r.Out -like '*nothing was uninstalled*') "not refused in $what`: $($r.Out)"
+                Assert-True (-not $app.HasExited -and (Test-Path $sb.Install) -and -not (Test-Path $sb.Log)) "something ran in $what"
+            }
+        }
+    }
+
     # Where the release comes from (README: the unzipped folder, a zip beside the script, -Version).
     It 'sources_extracted_folder_and_zip_beside_script' {
         Invoke-InShells 'sources' {

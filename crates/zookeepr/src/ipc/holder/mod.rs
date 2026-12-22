@@ -56,36 +56,44 @@ fn random_hex(n: usize) -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The keys of every holder record in the run dir.
-pub fn keys(layout: &Layout) -> Vec<String> {
-    let Ok(dir) = std::fs::read_dir(&layout.run) else {
-        return Vec::new();
+/// The keys of every holder record in the run dir; an error when they cannot all be listed.
+pub fn keys(layout: &Layout) -> io::Result<Vec<String>> {
+    let dir = match std::fs::read_dir(&layout.run) {
+        Ok(dir) => dir,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
     };
-    let mut keys: Vec<String> = dir
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let key = name.strip_prefix("h-")?.strip_suffix(".json")?;
-            (key.len() == 6 && key.bytes().all(|b| b.is_ascii_hexdigit())).then(|| key.to_owned())
-        })
-        .collect();
-    keys.sort();
-    keys
-}
-
-/// Whether a holder of this instance still listens; the records of the ones gone are forgotten on the way.
-pub fn any_live(layout: &Layout) -> bool {
-    let mut live = false;
-    for key in keys(layout) {
-        match platform::sys_connect(&socket_path(layout, &key)) {
-            Ok(_) => live = true,
-            Err(err) if matches!(err.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
-                forget(layout, &key);
-            }
-            Err(_) => live = true,
+    let mut keys = Vec::new();
+    for entry in dir {
+        let Ok(name) = entry?.file_name().into_string() else {
+            continue;
+        };
+        if let Some(key) = name.strip_prefix("h-").and_then(|name| name.strip_suffix(".json"))
+            && key.len() == 6
+            && key.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            keys.push(key.to_owned());
         }
     }
-    live
+    keys.sort();
+    Ok(keys)
+}
+
+/// Whether holder `key` still listens, or may: only a missing or refused socket says it is gone, and then its record
+/// is forgotten.
+pub fn live(layout: &Layout, key: &str) -> bool {
+    match platform::sys_connect(&socket_path(layout, key)) {
+        Err(err) if matches!(err.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
+            forget(layout, key);
+            false
+        }
+        _ => true,
+    }
+}
+
+/// Whether a holder of this instance still listens, or may; the records of the ones gone are forgotten on the way.
+pub fn any_live(layout: &Layout) -> bool {
+    keys(layout).map_or(true, |keys| keys.iter().filter(|key| live(layout, key)).count() > 0)
 }
 
 pub fn read_record(layout: &Layout, key: &str) -> io::Result<Record> {

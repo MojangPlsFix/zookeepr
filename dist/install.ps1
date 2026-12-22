@@ -23,8 +23,8 @@
       otherwise        downloads the release $env:ZOOKEEPR_VERSION names, else the latest (its SHA256SUMS names the zip)
     Downloads come from -BaseUrl, else $env:ZOOKEEPR_RELEASE_URL, else the GitHub release; a local directory works too.
 
-    PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall stops zookeepr-app.exe (asking first when
-    interactive), the cores and PTY holders (`zookeepr core stop`) and removes zookeepr's session hooks (`zookeepr agent
+    PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall is refused in a terminal of the installed
+    instance, which it would end; it stops zookeepr-app.exe (asking first when interactive), the cores and PTY holders (`zookeepr core stop`) and removes zookeepr's session hooks (`zookeepr agent
     hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
     the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
     "Also delete settings and history?" (No by default; never with -Quiet or without a console): Yes, or -Purge, deletes
@@ -431,6 +431,24 @@ function Invoke-InDistro([string]$Distro, [string]$Mode, $Inst) {
     $r.Code
 }
 
+# Stopping the installed instance's ($Inst, Get-InstanceEnv) core ends its terminals, and with the one this runs in,
+# the uninstall half done: refused there. That terminal names the instance's socket (ZOOKEEPR_SOCKET), and in
+# ZOOKEEPR_BIN_DIR its state dir or a versioned copy.
+function Assert-NotInOwnTerminal($Loc, $Inst) {
+    if (-not $env:ZOOKEEPR_TERMINAL_ID) { return }
+    $zkHome = $Inst.ZOOKEEPR_HOME
+    $data = if ($zkHome) { $zkHome } else { $Loc.LocalData }
+    $state = if ($zkHome) { Join-Path $zkHome 'state' } elseif ($Inst.ZOOKEEPR_STATE_DIR) { $Inst.ZOOKEEPR_STATE_DIR }
+        else { $Loc.LocalData }
+    $socket = Join-Path $(if ($zkHome) { $zkHome } else { $state }) 'run\core.sock'
+    $bin = $env:ZOOKEEPR_BIN_DIR
+    if (($env:ZOOKEEPR_SOCKET -and [IO.Path]::GetFullPath($env:ZOOKEEPR_SOCKET) -ieq [IO.Path]::GetFullPath($socket)) -or
+        ($bin -and ((Same-Dir $bin (Join-Path $state 'terminal-bin')) -or (Test-Under $bin (Join-Path $data 'core'))))) {
+        Fail ("uninstalling stops the core of this install, which ends the terminal it runs in ($env:ZOOKEEPR_TERMINAL_ID): " +
+            'run it outside zookeepr (Settings, Apps); nothing was uninstalled')
+    }
+}
+
 # Stops the installed instance's ($Inst, Get-InstanceEnv) cores and PTY holders and removes its hooks, natively and
 # in each WSL distro with its core (best effort, bounded); returns those distros.
 function Stop-Environments($Loc, $Inst) {
@@ -438,8 +456,8 @@ function Stop-Environments($Loc, $Inst) {
     if (Test-Path -LiteralPath $cli -PathType Leaf) {
         Invoke-AsInstance $Inst {
             $r = Invoke-Bounded $cli @('core', 'stop') 30000
-            # 3: no core reachable
-            if ($r.Code -eq 3) { Say 'no zookeepr core was running' } elseif ($r.Code) { Write-Warning "zookeepr core stop: $($r.Out)" }
+            if ($r.Code -and $r.Out -like '*no core is running*') { Say 'no zookeepr core was running' }
+            elseif ($r.Code) { Write-Warning "core stop failed, so a core or its terminals may still run: $($r.Out)" }
             $r = Invoke-Bounded $cli @('agent', 'hooks', 'remove') 30000
             if ($r.Out) { Say $r.Out }
             if ($r.Code) { Write-Warning "zookeepr agent hooks remove exited $($r.Code)" }
@@ -631,6 +649,7 @@ function Invoke-Uninstall($Loc) {
     Set-Location -LiteralPath $tmp
     [IO.Directory]::SetCurrentDirectory($tmp)
     $inst = Get-InstanceEnv $Loc.Install
+    Assert-NotInOwnTerminal $Loc $inst
     Stop-App $Loc.Install
     $distros = @(Stop-Environments $Loc $inst)
 

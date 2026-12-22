@@ -42,6 +42,9 @@ pub struct CoreRecord {
     /// Wall-clock times of recent unclean starts, oldest first.
     #[serde(default)]
     pub unclean_starts_ms: Vec<u64>,
+    /// The run dir of this start, where its PTY holders are: the next start looks there too.
+    #[serde(default)]
+    pub run_dir: Option<String>,
     #[serde(flatten)]
     pub rest: Map<String, Value>,
 }
@@ -55,6 +58,7 @@ pub struct Facts {
     /// Wall-clock now, Unix ms.
     pub now_ms: u64,
     pub boot: BootFacts,
+    pub run_dir: String,
 }
 
 impl CoreRecord {
@@ -70,6 +74,7 @@ impl CoreRecord {
             boot_time_ms: facts.boot.time_ms,
             clean_exit: false,
             unclean_starts_ms,
+            run_dir: Some(facts.run_dir.clone()),
             rest: prev.map(|p| p.rest.clone()).unwrap_or_default(),
         }
     }
@@ -133,9 +138,11 @@ pub fn reconcile_state(rec: &TerminalRec, held: bool) -> Option<TermState> {
 pub enum Step {
     ReadCore,
     ReadRecords,
+    TakeOver,
     CommitCore,
     Reconcile,
     Bind,
+    Resume,
     Serve,
 }
 
@@ -153,14 +160,18 @@ pub trait StartIo {
     fn read_core(&mut self) -> Result<Option<CoreRecord>, String>;
     /// Loads `workspace.json` (with `.bak` recovery).
     fn read_records(&mut self) -> Result<(), String>;
+    /// Takes over every PTY holder still running (`previous` is the last start's record); fails when one that lives
+    /// cannot be taken over.
+    fn take_over(&mut self, previous: Option<&CoreRecord>) -> Result<(), String>;
     /// Publishes `core.json`, directory fsync included.
     fn commit_core(&mut self, record: &CoreRecord) -> Result<(), String>;
     /// Applies [`reconcile_state`] to every record and publishes the result.
     fn reconcile(&mut self) -> Result<(), String>;
     /// Binds the socket for a daemon that started as `class` with the committed `core`; nothing is served yet.
     fn bind(&mut self, core: &CoreRecord, class: StartClass) -> Result<Self::Bound, String>;
-    /// Plans the auto-resume of the lost terminals (nothing in `safe_mode`) and commits the plan.
-    fn plan_resume(&mut self, bound: &Self::Bound, safe_mode: bool);
+    /// Adopts the held terminals, then plans the auto-resume of the lost ones (nothing in `safe_mode`) and commits
+    /// the plan; fails when a held program cannot be adopted.
+    fn plan_resume(&mut self, bound: &Self::Bound, safe_mode: bool) -> Result<(), String>;
     /// Starts serving requests.
     fn serve(&mut self, bound: &mut Self::Bound) -> Result<(), String>;
 }
@@ -175,20 +186,22 @@ pub struct Started<B> {
     pub bound: B,
 }
 
-/// Runs a start in the one safe order: read both files → classify → commit `core.json` → reconcile → bind → plan
-/// the resume → serve. Nothing is bound (so nothing can be spawned) before the marker commit returned, and the
-/// resume plan is committed before any request is served, so none can interleave with it.
+/// Runs a start in the one safe order: read both files → take over the PTY holders → classify → commit `core.json` →
+/// reconcile → bind → plan the resume → serve. A holder that cannot be taken over stops the start before anything is
+/// written. Nothing is bound (so nothing can be spawned) before the marker commit returned, and the resume plan is
+/// committed before any request is served, so none can interleave with it.
 pub fn start<I: StartIo>(io: &mut I, facts: &Facts) -> Result<Started<I::Bound>, StartError> {
     let at = |step| move |message| StartError { step, message };
     let prev = io.read_core().map_err(at(Step::ReadCore))?;
     io.read_records().map_err(at(Step::ReadRecords))?;
+    io.take_over(prev.as_ref()).map_err(at(Step::TakeOver))?;
     let (class, window) = classify(prev.as_ref(), &facts.boot, facts.now_ms);
     let core = CoreRecord::next(prev.as_ref(), facts, window);
     io.commit_core(&core).map_err(at(Step::CommitCore))?;
     io.reconcile().map_err(at(Step::Reconcile))?;
     let mut bound = io.bind(&core, class).map_err(at(Step::Bind))?;
     let safe_mode = class == StartClass::CrashLoop;
-    io.plan_resume(&bound, safe_mode);
+    io.plan_resume(&bound, safe_mode).map_err(at(Step::Resume))?;
     io.serve(&mut bound).map_err(at(Step::Serve))?;
     Ok(Started {
         class,

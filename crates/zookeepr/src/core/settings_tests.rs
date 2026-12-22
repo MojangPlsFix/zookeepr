@@ -105,6 +105,64 @@ fn a_newer_builds_switch_word_is_written_back_as_it_is() {
     assert_eq!(stored(&prefs, &mut rest), "auto", "a known value goes back to auto");
 }
 
+/// Whatever a newer build added to the stored settings and display, at any depth, stays through this build's writes;
+/// what a push changes is still changed.
+#[test]
+fn a_newer_builds_nested_keys_survive_every_rewrite() {
+    let mut rest = Map::new();
+    Prefs {
+        settings: Some(settings(1000)),
+        display: Some(display([0, 0, 0])),
+    }
+    .store(&mut rest)
+    .expect("store");
+    let added = [
+        (SETTINGS_KEY, "", "theme"),
+        (SETTINGS_KEY, "/agents", "claude_mode"),
+        (SETTINGS_KEY, "/usage/claude", "budget"),
+        (DISPLAY_KEY, "", "font"),
+    ];
+    for (key, at, name) in added {
+        let object = rest[key].pointer_mut(at).and_then(Value::as_object_mut).expect(at);
+        object.insert(name.to_owned(), json!({"new": [name]}));
+    }
+    let (mut prefs, warnings) = Prefs::from_record(&rest);
+    assert_eq!(warnings, Vec::<String>::new());
+    let mut polled = settings(2000);
+    polled.usage.claude.poll = !polled.usage.claude.poll;
+    for push in [
+        Push::Display(Box::new(display([1, 1, 1]))),
+        Push::Settings(Box::new(polled.clone())),
+    ] {
+        assert!(prefs.apply(push));
+        prefs.store(&mut rest).expect("store");
+        for (key, at, name) in added {
+            assert_eq!(
+                rest[key].pointer(&format!("{at}/{name}")),
+                Some(&json!({"new": [name]})),
+                "{at}/{name}"
+            );
+        }
+    }
+    let (back, _) = Prefs::from_record(&rest);
+    assert_eq!((back.settings, back.display), (Some(polled), Some(display([1, 1, 1]))));
+}
+
+/// Settings this build cannot read at all are replaced field by field by the next push, which they then read back.
+#[test]
+fn a_push_over_unreadable_settings_reads_back() {
+    let mut rest = Map::new();
+    rest.insert(
+        SETTINGS_KEY.to_owned(),
+        json!({"scrollback":{"lines":"lots","added":1},"shell":"auto"}),
+    );
+    let (mut prefs, _) = Prefs::from_record(&rest);
+    prefs.apply(Push::Settings(Box::default()));
+    prefs.store(&mut rest).expect("store");
+    assert_eq!(rest[SETTINGS_KEY]["scrollback"]["added"], 1);
+    assert_eq!(Prefs::from_record(&rest).0.settings, Some(Settings::default()));
+}
+
 #[test]
 fn unreadable_keys_are_skipped_with_a_warning() {
     let mut rest = Map::new();

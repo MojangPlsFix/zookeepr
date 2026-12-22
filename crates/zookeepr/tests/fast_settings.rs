@@ -120,6 +120,7 @@ impl Home {
             boot_time_ms: None,
             clean_exit: false,
             unclean_starts_ms: Vec::new(),
+            run_dir: None,
             rest: prev.map(|p| p.rest).unwrap_or_default(),
         };
         let writer = Writer::new(env, self.core_path());

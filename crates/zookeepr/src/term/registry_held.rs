@@ -3,6 +3,7 @@
 //! screen and pending input over.
 
 use std::ffi::OsString;
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,23 +27,39 @@ const INPUT_DRAIN: Duration = Duration::from_secs(2);
 impl Terminals {
     /// Adopts `held` at the daemon start when its record is running (it shows again with the program it runs, its
     /// screen rebuilt as [`Held::replay`] says; `safe_mode` replays no tail); otherwise it is killed and released.
-    /// A resume launch it came from has recovered ([`rules::settle_adopted`]). An adoption that fails (its holder
-    /// died, or its session cannot start: the program ends) applies the end the holder reported, if it did, by the
-    /// ordinary exit rules; else it leaves the terminal lost, for the start's auto-resume to plan.
-    pub fn adopt(&self, held: Held, settings: &Settings, display: Option<&Display>, safe_mode: bool) {
+    /// A resume launch it came from has recovered ([`rules::settle_adopted`]). An adoption that fails applies the end
+    /// the holder reported, if it did, by the ordinary exit rules; with the holder dead it leaves the terminal lost,
+    /// for the start's auto-resume to plan. Otherwise the program still runs in its holder: the error stops the
+    /// start, which must not run it a second time.
+    pub fn adopt(
+        &self,
+        held: Held,
+        settings: &Settings,
+        display: Option<&Display>,
+        safe_mode: bool,
+    ) -> Result<(), String> {
         let rec = held.name.parse::<TerminalId>().ok().and_then(|id| self.persisted(&id));
         let Some(mut rec) = rec.filter(|rec| rules::adopt(Some(&rec.state)) == Adopt::Adopt) else {
             tracing::info!(terminal = %held.name, "held terminal has no running record; ending it");
             held.discard();
-            return;
+            return Ok(());
         };
         let id = rec.id.clone();
-        if rules::settle_adopted(&mut rec)
+        // A record without its run's identity (an earlier Windows build kept none) takes the held program's while
+        // its holder says it runs: a later loss resumes only the records of the run the terminal record names.
+        let identity = rec
+            .pid_start
+            .is_none()
+            .then(|| program::run(held.pid))
+            .flatten()
+            .filter(|_| held.end().get().is_none());
+        if (rules::settle_adopted(&mut rec) || identity.is_some())
             && let Err(err) = self.records.update(&id, &mut |stored| {
                 rules::settle_adopted(stored);
+                stored.pid_start = stored.pid_start.or(identity);
             })
         {
-            tracing::warn!(terminal = %id, error = %err.message, "cannot record an adopted terminal's settled resume");
+            tracing::warn!(terminal = %id, error = %err.message, "cannot update an adopted terminal's record");
         }
         let (program, harness) = match &rec.kind {
             TermKind::Agent { harness, .. } => (harness.clone(), Some(harness.clone())),
@@ -127,13 +144,18 @@ impl Terminals {
                 if let Some(exit) = end.get() {
                     // It ended on its own: that end counts as any other does, the live count with it.
                     sink.exited(&id, *exit);
-                } else {
-                    self.running.fetch_sub(1, Ordering::AcqRel);
-                    // Another terminal's change may have recorded the count with this one in it.
-                    self.host.set_live(&self.running);
-                    self.mark_lost(&[id.as_str().to_owned()]);
+                    return Ok(());
                 }
-                return;
+                self.running.fetch_sub(1, Ordering::AcqRel);
+                // Another terminal's change may have recorded the count with this one in it.
+                self.host.set_live(&self.running);
+                if err.kind() == io::ErrorKind::NotConnected {
+                    self.mark_lost(&[id.as_str().to_owned()]);
+                    return Ok(());
+                }
+                return Err(format!(
+                    "cannot adopt terminal {id} ({err}); its program runs on in the PTY holder. Try again"
+                ));
             }
         };
         self.host.set_live(&self.running);
@@ -153,6 +175,7 @@ impl Terminals {
         self.insert(Arc::clone(&entry));
         report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
         flush_due(&entry, Some(Instant::now()));
+        Ok(())
     }
 
     /// Terminals `names` were lost (with their PTY holder, or in a failed adoption): their running records become
