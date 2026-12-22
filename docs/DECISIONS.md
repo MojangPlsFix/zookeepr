@@ -1160,7 +1160,9 @@ job blocks the release.
 - **A dev build is recognizable** (amends D30 for such an instance, D52). An app running with its own
   `ZOOKEEPR_HOME` (`just dev`, `ci/win.sh launch`) puts `DEV · ` before its window title, `zookeepr DEV` in the tray,
   a mark on the tray icon and `DEV` in the panel head after the environment name. An installed app in its normal home
-  never does. Single instance and notifications are unchanged. (agent) The tray mark is the normal mark cut out of a
+  never does. Single instance and notifications are unchanged. On Windows the taskbar icon is marked too **[user]**: the
+  app icon inverted, built into the program by `just build-win` only (agent), so it goes by the build, not the home.
+  (agent) The tray mark is the normal mark cut out of a
   solid tile, in the same white or black; the label uses the secondary text role. The app's own start decides it,
   so test harnesses with isolated homes are unmarked.
 ## User decisions (2026-12-22): mark as unread, quiet helpers
