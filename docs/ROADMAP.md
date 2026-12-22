@@ -503,6 +503,40 @@ records what passes and any remaining blockers; a shipping macOS build or a new 
 Per DECISIONS "Deferred past v1"; none of these is v1 work, and each needs its own decision to return:
 terminal scrollback search · plain-URL detection and link opening (OSC 8 is parsed, no click action) · debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
 
+### Alpha 3: findings from using the alpha
+
+The user's findings (2026-12-22) and known gaps. The commit that builds an item amends its decision, acceptance
+criteria and mockup with it.
+
+- [ ] **One provider per usage popover** (user; amends D51, AC-USAGE-01 to 13). A click on a provider's icon in the rail
+  shows only that provider: icon, name, account, age and ↻ in the head, then its windows. A click on another provider's
+  icon while it is open switches to that one, a second click on the same icon closes it. Today every icon opens the
+  same list of all providers.
+- [ ] **Progress bars in the usage popover** (user). Each window gets a thin bar under its label, value and reset text:
+  neutral below 80 %, the blocked colour from 80 %, the error colour from 90 %, as the values today. With
+  `show_remaining` the bar shows what is left, like the number. No animation; the number stays, so the bar is never the
+  only cue.
+- [ ] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
+  The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
+  with the same cleaning. The status glyph and the close button keep their own tooltips.
+- [ ] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
+  like Agent skills, with every key of `config.toml` in sections, its default and a reset. It also leads to the
+  config file, Agent skills and the logs folder. `config.toml` stays the only store and can still be edited by hand:
+  - a change writes only its own key and keeps comments, order and unknown keys (`toml_edit`, already in `Cargo.lock`);
+  - the file is read again before each write, and a symlinked one is written where it points;
+  - a file that does not parse is never written: the page names the error and offers to open the file;
+  - key bindings are recorded by pressing them, and a clash is shown before it is saved.
+- [ ] **One search on top, the filter at its list** (proposed, waits for the user; amends D26, D30b). Today the field on
+  top of the panel filters only the selected environment's projects, though it stands above Attention and Agents, and
+  the magnifier at the bottom of the rail finds every open tab of every environment. Proposal: the top field becomes
+  the one search over tabs, agents, projects and worktrees of all environments; the project filter moves to the
+  Projects header; the rail shows the magnifier, at its top, only while the panel is collapsed.
+- [ ] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
+  uninstall and `agent hooks remove` leave the hook in the user's own Codex folder and do not say so.
+- [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
+  that kills its core leaves the PTY holder running.
+- [ ] The WSL item [below](#wsl-systems-added-while-zookeepr-runs).
+
 ### Phase 2 after alpha: new features
 
 This phase starts after [Phase 1](#phase-1-before-the-first-published-alpha-cleanup-refactoring-and-extensibility) exits. Browser work
