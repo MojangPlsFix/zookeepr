@@ -516,6 +516,10 @@ criteria and mockup with it.
   neutral below 80 %, the blocked colour from 80 %, the error colour from 90 %, as the values today. With
   `show_remaining` the bar shows what is left, like the number. No animation; the number stays, so the bar is never the
   only cue.
+- [ ] **Ask Claude Code for its usage** (user; DECISIONS 2026-12-22). The core asks the installed `claude` over its control
+  channel instead of calling Anthropic with the saved login. The direct call and the credential read go away. Look at the
+  same for Codex: `codex app-server` with `account/rateLimits/read`, which T3 Code uses (D48 ruled it out because it may
+  renew the login; Codex renewing its own is the point here).
 - [ ] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
   The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
   with the same cleaning. The status glyph and the close button keep their own tooltips.
@@ -529,8 +533,6 @@ criteria and mockup with it.
 - [ ] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
   like Agent skills, with every key of `config.toml` in sections, its default and a reset. It also leads to the
   config file, Agent skills and the logs folder. `config.toml` stays the only store and can still be edited by hand:
-  - the Claude polling switch says what it does: it asks Anthropic with the saved Claude login, which their terms do not
-    clearly allow; off, the numbers come from Claude's status line;
   - a change writes only its own key and keeps comments, order and unknown keys (`toml_edit`, already in `Cargo.lock`);
   - the file is read again before each write, and a symlinked one is written where it points;
   - a file that does not parse is never written: the page names the error and offers to open the file;
