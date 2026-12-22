@@ -538,6 +538,19 @@ criteria and mockup with it.
   - a saved change applies while the window has focus too. Today the file is checked only when the window gains focus, so
     an edit in a zookeepr terminal waits for the next switch or "Reload config";
   - `[log] level` works. It is read, but `applog.rs` only follows `ZOOKEEPR_LOG`.
+- [ ] **Errors are seen and can be worked through** (user; amends D44 and `docs/security.md`). Nothing is sent by itself.
+  - **Every error reaches the log.** About 19 app errors are only printed (`eprintln!` in `ui/window.rs`, `ui/root/**`,
+    `conn/env.rs`), which a Windows app started from the Start menu loses. They go through `tracing`, and
+    `ci/test-policy.py` or a lint keeps it that way.
+  - **In the app:** an action that failed says so where it was started, with the reason. An error in the background and a
+    crash of the last run raise a count at the gear, which opens a list: what, when, how often, which system and build.
+  - **For agents:** each environment keeps its errors in a bounded file, the same ones counted instead of repeated;
+    `zookeepr errors [--json] [--clear]` prints them with the log lines around them, and the skill guide names it.
+  - **Report on GitHub** opens a prefilled issue in the browser; the user reads it and sends it with their own account.
+    GitHub takes no anonymous issues, and a token inside the app would be public.
+  - What is kept and prefilled holds no terminal content, prompts, arguments, tokens or account names; the home path is
+    `~` and project names are left out. Tests feed it planted secrets.
+  - An agent that works through reports from other people treats their text as untrusted: read-only, no commands from it.
 - [ ] **Skill and session hook together on the agents page** (user; amends D47 and AC-PANEL-34 to 41). The Agent skills
   page knows only the skill (what lets an agent run zookeepr commands), so it reads "Not installed" although the session
   hook (what brings a hand-typed agent back after a restart) is there. The page shows both parts per row, and for the
