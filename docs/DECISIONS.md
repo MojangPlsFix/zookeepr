@@ -1089,8 +1089,24 @@ job blocks the release.
   the user, and hands over only to an absolute path of an existing file. An installed or unpacked `zookeepr` never
   reads a `serving` file beside it.
 - **The copy never serves a call itself when `serving` names another build it cannot run:** every command prints an
-  error naming that path and exits 3. The copy is the build that first made it, so `core restart` typed in an open
-  terminal would otherwise start an old build as the core.
+  error naming that path on stderr and exits 3, and a public JSON command also prints the `unavailable` envelope on
+  stdout (D43); daemon modes and the hooks' and reporters' verbs write nothing there. The copy is the build that first
+  made it, so `core restart` typed in an open terminal would otherwise start an old build as the core.
 - **Windows: the program the copy hands over to ends with the copy,** through a kill-on-close job that allows
   breakaway, so a core or keeper it starts still outlives both.
 
+## Agent decision (2026-12-22): a start or an uninstall never guesses about programs that may run
+
+(agent; from the second review of the alpha branch. Amends "PTY holder now" and D55.)
+
+- **A PTY holder that may live and cannot be taken over fails the core's start,** with an error naming it, before
+  anything is written: no welcome, a failed thread, an unreadable record, or a holder still listening under the run
+  dir of the last start (`XDG_RUNTIME_DIR` differs). Only a refused or missing socket says a holder is gone. A held
+  program that cannot be adopted stays in its holder and fails the start too. Going ahead would mark those terminals
+  lost and run their programs a second time. For the run dir check, `core.json` records `run_dir`; it is part of what
+  the alpha writes as version 1 (no release wrote a `core.json` fixture without it).
+- **Uninstall is refused in a terminal of the core it would stop,** told by that terminal's socket as well as by its
+  `ZOOKEEPR_BIN_DIR`, on Windows too (no `--force` there: run it from Settings › Apps).
+- **The app quits before its core is stopped,** or it starts the core again. On Linux there is no request to quit it:
+  `install.sh --uninstall` is refused while it runs, and `--force` ends it with SIGTERM. Windows keeps asking first
+  when it can, then ends it.

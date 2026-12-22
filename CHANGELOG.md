@@ -165,6 +165,17 @@ measurements from the development machine, not certification on the target hardw
 
 ### Fixed
 
+- When a terminal keeper (PTY holder) is still running but zookeepr's core cannot take it over, or a terminal it
+  keeps cannot be reattached, the core now says so and does not start, instead of marking those terminals lost and
+  starting their programs a second time.
+- `install.sh --uninstall` and `install.ps1 -Uninstall` now notice that they run in a terminal of the zookeepr they
+  would stop also when its state is in a directory of its own (Linux), and on Windows at all, and remove nothing there.
+- `install.sh --uninstall` is refused while the zookeepr app runs (quit it from the tray icon, or add `--force` to
+  have it quit), so the app can no longer start the core again, with its session hooks, during the uninstall. A core
+  that cannot be stopped is now reported.
+- Windows: an agent or program reporting how to resume in a terminal that was open during an update now comes back
+  after a reboot.
+- Settings that a newer version saved are no longer lost when this version saves its own.
 - Add project: a folder picked with the arrow keys stays picked when the list of matching folders is refreshed a moment
   later, so Enter opens it instead of trying the half-typed path.
 - An agent that quit while zookeepr's core was restarting gets its login shell in the same tab, instead of the tab

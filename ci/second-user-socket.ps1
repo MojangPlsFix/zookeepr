@@ -4,9 +4,11 @@
 # It creates and deletes a local user, so it needs an elevated shell, and outside GitHub Actions the switch
 # -AllowOutsideCi. It starts its own core in an isolated ZOOKEEPR_HOME and stops it by pid.
 #
-# The home lies in a folder every user may use, so only the DACL the product puts on its run dir can deny. A pass needs
-# all of: the owner connects to the core before and after (it is alive), the second user connects to a socket beside it
-# that has no such DACL (it runs, and may use AF_UNIX there), and its connect to the core fails with WSAEACCES (10013).
+# The home lies in a folder the second user may use, so only the DACL the product puts on its run dir can deny. The
+# probe this elevated shell also runs lies where that user may only read; what the user says goes to a folder of its
+# own. No other account gets any access. A pass needs all of: the second user cannot open the probe for writing, the
+# owner connects to the core before and after (it is alive), the second user connects to a socket beside it that has no
+# such DACL (it runs, and may use AF_UNIX there), and its connect to the core fails with WSAEACCES (10013).
 param(
     [string]$Exe = 'target\e2e\bin\zookeepr.exe',
     [switch]$AllowOutsideCi
@@ -20,17 +22,25 @@ $Exe = (Resolve-Path -LiteralPath $Exe).Path
 $user = 'zksecond'
 $password = 'Zk!' + [guid]::NewGuid().ToString('N') + 'aA1'
 $work = Join-Path $env:SystemDrive 'zk-second-user'
-$zkHome = Join-Path $work 'home'
+$open = Join-Path $work 'open'
+$results = Join-Path $work 'results'
+$zkHome = Join-Path $open 'home'
 $socket = Join-Path $zkHome 'run\core.sock'
-$control = Join-Path $work 'control.sock'
+$control = Join-Path $open 'control.sock'
 $probe = Join-Path $work 'probe.ps1'
 $pwsh = (Get-Command pwsh).Source
 if (Test-Path -LiteralPath $work) { throw "second-user-socket: $work exists already; remove it first" }
 
-# Connects to -Socket and writes `connected` or `error <Windows socket error>` to -Out. pwsh 7:
-# Windows PowerShell 5.1 has no UnixDomainSocketEndPoint.
+# Connects to -Socket and writes `connected` or `error <Windows socket error>` to -Out; with -Replace instead, opens
+# that file for writing and writes `writable` or `denied`. pwsh 7: Windows PowerShell 5.1 has no UnixDomainSocketEndPoint.
 $probeSource = @'
-param([string]$Socket, [string]$Out)
+param([string]$Socket, [string]$Out, [string]$Replace)
+if ($Replace) {
+    try { [IO.File]::Open($Replace, 'Open', 'Write', 'ReadWrite').Dispose(); $said = 'writable' }
+    catch [UnauthorizedAccessException] { $said = 'denied' }
+    Set-Content -LiteralPath $Out -Value $said
+    return
+}
 $s = [Net.Sockets.Socket]::new('Unix', 'Stream', 'Unspecified')
 try { $s.Connect([Net.Sockets.UnixDomainSocketEndPoint]::new($Socket)); $said = 'connected' }
 catch {
@@ -48,12 +58,13 @@ function Connect-AsOwner([string]$target) {
     (Get-Content -LiteralPath $out -Raw).Trim()
 }
 
-function Connect-AsSecondUser([string]$target, [string]$name) {
-    $out = Join-Path $work "$name.txt"
+# Runs the probe as the second user with `-$what $target` and returns what it said.
+function Invoke-AsSecondUser([string]$what, [string]$target, [string]$name) {
+    $out = Join-Path $results "$name.txt"
     $credential = [PSCredential]::new("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $password -AsPlainText -Force))
     $p = Start-Process -FilePath $pwsh -Credential $credential -WorkingDirectory $work -LoadUserProfile -PassThru `
         -WindowStyle Hidden -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $probe,
-        '-Socket', $target, '-Out', $out
+        "-$what", $target, '-Out', $out
     if (-not $p.WaitForExit(60000)) {
         Stop-Process -Id $p.Id -Force
         throw "second-user-socket: the second user's probe of $target did not end within 60 s"
@@ -72,11 +83,22 @@ if ($LASTEXITCODE -ne 0) { throw "second-user-socket: cannot create the user $us
 $core = $null
 $listener = $null
 $savedHome = $env:ZOOKEEPR_HOME
+function Grant([string]$dir, [string[]]$rules) {
+    icacls $dir @rules | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "second-user-socket: icacls failed on $dir" }
+}
 try {
     New-Item -ItemType Directory $work | Out-Null
-    # BUILTIN\Users, inherited by everything below except what protects its own DACL.
-    icacls $work /grant '*S-1-5-32-545:(OI)(CI)F' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "second-user-socket: icacls failed on $work" }
+    # Nothing inherited from the drive's root, which lets every user write: SYSTEM, Administrators and this user own
+    # it, the second user reads and runs. Everything below inherits this, except what protects its own DACL.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    Grant $work '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', "*${me}:(OI)(CI)F",
+        "${env:COMPUTERNAME}\${user}:(OI)(CI)RX"
+    # Made before the DACL held, it could be another user's.
+    if (Get-ChildItem -LiteralPath $work -Force) { throw "second-user-socket: something else wrote into $work" }
+    New-Item -ItemType Directory $open, $results | Out-Null
+    Grant $open '/grant', "${env:COMPUTERNAME}\${user}:(OI)(CI)F"
+    Grant $results '/grant', "${env:COMPUTERNAME}\${user}:(OI)(CI)M"
     Set-Content -LiteralPath $probe -Value $probeSource
 
     # A hosting zookeepr terminal's variables would point the core at that instance.
@@ -96,8 +118,9 @@ try {
     $listener = [Net.Sockets.Socket]::new('Unix', 'Stream', 'Unspecified')
     $listener.Bind([Net.Sockets.UnixDomainSocketEndPoint]::new($control))
     $listener.Listen(8)
-    Assert-Said 'second user, control socket' (Connect-AsSecondUser $control 'control') 'connected'
-    Assert-Said 'second user, core socket' (Connect-AsSecondUser $socket 'core') 'error 10013'
+    Assert-Said 'second user, writing the probe' (Invoke-AsSecondUser 'Replace' $probe 'replace') 'denied'
+    Assert-Said 'second user, control socket' (Invoke-AsSecondUser 'Socket' $control 'control') 'connected'
+    Assert-Said 'second user, core socket' (Invoke-AsSecondUser 'Socket' $socket 'core') 'error 10013'
     Assert-Said 'owner, core socket' (Connect-AsOwner $socket) 'connected'
     Write-Host 'second-user-socket: ok'
 }

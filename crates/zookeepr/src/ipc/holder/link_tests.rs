@@ -38,35 +38,12 @@ pub(crate) fn welcomed_terminal(name: &str, exit: Option<i32>) -> (Held, Pair) {
     let pair = Pair::new();
     let holders = holders(&Arc::new(link(&pair.core)));
     lock(&holders.links).clear();
-    let welcome = proto::Welcome {
-        version: proto::VERSION,
-        build: "test".to_owned(),
-        pid: 1,
-        instance: "i".to_owned(),
-        previous: Previous::Crash,
-        draining: false,
-        terminals: vec![proto::Held {
-            id: 1,
-            name: name.to_owned(),
-            pid: 101,
-            cols: 80,
-            rows: 24,
-            exit: exit.map(|code| ExitMsg {
-                code: Some(code),
-                signal: None,
-            }),
-            raw_offset: 0,
-            saved_offset: 0,
-            screen: false,
-        }],
-        next_id: 2,
-    };
+    let mut bytes = welcome(vec![listed(name, exit)]);
+    bytes.extend(proto::frame(proto::TAIL, 1, &[]));
     let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
     let welcoming = thread::spawn(move || {
         let hello = proto::read(&mut holder).expect("a frame").expect("not closed");
         assert_eq!(hello.kind, proto::HELLO);
-        let mut bytes = proto::json(proto::WELCOME, 0, &welcome);
-        bytes.extend(proto::frame(proto::TAIL, 1, &[]));
         holder.write_all(&bytes).expect("welcome");
     });
     let core = platform::sys_try_clone(&pair.core).expect("clone");
@@ -372,63 +349,86 @@ fn assert_cleaned_up(link: &Link, holder: &mut Stream, id: u32, got: &Receiver<E
     );
 }
 
+/// Spawns `t_new` through `holders`, whose holder answers over `pair`; returns what the spawn made, the holder's end
+/// of the socket and the terminal's id.
+fn spawn_answered(
+    pair: &Pair,
+    holders: &Holders,
+    link: &Arc<Link>,
+    exited: impl FnOnce(Exit) + Send + 'static,
+    fail: &'static str,
+) -> (io::Result<Remote>, Stream, u32) {
+    let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
+    let answering = Arc::clone(link);
+    let answer = thread::spawn(move || {
+        let spawn = proto::read(&mut holder).expect("a frame").expect("not closed");
+        assert_eq!(spawn.kind, proto::SPAWN);
+        let pid = proto::Spawned { pid: 4242 };
+        on_frame(&answering, parse_frame(&proto::json(proto::SPAWNED, spawn.id, &pid)));
+        (holder, spawn.id)
+    });
+    let spec = Spawn {
+        argv: vec!["sh".into()],
+        cwd: pair.dir.clone(),
+        env: Vec::new(),
+        size: Size { cols: 80, rows: 24 },
+    };
+    let started = with_failing_start(fail, || {
+        Remote::spawn(holders, "t_new", &spec, |_| {}, exited, Vec::new())
+    });
+    let (holder, id) = answer.join().expect("answer");
+    (started, holder, id)
+}
+
 #[test]
 fn a_spawn_whose_thread_cannot_start_leaves_no_program() {
     for thread_name in IO_THREADS {
         let pair = Pair::new();
         let link = Arc::new(link(&pair.core));
         let holders = holders(&link);
-        let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
-        let answering = Arc::clone(&link);
-        let answer = thread::spawn(move || {
-            let spawn = proto::read(&mut holder).expect("a frame").expect("not closed");
-            assert_eq!(spawn.kind, proto::SPAWN);
-            let pid = proto::Spawned { pid: 4242 };
-            on_frame(&answering, parse_frame(&proto::json(proto::SPAWNED, spawn.id, &pid)));
-            (holder, spawn.id)
-        });
-        let spec = Spawn {
-            argv: vec!["sh".into()],
-            cwd: pair.dir.clone(),
-            env: Vec::new(),
-            size: Size { cols: 80, rows: 24 },
-        };
         let (exited, got) = exit_callback();
-        let started = with_failing_start(thread_name, || {
-            Remote::spawn(&holders, "t_new", &spec, |_| {}, exited, Vec::new())
-        });
+        let (started, mut holder, id) = spawn_answered(&pair, &holders, &link, exited, thread_name);
         assert!(started.is_err(), "{thread_name}");
-        let (mut holder, id) = answer.join().expect("answer");
         assert_cleaned_up(&link, &mut holder, id, &got);
     }
 }
 
 #[test]
-fn an_adoption_whose_thread_cannot_start_ends_the_program() {
+fn an_adoption_whose_thread_cannot_start_keeps_the_running_program() {
     for thread_name in IO_THREADS {
         let pair = Pair::new();
         let link = Arc::new(link(&pair.core));
         let held = unclaimed(&link, 4, "t_held", false);
         let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
-        let (exited, got) = exit_callback();
-        let adopted = with_failing_start(thread_name, || Remote::adopt(held, |_| {}, exited, Vec::new()));
+        let adopted = with_failing_start(thread_name, || Remote::adopt(held, |_| {}, |_| {}, Vec::new()));
         assert!(adopted.is_err(), "{thread_name}");
-        assert_cleaned_up(&link, &mut holder, 4, &got);
+        assert_eq!(sent(&link, &mut holder), [], "{thread_name}");
     }
+}
+
+#[test]
+fn an_adoption_whose_thread_cannot_start_releases_an_ended_program() {
+    let pair = Pair::new();
+    let link = Arc::new(link(&pair.core));
+    let held = unclaimed(&link, 4, "t_ended", true);
+    let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
+    let (exited, got) = exit_callback();
+    let adopted = with_failing_start("pty-r-", || Remote::adopt(held, |_| {}, exited, Vec::new()));
+    assert!(adopted.is_err());
+    assert_cleaned_up(&link, &mut holder, 4, &got);
 }
 
 #[test]
 fn a_core_handing_over_keeps_the_program_of_a_failed_start() {
     let pair = Pair::new();
     let link = Arc::new(link(&pair.core));
-    let held = unclaimed(&link, 5, "t_kept", false);
+    let holders = holders(&link);
     link.leaving.store(true, Ordering::Release);
-    let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
-    let adopted = with_failing_start("pty-w-", || Remote::adopt(held, |_| {}, |_| {}, Vec::new()));
-    assert!(adopted.is_err());
+    let (started, mut holder, id) = spawn_answered(&pair, &holders, &link, |_| {}, "pty-w-");
+    assert!(started.is_err());
     assert_eq!(sent(&link, &mut holder), []);
     // The handover names it, so its record stays running and the next core adopts it.
-    assert!(lock(&link.slots).contains_key(&5));
+    assert!(lock(&link.slots).contains_key(&id));
 }
 
 #[test]
@@ -441,19 +441,7 @@ fn a_link_whose_reader_cannot_start_is_not_used() {
     let welcoming = thread::spawn(move || {
         let hello = proto::read(&mut holder).expect("a frame").expect("not closed");
         assert_eq!(hello.kind, proto::HELLO);
-        let welcome = proto::Welcome {
-            version: proto::VERSION,
-            build: "test".to_owned(),
-            pid: 1,
-            instance: "i".to_owned(),
-            previous: Previous::Crash,
-            draining: false,
-            terminals: Vec::new(),
-            next_id: 1,
-        };
-        holder
-            .write_all(&proto::json(proto::WELCOME, 0, &welcome))
-            .expect("welcome");
+        holder.write_all(&welcome(Vec::new())).expect("welcome");
     });
     let core = platform::sys_try_clone(&pair.core).expect("clone");
     let taken = with_failing_start("zk-hold-", || holders.take_over("abc123", core, "token"));
@@ -461,6 +449,134 @@ fn a_link_whose_reader_cannot_start_is_not_used() {
     assert!(taken.is_err());
     // Listed, it would be current with nobody reading it: every spawn would wait for an answer that never comes.
     assert!(lock(&holders.links).is_empty());
+}
+
+/// A holder's welcome listing running `terminals` (their tails not included).
+fn welcome(terminals: Vec<proto::Held>) -> Vec<u8> {
+    let welcome = proto::Welcome {
+        version: proto::VERSION,
+        build: "test".to_owned(),
+        pid: 1,
+        instance: "i".to_owned(),
+        previous: Previous::Crash,
+        draining: false,
+        terminals,
+        next_id: 2,
+    };
+    proto::json(proto::WELCOME, 0, &welcome)
+}
+
+/// Terminal 1, `name`, as a welcome lists it: running, or ended with `exit`.
+fn listed(name: &str, exit: Option<i32>) -> proto::Held {
+    proto::Held {
+        id: 1,
+        name: name.to_owned(),
+        pid: 101,
+        cols: 80,
+        rows: 24,
+        exit: exit.map(|code| ExitMsg {
+            code: Some(code),
+            signal: None,
+        }),
+        raw_offset: 0,
+        saved_offset: 0,
+        screen: false,
+    }
+}
+
+/// A holder `abc123` of a run dir of its own: its record, and a socket that answers one `hello` with `answer`.
+struct Running {
+    pair: Pair,
+    holders: Arc<Holders>,
+    answering: thread::JoinHandle<platform::Listener>,
+}
+
+impl Running {
+    fn new(record: &str, answer: Vec<u8>) -> Running {
+        let pair = Pair::new();
+        let spare = Arc::new(link(&pair.core));
+        let mut holders = holders(&spare);
+        let holders_mut = Arc::get_mut(&mut holders).expect("unshared");
+        holders_mut.layout.run = pair.dir.clone();
+        lock(&holders.links).clear();
+        std::fs::write(super::super::record_path(&holders.layout, "abc123"), record).expect("record");
+        let listener =
+            platform::sys_bind_owner_only(&super::super::socket_path(&holders.layout, "abc123")).expect("bind");
+        let answering = thread::spawn(move || {
+            // The takeover's connection, unless the record stops it before one is made.
+            let mut stream = platform::sys_accept(&listener).expect("accept");
+            if proto::read(&mut stream).expect("a frame").is_some() {
+                stream.write_all(&answer).expect("answer");
+            }
+            listener
+        });
+        Running {
+            pair,
+            holders,
+            answering,
+        }
+    }
+
+    fn record(&self) -> PathBuf {
+        super::super::record_path(&self.holders.layout, "abc123")
+    }
+}
+
+const RECORD: &str = r#"{"version":1,"token":"token"}"#;
+
+/// The answers and failures after which a holder lives but cannot be taken over: its terminals must not be given up.
+#[test]
+fn a_live_holder_that_cannot_be_taken_over_stops_the_start() {
+    let mut with_tail = welcome(vec![listed("t_live", None)]);
+    with_tail.extend(proto::frame(proto::TAIL, 1, &[]));
+    let cases = [
+        ("no reader thread", RECORD, with_tail, Some("zk-hold-")),
+        ("no tail", RECORD, welcome(vec![listed("t_live", None)]), None),
+        ("no welcome", RECORD, Vec::new(), None),
+        ("unreadable record", "{", Vec::new(), None),
+    ];
+    for (case, record, answer, fail) in cases {
+        let running = Running::new(record, answer);
+        let connect = || running.holders.connect_all(None).map(|found| found.held.len());
+        let found = match fail {
+            Some(thread_name) => with_failing_start(thread_name, connect),
+            None => connect(),
+        };
+        let err = found.expect_err(case).to_string();
+        assert!(err.contains("abc123"), "{case}: {err}");
+        assert!(running.record().exists(), "{case}: the holder was forgotten");
+    }
+}
+
+#[test]
+fn a_holder_that_is_gone_is_forgotten() {
+    let running = Running::new("{", Vec::new());
+    // Its listener closes: connecting is refused.
+    drop(platform::sys_connect(&running.pair.dir.join("h-abc123")).expect("connect"));
+    drop(running.answering.join().expect("holder"));
+    let found = running.holders.connect_all(None).expect("start");
+    assert!(found.held.is_empty() && found.old.is_empty());
+    assert!(!super::super::record_path(&running.holders.layout, "abc123").exists());
+}
+
+/// A core whose run dir moved (`XDG_RUNTIME_DIR` differs) sees no holder in its own: one still listening where the
+/// last core ran stops the start.
+#[test]
+fn a_holder_left_under_the_last_cores_run_dir_stops_the_start() {
+    let running = Running::new(RECORD, Vec::new());
+    let last = running.pair.dir.clone();
+    let mut layout = running.holders.layout.clone();
+    layout.run = last.join("elsewhere");
+    let holders = Holders::new(layout, "test".to_owned());
+    let err = holders
+        .connect_all(Some(&last))
+        .map(drop)
+        .expect_err("start")
+        .to_string();
+    assert!(err.contains(&last.display().to_string()), "{err}");
+    // The same run dir, or one with nothing listening, does not.
+    assert!(holders.connect_all(Some(&last.join("elsewhere"))).is_ok());
+    assert!(holders.connect_all(Some(&last.join("gone"))).is_ok());
 }
 
 /// A session's client: the frames of its stream, and the writer's notices the test runs.

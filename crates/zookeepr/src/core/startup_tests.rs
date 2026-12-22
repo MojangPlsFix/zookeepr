@@ -23,6 +23,7 @@ fn facts(now_ms: u64, boot: BootFacts) -> Facts {
         proto: 4,
         now_ms,
         boot,
+        run_dir: "/run/zk".to_owned(),
     }
 }
 
@@ -37,6 +38,7 @@ fn prev(clean_exit: bool, boot_id: &str, window: &[u64]) -> CoreRecord {
         boot_time_ms: Some(T0 - 60 * MIN),
         clean_exit,
         unclean_starts_ms: window.to_vec(),
+        run_dir: None,
         rest: Map::new(),
     }
 }
@@ -162,7 +164,7 @@ fn next_record_marks_unclean_and_keeps_foreign_keys() {
     assert_eq!(
         doc,
         json!({"version":1,"pid":4242,"build":"0.4.0+1a2b3c4d","proto":4,"started_ms":T0,"boot_id":"B",
-               "boot_time_ms":T0 - 5,"clean_exit":false,"unclean_starts_ms":[T0],"settings":{"shell":"auto"}})
+               "boot_time_ms":T0 - 5,"clean_exit":false,"unclean_starts_ms":[T0],"run_dir":"/run/zk","settings":{"shell":"auto"}})
     );
     assert_eq!(serde_json::from_value::<CoreRecord>(doc).unwrap(), next);
     assert!(CoreRecord::next(None, &f, vec![]).rest.is_empty());
@@ -267,6 +269,10 @@ impl StartIo for Recorder {
     fn read_records(&mut self) -> Result<(), String> {
         self.step(Step::ReadRecords, "read workspace.json")
     }
+    fn take_over(&mut self, previous: Option<&CoreRecord>) -> Result<(), String> {
+        assert_eq!(previous, self.prev.as_ref());
+        self.step(Step::TakeOver, "take over holders")
+    }
     fn commit_core(&mut self, record: &CoreRecord) -> Result<(), String> {
         self.step(Step::CommitCore, "begin commit core.json")?;
         self.log.push(format!(
@@ -283,8 +289,8 @@ impl StartIo for Recorder {
         self.log.push(format!("bound as {class:?} pid {}", core.pid));
         Ok("listener")
     }
-    fn plan_resume(&mut self, bound: &&'static str, safe_mode: bool) {
-        self.log.push(format!("plan resume on {bound} safe_mode={safe_mode}"));
+    fn plan_resume(&mut self, bound: &&'static str, safe_mode: bool) -> Result<(), String> {
+        self.step(Step::Resume, &format!("plan resume on {bound} safe_mode={safe_mode}"))
     }
     fn serve(&mut self, bound: &mut &'static str) -> Result<(), String> {
         self.step(Step::Serve, "serve")?;
@@ -309,6 +315,7 @@ fn marker_committed_before_any_spawn() {
         vec![
             "read core.json".to_owned(),
             "read workspace.json".to_owned(),
+            "take over holders".to_owned(),
             "begin commit core.json".to_owned(),
             format!("commit core.json clean_exit=false window={:?} returned", [T0 - MIN, T0]),
             "reconcile".to_owned(),
@@ -327,14 +334,17 @@ fn marker_committed_before_any_spawn() {
     assert_eq!(started.core.pid, 4242);
     assert!(!started.core.clean_exit);
 
-    // A failed step stops the start there: nothing after it runs.
+    // A failed step stops the start there: nothing after it runs. A holder that cannot be taken over stops it
+    // before anything is written.
     for (step, after) in [
         (Step::ReadCore, 1),
         (Step::ReadRecords, 2),
-        (Step::CommitCore, 3),
-        (Step::Reconcile, 5),
-        (Step::Bind, 6),
-        (Step::Serve, 9),
+        (Step::TakeOver, 3),
+        (Step::CommitCore, 4),
+        (Step::Reconcile, 6),
+        (Step::Bind, 7),
+        (Step::Resume, 9),
+        (Step::Serve, 10),
     ] {
         let mut io = Recorder {
             fail: Some(step),

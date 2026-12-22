@@ -10,6 +10,7 @@
   "unclean_starts_ms": [
     1765612000000
   ],
+  "run_dir": "/run/user/1000/zookeepr",
   "display": {
     "bg": "#000000",
     "cell": [

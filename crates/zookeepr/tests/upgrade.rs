@@ -377,14 +377,22 @@ fn old_terminals_use_the_serving_build() {
     let gone = inst.path("test/gone").join("zookeepr");
     std::fs::write(terminal_bin.join("serving"), s(&gone)).expect("repoint");
     let copy = terminal_bin.join(format!("zookeepr{}", std::env::consts::EXE_SUFFIX));
-    let out = inst
-        .command(&copy)
-        .args(["core", "restart"])
-        .output()
-        .expect("run the copy");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(3), "{stderr}");
-    assert!(stderr.contains(s(&gone)), "{stderr}");
+    let run = |args: &[&str]| {
+        let out = inst.command(&copy).args(args).output().expect("run the copy");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {stderr}");
+        assert!(stderr.contains(s(&gone)), "{args:?}: {stderr}");
+        out.stdout
+    };
+    // A JSON command answers like any other that cannot reach the core; a hook's or reporter's verb says nothing.
+    let answer: Value = serde_json::from_slice(&run(&["core", "restart"])).expect("an envelope");
+    assert_eq!(
+        (&answer["ok"], &answer["error"]["code"]),
+        (&json!(false), &json!("unavailable"))
+    );
+    for hidden in [["agent", "report-session"], ["usage", "report-claude"]] {
+        assert_eq!(run(&hidden), b"", "{hidden:?}");
+    }
     assert!(inst.daemon().same_process(&again), "the serving core is untouched");
 }
 

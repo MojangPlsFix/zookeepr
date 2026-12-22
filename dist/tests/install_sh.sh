@@ -286,7 +286,70 @@ case_uninstall_stops_the_core_and_removes_the_hooks() {
     local out
     out=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall with a failing hooks removal failed"
     grep -q 'session hooks may be left behind' <<<"$out" || bad "no warning about the hooks: $out"
+    grep -q 'core stop failed' <<<"$out" || bad "no warning about the core: $out"
     [[ ! -e $home/$share/zookeepr/bin ]] || bad "a failing hooks removal stopped the uninstall"
+    # No core to stop is no failure.
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    printf '#!/bin/sh\n[ "$1" = core ] || exit 0\necho "no core is running (refused)"\nexit 3\n' >"$home/$share/zookeepr/bin/zookeepr"
+    out=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall with no core failed"
+    grep -q 'core stop failed' <<<"$out" && bad "no core is reported as a failure: $out"
+    true
+}
+
+# The app starts a core again as soon as it loses one, which puts the hooks back: the uninstall is refused while it
+# runs, and --force quits it first.
+case_uninstall_with_the_app_running() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name dest=$home/$share/zookeepr out app fifo=$home/app.fifo purge
+    mkfifo "$fifo"
+    start_app() { # runs the installed "app": a copy of bash that waits, so its executable is the installed one
+        cp "$(command -v bash)" "$dest/bin/zookeepr-app"
+        "$dest/bin/zookeepr-app" -c 'read -r -t 30 <>"$0"' "$fifo" &
+        app=$!
+        local _
+        for _ in $(seq 100); do [[ /proc/$app/exe -ef $dest/bin/zookeepr-app ]] && return; sleep 0.05; done
+        bad "the app did not start"
+    }
+    refused_for_app() { # WHAT args…
+        local what=$1; shift
+        out=$(run "$rel/install.sh" "$@" 2>&1) && bad "$what was not refused"
+        grep -q 'quit it from its tray icon' <<<"$out" || bad "$what: the refusal does not say to quit: $out"
+        [[ -e $dest/bin/zookeepr-app && ! -e $home/stop.log ]] || bad "$what changed something"
+    }
+    for purge in '' --purge; do
+        rm -f "$home/stop.log"
+        run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+        stub_core
+        start_app
+        # shellcheck disable=SC2086
+        refused_for_app "uninstall $purge with the app running" --uninstall $purge
+        # An upgrade replaced its executable since it started.
+        cp "$(command -v bash)" "$dest/bin/new" && mv -f "$dest/bin/new" "$dest/bin/zookeepr-app"
+        # shellcheck disable=SC2086
+        refused_for_app "uninstall $purge with a replaced app running" --uninstall $purge
+        # shellcheck disable=SC2086
+        out=$(run "$rel/install.sh" --uninstall $purge --force 2>&1) || bad "uninstall $purge --force failed: $out"
+        kill -0 "$app" 2>/dev/null && { bad "uninstall $purge --force left the app running"; kill "$app"; }
+        wait "$app" 2>/dev/null || true
+        [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] ||
+            bad "uninstall $purge --force: $(cat "$home/stop.log" 2>/dev/null)"
+        [[ ! -e $dest/bin ]] || bad "uninstall $purge --force left the binaries"
+    done
+    # Another build's app using this install's state dir holds its app.lock: it cannot be quit from here.
+    rm -f "$home/stop.log"
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    stub_core
+    local lock=$home/.local/state/zookeepr/app.lock holder _
+    mkdir -p "${lock%/*}"
+    ( exec 9>>"$lock"; flock 9; exec sleep 30 ) &
+    holder=$!
+    for _ in $(seq 100); do flock -n "$lock" true 2>/dev/null || break; sleep 0.05; done
+    refused_for_app "uninstall with app.lock held" --uninstall
+    out=$(run "$rel/install.sh" --uninstall --force 2>&1) && bad "uninstall --force with app.lock still held went on"
+    [[ -e $dest/bin/zookeepr && ! -e $home/stop.log ]] || bad "uninstall --force with app.lock held changed something"
+    kill "$holder" 2>/dev/null || true
+    wait "$holder" 2>/dev/null || true
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall after the app quit failed"
 }
 
 # Dogfooding (DECISIONS, Agent decisions 2026-12-20): uninstalling inside a terminal of this install would end that
@@ -334,6 +397,18 @@ case_uninstall_inside_its_own_terminal() {
             xdg=()
         }
     done
+    # With a state dir of its own, a terminal of this install still names the socket `core stop` reaches: in the runtime
+    # dir, or without one in the default state dir.
+    local socket
+    mkdir -p "$home/rt/zookeepr" "$home/.local/state/zookeepr/run" "$home/custom/terminal-bin"
+    : >"$home/rt/zookeepr/core.sock"; : >"$home/.local/state/zookeepr/run/core.sock"
+    ln -s "$home/rt" "$home/rt-link"
+    for socket in rt/zookeepr/core.sock rt-link/zookeepr/core.sock .local/state/zookeepr/run/core.sock; do
+        xdg=(XDG_RUNTIME_DIR="$home/rt" ZOOKEEPR_STATE_DIR="$home/custom" ZOOKEEPR_SOCKET="$home/$socket")
+        refused "uninstall in a terminal of $socket with a state dir of its own" "$home/custom/terminal-bin" --uninstall
+    done
+    xdg=()
+    rm -rf "$home/rt" "$home/rt-link" "$home/custom" "$home/.local/state/zookeepr/run"
     [[ -x $dest/bin/zookeepr && -d $terminal_bin && ! -e $home/stop.log ]] || bad "a refused uninstall changed something"
     # With --force, in a real terminal (a python pty.fork holds the pty, as the PTY holder does): the stub core stop hangs that
     # terminal up as stopping the real core does, by ending its holder (SIGKILL, so the pty closes); the purge, detached

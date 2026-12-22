@@ -16,7 +16,7 @@ use zookeepr_proto::model::EnvId;
 
 use super::clock::{CLOCK_HOOK, DaemonClock, parse_clock_file, real_wall_ms};
 use super::core_file::CoreFile;
-use super::holder::link::{Held, Holders};
+use super::holder::link::{Found, Holders};
 use super::keeper::{INTEROP_LAUNCHER_HOOK, Shell};
 use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server, StopHandle};
@@ -303,7 +303,7 @@ struct RealStart {
     /// The PTY holders every terminal runs in.
     holders: Arc<Holders>,
     /// What the holders still running hold, until the start adopts it.
-    held: Vec<Held>,
+    found: Found,
 }
 
 fn report(file: &Path, report: &store::LoadReport) {
@@ -343,6 +343,12 @@ impl StartIo for RealStart {
         Ok(())
     }
 
+    fn take_over(&mut self, previous: Option<&CoreRecord>) -> Result<(), String> {
+        let run = previous.and_then(|record| record.run_dir.as_deref()).map(Path::new);
+        self.found = self.holders.connect_all(run).map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
     fn commit_core(&mut self, record: &CoreRecord) -> Result<(), String> {
         let bytes = to_bytes(record).map_err(|err| err.to_string())?;
         self.core_writer.commit(&bytes).map_err(|err| err.to_string())
@@ -352,10 +358,8 @@ impl StartIo for RealStart {
         let service = self.service.as_mut().ok_or("workspace.json was not read")?;
         // Running terminals a holder still runs are adopted, not lost; those a holder of another wire version runs
         // drain there, stopped here (never resumed beside the running originals).
-        let found = self.holders.connect_all();
-        self.held = found.held;
-        let held: HashSet<&str> = self.held.iter().map(|held| held.name.as_str()).collect();
-        let old: HashSet<&str> = found.old.iter().map(String::as_str).collect();
+        let held: HashSet<&str> = self.found.held.iter().map(|held| held.name.as_str()).collect();
+        let old: HashSet<&str> = self.found.old.iter().map(String::as_str).collect();
         let changed = service
             .set_terminal_states(|rec| {
                 let id = rec.id.as_str();
@@ -409,15 +413,20 @@ impl StartIo for RealStart {
         Ok(server)
     }
 
-    fn plan_resume(&mut self, server: &Server, safe_mode: bool) {
+    fn plan_resume(&mut self, server: &Server, safe_mode: bool) -> Result<(), String> {
         let (settings, display) = (server.settings(), server.display());
-        for held in std::mem::take(&mut self.held) {
-            server.terminals().adopt(held, &settings, display.as_ref(), safe_mode);
+        for held in std::mem::take(&mut self.found.held) {
+            if let Err(err) = server.terminals().adopt(held, &settings, display.as_ref(), safe_mode) {
+                // The start ends here, the sessions with it: their programs stay with the holders for the next one.
+                self.holders.leave();
+                return Err(err);
+            }
         }
         self.holders.finish_adoption();
         // Before anything resumes: the launch files no adopted shell still needs go.
         server.terminals().sweep_launches();
         server.resume_start(safe_mode);
+        Ok(())
     }
 
     fn serve(&mut self, server: &mut Server) -> Result<(), String> {
@@ -575,6 +584,7 @@ pub fn run() -> i32 {
         proto: info.proto,
         now_ms: clock.wall_ms(),
         boot: boot_facts(),
+        run_dir: layout.run.to_string_lossy().into_owned(),
     };
     let mut io = RealStart {
         env,
@@ -593,7 +603,7 @@ pub fn run() -> i32 {
         info,
         clock,
         holders: Holders::new(layout.clone(), super::launch::own_build().to_owned()),
-        held: Vec::new(),
+        found: Found::default(),
     };
     let started = match startup::start(&mut io, &facts) {
         Ok(started) => started,

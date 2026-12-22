@@ -16,20 +16,25 @@ use crate::pty::{self, Exit, Size, Spawn};
 /// How long a spawn waits for the holder's answer.
 const SPAWN_WAIT: Duration = Duration::from_secs(15);
 
-/// Owns a running held program until both its I/O threads run; its [`Remote`] does from then on. Dropped before
-/// that, it ends and forgets the program, unless the core is leaving: then, as when a [`Remote`] is dropped, the
-/// holder keeps it (a handover: the next core adopts it) or ends it with all the others (a stop).
+/// Owns a new held program (or an ended one being adopted) until both its I/O threads run; its [`Remote`] does from
+/// then on. Dropped before that, it ends and forgets the program, unless the core is leaving: then, as when a
+/// [`Remote`] is dropped, the holder keeps it (a handover: the next core adopts it) or ends it with all the others
+/// (a stop).
 struct Starting {
-    link: Option<Arc<Link>>,
+    link: Arc<Link>,
     id: u32,
+    /// Cleared once the threads run, and for a running program being adopted: its holder keeps it.
+    discard: bool,
 }
 
 impl Drop for Starting {
     fn drop(&mut self) {
-        let Some(link) = &self.link else { return };
-        lock(&link.acks).remove(&self.id);
-        if !link.leaving() {
-            link.discard(self.id);
+        if !self.discard {
+            return;
+        }
+        lock(&self.link.acks).remove(&self.id);
+        if !self.link.leaving() {
+            self.link.discard(self.id);
         }
     }
 }
@@ -102,34 +107,50 @@ impl Remote {
                 return Err(err);
             }
         };
-        Remote::start(link, id, pid, rx, output, exited, input)
+        let starting = Starting {
+            link,
+            id,
+            discard: true,
+        };
+        Remote::start(starting, pid, rx, output, exited, input)
     }
 
     /// Takes over `held` (its replay is the caller's): its output and end from now on, input from `input`. Fails
-    /// with [`io::ErrorKind::NotConnected`] when its holder died before: the terminal was lost.
+    /// with [`io::ErrorKind::NotConnected`] when its holder died before: the terminal was lost. On any other failure
+    /// a program that still runs stays in its holder, for the next start to adopt.
     pub fn adopt<O, E, I>(held: Held, output: O, exited: E, input: I) -> io::Result<Remote>
     where
         O: FnMut(&[u8]) + Send + 'static,
         E: FnOnce(Exit) + Send + 'static,
         I: IntoIterator<Item = Vec<u8>> + Send + 'static,
     {
-        {
+        let ended = {
             let mut slots = lock(&held.link.slots);
             match slots.get_mut(&held.id) {
                 // Its end is queued: nothing more comes for it.
-                Some(slot) if slot.end.get().is_some() => drop(slots.remove(&held.id)),
-                Some(slot) => slot.unclaimed = false,
+                Some(slot) if slot.end.get().is_some() => {
+                    slots.remove(&held.id);
+                    true
+                }
+                Some(slot) => {
+                    slot.unclaimed = false;
+                    false
+                }
                 None => return Err(io::Error::new(io::ErrorKind::NotConnected, "the PTY holder is gone")),
             }
-        }
-        Remote::start(held.link, held.id, held.pid, held.rx, output, exited, input)
+        };
+        let starting = Starting {
+            link: held.link,
+            id: held.id,
+            discard: ended,
+        };
+        Remote::start(starting, held.pid, held.rx, output, exited, input)
     }
 
-    /// Starts the two I/O threads of the running program `id`, for a spawn and an adoption alike. When one cannot
-    /// start, the program is ended ([`Starting`]) and neither `output` nor `exited` is called.
+    /// Starts the two I/O threads of the program `id`, for a spawn and an adoption alike. When one cannot start,
+    /// `starting` decides what becomes of the program, and neither `output` nor `exited` is called.
     fn start<O, E, I>(
-        link: Arc<Link>,
-        id: u32,
+        mut starting: Starting,
         pid: u32,
         rx: Receiver<Msg>,
         mut output: O,
@@ -141,10 +162,7 @@ impl Remote {
         E: FnOnce(Exit) + Send + 'static,
         I: IntoIterator<Item = Vec<u8>> + Send + 'static,
     {
-        let mut starting = Starting {
-            link: Some(Arc::clone(&link)),
-            id,
-        };
+        let (link, id) = (Arc::clone(&starting.link), starting.id);
         let ended = Arc::new(AtomicBool::new(false));
         let (ack, acked) = mpsc::channel();
         lock(&link.acks).insert(id, ack);
@@ -190,7 +208,7 @@ impl Remote {
                 }
             }
         })?;
-        starting.link = None;
+        starting.discard = false;
         let _ = deliver.send(rx);
         Ok(Remote { link, id, pid, ended })
     }
