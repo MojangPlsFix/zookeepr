@@ -165,7 +165,7 @@ pub trait LaunchIo {
 }
 
 /// The decision for a failed connect, as an error unless it is [`Action::Autostart`].
-fn decide(caller: Caller, err: &io::Error, socket: &str) -> Result<(), LaunchError> {
+pub fn decide(caller: Caller, err: &io::Error, socket: &str) -> Result<(), LaunchError> {
     match action(caller, classify(err)) {
         Action::Autostart => Ok(()),
         Action::SandboxDenied => Err(LaunchError::SandboxDenied(format!(

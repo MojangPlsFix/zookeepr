@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- In a zookeepr terminal, `zookeepr core status` now reports `sandbox_denied` when it cannot reach the core socket,
+  instead of saying that no core runs.
 - A tab no longer stays at an old state (for example an agent shown as working after it finished) when the change
   happened while the list of terminals, projects or worktrees was being read, or while a new terminal, agent,
   project or worktree was being announced.

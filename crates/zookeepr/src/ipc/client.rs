@@ -2,7 +2,7 @@
 //! and `core restart [--if-idle]`. None of them autostarts a daemon, except `core stop` while terminals run in a PTY
 //! holder whose core is gone (a core adopts and stops them); `core restart` starts the CLI's own build once the old
 //! daemon has exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error,
-//! 3 transport error.
+//! 3 transport error. A socket the caller may not reach is `sandbox_denied` (D43), never "no core".
 
 use std::io;
 use std::path::Path;
@@ -12,13 +12,15 @@ use serde_json::{Value, json};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
 use zookeepr_proto::handshake::PROTO;
-use zookeepr_proto::layout::Layout;
+use zookeepr_proto::layout::{Env, Layout};
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
 
-use super::platform::{self, Stream};
+use super::holder;
+use super::launch::policy::EXIT_TRANSPORT;
+use super::launch::{self, Caller, LaunchError, decide};
+use super::platform::Stream;
 use super::server::CoreLock;
-use super::{holder, launch};
 use crate::core::info::VERSION;
 
 /// How long `core stop`/`core restart` wait for the old daemon to exit and the new one to answer.
@@ -42,9 +44,9 @@ struct Mgmt {
 
 impl Mgmt {
     /// Connects and says `hello` as `cli`. A `refused` handshake is fine: the management envelope still works.
-    fn connect(socket: &Path) -> io::Result<Mgmt> {
+    fn connect(env: &Env, socket: &Path) -> io::Result<Mgmt> {
         let mut mgmt = Mgmt {
-            sock: platform::sys_connect(socket)?,
+            sock: launch::connect_socket(env, socket)?,
         };
         let hello = json!({"hello":{"proto":PROTO,"client":"cli","build":VERSION}});
         mgmt.send(&hello)?;
@@ -109,7 +111,7 @@ fn print_err(error: &ErrorBody, code: i32) -> i32 {
 }
 
 fn transport(message: impl Into<String>) -> i32 {
-    print_err(&ErrorBody::new(ErrorCode::Unavailable, message), 3)
+    print_err(&ErrorBody::new(ErrorCode::Unavailable, message), EXIT_TRANSPORT)
 }
 
 /// Waits until no process holds `core.lock` (the old daemon has exited), up to [`WAIT`].
@@ -135,21 +137,32 @@ fn start_own_build(layout: &Layout) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+/// The answer of `cmd` when nothing took the connection: the launcher's table (D43) first, so a blocked socket, and
+/// for a managed caller a missing or refused one, is `sandbox_denied`; else there is no core.
+fn unreachable_core(env: &Env, layout: &Layout, cmd: CoreCmd, err: &io::Error) -> i32 {
+    let caller = Caller::from_socket_var(env.get("ZOOKEEPR_SOCKET"));
+    match decide(caller, err, &layout.socket.to_string_lossy()) {
+        Err(blocked @ LaunchError::SandboxDenied(_)) => print_err(&blocked.body(), EXIT_TRANSPORT),
+        _ if cmd == CoreCmd::Status => print_ok(&json!({"running":false})),
+        _ => transport(format!("no core is running ({err})")),
+    }
+}
+
 /// Runs a management command against the instance at `layout`; returns the exit code.
 pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
-    let mut mgmt = match Mgmt::connect(&layout.socket) {
+    let env = launch::caller_env();
+    let mut mgmt = match Mgmt::connect(&env, &layout.socket) {
         Ok(mgmt) => mgmt,
-        Err(_) if cmd == CoreCmd::Status => return print_ok(&json!({"running":false})),
         // Terminals a PTY holder kept after its core died: a core adopts them first, so they stop like any other
         // (their records say `stopped`, never resumed).
         Err(_) if cmd == CoreCmd::Stop && holder::any_live(layout) => match start_own_build(layout)
             .map_err(io::Error::other)
-            .and_then(|()| Mgmt::connect(&layout.socket))
+            .and_then(|()| Mgmt::connect(&env, &layout.socket))
         {
             Ok(mgmt) => mgmt,
             Err(err) => return transport(format!("cannot start a core to stop the held terminals ({err})")),
         },
-        Err(err) => return transport(format!("no core is running ({err})")),
+        Err(err) => return unreachable_core(&env, layout, cmd, &err),
     };
     let (method, params) = match cmd {
         CoreCmd::Status => (CORE_STATUS, json!({})),

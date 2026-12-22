@@ -521,7 +521,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Isolated precedence.** With `ZOOKEEPR_HOME=<h>`, `<h>/run` always wins over any XDG value; the real `$XDG_RUNTIME_DIR` and `$XDG_STATE_HOME` are never read, created or bound.
   - **Loud failure (real filesystem, isolated root).** If `<h>/run` exists with the wrong mode (`0755`) or another owner, `zookeepr core status` (the M1 client; the `status` verb form is AC-SEC-15) exits 3 with `{"ok":false,"error":{"code":"unavailable",…}}` naming the path, and nothing is bound.
 - **Verify:** unit (layout resolution with injected env and stat facts); integration
-- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::runtime_dir_checks`; `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked`; `crates/zookeepr-proto/tests/fast_layout.rs::state_run_dir_owner_checked`; `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::runtime_dir_checks`; `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked`; `crates/zookeepr-proto/tests/fast_layout.rs::state_run_dir_owner_checked`; `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly`
 - **Source:** D45; PLAN §Paths
 - **Milestone:** M1
 
@@ -572,7 +572,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   
   In every case `spawn.lock` is never taken and no process is spawned (process audit). Ordinary autostart applies only to unmanaged callers (`ZOOKEEPR_SOCKET` unset), which is tested in the CLI area.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/cli_contract.rs::managed_terminal_never_autostarts`; `crates/zookeepr-testkit/tests/journeys/e2e_11.rs::e2e_11_managed_cli_sandbox_denied`; `crates/zookeepr/src/ipc/launch/policy_tests.rs::managed_never_spawns_or_locks` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/cli_contract.rs::managed_terminal_never_autostarts`; `crates/zookeepr-testkit/tests/journeys/e2e_11.rs::e2e_11_managed_cli_sandbox_denied`; `crates/zookeepr/src/ipc/launch/policy_tests.rs::managed_never_spawns_or_locks`
 - **Source:** D43, D45; PLAN Risk 11; M1.C1
 - **Milestone:** M1
 
@@ -655,7 +655,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-SEC-15 — `zookeepr status` reports an untrusted socket directory
 - **Statement:** The CLI form of AC-SEC-02's loud failure: with `<h>/run` at mode `0755` or another owner, `zookeepr status` exits 3 with `{"ok":false,"error":{"code":"unavailable",…}}` naming the path, and nothing is bound.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly`
 - **Source:** D45; PLAN §Paths; audit milestone sanity
 - **Milestone:** M3
 

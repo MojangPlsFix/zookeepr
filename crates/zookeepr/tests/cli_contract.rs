@@ -4,7 +4,7 @@
 //! connect failure with nothing spawned (AC-CLI-05), the protocol mismatch (AC-CLI-06, `test-hooks`),
 //! `--help`/`--version` (AC-CLI-15), `core status|stop|restart` (AC-CLI-17, AC-CLI-18), the folder project verbs
 //! (AC-CLI-19), `project.*` persisted across a daemon restart, the `status` verb's transport failures
-//! (AC-SEC-15, AC-SEC-16, AC-SEC-17; M3.C1), the terminal verbs' autostart variants (AC-CORE-49) and their records
+//! (AC-SEC-02, AC-SEC-07, AC-SEC-15, AC-SEC-16, AC-SEC-17; M3.C1), the terminal verbs' autostart variants (AC-CORE-49) and their records
 //! durable before the reply (AC-PERSIST-26).
 #![cfg(target_os = "linux")]
 
@@ -13,8 +13,9 @@ mod cli_home;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -117,12 +118,12 @@ fn autostart_failure_unavailable_exit_3() {
     assert!(!home.daemon_running());
 }
 
-/// The managed cases of AC-CLI-05 on `home`, whose `ZOOKEEPR_SOCKET` is `socket`, for `project list` and the
-/// `status` verb (AC-SEC-17).
+/// The managed cases of AC-CLI-05 on `home`, whose `ZOOKEEPR_SOCKET` is `socket`, for `project list`, the
+/// `status` verb (AC-SEC-17) and `core status` (AC-SEC-07).
 fn assert_sandbox_denied(home: &Home, socket: &str, case: &str, extra: &[(&str, &str)]) {
     let mut vars = vec![("ZOOKEEPR_SOCKET", socket), ("ZOOKEEPR_TERMINAL_ID", "t_00000001")];
     vars.extend_from_slice(extra);
-    for verb in [&["project", "list"][..], &["status"]] {
+    for verb in [&["project", "list"][..], &["status"], &["core", "status"]] {
         let err = home.run_with(verb, &vars).err(3);
         assert_eq!(err["code"], "sandbox_denied", "{case} {verb:?}");
         assert!(err["hint"].as_str().unwrap().contains(HINT_SANDBOX), "{case} {verb:?}");
@@ -227,19 +228,45 @@ fn cli_lifecycle_durable_before_reply() {
     }
 }
 
+/// Makes `run` a mode-0700 directory of another user: chowned as root, else a link to one of root's own.
+fn run_dir_of_another_user(run: &Path) {
+    if is_root() {
+        fs::create_dir(run).unwrap();
+        fs::set_permissions(run, fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::chown(run, Some(65_534), None).unwrap();
+        return;
+    }
+    let ours = rustix::process::geteuid().as_raw();
+    let theirs = ["/var/lib/private", "/var/cache/ldconfig", "/root"]
+        .into_iter()
+        .find(|dir| fs::metadata(dir).is_ok_and(|m| m.is_dir() && m.uid() != ours && m.mode() & 0o777 == 0o700))
+        .expect("a mode-0700 directory of another user");
+    std::os::unix::fs::symlink(theirs, run).unwrap();
+}
+
 #[test]
 fn status_verb_bad_run_dir_fails_loudly() {
-    // AC-SEC-15: an isolated `<h>/run` at mode 0755.
-    let home = Home::new();
-    let run = home.layout.socket.parent().unwrap().to_path_buf();
-    fs::create_dir_all(&run).unwrap();
-    fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).unwrap();
-    let err = home.run(&["status"]).err(3);
-    assert_eq!(err["code"], "unavailable");
-    let message = err["message"].as_str().unwrap();
-    assert!(message.contains(run.to_str().unwrap()), "{message}");
-    assert!(!home.layout.socket.exists(), "nothing is bound");
-    assert!(!home.daemon_running());
+    // AC-SEC-02 (`core status`) and AC-SEC-15 (`status`): an isolated `<h>/run` at mode 0755, or another user's.
+    for verb in [&["status"][..], &["core", "status"]] {
+        for (other_owner, reason) in [(false, "has mode 0755"), (true, "is owned by uid")] {
+            let home = Home::new();
+            let run = home.layout.socket.parent().unwrap().to_path_buf();
+            if other_owner {
+                run_dir_of_another_user(&run);
+            } else {
+                fs::create_dir_all(&run).unwrap();
+                fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let err = home.run(verb).err(3);
+            assert_eq!(err["code"], "unavailable", "{verb:?}");
+            let message = err["message"].as_str().unwrap();
+            assert!(
+                message.contains(&format!("run dir {} {reason}", run.display())),
+                "{verb:?}: {message}"
+            );
+            home.assert_untouched();
+        }
+    }
 }
 
 #[test]

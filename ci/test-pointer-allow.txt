@@ -8,10 +8,7 @@ AC-PTY-20 partial  # [8] The loaded conpty.dll's full path, the non-loading of d
 AC-SEC-04 partial  # [8] Nothing asserts that a broader pre-existing ACL makes the daemon refuse to serve (logged reason, `core status` exit 3), or that the default run dir gets the same ACL policy for an injected SID.
 AC-WSL-13 partial  # [6] The systemd-started daemon's /proc/<pid>/environ (caller-only variable absent, allowlisted keys with resolved values) is never asserted, and no shown test runs the instance checks over the setsid path in a distro without systemd.
 AC-WSL-06 partial  # [5] No integration test rejects a real symlink resolving under /mnt/wslg (only an injected fake does), and no test shows the daemon itself creating the state fallback run dir with mode 0700.
-AC-SEC-02 partial  # [4] No shown test runs `zookeepr core status` against a bad <h>/run (only the `status` verb), and the other-owner case is asserted only at layout resolution with injected facts, not as a client exit 3 with nothing bound on a real filesystem.
 AC-SEC-05 partial  # [4] that Defender stays enabled is not checked, and the manual two-account run on a physical box is not recorded
-AC-SEC-07 partial  # [4] No shown test runs `zookeepr core status`, the M1 command the criterion names, as a managed caller against an unreachable socket; the hint, error codes and no-spawn behaviour are asserted only through other verbs.
-AC-SEC-15 partial  # [4] No integration test shows that `zookeepr status` exits 3 with `unavailable`, names the path and binds nothing when `<h>/run` is owned by another user; that case is checked only at layout resolution with an injected owner.
 AC-PTY-26 partial  # [3] No test asserts that the recorded command line of the spawned child runs through `cmd.exe` with `/d /s /c`; only a planner unit test checks the built string, which has `/e:ON /v:OFF` before those flags.
 
 # ---- Data loss
