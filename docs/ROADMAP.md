@@ -522,10 +522,13 @@ criteria and mockup with it.
 - [x] **Scroll the terminal with the keyboard** (user, from the research of 2026-12-22). `Ctrl+Shift+PageUp`/`PageDown` by a
   page, `Ctrl+Shift+Home`/`End` to the top and bottom; "Previous prompt" and "Next prompt" in the palette. The wrapper has
   it (`zookeepr-vt` `Scroll`), the app uses only the wheel. The chords can be rebound for programs that read them.
-- [ ] **Mark as unread** (user, same). An action on an agent whose last turn is done or failed: it returns to Attention and
-  stays there until its tab is left and entered again. The daemon keeps it beside "seen" (D39).
-- [ ] **Quiet helpers** (user, same). `zookeepr agent spawn --quiet`: no notification when that agent is done, still one when
+- [x] **Mark as unread** (user, same). An action on an agent whose last turn is done or failed: it returns to Attention and
+  stays there until its tab is left and entered again. The daemon keeps it beside "seen" (D39). (agent: the palette
+  action `agent.mark_unread` without a default chord; "left" is the app's view showing another tab, environment or
+  no window, not a focus change)
+- [x] **Quiet helpers** (user, same). `zookeepr agent spawn --quiet`: no notification when that agent is done, still one when
   it is blocked or failed; Attention and Agents show it as before. The skill guide tells agents when to use it.
+  (agent: only `agent spawn` takes it; `worktree create --agent` shares no option set with it)
 - [ ] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
   like Agent skills, with every key of `config.toml` in sections, its default and a reset. It also leads to the
   config file, Agent skills and the logs folder. `config.toml` stays the only store and can still be edited by hand:

@@ -3,8 +3,8 @@ use zookeepr_proto::model::{AgentStatus, Word};
 use zookeepr_proto::msg::AppView;
 use zookeepr_proto::notify::AttentionReason::{self, Blocked, Done, Error};
 
-use super::{Applied, Before, RATE_MS, apply, cause, decide};
-use crate::status::{Event, Report, watched};
+use super::{Applied, Before, Marks, RATE_MS, apply, cause, decide};
+use crate::status::{Event, Report, mark_unread, watched};
 
 fn tid(s: &str) -> TerminalId {
     s.parse().unwrap()
@@ -52,7 +52,7 @@ fn view(window: &Window) -> AppView {
 struct Agent {
     id: TerminalId,
     status: AgentStatus,
-    last: Option<u64>,
+    marks: Marks,
     reports_done: bool,
 }
 
@@ -61,7 +61,7 @@ impl Agent {
         Agent {
             id: tid(id),
             status: AgentStatus::default(),
-            last: None,
+            marks: Marks::default(),
             reports_done: true,
         }
     }
@@ -74,7 +74,7 @@ impl Agent {
             event,
             self.reports_done,
             || shown.as_ref().is_some_and(|v| watched(v, id)),
-            &mut self.last,
+            &mut self.marks,
             now_ms,
         )
     }
@@ -110,7 +110,7 @@ fn blocked_raises_toast_when_not_watched() {
                 },
                 "from {from:?}"
             );
-            assert_eq!(agent.last, Some(10_000));
+            assert_eq!(agent.marks.attention_ms, Some(10_000));
         }
     }
 }
@@ -171,7 +171,7 @@ fn watched_terminal_never_notifies() {
         );
         assert_eq!(agent.status.seen_gen, agent.status.completion_gen, "{word:?}");
     }
-    assert_eq!(agent.last, None);
+    assert_eq!(agent.marks.attention_ms, None);
     // The view of a non-selected environment (`visible:false`) does not watch, even focused on that id.
     let elsewhere = AppView {
         visible: false,
@@ -183,7 +183,7 @@ fn watched_terminal_never_notifies() {
         report(Some(Word::Blocked)),
         true,
         || watched(&elsewhere, &tid("t_1")),
-        &mut other.last,
+        &mut other.marks,
         5,
     );
     assert_eq!(step.attention, Some(Blocked));
@@ -240,7 +240,7 @@ fn unchanged_status_asks_nothing() {
         Event::Exited,
         true,
         || panic!("asked"),
-        &mut agent.last,
+        &mut agent.marks,
         0,
     );
     assert_eq!(
@@ -324,7 +324,7 @@ fn s_notify_timeline_raises_toasts_1_to_5() {
             report(Some(word)),
             true,
             || watched(shown, &id),
-            &mut agent.last,
+            &mut agent.marks,
             (s * 1000.0) as u64,
         );
         if let Some(reason) = step.attention {
@@ -357,17 +357,70 @@ fn decide_rate_limit_edges() {
     let before = Before::of(&working);
     assert_eq!(cause(before, &blocked), Some(Blocked));
     assert_eq!(cause(before, &working), None);
-    let mut last = Some(10_000);
-    assert_eq!(decide(before, &blocked, false, &mut last, 10_000 + RATE_MS - 1), None);
-    assert_eq!(last, Some(10_000));
+    let mut marks = Marks {
+        attention_ms: Some(10_000),
+        ..Marks::default()
+    };
+    assert_eq!(decide(before, &blocked, false, &mut marks, 10_000 + RATE_MS - 1), None);
+    assert_eq!(marks.attention_ms, Some(10_000));
     // A clock that went back does not hold attention up.
-    assert_eq!(decide(before, &blocked, false, &mut last, 1_000), Some(Blocked));
-    assert_eq!(last, Some(1_000));
-    assert_eq!(decide(before, &blocked, true, &mut last, 100_000), None);
-    assert_eq!(last, Some(1_000));
+    assert_eq!(decide(before, &blocked, false, &mut marks, 1_000), Some(Blocked));
+    assert_eq!(marks.attention_ms, Some(1_000));
+    assert_eq!(decide(before, &blocked, true, &mut marks, 100_000), None);
+    assert_eq!(marks.attention_ms, Some(1_000));
     assert_eq!(
-        decide(before, &blocked, false, &mut last, 1_000 + RATE_MS),
+        decide(before, &blocked, false, &mut marks, 1_000 + RATE_MS),
         Some(Blocked)
     );
-    assert_eq!(last, Some(1_000 + RATE_MS));
+    assert_eq!(marks.attention_ms, Some(1_000 + RATE_MS));
+}
+
+#[test]
+fn a_quiet_agent_says_nothing_when_done() {
+    // AC-NOTIF-21: only the finished turn is silent; a block and a failure still ask, and the silent one does not
+    // count toward the rate limit.
+    let mut agent = Agent::new("t_1");
+    agent.marks.quiet = true;
+    agent.at(0.0, Word::Working);
+    assert_eq!(agent.at(10.0, Word::Done), None);
+    assert_eq!(agent.marks.attention_ms, None);
+    assert_eq!(agent.at(11.0, Word::Blocked), Some(Blocked));
+    assert_eq!(agent.at(20.0, Word::Error), Some(Error));
+    let mut no_done = Agent::new("t_1");
+    (no_done.marks.quiet, no_done.reports_done) = (true, false);
+    no_done.at(0.0, Word::Working);
+    assert_eq!(no_done.at(10.0, Word::Idle), None, "idle after a turn is its done");
+    assert_eq!(no_done.status.completion_gen, 1, "the result still counts");
+}
+
+/// A done agent marked unread while its tab was the visible one.
+fn marked() -> Agent {
+    let mut agent = Agent::new("t_1");
+    agent.step(report(Some(Word::Working)), Some(&Window::Showing("t_1")), 0);
+    agent.step(report(Some(Word::Done)), Some(&Window::Showing("t_1")), 1);
+    assert_eq!(mark_unread(&mut agent.status), Some(true));
+    agent.marks.unread_hold = true;
+    agent
+}
+
+#[test]
+fn a_held_mark_outlives_the_watched_window_until_a_new_turn() {
+    // AC-AGENT-50.
+    let watching = Some(Window::Showing("t_1"));
+    let mut agent = marked();
+    let repeated = agent.step(report(Some(Word::Done)), watching.as_ref(), 10);
+    assert_eq!((repeated.attention, agent.marks.unread_hold), (None, true));
+    assert_ne!(agent.status.seen_gen, agent.status.completion_gen);
+    agent.step(report(Some(Word::Working)), watching.as_ref(), 20);
+    assert!(!agent.marks.unread_hold);
+    assert_eq!(
+        agent.status.seen_gen, agent.status.completion_gen,
+        "the mark ended with the new turn"
+    );
+
+    // A result with no `working` before it is a new turn too: it is seen or unseen as any other.
+    let mut agent = marked();
+    agent.step(report(Some(Word::Error)), Some(&Window::Unfocused), 20);
+    assert!(!agent.marks.unread_hold);
+    assert_eq!(agent.status.completion_gen - agent.status.seen_gen, 2);
 }

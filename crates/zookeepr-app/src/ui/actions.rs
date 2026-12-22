@@ -94,6 +94,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("group.remove", "Remove group", Ctx::List),
     def("session.goto", "Go to session…", Ctx::Palette),
     def("agent.next_blocked", "Next blocked agent", Ctx::Global),
+    def("agent.mark_unread", "Mark as unread", Ctx::List),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
     def("agents.focus", "Focus agents", Ctx::Global),
@@ -238,6 +239,7 @@ mod tests {
             ("Edit group…", "group.rename"),
             ("Remove group", "group.remove"),
             ("Reload usage", "usage.refresh"),
+            ("Mark as unread", "agent.mark_unread"),
             ("Quit and stop all terminals", "core.stop"),
         ] {
             assert_eq!(ACTIONS.iter().find(|a| a.title == title).map(|a| a.id), Some(method));

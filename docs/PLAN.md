@@ -461,6 +461,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.new` / `terminal.list` / `terminal.send` / `terminal.read` / `terminal.close` | see CLI | CLI, app |
 | `terminal.attach` | `{id, cols, rows, owner}` → `{stream}` | app |
 | `terminal.update` | `{id, title?, order?, seen?}` → record | app (rename, reorder, seen) |
+| `agent.mark_unread` | `{id}` → ok; the agent's seen result is unseen again until its tab is left and entered (D39); `conflict` without a finished turn. A core that takes it lists it in `welcome.features` | app |
 | `terminal.resume` | `{id}` of an agent → record (`conflict` if running, `not_an_agent` for a shell or command) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
@@ -710,6 +711,7 @@ pub struct TerminalRec {
     pub argv: Vec<String>, pub start_cwd: EnvPath, pub last_cwd: Option<EnvPath>,
     pub title_user: Option<String>, pub size: (u16, u16),
     pub state: TermState,                                  // Pending | Running | Backoff | Exited{code} | Lost | Stopped{reason}
+    pub quiet: bool, pub unread_hold: bool,               // `agent spawn --quiet`; a held "unread" mark (D39)
     pub status: AgentStatus, pub created_by: Creator,      // App | Cli{caller: Option<TermId>}
     pub pid_start: Option<(u32, u64)>,                     // the run's direct child pid + start time: duplicate check (Unix), and whose 7577 record resumes
     pub retry: Option<Retry>,                              // { failures, next_at_ms, eligible } (D41), persisted synchronously
@@ -801,7 +803,7 @@ flowchart LR
   - `completion_gen` advances **only on an actual result** (D38): `done`; `error`; or `idle` after `working` for harnesses that never report `done` (a per-harness flag in the harness table). It does **not** advance on `working → blocked`, `blocked → working`, a repeated identical report, or `working → idle` from a harness that does report `done` (that is an **interruption**).
   - `last_reason` ∈ `done | error | interrupted | blocked | exited`, the reason of the latest turn-ending transition.
 - Lifetime (spec + D38): `working`/`blocked` cleared on process exit or OSC 133 A; `done`/`error` survive until seen; `state=clear` with no id clears root. An omp-only 133 exemption is added only if M3 testing shows omp's own prompt marks wipe `working`.
-- Display (D39): `working` → working; `blocked` → blocked; `error` with `completion_gen > seen_gen` → blocked (counted as blocked, drawn as the error glyph `✗` in the `error` colour; user, 2026-12-14); `done` (or `idle_after_working` for no-done harnesses) with `completion_gen > seen_gen` → done; everything else, including an interrupted run and a **seen** `done`/`error`, → idle (thin circle U+EBB5, D27); `None` → no badge (a worktree with no agent shows no glyph). Seen (`seen_gen = completion_gen`) is set by the daemon when `app.view` reports the tab visible in a focused window (or `terminal.update {seen}`), so CLI and app agree. There is no "Clear status" action (D39).
+- Display (D39): `working` → working; `blocked` → blocked; `error` with `completion_gen > seen_gen` → blocked (counted as blocked, drawn as the error glyph `✗` in the `error` colour; user, 2026-12-14); `done` (or `idle_after_working` for no-done harnesses) with `completion_gen > seen_gen` → done; everything else, including an interrupted run and a **seen** `done`/`error`, → idle (thin circle U+EBB5, D27); `None` → no badge (a worktree with no agent shows no glyph). Seen (`seen_gen = completion_gen`) is set by the daemon when `app.view` reports the tab visible in a focused window (or `terminal.update {seen}`), so CLI and app agree. The palette's `Mark as unread` (`agent.mark_unread`) puts `seen_gen` behind `completion_gen` again; a mark on the visible tab is held (the record's `unread_hold`) until an `app.view` no longer shows that tab, and a new turn ends it (user, 2026-12-22). There is no "Clear status" action (D39).
 - `agent wait --until turn-end` waits until `completion_gen` advances past its value at call time, **or** the agent becomes blocked, is interrupted, or exits, and returns `{reason}` (`done`, `error`, `interrupted`, `blocked`, `exited`) so a supervising agent can tell a permission prompt from a completed turn. `turn-end` is the only mode (D44). The daemon judges every status and record change published after the call, in order, so a transition already over when the waiter looks (a short blocked spell, an exit followed by a resume) still ends the wait, and an earlier interrupt or clear the record still names never does; a record waiting to be resumed (`pending`, `backoff`) has not exited. A waiter whose client disconnects is dropped. Tested with recorded real transitions for all four harnesses, incl. `working → blocked → working → done`, `blocked → done` after the blocked state was seen, cancellation, seen error and repeated identical reports.
 - 7501 `app` → harness for hand-typed agents: `claude-code`→claude, `codex`→codex, `pi`→pi, `omp`/`oh-my-pi`→omp; others shown as generic.
 
@@ -872,8 +874,8 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) | `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
 | `terminal read <t>` | `[--lines N=60, max 2000]` | `{terminal, cols, rows, alt_screen, cursor:[x,y], text}` from the daemon VT | `terminal_not_found` |
 | `terminal close <t>` | `[--force]` | `{closed}` (kills the process tree, removes the tab) | `busy` (agent working/blocked, needs `--force`) |
-| `agent spawn <harness>` | `[--worktree W \| --project P \| --cwd DIR] [--prompt TEXT \| --prompt-file F] [--title T] [--focus] [-- extra…]` | `{terminal:Terminal, harness, session_id?, prompt:"argv"\|"none", persistence}`; success = process started | `harness_not_found`, `prompt_too_long`, `prompt_unencodable` |
-| `agent list` | `[--project P \| --worktree W] [--state working\|blocked\|done\|idle]` | `[Agent {terminal, harness, app?, state, word?, kind?, msg?, since_ms, seq, completion_gen, seen_gen, last_reason?, seen, session_id?, project, worktree}]` | — |
+| `agent spawn <harness>` | `[--worktree W \| --project P \| --cwd DIR] [--prompt TEXT \| --prompt-file F] [--title T] [--focus] [--quiet] [-- extra…]` | `{terminal:Terminal, harness, session_id?, prompt:"argv"\|"none", persistence}`; success = process started; `--quiet`: no notification when its turn is done | `harness_not_found`, `prompt_too_long`, `prompt_unencodable` |
+| `agent list` | `[--project P \| --worktree W] [--state working\|blocked\|done\|idle]` | `[Agent {terminal, harness, app?, state, word?, kind?, msg?, since_ms, seq, completion_gen, seen_gen, last_reason?, seen, session_id?, quiet?, project, worktree}]` | — |
 | `agent send <t> <text>` | `[--no-enter] [--force]` | as `terminal send`; target must be an agent | + `not_an_agent` |
 | `agent output <t>` | `[--lines N]` | as `terminal read` | + `not_an_agent` |
 | `agent wait <t>…` | `--until turn-end` (the only mode) `[--timeout S=110]` (at most 600; a larger value is cut to it) | `{terminal, state, reason?:"done"\|"error"\|"interrupted"\|"blocked"\|"exited", msg?, completion_gen, timed_out}`; conditions per [Status](#status-pipeline-and-lifecycle); first match wins; 110 s stays under Claude's 2-min Bash default; `timed_out` is a check-in, not a failure | `terminal_not_found` |
@@ -1079,7 +1081,7 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
 
 ```jsonc
 // workspace.json (per env, daemon-owned, D52)
-{ "version": 2, "env": "wsl:Ubuntu",
+{ "version": 3, "env": "wsl:Ubuntu",
   "projects": [ { "id": "p_9f0c11aa", "name": "app", "alias": "My app", "root": "/home/u/src/app", "kind": "git", "order": 0,
                   "groups": [ { "name": "Features" } ],
                   "worktrees": [ { "path": "/home/u/src/app.worktrees/login-fix", "alias": "Login rework", "group": "Features",
@@ -1122,7 +1124,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 
 | File | Version | Written by → read by | An older build meets a newer file | A newer build meets an older file |
 |---|---|---|---|---|
-| `workspace.json` (+`.bak`) | 2 | core → core | the core refuses to start; both files untouched | the ladder (1 → 2) migrates it and publishes it, the old bytes in `.bak` |
+| `workspace.json` (+`.bak`) | 3 | core → core | the core refuses to start; both files untouched | the ladder (1 → 2 → 3) migrates it and publishes it, the old bytes in `.bak` |
 | `core.json` (+`.bak`) | 1 | core → next core | refuses to start on a higher version or unknown value; unknown top-level keys (another feature's) are carried over, and under `settings` and `display` a push replaces only what it changes: keys and words this build does not know stay, at any depth | ladder |
 | `usage.json` (+`.bak`) | 1 | core → next core | starts without readings and never writes the file | ladder |
 | `resume/programs/<terminal>.json` | 1 (none: 1) | core → the same core, or one adopting the terminal | not read and not replaced: that run keeps its records in memory; the start sweep removes it once no record names the terminal | ladder |

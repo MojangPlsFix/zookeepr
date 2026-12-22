@@ -38,7 +38,7 @@ macro_rules! state_files {
 
 state_files! {
     /// `workspace.json`: one environment's projects and terminals (core).
-    Workspace = 2,
+    Workspace = 3,
     /// `core.json`: the daemon's own state (core).
     Core = 1,
     /// `usage.json`: readings and backoff (core).

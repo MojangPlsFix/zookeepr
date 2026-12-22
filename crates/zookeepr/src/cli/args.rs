@@ -294,6 +294,9 @@ pub enum AgentCmd {
         title: Option<String>,
         #[arg(long)]
         focus: bool,
+        /// No notification when the agent is done; blocked and failed still notify.
+        #[arg(long)]
+        quiet: bool,
         #[arg(last = true)]
         extra: Vec<String>,
     },
@@ -633,6 +636,7 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
             prompt_file,
             title,
             focus,
+            quiet,
             extra,
         } => {
             let [worktree, dir] = place(at, cwd);
@@ -647,6 +651,7 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
                     ("prompt_file", text(prompt_file.map(|file| absolute(cwd, &file)))),
                     ("title", text(title)),
                     ("focus", Some(Value::Bool(focus))),
+                    ("quiet", quiet.then_some(Value::Bool(true))),
                     ("extra", (!extra.is_empty()).then(|| json!(extra))),
                 ]),
             )

@@ -18,8 +18,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zookeepr_proto::agent::{
-    AGENT_LIST, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList, AgentSpawn,
-    AgentWait, SessionReport,
+    AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList,
+    AgentSpawn, AgentWait, SessionReport,
 };
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
@@ -174,6 +174,7 @@ pub enum Method {
     SkillInstall,
     SkillRemove,
     AgentSpawn,
+    AgentMarkUnread,
     AgentList,
     AgentSend,
     AgentOutput,
@@ -188,7 +189,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 52] = [
+pub const METHODS: [(&str, Method); 53] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -230,6 +231,7 @@ pub const METHODS: [(&str, Method); 52] = [
     (SKILL_INSTALL, Method::SkillInstall),
     (SKILL_REMOVE, Method::SkillRemove),
     (AGENT_SPAWN, Method::AgentSpawn),
+    (AGENT_MARK_UNREAD, Method::AgentMarkUnread),
     (AGENT_LIST, Method::AgentList),
     (AGENT_SEND, Method::AgentSend),
     (AGENT_OUTPUT, Method::AgentOutput),
@@ -362,6 +364,8 @@ pub enum TermOp {
     AgentOutput(TerminalRead),
     /// `agent.wait --until turn-end`.
     AgentWait(AgentWait),
+    /// `agent.mark_unread`.
+    MarkUnread(TerminalTarget),
     Attach(TerminalAttach),
     Update(TerminalUpdate),
     /// `terminal.resume`.
@@ -712,6 +716,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(err) => send(req.id, Err(err)),
         },
         Method::AgentSend => terminal(req, TermOp::AgentSend),
+        Method::AgentMarkUnread => terminal(req, TermOp::MarkUnread),
         Method::AgentOutput => terminal(req, TermOp::AgentOutput),
         Method::AgentWait => match req.params::<AgentWait>().and_then(known::agent_wait) {
             Ok(params) => Action::Terminal {

@@ -203,7 +203,7 @@ impl Git {
                     cwd: Some(path.to_owned()),
                     ..TerminalNew::default()
                 };
-                Some(agent_ops::start(shared, harness, &plan, new, by.clone())?.id)
+                Some(agent_ops::start(shared, harness, &plan, new, false, by.clone())?.id)
             }
             _ => None,
         };

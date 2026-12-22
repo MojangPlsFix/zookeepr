@@ -1,0 +1,309 @@
+{
+  "version": 3,
+  "env": "native",
+  "projects": [
+    {
+      "id": "p_9f0c11aa",
+      "name": "app",
+      "alias": "My app",
+      "icon": {
+        "nf": "nf-dev-rust"
+      },
+      "color": "teal",
+      "groups": [
+        {
+          "name": "Features",
+          "icon": {
+            "image": "/home/u/icons/f.svg"
+          },
+          "color": "#aabbcc"
+        }
+      ],
+      "root": "/home/u/src/app",
+      "kind": "git",
+      "default_branch": "main",
+      "order": 0,
+      "worktrees": [
+        {
+          "path": "/home/u/src/app",
+          "tab_order": []
+        },
+        {
+          "path": "/home/u/src/app.worktrees/login",
+          "alias": "Login rework",
+          "group": "Features",
+          "tab_order": [
+            "t_00000001",
+            "t_00000002"
+          ],
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "id": "p_1c2d3e4f",
+      "name": "notes",
+      "icon": {
+        "nf": "U+F121"
+      },
+      "groups": [],
+      "root": "/home/u/notes",
+      "kind": "folder",
+      "order": 1,
+      "worktrees": [
+        {
+          "path": "/home/u/notes",
+          "tab_order": []
+        }
+      ]
+    }
+  ],
+  "terminals": [
+    {
+      "id": "t_00000001",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": {
+        "type": "agent",
+        "harness": "claude",
+        "session_id": "550e8400-e29b-41d4-a716-446655440000"
+      },
+      "argv": [
+        "claude",
+        "--session-id",
+        "550e8400-e29b-41d4-a716-446655440000"
+      ],
+      "start_cwd": "/home/u/src/app.worktrees/login",
+      "last_cwd": "/home/u/src/app.worktrees/login/src",
+      "title_user": "review",
+      "size": [
+        130,
+        48
+      ],
+      "state": {
+        "type": "running"
+      },
+      "status": {
+        "word": "blocked",
+        "kind": "permission",
+        "app": "claude-code",
+        "msg": "approve Bash: cargo test",
+        "seq": 41,
+        "completion_gen": 3,
+        "completion": "idle_after_working",
+        "seen_gen": 2,
+        "last_reason": "blocked",
+        "since_ms": 1765612345123
+      },
+      "created_by": {
+        "type": "cli",
+        "caller": "t_00000002"
+      },
+      "pid_start": [
+        31337,
+        1765612340000
+      ],
+      "retry": {
+        "failures": 2,
+        "next_at_ms": 1765612345123,
+        "eligible": true
+      },
+      "quiet": true,
+      "unread_hold": true
+    },
+    {
+      "id": "t_00000002",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": {
+        "type": "shell"
+      },
+      "argv": [],
+      "start_cwd": "/home/u/src/app.worktrees/login",
+      "last_cwd": null,
+      "title_user": null,
+      "size": [
+        130,
+        48
+      ],
+      "state": {
+        "type": "pending"
+      },
+      "status": {
+        "word": "working",
+        "kind": "question",
+        "app": "claude-code",
+        "msg": "approve Bash: cargo test",
+        "seq": 41,
+        "completion_gen": 3,
+        "completion": "done",
+        "seen_gen": 2,
+        "last_reason": "done",
+        "since_ms": 1765612345123
+      },
+      "created_by": {
+        "type": "app"
+      },
+      "pid_start": null,
+      "retry": null,
+      "typed_agent": {
+        "harness": "omp",
+        "session_id": "abc",
+        "path": "/home/u/.omp/agent/sessions/abc.jsonl",
+        "seq": 7,
+        "resumed": true
+      }
+    },
+    {
+      "id": "t_00000003",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": {
+        "type": "command",
+        "argv": [
+          "cargo",
+          "watch"
+        ]
+      },
+      "argv": [
+        "cargo",
+        "watch"
+      ],
+      "start_cwd": "/home/u/src/app.worktrees/login",
+      "last_cwd": null,
+      "title_user": null,
+      "size": [
+        130,
+        48
+      ],
+      "state": {
+        "type": "backoff"
+      },
+      "status": {
+        "word": "done",
+        "kind": "auth",
+        "app": "claude-code",
+        "msg": "approve Bash: cargo test",
+        "seq": 41,
+        "completion_gen": 3,
+        "completion": "error",
+        "seen_gen": 2,
+        "last_reason": "error",
+        "since_ms": 1765612345123
+      },
+      "created_by": {
+        "type": "app"
+      },
+      "pid_start": null,
+      "retry": null
+    },
+    {
+      "id": "t_00000004",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": {
+        "type": "agent",
+        "harness": "codex",
+        "session_id": "019a"
+      },
+      "argv": [],
+      "start_cwd": "/home/u/src/app.worktrees/login",
+      "last_cwd": null,
+      "title_user": null,
+      "size": [
+        130,
+        48
+      ],
+      "state": {
+        "type": "exited",
+        "code": 3
+      },
+      "status": {
+        "word": "error",
+        "kind": null,
+        "app": "claude-code",
+        "msg": "approve Bash: cargo test",
+        "seq": 41,
+        "completion_gen": 3,
+        "completion": null,
+        "seen_gen": 2,
+        "last_reason": "interrupted",
+        "since_ms": 1765612345123
+      },
+      "created_by": {
+        "type": "app"
+      },
+      "pid_start": null,
+      "retry": null,
+      "session_ambiguous": true
+    },
+    {
+      "id": "t_00000005",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": {
+        "type": "shell"
+      },
+      "argv": [],
+      "start_cwd": "/home/u/src/app.worktrees/login",
+      "last_cwd": null,
+      "title_user": null,
+      "size": [
+        130,
+        48
+      ],
+      "state": {
+        "type": "lost"
+      },
+      "status": {
+        "word": "idle",
+        "kind": null,
+        "app": "claude-code",
+        "msg": "approve Bash: cargo test",
+        "seq": 41,
+        "completion_gen": 3,
+        "completion": null,
+        "seen_gen": 2,
+        "last_reason": "exited",
+        "since_ms": 1765612345123
+      },
+      "created_by": {
+        "type": "cli",
+        "caller": null
+      },
+      "pid_start": null,
+      "retry": null
+    },
+    {
+      "id": "t_00000006",
+      "worktree": "/home/u/src/app.worktrees/login",
+      "kind": {
+        "type": "shell"
+      },
+      "argv": [],
+      "start_cwd": "/home/u/src/app.worktrees/login",
+      "last_cwd": null,
+      "title_user": null,
+      "size": [
+        130,
+        48
+      ],
+      "state": {
+        "type": "stopped",
+        "reason": "resume_failed"
+      },
+      "status": {
+        "word": null,
+        "kind": null,
+        "app": "claude-code",
+        "msg": "approve Bash: cargo test",
+        "seq": 41,
+        "completion_gen": 3,
+        "completion": null,
+        "seen_gen": 2,
+        "last_reason": "cleared",
+        "since_ms": 1765612345123
+      },
+      "created_by": {
+        "type": "app"
+      },
+      "pid_start": null,
+      "retry": null
+    }
+  ]
+}

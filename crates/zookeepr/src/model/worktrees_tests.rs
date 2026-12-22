@@ -62,6 +62,8 @@ fn term(n: u32, worktree: &str) -> TerminalRec {
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: None,
     }
 }

@@ -24,6 +24,14 @@ fn info(harness: Option<&str>, status: Option<StatusView>) -> TerminalInfo {
     }
 }
 
+fn stored(session_id: &str, ambiguous: bool) -> Stored<'_> {
+    Stored {
+        session_id,
+        ambiguous,
+        quiet: false,
+    }
+}
+
 fn blocked() -> StatusView {
     StatusView {
         status: AgentStatus {
@@ -43,7 +51,7 @@ fn blocked() -> StatusView {
 
 #[test]
 fn only_agents_have_rows() {
-    assert_eq!(row(&info(None, None), "", false, None), None);
+    assert_eq!(row(&info(None, None), stored("", false), None), None);
 }
 
 #[test]
@@ -53,7 +61,7 @@ fn a_row_carries_status_session_and_home() {
         project: "p_1",
         worktree: "w_1",
     };
-    let r = row(&info(Some("claude"), Some(blocked())), "abc", false, Some(home)).unwrap();
+    let r = row(&info(Some("claude"), Some(blocked())), stored("abc", false), Some(home)).unwrap();
     assert_eq!(
         (
             r.state,
@@ -87,7 +95,7 @@ fn a_row_carries_the_status_generations() {
     view.status.completion_gen = 4;
     view.status.seen_gen = 3;
     view.status.last_reason = Some(Reason::Blocked);
-    let r = row(&info(Some("claude"), Some(view)), "", false, None).unwrap();
+    let r = row(&info(Some("claude"), Some(view)), stored("", false), None).unwrap();
     assert_eq!(
         (r.word, r.seq, r.completion_gen, r.seen_gen, r.last_reason),
         (Some(Word::Blocked), 3, 4, 3, Some(Reason::Blocked))
@@ -96,7 +104,7 @@ fn a_row_carries_the_status_generations() {
 
 #[test]
 fn no_status_shows_no_state_and_a_seen_result() {
-    let r = row(&info(Some("pi"), None), "s", false, None).unwrap();
+    let r = row(&info(Some("pi"), None), stored("s", false), None).unwrap();
     assert_eq!((r.state, r.seen, r.since_ms), (None, true, 0));
     assert_eq!((r.project, r.worktree.as_str()), (None, "/w"));
 }
@@ -104,12 +112,12 @@ fn no_status_shows_no_state_and_a_seen_result() {
 #[test]
 fn an_unbound_codex_session_is_absent_and_ambiguity_labels_only_that() {
     // AC-RESUME-03, AC-AGENT-40.
-    let ambiguous = row(&info(Some("codex"), None), "", true, None).unwrap();
+    let ambiguous = row(&info(Some("codex"), None), stored("", true), None).unwrap();
     assert_eq!((ambiguous.session_id, ambiguous.session_ambiguous), (None, true));
-    let plain = row(&info(Some("codex"), None), "", false, None).unwrap();
+    let plain = row(&info(Some("codex"), None), stored("", false), None).unwrap();
     assert!(!plain.session_ambiguous);
     // Once an id is captured the label is gone.
-    let bound = row(&info(Some("codex"), None), "u", true, None).unwrap();
+    let bound = row(&info(Some("codex"), None), stored("u", true), None).unwrap();
     assert_eq!(
         (bound.session_id.as_deref(), bound.session_ambiguous),
         (Some("u"), false)
@@ -118,10 +126,21 @@ fn an_unbound_codex_session_is_absent_and_ambiguity_labels_only_that() {
 
 #[test]
 fn the_state_filter_keeps_exactly_that_state() {
-    let r = row(&info(Some("claude"), Some(blocked())), "", false, None).unwrap();
+    let r = row(&info(Some("claude"), Some(blocked())), stored("", false), None).unwrap();
     assert!(in_state(&r, None));
     assert!(in_state(&r, Some(Shown::Blocked)));
     assert!(!in_state(&r, Some(Shown::Idle)));
-    let none = row(&info(Some("claude"), None), "", false, None).unwrap();
+    let none = row(&info(Some("claude"), None), stored("", false), None).unwrap();
     assert!(!in_state(&none, Some(Shown::Idle)));
+}
+
+#[test]
+fn a_quiet_agent_says_so_and_only_then() {
+    let quiet = Stored {
+        quiet: true,
+        ..stored("", false)
+    };
+    let row_of = |stored| serde_json::to_value(row(&info(Some("claude"), None), stored, None).unwrap()).unwrap();
+    assert_eq!(row_of(quiet)["quiet"], true);
+    assert_eq!(row_of(stored("", false)).get("quiet"), None);
 }

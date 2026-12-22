@@ -32,6 +32,10 @@ pub struct AgentSpawn {
     pub title: Option<String>,
     #[serde(default)]
     pub focus: bool,
+    /// No notification when the agent's turn is done; blocked and failed still notify. A daemon that predates the
+    /// field ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// Harness arguments after `--`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra: Vec<String>,
@@ -73,6 +77,10 @@ pub const AGENT_SEND: &str = "agent.send";
 pub const AGENT_OUTPUT: &str = "agent.output";
 /// `agent.wait` [`AgentWait`] → [`AgentWaited`].
 pub const AGENT_WAIT: &str = "agent.wait";
+/// `agent.mark_unread` ([`crate::msg::TerminalTarget`]) → `{}`: the agent's finished, seen result is unseen again
+/// until its tab is left and entered (D39). `conflict` while it works, is blocked or has no finished turn. Also the
+/// `welcome.features` entry of a daemon that takes it.
+pub const AGENT_MARK_UNREAD: &str = "agent.mark_unread";
 
 /// `agent.list` params: only the agents of one project or one worktree (selectors), and/or showing one state.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +127,9 @@ pub struct Agent {
     /// A Codex resume without a captured id: its session is a guess (`resume --last`, D40).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub session_ambiguous: bool,
+    /// Spawned with `--quiet`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     pub running: bool,
     /// The project holding the agent's worktree, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -190,7 +201,8 @@ mod tests {
                 ..AgentSpawn::default()
             }
         );
-        let full = json!({"harness":"pi","worktree":"w_1","prompt":"go","focus":true,"extra":["--model","x"]});
+        let full =
+            json!({"harness":"pi","worktree":"w_1","prompt":"go","focus":true,"quiet":true,"extra":["--model","x"]});
         let p: AgentSpawn = serde_json::from_value(full.clone()).unwrap();
         assert_eq!(serde_json::to_value(&p).unwrap(), full);
     }

@@ -12,10 +12,20 @@ pub struct Home<'a> {
     pub worktree: &'a str,
 }
 
-/// The row of `info` when it is an agent (it has a harness), with its stored `session_id` (empty until a Codex
-/// registration binds one), whether that session is a guess (`session_ambiguous` marks only an agent that has no
-/// id) and the workspace `home` of its worktree, if it has one.
-pub fn row(info: &TerminalInfo, session_id: &str, ambiguous: bool, home: Option<Home<'_>>) -> Option<Agent> {
+/// What an agent terminal's record adds to its row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stored<'a> {
+    /// Empty until a Codex registration binds one.
+    pub session_id: &'a str,
+    /// The session is a guess; marks only an agent that has no id.
+    pub ambiguous: bool,
+    /// `agent spawn --quiet`.
+    pub quiet: bool,
+}
+
+/// The row of `info` when it is an agent (it has a harness), with what its record `stored` and the workspace
+/// `home` of its worktree, if it has one.
+pub fn row(info: &TerminalInfo, stored: Stored<'_>, home: Option<Home<'_>>) -> Option<Agent> {
     let harness = info.harness.clone()?;
     let (state, seen) = info
         .status
@@ -41,8 +51,9 @@ pub fn row(info: &TerminalInfo, session_id: &str, ambiguous: bool, home: Option<
         seen_gen: status.seen_gen,
         last_reason: status.last_reason,
         seen,
-        session_id: Some(session_id.to_owned()).filter(|id| !id.is_empty()),
-        session_ambiguous: ambiguous && session_id.is_empty(),
+        session_id: Some(stored.session_id.to_owned()).filter(|id| !id.is_empty()),
+        session_ambiguous: stored.ambiguous && stored.session_id.is_empty(),
+        quiet: stored.quiet,
         running: info.running,
         project: home.map(|h| h.project.to_owned()),
         worktree: home.map_or_else(|| info.worktree.clone(), |h| h.worktree.to_owned()),

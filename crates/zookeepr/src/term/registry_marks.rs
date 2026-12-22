@@ -1,0 +1,76 @@
+//! What the user saw (D39): a result is seen when its tab is looked at, and `agent.mark_unread` takes that back. A
+//! mark made on the app's visible tab is held (the record's `unread_hold`) until an `app.view` shows that tab no
+//! more; one made elsewhere is an ordinary unseen result.
+
+use zookeepr_proto::msg::AppView;
+
+use super::*;
+
+impl Terminals {
+    /// The app's new view (`app.view`): held marks of tabs it shows no more are released, and the tab it shows in a
+    /// focused window is seen.
+    pub fn viewed(&self, view: &AppView) {
+        let shown = status::on_screen(view);
+        for rec in self.records.terminals() {
+            if rec.unread_hold && shown != Some(&rec.id) {
+                self.release_hold(&rec.id);
+            }
+        }
+        if let Some(id) = shown.filter(|_| view.focused) {
+            self.seen(id);
+        }
+    }
+
+    pub(super) fn release_hold(&self, id: &TerminalId) {
+        if let Ok(entry) = self.find(id) {
+            lock(&entry.info).marks.unread_hold = false;
+        }
+        report::store_release(&*self.records, id);
+    }
+
+    /// Terminal `id` was looked at: its latest result is seen (D39), live or a record of an earlier run.
+    pub fn seen(&self, id: &TerminalId) {
+        if let Ok(entry) = self.find(id) {
+            let mut info = lock(&entry.info);
+            if !info.removed && report::seen(&mut info, self.host.wall_ms()) {
+                status_changed(id, &info.status, &*self.host, &*self.records);
+            }
+        } else if let Some(mut rec) = self.persisted(id)
+            && !rec.unread_hold
+            && status::apply(&mut rec.status, Event::Seen, true, 0)
+        {
+            status_changed(id, &rec.status, &*self.host, &*self.records);
+        }
+    }
+
+    /// `agent.mark_unread`: terminal `id`'s finished, seen result is unseen again, durably, and published. It is no
+    /// new report: nothing is raised. `conflict` while there is no finished turn to mark.
+    pub fn mark_unread(&self, id: &TerminalId) -> Result<serde_json::Value, ErrorBody> {
+        let entry = self.find(id).ok();
+        let mut info = entry.as_ref().map(|entry| lock(&entry.info));
+        let mut status = match &info {
+            Some(info) if !info.removed => info.status.clone(),
+            Some(_) => return Err(not_found(id)),
+            None => self.persisted(id).ok_or_else(|| not_found(id))?.status,
+        };
+        let changed = status::mark_unread(&mut status).ok_or_else(|| {
+            ErrorBody::new(
+                ErrorCode::Conflict,
+                format!("terminal {id} has no finished turn to mark unread"),
+            )
+        })?;
+        let hold = self.host.on_screen(id);
+        self.records.update(id, &mut |rec| {
+            rec.status.clone_from(&status);
+            rec.unread_hold = hold;
+        })?;
+        if let Some(info) = &mut info {
+            info.marks.unread_hold = hold;
+            info.status.clone_from(&status);
+        }
+        if changed {
+            status_changed(id, &status, &*self.host, &*self.records);
+        }
+        Ok(serde_json::json!({}))
+    }
+}

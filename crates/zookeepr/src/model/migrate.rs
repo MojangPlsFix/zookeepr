@@ -3,16 +3,20 @@
 //! Version 1 (M1.D11) held plain-folder projects only, each with the metadata of its single worktree. Version 2
 //! (M2.D1) adds git projects, whose `worktrees` list is the user's worktree order with the main checkout's entry
 //! always first. The 1 → 2 rung makes every project satisfy that: its root entry exists and leads.
+//! Version 3 adds a terminal record's `quiet` and `unread_hold`, both off when absent: its rung changes nothing.
 
 use serde_json::{Map, Value, json};
 
 use crate::store::Migration;
 
 /// Rungs for every version below [`super::VERSION`].
-pub const LADDER: &[Migration] = &[Migration {
-    from: 1,
-    apply: v1_to_v2,
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        from: 1,
+        apply: v1_to_v2,
+    },
+    Migration { from: 2, apply: Ok },
+];
 
 fn v1_to_v2(mut doc: Value) -> Result<Value, String> {
     let Some(projects) = doc.get_mut("projects") else {

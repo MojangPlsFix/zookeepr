@@ -279,6 +279,14 @@ impl AttentionView {
         }
     }
 
+    /// The tab of the row that has the keyboard focus.
+    pub fn focused_tab(&self, window: &Window) -> Option<&str> {
+        self.focus
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(tab, _)| tab.as_str())
+    }
+
     /// An arrow, `Home` or `End` on the focused row `tab` moves the focus along the drawn rows.
     fn rove(&mut self, tab: &str, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
@@ -530,6 +538,14 @@ impl AgentsView {
 
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
+    }
+
+    /// The tab of the cursor row while the list has the keyboard focus.
+    pub fn focused_tab(&self, window: &Window) -> Option<&str> {
+        match &self.cursor {
+            Some(Cursor::Agent(tab)) if self.is_focused(window) => Some(tab),
+            _ => None,
+        }
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {

@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
+use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Role, Welcome};
@@ -662,9 +662,23 @@ impl EnvConn {
 
     /// Whether the core takes `terminal.put_file` (`welcome.features`): only then is a clipboard image put there.
     pub fn takes_files(&self) -> bool {
+        self.has_feature(TERMINAL_PUT_FILE)
+    }
+
+    /// Whether the core takes `agent.mark_unread`: only then is it offered.
+    pub fn marks_unread(&self) -> bool {
+        self.has_feature(AGENT_MARK_UNREAD)
+    }
+
+    fn has_feature(&self, name: &str) -> bool {
         self.welcome
             .as_ref()
-            .is_some_and(|w| w.features.iter().any(|f| f == TERMINAL_PUT_FILE))
+            .is_some_and(|w| w.features.iter().any(|f| f == name))
+    }
+
+    /// `agent.mark_unread {id}`; the core's `status` event moves the row. False without a live connection.
+    pub fn mark_unread(&mut self, terminal: &str) -> bool {
+        self.live_request(AGENT_MARK_UNREAD, json!({ "id": terminal }), Pending::Fire)
     }
 
     /// `terminal.put_file {id, name, data}` of an image pasted into `terminal` (`data` already base64); the answer

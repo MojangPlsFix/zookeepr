@@ -160,6 +160,8 @@ mod tests {
             pid_start: None,
             retry: None,
             session_ambiguous: false,
+            quiet: false,
+            unread_hold: false,
             typed_agent: None,
         };
         let path = EnvPath("/r/a".to_owned());

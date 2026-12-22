@@ -233,6 +233,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("agent.send"), Some(Method::AgentSend));
     assert_eq!(Method::route("agent.output"), Some(Method::AgentOutput));
     assert_eq!(Method::route("agent.wait"), Some(Method::AgentWait));
+    assert_eq!(Method::route("agent.mark_unread"), Some(Method::AgentMarkUnread));
     assert_eq!(Method::route("notify"), Some(Method::Notify));
     assert_eq!(Method::route("usage.show"), Some(Method::UsageShow));
     assert_eq!(Method::route("usage.refresh"), Some(Method::UsageRefresh));
@@ -241,7 +242,7 @@ fn table_routes_exactly_the_skeleton_methods() {
         Some(Method::UsageClaudeStatusline)
     );
     assert_eq!(Method::route("agent.report_session"), Some(Method::AgentReportSession));
-    assert_eq!(METHODS.len(), 52);
+    assert_eq!(METHODS.len(), 53);
 }
 
 #[test]

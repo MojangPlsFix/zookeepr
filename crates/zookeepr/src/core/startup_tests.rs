@@ -186,6 +186,8 @@ fn rec(n: u32, state: TermState, retry: Option<Retry>) -> TerminalRec {
         pid_start: None,
         retry,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: None,
     }
 }

@@ -85,6 +85,7 @@ fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
                 harness: Harness::from_id(&id("harness")).expect("a harness"),
                 agent: id("kind") == "agent",
                 status,
+                markable: false,
                 msg: field(tab, "msg"),
                 since_ms: field(tab, "since")
                     .or_else(|| field(tab, "last_active"))

@@ -2,7 +2,9 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, BlockKind, Completion, Reason, Shown, Word};
 use zookeepr_proto::msg::AppView;
 
-use super::{Event, MSG_MAX, Report, agent_gone, apply, forget_agent, lost, sanitize, shown, view, watched};
+use super::{
+    Event, MSG_MAX, Report, agent_gone, apply, forget_agent, lost, mark_unread, sanitize, shown, view, watched,
+};
 
 fn report(word: Option<Word>) -> Report<'static> {
     Report {
@@ -504,4 +506,36 @@ fn the_view_names_the_harness_of_the_reporting_program() {
     assert_eq!(harness(Some("oh-my-pi")).as_deref(), Some("omp"));
     assert_eq!(harness(Some("vim")), None);
     assert_eq!(harness(None), None);
+}
+
+#[test]
+fn only_a_finished_seen_turn_can_be_marked_unread() {
+    // AC-AGENT-50.
+    for refused in [
+        &[][..],
+        &[Word::Working],
+        &[Word::Blocked],
+        &[Word::Idle],
+        &[Word::Working, Word::Idle],
+    ] {
+        let mut status = run(refused, true);
+        let before = status.clone();
+        assert_eq!(mark_unread(&mut status), None, "{refused:?}");
+        assert_eq!(status, before);
+    }
+    for (words, reports_done, state) in [
+        (&[Word::Working, Word::Done][..], true, Shown::Done),
+        (&[Word::Working, Word::Error], true, Shown::Blocked),
+        (&[Word::Working, Word::Idle], false, Shown::Done),
+    ] {
+        let mut status = run(words, reports_done);
+        seen(&mut status);
+        assert_eq!(shown(&status), Some(Shown::Idle));
+        let seq = status.seq;
+        assert_eq!(mark_unread(&mut status), Some(true), "{words:?}");
+        assert_eq!((shown(&status), status.seq), (Some(state), seq + 1));
+        assert_eq!(mark_unread(&mut status), Some(false), "unseen already");
+        assert!(seen(&mut status));
+        assert_eq!(shown(&status), Some(Shown::Idle));
+    }
 }
