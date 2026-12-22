@@ -18,13 +18,13 @@ use super::{
     DEFAULT_GRID, RootView, Session, TAB_UPDATE_IDS, TabUpdates, UiZoom, bind_text_keys, close_exited, discovered,
     record_stop, to_u16,
 };
-use crate::conn::env::{EnvConn, EnvSpec, Update, display};
+use crate::conn::env::{EnvConn, EnvSpec, Update};
 use crate::conn::{Inbox, Incoming};
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
 use crate::ui::tabs::Tabs;
 use crate::ui::window::AppConfig;
-use crate::ui::{actions, titlebar};
+use crate::ui::{actions, theme, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
@@ -215,7 +215,7 @@ impl RootView {
         let conns: Vec<EnvConn> = envs
             .into_iter()
             .enumerate()
-            .map(|(i, spec)| EnvConn::new(i, spec, settings.clone(), display(cell, DEFAULT_GRID)))
+            .map(|(i, spec)| EnvConn::new(i, spec, settings.clone(), theme::display(cell, DEFAULT_GRID)))
             .collect();
         let tab_wire = Rc::new(RefCell::new(None));
         let requests = TabUpdates {
@@ -295,8 +295,12 @@ impl RootView {
                 name: distro.name.clone(),
                 launch: None,
             };
-            s.envs
-                .push(EnvConn::new(s.envs.len(), spec, settings, display(cell, DEFAULT_GRID)));
+            s.envs.push(EnvConn::new(
+                s.envs.len(),
+                spec,
+                settings,
+                theme::display(cell, DEFAULT_GRID),
+            ));
             s.retry.push(None);
             s.linked.push(env_chooser::connects(distro.state, false));
             s.stale.push(false);

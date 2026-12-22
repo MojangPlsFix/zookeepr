@@ -36,6 +36,7 @@ must_include = [
   "crates/zookeepr/src/term/owner.rs",
   "crates/zookeepr/src/term/control.rs",
   "crates/zookeepr-app/src/wsl.rs",
+  "crates/zookeepr-app/src/conn/**/*.rs",  # the client engine (IO shell functions of mod.rs: exclude_re)
 ]
 
 # The D18a out-of-scope categories that must stay literal `exclude_globs` entries of .cargo/mutants.toml (a removed
@@ -115,7 +116,7 @@ must_exclude = [
   "crates/zookeepr/src/usage/fixture_sys.rs", # compiled only with `test-hooks` (the fixture transport of the e2e tests); the mutation suite builds without it
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
-  "crates/zookeepr-app/src/conn/**",       # IO shell: core connect children, wire threads; decisions live in vm/conn_state.rs and vm/attach_plan.rs
+  "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "crates/zookeepr/src/lib.rs",            # module declarations only
   "crates/zookeepr-app/src/lib.rs",        # module declarations only

@@ -1050,8 +1050,8 @@ boundary-check:
     ci/boundary-check.sh
     ci/boundary-check.sh --selftest
 
-# `zookeepr-app`'s view models (`src/vm/`) and everything they import stay free of GPUI and `ui/`: without the `gui`
-# feature neither exists, so the compiler rejects any path to them (ui/TEST-PLAN.md §2.1).
+# `zookeepr-app`'s view models (`src/vm/`), its client engine (`src/conn/`) and everything they import stay free of GPUI
+# and `ui/`: without the `gui` feature neither exists, so the compiler rejects any path to them (ui/TEST-PLAN.md §2.1).
 [group('check')]
 vm-boundary:
     cargo clippy --locked -p zookeepr-app --no-default-features --lib --profile test -- -D warnings

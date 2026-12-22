@@ -129,6 +129,13 @@ pub fn activate(launch: &Launch, timeout: Duration) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use zookeepr_proto::frame::encode_msg;
+    #[cfg(unix)]
+    use zookeepr_proto::handshake::{EnvInfo, EnvKind, Handshake, PROTO, Persistence, Refused, RefusedCode, Welcome};
+    #[cfg(unix)]
+    use zookeepr_proto::msg::Response;
+
     use super::*;
 
     #[test]
@@ -145,6 +152,82 @@ mod tests {
         drop(first);
         assert!(matches!(acquire(&a).expect("relock a"), Instance::Primary(_)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A `core connect` stand-in: it answers the `hello` with `first`, then, once it read the `hello` and
+    /// `app.activate`, sends `then`.
+    #[cfg(unix)]
+    fn fake_core(name: &str, first: &Handshake, then: &[Response]) -> Result<bool, String> {
+        let dir = std::env::temp_dir().join(format!("zk-activate-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let wire = Wire::new(tx);
+        wire.hello(Role::Cli);
+        wire.request(1, APP_ACTIVATE, json!({}));
+        let expected: usize = rx.try_iter().map(|bytes| bytes.len()).sum();
+        let mut bytes = Vec::new();
+        encode_msg(&mut bytes, first).unwrap();
+        std::fs::write(dir.join("first"), &bytes).unwrap();
+        bytes.clear();
+        for response in then {
+            encode_msg(&mut bytes, response).unwrap();
+        }
+        std::fs::write(dir.join("then"), &bytes).unwrap();
+        let mut launch = Launch::native("/bin/sh".into());
+        let script = format!(
+            "cd '{}' && cat first && head -c {expected} >/dev/null && cat then && exec cat >/dev/null",
+            dir.display()
+        );
+        launch.args = vec!["-c".into(), script.into()];
+        let answer = activate(&launch, Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&dir);
+        answer
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn activate_asks_after_the_welcome_and_returns_its_own_reply() {
+        let welcome = Handshake::Welcome(Box::new(Welcome {
+            proto: PROTO,
+            build: "0.1.0".into(),
+            pid: 1,
+            started_ms: 1,
+            env: EnvInfo {
+                id: "native".into(),
+                kind: EnvKind::Native,
+                home: "/home/u".into(),
+                shell: "/bin/sh".into(),
+                uid: None,
+                automount_root: None,
+            },
+            ghostty: "1".into(),
+            features: Vec::new(),
+            harnesses: Vec::new(),
+            harness_descriptors: Vec::new(),
+            safe_mode: false,
+            live_terminals: 0,
+            persistence: Persistence::Durable,
+            warnings: Vec::new(),
+        }));
+        let shown = |id, shown| Response {
+            id,
+            reply: Reply::Ok(json!({ "shown": shown })),
+        };
+        for answer in [true, false] {
+            let replies = [shown(7, !answer), shown(1, answer)];
+            assert_eq!(fake_core("welcome", &welcome, &replies), Ok(answer));
+        }
+        let refused = Handshake::Refused(Refused {
+            code: RefusedCode::ProtoMismatch,
+            have: PROTO - 1,
+            build: "0.0.1".into(),
+            live_terminals: 0,
+            features: Vec::new(),
+        });
+        assert_eq!(
+            fake_core("refused", &refused, &[]),
+            Err("the core refused: ProtoMismatch".to_owned())
+        );
     }
 
     #[test]

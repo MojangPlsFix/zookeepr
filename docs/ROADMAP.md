@@ -452,7 +452,7 @@ Then one review of the merged result, the release checks on the new commit, and 
   back the older row in the client. Fix it in the core (`ipc/hub.rs`, `ipc/conn.rs`), once for every client.
 - [x] **`just test-affected` knows every test target** (Fable review 6): a check that each integration target is in a suite
   and each suite name exists.
-- [ ] **The client engine runs without the GUI** (Fable review 5). `zookeepr-app/src/conn/` builds and tests without
+- [x] **The client engine runs without the GUI** (Fable review 5). `zookeepr-app/src/conn/` builds and tests without
   `gpui`, and its decisions are in the mutation scope. A second client's shared part is extracted only when it exists.
 - [x] **One rule for hidden characters** in titles, statuses and notifications (Fable review 8), in `zookeepr-proto`.
   The zero-width joiners U+200C/U+200D stay in titles (scripts and joined emoji need them) and are still removed from
