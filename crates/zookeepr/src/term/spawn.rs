@@ -6,7 +6,7 @@
 //!   `$SHELL`). A configured `[shell]` path overrides either. A shell that does not exist is an error
 //!   (`spawn_failed`), never a silent fallback.
 //! - Environment: the base env minus the stale terminal variables, plus zookeepr's own, with `ZOOKEEPR_BIN_DIR`
-//!   (`<state>/bin`, [`crate::serving`]) first in `PATH`. Nothing here is persisted (D22).
+//!   (`<state>/terminal-bin`, [`crate::serving`]) first in `PATH`. Nothing here is persisted (D22).
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;

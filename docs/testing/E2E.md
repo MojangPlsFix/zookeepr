@@ -475,7 +475,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 - **Setup:** E2E-01's project, with worktree `login-fix` running a fake `claude` whose script runs `cli` commands, and a plan for `codex` (emits `7577`, working, done).
 - **Steps:**
   1. **Close the window.** `window close`. The window, renderer and atlases are dropped while the process stays (AC-TRAY-01). `zookeepr status` from the agent's terminal shows `app_attached:true`, `focused:false` and no `visible_terminal` (AC-CORE-41, AC-CORE-51).
-  2. **The agent inspects.** It runs `cli worktree current`, which returns `login-fix` from `ZOOKEEPR_TERMINAL_ID` (AC-WTREE-29, AC-CLI-40). Its `hello.caller` carries the terminal and cwd (AC-CLI-09). `command -v zookeepr` is `$ZOOKEEPR_BIN_DIR/zookeepr`, in `<state>/bin` (AC-UPG-05, AC-PKG-25, AC-SHELL-20).
+  2. **The agent inspects.** It runs `cli worktree current`, which returns `login-fix` from `ZOOKEEPR_TERMINAL_ID` (AC-WTREE-29, AC-CLI-40). Its `hello.caller` carries the terminal and cwd (AC-CLI-09). `command -v zookeepr` is `$ZOOKEEPR_BIN_DIR/zookeepr`, in `<state>/terminal-bin` (AC-UPG-05, AC-PKG-25, AC-SHELL-20).
   3. **The agent creates.** It runs `cli worktree create api-fix --agent codex --prompt "add tests"`.
      - The command returns at once with `agent_terminal` (AC-AGENT-45).
      - Codex launches with the probed `--no-daemon` and the prompt as argv (AC-AGENT-24).

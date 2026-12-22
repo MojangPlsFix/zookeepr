@@ -126,7 +126,7 @@ zk_journey! {
             let bin_dir = PathBuf::from(env["ZOOKEEPR_BIN_DIR"].as_str().must("ZOOKEEPR_BIN_DIR"));
             let found = which_zookeepr(env["PATH"].as_str().must("PATH")).must("zookeepr on the agent's PATH");
             assert_eq!(found.parent(), Some(bin_dir.as_path()), "command -v zookeepr is the bin dir's");
-            assert_eq!(bin_dir, inst.layout().state.join("bin"), "the bin dir of whichever core serves");
+            assert_eq!(bin_dir, inst.layout().state.join("terminal-bin"), "the bin dir of whichever core serves");
             let core = agent.ok("core status");
             let version = inst.command(&found).arg("--version").output().must("zookeepr --version");
             let version = String::from_utf8_lossy(&version.stdout).into_owned();

@@ -442,8 +442,8 @@ Then one review of the merged result, the release checks on the new commit, and 
   `ZOOKEEPR_BIN_DIR`, session hook and usage reporter name the versioned directory of the core that started it. After an
   upgrade that changes the protocol they fail silently, and `core restart` typed there starts the old build again. They
   must always run the serving core's build. Test the direction that is missing: an old terminal against a new core.
-  (Done: terminals use `<state>/bin`, whose `zookeepr` hands over to the serving core's build (`serving.rs`,
-  Agent decisions 2026-12-21; AC-UPG-15).)
+  (Done: terminals use `<state>/terminal-bin`, whose `zookeepr` hands over to the serving core's build (`serving.rs`,
+  Agent decisions 2026-12-21 and 2026-12-22; AC-UPG-15).)
 - [x] **Old readers survive new values on the wire** (Fable review 2; gate for the tag). Every enum of the management
   envelope and of the additive messages gets an unknown case; one undecodable row or event costs that row, not the link.
 - [x] **Old files stay readable** (Fable review 3; gate for the tag). Every state file has a version and a migration path

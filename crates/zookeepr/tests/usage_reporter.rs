@@ -50,7 +50,11 @@ fn spawn(inst: &Instance, cwd: &Path) -> Vec<String> {
 
 /// The path a statusline command must name: the `zookeepr` of whichever core serves (a harness outlives upgrades).
 fn serving_exe(inst: &Instance) -> String {
-    inst.layout().state.join("bin/zookeepr").to_string_lossy().into_owned()
+    inst.layout()
+        .state
+        .join("terminal-bin/zookeepr")
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn settings_arg(argv: &[String]) -> &str {

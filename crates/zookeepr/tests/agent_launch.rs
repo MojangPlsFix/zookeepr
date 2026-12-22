@@ -372,7 +372,7 @@ fn login_shell_wrapper_execs_harness() {
     let t = terminal_id(&r);
     let launch = launch_of(&inst, &t);
     assert_eq!(launch["env"]["FOO"], "bar");
-    let bin_dir = inst.layout().state.join("bin").to_string_lossy().into_owned();
+    let bin_dir = inst.layout().state.join("terminal-bin").to_string_lossy().into_owned();
     let path = launch["env"]["PATH"].as_str().unwrap();
     assert!(path.starts_with(&format!("{bin_dir}:")), "{path}");
     // The wrapper `exec`s: the harness is the PTY's direct child, its parent the daemon's PTY holder.

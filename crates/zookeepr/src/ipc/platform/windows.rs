@@ -513,7 +513,7 @@ pub fn sys_unlink_stale_socket(path: &Path) -> io::Result<()> {
     }
 }
 
-/// The daemon's own Job Object (D10): `core serve` joins it at start, so every process it starts from then on is a
+/// The daemon's own Job Object (D10; also the forwarder's, `sys_forward`): `core serve` joins it at start, so every process it starts from then on is a
 /// member: ConPTY's `OpenConsole.exe` hosts and the programs on them (each terminal's job nests inside it), and
 /// the exec runner's children such as git. `KILL_ON_JOB_CLOSE`: the daemon's exit or crash closes the only handle
 /// and ends all of them. `BREAKAWAY_OK`: what must outlive the daemon (the WSL keeper, a successor core) is started

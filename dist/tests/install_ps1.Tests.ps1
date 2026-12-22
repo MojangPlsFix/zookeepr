@@ -470,7 +470,7 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             foreach ($d in 'home', 'state') { New-Item -ItemType Directory (Join-Path $dev $d) -Force | Out-Null; Set-Content (Join-Path $dev "$d\keep") 'x' }
             $terminal = @{ ZOOKEEPR_HOME = (Join-Path $dev 'home'); ZOOKEEPR_STATE_DIR = (Join-Path $dev 'state')
                 ZOOKEEPR_SOCKET = (Join-Path $dev 'home\run\core.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native'
-                ZOOKEEPR_BIN_DIR = (Join-Path $dev 'state\bin') }
+                ZOOKEEPR_BIN_DIR = (Join-Path $dev 'state\terminal-bin') }
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
             $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal

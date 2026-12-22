@@ -1,5 +1,6 @@
-//! Windows: the resume helper's hand-over to its agent (D41): Windows has no `exec`, so the helper runs the agent in
-//! its console and waits, ignoring the console's Ctrl+C meanwhile.
+//! Windows: the hand-over to another program (the resume helper's agent, D41; the build the terminals' `zookeepr`
+//! forwards to): Windows has no `exec`, so the process runs the program in its console and waits, ignoring the
+//! console's Ctrl+C meanwhile.
 #![allow(unsafe_code)]
 
 use std::io;
@@ -25,4 +26,12 @@ pub fn sys_hand_over(cmd: &mut std::process::Command) -> io::Result<i32> {
     // SAFETY: removes the handler added above.
     unsafe { SetConsoleCtrlHandler(Some(ignore_ctrl), 0) };
     Ok(status?.code().unwrap_or(1))
+}
+
+/// [`sys_hand_over`] for the terminals' `zookeepr` ([`crate::serving`]), whose program ends with it, as after an
+/// `exec`: a caller that ends the process it started (a hook's timeout) must not leave that program running with its
+/// pipes. The job lets what breaks away (a core, a keeper) outlive both ([`super::sys_own_job`]).
+pub fn sys_forward(cmd: &mut std::process::Command) -> io::Result<i32> {
+    let _job = super::sys_own_job()?;
+    sys_hand_over(cmd)
 }

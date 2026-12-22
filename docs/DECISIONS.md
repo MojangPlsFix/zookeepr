@@ -928,7 +928,9 @@ protocol match stays: no N-1 support. Support for several clients at once waits 
 
 ## Agent decision (2026-12-21): terminals run the serving core's build
 
-First gate of "what the alpha freezes". Amends where D11's and D22's `ZOOKEEPR_BIN_DIR` points.
+First gate of "what the alpha freezes". Amends where D11's and D22's `ZOOKEEPR_BIN_DIR` points. Amended on
+2026-12-22 (below): the directory is `<state>/terminal-bin`, not `<state>/bin`, and its copy refuses what it cannot
+hand over.
 
 - A terminal's `ZOOKEEPR_BIN_DIR` and first `PATH` entry are `<state>/bin`, not the versioned dir of the core that
   started it; the session hooks and the injected statusline run the `zookeepr` there.
@@ -1071,3 +1073,24 @@ None.
 needs the nightly run's `int-linux-full`, `int-windows-full`, `systemd-linux`, `offline-guard`, `git-matrix` and
 `shell-matrix` jobs green for the tagged commit, not `flake-hunt` or `report`. A red int, systemd, offline, git or shell
 job blocks the release.
+
+## Agent decision (2026-12-22): the terminals' zookeepr has a directory of its own
+
+(agent; from the reviews of the alpha branch. Amends "terminals run the serving core's build" of 2026-12-21.)
+
+- **The directory is `<state>/terminal-bin`,** a name no install layout uses; `<state>/bin` is never touched. With
+  `XDG_STATE_HOME` equal to `XDG_DATA_HOME`, `<state>/bin` was the installer's `bin`. No migration: no release shipped
+  the old name.
+- **The core only replaces or adopts a `terminal-bin` that is zookeepr's own** (its `serving` file is in it, or it is
+  empty). With anything else there it refuses to start, names the path and deletes nothing. It fills a uniquely named
+  sibling and renames it into place; what a crashed publish left is removed only when both its name and its content are
+  a publish's.
+- **Only that copy forwards.** `zookeepr` reads `serving` only in a directory named `terminal-bin` that is private to
+  the user, and hands over only to an absolute path of an existing file. An installed or unpacked `zookeepr` never
+  reads a `serving` file beside it.
+- **The copy never serves a call itself when `serving` names another build it cannot run:** every command prints an
+  error naming that path and exits 3. The copy is the build that first made it, so `core restart` typed in an open
+  terminal would otherwise start an old build as the core.
+- **Windows: the program the copy hands over to ends with the copy,** through a kill-on-close job that allows
+  breakaway, so a core or keeper it starts still outlives both.
+

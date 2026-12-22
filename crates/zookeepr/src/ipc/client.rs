@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
+use zookeepr_proto::frame::{Kind, Origin, ReadError, read_frame, write_frame};
 use zookeepr_proto::handshake::PROTO;
 use zookeepr_proto::layout::{Env, Layout};
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
@@ -52,7 +52,11 @@ impl Mgmt {
         mgmt.send(&hello)?;
         match mgmt.recv_payload()? {
             Some(payload) if is_handshake_reply(&payload) => Ok(mgmt),
-            other => Err(io::Error::other(format!("unexpected handshake reply {other:?}"))),
+            Some(payload) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unexpected handshake reply: {}", excerpt(&payload)),
+            )),
+            None => Err(io::Error::other("the core closed the connection during the handshake")),
         }
     }
 
@@ -75,7 +79,9 @@ impl Mgmt {
                 Ok(Some(frame)) if frame.kind() == Kind::Msg => return Ok(Some(frame.payload().to_vec())),
                 Ok(Some(_)) => {}
                 Ok(None) => return Ok(None),
-                Err(err) => return Err(io::Error::other(err.to_string())),
+                Err(ReadError::Io(err)) => return Err(io::Error::other(err)),
+                // A peer that answers with something else.
+                Err(ReadError::Frame(err)) => return Err(io::Error::new(io::ErrorKind::InvalidData, err.to_string())),
             }
         }
     }
@@ -108,6 +114,14 @@ impl Mgmt {
 fn is_handshake_reply(payload: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Map<String, Value>>(payload)
         .is_ok_and(|msg| msg.contains_key("welcome") || msg.contains_key("refused"))
+}
+
+/// The start of `payload` as text, for an error message.
+fn excerpt(payload: &[u8]) -> String {
+    const MAX: usize = 200;
+    let text = String::from_utf8_lossy(&payload[..payload.len().min(MAX)]);
+    let more = if payload.len() > MAX { "…" } else { "" };
+    format!("{text}{more}")
 }
 
 fn print_ok(result: &Value) -> i32 {
@@ -163,6 +177,8 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
     let env = launch::caller_env();
     let mut mgmt = match Mgmt::connect(&env, &layout.socket) {
         Ok(mgmt) => mgmt,
+        // Something answered: there is a core or another program on the socket, never "no core".
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => return transport(err.to_string()),
         // Terminals a PTY holder kept after its core died: a core adopts them first, so they stop like any other
         // (their records say `stopped`, never resumed).
         Err(_) if cmd == CoreCmd::Stop && holder::any_live(layout) => match start_own_build(layout)
@@ -202,7 +218,52 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::is_handshake_reply;
+    use zookeepr_proto::layout::{Inputs, resolve};
+
+    use super::*;
+    use crate::ipc::platform;
+    use crate::layout::{RealFacts, current_platform};
+
+    #[test]
+    fn a_peer_that_answers_something_else_is_unavailable_not_a_stopped_core() {
+        let dir = std::env::temp_dir().join(format!("zkm{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let env = Env::new().with("ZOOKEEPR_HOME", dir.to_str().expect("UTF-8"));
+        let mut layout = resolve(&Inputs {
+            platform: current_platform(),
+            env: &env,
+            cwd: dir.to_str().expect("UTF-8"),
+            facts: &RealFacts::new(),
+        })
+        .expect("layout");
+        layout.socket = dir.join("s");
+        // What is written instead of `welcome`: another message, and bytes that are no frame.
+        let mut frame = Vec::new();
+        write_frame(&mut frame, 0, Kind::Msg, br#"{"hi":1}"#).expect("frame");
+        let answers = [frame.clone(), vec![0xff; 16], frame];
+        let listener = platform::sys_bind_owner_only(&layout.socket).expect("bind");
+        // Not joined: a failed assertion must not wait for connections that never come.
+        std::thread::spawn(move || {
+            for answer in &answers {
+                let mut peer = platform::sys_accept(&listener).expect("accept");
+                read_frame(&mut peer, Origin::Client).expect("hello");
+                std::io::Write::write_all(&mut peer, answer).expect("answer");
+            }
+        });
+        // Status would say `running:false` (exit 0) for no core at all.
+        assert_eq!(run(&layout, CoreCmd::Status), EXIT_TRANSPORT);
+        assert_eq!(run(&layout, CoreCmd::Stop), EXIT_TRANSPORT);
+        let err = Mgmt::connect(&env, &layout.socket).err().expect("refused").to_string();
+        assert!(err.ends_with(r#"reply: {"hi":1}"#), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_excerpt_is_cut_after_200_bytes() {
+        assert_eq!(excerpt(&[b'a'; 200]), "a".repeat(200));
+        assert_eq!(excerpt(&[b'a'; 201]), format!("{}…", "a".repeat(200)));
+    }
 
     #[test]
     fn any_welcome_or_refused_answers_hello_whatever_is_in_it() {
