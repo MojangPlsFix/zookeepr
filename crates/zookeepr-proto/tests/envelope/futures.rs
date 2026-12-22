@@ -13,6 +13,7 @@ use zookeepr_proto::handshake::{Hello, Refused, Welcome};
 use zookeepr_proto::mgmt::CoreStatus;
 use zookeepr_proto::model::{ProjectView, TerminalRec};
 use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, TerminalInfo, decode_daemon_msg};
+use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
 use zookeepr_proto::update::{AgentUpdated, AgentVersions};
 use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
@@ -170,6 +171,15 @@ fn table() -> Vec<Message> {
             &[("SkillTarget", "/targets/0/target"), ("SkillState", "/targets/0/state")],
         ),
         message::<SkillParams>(json!({"target":"claude"}), &[("SkillTarget", "/target")]),
+        message::<SetupStatus>(
+            json!({"harnesses":[{"harness":"pi","name":"Pi","state":"installed","action":"remove","outcome":"done"}]}),
+            &[
+                ("SetupState", "/harnesses/0/state"),
+                ("SetupAction", "/harnesses/0/action"),
+                ("SetupOutcome", "/harnesses/0/outcome"),
+            ],
+        ),
+        message::<SetupAnswer>(json!({"answer":"not_now"}), &[("Answer", "/answer")]),
         message::<Reading>(
             json!({"provider":"claude","env":"native","windows":[{"kind":"weekly","used_pct":1.0,"window_min":1}],
                 "status":"error","failure":"network","source":"codex_http","observed_at_ms":1,"checked_at_ms":2}),

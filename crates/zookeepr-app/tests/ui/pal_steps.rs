@@ -1,33 +1,13 @@
 //! PAL area, the palette as the only chooser and prompt (AC-PAL-13), stacked choices (AC-PAL-14), the command
 //! placeholder (AC-PAL-21) and the f3-palette golden (AC-PAL-22), through the real root.
 
-use std::io;
-use std::path::Path;
-use std::time::{Duration, SystemTime};
-
 use gpui::Entity;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::palette::{Mode, Step};
 
-use crate::harness::{Scenario, Spec, case, render::Driver};
+use crate::harness::{Scenario, Spec, case, config::MemConfig, render::Driver};
 use crate::pal::{metric, new_worktree_from, overlays, palette, rows};
 use crate::tree::root_of;
-
-/// `config.toml` that never changes.
-#[derive(Clone)]
-struct Fixed;
-
-impl zookeepr_app::vm::config::ConfigFs for Fixed {
-    fn mtime(&self, _: &Path) -> io::Result<zookeepr_app::vm::config::Stamp> {
-        Ok(Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1)))
-    }
-    fn read(&self, _: &Path) -> io::Result<Option<String>> {
-        Ok(Some(String::new()))
-    }
-    fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
-        Err(io::ErrorKind::AlreadyExists.into())
-    }
-}
 
 fn run(driver: &mut Driver, root: &Entity<RootView>, id: &str) {
     let ran = driver
@@ -106,7 +86,7 @@ fn stopped_distro_asks_in_the_palette() {
 
     let dir = crate::panel::state_dir("ac-pal-13-stopped");
     let config = AppConfig::new(
-        Box::new(Fixed),
+        Box::new(MemConfig::default()),
         ConfigPaths::new(&dir.join("cfg"), &dir.join("state")),
         vec![Distro {
             name: "Arch".into(),
@@ -141,7 +121,7 @@ fn stopped_distro_asks_in_the_palette() {
     app.driver
         .cx
         .update_window(app.driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.connect(envs, Default::default(), window, cx))
+            root.update(cx, |r, cx| r.connect(envs, None, window, cx))
         })
         .expect("connect");
     app.driver.frame();

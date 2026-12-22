@@ -8,7 +8,7 @@ use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
 use zookeepr_proto::model::{ProjectView, StatusView, TermState, Worktree};
 use zookeepr_proto::msg::{
-    CORE_SETTINGS, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
+    CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
 };
 use zookeepr_proto::terminal::TerminalFilePut;
 use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
@@ -93,6 +93,10 @@ impl EnvConn {
                     project: project.clone(),
                     message: LINK_ENDED.to_owned(),
                 }),
+                Pending::Setup(call) => Some(Update::Setup {
+                    call: call.clone(),
+                    result: Err(LINK_ENDED.to_owned()),
+                }),
                 _ => None,
             })
             .collect();
@@ -100,6 +104,7 @@ impl EnvConn {
         self.link = None;
         self.answered = false;
         self.welcome = None;
+        self.setup = None;
         self.upgrade = Upgrade::Current;
         self.link_build = None;
         self.pending.clear();
@@ -180,9 +185,8 @@ impl EnvConn {
 
     /// After `welcome` (or a refused silent restart): `core.settings`, `display.set`, then `events.subscribe`.
     fn connect_sequence(&mut self) {
-        let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+        self.send_settings();
         let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-        self.request(CORE_SETTINGS, settings, Pending::Fire);
         self.request(DISPLAY_SET, display, Pending::Fire);
         self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
     }
@@ -261,11 +265,8 @@ impl EnvConn {
                         name,
                         message: err.message,
                     }],
-                    Pending::Skill(call) => vec![Update::Skill {
-                        call,
-                        result: Err(err.message),
-                    }],
                     Pending::Harness(call) => self.harness_answer(call, Err(err.message)),
+                    Pending::Setup(call) => self.setup_answered(call, Err(err.message)),
                     Pending::PutFile { terminal } => vec![Update::FilePut {
                         terminal,
                         result: Err(err.message),
@@ -468,10 +469,7 @@ impl EnvConn {
                 }],
             },
             Pending::Harness(call) => self.harness_answer(call, Ok(value)),
-            Pending::Skill(call) => vec![Update::Skill {
-                call,
-                result: serde_json::from_value(value).map_err(|e| format!("skill reply: {e}")),
-            }],
+            Pending::Setup(call) => self.setup_answered(call, Ok(value)),
             Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::Fire => Vec::new(),
         }
     }

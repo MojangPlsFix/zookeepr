@@ -104,6 +104,20 @@ fn ac_tray_11_ico_and_hicolor_sizes() {
     assert!(icon("hicolor/scalable/apps/zookeepr.svg").is_file());
 }
 
+/// AC-TRAY-27: the test builds' icon is the app icon inverted, at the same sizes: a white tile, a black mark.
+#[test]
+fn ac_tray_27_the_dev_app_icon_is_the_app_icon_inverted() {
+    let entries = |name: &str| ico_entries(&std::fs::read(icon(name)).unwrap_or_else(|e| panic!("{name}: {e}")));
+    let (app, dev) = (entries("zookeepr.ico"), entries("zookeepr-dev.ico"));
+    assert_eq!(app.len(), dev.len());
+    for ((size, app), (dev_size, dev)) in app.iter().zip(&dev) {
+        assert_eq!(size, dev_size);
+        for (a, d) in decode(app).pixels().zip(decode(dev).pixels()) {
+            assert_eq!(d.0, [255 - a.0[0], 255 - a.0[1], 255 - a.0[2], a.0[3]], "{size} px");
+        }
+    }
+}
+
 /// AC-TRAY-26: the app icon (ICO, hicolor, scalable, README image) comes from "On the terminal", the tray rasters
 /// and the toast PNG from "Huddle", the 16 px sizes from the hand-drawn grids, and the Windows zip's `icons\` is
 /// exactly `metrics.logo.windows_zip_icons`.

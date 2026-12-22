@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use zookeepr_proto::skill::SkillTarget;
+
 use super::{Hook, Published, Setup, Spec, Unrecorded, Updates, Version, session_id_launch};
 use crate::agent::hooks::Roots;
 
@@ -22,6 +24,7 @@ pub(super) const SPEC: Spec = Spec {
     transcript: None,
     // No dir when it shares Pi's: one extension dir cannot tell the two apart.
     hook: Some((Hook::Extension, hook_dir)),
+    skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,
     shared_daemon: false,

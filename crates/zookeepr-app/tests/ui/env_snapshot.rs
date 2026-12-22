@@ -127,6 +127,7 @@ pub(crate) fn open(backend: Backend, dir: &Path, config: Option<AppConfig>) -> (
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     let driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);

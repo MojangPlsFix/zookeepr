@@ -45,7 +45,8 @@ That is enough for launch, status, `agent list`, resume, versions and updates (`
 ## 3. Only where the program needs it
 
 - A session hook in a new config dir: a field in `hooks::Roots`, resolved in `hooks::roots`, its variable in
-  `hooks::CONFIG_VARS`. A new way to install one: a `Hook` variant and its arm in `hooks::sys::sync`. The hook input
+  `hooks::CONFIG_VARS`. A new way to install one: a `Hook` variant and its arms in `hooks::sys` (install, remove,
+  inspect). The setup (`agent/setup.rs`) then has it by itself. The hook input
   read by `agent/report.rs` is the Claude Code and Codex `SessionStart` JSON; the extension asset
   `crates/zookeepr/assets/hooks/zookeepr-session.ts` uses the omp and Pi extension API.
 - `owns_session_id: false`: the id is read from its OSC 7577 `resume <uuid>` command
@@ -68,7 +69,7 @@ That is enough for launch, status, `agent list`, resume, versions and updates (`
 
 For its own icon and quick launch: a variant in `vm/tabs.rs` with its arms in `vm/tabs/harness.rs`, the glyph in
 `icons.rs`, the action in `ui/actions.rs` and `vm/keymap.rs`. The icon and name are `ui-spec` values, so they need a
-`docs/DECISIONS.md` entry. If it reads a skill root zookeepr installs to, list it in `vm/skills.rs`.
+`docs/DECISIONS.md` entry.
 
 ## 6. Also name it
 

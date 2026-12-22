@@ -80,6 +80,16 @@ fn ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window(
                 "visible but the window is unfocused"
             );
 
+            // Under the settings page no tab is seen, whatever has the focus (AC-CONFIG-07).
+            d.click("rail.config");
+            wait(&mut d, "app.view without the covered tab", |_| {
+                extra.app_view() == (None, false)
+            });
+            d.keys("escape");
+            wait(&mut d, "app.view to name the tab again", |_| {
+                extra.app_view() == (Some(id.clone()), false)
+            });
+
             // Focus the window: the same tab, now focused, is seen.
             focus(&mut d);
             wait(&mut d, "app.view to say focused", |_| {

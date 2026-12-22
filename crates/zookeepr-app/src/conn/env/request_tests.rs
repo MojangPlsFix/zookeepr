@@ -236,16 +236,7 @@ fn changed_settings_are_pushed_to_a_live_core() {
     let request = last_request(&rx);
     assert_eq!(request.m, CORE_SETTINGS);
     assert_eq!(request.p["shell"], "/bin/zsh");
-    assert_eq!(c.settings, settings);
-}
-
-#[test]
-fn a_skill_write_names_its_target() {
-    assert_eq!(SkillCall::Status.target(), None);
-    for target in [SkillTarget::Claude, SkillTarget::Agents] {
-        assert_eq!(SkillCall::Install(target).target(), Some(target));
-        assert_eq!(SkillCall::Remove(target).target(), Some(target));
-    }
+    assert_eq!(c.settings, Some(settings));
 }
 
 #[test]

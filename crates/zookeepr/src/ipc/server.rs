@@ -39,9 +39,9 @@ use crate::term::{Host, Records, Watch};
 mod facts;
 mod git;
 mod holding;
-mod hooks;
 mod model;
 mod records;
+mod setup;
 mod usage;
 
 use crate::usage::Usage;
@@ -169,15 +169,15 @@ pub(crate) struct Shared {
     /// The `test-hooks` hold points (none in other builds).
     pub(crate) holds: Arc<super::hold::Holds>,
     /// Harness lookup, the cached Codex probe and launch plans (M3.A4–A6).
-    pub(crate) agents: Agents,
+    pub(crate) agents: Arc<Agents>,
     /// Auto-resume and safe mode (M3.A8, M3.A9).
     pub(crate) resumer: Arc<Resumer>,
     /// The usage readings and their `usage.json` (M4.Q3, Q13).
     pub(crate) usage: Arc<Usage>,
-    /// The harness session hooks (D41).
-    pub(crate) hooks: hooks::Hooks,
     /// The harnesses' versions and updates.
     pub(crate) updates: Updates,
+    /// The agents' setup: skill and session hook (D41, D47).
+    pub(crate) setup: setup::Setup,
 }
 
 impl Shared {
@@ -190,8 +190,9 @@ impl Shared {
     ) -> Self {
         let hub = Arc::new(hub);
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
-        let hooks = hooks::Hooks::new(Arc::clone(&hub), PathBuf::from(&config.info.env.home), probe.clone());
-        let agents = Agents::new(probe, config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl);
+        let wsl = config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl;
+        let agents = Arc::new(Agents::new(probe.clone(), wsl));
+        let setup = setup::Setup::new(PathBuf::from(&config.info.env.home), probe, &agents);
         let facts = facts::term_facts(&config.info, &config.socket, terminals, &hub);
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
         let git = Arc::new(Git::new());
@@ -224,8 +225,8 @@ impl Shared {
             agents,
             resumer,
             usage,
-            hooks,
             updates: Updates::default(),
+            setup,
         }
     }
 
@@ -236,7 +237,7 @@ impl Shared {
             return Ok(());
         }
         self.usage.switches(prefs.effective_settings().usage);
-        self.hooks.sync(prefs.effective_settings().resume.harness_hooks);
+        self.setup.sync(prefs.effective_settings().resume.harness_hooks);
         match &self.core_file {
             Some(file) => file.update(|record| prefs.store(&mut record.rest)),
             None => Ok(()),
@@ -503,7 +504,7 @@ impl Server {
     pub fn resume_start(&self, safe_mode: bool) {
         self.shared.terminals.sweep_files();
         self.shared.resumer.start(&self.shared, safe_mode);
-        self.shared.hooks.sync(self.shared.prefs_now().0.resume.harness_hooks);
+        self.shared.setup.sync(self.shared.prefs_now().0.resume.harness_hooks);
     }
 
     /// A handle that requests a stop from another thread.

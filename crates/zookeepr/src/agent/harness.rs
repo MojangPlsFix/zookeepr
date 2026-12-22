@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use zookeepr_proto::handshake::HarnessDescriptor;
+use zookeepr_proto::skill::SkillTarget;
 
 use super::hooks::Roots;
 use super::update::version::Release;
@@ -155,6 +156,8 @@ pub struct Spec {
     pub transcript: Option<Transcript>,
     /// Its session hook: how it is installed and where; `None`: it needs none.
     pub hook: Option<(Hook, HookDir)>,
+    /// The skill root it reads ([`crate::skill`]); harnesses that name the same one share the file.
+    pub skill: SkillTarget,
     /// The variable a hook inherits that names the session of the harness process around it.
     pub parent_session_env: Option<&'static str>,
     /// Whether it takes zookeepr's statusline through `--settings` (D48).

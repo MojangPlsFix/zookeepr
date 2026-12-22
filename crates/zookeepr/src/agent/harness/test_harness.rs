@@ -3,6 +3,8 @@
 //!
 //! Images: it takes a pasted image path.
 
+use zookeepr_proto::skill::SkillTarget;
+
 use super::{Published, Spec, Unrecorded, Updates, Version, session_id_launch, words};
 
 pub(super) const SPEC: Spec = Spec {
@@ -18,6 +20,7 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Fresh,
     transcript: None,
     hook: None,
+    skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,
     shared_daemon: false,

@@ -514,7 +514,7 @@ impl Resumer {
                     || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
                         Some(path) => std::path::Path::new(path).is_file(),
                         None => shared
-                            .hooks
+                            .setup
                             .transcript(harness, &cwd, &typed.session_id)
                             .is_some_and(|file| file.is_file()),
                     });
@@ -556,7 +556,7 @@ impl Resumer {
             }
             Respawn::Agent { harness, session, cwd } => {
                 let on_disk = session.as_deref().and_then(|id| {
-                    let file = shared.hooks.transcript(harness, &cwd, id)?;
+                    let file = shared.setup.transcript(harness, &cwd, id)?;
                     match file.metadata() {
                         Ok(metadata) => Some(metadata.is_file()),
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(false),

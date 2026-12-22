@@ -47,6 +47,8 @@ state_files! {
     Programs = 1,
     /// `hooks/<instance8>.json`: an instance that keeps the shared session hook (core; read by every instance).
     Hooks = 1,
+    /// `setup.json`: which agents the user set up in the environment (core).
+    Setup = 1,
     /// `<run>/h-<key>.json`: a PTY holder's token (core).
     Holder = 1,
     /// `agent-versions.json`: what the harnesses' publishers answered last (core).

@@ -29,7 +29,7 @@ fn place(shared: &Shared) -> Place {
 
 /// The installed ones of `harnesses`, looked at side by side, their publishers asked when an answer is due.
 fn survey(shared: &Shared, harnesses: &[Harness], place: &Place) -> Vec<Found> {
-    let roots = shared.hooks.roots();
+    let roots = shared.setup.roots();
     let found: Vec<Found> = thread::scope(|scope| {
         let looks: Vec<_> = harnesses
             .iter()

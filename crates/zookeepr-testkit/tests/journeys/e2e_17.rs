@@ -32,11 +32,12 @@ const HARNESSES: [&str; 4] = ["claude", "codex", "pi", "omp"];
 /// Above the fixture's 42 %, so the statusline reading is the one the app shows.
 const STATUSLINE: &str = r#"{"rate_limits":{"five_hour":{"used_percentage":63.0,"resets_at":4102444800}}}"#;
 
-/// The product run of step 1 on `inst`: app, project, shell tab, an agent of each fake harness, a usage reload and
+/// The product run of step 1 on `inst`: app, the agents' setup, project, shell tab, an agent of each fake harness, a usage reload and
 /// a reporter post, `core restart`, the app's reconnect, Quit.
 fn product_run(inst: &Instance) -> std::path::PathBuf {
     let mut app = AppDriver::launch(inst);
     connected(&mut app);
+    TestApp::connect(inst).set_up_agents();
     let proj = app.add_folder_project("proj");
     new_shell_tab(&mut app);
     app.type_text("echo zk-isolated\n");
@@ -114,7 +115,7 @@ fn product_run(inst: &Instance) -> std::path::PathBuf {
     claude_transcript.must("Claude transcript")
 }
 
-/// The files the daemon's session hooks add to the isolated provider homes (User decisions 2026-12-19,
+/// The files the session hooks of the agents' setup add to the isolated provider homes (User decisions 2026-12-19,
 /// AC-RESUME-28), under `<h>/providers`.
 const HOOK_FILES: [&str; 5] = [
     "claude/settings.json",

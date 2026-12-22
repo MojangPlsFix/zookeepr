@@ -169,8 +169,9 @@ fn ac_key_02_defaults_follow_global_rules() {
 fn ac_key_04_rebind_and_none_from_config_toml() {
     // Pi on Linux owns Ctrl+Shift+P and Ctrl+Shift+O: rebinding under [keys] is the only fix (keys.rules.known_collisions).
     let text = "[keys]\n\"palette.open\" = \"Ctrl+Shift+Y\"\n\"session.goto\" = \"none\"\n";
-    let (cfg, warnings) = config::parse(text).expect("config parses");
-    assert!(warnings.is_empty(), "{warnings:?}");
+    let read = config::check(text, &config::Config::default(), &[]).expect("config parses");
+    assert!(read.problems.is_empty(), "{:?}", read.problems);
+    let cfg = read.config;
     let (map, warnings) = Keymap::from_config(&cfg.keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(

@@ -638,8 +638,8 @@ fn tree(dir: &Path) -> BTreeMap<String, Option<String>> {
     found
 }
 
-/// AC-AGENT-16: the daemon keeps its session hooks in the harness config dirs of its environment (an isolated
-/// instance: `<h>/providers/`), and a spawn changes nothing else there, nor under the fake HOME.
+/// AC-AGENT-16: a core start and a spawn change nothing in the harness config dirs of the environment (an isolated
+/// instance: `<h>/providers/`), nor under the fake HOME; the user's Install adds the session hooks and nothing else.
 #[test]
 fn no_harness_config_written() {
     let claude = r#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#;
@@ -660,24 +660,9 @@ fn no_harness_config_written() {
         fs::write(path, text).unwrap();
     }
     let before = tree(&inst.path("providers"));
-    inst.start_daemon_direct();
-    // The positive control: the daemon does write these dirs, so the comparison below looks where writes go.
     let omp = "omp/agent/extensions/zookeepr-session.ts";
     let pi = "pi/agent/extensions/zookeepr-session.ts";
-    wait_for("the session hooks", PATIENCE, || {
-        let now = tree(&inst.path("providers"));
-        let has = |file: &str, what: &str| {
-            now.get(file)
-                .and_then(Option::as_deref)
-                .is_some_and(|t| t.contains(what))
-        };
-        (has("claude/settings.json", "report-session claude")
-            && has("codex/hooks.json", "SessionStart")
-            && has("codex/config.toml", "trusted_hash")
-            && has(omp, "report-session")
-            && has(pi, "report-session"))
-        .then_some(())
-    });
+    inst.start_daemon_direct();
     let cwd = src(&inst);
     let mut transcript = None;
     for h in ["claude", "codex", "pi", "omp"] {
@@ -690,23 +675,28 @@ fn no_harness_config_written() {
             transcript = Some(file);
         }
     }
-    let after = tree(&inst.path("providers"));
-
-    let changed: BTreeSet<&str> = before
-        .keys()
-        .chain(after.keys())
-        .filter(|path| before.get(*path) != after.get(*path))
-        .map(String::as_str)
-        .collect();
+    let changes = |after: &BTreeMap<String, Option<String>>| -> BTreeSet<String> {
+        let paths = before.keys().chain(after.keys());
+        paths
+            .filter(|path| before.get(*path) != after.get(*path))
+            .cloned()
+            .collect()
+    };
+    let spawned = changes(&tree(&inst.path("providers")));
     // The fake Claude writes its session's transcript itself, as Claude Code does: exactly that file and its dirs.
     let providers = inst.path("providers");
     let transcript = transcript.expect("claude was spawned");
-    let harness_own: Vec<&str> = transcript
+    let harness_own: BTreeSet<String> = transcript
         .ancestors()
         .take(3)
-        .map(|path| path.strip_prefix(&providers).unwrap().to_str().unwrap())
+        .map(|path| path.strip_prefix(&providers).unwrap().to_str().unwrap().to_owned())
         .collect();
-    let expected: BTreeSet<&str> = [
+    assert_eq!(spawned, harness_own, "written before the user agreed");
+
+    // The positive control: Install writes these dirs, so the comparison above looked where writes go.
+    TestApp::connect(&inst).set_up_agents();
+    let after = tree(&providers);
+    let expected: BTreeSet<String> = [
         "claude/settings.json",
         "codex/config.toml",
         "codex/hooks.json",
@@ -716,9 +706,10 @@ fn no_harness_config_written() {
         pi,
     ]
     .into_iter()
+    .map(str::to_owned)
     .chain(harness_own)
     .collect();
-    assert_eq!(changed, expected, "beyond the session hooks");
+    assert_eq!(changes(&after), expected, "beyond the session hooks");
     let text = |file: &str| after[file].clone().unwrap();
     let parsed = |text: &str| serde_json::from_str::<Value>(text).unwrap();
     // Claude Code: the user's settings with our one `SessionStart` group added.

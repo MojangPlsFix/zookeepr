@@ -1,4 +1,4 @@
-//! The agent skill stub on the wire (M3.A14; D47, PLAN §Protocol, §Skill installation): `skill.status`,
+//! The agent skill stub on the wire (M3.A14; D47, PLAN §Protocol, §Agent setup): `skill.status`,
 //! `skill.install` and `skill.remove` act on the stub `SKILL.md` in the daemon's own environment and answer with
 //! every requested target's state afterwards.
 

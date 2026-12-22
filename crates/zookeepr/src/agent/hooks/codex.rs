@@ -1,7 +1,7 @@
 //! Codex's side of the session hook: Codex runs a user hook from `hooks.json` only once it is trusted, recorded in
 //! `config.toml` as `[hooks.state."<hooks.json path>:session_start:<group>:<handler>"] trusted_hash = "sha256:…"`,
 //! the SHA-256 of the hook's normalised definition (verified against `codex app-server` `hooks/list`, Codex
-//! 0.177.4; atuin does the same). The user asked for the hook by keeping `[resume] harness_hooks` on, so the daemon
+//! 0.177.4; atuin does the same). The user asked for the hook by setting the agent up, so the daemon
 //! records its own hook as trusted, keeps `[features] hooks = true` (older Codex releases default it off) unless
 //! the user turned hooks off, and removes only its own trust on uninstall. The key is a position, so where an edit
 //! moves the user's handlers their trust moves along. Pure: `config.toml` text in, text out.

@@ -68,6 +68,17 @@ def canon(data):
     return ("raw", data)
 
 
+def negative(data):
+    """The PNG `data` of `png` with every colour inverted, its alpha kept."""
+    w, h = png_size(data)
+    _, _, raw = canon(data)
+    px = bytearray()
+    for y in range(h):
+        row = raw[y * (w * 4 + 1) + 1:(y + 1) * (w * 4 + 1)]
+        px += bytes(v if i % 4 == 3 else 255 - v for i, v in enumerate(row))
+    return png(w, h, px)
+
+
 def ico(images):
     head = struct.pack("<HHH", 0, 1, len(images))
     offset = 6 + 16 * len(images)
@@ -422,6 +433,7 @@ def outputs():
         out[f"hicolor/{s}x{s}/apps/zookeepr.png"] = mark(s)
     out["hicolor/scalable/apps/zookeepr.svg"] = tile_svg((LOGO / "zookeepr-mark.svg").read_text()).encode()
     out["zookeepr.ico"] = ico([(s, mark(s)) for s in ICO_SIZES])
+    out["zookeepr-dev.ico"] = ico([(s, negative(mark(s))) for s in ICO_SIZES])  # test builds (AC-TRAY-27)
     tray_rows = render_svg(LOGO / "zookeepr-tray.svg")
     out["tray-dark.png"] = tray_strip(tray16, tray_rows, (255, 255, 255))   # white, for dark taskbars
     out["tray-light.png"] = tray_strip(tray16, tray_rows, (0, 0, 0))        # black, for light taskbars

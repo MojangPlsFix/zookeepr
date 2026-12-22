@@ -71,6 +71,8 @@ use crate::vm::ui_state::{UiState, UiStore};
 
 mod agents;
 mod commands;
+/// The banner about problems in `config.toml` (AC-CONFIG-01).
+mod config;
 /// WSL distros installed or unregistered while the app runs (D37).
 mod distros;
 /// The E2E invariant checker's facts (`$.facts`, testing/E2E.md §2.6).
@@ -87,7 +89,11 @@ mod paste;
 mod render;
 mod search;
 mod session;
-/// The Agent skills page (M3.U12).
+/// The settings page (AC-CONFIG-07).
+mod settings;
+/// The agents' setup: the question, the bar and "Install all" (User decisions 2026-12-22).
+mod setup;
+/// The Agents page (M3.U12).
 mod skills;
 /// The environment snapshots (`envs/*.json`, M2.D2).
 mod snapshots;
@@ -164,8 +170,10 @@ const TAB_MOVE_LEFT: &str = "tab.move_left";
 const TAB_MOVE_RIGHT: &str = "tab.move_right";
 const CONFIG_OPEN: &str = "config.open";
 const CONFIG_RELOAD: &str = "config.reload";
+const SETTINGS_OPEN: &str = "settings.open";
 const LOGS_OPEN: &str = "logs.open";
 const SKILLS_OPEN: &str = "skills.open";
+const AGENTS_INSTALL_ALL: &str = "agents.install_all";
 const CORE_STOP: &str = "core.stop";
 /// The grid an attach asks for before the terminal area was laid out.
 const DEFAULT_GRID: (u16, u16) = (80, 24);
@@ -409,8 +417,12 @@ pub struct RootView {
     palette: Option<Entity<PaletteView>>,
     /// The open destructive confirmation (close a busy tab, quit and stop).
     dialog: Option<Entity<ConfirmView>>,
-    /// The open Agent skills page (M3.U12).
+    /// The open Agents page (M3.U12).
     skills: Option<Entity<SkillsView>>,
+    /// The open settings page, in the terminal's place.
+    settings: Option<settings::OpenSettings>,
+    /// The "Install all" that waits for its environments.
+    setup_run: Option<crate::vm::setup::Run>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
     /// Where the rows of the open search go.
@@ -428,6 +440,8 @@ pub struct RootView {
     invoker: Option<FocusHandle>,
     /// The [`AppConfig::generation`] the keymap and the rail were built from; `None` without the global.
     config_generation: Option<u64>,
+    /// The banner about problems in `config.toml`.
+    config_notice: crate::vm::config::Notice,
     _config: Option<Subscription>,
     /// Follows the keyboard layout (PLAN §Keybindings, layout rule).
     _key_layout: Subscription,
@@ -528,7 +542,7 @@ impl RootView {
             .map_or_else(Vec::new, |s| s.tabs.read(cx).model().tabs().to_vec())
     }
 
-    /// The open palette (commands, settings, a confirmation).
+    /// The open palette (commands, a confirmation).
     pub fn palette(&self) -> Option<&Entity<PaletteView>> {
         self.palette.as_ref()
     }

@@ -1,12 +1,11 @@
-//! The Agent skills page on the real root, over FakeCore's environments: the opening from the palette and
-//! the rail settings button, `skill.status` / `skill.install` / `skill.remove` to a real core, focus back to the
-//! invoker, the goldens, and the generic audits of the two scenarios (AC-COPY-01…11).
+//! The Agents page on the real root, over FakeCore's environments: the opening from the palette and the settings
+//! page, `setup.*` to a real core, focus back to the invoker, the goldens, and the generic audits of the two scenarios (AC-COPY-01…11).
 
 use std::time::Duration;
 
 use gpui::Entity;
 use zookeepr_app::vm::skills::{Body, Page};
-use zookeepr_proto::skill::{SkillState, SkillTarget};
+use zookeepr_proto::setup::SetupState;
 
 use crate::copy::{copy_audit, one_state_per_frame};
 use crate::harness::{Scenario, case, render::Driver};
@@ -42,10 +41,11 @@ fn settled_page(driver: &mut Driver) -> Page {
     }
 }
 
-fn native_states(page: &Page) -> Vec<(SkillTarget, SkillState)> {
-    match &page.sections()[0].body {
-        Body::Rows(rows) => rows.iter().map(|r| (r.target, r.state)).collect(),
-        other => panic!("native: {other:?}"),
+/// Harness and state of each row of section `env`.
+fn states(page: &Page, env: &str) -> Vec<(String, SetupState)> {
+    match &page.sections().iter().find(|s| s.env == env).expect("a section").body {
+        Body::Rows(rows) => rows.iter().map(|r| (r.key.clone(), r.state)).collect(),
+        other => panic!("{env}: {other:?}"),
     }
 }
 
@@ -57,20 +57,16 @@ fn ac_panel_34_36_real_root_palette_status_install_and_remove() {
         "s4-skills",
         "interact",
         || {
-            // The scenario's own steps opened the page: `palette.open`, `manage agent skills`, Enter.
+            // The scenario's own steps opened the page: `palette.open`, `manage agents`, Enter.
             let mut d = Scenario::new("s4-skills").open();
             let page = settled_page(&mut d);
             // A section per environment of the rail (FIXTURES §7.12), native first; its rows come from its real core.
             let envs: Vec<&str> = page.sections().iter().map(|s| s.env.as_str()).collect();
             assert_eq!(envs, ["native", "wsl:Ubuntu", "wsl:Arch"]);
-            assert_eq!(
-                native_states(&page),
-                [
-                    (SkillTarget::Claude, SkillState::NotInstalled),
-                    (SkillTarget::Agents, SkillState::NotInstalled)
-                ],
-                "a fresh core has nothing installed (AC-SKILL-11)"
-            );
+            let of = |claude, codex| [("claude".to_owned(), claude), ("codex".to_owned(), codex)];
+            use SetupState::{Installed, Modified, NotInstalled, UpdateAvailable};
+            assert_eq!(states(&page, "native"), of(Installed, NotInstalled));
+            assert_eq!(states(&page, "wsl:Ubuntu"), of(UpdateAvailable, Modified));
             assert_eq!(
                 page.focused().map(|s| s.id()).as_deref(),
                 Some("skills.row.action:native:claude")
@@ -80,20 +76,11 @@ fn ac_panel_34_36_real_root_palette_status_install_and_remove() {
                 "the palette closed when the page opened"
             );
             // Install over the wire to the core: the row shows the reply, its action is now Remove.
-            d.click("skills.row.action:native:agents");
-            let page = settled_page(&mut d);
-            assert_eq!(
-                native_states(&page),
-                [
-                    (SkillTarget::Claude, SkillState::NotInstalled),
-                    (SkillTarget::Agents, SkillState::Installed)
-                ]
-            );
-            assert!(d.capture().has_id("skills.row.action:native:agents"));
+            d.click("skills.row.action:native:codex");
+            assert_eq!(states(&settled_page(&mut d), "native"), of(Installed, Installed));
             // Remove restores it, by the keyboard: focus is on the clicked action.
             d.keys("enter");
-            let page = settled_page(&mut d);
-            assert_eq!(native_states(&page)[1], (SkillTarget::Agents, SkillState::NotInstalled));
+            assert_eq!(states(&settled_page(&mut d), "native"), of(Installed, NotInstalled));
             // Escape closes the page and focus returns to the terminal.
             d.keys("escape");
             assert!(page_of(&mut d).is_none());
@@ -103,31 +90,23 @@ fn ac_panel_34_36_real_root_palette_status_install_and_remove() {
 }
 
 #[test]
-fn ac_panel_34_real_root_from_the_rail_settings_button() {
+fn ac_panel_34_real_root_from_the_settings_page() {
     case(
-        "ac_panel_34_real_root_from_the_rail_settings_button",
+        "ac_panel_34_real_root_from_the_settings_page",
         Some("AC-PANEL-34"),
         "s-rail-settings",
         "interact",
         || {
             let mut d = Scenario::new("s-rail-settings").open();
             assert!(page_of(&mut d).is_none());
-            // `Manage agent skills` is the settings palette's second row (`Open config` joins it with a config).
-            let rows: Vec<String> = crate::pal::palette(&mut d)
-                .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
-                .unwrap_or_default();
-            let at = rows.iter().position(|t| t == "Manage agent skills");
-            let at = at.unwrap_or_else(|| panic!("settings rows {rows:?}"));
-            d.keys(&"down ".repeat(at));
-            d.keys("enter");
+            d.click("settings.link:skills.open");
             let page = settled_page(&mut d);
             assert_eq!(page.sections()[0].env, "native");
             assert!(d.capture().has_id("skills.page"));
-            assert!(crate::pal::palette(&mut d).is_none());
             d.keys("escape");
             assert!(page_of(&mut d).is_none());
-            // The invoker of the chain (AC-TERM-08): the settings button the palette was opened from.
-            assert_eq!(d.capture().focus(), Some("rail.config"));
+            // The invoker (AC-TERM-08): the link on the settings page, which is still open.
+            assert_eq!(d.capture().focus(), Some("settings.link:skills.open"));
         },
     );
 }

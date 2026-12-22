@@ -154,6 +154,7 @@ impl Term {
             size: Some([logical.0, logical.1]),
             scales: vec![scale],
             clock: String::new(),
+            config: String::new(),
             step: Vec::new(),
         };
         let driver = Driver::from_parts(cx, window, backend, &fixture, scale, logical, missing, root_notifies);

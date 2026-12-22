@@ -2,6 +2,7 @@
 //! probe/scan/layout/golden/a11y/perf/report methods of §3.
 
 pub mod a11y;
+pub mod config;
 pub mod contrast;
 pub mod fake_core;
 pub mod fixture_data;
@@ -156,6 +157,29 @@ pub fn core_env(home: &Path, user_home: &Path) -> Vec<(OsString, OsString)> {
         }
     }
     env
+}
+
+/// `env` with `<home>/fakebin`, where [`fake_harnesses`] puts them, first on its `PATH`.
+pub fn with_fakebin(mut env: Vec<(OsString, OsString)>, home: &Path) -> Vec<(OsString, OsString)> {
+    if let Some((_, path)) = env.iter_mut().find(|(key, _)| key == "PATH") {
+        let dirs = std::iter::once(home.join("fakebin")).chain(std::env::split_paths(path).collect::<Vec<_>>());
+        *path = std::env::join_paths(dirs).unwrap_or_else(|e| panic!("core PATH: {e}"));
+    }
+    env
+}
+
+/// Installs the testkit's fake harness as each of `names` into `<home>/fakebin`, before the core starts: it finds
+/// them on its `PATH` ([`with_fakebin`]), on Unix the login shell's, whose `.profile` in `user_home` puts it first.
+pub fn fake_harnesses(home: &Path, user_home: &Path, names: &[&str]) -> zookeepr_testkit::FakeHarness {
+    #[cfg(unix)]
+    std::fs::write(
+        user_home.join(".profile"),
+        format!("PATH=\"{}:$PATH\"\nexport PATH\n", home.join("fakebin").display()),
+    )
+    .unwrap_or_else(|e| panic!("write .profile: {e}"));
+    #[cfg(not(unix))]
+    let _ = user_home;
+    zookeepr_testkit::FakeHarness::install_at(home, &test_bin("zk-fake-harness"), names)
 }
 
 /// Kills process `pid` (and, on Windows, its tree) by id, never by pattern; a process already gone is fine.

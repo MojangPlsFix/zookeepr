@@ -419,7 +419,6 @@ fn perform(
             shared.terminals.viewed(&view);
             shared.git.view_changed(shared);
             shared.usage_view_changed();
-            shared.hooks.app_viewed();
             shared.agents_viewed();
             reply(queue, done(request))
         }
@@ -484,8 +483,11 @@ fn perform(
                 fs_complete::plan(cfg!(windows), &home, &prefix).map(|listing| fs_list::complete(&listing)),
             )
         }),
-        Action::Skill { id: request, op } => offload((id, request), queue, shared, work, move |_| {
-            result(request, crate::skill::sys::perform(op))
+        Action::Skill { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.setup.skill(op))
+        }),
+        Action::Setup { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.perform_setup(op))
         }),
         Action::Versions { id: request, params } => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_update::versions(shared, &params))

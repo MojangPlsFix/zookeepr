@@ -1,6 +1,7 @@
 //! `vm/config.rs` (M1.U20, D52): template, defaults, unknown keys, round-trips, reload decisions, paths.
 //! AC-PROTO-46 (reload on focus, injected stamps and fake FS), AC-STATE-26 (reload applies `[keys]` and
-//! `[environments] hidden`; an unparsable file keeps the previous settings), AC-RAIL-22 (`hidden` semantics).
+//! `[environments] hidden`; an unparsable file keeps the previous settings), AC-RAIL-22 (`hidden` semantics),
+//! AC-CONFIG-01 to 04 (problems and what applies instead, `problems.rs`; saves seen while the window has focus).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -10,18 +11,29 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use zookeepr_app::vm::config::{
-    Applied, CodexNoDaemon, Config, ConfigDiff, ConfigError, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, LineHeight,
-    Reload, Section, TEMPLATE, Trigger, Warning, parse, should_reload,
+    CodexNoDaemon, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, FileStamp, LineHeight, Problem,
+    Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, check, should_reload,
 };
 use zookeepr_app::vm::metrics::TerminalFont;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
 };
 
+#[path = "fast_config/change.rs"]
+mod change;
+#[path = "fast_config/edit.rs"]
+mod edit;
+#[path = "fast_config/problems.rs"]
+mod problems;
 #[path = "fast_config/std_fs.rs"]
 mod std_fs;
 #[path = "fast_config/template.rs"]
 mod template;
+
+/// `text` read over the defaults.
+fn parse(text: &str) -> Result<(Config, Vec<Problem>), Unparsable> {
+    check(text, &Config::default(), &[]).map(|read| (read.config, read.problems))
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Fake file system
@@ -34,6 +46,9 @@ struct FsState {
     mtime_error: bool,
     read_error: bool,
     create_error: bool,
+    /// What others write, one edit each time the app is about to write.
+    others: Vec<String>,
+    refuse_write: bool,
 }
 
 #[derive(Clone, Default)]
@@ -65,12 +80,16 @@ impl FakeFs {
 }
 
 impl ConfigFs for FakeFs {
-    fn mtime(&self, path: &Path) -> io::Result<Option<SystemTime>> {
+    fn stamp(&self, path: &Path) -> io::Result<Stamp> {
         let st = self.0.borrow();
         if st.mtime_error {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "stat denied"));
         }
-        Ok(st.files.get(path).map(|(m, _)| *m))
+        Ok(st.files.get(path).map(|(modified, text)| FileStamp {
+            modified: *modified,
+            len: text.len() as u64,
+            at: path.to_path_buf(),
+        }))
     }
     fn read(&self, path: &Path) -> io::Result<Option<String>> {
         let mut st = self.0.borrow_mut();
@@ -92,6 +111,26 @@ impl ConfigFs for FakeFs {
         st.files.insert(path.to_path_buf(), (at(1), contents.to_owned()));
         Ok(())
     }
+    fn replace(&self, path: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
+        if self.0.borrow().refuse_write {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
+        }
+        let now = self.stamp(path)?.map_or(0, |s| {
+            s.modified
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .expect("later")
+                .as_secs()
+        });
+        if !self.0.borrow().others.is_empty() {
+            let other = self.0.borrow_mut().others.remove(0);
+            self.put(path, now + 1, &other);
+        }
+        if self.stamp(path)? != *read {
+            return Ok(false);
+        }
+        self.put(path, now + 1, contents);
+        Ok(true)
+    }
 }
 
 fn paths() -> ConfigPaths {
@@ -103,10 +142,11 @@ fn file() -> PathBuf {
 }
 
 fn started(fs: &FakeFs) -> (ConfigLoader<FakeFs>, Reload) {
-    ConfigLoader::start(fs.clone(), paths())
+    let (loader, first, _) = ConfigLoader::start(fs.clone(), paths(), Vec::new());
+    (loader, first)
 }
 
-fn applied(r: Reload) -> Applied {
+fn applied(r: Reload) -> ConfigDiff {
     match r {
         Reload::Applied(a) => a,
         other => panic!("expected Applied, got {other:?}"),
@@ -210,12 +250,6 @@ fn codex_no_daemon_accepts_auto_true_false_only() {
         let (c, _) = parse(&format!("[agents]\ncodex_no_daemon = {text}\n")).expect(text);
         assert_eq!(c.agents.codex_no_daemon, want);
     }
-    let err = parse("[agents]\ncodex_no_daemon = \"maybe\"\n").expect_err("bad word");
-    assert!(matches!(&err, ConfigError::Parse(m) if m.contains("maybe")), "{err:?}");
-    assert!(matches!(
-        parse("[agents]\ncodex_no_daemon = 3\n"),
-        Err(ConfigError::Parse(_))
-    ));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -240,7 +274,7 @@ enabled = true
 [log]
 level = \"warn\"
 ";
-    let (config, warnings) = parse(text).expect("parses");
+    let (config, problems) = parse(text).expect("parses");
     let mut want = Config::default();
     want.terminal.font_size = 16;
     want.usage.show_remaining = true;
@@ -248,41 +282,22 @@ level = \"warn\"
     want.log.level = "warn".to_owned();
     assert_eq!(config, want);
 
-    let mut paths: Vec<String> = warnings
-        .iter()
-        .map(|w| match w {
-            Warning::UnknownKey(p) => p.clone(),
-            other => panic!("unexpected {other:?}"),
-        })
-        .collect();
-    paths.sort();
+    let shown: Vec<String> = problems.iter().map(ToString::to_string).collect();
     assert_eq!(
-        paths,
+        shown,
         [
-            "mystery",
-            "terminal.font_family",
-            "top_level",
-            "usage.claude.bogus",
-            "usage.gemini"
+            "config.toml, line 1: top_level stands outside every section. It is ignored.",
+            "config.toml, line 2: there is no section [mystery]. It is ignored.",
+            "config.toml, line 6: there is no setting font_family in [terminal]. It is ignored.",
+            "config.toml, line 11: there is no setting bogus in [usage.claude]. It is ignored.",
+            "config.toml, line 12: there is no section [usage.gemini]. It is ignored.",
         ]
     );
-    assert_eq!(
-        Warning::UnknownKey("a.b".to_owned()).to_string(),
-        "config.toml: unknown key `a.b` ignored"
-    );
-}
-
-#[test]
-fn keys_table_is_free_form_and_never_warns() {
-    let (c, w) = parse("[keys]\n\"tab.new\" = \"Ctrl+Shift+Y\"\n\"anything.at.all\" = \"none\"\n").expect("parses");
-    assert!(w.is_empty(), "{w:?}");
-    assert_eq!(c.keys.len(), 2);
-    assert_eq!(c.keys["tab.new"], "Ctrl+Shift+Y");
 }
 
 /// `[terminal] font_size` and `line_height` (user decision 2026-12-14) become the cell metrics' font; an integer
-/// line height is accepted, any finite value is kept as written (the metrics clamp it), and a non-finite one is a
-/// type error that keeps the previous settings.
+/// line height is accepted, any finite value is kept as written (the metrics clamp it), and a non-finite one is
+/// wrong.
 #[test]
 fn terminal_font_comes_from_font_size_and_line_height() {
     let (c, w) = parse("[terminal]\nfont_size = 16\nline_height = 1.2\n").expect("font");
@@ -299,30 +314,12 @@ fn terminal_font_comes_from_font_size_and_line_height() {
     let (c, _) = parse("[terminal]\nline_height = 5.0\n").expect("out of range");
     assert_eq!(f64::from(c.terminal.line_height), 5.0);
     for bad in ["nan", "inf", "-inf", "\"tall\""] {
-        assert!(
-            matches!(
-                parse(&format!("[terminal]\nline_height = {bad}\n")),
-                Err(ConfigError::Parse(_))
-            ),
-            "{bad}"
-        );
+        let (c, problems) = parse(&format!("[terminal]\nline_height = {bad}\n")).expect("parses");
+        assert_eq!((c, problems.len()), (Config::default(), 1), "{bad}");
     }
     assert!(LineHeight::try_from(f64::NAN).is_err());
     assert_eq!(LineHeight::default(), LineHeight::DEFAULT);
     assert_eq!(LineHeight::DEFAULT.get(), 1.0);
-}
-
-#[test]
-fn syntax_and_type_errors_are_errors_not_panics() {
-    assert!(matches!(parse("[terminal\n"), Err(ConfigError::Parse(_))));
-    assert!(matches!(
-        parse("[terminal]\nfont_size = \"big\"\n"),
-        Err(ConfigError::Parse(_))
-    ));
-    assert!(matches!(parse("[keys]\n\"tab.new\" = 3\n"), Err(ConfigError::Parse(_))));
-    let msg = parse("[terminal\n").expect_err("syntax").to_string();
-    assert!(msg.starts_with("config.toml: "), "{msg}");
-    assert!(ConfigError::Io("denied".to_owned()).to_string().contains("denied"));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -330,15 +327,35 @@ fn syntax_and_type_errors_are_errors_not_panics() {
 
 #[test]
 fn should_reload_truth_table() {
-    let (a, b) = (Some(at(1)), Some(at(2)));
-    assert!(!should_reload(Trigger::Focus, a, a));
-    assert!(should_reload(Trigger::Focus, a, b));
-    assert!(should_reload(Trigger::Focus, None, a));
-    assert!(should_reload(Trigger::Focus, a, None));
-    assert!(!should_reload(Trigger::Focus, None, None));
-    assert!(should_reload(Trigger::Action, a, a));
-    assert!(should_reload(Trigger::Action, None, None));
-    assert!(should_reload(Trigger::Action, a, b));
+    let stamp = |secs, len, path: &str| {
+        Some(FileStamp {
+            modified: at(secs),
+            len,
+            at: path.into(),
+        })
+    };
+    let a = stamp(1, 9, "/a");
+    // Later, the rest of a half-written file at the same time, and another file behind the link.
+    let changed = [stamp(2, 9, "/a"), stamp(1, 10, "/a"), stamp(1, 9, "/b")];
+    let gone = [None, stamp(2, 0, "/a")];
+    for trigger in [Trigger::Focus, Trigger::Change] {
+        assert!(!should_reload(trigger, Some(&a), &a), "{trigger:?}");
+        assert!(!should_reload(trigger, Some(&None), &None), "{trigger:?}");
+        assert!(should_reload(trigger, Some(&None), &a), "{trigger:?}");
+        assert!(should_reload(trigger, None, &a), "{trigger:?}: the last read failed");
+        for now in &changed {
+            assert!(should_reload(trigger, Some(&a), now), "{trigger:?} {now:?}");
+        }
+    }
+    // Between an editor's removal and its rename the file is gone or empty; only a focus takes that as it is.
+    for now in &gone {
+        assert!(should_reload(Trigger::Focus, Some(&a), now), "{now:?}");
+        assert!(!should_reload(Trigger::Change, Some(&a), now), "{now:?}");
+    }
+    assert!(should_reload(Trigger::Focus, None, &None));
+    for now in [&a, &None] {
+        assert!(should_reload(Trigger::Action, Some(&a), now), "{now:?}");
+    }
 }
 
 #[test]
@@ -346,13 +363,13 @@ fn reload_on_focus_when_mtime_changes() {
     let fs = FakeFs::default();
     fs.put(&file(), 10, "[ui]\nreduce_motion = true\n");
     let (mut loader, first) = started(&fs);
-    assert!(applied(first).diff.contains(Section::Ui));
+    assert!(applied(first).contains(Section::Ui));
     assert!(loader.config().ui.reduce_motion);
     let reads = fs.reads();
 
     // Unchanged mtime: nothing is read and nothing is reported (so nothing is pushed).
-    assert_eq!(loader.on_focus(), Reload::Skipped);
-    assert_eq!(loader.on_focus(), Reload::Skipped);
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
     assert_eq!(fs.reads(), reads);
 
     // Changed mtime: one read, one Applied (the single core.settings push).
@@ -361,13 +378,13 @@ fn reload_on_focus_when_mtime_changes() {
         11,
         "[ui]\nreduce_motion = false\n[notify]\nos_toasts = false\n",
     );
-    let a = applied(loader.on_focus());
+    let a = applied(loader.check(Trigger::Focus));
     assert_eq!(fs.reads(), reads + 1);
-    assert_eq!(a.diff.changed, vec![Section::Notify, Section::Ui]);
+    assert_eq!(a.changed, vec![Section::Notify, Section::Ui]);
     assert!(!loader.config().ui.reduce_motion && !loader.config().notify.os_toasts);
 
     // And the new mtime is now the baseline.
-    assert_eq!(loader.on_focus(), Reload::Skipped);
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
     assert_eq!(fs.reads(), reads + 1);
 }
 
@@ -377,25 +394,24 @@ fn an_older_mtime_also_counts_as_changed() {
     fs.put(&file(), 50, "[ui]\nreduce_motion = true\n");
     let (mut loader, _) = started(&fs);
     fs.put(&file(), 20, "");
-    assert!(matches!(loader.on_focus(), Reload::Applied(_)));
+    assert!(matches!(loader.check(Trigger::Focus), Reload::Applied(_)));
     assert!(!loader.config().ui.reduce_motion);
 }
 
 #[test]
 fn reload_action_reads_regardless_of_mtime() {
     let fs = FakeFs::default();
-    fs.put(&file(), 10, "");
+    fs.put(&file(), 10, "[log]\nlevel = \"trace\"\n");
     let (mut loader, _) = started(&fs);
     let reads = fs.reads();
-    let a = applied(loader.reload());
+    let a = applied(loader.check(Trigger::Action));
     assert_eq!(fs.reads(), reads + 1);
-    assert!(a.diff.is_empty());
-    assert!(a.warnings.is_empty());
+    assert!(a.is_empty());
 
     // Same mtime, new contents (a coarse-mtime FS): the explicit action still picks it up.
     fs.put(&file(), 10, "[log]\nlevel = \"debug\"\n");
-    assert_eq!(loader.on_focus(), Reload::Skipped);
-    assert_eq!(applied(loader.reload()).diff.changed, vec![Section::Log]);
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
+    assert_eq!(applied(loader.check(Trigger::Action)).changed, vec![Section::Log]);
     assert_eq!(loader.config().log.level, "debug");
 }
 
@@ -413,8 +429,8 @@ fn reload_applies_changed_keys_and_hidden_environments() {
         11,
         "[keys]\n\"tab.new\" = \"Ctrl+Shift+Y\"\n[environments]\nhidden = [\"wsl:Arch\"]\n",
     );
-    let a = applied(loader.on_focus());
-    assert_eq!(a.diff.changed, vec![Section::Environments, Section::Keys]);
+    let a = applied(loader.check(Trigger::Focus));
+    assert_eq!(a.changed, vec![Section::Environments, Section::Keys]);
     assert_eq!(
         loader.config().keys.get("tab.new").map(String::as_str),
         Some("Ctrl+Shift+Y")
@@ -422,7 +438,7 @@ fn reload_applies_changed_keys_and_hidden_environments() {
     assert!(loader.config().environments.is_hidden("wsl:Arch"));
 
     // Focus again with the file unchanged: no reload.
-    assert_eq!(loader.on_focus(), Reload::Skipped);
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
 
     // Rewritten with `hidden = []`, then the palette action.
     fs.put(
@@ -430,8 +446,8 @@ fn reload_applies_changed_keys_and_hidden_environments() {
         12,
         "[environments]\nhidden = []\n[keys]\n\"tab.new\" = \"Ctrl+Shift+Y\"\n",
     );
-    let a = applied(loader.reload());
-    assert_eq!(a.diff.changed, vec![Section::Environments]);
+    let a = applied(loader.check(Trigger::Action));
+    assert_eq!(a.changed, vec![Section::Environments]);
     assert!(!loader.config().environments.is_hidden("wsl:Arch"));
     assert_eq!(loader.config().keys.len(), 1);
 }
@@ -445,37 +461,21 @@ fn unparsable_file_keeps_previous_settings_and_is_not_retried_until_it_changes()
     let reads = fs.reads();
 
     fs.put(&file(), 11, "[terminal\nfont_size = 99\n");
-    assert!(matches!(loader.on_focus(), Reload::Failed(ConfigError::Parse(_))));
+    assert!(matches!(loader.check(Trigger::Focus), Reload::Failed));
     assert_eq!(loader.config().terminal.font_size, 15);
     assert_eq!(fs.reads(), reads + 1);
 
     // Same broken file, focus again: not re-read, not re-reported.
-    assert_eq!(loader.on_focus(), Reload::Skipped);
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
     assert_eq!(fs.reads(), reads + 1);
 
     // The explicit action does re-read it and fails again, settings still in force.
-    assert!(matches!(loader.reload(), Reload::Failed(ConfigError::Parse(_))));
-    assert_eq!(loader.config().terminal.font_size, 15);
-
-    // A type error is also a failure.
-    fs.put(&file(), 12, "[terminal]\nfont_size = \"x\"\n");
-    assert!(matches!(loader.on_focus(), Reload::Failed(ConfigError::Parse(_))));
+    assert!(matches!(loader.check(Trigger::Action), Reload::Failed));
     assert_eq!(loader.config().terminal.font_size, 15);
 
     // Fixed: applied against the settings that stayed in force.
     fs.put(&file(), 13, "[terminal]\nfont_size = 15\n[log]\nlevel = \"warn\"\n");
-    assert_eq!(applied(loader.on_focus()).diff.changed, vec![Section::Log]);
-}
-
-#[test]
-fn reload_warnings_are_returned_with_the_applied_settings() {
-    let fs = FakeFs::default();
-    fs.put(&file(), 10, "");
-    let (mut loader, _) = started(&fs);
-    fs.put(&file(), 11, "[ui]\nreduce_motion = true\nglitter = 1\n");
-    let a = applied(loader.on_focus());
-    assert_eq!(a.warnings, vec![Warning::UnknownKey("ui.glitter".to_owned())]);
-    assert!(loader.config().ui.reduce_motion);
+    assert_eq!(applied(loader.check(Trigger::Focus)).changed, vec![Section::Log]);
 }
 
 #[test]
@@ -485,8 +485,8 @@ fn deleted_file_means_defaults_and_is_not_recreated_by_reload() {
     let (mut loader, _) = started(&fs);
     let creates = fs.creates();
     fs.remove(&file());
-    let a = applied(loader.on_focus());
-    assert_eq!(a.diff.changed, vec![Section::Ui]);
+    let a = applied(loader.check(Trigger::Focus));
+    assert_eq!(a.changed, vec![Section::Ui]);
     assert_eq!(*loader.config(), Config::default());
     assert_eq!(
         fs.creates(),
@@ -494,7 +494,7 @@ fn deleted_file_means_defaults_and_is_not_recreated_by_reload() {
         "the file is never rewritten behind the user's back"
     );
     assert_eq!(fs.text(&file()), None);
-    assert_eq!(loader.on_focus(), Reload::Skipped);
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
 }
 
 #[test]
@@ -504,19 +504,27 @@ fn stat_and_read_failures_keep_the_previous_settings() {
     let (mut loader, _) = started(&fs);
 
     fs.0.borrow_mut().mtime_error = true;
-    assert!(matches!(loader.on_focus(), Reload::Failed(ConfigError::Io(m)) if m.contains("stat denied")));
-    assert!(matches!(loader.reload(), Reload::Failed(ConfigError::Io(_))));
+    assert_eq!(loader.check(Trigger::Focus), Reload::Failed);
+    assert_eq!(
+        loader.problems()[0].to_string(),
+        "config.toml: the file cannot be read (stat denied). The settings from before stay."
+    );
+    assert_eq!(loader.check(Trigger::Action), Reload::Failed);
     assert!(loader.config().ui.reduce_motion);
     fs.0.borrow_mut().mtime_error = false;
+    // Readable again although nothing was written: the problem goes.
+    assert_eq!(loader.check(Trigger::Focus), Reload::Applied(ConfigDiff::default()));
+    assert_eq!(loader.problems(), []);
 
     fs.put(&file(), 11, "[ui]\nreduce_motion = false\n");
     fs.0.borrow_mut().read_error = true;
-    assert!(matches!(loader.on_focus(), Reload::Failed(ConfigError::Io(m)) if m.contains("read denied")));
+    assert_eq!(loader.check(Trigger::Focus), Reload::Failed);
+    assert!(loader.problems()[0].what.contains("read denied"));
     assert!(loader.config().ui.reduce_motion);
 
     // A failed read does not consume the change: the next focus retries.
     fs.0.borrow_mut().read_error = false;
-    assert!(matches!(loader.on_focus(), Reload::Applied(_)));
+    assert!(matches!(loader.check(Trigger::Focus), Reload::Applied(_)));
     assert!(!loader.config().ui.reduce_motion);
 }
 
@@ -529,12 +537,16 @@ fn first_run_writes_the_template_once_and_loads_defaults() {
     let (mut loader, first) = started(&fs);
     assert_eq!(fs.creates(), 1);
     assert_eq!(fs.text(&file()).as_deref(), Some(TEMPLATE));
-    let a = applied(first);
-    assert!(a.diff.is_empty() && a.warnings.is_empty());
+    assert_eq!(
+        first,
+        Reload::Applied(ConfigDiff::all()),
+        "nothing followed any settings yet"
+    );
+    assert_eq!(loader.problems(), []);
     assert_eq!(*loader.config(), Config::default());
 
     // The template's own mtime is the baseline; later runs and reloads never write again.
-    assert_eq!(loader.on_focus(), Reload::Skipped);
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
     let (_second, again) = started(&fs);
     assert!(matches!(again, Reload::Applied(_)));
     assert_eq!(fs.text(&file()).as_deref(), Some(TEMPLATE));
@@ -546,38 +558,72 @@ fn existing_file_is_loaded_and_never_overwritten() {
     fs.put(&file(), 10, "[log]\nlevel = \"trace\"\n");
     let (loader, first) = started(&fs);
     assert_eq!(fs.text(&file()).as_deref(), Some("[log]\nlevel = \"trace\"\n"));
-    assert_eq!(applied(first).diff.changed, vec![Section::Log]);
+    assert_eq!(first, Reload::Applied(ConfigDiff::all()));
     assert_eq!(loader.config().log.level, "trace");
 }
 
 #[test]
-fn unwritable_template_is_a_warning_and_defaults_stay_in_force() {
+fn unwritable_template_is_told_and_defaults_stay_in_force() {
     let fs = FakeFs::default();
     fs.0.borrow_mut().create_error = true;
-    let (loader, first) = started(&fs);
-    let a = applied(first);
-    assert_eq!(a.warnings.len(), 1);
-    assert!(
-        matches!(&a.warnings[0], Warning::TemplateNotWritten(m) if m.contains("read-only")),
-        "{:?}",
-        a.warnings
-    );
-    assert!(
-        a.warnings[0]
-            .to_string()
-            .contains("could not write the default template")
-    );
+    let (loader, first, template_error) = ConfigLoader::start(fs, paths(), Vec::new());
+    assert_eq!(template_error.as_deref(), Some("read-only"));
+    assert_eq!(first, Reload::Applied(ConfigDiff::all()), "no file means the defaults");
+    assert!(loader.usable());
     assert_eq!(*loader.config(), Config::default());
 }
 
+/// AC-CONFIG-03: the settings of a start with a broken file are not the user's; the first good file is new in full.
 #[test]
-fn broken_file_at_startup_leaves_defaults_and_reports_failure() {
+fn broken_file_at_startup_leaves_defaults_and_is_not_usable_until_fixed() {
     let fs = FakeFs::default();
-    fs.put(&file(), 10, "oops = = =");
+    fs.put(&file(), 10, "[app]\noops = = =");
     let (mut loader, first) = started(&fs);
-    assert!(matches!(first, Reload::Failed(ConfigError::Parse(_))));
+    assert_eq!(first, Reload::Failed);
+    assert!(!loader.usable());
     assert_eq!(*loader.config(), Config::default());
-    assert_eq!(loader.on_focus(), Reload::Skipped);
+    assert_eq!(loader.problems()[0].line, Some(2));
+    assert_eq!(
+        loader.problems()[0].instead,
+        "This window uses the defaults until it is fixed"
+    );
+    assert_eq!(loader.check(Trigger::Focus), Reload::Skipped);
+    fs.put(&file(), 11, "[ui]\nreduce_motion = true\n");
+    assert_eq!(loader.check(Trigger::Focus), Reload::Applied(ConfigDiff::all()));
+    assert!(loader.usable());
+    assert_eq!(loader.problems(), []);
+    // From now on only what changed is.
+    fs.put(&file(), 12, "");
+    assert_eq!(applied(loader.check(Trigger::Focus)).changed, vec![Section::Ui]);
+    fs.put(&file(), 13, "[ui");
+    assert_eq!(loader.check(Trigger::Focus), Reload::Failed);
+    assert!(loader.usable(), "the last good settings stay the user's");
+}
+
+/// AC-CONFIG-04: a save seen in the file's folder applies like a focus, except while an editor has the file away.
+#[test]
+fn a_change_in_the_folder_applies_a_save_and_skips_the_middle_of_one() {
+    let fs = FakeFs::default();
+    fs.put(&file(), 10, "[ui]\nreduce_motion = true\n");
+    let (mut loader, _) = started(&fs);
+    let reads = fs.reads();
+    assert_eq!(
+        loader.check(Trigger::Change),
+        Reload::Skipped,
+        "another file in the folder"
+    );
+    fs.remove(&file());
+    assert_eq!(loader.check(Trigger::Change), Reload::Skipped, "renamed away");
+    fs.put(&file(), 11, "");
+    assert_eq!(loader.check(Trigger::Change), Reload::Skipped, "truncated");
+    assert!(loader.config().ui.reduce_motion);
+    assert_eq!(fs.reads(), reads);
+    fs.put(&file(), 11, "[notify]\nos_toasts = false\n");
+    assert_eq!(
+        applied(loader.check(Trigger::Change)).changed,
+        vec![Section::Notify, Section::Ui],
+        "written at the same time as the truncation"
+    );
 }
 
 #[test]
@@ -586,10 +632,10 @@ fn startup_io_failure_is_reported_and_retried_on_focus() {
     fs.put(&file(), 10, "[ui]\nreduce_motion = true\n");
     fs.0.borrow_mut().read_error = true;
     let (mut loader, first) = started(&fs);
-    assert!(matches!(first, Reload::Failed(ConfigError::Io(_))));
+    assert!(matches!(first, Reload::Failed));
     assert_eq!(*loader.config(), Config::default());
     fs.0.borrow_mut().read_error = false;
-    assert!(matches!(loader.on_focus(), Reload::Applied(_)));
+    assert!(matches!(loader.check(Trigger::Focus), Reload::Applied(_)));
     assert!(loader.config().ui.reduce_motion);
 }
 
@@ -615,7 +661,7 @@ fn open_config_resolves_the_file_and_recreates_a_deleted_template() {
 
     fs.remove(&file());
     fs.0.borrow_mut().create_error = true;
-    assert!(matches!(loader.open_config_path(), Err(ConfigError::Io(m)) if m.contains("read-only")));
+    assert_eq!(loader.open_config_path(), Err("read-only".to_owned()));
 }
 
 #[test]
@@ -624,7 +670,6 @@ fn paths_resolve_from_the_layout_directories() {
     assert_eq!(p.file(), Path::new("/h/config/config.toml"));
     assert_eq!(p.logs_dir(), Path::new("/h/state"));
     let (loader, _) = started(&FakeFs::default());
-    assert_eq!(loader.logs_dir(), Path::new("/h/state"));
     assert_eq!(loader.paths(), &p);
 }
 
@@ -632,7 +677,7 @@ fn paths_resolve_from_the_layout_directories() {
 #[test]
 fn boxed_fs_forwards_to_the_disk() {
     let fs = FakeFs::default();
-    let (mut loader, first) = ConfigLoader::start(Box::new(fs.clone()) as Box<dyn ConfigFs>, paths());
+    let (mut loader, first, _) = ConfigLoader::start(Box::new(fs.clone()) as Box<dyn ConfigFs>, paths(), Vec::new());
     assert!(matches!(first, Reload::Applied(_)));
     assert_eq!(
         (fs.creates(), fs.text(&file()).as_deref()),
@@ -640,12 +685,12 @@ fn boxed_fs_forwards_to_the_disk() {
         "template written"
     );
     assert_eq!(
-        loader.on_focus(),
+        loader.check(Trigger::Focus),
         Reload::Skipped,
         "the box reports the template's stamp"
     );
     fs.put(&file(), 9, "[log]\nlevel = \"debug\"\n");
-    assert_eq!(applied(loader.on_focus()).diff.changed, vec![Section::Log]);
+    assert_eq!(applied(loader.check(Trigger::Focus)).changed, vec![Section::Log]);
     assert_eq!(loader.config().log.level, "debug");
 }
 

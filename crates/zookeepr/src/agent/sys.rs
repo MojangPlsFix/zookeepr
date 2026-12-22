@@ -236,6 +236,15 @@ impl Agents {
         }
     }
 
+    /// The harnesses installed now, looked up on the login shell's `PATH` even while that has to be waited for.
+    pub fn found(&self) -> Vec<Harness> {
+        let search = self.search(true);
+        harness::ALL
+            .into_iter()
+            .filter(|h| self.find(*h, &search).is_some())
+            .collect()
+    }
+
     /// The PTY argv of an agent terminal that resumes the command `argv` its OSC 7577 record reported: on Unix
     /// through the login shell, which `exec`s it (a bare name found on the login `PATH`, never parsed); on Windows
     /// as it is (the spawn looks a bare name up on `PATH`).
