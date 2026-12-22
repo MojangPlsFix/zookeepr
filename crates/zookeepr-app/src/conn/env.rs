@@ -59,6 +59,7 @@ pub const PROJECT_REMOVE: &str = "project.remove";
 /// `worktree.hide`.
 pub const WORKTREE_HIDE: &str = "worktree.hide";
 
+mod exited;
 mod incoming;
 mod lenient;
 mod projects;
@@ -358,6 +359,8 @@ pub struct EnvConn {
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
     resuming: Vec<TerminalId>,
+    /// Exited tabs already sent `terminal.close` ([`EnvConn::close_exited`]).
+    closing: Vec<String>,
     /// What this core sent that could not be read.
     skipped: lenient::Skipped,
     pub settings: Settings,
@@ -391,6 +394,7 @@ impl EnvConn {
             link_build: None,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
+            closing: Vec::new(),
             skipped: Default::default(),
             settings,
             display,

@@ -4,7 +4,6 @@
 use gpui::{AppContext as _, Context, Window};
 
 use super::RootView;
-use crate::conn::Launch;
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
 use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
@@ -46,7 +45,7 @@ impl RootView {
     }
 
     /// After a reload: a distro newly listed in `[environments] hidden` is disconnected, one no longer listed gets
-    /// its launch and connects by the normal rules (AC-RAIL-22, D37). Deferred to the window, which showing
+    /// its launch and connects only if it runs now (AC-RAIL-22, D37). Deferred to the window, which showing
     /// another environment needs.
     pub(super) fn follow_hidden(&mut self, cx: &mut Context<Self>) {
         let Some(handle) = self.window else { return };
@@ -74,11 +73,11 @@ impl RootView {
                 let hidden = config.config().environments.is_hidden(&id);
                 (hidden == s.envs[env].spec.launch.is_some()).then(|| {
                     let launch = (!hidden).then(|| config.distro_launch(&d.name));
-                    (env, d.name.clone(), d.state, launch)
+                    (env, d.name.clone(), launch)
                 })
             })
             .collect();
-        for (env, name, state, launch) in changed {
+        for (env, name, launch) in changed {
             let Some(s) = self.session.as_ref() else { return };
             if launch.is_none() && env == s.selected {
                 self.rail_action(RailAction::SelectEnv(NATIVE_ID.to_owned()), window, cx);
@@ -88,32 +87,36 @@ impl RootView {
             s.linked[env] = false;
             s.retry[env] = None;
             s.stale[env] = true;
-            for update in s.envs[env].set_launch(launch.clone(), now) {
+            let shown = launch.is_some();
+            for update in s.envs[env].set_launch(launch, now) {
                 self.apply(env, update, window, cx);
             }
-            if let Some(launch) = launch
-                && env_chooser::connects(state, false)
-            {
-                self.connect_shown(env, name, launch, cx);
+            if shown {
+                self.connect_shown(env, name, cx);
             }
         }
         self.refresh_rail(cx);
         cx.notify();
     }
 
-    /// Connects a distro shown again that discovery found running, unless it stopped since: hidden, nothing watched
-    /// it, and connecting would boot it (D37).
-    fn connect_shown(&mut self, env: usize, name: String, launch: Launch, cx: &mut Context<Self>) {
+    /// Asks whether a distro shown again runs (off the UI thread, booting nothing) and connects it only if it does.
+    /// Until the answer it is not connected; a confirmed start meanwhile drops the question.
+    fn connect_shown(&mut self, env: usize, name: String, cx: &mut Context<Self>) {
+        let Some(query) = cx.try_global::<AppConfig>().map(AppConfig::distro_query) else {
+            return;
+        };
         let Some(s) = self.session.as_mut() else { return };
         s.retry[env] = Some(cx.spawn(async move |this, cx| {
-            let running = cx
-                .background_executor()
-                .spawn(async move { launch.distro_running() })
-                .await;
+            let distro = name.clone();
+            let running = cx.background_executor().spawn(async move { query(&distro) }).await;
             let _ = this.update(cx, |this, cx| {
-                if running == Some(false) {
+                let state = env_chooser::shown_state(running);
+                if !env_chooser::connects(state, false) {
                     this.distro_stopped(env, &name, cx);
                     return;
+                }
+                if cx.has_global::<AppConfig>() {
+                    cx.global_mut::<AppConfig>().set_distro_state(&name, state);
                 }
                 if let Some(s) = this.session.as_mut() {
                     s.linked[env] = true;

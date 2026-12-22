@@ -220,6 +220,38 @@ fn ac_state_25_stopped_core_paints_the_cached_tree_dimmed() {
     );
 }
 
+/// `New worktree` without a connection cannot ask for the branches: a Create says why instead of waiting for them.
+#[test]
+fn ac_state_25_new_worktree_without_a_connection_does_not_wait() {
+    case(
+        "ac_state_25_new_worktree_without_a_connection_does_not_wait",
+        Some("AC-STATE-25"),
+        "s-wsl-stopped",
+        "interact",
+        || {
+            let dir = state_dir("env-snapshot-new-worktree");
+            let (w, t) = (["w_000000c1", "w_000000c2"], ["t_00000021", "t_00000022", "t_00000023"]);
+            seed(&dir, native_key(), lists("native", "p_0000000c", w, t));
+            let (mut driver, root) = open(Backend::selected(), &dir, None);
+            connect(
+                &mut driver,
+                &root,
+                vec![spec("native", "native", Some(stopped_core(&dir)))],
+            );
+            driver.capture();
+            driver.keys("ctrl-shift-n");
+            driver.type_text("solo-fix").keys("enter");
+            let (pending, error) = driver.cx.update(|cx| {
+                let view = root.read(cx).palette().expect("palette open");
+                let palette = view.read(cx).palette();
+                (palette.branches_pending(), palette.error().map(str::to_owned))
+            });
+            assert!(!pending);
+            assert_eq!(error.as_deref(), Some("native is not connected"));
+        },
+    );
+}
+
 /// A stopped distro's panel: its notice over its cached tree (`pkgbuilds › main`) in `muted` without git
 /// counters; selecting it starts nothing.
 #[test]

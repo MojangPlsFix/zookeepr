@@ -7,9 +7,11 @@
 //!   applied and reloaded (AC-PAL-07, AC-STATE-26).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{AppContext as _, Entity};

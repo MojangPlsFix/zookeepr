@@ -21,6 +21,9 @@ use crate::vm::status_pace::Offer;
 use crate::vm::tabs::Harness;
 use crate::vm::upgrade::{Upgrade, Welcomed};
 
+/// Why a request has no answer: its link is gone.
+const LINK_ENDED: &str = "the connection ended";
+
 impl EnvConn {
     /// Whether the link is subscribed and the core's first lists arrived: only then does the app get the core's
     /// events and app-only requests (`focus_requested`), which a core drops while no subscribed app is attached.
@@ -77,13 +80,18 @@ impl EnvConn {
     /// The current link is over: every stream and request with it.
     pub(super) fn end_link(&mut self, now: u64) -> Vec<Update> {
         let stopping = self.pending.values().any(|p| *p == Pending::Stop);
-        let puts: Vec<Update> = self
+        let unanswered: Vec<Update> = self
             .pending
             .values()
             .filter_map(|p| match p {
                 Pending::PutFile { terminal } => Some(Update::FilePut {
                     terminal: terminal.clone(),
-                    result: Err("the connection ended".to_owned()),
+                    result: Err(LINK_ENDED.to_owned()),
+                }),
+                // The new-worktree step holds a Create until this answer.
+                Pending::Branches { project } => Some(Update::BranchesFailed {
+                    project: project.clone(),
+                    message: LINK_ENDED.to_owned(),
                 }),
                 _ => None,
             })
@@ -108,7 +116,7 @@ impl EnvConn {
         if stopping {
             updates.push(Update::Stopped(StopResult::Unreachable));
         }
-        updates.extend(puts);
+        updates.extend(unanswered);
         updates
     }
 

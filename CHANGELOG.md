@@ -186,6 +186,7 @@ measurements from the development machine, not certification on the target hardw
 - Terminals that stay open across an upgrade now use the new version's `zookeepr`: CLI commands, the agent session
   hooks and the Claude usage statusline keep working in them, and `zookeepr core restart` typed there no longer starts
   the old version again. Terminals opened before this update still use the old one until reopened.
+- `New worktree…` no longer waits forever to create when the connection to the core is lost or missing; it says why.
 - A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.
 - A WSL distro taken off `[environments] hidden` connects as soon as the config is reloaded, instead of only after an
   app restart (a stopped one still starts only when you start it); a newly hidden one is disconnected.

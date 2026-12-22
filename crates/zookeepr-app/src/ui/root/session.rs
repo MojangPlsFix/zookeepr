@@ -15,8 +15,8 @@ use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
 use super::{
-    DEFAULT_GRID, RootView, Session, TAB_UPDATE_IDS, TabUpdates, UiZoom, bind_text_keys, close_exited, discovered,
-    record_stop, to_u16,
+    DEFAULT_GRID, RootView, Session, TAB_UPDATE_IDS, TabUpdates, UiZoom, bind_text_keys, discovered, record_stop,
+    to_u16,
 };
 use crate::conn::env::{EnvConn, EnvSpec, Update};
 use crate::conn::{Inbox, Incoming};
@@ -27,7 +27,7 @@ use crate::ui::window::AppConfig;
 use crate::ui::{actions, theme, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
-use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
+use crate::vm::rail::{Distro, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
 use crate::vm::session::focus_worktree;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
@@ -248,7 +248,6 @@ impl RootView {
             fallback: None,
             activations: 0,
             quit: None,
-            closing: Vec::new(),
             linked,
             pending: PendingTabs::default(),
             snapshots: None,
@@ -456,7 +455,7 @@ impl RootView {
             }
             Update::StatusDue(due) => self.arm_status_release(env, due, cx),
             Update::Terminals => {
-                close_exited(s, env);
+                s.envs[env].close_exited();
                 self.lists_changed(env, false, cx);
                 // Status events arrive as terminal changes: the rail badges and the window title follow
                 // (AC-RAIL-07, AC-TRAY-23).
@@ -670,19 +669,19 @@ impl RootView {
     pub(super) fn refresh_rail(&mut self, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_ref() else { return };
-        let state = |id: &str, discovered: EnvState| {
+        let state = |id: &str| {
             let i = s.envs.iter().position(|e| e.spec.id == id)?;
-            Some(env_chooser::env_state(discovered, s.envs[i].state.phase(), s.linked[i]))
+            Some(env_chooser::env_state(s.envs[i].state.phase(), s.linked[i]))
         };
         let config = cx.try_global::<AppConfig>();
         let input = RailInput {
-            native: state(NATIVE_ID, EnvState::Connected),
+            native: state(NATIVE_ID),
             distros: config.map_or_else(Vec::new, |c| {
                 c.distros()
                     .iter()
                     .map(|d| Distro {
                         name: d.name.clone(),
-                        state: state(&wsl_env_id(&d.name), d.state).unwrap_or(d.state),
+                        state: state(&wsl_env_id(&d.name)).unwrap_or(d.state),
                         guid: d.guid.clone(),
                     })
                     .collect()

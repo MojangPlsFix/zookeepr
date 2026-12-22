@@ -1094,3 +1094,14 @@ job blocks the release.
 - **Windows: the program the copy hands over to ends with the copy,** through a kill-on-close job that allows
   breakaway, so a core or keeper it starts still outlives both.
 
+
+## Agent decision (2026-12-22): distros shown again, and stops that cannot be sent
+
+(agent; from the reviews of the alpha branch. Refines D37 and D12.)
+
+- **A distro a config reload shows again is asked whether it runs** and connected only on a positive answer. Hidden,
+  nothing watched it: the state found at app start does not count, and a failed query never boots it. Until the answer
+  it is drawn stopped.
+- **The rail draws an environment connected only while its core has welcomed the app's link.**
+- **Quit and stop all terminals never waits for a stop that was not sent:** that environment counts as not stopped,
+  and the app stays open.

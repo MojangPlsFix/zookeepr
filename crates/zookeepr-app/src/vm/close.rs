@@ -509,6 +509,9 @@ pub enum StopResult {
     Failed(String),
 }
 
+/// Why an environment did not stop when its `core.stop` could not be sent.
+pub const NOT_SENT: &str = "no connection to its core, so no stop was sent";
+
 /// Where a quit-and-stop stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QuitProgress {
@@ -528,20 +531,19 @@ pub struct QuitStop {
 }
 
 impl QuitStop {
-    /// The environments to stop: those whose core is connected.
-    pub fn new(envs: &[EnvButton]) -> QuitStop {
+    /// Starts the stop: `send` submits `core.stop` to each environment whose core is connected. One it cannot send
+    /// ends that environment's part at once, as not stopped: no answer would ever come.
+    pub fn start(envs: &[EnvButton], mut send: impl FnMut(&str) -> bool) -> QuitStop {
         QuitStop {
             answers: envs
                 .iter()
                 .filter(|e| e.state == EnvState::Connected)
-                .map(|e| (e.id.clone(), None))
+                .map(|e| {
+                    let unsent = (!send(&e.id)).then(|| StopResult::Failed(NOT_SENT.to_owned()));
+                    (e.id.clone(), unsent)
+                })
                 .collect(),
         }
-    }
-
-    /// The environments that get a `core.stop`, in id order.
-    pub fn targets(&self) -> Vec<&str> {
-        self.answers.keys().map(String::as_str).collect()
     }
 
     /// Records an answer; an environment that is not a target is ignored.

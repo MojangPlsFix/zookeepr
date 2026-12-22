@@ -115,6 +115,11 @@ fn wsl_launch_in(distro: &str, exe: Option<&Path>, home: Option<OsString>) -> La
     ))
 }
 
+/// Whether distro `name` runs now ([`crate::wsl::distro_running`]: boots nothing), `None` when that cannot be told.
+pub fn distro_running(name: &str) -> Option<bool> {
+    crate::wsl::distro_running(name)
+}
+
 /// How to start one environment's bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
@@ -137,7 +142,7 @@ impl Launch {
     /// boots nothing); `None` for any other launch or when the query fails. Asked off the UI thread when the bridge
     /// ended, so a terminated distro is not booted again by the reconnect (D37).
     pub fn distro_running(&self) -> Option<bool> {
-        self.deploy.as_ref().and_then(|d| crate::wsl::distro_running(&d.label))
+        self.deploy.as_ref().and_then(|d| distro_running(&d.label))
     }
 
     /// `<zookeepr> core connect` for the native environment.

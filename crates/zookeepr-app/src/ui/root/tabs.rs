@@ -5,14 +5,14 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
+use super::settle_quit;
 use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitProgress, QuitStop, Subject, TabClose, TabFacts,
-    close_refused, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
 };
 use crate::vm::conn_state::{ViewInput, view_for};
 use crate::vm::palette::{Palette, Step};
@@ -348,17 +348,13 @@ impl RootView {
             }
             Action::QuitAndStop => {
                 let envs = s.rail.read(cx).model().envs.clone();
-                let quit = QuitStop::new(&envs);
-                for target in quit.targets() {
-                    if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == target) {
-                        conn.stop_core();
-                    }
-                }
+                let quit = QuitStop::start(&envs, |target| {
+                    let conn = s.envs.iter_mut().find(|e| e.spec.id == target);
+                    conn.is_some_and(|conn| conn.stop_core())
+                });
                 let progress = quit.progress();
                 s.quit = Some(quit);
-                if progress == QuitProgress::Exit {
-                    cx.quit();
-                }
+                settle_quit(s, progress, cx);
             }
             Action::Paste { terminal, text } => {
                 if let Some(view) = s.mirrors.view(&terminal) {

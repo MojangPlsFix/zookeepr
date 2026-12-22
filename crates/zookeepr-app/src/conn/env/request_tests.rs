@@ -333,3 +333,48 @@ fn a_refusal_of_branches_completion_or_stop_reaches_its_asker() {
     assert!(c.stop_core());
     assert_eq!(refused(&mut c), [Update::Stopped(StopResult::Failed("no".into()))]);
 }
+
+/// A lost link answers no `worktree.branches`: the step that holds a Create for it learns that.
+#[test]
+fn a_lost_link_fails_the_pending_branches() {
+    let (mut c, _rx, link) = live();
+    assert!(c.worktree_branches("p_1"));
+    let updates = c.on_item(link, Item::Ended("eof".into()), 2);
+    assert!(
+        updates.contains(&Update::BranchesFailed {
+            project: "p_1".into(),
+            message: "the connection ended".into()
+        }),
+        "{updates:?}"
+    );
+}
+
+/// AC-STATE-16: an exited tab is closed once; a close that could not be sent is not taken as done.
+#[test]
+fn an_exited_tab_is_closed_once_a_close_can_be_sent() {
+    let tab = |id: &str, running: bool, exit_code: i32| -> TerminalInfo {
+        serde_json::from_value(
+            json!({"id": id, "title": "sh", "env": "native", "cwd": "/", "kind": "shell",
+            "running": running, "exit_code": exit_code, "persistence": "durable"}),
+        )
+        .expect("terminal")
+    };
+    let (mut c, rx, link) = conn();
+    // One that runs and one that failed stay open.
+    let tabs = vec![tab("t_1", false, 0), tab("t_2", true, 0), tab("t_3", false, 1)];
+    c.seed(Vec::new(), Vec::new(), tabs.clone());
+    let closed = |c: &mut EnvConn| -> Vec<Value> {
+        c.close_exited();
+        let sent = requests(&rx).into_iter().filter(|(m, _)| m == TERMINAL_CLOSE);
+        sent.map(|(_, p)| p["id"].clone()).collect()
+    };
+    assert_eq!(closed(&mut c), [] as [Value; 0], "nothing is sent before the welcome");
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    assert_eq!(closed(&mut c), [json!("t_1")], "the unsent close is tried again");
+    assert_eq!(closed(&mut c), [] as [Value; 0], "once sent, once only");
+    // Gone from the list, it is forgotten: listed again, it is closed again.
+    c.seed(Vec::new(), Vec::new(), tabs[1..].to_vec());
+    assert_eq!(closed(&mut c), [] as [Value; 0]);
+    c.seed(Vec::new(), Vec::new(), tabs);
+    assert_eq!(closed(&mut c), [json!("t_1")]);
+}

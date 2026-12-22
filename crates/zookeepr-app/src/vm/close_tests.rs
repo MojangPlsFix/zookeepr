@@ -327,8 +327,12 @@ fn quit_stop_targets_connected_cores_and_waits_for_every_answer() {
         env("native", EnvState::Connected),
         env("wsl:Debian", EnvState::Starting),
     ];
-    let mut q = QuitStop::new(&envs);
-    assert_eq!(q.targets(), ["native", "wsl:Ubuntu"]);
+    let mut sent = Vec::new();
+    let mut q = QuitStop::start(&envs, |env| {
+        sent.push(env.to_owned());
+        true
+    });
+    assert_eq!(sent, ["wsl:Ubuntu", "native"]);
     assert_eq!(q.progress(), QuitProgress::Waiting);
     // Answers for other environments change nothing.
     assert_eq!(q.record("wsl:Arch", StopResult::Stopped), QuitProgress::Waiting);
@@ -342,7 +346,7 @@ fn quit_stop_reports_failures_only_after_everyone_answered() {
         env("native", EnvState::Connected),
         env("wsl:Ubuntu", EnvState::Connected),
     ];
-    let mut q = QuitStop::new(&envs);
+    let mut q = QuitStop::start(&envs, |_| true);
     assert_eq!(
         q.record("native", StopResult::Failed("busy".into())),
         QuitProgress::Waiting
@@ -353,10 +357,30 @@ fn quit_stop_reports_failures_only_after_everyone_answered() {
     );
     // No connected core: nothing to wait for.
     assert_eq!(
-        QuitStop::new(&[env("wsl:Arch", EnvState::Stopped)]).progress(),
+        QuitStop::start(&[env("wsl:Arch", EnvState::Stopped)], |_| false).progress(),
         QuitProgress::Exit
     );
-    assert_eq!(QuitStop::new(&[]).progress(), QuitProgress::Exit);
+    assert_eq!(QuitStop::start(&[], |_| true).progress(), QuitProgress::Exit);
+}
+
+/// A `core.stop` that could not be sent has no answer to wait for: that environment did not stop.
+#[test]
+fn quit_stop_never_waits_for_a_request_that_was_not_sent() {
+    let envs = [
+        env("native", EnvState::Connected),
+        env("wsl:Ubuntu", EnvState::Connected),
+    ];
+    let unsent = |env: &str| (env.to_owned(), NOT_SENT.to_owned());
+    let mut q = QuitStop::start(&envs, |env| env == "native");
+    assert_eq!(q.progress(), QuitProgress::Waiting, "native was asked");
+    assert_eq!(
+        q.record("native", StopResult::Stopped),
+        QuitProgress::Failed(vec![unsent("wsl:Ubuntu")])
+    );
+    assert_eq!(
+        QuitStop::start(&envs, |_| false).progress(),
+        QuitProgress::Failed(vec![unsent("native"), unsent("wsl:Ubuntu")])
+    );
 }
 
 /// The dialog copy is the spec's `[copy]` (accepted by the user on 2026-12-14).

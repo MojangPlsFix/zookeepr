@@ -210,10 +210,10 @@ impl Host {
         match action {
             Action::CloseTab { id, .. } => self.daemon.borrow_mut().push(Request::TerminalClose(id)),
             Action::QuitAndStop => {
-                let stop = close::QuitStop::new(&envs());
-                for env in stop.targets() {
+                let stop = close::QuitStop::start(&envs(), |env| {
                     self.daemon.borrow_mut().push(Request::CoreStop(env.to_string()));
-                }
+                    true
+                });
                 self.quit = Some(stop);
             }
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),

@@ -201,15 +201,24 @@ pub fn reconnects_after_loss(running: Option<bool>) -> bool {
     running != Some(false)
 }
 
-/// The rail state of an environment from what discovery reported and its connection `phase`; `linked` is whether
-/// the app connects it ([`connects`]). Welcomed is connected; a linked one in any other phase is starting (its
-/// core connects, reconnects or waits for an update); otherwise discovery's state stands.
-pub fn env_state(discovered: EnvState, phase: Phase, linked: bool) -> EnvState {
+/// What one running-state query (`running`, `None` when it failed) makes of a distro a config reload shows again.
+/// Hidden, nothing watched it, so what was known before does not count; only a positive answer is running (D37).
+pub fn shown_state(running: Option<bool>) -> EnvState {
+    if running == Some(true) {
+        EnvState::Connected
+    } else {
+        EnvState::Stopped
+    }
+}
+
+/// The rail state of an environment from its connection `phase`; `linked` is whether the app connects it
+/// ([`connects`]). Only a welcomed core is connected; a linked one in any other phase is starting (its core
+/// connects, reconnects or waits for an update); without a link, or without a core to link to, it is stopped.
+pub fn env_state(phase: Phase, linked: bool) -> EnvState {
     match phase {
         Phase::Connected => EnvState::Connected,
-        Phase::NotDeployed => discovered,
         Phase::Starting | Phase::Disconnected { .. } | Phase::Refused { .. } if linked => EnvState::Starting,
-        Phase::Starting | Phase::Disconnected { .. } | Phase::Refused { .. } => discovered,
+        Phase::NotDeployed | Phase::Starting | Phase::Disconnected { .. } | Phase::Refused { .. } => EnvState::Stopped,
     }
 }
 
@@ -526,20 +535,26 @@ mod tests {
         assert!(!connects(EnvState::Starting, false));
     }
 
-    /// AC-STATE-06/07: the rail state follows the connection of a linked environment and discovery otherwise.
+    /// AC-STATE-06/07: the rail state follows the connection; nothing without a welcomed core is connected.
     #[test]
-    fn env_state_follows_the_link_then_discovery() {
+    fn env_state_follows_the_link() {
         let lost = Phase::Disconnected { since: 5 };
         let refused = Phase::Refused { live_terminals: 2 };
-        for discovered in [EnvState::Connected, EnvState::Stopped, EnvState::Starting] {
-            for linked in [false, true] {
-                assert_eq!(env_state(discovered, Phase::Connected, linked), EnvState::Connected);
-                assert_eq!(env_state(discovered, Phase::NotDeployed, linked), discovered);
-            }
-            for phase in [Phase::Starting, lost, refused] {
-                assert_eq!(env_state(discovered, phase, true), EnvState::Starting, "{phase:?}");
-                assert_eq!(env_state(discovered, phase, false), discovered, "{phase:?}");
-            }
+        for linked in [false, true] {
+            assert_eq!(env_state(Phase::Connected, linked), EnvState::Connected);
+            assert_eq!(env_state(Phase::NotDeployed, linked), EnvState::Stopped);
         }
+        for phase in [Phase::Starting, lost, refused] {
+            assert_eq!(env_state(phase, true), EnvState::Starting, "{phase:?}");
+            assert_eq!(env_state(phase, false), EnvState::Stopped, "{phase:?}");
+        }
+    }
+
+    /// AC-RAIL-22, D37: a distro shown again connects on a positive running answer only.
+    #[test]
+    fn a_distro_shown_again_is_running_only_on_a_positive_answer() {
+        assert_eq!(shown_state(Some(true)), EnvState::Connected);
+        assert_eq!(shown_state(Some(false)), EnvState::Stopped);
+        assert_eq!(shown_state(None), EnvState::Stopped, "a failed query never boots");
     }
 }

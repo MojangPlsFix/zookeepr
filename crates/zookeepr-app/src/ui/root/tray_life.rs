@@ -10,7 +10,7 @@ use super::session::Focus;
 
 use super::{
     CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
-    RootView, TabsEvent, Update, ViewInput, close_exited, record_stop, view_for,
+    RootView, TabsEvent, Update, ViewInput, record_stop, view_for,
 };
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
@@ -204,7 +204,7 @@ impl RootView {
             // The rail's environments are what the sessions (toasts, Attention, the title count) list, with or
             // without a window: a login start has none yet (AC-NOTIF-08).
             Update::Terminals => {
-                close_exited(s, env);
+                s.envs[env].close_exited();
                 self.lists_changed(env, false, cx);
                 self.refresh_rail(cx);
             }
