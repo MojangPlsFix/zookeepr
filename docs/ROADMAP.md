@@ -528,7 +528,9 @@ criteria and mockup with it.
   - key bindings are recorded by pressing them, and a clash is shown before it is saved.
 - [ ] **Config problems are visible** (after the user's question; amends D52, AC-STATE-26, AC-PROTO-46). Today they only
   go to `app.log`:
-  - an unusable file, an unknown key or a bad shortcut shows a notice with the line and what is wrong, and opens the file;
+  - an unusable file, a wrong value, an unknown key or a bad shortcut shows an error in the app (user): a banner under the
+    tabs like the existing ones (AC-STATE-20), with the line, what is wrong, what applies instead and **Open config**.
+    It stays until the file is fixed, then goes by itself; dismissed, it returns only for a new problem;
   - one wrong value falls back alone; today it makes the whole file count for nothing;
   - a file that is broken when the app starts no longer sends the defaults to the cores, which would, for example, put
     session hooks back that `harness_hooks = false` removed: the cores keep their last settings until it is fixed.
