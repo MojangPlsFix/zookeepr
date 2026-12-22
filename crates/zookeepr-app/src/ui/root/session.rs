@@ -121,10 +121,11 @@ impl RootView {
             dialog: None,
             skills: None,
             chooser: None,
-            go_to: None,
+            search: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),
             tool_focus: cx.focus_handle().tab_stop(true),
+            search_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,
             _config: observer,
@@ -704,6 +705,7 @@ impl RootView {
             done: self.done_per_env(),
             usage: self.usage_inputs(cx),
             host: super::native_host(cx),
+            search: self.rail_search(),
         };
         let model = RailModel::build(&input);
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));

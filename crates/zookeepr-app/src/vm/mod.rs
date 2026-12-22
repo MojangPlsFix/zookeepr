@@ -38,6 +38,7 @@ pub mod rail;
 pub mod remove;
 pub mod resume;
 pub mod scrollbar;
+pub mod search;
 pub mod sections;
 pub mod session;
 pub mod skills;

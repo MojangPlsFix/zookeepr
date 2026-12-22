@@ -66,9 +66,9 @@ pub enum Lead {
     Glyph(char),
     /// A worktree's roll-up status glyph in the status slot (f3-palette's Worktrees rows).
     Status(TabStatus),
-    /// A session (Go to session, AC-PAL-25): its status glyph slot (empty without a status), then its `colors.muted`
-    /// harness icon.
-    Agent { status: Option<TabStatus>, icon: Icon },
+    /// A row of the search (AC-PAL-25): its status glyph slot (empty without a status), then the `colors.muted` icon of
+    /// its harness, or of a project or worktree.
+    Found { status: Option<TabStatus>, icon: Icon },
 }
 
 /// A row's second line (`metrics.palette.row_height_two_line`): `type.roles.secondary`, with `mono` spans in the
@@ -82,7 +82,7 @@ pub struct Line {
 /// One palette row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaletteItem {
-    /// The item key (TEST-PLAN §item keys): an action id (`worktree.create`), `wt:<id>`, `project:<id>`,
+    /// The item key (TEST-PLAN §item keys): an action id (`worktree.create`), `wt:<id>`, `project:<env>/<id>`,
     /// `harness:<kind>`, `path:<path>`, `create:<branch>`, `create_from:<branch>`, `branch:<name>`, `ref:<name>`,
     /// or [`CANCEL`].
     pub id: Cow<'static, str>,
@@ -104,6 +104,8 @@ pub struct PaletteItem {
     pub fixed: bool,
     /// Matched but not drawn (a session's harness names).
     pub keywords: Option<Cow<'static, str>>,
+    /// The search lists it only once something is typed (projects, worktrees).
+    pub typed_only: bool,
 }
 
 impl PaletteItem {
@@ -122,6 +124,7 @@ impl PaletteItem {
             end: None,
             fixed: false,
             keywords: None,
+            typed_only: false,
         }
     }
 
@@ -175,6 +178,11 @@ impl PaletteItem {
 
     pub fn fixed(mut self) -> PaletteItem {
         self.fixed = true;
+        self
+    }
+
+    pub fn typed_only(mut self) -> PaletteItem {
+        self.typed_only = true;
         self
     }
 }

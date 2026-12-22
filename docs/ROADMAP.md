@@ -590,11 +590,10 @@ criteria and mockup with it.
     it runs breaks when they are replaced (seen with omp on 2026-12-22). The page names what still runs.
   - The check runs in the background with the update notice below, at most daily, and its result is stored. No stopped
     distro is started for it.
-- [ ] **One search on top, the filter at its list** (proposed, waits for the user; amends D26, D30b). Today the field on
-  top of the panel filters only the selected environment's projects, though it stands above Attention and Agents, and
-  the magnifier at the bottom of the rail finds every open tab of every environment. Proposal: the top field becomes
-  the one search over tabs, agents, projects and worktrees of all environments; the project filter moves to the
-  Projects header; the rail shows the magnifier, at its top, only while the panel is collapsed.
+- [x] **One search on top, the filter at its list** (user; amends D26, D30b). The row on top of the panel, the rail's
+  magnifier (on top of the rail, only while the panel is hidden) and `Ctrl+Shift+O` open one search over the open tabs,
+  projects and worktrees of all environments; "Go to project" and "Go to session" are gone as separate modes. The
+  project filter is a line under the Projects header, opened from its glyph or with `Ctrl+Shift+F`.
 - [ ] **Update notice** (proposed after the user's question; amends D55, D50's network rule and `docs/security.md`, which
   says "no update check"). The app asks GitHub for the latest release at its start and once a day, sends nothing about
   the user, and stays silent when that fails. A newer version shows once as a notification and stays visible in the app

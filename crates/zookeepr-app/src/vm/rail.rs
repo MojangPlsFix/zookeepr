@@ -25,6 +25,7 @@ use zookeepr_proto::usage::Provider;
 
 use crate::icons::Icon;
 
+use super::palette::SEARCH_PLACEHOLDER;
 use super::usage::{fits, provider_id, shown_percent};
 use super::wsl_id;
 
@@ -45,16 +46,15 @@ pub const USAGE_BUTTON_HEIGHT: f32 = 40.0;
 pub const USAGE_ICON: f32 = 14.0;
 /// Provider icon to percentage.
 pub const USAGE_GAP: f32 = 4.0;
-/// The `.gap` spacer of layout-c3 between the search button, the usage group and the settings button.
+/// The `.gap` spacer of layout-c3 between the usage group and the settings button.
 pub const GROUP_GAP: f32 = 4.0;
 pub const BADGE_RIGHT: f32 = 2.0;
 pub const BADGE_BOTTOM: f32 = 1.0;
 /// The done dot's diameter; it sits where the badge does (`BADGE_RIGHT`, `BADGE_BOTTOM`).
 pub const DONE_DOT: f32 = 6.0;
 
-/// Distance between two neighbouring groups at the bottom of the rail. layout-c3 puts its 4 px `.gap` spacer
-/// inside a flex column that already has a 4 px gap, so search, usage and settings are 12 px apart
-/// (c3-main.png: search ends at y = 607, the Claude button starts at 619).
+/// Distance between two neighbouring groups: usage and settings at the bottom, the search and the environments at the
+/// top. layout-c3 puts its 4 px `.gap` spacer inside a flex column that already has a 4 px gap, so they are 12 px apart.
 pub const GROUP_SPACING: f32 = GAP + GROUP_GAP + GAP;
 
 /// `[limits] usage_warn_pct` / `usage_crit_pct` (D51).
@@ -203,7 +203,7 @@ impl Tooltip {
         }
     }
 
-    /// Byte range of the chord at the end of the title, set off by two spaces (R15: `Go to session  Ctrl+Shift+O`);
+    /// Byte range of the chord at the end of the title, set off by two spaces (R15: `Search everything  Ctrl+Shift+O`);
     /// the chord is drawn muted inside the same text run.
     pub fn chord(&self) -> Option<std::ops::Range<usize>> {
         let at = self.title.find("  ")?;
@@ -211,8 +211,6 @@ impl Tooltip {
     }
 }
 
-/// `ui-spec [copy] tooltip_go_to_session` (AC-RAIL-20).
-pub const SEARCH_TOOLTIP: &str = "Go to session  Ctrl+Shift+O";
 /// `ui-spec [copy] tooltip_settings` (AC-RAIL-13).
 pub const SETTINGS_TOOLTIP: &str = "Settings";
 /// `ui-spec [copy] tooltip_env_done_one` (AC-RAIL-07).
@@ -371,13 +369,16 @@ pub struct RailInput {
     pub notes: BTreeMap<String, String>,
     /// Readings for the selected environment only (D49); any order.
     pub usage: Vec<UsageInput>,
+    /// The search button's tooltip (`copy.tooltip_search`) while the rail has one: the panel, whose search row stands
+    /// for it, is hidden (AC-RAIL-20).
+    pub search: Option<String>,
 }
 
 /// One focusable button of the rail.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stop {
-    Env(String),
     Search,
+    Env(String),
     Usage(Provider),
     Config,
 }
@@ -408,7 +409,7 @@ impl Stop {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RailAction {
     SelectEnv(String),
-    /// The palette in Go to session mode (AC-RAIL-20).
+    /// The search (AC-RAIL-20).
     OpenSearch,
     OpenUsage(Provider),
     /// The palette filtered to the settings actions (AC-RAIL-15).
@@ -461,9 +462,11 @@ pub enum Nav {
     Stay,
 }
 
-/// The rail as drawn, top to bottom: environments, search, usage, settings.
+/// The rail as drawn, top to bottom: the search while it has one, environments, usage, settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RailModel {
+    /// The search button's tooltip; `None`: no button.
+    pub search: Option<String>,
     pub envs: Vec<EnvButton>,
     pub usage: Vec<UsageButton>,
 }
@@ -476,6 +479,7 @@ impl RailModel {
             .map(UsageButton::new)
             .collect();
         RailModel {
+            search: input.search.clone(),
             envs: env_buttons(input),
             usage,
         }
@@ -489,7 +493,7 @@ impl RailModel {
                 .iter()
                 .find(|env| env.id == *id)
                 .map_or_else(|| Tooltip::plain(id), |env| env.tooltip.clone()),
-            Stop::Search => Tooltip::plain(SEARCH_TOOLTIP),
+            Stop::Search => Tooltip::plain(self.search.as_deref().unwrap_or(SEARCH_PLACEHOLDER)),
             Stop::Usage(provider) => self
                 .usage
                 .iter()
@@ -510,10 +514,10 @@ impl RailModel {
 
     /// Every button in visual (and Tab) order.
     pub fn stops(&self) -> Vec<Stop> {
-        self.envs
+        self.search
             .iter()
-            .map(|env| Stop::Env(env.id.clone()))
-            .chain([Stop::Search])
+            .map(|_| Stop::Search)
+            .chain(self.envs.iter().map(|env| Stop::Env(env.id.clone())))
             .chain(self.usage.iter().map(|u| Stop::Usage(u.provider)))
             .chain([Stop::Config])
             .collect()

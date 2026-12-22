@@ -251,11 +251,12 @@ fn only_three_fills(shot: &Shot, frame: &Frame) {
 
 /// The flat fill regions of AC-TOK-10 (rows, rail buttons, overlays, buttons, fields): prefixes ending in `:`
 /// match keyed ids, the others one id exactly.
-const FILL_REGIONS: [&str; 20] = [
+const FILL_REGIONS: [&str; 21] = [
     "rail.env:",
     "rail.search",
     "rail.config",
     "panel.head",
+    "panel.search",
     "panel.filter",
     "panel.tree.header",
     "panel.tree.row:",

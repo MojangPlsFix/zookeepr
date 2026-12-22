@@ -95,7 +95,7 @@ status reports. Other programs still run in terminals.
 
 At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
-![zookeepr at 900 × 700 with the panel hidden: the rail, the worktree label in the tab strip and the terminal](docs/screenshots/zookeepr-900.png)
+![zookeepr at 900 × 700 with the panel hidden: the rail with the search on top, the worktree label in the tab strip and the terminal](docs/screenshots/zookeepr-900.png)
 
 ## Install
 
@@ -186,19 +186,19 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (left to right, like a browser) |
 | `Ctrl+Shift+]`, `Ctrl+Shift+[` | Next, previous worktree |
 | `Ctrl+Shift+N` | New worktree |
-| `Ctrl+Shift+O` | Go to session, across all environments |
-| `Ctrl+Shift+F` | Filter projects |
+| `Ctrl+Shift+O` | Search everything: open tabs, projects and worktrees of all environments |
+| `Ctrl+Shift+F` | Filter the projects list |
 | `Ctrl+Shift+E`, `Ctrl+Shift+A` | Focus the projects list, the agents list |
 | `Ctrl+Shift+B` | Show or hide the panel |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` (or `Ctrl+V`) | Copy, paste (there is no right-click copy or paste) |
 | `Ctrl+Shift+PageUp`, `PageDown`, `Home`, `End` | Scroll the terminal by a page, to the top, to the bottom |
 | `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
 
-Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Go to project…`, `Rename tab…`, `Next blocked agent`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agent skills`, `Open logs folder`.
+Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Next blocked agent`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agent skills`, `Open logs folder`.
 
 ### Changing keys with `[keys]`
 
-Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. With an image on the clipboard, a paste saves it next to the terminal and pastes its path, which Claude Code, Codex, omp and Pi attach; with nothing pasteable, `Ctrl+V` reaches the program as `^V`. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
+Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and search; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. With an image on the clipboard, a paste saves it next to the terminal and pastes its path, which Claude Code, Codex, omp and Pi attach; with nothing pasteable, `Ctrl+V` reaches the program as `^V`. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
 
 ```toml
 [keys]

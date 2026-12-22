@@ -1,4 +1,4 @@
-# docs/ui/FIXTURES.md `s-short-window`: c3-main at 1280×480: the panel scrolls, the filter and the Projects area stay
+# docs/ui/FIXTURES.md `s-short-window`: c3-main at 1280×480: the panel scrolls, the search and the Projects area stay
 # reachable, Attention shows at most 2 rows.
 id = "s-short-window"
 available = "M3"

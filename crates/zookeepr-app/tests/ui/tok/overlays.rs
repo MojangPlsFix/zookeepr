@@ -243,7 +243,7 @@ fn ac_tok_11_c3_main_rail_buttons() {
             let rail: Vec<String> = shot
                 .ids
                 .iter()
-                .filter(|b| b.id.starts_with("rail.env:") || b.id == "rail.search" || b.id == "rail.config")
+                .filter(|b| b.id.starts_with("rail.env:") || b.id == "rail.config")
                 .map(|b| b.id.clone())
                 .collect();
             assert!(rail.len() >= 3, "c3-main rail buttons: {rail:?}");

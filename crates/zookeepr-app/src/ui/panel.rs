@@ -35,19 +35,25 @@ const DEV_TEXT_WEIGHT: u16 = 400;
 /// `metrics.panel.dev_label_gap`.
 const DEV_LABEL_GAP: f32 = 8.0;
 
-/// The `panel` slot, `width` px wide including its right hairline: the `panel.head` (the selected environment's
-/// `name` at its left, a dev build's `dev` label after it, `tool` at its right end; AC-PANEL-02) over `body`, the head as tall as the tab strip at UI
-/// zoom `zoom`.
+/// What the `panel.head` shows: the selected environment's name at its left, a dev build's label after it, a tool at its
+/// right end (AC-PANEL-02).
+pub struct Head<T> {
+    pub name: Option<SharedString>,
+    pub dev: Option<&'static str>,
+    pub tool: T,
+}
+
+/// The `panel` slot, `width` px wide including its right hairline: the `panel.head` over the `search` row and `body`,
+/// the head as tall as the tab strip at UI zoom `zoom`.
 pub fn slot(
     width: u32,
     zoom: ZoomStep,
-    name: Option<SharedString>,
-    dev: Option<&'static str>,
-    tool: impl IntoElement,
+    head: Head<impl IntoElement>,
+    search: Option<gpui::AnyElement>,
     body: impl IntoElement,
     window: &Window,
 ) -> impl IntoElement {
-    let name = name.map(|name| {
+    let name = head.name.map(|name| {
         ui_id(
             div()
                 .min_w_0()
@@ -61,7 +67,7 @@ pub fn slot(
             "panel.head.name",
         )
     });
-    let dev = dev.map(|label| {
+    let dev = head.dev.map(|label| {
         ui_id(
             div()
                 .flex_none()
@@ -93,10 +99,11 @@ pub fn slot(
                     .children(name)
                     .children(dev)
                     .child(div().flex_1())
-                    .child(tool)
+                    .child(head.tool)
                     .hairlines(theme::Sides::BOTTOM, theme::LINE, window),
                 "panel.head",
             ))
+            .children(search)
             .child(body)
             .hairlines(theme::Sides::RIGHT, theme::LINE, window),
         "panel",

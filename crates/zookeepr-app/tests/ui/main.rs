@@ -40,6 +40,7 @@ mod root_wiring;
 mod scale;
 mod scroll;
 mod scrollbars;
+mod search;
 mod skills;
 mod smoke;
 mod splitter;

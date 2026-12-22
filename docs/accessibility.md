@@ -6,16 +6,17 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
 ## Keyboard
 
 - **Everything is reachable by keyboard** (AC-A11Y-04, AC-A11Y-06). Outside the terminal, `Tab` and `Shift+Tab`
-  walk the chrome focus stops in the order of `docs/ui/FIXTURES.md` §7.2.1: rail buttons → hide panel → filter →
-  Attention → tree → Agents → tab strip → `+` → caption buttons → back to the rail. Each list (Attention, tree,
+  walk the chrome focus stops in the order of `docs/ui/FIXTURES.md` §7.2.1: rail buttons → hide panel → search →
+  Attention → project filter (while it is open) → tree → Agents → tab strip → `+` → caption buttons → back to the rail. Each list (Attention, tree,
   Agents, tab strip) is one stop; the terminal zoom label (shown while the zoom is not 100 %) is a stop between `+` and the caption buttons; arrows, `Home` and `End` move inside it, `Enter` (and `Space` on buttons)
   activates. The terminal keeps `Tab` for the program running in it; chrome focus is entered with a chord
-  (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+F` filter, `Ctrl+Shift+P` palette).
+  (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+O` search, `Ctrl+Shift+F` project filter, `Ctrl+Shift+P`
+  palette).
 - The palette, the Edit modal, confirmation dialogs and the Agent skills page walk their own stops.
 - Cancelling an overlay returns focus to the control that opened it, the first one of a chain (palette → Edit
   modal), else to the terminal (AC-TERM-08, AC-KEY-07).
-- The Projects header's `+` is focusable but no `Tab` stop (the cycle goes Attention → tree); Add project is also
-  the palette row `Add project…`. Row actions (`+`, `⋯`) on hover have palette equivalents.
+- The Projects header's filter glyph and `+` are focusable but no `Tab` stops (the cycle goes Attention → tree); the
+  filter has its chord, and Add project is also the palette row `Add project…`. Row actions (`+`, `⋯`) on hover have palette equivalents.
 - **Focus ring**: every focused control shows one 1 px ring (AC-A11Y-04/05): rows, cells and icon buttons an
   inset `muted` outline, inputs their `fg` hairline, text buttons an `fg_strong` border. The ring shows after
   keyboard input only (a click focuses without a ring, R3). A click on a tab, `+` or a caption button leaves focus

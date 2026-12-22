@@ -420,7 +420,7 @@ fn toast_click_selects_exact_tab() {
             env: UBUNTU.into(),
             project: Some("p_herdr-app".into()),
             worktree: Some("w_herdr-app".into()),
-            tab: "t_herdromp".into(),
+            tab: Some("t_herdromp".into()),
         })
     );
     // A closed terminal, an unmanaged `notify` and an unknown toast have no tab to open.
@@ -788,7 +788,7 @@ fn kind_names() {
 
 #[test]
 fn only_a_seen_finished_turn_can_be_marked_unread() {
-    // AC-PANEL-45.
+    // AC-PANEL-47.
     use zookeepr_proto::model::{AgentStatus, Completion, StatusView, Word};
     let markable = |word, completion, seen| {
         can_mark_unread(&StatusView {
@@ -820,7 +820,7 @@ fn only_a_seen_finished_turn_can_be_marked_unread() {
 
 #[test]
 fn marking_acts_on_the_focused_row_else_the_visible_tab() {
-    // AC-PANEL-45.
+    // AC-PANEL-47.
     let mark = |env, tab, markable, stale| Session {
         markable,
         stale,

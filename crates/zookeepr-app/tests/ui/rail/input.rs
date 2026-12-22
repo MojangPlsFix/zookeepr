@@ -7,7 +7,7 @@ use zookeepr_app::ui::rail::RailAction;
 use zookeepr_app::vm::rail::Stop;
 use zookeepr_proto::usage::Provider;
 
-use super::{assert_ink, c3_main, fill_point, open, token};
+use super::{assert_ink, c3_main, collapsed, fill_point, open, token};
 use crate::harness::case;
 
 #[test]
@@ -20,7 +20,7 @@ fn ac_rail_13_tooltips_appear_on_hover() {
         || {
             let mut opened = open("c3-main", &c3_main());
             let mut widths = Vec::new();
-            for id in ["rail.env:native", "rail.env:wsl:Arch", "rail.config", "rail.search"] {
+            for id in ["rail.env:native", "rail.env:wsl:Arch", "rail.config"] {
                 opened.driver.hover(id);
                 opened.driver.advance(Duration::from_millis(600));
                 let shot = opened.driver.capture();
@@ -33,9 +33,8 @@ fn ac_rail_13_tooltips_appear_on_hover() {
                 assert_ink(&shot, "tooltip", token("bg"), token("fg"));
                 widths.push(tip.w);
             }
-            // `Windows` < `WSL · Arch (stopped)`; `Settings` < `Go to session  Ctrl+Shift+O`.
+            // `Windows` < `WSL · Arch (stopped)`.
             assert!(widths[0] < widths[1], "{widths:?}");
-            assert!(widths[2] < widths[3], "{widths:?}");
         },
     );
 }
@@ -96,10 +95,10 @@ fn ac_rail_15_search_and_settings_ask_for_their_palettes() {
     case(
         "ac_rail_15_search_and_settings_ask_for_their_palettes",
         Some("AC-RAIL-15"),
-        "c3-main",
+        "c3-collapsed",
         "interact",
         || {
-            let mut opened = open("c3-main", &c3_main());
+            let mut opened = open("c3-collapsed", &collapsed());
             opened.driver.click("rail.config");
             assert_eq!(opened.take_events(), [RailAction::OpenSettings]);
             opened.driver.click("rail.search");
@@ -124,7 +123,7 @@ fn rail_tab_visits_buttons_in_visual_order() {
             let mut opened = open("s-keyboard-walk", &c3_main());
             opened.driver.capture();
             let mut visited = Vec::new();
-            for _ in 0..8 {
+            for _ in 0..7 {
                 opened.tab(true);
                 visited.push(opened.focused().map(|s| s.element_id()).unwrap_or_default());
             }
@@ -134,7 +133,6 @@ fn rail_tab_visits_buttons_in_visual_order() {
                     "rail.env:native",
                     "rail.env:wsl:Ubuntu",
                     "rail.env:wsl:Arch",
-                    "rail.search",
                     "rail.usage:claude",
                     "rail.usage:codex",
                     "rail.usage:copilot",
@@ -161,7 +159,7 @@ fn rail_arrow_keys_move_focus_and_show_a_one_pixel_ring() {
             opened.driver.keys("down");
             assert_eq!(opened.focused(), Some(Stop::Env("wsl:Ubuntu".into())));
             opened.driver.keys("down down");
-            assert_eq!(opened.focused(), Some(Stop::Search));
+            assert_eq!(opened.focused(), Some(Stop::Usage(Provider::Claude)));
             opened.driver.keys("up");
             assert_eq!(opened.focused(), Some(Stop::Env("wsl:Arch".into())));
             opened.driver.keys("end");
@@ -218,9 +216,6 @@ fn rail_enter_space_and_brackets_act_once() {
             opened.focus(&Stop::Config);
             opened.driver.keys("space");
             assert_eq!(opened.take_events(), [RailAction::OpenSettings]);
-            opened.focus(&Stop::Search);
-            opened.driver.keys("enter");
-            assert_eq!(opened.take_events(), [RailAction::OpenSearch]);
             // `[` and `]` select the neighbour of the selected environment (Ubuntu), wherever focus is.
             opened.driver.keys("]");
             assert_eq!(opened.take_events(), [RailAction::SelectEnv("wsl:Arch".into())]);

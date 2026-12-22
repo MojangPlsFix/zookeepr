@@ -22,16 +22,16 @@ use zookeepr_app::{
 
 use super::FakeCore;
 
-/// `config.toml` that never changes: empty, so the defaults are in force.
+/// `config.toml` that never changes, with this text.
 #[derive(Clone)]
-struct Fixed;
+struct Fixed(&'static str);
 
 impl ConfigFs for Fixed {
     fn mtime(&self, _: &Path) -> io::Result<Stamp> {
         Ok(Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1)))
     }
     fn read(&self, _: &Path) -> io::Result<Option<String>> {
-        Ok(Some(String::new()))
+        Ok(Some(self.0.to_owned()))
     }
     fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
         Err(io::ErrorKind::AlreadyExists.into())
@@ -40,8 +40,13 @@ impl ConfigFs for Fixed {
 
 /// The app's config over an empty `config.toml` that never changes, with `distros` as discovery found them.
 pub fn config(distros: Vec<Distro>) -> AppConfig {
+    config_with("", distros)
+}
+
+/// [`config`] over a `config.toml` that reads `text`.
+pub fn config_with(text: &'static str, distros: Vec<Distro>) -> AppConfig {
     AppConfig::new(
-        Box::new(Fixed),
+        Box::new(Fixed(text)),
         ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),
         distros,
     )

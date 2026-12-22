@@ -17,6 +17,7 @@ pub mod icons;
 pub mod motion;
 pub mod palette;
 pub mod panel;
+pub mod panel_filter;
 pub mod panel_search;
 pub mod projects;
 pub mod rail;

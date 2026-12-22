@@ -322,7 +322,7 @@ pub fn more_label(n: usize) -> String {
     format!("+{n}")
 }
 
-/// Sessions by recency for Go to session: the latest status change first, then the ones without a status record
+/// Sessions by recency for the search: the latest status change first, then the ones without a status record
 /// in list order.
 pub fn by_recency(sessions: &[Session]) -> Vec<&Session> {
     let mut sorted: Vec<&Session> = sessions.iter().collect();

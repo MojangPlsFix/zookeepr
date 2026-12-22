@@ -4,14 +4,15 @@
 use gpui::{Context, Window};
 use zookeepr_proto::usage::USAGE_REFRESH;
 
-use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS, SESSION_GOTO};
+use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS};
 use super::editing;
 use super::flows;
+use super::search::SESSION_GOTO;
 use super::{
-    CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH, PROJECT_ADD, PROJECT_GOTO,
-    PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, SKILLS_OPEN,
-    TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE,
-    WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
+    CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH, PROJECT_ADD, PROJECT_MOVE_DOWN,
+    PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_MOVE_LEFT,
+    TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP,
+    WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
 };
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
@@ -86,7 +87,7 @@ impl RootView {
             }
             SIDEBAR_TOGGLE => self.toggle_panel(cx),
             SIDEBAR_FOCUS => self.focus_tree(window, cx),
-            PANEL_SEARCH => self.focus_search(window, cx),
+            PANEL_SEARCH => self.focus_filter(window, cx),
             WORKTREE_NEXT => self.projects.update(cx, |p, cx| p.step(true, cx)),
             WORKTREE_PREV => self.projects.update(cx, |p, cx| p.step(false, cx)),
             PROJECT_MOVE_UP => self.move_row(true, false, cx),
@@ -95,12 +96,11 @@ impl RootView {
             WORKTREE_MOVE_DOWN => self.move_row(false, true, cx),
             PANEL_RESET_WIDTH => self.reset_panel_width(cx),
             PANEL_RESET_SECTIONS => self.reset_sections(cx),
-            SESSION_GOTO => self.open_go_to_session(window, cx),
+            SESSION_GOTO => self.open_search(window, cx),
             AGENTS_FOCUS => self.focus_agents(window, cx),
             AGENT_NEXT_BLOCKED => self.next_blocked(window, cx),
             AGENT_MARK_UNREAD => self.mark_unread(cx),
             PROJECT_ADD => self.open_add_project(window, cx),
-            PROJECT_GOTO => self.open_go_to_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
             SKILLS_OPEN => self.open_skills(window, cx),
@@ -131,7 +131,7 @@ impl RootView {
 
     /// Whether [`RootView::run_action`] runs `id` now; the palettes list exactly these actions.
     /// Always: the palette, panel, tree, zoom, Add project and logs actions; with the [`AppConfig`] global the
-    /// config actions; once connected the tab, worktree, Go to project and quit actions.
+    /// config actions; once connected the search and the tab, worktree and quit actions.
     pub fn handles(&self, id: &str, cx: &gpui::App) -> bool {
         if ZoomAction::from_id(id).is_some() || ZoomPick::from_id(id).is_some() {
             return true;
@@ -157,8 +157,8 @@ impl RootView {
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
-            PROJECT_GOTO | SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP
-            | SKILLS_OPEN | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT
+            SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN
+            | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT
             | TAB_MOVE_RIGHT => self.session.is_some(),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             id => jump::launch_harness(id).is_some_and(|harness| {
@@ -169,17 +169,12 @@ impl RootView {
         }
     }
 
-    /// Enter on the open palette's row `id`: the palette closes, then the row runs (an environment choice, a Go
-    /// to project target, a worktree jump, a program for a new tab, or an action). False when nothing runs it.
+    /// Enter on the open palette's row `id`: the palette closes, then the row runs (an environment choice, a
+    /// place the search found, a worktree jump, a program for a new tab, or an action). False when nothing runs it.
     pub fn run_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let command = self.palette_command(id);
-        let project = self
-            .go_to
-            .as_ref()
-            .and_then(|g| g.resolve(id))
-            .map(|(env, project)| (env.to_owned(), project.to_owned()));
         let moved = self.take_move(id);
-        let session = self.take_session(id);
+        let found = self.search.as_ref().and_then(|s| s.resolve(id)).cloned();
         // Closing the start confirmation would drop a jump that asked for it: the start keeps it.
         if let Some(Command::Start(env)) = &command {
             self.lists.jump.confirm(env);
@@ -189,20 +184,16 @@ impl RootView {
             self.send_request(request, cx);
             return true;
         }
-        if let Some(target) = session {
+        if let Some(target) = found {
             self.open_session(target, window, cx);
             return true;
         }
-        match (command, project) {
-            (Some(command), _) => {
+        match command {
+            Some(command) => {
                 self.env_command(command, window, cx);
                 true
             }
-            (None, Some((env, project))) => {
-                self.go_to_project(env, &project, window, cx);
-                true
-            }
-            (None, None) => self.pick(id, window, cx) || self.run_action(id, window, cx),
+            None => self.pick(id, window, cx) || self.run_action(id, window, cx),
         }
     }
 }

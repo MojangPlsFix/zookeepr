@@ -1,16 +1,28 @@
-//! M2.U4 panel filter through the harness: `Ctrl+Shift+F` focuses `panel.filter`, typing filters the PROJECTS
-//! tree (matches, muted ancestors, bright matched characters), `No matches`, Escape, the field's geometry and
-//! hairline, the steady caret, and c3-filter against base-c3's FakeCore. AC-PANEL-03 – 08, 10 – 13, AC-KEY-06.
+//! M2.U4 the project filter through the harness: `Ctrl+Shift+F` or the Projects header's glyph opens `panel.filter`
+//! under the header, typing filters the PROJECTS tree (matches, muted ancestors, bright matched characters), `No
+//! matches`, Escape, when the line and the glyph show, the field's geometry and hairline, the steady caret, and
+//! c3-filter against base-c3's FakeCore. AC-PANEL-04 – 08, 10 – 13, 46, AC-KEY-06.
 
 use std::time::Duration;
 
-use crate::harness::{Backend, Scenario, Spec, case, fake_core::real_id, ids::Rect};
+use crate::harness::{Backend, Scenario, Spec, case, fake_core::real_id, ids::Rect, render::Driver};
 use crate::layout::metric;
+use crate::pal::{terminal_focused, tree_focused};
 use crate::panel::App;
 use crate::tree::{
     GROUP, P_DOT, P_HERDR, P_ZK, W_HERDR_MAIN, W_LOGIN, W_REPLAY, W_SCROLL, W_UI, c3_app, has_ink, part, root_of, row,
     row_keys,
 };
+use crate::tree_actions::{blank, muted_icon};
+use zookeepr_app::icons::Icon;
+
+const HEADER: &str = "panel.tree.header";
+const GLYPH: &str = "panel.tree.header.filter";
+
+/// `[copy] <key>`.
+fn copy(key: &str) -> &'static str {
+    Spec::get().raw["copy"][key].as_str().expect("a copy string")
+}
 
 fn keys(app: &App) -> Vec<String> {
     app.root.read_with(&app.driver.cx, |root, cx| {
@@ -24,12 +36,12 @@ fn keys(app: &App) -> Vec<String> {
     })
 }
 
-fn search_focused(app: &mut App) -> bool {
+fn filter_focused(app: &mut App) -> bool {
     let root = app.root.clone();
     app.driver
         .cx
         .update_window(app.driver.window, |_, window, cx| {
-            root.read(cx).projects().read(cx).search_focused(window, cx)
+            root.read(cx).projects().read(cx).filter_focused(window, cx)
         })
         .expect("window open")
 }
@@ -49,9 +61,9 @@ fn ac_panel_06_ctrl_shift_f_focuses_the_filter_and_typing_filters() {
         "interact",
         || {
             let mut app = c3_app(Backend::NoGpu, "ac-panel-06");
-            assert!(!search_focused(&mut app));
+            assert!(!filter_focused(&mut app));
             app.driver.keys("ctrl-shift-f");
-            assert!(search_focused(&mut app), "AC-KEY-06: the chord focuses the filter");
+            assert!(filter_focused(&mut app), "AC-KEY-06: the chord focuses the filter");
             app.driver.type_text("log");
             assert_eq!(query(&app), "log");
             assert_eq!(
@@ -64,7 +76,7 @@ fn ac_panel_06_ctrl_shift_f_focuses_the_filter_and_typing_filters() {
             assert!(!app.root.read_with(&app.driver.cx, |r, _| r.ui_state().panel.visible));
             app.driver.keys("ctrl-shift-f");
             assert!(app.root.read_with(&app.driver.cx, |r, _| r.ui_state().panel.visible));
-            assert!(search_focused(&mut app));
+            assert!(filter_focused(&mut app));
         },
     );
 }
@@ -154,56 +166,54 @@ fn ac_panel_10_12_13_project_match_no_match_and_escape() {
                 (String::new(), all),
                 "Escape clears the query"
             );
-            assert!(search_focused(&mut app));
+            assert!(filter_focused(&mut app));
             app.driver.keys("escape");
-            assert!(!search_focused(&mut app), "Escape on an empty query leaves the field");
+            assert!(!filter_focused(&mut app), "Escape on an empty query leaves the field");
         },
     );
 }
 
+/// AC-PANEL-46: the line stands directly under the Projects header, inside its margins, and pushes only the tree down.
 #[test]
-fn ac_panel_03_04_05_the_field_has_a_hairline_and_a_steady_caret() {
+fn ac_panel_04_05_46_the_line_has_a_hairline_and_a_steady_caret() {
     case(
-        "ac_panel_03_04_05_the_field_has_a_hairline_and_a_steady_caret",
+        "ac_panel_04_05_46_the_line_has_a_hairline_and_a_steady_caret",
         Some("AC-PANEL-04"),
         "s-filter-focus-empty",
         "layout, probe, perf",
         || {
             let mut app = c3_app(Backend::selected(), "ac-panel-04");
-            let shot = app.driver.capture();
-            let field = shot.bounds_of("panel.filter");
-            let x = metric("rail", "width") + 1.0 + metric("panel", "filter_margin_x");
-            assert_eq!(
-                field,
-                Rect {
-                    x,
-                    y: metric("panel", "head_height") + metric("panel", "filter_margin_top"),
-                    w: metric("panel", "width") - 1.0 - 2.0 * metric("panel", "filter_margin_x"),
-                    h: metric("panel", "filter_height"),
-                }
-            );
-            let header = shot.bounds_of("panel.tree.header");
-            assert_eq!(header.y, field.bottom() + metric("panel", "filter_margin_bottom"));
-            let spec = Spec::get();
-            if shot.backend.has_pixels() {
-                let (cx, by) = (field.center().0 as u32, (field.bottom() - 0.5) as u32);
-                assert_eq!(shot.pixel(cx, by), spec.color("line"), "unfocused hairline");
-                assert_eq!(
-                    shot.pixel(cx, (field.y + 2.0) as u32),
-                    spec.color("bg"),
-                    "no box or fill"
-                );
-                assert!(has_ink(&shot, shot.bounds_of("panel.filter.icon"), spec.color("muted")));
-            }
+            let closed = app.driver.capture();
+            closed.assert_absent("panel.filter");
             app.driver.keys("ctrl-shift-f");
             let focused = app.driver.capture();
             app.driver.advance(Duration::from_millis(600));
             let later = app.driver.capture();
+            let header = focused.bounds_of(HEADER);
+            assert_eq!(header, closed.bounds_of(HEADER));
+            let field = focused.bounds_of("panel.filter");
+            assert_eq!(
+                field,
+                Rect {
+                    x: metric("rail", "width") + 1.0 + metric("panel", "filter_margin_x"),
+                    y: header.bottom(),
+                    w: metric("panel", "width") - 1.0 - 2.0 * metric("panel", "filter_margin_x"),
+                    h: metric("panel", "filter_height"),
+                }
+            );
+            let moved = focused.bounds_of(&row(P_ZK)).y - closed.bounds_of(&row(P_ZK)).y;
+            assert_eq!(moved, field.h + metric("panel", "filter_margin_bottom"));
             if !focused.backend.has_pixels() {
                 return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
+            let spec = Spec::get();
             let (cx, by) = (field.center().0 as u32, (field.bottom() - 0.5) as u32);
             assert_eq!(focused.pixel(cx, by), spec.color("fg"), "focused hairline");
+            assert_eq!(
+                focused.pixel(cx, (field.y + 2.0) as u32),
+                spec.color("bg"),
+                "no box or fill"
+            );
             let (x0, y0, x1, y1) = focused.device_rect(field);
             for y in y0..y1 {
                 for x in x0..x1 {
@@ -214,6 +224,107 @@ fn ac_panel_03_04_05_the_field_has_a_hairline_and_a_steady_caret() {
                     );
                 }
             }
+            // With a text and the focus elsewhere the line stays, its hairline at rest.
+            app.driver.type_text("log").keys("tab");
+            let rest = app.driver.capture();
+            assert_eq!(rest.pixel(cx, by), spec.color("line"), "unfocused hairline");
+        },
+    );
+}
+
+/// AC-PANEL-46: the line shows while it has focus or a text. A click on the header's glyph opens it with focus, a second
+/// one closes it while it is empty and focuses it while it filters; Escape clears, then closes and returns focus to the
+/// terminal; leaving it empty any other way closes it too.
+#[test]
+fn ac_panel_46_a_the_filter_line_opens_and_closes() {
+    case(
+        "ac_panel_46_a_the_filter_line_opens_and_closes",
+        Some("AC-PANEL-46"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
+            let shown = |d: &mut Driver| d.capture().has_id("panel.filter");
+            let typed = |d: &mut Driver| {
+                let root = root_of(d);
+                d.cx.update(|cx| root.read(cx).projects().read(cx).tree().query().to_owned())
+            };
+            assert!(!shown(&mut d));
+            d.hover(HEADER).click(GLYPH);
+            assert_eq!(d.capture().focus(), Some("panel.filter.input"));
+            d.click(GLYPH);
+            assert!(!shown(&mut d), "a second click closes the empty line");
+            assert!(terminal_focused(&mut d));
+
+            d.click(GLYPH);
+            d.type_text("log").keys("tab");
+            assert!(tree_focused(&mut d), "Tab goes on to the tree");
+            assert!(shown(&mut d), "a filter keeps its line");
+            d.click(GLYPH);
+            assert_eq!(d.capture().focus(), Some("panel.filter.input"));
+            assert_eq!(typed(&mut d), "log", "the glyph never drops a filter");
+            d.keys("escape");
+            assert_eq!(typed(&mut d), "");
+            assert!(shown(&mut d), "Escape clears first");
+            d.keys("escape");
+            assert!(
+                !shown(&mut d) && terminal_focused(&mut d),
+                "then closes, back to the terminal"
+            );
+
+            // Left empty by Tab, by a click elsewhere and by the search.
+            d.keys("ctrl-shift-f tab");
+            assert!(!shown(&mut d) && tree_focused(&mut d));
+            d.keys("ctrl-shift-f");
+            d.click("term");
+            assert!(!shown(&mut d));
+            d.keys("ctrl-shift-f ctrl-shift-o");
+            assert!(!shown(&mut d));
+            d.keys("escape");
+            assert!(terminal_focused(&mut d));
+        },
+    );
+}
+
+/// AC-PANEL-46: the header's glyph draws nothing at rest and shows, `muted`, while the header is hovered and as long as a
+/// filter is on; hovering it names it with its chord. It stands beside the `+`.
+#[test]
+fn ac_panel_46_b_the_header_glyph_shows_on_hover_and_while_filtering() {
+    case(
+        "ac_panel_46_b_the_header_glyph_shows_on_hover_and_while_filtering",
+        Some("AC-PANEL-46"),
+        "s-hover-header",
+        "probe",
+        || {
+            let mut app = c3_app(Backend::selected(), "ac-panel-46");
+            let rest = app.driver.capture();
+            let (glyph, add) = (rest.bounds_of(GLYPH), rest.bounds_of("panel.tree.header.add"));
+            assert_eq!(
+                (glyph.right() + metric("panel", "section_header_gap"), glyph.y),
+                (add.x, add.y)
+            );
+            app.driver.hover(HEADER);
+            let hovered = app.driver.capture();
+            app.driver.hover(GLYPH).advance(Duration::from_millis(600));
+            let tip = copy("tooltip_filter");
+            let text = app.driver.text_dump();
+            assert!(text.has(tip), "{:?}", text.strings());
+            app.driver
+                .keys("ctrl-shift-f")
+                .type_text("log")
+                .keys("tab")
+                .hover(&row(P_ZK));
+            let filtering = app.driver.capture();
+            if !rest.backend.has_pixels() {
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
+            }
+            assert!(blank(&rest, GLYPH), "absent at rest");
+            assert!(muted_icon(&hovered, GLYPH, Icon::Filter), "shown on hover");
+            assert!(
+                muted_icon(&filtering, GLYPH, Icon::Filter),
+                "shown while a filter is on"
+            );
+            assert!(blank(&filtering, "panel.tree.header.add"), "the `+` is not");
         },
     );
 }

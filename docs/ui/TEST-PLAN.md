@@ -244,13 +244,13 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | Region | Ids |
 |---|---|
 | Window | `window.root`, `tooltip` |
-| Rail | `rail`, `rail.env:<env-id>` (`native`, `wsl:Ubuntu`, `wsl:Arch`), `rail.env.badge:<env-id>`, `rail.search`, `rail.usage:<claude\|codex\|copilot>`, `rail.usage.value:<provider>`, `rail.config` |
-| Panel | `panel`, `panel.head`, `panel.head.hide`, `panel.filter`, `panel.filter.input`, `panel.attention`, `panel.attention.row:<t-id>`, `panel.attention.row.lead:<t-id>`, `panel.attention.row.glyph:<t-id>`, `panel.attention.row.time:<t-id>`, `panel.attention.more`, `panel.tree`, `panel.tree.row:<p-\|g-\|w-id>`, `panel.tree.row.chevron:<id>`, `panel.tree.row.icon:<p-\|g-id>`, `panel.tree.row.glyph:<w-id>`, `panel.tree.row.name:<id>`, `panel.tree.row.branch:<w-id>`, `panel.tree.row.git:<w-id>`, `panel.tree.row.actions:<id>`, `panel.tree.empty`, `panel.tree.add_project`, `panel.agents`, `panel.agents.row:<t-id>`, `panel.agents.row.lead:<t-id>`, `panel.agents.row.glyph:<t-id>`, `panel.agents.row.time:<t-id>`, `panel.agents.more`, `panel.notice:<kind>` |
+| Rail | `rail`, `rail.env:<env-id>` (`native`, `wsl:Ubuntu`, `wsl:Arch`), `rail.env.badge:<env-id>`, `rail.search` (panel hidden), `rail.usage:<claude\|codex\|copilot>`, `rail.usage.value:<provider>`, `rail.config` |
+| Panel | `panel`, `panel.head`, `panel.head.hide`, `panel.search`, `panel.tree.header.filter`, `panel.filter`, `panel.filter.input`, `panel.attention`, `panel.attention.row:<t-id>`, `panel.attention.row.lead:<t-id>`, `panel.attention.row.glyph:<t-id>`, `panel.attention.row.time:<t-id>`, `panel.attention.more`, `panel.tree`, `panel.tree.row:<p-\|g-\|w-id>`, `panel.tree.row.chevron:<id>`, `panel.tree.row.icon:<p-\|g-id>`, `panel.tree.row.glyph:<w-id>`, `panel.tree.row.name:<id>`, `panel.tree.row.branch:<w-id>`, `panel.tree.row.git:<w-id>`, `panel.tree.row.actions:<id>`, `panel.tree.empty`, `panel.tree.add_project`, `panel.agents`, `panel.agents.row:<t-id>`, `panel.agents.row.lead:<t-id>`, `panel.agents.row.glyph:<t-id>`, `panel.agents.row.time:<t-id>`, `panel.agents.more`, `panel.notice:<kind>` |
 | Section headers | `panel.attention.header`, `panel.tree.header`, `panel.agents.header` |
 | Tab strip | `tabs`, `tabs.worktree` (collapsed panel), `tabs.show_panel`, `tabs.tab:<t-id>`, `tabs.tab.icon:<t-id>`, `tabs.tab.title:<t-id>`, `tabs.tab.glyph:<t-id>`, `tabs.tab.close:<t-id>`, `tabs.add`, `tabs.drag`, `tabs.ctl:<min\|max\|close>` |
 | Terminal | `term`, `term.grid`, `term.banner:<disconnected\|reconnect_failed\|degraded\|update\|safe_mode\|resume_failed>`, `term.notice` (e.g. no tabs), `term.exited` |
 | Palette | `palette`, `palette.scrim`, `palette.query`, `palette.query.path`, `palette.query.input`, `palette.group:<slug>`, `palette.row:<item-key>`, `palette.row.chord:<item-key>`, `palette.row.end:<item-key>`, `palette.empty` |
-| Palette item keys | an action id (`worktree.create`), `wt:<w-id>`, `project:<p-id>`, `session:<t-id>`, `create:<branch>`, `create_from:<branch>`, `branch:<name>`, `harness:<claude\|codex\|omp\|pi\|shell>`, `ref:<name>` |
+| Palette item keys | an action id (`worktree.create`), `wt:<w-id>`, in the search `session:<env-id>/<t-id>`, `project:<env-id>/<p-id>` and `wt:<env-id>/<w-id>`, `create:<branch>`, `create_from:<branch>`, `branch:<name>`, `harness:<claude\|codex\|omp\|pi\|shell>`, `ref:<name>` |
 | Edit modal | `modal`, `modal.scrim`, `modal.title`, `modal.name`, `modal.name.icon`, `modal.error`, `modal.info`, `modal.icons`, `modal.icon:<name>`, `modal.icon.custom`, `modal.colors`, `modal.color:<none\|clay\|sand\|olive\|sage\|teal\|slate\|iris\|rose\|custom>`, `modal.glyph_search`, `modal.glyph:<codepoint-hex>`, `modal.glyph.image`, `modal.picker.sv`, `modal.picker.hue`, `modal.picker.hex`, `modal.btn:<cancel\|primary>` |
 | Dialog | `dialog`, `dialog.scrim`, `dialog.title`, `dialog.body`, `dialog.btn:<cancel\|action>` |
 | Usage | `usage.popover`, `usage.popover.ago`, `usage.popover.refresh`, `usage.provider:<p>`, `usage.line:<p>.<window>` (`five_hour`, `weekly`, `weekly_sonnet`, `premium`) |
@@ -363,7 +363,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 - **Accessible names and roles.** The harness calls `simulate_accessibility_activation()`, parses `debug_a11y_tree_json()`, and asserts every focusable `ui_id` has a non-empty name (from `[copy]`) and the expected role.
 - **Focus order and element-ID coverage.** A keyboard walk (`s-keyboard-walk`, and its segments `s-walk-tree`, `s-walk-modal`; the `s4-skills` page walk) records `Shot.focus` after each step. Two asserts:
   - the recorded sequence equals the expected focus ids listed step by step in FIXTURES §7.2 (or §7.12);
-  - the **set** of focused ids covers every id in the fixture's `expect.focus_ids` list (rail buttons, filter, attention and tree rows, agents rows, tabs, add, caption buttons, usage popover, palette rows, modal fields, grid cells, swatches, modal and dialog buttons). A missing id fails with its name, so a walk that never reaches a control cannot pass.
+  - the **set** of focused ids covers every id in the fixture's `expect.focus_ids` list (rail buttons, search row, filter, attention and tree rows, agents rows, tabs, add, caption buttons, usage popover, palette rows, modal fields, grid cells, swatches, modal and dialog buttons). A missing id fails with its name, so a walk that never reaches a control cannot pass.
 
   Each focused element shows a 1 px ring, checked by `probe_hairline` with `muted` for rows and cells, `fg` for inputs, `fg_strong` for buttons.
 - Screen-reader speech itself is manual (MAN-SR).
@@ -554,7 +554,7 @@ Setup for all of them:
 3. Set `app.start_at_login = false`. Expect: the entry or file is removed.
 
 **MAN-IME (Windows 11, GNOME Wayland, X11)** WSLg is a known limitation for IME. The CJK IME check (step 3) runs on a native Linux host or VM as manual `human-pending` evidence recorded in `docs/checklists/release-evidence.md`.
-1. US-International: in the terminal and in the panel filter, type `'` then `e`. Expect: `é`.
+1. US-International: in the terminal and in the project filter, type `'` then `e`. Expect: `é`.
 2. German layout: dead key `^` then `a`. Expect: `â`.
 3. Japanese IME (Microsoft IME / ibus-mozc): type `nihon`, convert, commit. Expect: the preedit is drawn inline at the caret, the candidate window is anchored at the caret, and the committed text is `日本`.
 
@@ -613,7 +613,7 @@ Setup for all of them:
 | M2.U1 tree | `tree.rs`, `key.rs` | `c3-main`, `c3-keyboard`, `s-hover-row`, `s-hover-project`, `s-mouse-click-row`, `s-long-names`, `s-walk-tree`, `s-invoker-tree`, `s-branch-families` | Reorder sends `project.update`/`worktree.update {id, order}`, by chord and by palette (AC-TREE-24). |
 | M2.U2 palette modes | `pal.rs` | `f3-palette`, `s-go-to-project`, `s-new-worktree-from` | Add-project path completion (AC-STATE-24). |
 | M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `s-new-worktree-shell`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | A create opens one shell tab; no program or prompt step (AC-WT-05, AC-WT-06). |
-| M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-go-to-project` | |
+| M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-search-places` | |
 | M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
 | M3.U1 agents list | `panel.rs` | `c3-main`, `s-agents-overflow` | |
 | M3.U2 attention | `panel.rs` | `c3-main`, `s-attention-overflow`, `s-attention-empty`, `s-short-window` | |
@@ -626,7 +626,7 @@ Setup for all of them:
 | M3.U9 notifications | `tray.rs` (unit: triggers, 5 s rate limit, payload templates, platform icon route, click → focus) | `s-notify` and `s-notify-no-toasts` (FIXTURES §7.11), `f3-tray-toast` | MAN-TOAST-*. |
 | M3.A14 skill install (UI: Agent skills page, D47) | `panel.rs` (PANEL-34–41) | `s4-skills`, `s4-skills-installed` | Element ids and goldens are provisional until `docs/mockups/skills-page.html` is final. |
 | M3.U10 animated status | `stat.rs`, `perf.rs` | `s-spinner-steps`, `s-reduced-motion`, `s-os-reduced-motion`, `s-unfocused`, `s-minimized`, `s-tray-only` | MAN-RM. |
-| M3.U11 go to session | `pal.rs` | `f3-go-to-session`, `s-go-to-session-message` | Search matches the agent message (AC-PAL-26). |
+| M3.U11 search (was Go to session) | `pal.rs` | `f3-go-to-session`, `s-go-to-session-message` | Search matches the agent message (AC-PAL-26). |
 | M4.U1 watched gate | `usage.rs` (interact: `app.view` requests) | `s-unfocused`, `s-env-native` | |
 | M4.U2 rail usage | `usage.rs` | `c3-main`, `s-usage-thresholds`, `s-usage-error`, `s-usage-none` | |
 | M4.U3 usage action | `usage.rs`, `pal.rs` | `c3-usage` | |

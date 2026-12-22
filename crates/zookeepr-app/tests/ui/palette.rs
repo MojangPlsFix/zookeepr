@@ -286,7 +286,7 @@ fn ac_key_04_rebind_and_none_reach_the_terminal() {
         "s-palette-empty",
         "interact",
         || {
-            // Pi's collision: the palette moves to Ctrl+Shift+Y and Go to session is disabled.
+            // Pi's collision: the palette moves to Ctrl+Shift+Y and the search is disabled.
             let mut t = open(&[
                 ("palette.open", "Ctrl+Shift+Y"),
                 ("session.goto", "none"),

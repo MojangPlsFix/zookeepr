@@ -18,6 +18,7 @@ use crate::vm::conn_state::{ViewInput, view_for};
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
+use crate::vm::session::Target;
 use crate::vm::tabs::{self as tabs_vm, Harness, Move, PendingTab, StripInput, TabInput};
 
 impl RootView {
@@ -620,7 +621,7 @@ impl RootView {
             .session
             .as_ref()
             .and_then(|s| Some((s.env().spec.id.as_str(), s.active.as_deref()?)));
-        let target = crate::vm::agents::next_blocked(&all, current).map(super::agents::target_of);
+        let target = crate::vm::agents::next_blocked(&all, current).map(Target::of);
         if let Some(target) = target {
             self.open_session(target, window, cx);
         }
