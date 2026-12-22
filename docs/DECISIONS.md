@@ -1226,3 +1226,8 @@ job blocks the release.
 - **Terminals on Windows do not inherit `PSModulePath`** (agent; amends D22). Started from PowerShell 7, as the one-line
   install does, the app passed that version's module path to every program: Windows PowerShell then found neither
   `Get-FileHash` nor a PSReadLine it can load, so zookeepr's prompt marks failed there too.
+- **The UI suite's time goes down by doing less, not by a larger budget** (agent). The recipes build the workspace crates
+  with `opt-level = 1`, FakeCore seeds its environments side by side, waits and element lookups read no pixels, and
+  AC-A11Y-06 has one case per keyboard path. `--test-threads` stays 4: with 8, cases exceeded `max_test_ms` on a busy
+  machine. A real core's test home ends its processes with `core stop`, which also ends the PTY holders of a core the
+  case killed.

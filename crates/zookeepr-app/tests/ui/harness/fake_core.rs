@@ -13,7 +13,7 @@
 //! code, over a PTY on Linux and ConPTY on Windows. Each core runs on the virtual clock (`test-hooks`), moved to
 //! each tab's `since` before the tab reports its status and to `[clock] now` once seeded, so ages read as in
 //! FIXTURES. The core lives as long as the test process: a reaper blocked on a pipe that only this process holds
-//! open kills it once the process is gone.
+//! open stops it, its PTY holders included, once the process is gone.
 //!
 //! Fixture ids (`p_zookeepr`, `w_ui_mockups`, `g_experiments`) map to the core's ids ([`real_id`]): `p_`/`w_` and
 //! eight hex digits, and `<project id>/<name>` for a group (D31: groups are keyed by name).

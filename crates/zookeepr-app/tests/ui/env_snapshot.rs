@@ -420,7 +420,7 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
             "the jump never reached {target} (first {first}): active {:?}",
             active_tab(&mut driver, &root)
         );
-        driver.capture();
+        driver.frame();
         std::thread::sleep(Duration::from_millis(10));
     }
 }

@@ -340,7 +340,7 @@ fn ac_pal_18_c_a_place_in_a_stopped_distro_waits_for_its_start() {
         let started = Instant::now();
         while branch(&mut d).as_deref() != Some("trunk") {
             assert!(started.elapsed() < Duration::from_secs(20), "{query}: never got there");
-            d.capture();
+            d.frame();
             std::thread::sleep(Duration::from_millis(10));
         }
     }

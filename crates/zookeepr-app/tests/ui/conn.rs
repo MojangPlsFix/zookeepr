@@ -176,7 +176,7 @@ fn fixture(id: &str) -> Fixture {
     }
 }
 
-/// A temp `ZOOKEEPR_HOME` (short, for the socket path limit) with a fake `HOME`; its core is killed on drop.
+/// A temp `ZOOKEEPR_HOME` (short, for the socket path limit) with a fake `HOME`; what runs for it ends on drop.
 pub(crate) struct Home {
     pub(crate) root: PathBuf,
     pub(crate) pids: Vec<u32>,
@@ -237,6 +237,18 @@ impl Home {
             root,
             pids: Vec::new(),
             _turn: None,
+        }
+    }
+
+    /// Ends every process this home started. `core stop` stops the core, its terminals and their PTY holders, which
+    /// outlive a core a case killed: the CLI finds them by the home's records and starts a core to stop them. Only
+    /// when it fails (nothing runs, or the core hangs) are the recorded cores killed by id.
+    fn end_processes(&self) {
+        let stop = starts_a_core(command(&self.env(), &["core", "stop"], &[]));
+        if !stop.is_ok_and(|out| out.status.success()) {
+            for pid in &self.pids {
+                kill_pid(*pid);
+            }
         }
     }
 
@@ -335,23 +347,27 @@ impl Home {
         cli(&self.env(), args, extra)
     }
 
-    /// `zookeepr core restart`: the CLI stops this home's core and starts the new one itself, breaking it away from
-    /// the caller's job (D10). A job that forbids breakaway refuses that (`breakaway_denied`), and the CI runner
-    /// runs this test binary in one. On Windows the CLI therefore runs as the app runs its helpers: in a kill-on-close
-    /// job of its own that allows breakaway (`win_job`), so the new core leaves it and stays only in the jobs
-    /// around this process, as every core the app starts does.
+    /// `zookeepr core restart`: the CLI stops this home's core and starts the new one itself ([`starts_a_core`]).
     pub(crate) fn restart_core(&self) {
         let args = ["core", "restart"];
-        let mut cmd = command(&self.env(), &args, &[]);
-        #[cfg(windows)]
-        let out = zookeepr_app::win_job::bridge_job().and_then(|job| {
-            let child = zookeepr_app::win_job::spawn_in(&job, cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
-            child.wait_with_output()
-        });
-        #[cfg(not(windows))]
-        let out = cmd.output();
-        reply(&args, out);
+        reply(&args, starts_a_core(command(&self.env(), &args, &[])));
     }
+}
+
+/// The output of `cmd`, a CLI run that may start a core itself, breaking it away from the caller's job (D10). A job
+/// that forbids breakaway refuses that (`breakaway_denied`), and the CI runner runs this test binary in one. On
+/// Windows the CLI therefore runs as the app runs its helpers: in a kill-on-close job of its own that allows
+/// breakaway (`win_job`), so the new core leaves it and stays only in the jobs around this process, as every core the
+/// app starts does.
+fn starts_a_core(mut cmd: Command) -> std::io::Result<std::process::Output> {
+    #[cfg(windows)]
+    {
+        let job = zookeepr_app::win_job::bridge_job()?;
+        let child = zookeepr_app::win_job::spawn_in(&job, cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+        child.wait_with_output()
+    }
+    #[cfg(not(windows))]
+    cmd.output()
 }
 
 pub(crate) type CoreEnv = Vec<(std::ffi::OsString, std::ffi::OsString)>;
@@ -406,10 +422,9 @@ fn reply(args: &[&str], out: std::io::Result<std::process::Output>) -> serde_jso
 }
 
 impl Drop for Home {
+    /// Also after a panic.
     fn drop(&mut self) {
-        for pid in &self.pids {
-            kill_pid(*pid);
-        }
+        self.end_processes();
         remove_home(&self.root);
     }
 }
@@ -501,11 +516,14 @@ impl App {
         self.driver.cx.update(|cx| f(root.read(cx), cx))
     }
 
-    /// Draws frames and lets the reader threads deliver until `done` holds.
+    /// Draws frames and lets the reader threads deliver until `done` holds. No pixels are read back: the software
+    /// renderer would spend the case's time budget painting frames nobody looks at.
     pub(crate) fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
         let start = Instant::now();
         loop {
-            self.driver.capture();
+            self.driver.frame();
+            // What the frame itself scheduled runs before `done` looks, as after a capture.
+            self.driver.cx.run_until_parked();
             if done(self) {
                 return;
             }
@@ -626,6 +644,8 @@ fn real_daemon_new_tab_with_the_cursor_on_a_project_row() {
 
 #[path = "conn/real_daemon.rs"]
 mod real_daemon;
+#[path = "conn/teardown.rs"]
+mod teardown;
 
 /// AC-TRAY-25 (with AC-CORE-38's exit): a second `zookeepr-app` in the same home finds `app.lock` held, sends
 /// `app.activate` through the native core, and exits 0 within 2 s; this app raises its window once.

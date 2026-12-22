@@ -476,6 +476,8 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
   - one test binary shares one wgpu device (`WgpuContext::new_headless` caches it, `src/wgpu_context.rs:188-204`);
   - shots are memoized (§2.2);
   - libtest runs with `--test-threads 4`, as Herdr does on Linux;
+  - the UI recipes build the workspace crates with `opt-level = 1`;
+  - a frame is read back only where its pixels are looked at: waits and element lookups lay out and paint;
   - 200 % scale renders are limited to the `s-scale-*` scenarios.
 
 **Flakes.**
