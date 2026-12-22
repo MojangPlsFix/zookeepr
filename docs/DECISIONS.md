@@ -1143,3 +1143,8 @@ job blocks the release.
 - **Release notes are short** **[user]**: they start with "In short", at most six plain bullets, then one line per change
   (AC-BUILD-30, AC-PKG-06). Changes collect as one file each in `changes/`, so parallel branches never conflict in
   `CHANGELOG.md` (agent). The test report is no longer part of the notes; a pre-release still says what was not tested.
+- **Claude usage polling stays on by default** **[user]**, as in Orca (confirms D48, D50), after a check of Anthropic's
+  terms: https://code.claude.com/docs/en/legal-and-compliance (read 2026-12-22) says developers may not "collect, store, or
+  intermediate" Claude sign-ins, and `/api/oauth/usage` is undocumented, so this is a grey area. No report of a ban for
+  reading usage was found. The rules of D51 stay: never refreshed, stored or logged, sent only to Anthropic, under our own
+  name. `[usage.claude] poll = false` stops it, the reload button included. Look again when the terms change.
