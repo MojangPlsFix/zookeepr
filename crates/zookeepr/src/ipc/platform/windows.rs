@@ -518,7 +518,10 @@ pub fn sys_unlink_stale_socket(path: &Path) -> io::Result<()> {
 /// the exec runner's children such as git. `KILL_ON_JOB_CLOSE`: the daemon's exit or crash closes the only handle
 /// and ends all of them. `BREAKAWAY_OK`: what must outlive the daemon (the WSL keeper, a successor core) is started
 /// with `CREATE_BREAKAWAY_FROM_JOB` by [`sys_spawn_daemon`] and leaves it.
-pub struct OwnJob(Owned);
+///
+/// Dropping it does not close the handle: that would end this very process with exit code 0, whatever it was about to
+/// return, so a core that refuses to serve would report that another one already does.
+pub struct OwnJob(std::mem::ManuallyDrop<Owned>);
 
 /// Creates the daemon's job and puts this process into it (nested under any job it is already in).
 pub fn sys_own_job() -> io::Result<OwnJob> {
@@ -550,7 +553,7 @@ pub fn sys_own_job() -> io::Result<OwnJob> {
     if unsafe { AssignProcessToJobObject(job.0, current_process()) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(OwnJob(job))
+    Ok(OwnJob(std::mem::ManuallyDrop::new(job)))
 }
 
 impl OwnJob {

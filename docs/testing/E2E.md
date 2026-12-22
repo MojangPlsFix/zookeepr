@@ -34,7 +34,7 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 | Tier | PR Linux (`ubuntu-24.04`, pinned `ubuntu:22.04` container) | PR Windows (`windows-2025`) | Nightly Linux | Nightly Windows | Nightly Windows + WSL1 (`e2e-wsl`, also PRs that change WSL code) | Release (`release.yml`) |
 |---|---|---|---|---|---|---|
 | unit + integration-fast | all | all | — (PR covers it) | — | — | via the release builds' test step |
-| mutation (D18a) | `mutants-pr` on changed code (M0.B10) | — | `mutants-nightly.yml` (8 shards; M2.X2) | — | — | `mutation-gate` (M2.X2) |
+| mutation (D18a) | `mutants-pr` on changed code (M0.B10) | — | `mutants-nightly.yml` (16 shards; M2.X2) | — | — | `mutation-gate` (M2.X2) |
 | int | `pr` scale, all Linux suites | Windows suites at `pr` scale (INT-16, Windows parts of INT-03/05/07) | `nightly` scale, 4 shards, plus `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix` | `nightly` scale, all Windows suites | real-WSL legs of INT-13 | — |
 | e2e | fast tier: E2E-01 … E2E-12, E2E-14 (10 MB), E2E-15 (pseudo-WSL), E2E-16, E2E-17 (M1 runs only E2E-03, E2E-04 step 1 and E2E-11, see the milestone note below) | fast subset: E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | full tier, all Linux journeys, 4 shards; `flake-hunt` (fast tier × 5 seeds, M2) | full: every journey with a Windows column, E2E-13 complete | the `wsl` tests of E2E-20 … E2E-23 and the WSL variants of E2E-03, E2E-04, E2E-14, E2E-15 | `e2e-gate`: the tagged commit's nightly results must be green, and a stable tag needs the local WSL2 record (§5.3) |
 | manual | — | — | — | — | automated *prechecks* of some manual WSL criteria (§3.3) | M5.X3, M5.X4 checklists |
@@ -265,7 +265,7 @@ fn e2e_04_crash_resume_safe_mode(j: &mut Journey) {
 - **Steps.** `j.step(name, acs, f)` records the step in `timeline.jsonl` with a monotonic timestamp. A failure names the step and its AC ids in `summary.md`.
 - **Platform columns.** A journey whose platform list includes the current OS must run there; otherwise it is not compiled for that OS (`cfg`). It never skips at runtime.
 - **WSL platforms.** A test that drives a real distro from the Windows side lives in the `e2e_wsl` binary (Windows only) and names exactly one platform: `wsl` (it runs under WSL1 and WSL2; CI's `e2e-wsl` runs it on WSL1) or `wsl2` (it needs WSL2; its name contains `_wsl2`, so `just e2e-wsl` leaves it out unless `--wsl2` asks for it, and only `just win-e2e-wsl2` runs it). A journey with steps of both kinds has one test of each; `just e2e-coverage` checks that a journey's tests together cover its §3.1 platforms.
-- **Capabilities.** A test that needs a capability absent from a job (`systemd-user`, `fish`, `git-2.31`, `wsl`) fails if the job declares the capability in `ZOOKEEPR_TEST_CAPS`, and otherwise records `skipped(cap)`. As in the UI rule, a test skipped on every gating job counts as `fail` for its ACs (§5.6).
+- **Capabilities.** A skip is not a pass. A test that needs what an environment may lack (`root`, `unprivileged`: permissions are enforced, `userns`: an unprivileged user namespace, `systemd-user`, `dbus`, `zsh`, `fish`, `pwsh`, `xvfb`, `weston`, `taskbar`, `pixels`, `wsl`, `drvfs`, `pwsh-store`) ends with `return zookeepr_testkit::skip_without(cap, why)`. `ZOOKEEPR_TEST_CAPS` lists what the job or machine has: the skip of a listed capability fails the test, and so does any skip on GitHub Actions when no list is set. Without a list (a developer machine) the test passes and records `skipped(cap)`, which the `just` test recipes print after the run (`ci/skips.sh`). Every workflow step that runs tests declares a list, and every capability is declared by a job on the test's OS (`just ci-lint` rule `test-caps`), except `drvfs` (WSL2) and `pwsh-store`, which run only by hand. `just test-policy` rejects a bare `return` in a test (`silent-skip`). As in the UI rule, a test skipped on every gating job counts as `fail` for its ACs (§5.6).
 
 ### 2.8 `Clock` — injected time control
 
@@ -1081,7 +1081,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | Job | Runner / container | Matrix | Runs | Gating |
 |---|---|---|---|---|
 | `linux` (extended) | `ubuntu-24.04`, container `ghcr.io/<owner>/zk-ci:22.04@sha256:…` (§5.2), user `zk` | — | existing steps; `just test-unit`; `just e2e-build`; `cargo nextest archive --features test-hooks` → artifact `test-bins-linux` (1 day) | yes |
-| `int-e2e-linux` | same image (lavapipe, `dbus-daemon`) | — | `just test-int` at `pr` scale, then `just e2e --tier fast` | yes |
+| `int-e2e-linux` | same image (lavapipe, `dbus-daemon`) | — | `just test-int` at `pr` scale, `just e2e --tier fast` and `just test-unit` as `zk`, then `just test-root` as root (AC-SEC-03) | yes |
 | `windows` (extended) | `windows-2025` | — | existing steps; `just e2e-build`; nextest archive → `test-bins-windows` | yes |
 | `int-e2e-windows` | `windows-2025` | — | INT-16 and the Windows parts of INT-03/05/07/11 at `pr` scale, then E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | yes |
 | `test-policy` | `ubuntu-24.04` | — | `just e2e-coverage` (§7 lint, M2), the quarantine checks (§5.6, M2), the boundary rule for the testkit, the mutants filter check (no `fast_*` target uses the testkit; M2.X2) | yes |
@@ -1109,7 +1109,7 @@ These hold the integration criteria that no journey and no named suite above cov
 
 **`macos-spike.yml`** (`workflow_dispatch` only, required by nothing): builds libghostty-vt and the core crates on an Apple Silicon runner, then runs the PTY and daemon smoke as far as they get. macOS is not supported (D3); see `docs/research/darwin-port.md`.
 
-**`release.yml`** gains `e2e-gate`, which the publishing job needs. It requires green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results for the tagged commit, dispatching `e2e-nightly.yml` on that commit if none exist, and for a stable tag a passing WSL2 record of the commit (`refs/notes/e2e-wsl2`, §5.3); a pre-release without one publishes with a warning. It sits next to the existing `release-allowlist`, `no-test-hooks` (`just no-test-hooks`, which reads `ci/test-hook-names.txt`; §2.10) and `mutation-gate` jobs.
+**`release.yml`** gains `e2e-gate`, which the publishing job needs. It requires green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results and, since DECISIONS 2026-12-22, green `int-linux-full`, `int-windows-full`, `systemd-linux`, `offline-guard`, `git-matrix` and `shell-matrix` jobs (not `flake-hunt` or `report`) for the tagged commit, dispatching `e2e-nightly.yml` on that commit if none exist, and for a stable tag a passing WSL2 record of the commit (`refs/notes/e2e-wsl2`, §5.3); a pre-release without one publishes with a warning. It sits next to the existing `release-allowlist`, `no-test-hooks` (`just no-test-hooks`, which reads `ci/test-hook-names.txt`; §2.10) and `mutation-gate` jobs.
 
 **Shape criteria.** AC-BUILD-10 lists the PR jobs, so adding `int-e2e-linux`, `int-e2e-windows` and `test-policy` changes the criterion together with `ci-lint` (§8).
 

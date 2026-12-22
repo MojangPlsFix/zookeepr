@@ -183,8 +183,8 @@ fn packaged_shell_ping(app: &mut TestApp, daemon: &DaemonHandle, pwsh: &str) -> 
 #[test]
 fn what_a_packaged_shell_started_ends_with_its_tab_and_with_a_killed_daemon() {
     let Some(pwsh) = store_pwsh() else {
-        eprintln!("no pwsh from the Store here: nothing starts outside the terminal's job");
-        return;
+        let why = "no pwsh from the Store: nothing starts outside the terminal's job";
+        return zookeepr_testkit::skip_without("pwsh-store", why);
     };
     let inst = Instance::builder().build();
     let mut daemon = inst.start_daemon_direct();

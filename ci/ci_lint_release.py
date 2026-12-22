@@ -34,6 +34,9 @@ E2E_GATE = "e2e-gate"
 MUTATION_GATE = "release-mutation-gate"
 SMOKE_PKGS = "smoke-packages"
 UI_SMOKE = "ui-smoke"
+# The nightly job groups a tag needs green (DECISIONS 2026-12-17, 2026-12-22).
+REQUIRED_E2E = ["e2e-linux-full", "e2e-windows-full", "e2e-wsl", "int-linux-full", "int-windows-full", "systemd-linux",
+                "offline-guard", "git-matrix", "shell-matrix"]
 
 
 def steps_named(lint, job: dict) -> dict:
@@ -116,17 +119,17 @@ def check_gates(lint, rel: str, jobs: dict) -> None:
         if any(w.get("name") == "e2e-gate" and w.get("path") == "release-assets" for w in downloads):
             lint.err(E2E_GATE, f"{rel}: the e2e-gate artifact must not land in release-assets/ (the release has exactly five assets)")
     # The required groups live in ci/release-gate.py; the nightly must define the ones that can run today.
-    m = re.search(r"^REQUIRED_E2E = \((.*?)\)", gate_text, re.M)
+    m = re.search(r"^REQUIRED_E2E = \((.*?)\)", gate_text, re.M | re.S)
     required = re.findall(r'"([^"]+)"', m.group(1)) if m else []
-    if required != ["e2e-linux-full", "e2e-windows-full", "e2e-wsl"]:
-        lint.err(E2E_GATE, f"ci/release-gate.py: REQUIRED_E2E must be e2e-linux-full, e2e-windows-full, e2e-wsl, found {required}")
+    if required != REQUIRED_E2E:
+        lint.err(E2E_GATE, f"ci/release-gate.py: REQUIRED_E2E must be {', '.join(REQUIRED_E2E)}, found {required}")
     if "WAIVABLE" in gate_text:
         lint.err(E2E_GATE, "ci/release-gate.py: no e2e group may be waived (e2e-wsl runs on GitHub's runner under WSL1)")
     if not re.search(r'^WSL2_NOTES = "refs/notes/e2e-wsl2"$', gate_text, re.M):
         lint.err(E2E_GATE, "ci/release-gate.py: the local WSL2 record must be read from WSL2_NOTES = \"refs/notes/e2e-wsl2\"")
     nightly = lint.ROOT / ".github/workflows/e2e-nightly.yml"
     nightly_doc = lint.load_yaml(nightly) if nightly.exists() else None
-    for name in required[:2]:
+    for name in required:
         if name not in ((nightly_doc or {}).get("jobs") or {}):
             lint.err(E2E_GATE, f"e2e-nightly.yml does not define `{name}`, which the e2e-gate requires")
 
@@ -138,6 +141,11 @@ def check_gates(lint, rel: str, jobs: dict) -> None:
                 lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must run `{needle}`")
         if re.search(r"\b90\b|MIN_PERCENT", runs):
             lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must not state the threshold: ci/mutants-report.sh owns it")
+        nightly_shards = re.search(r"--shard \$\{\{ matrix\.k \}\}/(\d+)",
+                                   (lint.ROOT / ".github/workflows/mutants-nightly.yml").read_text())
+        want = f"ci/mutants-report.sh --full-tree {nightly_shards.group(1) if nightly_shards else 'N'} "
+        if want not in runs:
+            lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must judge the whole tree: `{want}…` (the nightly's shard count)")
         if not (re.search(r"ci/release-gate\.py mutants\b", runs) and runs.find("ci/release-gate.py mutants") < runs.find("ci/mutants-report.sh")):
             lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must fetch the shards before it judges them")
 

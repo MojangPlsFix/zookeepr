@@ -68,9 +68,11 @@ fn me() -> Option<(String, Identity)> {
     let user = crate::pty::sys_resume_user()?;
     match crate::pty::sys_process(std::process::id()) {
         Proc::Alive { identity, .. } => Some((user, identity)),
-        _ => None,
+        other => panic!("this process is alive: {other:?}"),
     }
 }
+
+const NO_REPORTS: &str = "a root or elevated daemon takes no OSC 7577 report";
 
 fn set(argv: &[&str], pid: u32, time: u64) -> Reported {
     Reported {
@@ -97,7 +99,7 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 #[test]
 fn a_codex_session_stored_at_the_start_never_waits_with_the_records_held() {
     let Some((user, me)) = me() else {
-        return;
+        return zookeepr_testkit::skip_without("unprivileged", NO_REPORTS);
     };
     let dir = Dir::new("deadlock");
     let file = dir.0.join("t1.json");
@@ -149,7 +151,7 @@ fn a_watch_and_its_sink_holding_it_are_dropped_together() {
 #[test]
 fn an_adoption_settles_the_resume_the_terminal_came_from() {
     let Some((user, me)) = me() else {
-        return;
+        return zookeepr_testkit::skip_without("unprivileged", NO_REPORTS);
     };
     let dir = Dir::new("adopt");
     let facts = facts(&dir.0);
@@ -215,7 +217,7 @@ fn a_records_file_is_always_read_back() {
 #[test]
 fn a_newer_records_file_is_left_as_it_is() {
     let Some((user, me)) = me() else {
-        return;
+        return zookeepr_testkit::skip_without("unprivileged", NO_REPORTS);
     };
     let dir = Dir::new("newer");
     let facts = facts(&dir.0);

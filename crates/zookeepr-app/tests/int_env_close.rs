@@ -3,15 +3,15 @@
 //! against an isolated instance and closes through its own `close_terminal` request.
 //!
 //! It drives `target/e2e/bin/` (`just e2e-build`), so it runs only with the `int-tests` feature (`just test-int`).
-#![cfg(all(feature = "int-tests", feature = "gui", any(target_os = "linux", windows)))]
+#![cfg(all(feature = "int-tests", any(target_os = "linux", windows)))]
 
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
-use zookeepr_app::conn::env::{EnvConn, EnvSpec, display};
+use zookeepr_app::conn::env::{EnvConn, EnvSpec};
 use zookeepr_app::conn::{Inbox, Launch};
 use zookeepr_proto::model::Shown;
-use zookeepr_proto::msg::Settings;
+use zookeepr_proto::msg::{Display, Rgb, Settings};
 use zookeepr_testkit::Instance;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -60,7 +60,15 @@ fn confirmed_close_removes_a_working_agent_tab() {
         name: "Linux".into(),
         launch: Some(launch),
     };
-    let mut conn = EnvConn::new(0, spec, Settings::default(), display((8, 17), (80, 24)));
+    let display = Display {
+        fg: Rgb([0xd0; 3]),
+        bg: Rgb([0; 3]),
+        cursor: Rgb([0xd0; 3]),
+        palette: Vec::new(),
+        cell: [8, 17],
+        grid: [80, 24],
+    };
+    let mut conn = EnvConn::new(0, spec, Settings::default(), display);
     let inbox = Inbox::default();
     conn.connect(&inbox, 0).expect("start the bridge");
     let started = Instant::now();

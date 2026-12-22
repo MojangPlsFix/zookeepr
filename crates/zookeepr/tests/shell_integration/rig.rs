@@ -124,6 +124,16 @@ impl Shell {
             .find(|path| path.is_file())
     }
 
+    /// The capability skip of a test that needs this shell, which is not installed.
+    pub fn missing(self) {
+        match self {
+            Shell::Bash => panic!("bash is required"),
+            Shell::Zsh => zookeepr_testkit::skip_without("zsh", "zsh is not on PATH"),
+            Shell::Fish => zookeepr_testkit::skip_without("fish", "fish is not on PATH"),
+            Shell::Pwsh => zookeepr_testkit::skip_without("pwsh", "pwsh is not on PATH"),
+        }
+    }
+
     pub fn cd(self, dir: &Path) -> String {
         match self {
             Shell::Pwsh => format!("Set-Location '{}'", dir.display()),
@@ -534,6 +544,15 @@ pub fn fish_marks_itself(shell: Shell) -> bool {
         .is_some_and(|major| major >= 4)
 }
 
+/// The shells a test over every shell runs; each one not installed is recorded as a capability skip.
 pub fn installed() -> Vec<Shell> {
-    ALL.into_iter().filter(|shell| shell.path().is_some()).collect()
+    ALL.into_iter()
+        .filter(|shell| {
+            let found = shell.path().is_some();
+            if !found {
+                shell.missing();
+            }
+            found
+        })
+        .collect()
 }

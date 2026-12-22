@@ -89,6 +89,7 @@ fn ui_shots() {
             let shot = Scenario::new(&fixture.id).scale(scale).render();
             match shot.save(&report::shots_dir()) {
                 Some(path) => println!("{}", path.display()),
+                // not-a-skip: the render tool lists the scenes this backend cannot draw
                 None => println!("{}@{scale}: skipped(backend) {}", fixture.id, shot.backend.name()),
             }
         }
@@ -103,10 +104,12 @@ fn ui_golden_update() {
     for fixture in selected(&list) {
         // A tray-only scene has no app frame to approve (`f3-tray-toast`: the OS draws its surfaces).
         if !fixture.visible() {
+            // not-a-skip: the golden tool names the scenes it writes no candidate for
             println!("{}: skipped, no app window", fixture.id);
             continue;
         }
         if let Some(why) = golden::not_approvable(&fixture.id) {
+            // not-a-skip: the golden tool names the scenes it writes no candidate for
             println!("{}: skipped, not approvable yet: {why}", fixture.id);
             continue;
         }

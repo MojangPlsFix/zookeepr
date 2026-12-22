@@ -768,7 +768,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `smoke-2204` in a clean Ubuntu 22.04 image (the same Dockerfile's `smoke` target: no toolchain, no build libraries);
     - `windows` on `windows-2025`;
     - `mutants-pr` on `ubuntu-24.04` (AC-BUILD-22, job shape), and from M2.X2 `mutants-canary` on `ubuntu-24.04` (AC-BUILD-22);
-    - `int-e2e-linux` on `ubuntu-24.04` in the same image as `linux`, running the int suites and then the fast e2e tier (D18b);
+    - `int-e2e-linux` on `ubuntu-24.04` in the same image as `linux`, running the int suites, then the fast e2e tier (D18b) and the unit tier as `zk`, then `just test-root` as root (AC-SEC-03);
     - `int-e2e-windows` on `windows-2025`, the same two runs;
     - `test-policy` on `ubuntu-24.04` (M1: the no-retry check, the testkit boundary rule, and fails a `fast_*` target that imports `zookeepr_testkit`; from M2: also `just e2e-coverage`, `just ui-coverage` and the quarantine policy checks).
     - From M3.B2, `e2e-wsl` on `windows-2025` (DECISIONS 2026-12-17): it imports its distros as WSL1 (`ci/wsl/setup.ps1 … -Version 1`, Ubuntu's WSL image pinned by SHA-256) and runs the WSL1 tests (`just e2e-wsl`, never `--wsl2`) over `test-bins-windows` and `musl-linux`'s `test-bins-wsl`, on a pull request only when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`).
@@ -777,13 +777,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `e2e-nightly.yml` (`schedule` and `workflow_dispatch` only, `fail-fast: false`) defines `build-linux`, `build-windows`, `int-linux-full`, `e2e-linux-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`, `int-windows-full`, `e2e-windows-full`, `e2e-wsl`, `flake-hunt` and `report`.
     - `e2e-wsl` runs on `windows-2025` with WSL1 distros, as in `ci.yml`; no job in any workflow names a self-hosted runner.
     - `test-weekly.yml` defines `flake-review`.
-    - `release.yml` defines `e2e-gate`, which the publishing job lists in `needs`; it requires every e2e group and, for a stable tag, the passing WSL2 record of the tagged commit (`refs/notes/e2e-wsl2`, written by `just win-e2e-wsl2`).
+    - `release.yml` defines `e2e-gate`, which the publishing job lists in `needs`; it requires every e2e group, the nightly's `int-linux-full`, `int-windows-full`, `systemd-linux`, `offline-guard`, `git-matrix` and `shell-matrix` jobs (DECISIONS 2026-12-22; not `flake-hunt` or `report`) and, for a stable tag, the passing WSL2 record of the tagged commit (`refs/notes/e2e-wsl2`, written by `just win-e2e-wsl2`).
+  - **Capabilities.** Every workflow step that runs tests has a `ZOOKEEPR_TEST_CAPS`, and every capability a test can skip for is declared by a job on that test's OS (`docs/testing/E2E.md` §2.7).
   - **No retries.** No nextest profile sets `retries`, and no workflow or `justfile` recipe passes `--retries`.
   - **No 22.04 runner.** No job uses `runs-on: ubuntu-22.04`.
   - **Pinned actions.** Every `uses:` reference is pinned to a 40-hex commit SHA.
   - **Concurrency.** Concurrency uses `cancel-in-progress: true`.
 - **Verify:** integration (`actionlint` plus a policy script in CI)
-- **Test:** `justfile::ci-lint` (run by `.github/workflows/ci.yml::deny/ci-lint`; rules `e2e-pr-shape`, `e2e-nightly-shape`, `e2e-gate`, `no-retries`)
+- **Test:** `justfile::ci-lint` (run by `.github/workflows/ci.yml::deny/ci-lint`; rules `e2e-pr-shape`, `e2e-nightly-shape`, `e2e-gate`, `test-caps`, `no-retries`)
 - **Source:** D18, D18b; PLAN §CI matrix; RS-F16; `docs/testing/E2E.md` §5.1, §5.6, §8.2
 - **Milestone:** M0 (existing jobs, `mutants-pr`); M1 (PR int/e2e jobs and `test-policy` with the no-retry and boundary rules, M1.B1); M2 (`e2e-nightly.yml` including `flake-hunt`, `test-weekly.yml`, M2.B1; the `e2e-coverage`/`ui-coverage` lints and the quarantine policy checks in `test-policy`; `mutants-canary`, M2.X2); M3 (`e2e-wsl`, M3.B2); M5 (`e2e-gate`, M5.B6)
 
@@ -946,10 +947,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-BUILD-25 — The nightly report computes the caught ratio and gates the release at 90 %
 - **Statement:**
-  - **Ratio.** `ci/mutants-report.sh` merges the `outcomes.json` of every shard directory it is given and computes `(caught + timeout) / (caught + timeout + missed)`; unviable mutants are excluded and zero mutants gives n/a and passes. It exits non-zero when the ratio is below 90 %, checked as `100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`. Canned cases: 90 caught + 10 missed passes; 89 + 11 fails; 80 caught + 10 timeout + 10 missed passes; 88 caught + 1 timeout + 11 missed fails; adding 500 unviable changes neither result; two shards of 50/0 and 39/11 (caught/missed) merge to 89 % and fail.
+  - **Ratio.** `ci/mutants-report.sh` merges the `outcomes.json` of every shard directory it is given and computes `(caught + timeout) / (caught + timeout + missed)`; unviable mutants are excluded and zero mutants gives n/a and passes, except with `--full-tree N` (the whole tree's N shards): then it also fails unless there are N shard directories, each with a readable result whose baseline succeeded, and at least one mutant was judged. It exits non-zero when the ratio is below 90 %, checked as `100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`. Canned cases: 90 caught + 10 missed passes; 89 + 11 fails; 80 caught + 10 timeout + 10 missed passes; 88 caught + 1 timeout + 11 missed fails; adding 500 unviable changes neither result; two shards of 50/0 and 39/11 (caught/missed) merge to 89 % and fail.
   - **Outputs.** It writes `report.md` and `report.html` with the totals, the ratio, a per-file table, every missed mutant with its diff file, and every skip with `file:line` and reason.
   - **Nightly shape.** `mutants-nightly.yml` has `schedule` and `workflow_dispatch`, a shard matrix whose `--shard k/N` denominator equals the matrix size with identical arguments in every shard, `fail-fast: false`, artifact upload with `if: always()`, and a `report` job (`needs: shard`, `if: always()`) that uploads `mutants-report` and appends `report.md` to the job summary.
-  - **Release gate.** `release.yml` has a `mutation-gate` job that the publishing job needs; it uses the report of the tagged commit and fails below 90 %.
+  - **Release gate.** `release.yml` has a `mutation-gate` job that the publishing job needs; it uses a nightly run of the tagged commit whose every shard job succeeded, judges its shards with `--full-tree` and fails below 90 %. A shard with missed mutants succeeds: the ratio judges them.
 - **Verify:** unit (script matrix); integration (workflow lint); manual (first dispatch recorded in `docs/mutation-baseline.md`)
 - **Test:** `ci/tests/mutants_report.sh`; `justfile::ci-lint` (rules `mutants-nightly-shape`, `release-mutation-gate`); `.github/workflows/mutants-nightly.yml::report`; `.github/workflows/release.yml::mutation-gate`
 - **Source:** D18a ("a nightly full run (sharded) keeps the caught ratio … at or above 90 %, published as a report"); PLAN §Mutation testing; M2.X2, M5.X6

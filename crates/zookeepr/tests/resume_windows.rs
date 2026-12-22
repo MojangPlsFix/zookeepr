@@ -164,7 +164,12 @@ fn a_reported_program_that_is_gone_resumes_through_its_harness() {
     // fails before any process runs; the record is dropped and the agent comes back through its harness's resume
     // of the session the record named, instead of retrying the gone executable for ever.
     const U: &str = "0b4c5c1e-1111-4222-8333-444455556666";
-    let inst = Instance::builder().fake_harnesses(&["codex"]).build();
+    // An elevated daemon (GitHub's Windows runners) hands out no token: the elevation hook stands in for a normal
+    // account's token, so this runs there too.
+    let inst = Instance::builder()
+        .fake_harnesses(&["codex"])
+        .bootstrap_env("ZOOKEEPR_TEST_ELEVATED", "0")
+        .build();
     inst.fake().plan(
         "[default]\nscript = \"hold.zkfake\"\n\
          [[launch]]\nharness = \"codex\"\nscript = \"agent.zkfake\"\ntimes = 1\n",
@@ -195,10 +200,10 @@ fn a_reported_program_that_is_gone_resumes_through_its_harness() {
         .clone();
     let t = spawned["terminal"]["id"].as_str().unwrap().to_owned();
     let first = wait_for("the first launch", PATIENCE, || launches(&inst, &t).first().cloned());
-    if first["env"]["OSC7577_TOKEN"].is_null() {
-        eprintln!("skipped: an elevated daemon hands out no OSC 7577 token");
-        return;
-    }
+    assert!(
+        first["env"]["OSC7577_TOKEN"].as_str().is_some_and(|t| !t.is_empty()),
+        "the daemon handed out no OSC 7577 token: {first}"
+    );
     let file = inst.state().join(format!("resume/programs/{t}.json"));
     wait_for("the record saved", PATIENCE, || {
         std::fs::read_to_string(&file).ok().filter(|text| text.contains("gone"))

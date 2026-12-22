@@ -17,8 +17,9 @@ use gpui::{
     ScrollDelta, ScrollEvent, Styled as _, Window, div, point, px,
 };
 use zookeepr_app::{
+    conn::mirror::{ByteSource, InputSink},
     ui::{
-        terminal_view::{ByteSource, InputSink, TerminalEvent, TerminalView},
+        terminal_view::{TerminalEvent, TerminalView},
         theme,
     },
     vm::keymap::Keymap,
@@ -698,7 +699,7 @@ fn term_view_selection_fill_sits_under_the_glyphs() {
                 select(&mut t, (0, 0), (3, 0));
                 let shot = t.driver.capture();
                 if !shot.backend.has_pixels() {
-                    return;
+                    return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
                 }
                 let (sel, bg) = (rgb(theme::INPUT_SELECTION), rgb(theme::BG));
                 for col in 0..4 {

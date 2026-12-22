@@ -178,7 +178,7 @@ fn ac_tree_11_the_cursor_rows_actions_cover_its_counters() {
             assert_eq!(cursor(&app), Some(RowKey::Worktree(W_SPIKE.into())));
             let spike = app.driver.capture();
             if !fix.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let (x0, y0, x1, y1) = fix.device_rect(fix.bounds_of(&actions(W_FIX)));
             let (sx, sy, sx1, sy1) = spike.device_rect(spike.bounds_of(&actions(W_SPIKE)));

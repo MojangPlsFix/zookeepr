@@ -5,8 +5,7 @@
 //! fake `org.freedesktop.Notifications` that records every `Notify` call (AC-NOTIF-16) and clicks notifications
 //! (`ActionInvoked`, AC-NOTIF-17).
 //!
-//! `dbus-daemon` is a capability (`dbus`): [`FakeSessionBus::start`] returns `None` without it, and panics instead
-//! when the job declares `dbus` in `ZOOKEEPR_TEST_CAPS`.
+//! `dbus-daemon` is a capability (`dbus`): a test that cannot start the bus ends with [`crate::skip_without`].
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
@@ -165,32 +164,16 @@ fn emit_action(conn: &Connection, path: &str, id: u32, action: &str) {
     .must("ActionInvoked");
 }
 
-/// Whether the job declares capability `cap` (`ZOOKEEPR_TEST_CAPS`, comma-separated).
-fn declared(cap: &str) -> bool {
-    std::env::var("ZOOKEEPR_TEST_CAPS").is_ok_and(|caps| caps.split(',').any(|c| c.trim() == cap))
-}
-
 impl FakeSessionBus {
-    /// Starts the bus with a tray host present; `None` (recorded as `skipped(cap)` on stderr) without
-    /// `dbus-daemon`.
-    pub fn start() -> Option<FakeSessionBus> {
-        let spawned = Command::new("dbus-daemon")
+    /// Starts the bus with a tray host present; `Err` says why `dbus-daemon` cannot start.
+    pub fn start() -> Result<FakeSessionBus, String> {
+        let mut child = Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn();
-        let mut child = match spawned {
-            Ok(child) => child,
-            Err(e) => {
-                assert!(
-                    !declared("dbus"),
-                    "ZOOKEEPR_TEST_CAPS has dbus, but dbus-daemon cannot start: {e}"
-                );
-                eprintln!("skipped(cap): dbus-daemon ({e})");
-                return None;
-            }
-        };
+            .spawn()
+            .map_err(|e| format!("dbus-daemon cannot start: {e}"))?;
         crate::procs::own(child.id());
         let mut line = String::new();
         BufReader::new(child.stdout.take().must("dbus-daemon stdout"))
@@ -225,7 +208,7 @@ impl FakeSessionBus {
             server: knobs,
         };
         bus.add_host();
-        Some(bus)
+        Ok(bus)
     }
 
     pub fn address(&self) -> &str {

@@ -1,4 +1,4 @@
-//! Attach IO of one tab (M1.U12; D8, D46, PLAN §Attach): the [`ByteSource`] that feeds a [`TerminalView`]'s
+//! Attach IO of one tab (M1.U12; D8, D46, PLAN §Attach): the [`ByteSource`] that feeds a terminal view's
 //! mirror from its attach stream, and the [`InputSink`] that sends its input back.
 //!
 //! [`MirrorFeed`] yields paint and live `DATA` in order and credits live bytes as the mirror consumes them (paint
@@ -9,7 +9,6 @@
 //! `RESIZE` only for the visible attachment. The mirror itself answers nothing: the view's VT has no `write_pty` hook
 //! (AC-PROTO-24).
 //!
-//! [`TerminalView`]: crate::ui::terminal_view::TerminalView
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -18,7 +17,20 @@ use std::rc::Rc;
 use zookeepr_proto::frame::SizeMsg;
 
 use super::Wire;
-use crate::ui::terminal_view::{ByteSource, InputSink};
+
+/// Where the mirror's output comes from: the attach stream's DATA (M1.U12), or bytes a test feeds.
+pub trait ByteSource: 'static {
+    /// The next waiting chunk of output, without blocking; `None` once nothing is waiting.
+    fn next_chunk(&mut self) -> Option<Vec<u8>>;
+}
+
+/// Where the terminal's input goes: the attach stream's app→daemon DATA (M1.U12), or a test's capture.
+pub trait InputSink: 'static {
+    /// One logical input (PLAN §Protocol): a key, mouse or focus encoding, an IME commit, or a whole paste.
+    fn send(&mut self, bytes: &[u8]);
+    /// The grid the view now fits, in cells; the mirror has already been resized to it.
+    fn resize(&mut self, cols: u16, rows: u16);
+}
 
 /// One tab's attach stream as the UI thread sees it.
 #[derive(Debug, Default)]
@@ -215,12 +227,14 @@ mod tests {
     #[test]
     fn input_flows_only_while_open_and_attached() {
         let (port, rx) = port();
+        assert!(port.borrow().is_attached());
         let mut sink = StreamSink(port.clone());
         sink.send(b"a");
         port.borrow_mut().set_open(false);
         sink.send(b"b");
         port.borrow_mut().set_open(true);
         port.borrow_mut().detached();
+        assert!(!port.borrow().is_attached());
         sink.send(b"c");
         let sent = frames(&rx);
         assert_eq!(sent.len(), 1);

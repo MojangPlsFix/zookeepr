@@ -29,14 +29,22 @@ fn daemon_holds_no_inotify_fds() {
     assert_eq!(cli(&["worktree", "list", "--refresh"]).as_array().unwrap().len(), 5);
 
     let pid = inst.daemon().pid;
+    let mut seen_fds = 0;
     for fd in std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().flatten() {
-        let target = std::fs::read_link(fd.path()).map(|t| s(&t)).unwrap_or_default();
+        // An fd the daemon closed meanwhile has no link any more.
+        let Ok(target) = std::fs::read_link(fd.path()) else {
+            continue;
+        };
+        let target = s(&target);
+        seen_fds += 1;
         assert!(
             !target.contains("inotify") && !target.contains("fanotify"),
             "fd {} → {target}",
             fd.file_name().to_string_lossy()
         );
     }
+    // Its stdio, its lock and its socket at least.
+    assert!(seen_fds >= 4, "only {seen_fds} fds of the daemon could be read");
 
     let mut app = TestApp::connect(&inst);
     app.subscribe();

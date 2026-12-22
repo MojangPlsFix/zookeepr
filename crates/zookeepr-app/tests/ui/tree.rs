@@ -351,7 +351,7 @@ fn ac_tree_07_08_icons_are_tinted_only_by_their_colour() {
             let mut app = c3_app(Backend::selected(), "ac-tree-08");
             let shot = app.driver.capture();
             if !shot.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let spec = Spec::get();
             let swatch = |name: &str| Rgb::parse(spec.raw["swatches"][name].as_str().expect("swatch")).expect("hex");
@@ -396,7 +396,7 @@ fn ac_tree_10_the_current_row_is_filled_without_a_bar() {
             let mut app = c3_app(Backend::selected(), "ac-tree-10");
             let shot = app.driver.capture();
             if !shot.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let (fill, bg) = (Spec::get().color("fill_selected"), Spec::get().color("bg"));
             let r = shot.bounds_of(&row(W_UI));
@@ -428,7 +428,7 @@ fn ac_tree_11_hover_fills_only_its_row() {
             let mut app = c3_app(Backend::selected(), "ac-tree-11");
             let before = app.driver.capture();
             if !before.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             app.driver.hover(&row(W_FIX));
             let shot = app.driver.capture();
@@ -465,7 +465,7 @@ fn ac_tree_13_14_the_cursor_is_an_outline_only_from_the_keyboard() {
             let mut app = c3_app(Backend::selected(), "ac-tree-13");
             let shot = app.driver.capture();
             if !shot.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let (muted, fill, bg) = (
                 Spec::get().color("muted"),

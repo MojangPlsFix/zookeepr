@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and the invisible operators too); zero-width joiners still stay, so joined emoji and Persian or Indic titles show.
 - Windows: the core no longer takes over a run directory that other users may open. It refuses to start, and CLI
   commands report which directory it is, instead of silently replacing its permissions.
+- Windows: a core that refuses to start now ends with an error instead of reporting success.
 - In a zookeepr terminal, `zookeepr core status` now reports `sandbox_denied` when it cannot reach the core socket,
   instead of saying that no core runs.
 - A tab no longer stays at an old state (for example an agent shown as working after it finished) when the change

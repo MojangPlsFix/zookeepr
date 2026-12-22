@@ -368,7 +368,9 @@ fn leftover_path_reported_once() {
     fs::write(path.join(".gitignore"), "held/\n").unwrap();
     repo.git(&path, &["add", ".gitignore"]);
     repo.git(&path, &["commit", "-q", "-m", "ignore"]);
-    let Some(_hold) = hold(&held) else { return };
+    let Some(_hold) = hold(&held) else {
+        return zookeepr_testkit::skip_without("unprivileged", "root deletes a file in a 0555 dir");
+    };
     let removed = ok(&inst, &["worktree", "remove", &id]);
     assert_eq!(
         (&removed["removed"], &removed["leftover_path"]),
