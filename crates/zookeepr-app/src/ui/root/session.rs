@@ -331,6 +331,7 @@ impl RootView {
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_distro_envs(cx);
         self.open_snapshots(known, cx);
+        self.follow_hidden(cx);
         self.refresh_rail(cx);
         cx.notify();
     }
@@ -376,15 +377,7 @@ impl RootView {
                     this.schedule_retry(env, cx);
                     return;
                 }
-                tracing::info!("{name} stopped; it starts again only when started from the app");
-                if cx.has_global::<AppConfig>() {
-                    cx.global_mut::<AppConfig>().set_distro_state(&name, EnvState::Stopped);
-                }
-                if let Some(s) = this.session.as_mut() {
-                    s.linked[env] = false;
-                }
-                this.refresh_rail(cx);
-                cx.notify();
+                this.distro_stopped(env, &name, cx);
             });
         }));
     }
@@ -582,6 +575,11 @@ impl RootView {
             Update::CloseChecked(id) => {
                 if selected {
                     self.decide_close(&id, window, cx);
+                }
+            }
+            Update::CloseRefused(id) => {
+                if selected {
+                    self.ask_refused_close(&id, window, cx);
                 }
             }
             Update::Skill { call, result } => self.skills_answer(env, call, result, cx),

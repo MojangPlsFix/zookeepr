@@ -90,7 +90,7 @@ impl RootView {
             .collect();
         let dialog = self.dialog(cx).map(|d| {
             let (kind, target, of) = match &d.action {
-                Action::CloseTab { id } => ("close_tab", Some(id.as_str()), Some(Kind::Terminal)),
+                Action::CloseTab { id, .. } => ("close_tab", Some(id.as_str()), Some(Kind::Terminal)),
                 Action::Paste { terminal, .. } => ("paste", Some(terminal.as_str()), Some(Kind::Terminal)),
                 Action::QuitAndStop => ("quit_and_stop", None, None),
                 Action::RemoveWorktree(r) => ("remove_worktree", Some(r.id.as_str()), Some(Kind::Worktree)),

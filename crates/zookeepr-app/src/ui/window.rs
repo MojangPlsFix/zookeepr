@@ -308,6 +308,8 @@ pub struct AppConfig {
     distros: Vec<Distro>,
     generation: u64,
     on_applied: Option<OnApplied>,
+    /// How a distro's core is launched ([`wsl_launch`]; a test names its stand-in).
+    distro_launch: Box<dyn Fn(&str) -> Launch>,
 }
 
 impl Global for AppConfig {}
@@ -323,6 +325,7 @@ impl AppConfig {
             distros,
             generation: 0,
             on_applied: None,
+            distro_launch: Box::new(wsl_launch),
         }
     }
 
@@ -350,6 +353,17 @@ impl AppConfig {
     /// Runs `hook` after every applied reload (the login registration follows `[app]`).
     pub fn set_on_applied(&mut self, hook: OnApplied) {
         self.on_applied = Some(hook);
+    }
+
+    /// The launch of distro `name`'s core.
+    pub fn distro_launch(&self, name: &str) -> Launch {
+        (self.distro_launch)(name)
+    }
+
+    /// Replaces the launch a distro shown after a reload gets.
+    #[cfg(feature = "ui-test")]
+    pub fn set_distro_launch(&mut self, launch: Box<dyn Fn(&str) -> Launch>) {
+        self.distro_launch = launch;
     }
 
     /// The settings in force.

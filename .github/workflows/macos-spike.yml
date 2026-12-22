@@ -80,7 +80,7 @@ jobs:
         id: pty
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: cargo test --locked --no-fail-fast -p zookeepr --test pty_smoke
+        run: cargo test --locked --no-fail-fast -p zookeepr --features test-hooks --test pty_smoke
       - name: daemon refuses a peer it cannot identify
         id: refuse
         if: ${{ !cancelled() }}

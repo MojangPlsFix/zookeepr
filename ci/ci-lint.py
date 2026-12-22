@@ -14,6 +14,8 @@ Rules:
   no-22.04-runner        no job runs on ubuntu-22.04
   concurrency            every workflow cancels in-progress runs
   no-retries             no `--retries` flag, no nextest profile with retries > 0
+  test-hooks-kept        after a job built `zookeepr` with `test-hooks`, no later `cargo build|test|run -p zookeepr` (debug)
+                         drops the feature
   recipes-exist          every `just <recipe>` a workflow runs exists in the justfile
   ci-jobs                ci.yml defines deny, changes, linux, smoke-2204, windows, release-windows and the mutants-pr jobs on
                          the documented runners; the Linux build and test jobs run in one digest-pinned ghcr.io `ci-linux`
@@ -169,6 +171,22 @@ def check_continue_on_error(rel: str, doc) -> None:
             err("no-continue-on-error", f"{rel}: `continue-on-error` at {'/'.join(map(str, p)) or 'top level'}")
 
 
+def check_test_hooks_kept(rel: str, name: str, job: dict) -> None:
+    """Cargo rebuilds the package's `zookeepr` for every build, run and integration test, so once a job built it with
+    `test-hooks`, a later command without the feature swaps in the plain binary under the steps that need the hooks."""
+    hooked = False
+    for step in steps_of(job):
+        run = str(step.get("run", "")) if isinstance(step, dict) else ""
+        for command in re.findall(r"\bcargo\s+(?:build|test|run)\b[^\n;&|]*", run.replace("\\\n", " ")):
+            if not re.search(r"(?:\s-p|\s--package)[\s=]+zookeepr(?![\w-])", command) or "--release" in command:
+                continue
+            if "test-hooks" in command:
+                hooked = True
+            elif hooked:
+                err("test-hooks-kept", f"{rel}: job {name}: `{command.strip()}` replaces the `test-hooks` binary an "
+                                       "earlier step built: add `--features test-hooks`")
+
+
 def check_workflow_generic(rel: str, text: str, doc, recipes: set) -> None:
     check_uses(rel, doc)
     check_continue_on_error(rel, doc)
@@ -179,6 +197,7 @@ def check_workflow_generic(rel: str, text: str, doc, recipes: set) -> None:
     for name, job in (doc.get("jobs") or {}).items():
         if "ubuntu-22.04" in runs_on(job):
             err("no-22.04-runner", f"{rel}: job {name} runs on ubuntu-22.04 (use ubuntu-24.04 and a pinned container)")
+        check_test_hooks_kept(rel, name, job)
         for s in steps_of(job):
             run = str(s.get("run", "")) if isinstance(s, dict) else ""
             for m in re.finditer(r"(?:^|[;&|(]\s*|\n\s*)just\s+([^\n;&|]+)", run):

@@ -34,12 +34,15 @@ impl Drop for Dir {
 #[derive(Default)]
 struct Sink {
     info: Mutex<()>,
+    /// A session is on its way in (it may still wait for `info`).
+    entered: AtomicBool,
     sessions: Mutex<Vec<String>>,
     watch: Mutex<Option<Arc<Watch>>>,
 }
 
 impl Sessions for Sink {
     fn session(&self, _: &TerminalId, session: &str) {
+        self.entered.store(true, Ordering::Release);
         let _info = lock(&self.info);
         lock(&self.sessions).push(session.to_owned());
     }
@@ -95,7 +98,8 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 }
 
 /// A Codex agent's report taken at its start stores its session while the reader, holding the terminal's info,
-/// checks the owners at a prompt's return: the start never holds the records while it waits for the info.
+/// checks the owners at a prompt's return: the start never holds the records while it waits for the info. The records
+/// file follows the stored session, so a daemon lost in between has the session on the terminal's record.
 #[test]
 fn a_codex_session_stored_at_the_start_never_waits_with_the_records_held() {
     let Some((user, me)) = me() else {
@@ -115,8 +119,8 @@ fn a_codex_session_stored_at_the_start_never_waits_with_the_records_held() {
         let watch = Arc::clone(&watch);
         move || watch.started(me.pid)
     });
-    // Saved: the start goes on to store the session, and waits for the info.
-    wait_until("the records saved", || file.exists());
+    wait_until("the session on its way", || sink.entered.load(Ordering::Acquire));
+    assert!(!file.exists(), "saved before its session was stored");
     let (checked, check) = mpsc::channel();
     let checking = thread::spawn({
         let watch = Arc::clone(&watch);
@@ -132,6 +136,7 @@ fn a_codex_session_stored_at_the_start_never_waits_with_the_records_held() {
         "the owners were checked while the start waited for the info"
     );
     assert_eq!(*lock(&sink.sessions), [U]);
+    assert!(file.exists());
 }
 
 /// A closed terminal's watch and sink go with it: the watch holds its sink weakly.

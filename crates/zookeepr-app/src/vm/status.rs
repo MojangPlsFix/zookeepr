@@ -59,6 +59,15 @@ pub fn shown(view: Option<&StatusView>, resuming: bool) -> Option<TabStatus> {
     })
 }
 
+/// The status a close of a tab or worktree is decided by: a state this build does not know (a newer core's) counts
+/// as working, so it is asked about before anything stops it; else what the tab shows.
+pub fn close_status(view: Option<&StatusView>, resuming: bool) -> Option<TabStatus> {
+    if view.is_some_and(|v| v.state == Some(Shown::Unknown)) {
+        return Some(TabStatus::Working);
+    }
+    shown(view, resuming)
+}
+
 /// Whether status `view` still holds what a program reported (a word, `app` or `msg`). A shell tab whose agent is
 /// gone, or a terminal resumed as a fresh program, keeps a record with none of them (Agent decisions 2026-12-20):
 /// it lists as the shell it is.
@@ -273,6 +282,20 @@ mod tests {
             shown(Some(&view(Some(Shown::Working), false)), true),
             Some(TabStatus::Resuming)
         );
+    }
+
+    /// A newer core's state shows no glyph, yet closing asks as for a working agent.
+    #[test]
+    fn an_unknown_state_counts_as_working_for_a_close() {
+        let unknown = view(Some(Shown::Unknown), false);
+        assert_eq!(shown(Some(&unknown), false), None);
+        assert_eq!(close_status(Some(&unknown), false), Some(TabStatus::Working));
+        assert_eq!(close_status(Some(&unknown), true), Some(TabStatus::Working));
+        assert_eq!(
+            close_status(Some(&view(Some(Shown::Idle), false)), false),
+            Some(TabStatus::Idle)
+        );
+        assert_eq!(close_status(None, false), None);
     }
 
     /// The record's key, else the key the core read from the status; one the app does not know is still a harness.

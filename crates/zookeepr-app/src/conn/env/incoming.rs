@@ -75,7 +75,7 @@ impl EnvConn {
     }
 
     /// The current link is over: every stream and request with it.
-    fn end_link(&mut self, now: u64) -> Vec<Update> {
+    pub(super) fn end_link(&mut self, now: u64) -> Vec<Update> {
         let stopping = self.pending.values().any(|p| *p == Pending::Stop);
         let puts: Vec<Update> = self
             .pending
@@ -198,6 +198,7 @@ impl EnvConn {
             Reply::Err(err) => {
                 return match pending {
                     Pending::RestartIfIdle => self.guarded_answer(Err(&err)),
+                    Pending::Close { terminal } if err.code == ErrorCode::Busy => vec![Update::CloseRefused(terminal)],
                     Pending::ProjectAdd { path, folder: false }
                         if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
                     {
@@ -457,7 +458,7 @@ impl EnvConn {
                 call,
                 result: serde_json::from_value(value).map_err(|e| format!("skill reply: {e}")),
             }],
-            Pending::ProjectRemove { .. } | Pending::Fire => Vec::new(),
+            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::Fire => Vec::new(),
         }
     }
 
