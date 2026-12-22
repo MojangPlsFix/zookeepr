@@ -18,6 +18,7 @@ use crate::vm::close::StopResult;
 use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
 use crate::vm::status_pace::Offer;
+use crate::vm::tabs::Harness;
 use crate::vm::upgrade::{Upgrade, Welcomed};
 
 impl EnvConn {
@@ -132,6 +133,7 @@ impl EnvConn {
                 self.state.set_features(&welcome.features);
                 let (upgrade, next) = Upgrade::welcome(&welcome.build, self.link_build.as_deref());
                 self.upgrade = upgrade;
+                Harness::describe(&welcome.harness_descriptors);
                 self.welcome = Some(*welcome);
                 match next {
                     Welcomed::Connect => self.connect_sequence(),
@@ -294,6 +296,7 @@ impl EnvConn {
                 if let (Ok(status), Some(welcome)) =
                     (serde_json::from_value::<CoreStatus>(value), self.welcome.as_mut())
                 {
+                    Harness::describe(&status.harness_descriptors);
                     welcome.harnesses = status.harnesses;
                     self.state.set_safe_mode(status.safe_mode);
                 }

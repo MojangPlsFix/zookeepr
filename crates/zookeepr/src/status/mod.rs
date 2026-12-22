@@ -16,6 +16,8 @@ use zookeepr_proto::msg::AppView;
 use zookeepr_proto::text::{hidden, joiner};
 use zookeepr_vt::{ProgramStatus, StatusKind, StatusState};
 
+use crate::agent::harness::Harness;
+
 pub mod attention;
 
 /// The longest stored `msg`, in bytes (PLAN record spec).
@@ -201,8 +203,12 @@ pub fn shown(status: &AgentStatus) -> Option<Shown> {
 
 /// The `status` event payload and agent row of `status`.
 pub fn view(status: &AgentStatus) -> StatusView {
+    let harness = status.app.as_deref().and_then(Harness::from_app);
     StatusView {
-        status: status.clone(),
+        status: AgentStatus {
+            harness: harness.map(|h| h.key().to_owned()),
+            ..status.clone()
+        },
         state: shown(status),
         error: status.word == Some(Word::Error) && unseen(status),
         seen: !unseen(status),

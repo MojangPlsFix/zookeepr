@@ -1,0 +1,108 @@
+//! Claude Code.
+//!
+//! Images: it attaches a pasted image path (its drag-and-drop) and reads the clipboard only on `Ctrl+V` (Linux,
+//! WSL) or `Alt+V` (Windows, WSL), where WSL's BMP clipboard image fails (anthropics/claude-code#61609).
+
+use std::path::{Path, PathBuf};
+
+use super::{Hook, Options, Spec, Start, Transcript, Unrecorded, Version, words};
+use crate::agent::hooks::Roots;
+
+/// `--settings <json>`: the M4 statusline injection slot (D48).
+const SETTINGS: &str = "--settings";
+/// The longest project store name Claude Code uses as is; a longer one it shortens with a hash.
+const PROJECT_MAX: usize = 200;
+
+pub(super) const SPEC: Spec = Spec {
+    key: "claude",
+    name: "Claude Code",
+    app_ids: &["claude-code"],
+    min_version: Version(2, 1, 295),
+    launch,
+    resume: |id| words(&["--resume", id]),
+    resumes_by_path: false,
+    owns_session_id: true,
+    uuid_sessions: true,
+    unrecorded: Unrecorded::Fresh,
+    transcript: Some(Transcript {
+        dir: config_dir,
+        file: transcript,
+    }),
+    hook: Some((Hook::SettingsJson, hook_dir)),
+    parent_session_env: None,
+    statusline: true,
+    shared_daemon: false,
+    // Claude's parser (commander) dispatches an operand that equals one exactly, case included (`claude --help`, CLI
+    // reference); clap (Codex) and omp match none after `--`, and Pi checks only its first argument, which is never
+    // the prompt.
+    operand_commands: &[
+        "agents",
+        "attach",
+        "auth",
+        "auto-mode",
+        "config",
+        "daemon",
+        "doctor",
+        "gateway",
+        "help",
+        "import",
+        "install",
+        "kill",
+        "logs",
+        "mcp",
+        "migrate-installer",
+        "plugin",
+        "plugins",
+        "purge",
+        "rc",
+        "remote-control",
+        "respawn",
+        "rm",
+        "self-hosted-runner",
+        "setup-token",
+        "stop",
+        "udpate",
+        "ultrareview",
+        "update",
+        "upgrade",
+    ],
+    at_prompt_is_file: false,
+};
+
+fn launch(start: Start<'_>, opts: &Options<'_>) -> Vec<String> {
+    let mut args = match start {
+        Start::New { session, .. } => session.map_or_else(Vec::new, |id| words(&["--session-id", id])),
+        Start::Resume(id) => words(&["--resume", id]),
+        Start::Continue => words(&["--continue"]),
+    };
+    if let Some(settings) = opts.settings {
+        args.extend(words(&[SETTINGS, settings]));
+    }
+    args
+}
+
+fn config_dir(roots: &Roots) -> &Path {
+    &roots.claude
+}
+
+fn hook_dir(roots: &Roots) -> Option<&Path> {
+    Some(config_dir(roots))
+}
+
+/// Claude Code's transcript `<config>/projects/<cwd, every UTF-16 unit but an ASCII letter or digit as '-'>/<id>.jsonl`
+/// (Agent decisions 2026-12-21, retest 5), which it writes only at the session's first message; `None` for a cwd
+/// whose store name Claude Code shortens.
+fn transcript(config: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
+    let name: String = cwd
+        .chars()
+        .flat_map(|c| {
+            let (keep, units) = if c.is_ascii_alphanumeric() {
+                (c, 1)
+            } else {
+                ('-', c.len_utf16())
+            };
+            std::iter::repeat_n(keep, units)
+        })
+        .collect();
+    (name.len() <= PROJECT_MAX).then(|| config.join("projects").join(name).join(format!("{id}.jsonl")))
+}

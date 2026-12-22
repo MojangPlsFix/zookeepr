@@ -8,10 +8,12 @@
 
 use std::path::Path;
 
+use clap::builder::PossibleValuesParser;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
 
+use crate::agent::harness;
 use crate::core::dispatch::{PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, ProjectAdd, ProjectRemove};
 use crate::core::info::VERSION;
 use crate::ipc::client::CoreCmd;
@@ -137,8 +139,8 @@ pub enum WorktreeCmd {
         existing: Option<String>,
         #[arg(long, conflicts_with = "existing")]
         from: Option<String>,
-        #[arg(long, value_enum)]
-        agent: Option<Harness>,
+        #[arg(long, value_parser = harness_keys())]
+        agent: Option<String>,
         #[arg(long, requires = "agent")]
         prompt: Option<String>,
         #[arg(long)]
@@ -254,13 +256,9 @@ pub enum TerminalCmd {
     },
 }
 
-/// The supported agent harnesses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum Harness {
-    Claude,
-    Codex,
-    Omp,
-    Pi,
+/// The values of a harness argument: the harness table's keys.
+fn harness_keys() -> PossibleValuesParser {
+    PossibleValuesParser::new(harness::ALL.map(harness::Harness::key))
 }
 
 /// Displayed agent states.
@@ -282,8 +280,8 @@ pub enum Until {
 pub enum AgentCmd {
     /// Start an agent harness in a new terminal.
     Spawn {
-        #[arg(value_enum)]
-        harness: Harness,
+        #[arg(value_parser = harness_keys())]
+        harness: String,
         #[command(flatten)]
         place: Place,
         #[arg(long, conflicts_with_all = ["worktree", "cwd"])]
@@ -522,7 +520,7 @@ fn worktree(cmd: WorktreeCmd) -> Plan {
                 ("branch", text(branch)),
                 ("existing", text(existing)),
                 ("from", text(from)),
-                ("agent", agent.and_then(choice)),
+                ("agent", text(agent)),
                 ("prompt", text(prompt)),
                 ("focus", Some(Value::Bool(focus))),
             ]),
@@ -641,7 +639,7 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
             wire(
                 "agent.spawn",
                 fields([
-                    ("harness", choice(harness)),
+                    ("harness", text(Some(harness))),
                     worktree,
                     dir,
                     ("project", text(project)),

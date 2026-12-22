@@ -25,8 +25,9 @@ use zookeepr_proto::terminal::command_note;
 use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
+use crate::agent::harness::{Harness, Unrecorded};
 use crate::agent::launch::Kind;
-use crate::agent::sys::Request;
+use crate::agent::sys::{Request, launch_settings};
 use crate::core::info::DaemonInfo;
 use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
 use crate::resume::program::Proc;
@@ -449,12 +450,14 @@ impl Resumer {
                 return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {reason}")));
             }
         };
-        let taken = plan::guess_taken(&records, &rec).then(|| {
-            format!(
-                "another Codex terminal in {} already resumes its latest session",
+        let taken = match &rec.kind {
+            TermKind::Agent { harness, .. } if plan::guess_taken(&records, &rec) => Some(format!(
+                "another {} terminal in {} already resumes its latest session",
+                Harness::from_key(harness).map_or(harness.as_str(), |h| h.name()),
                 rec.worktree.as_str()
-            )
-        });
+            )),
+            _ => None,
+        };
         let vet = |respawn: &Respawn| match &taken {
             Some(why) if matches!(respawn, Respawn::Agent { session: None, .. }) => {
                 Err(ErrorBody::new(ErrorCode::Conflict, why.clone()))
@@ -486,23 +489,15 @@ impl Resumer {
             Respawn::Shell { cwd } => (cwd, Vec::new(), None),
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
-                let available = if harness == crate::agent::harness::Harness::Claude {
-                    rec.typed_agent.as_ref().is_some_and(|typed| {
-                        if let Some(path) = &typed.path {
-                            std::path::Path::new(path).is_file()
-                        } else {
-                            shared
-                                .hooks
-                                .claude_dir()
-                                .and_then(|dir| {
-                                    crate::agent::harness::session_file(harness, &dir, &cwd, &typed.session_id)
-                                })
-                                .is_some_and(|file| file.is_file())
-                        }
-                    })
-                } else {
-                    true
-                };
+                // A session whose transcript is gone has nothing to resume: the shell forgets it.
+                let available = !harness.missing_transcript_is_fresh()
+                    || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
+                        Some(path) => std::path::Path::new(path).is_file(),
+                        None => shared
+                            .hooks
+                            .transcript(harness, &cwd, &typed.session_id)
+                            .is_some_and(|file| file.is_file()),
+                    });
                 run.inside = available
                     .then(|| shared.agents.typed_resume(harness, argv))
                     .flatten()
@@ -541,22 +536,19 @@ impl Resumer {
             }
             Respawn::Agent { harness, session, cwd } => {
                 let on_disk = session.as_deref().and_then(|id| {
-                    let dir = shared.hooks.claude_dir()?;
-                    let file = crate::agent::harness::session_file(harness, &dir, &cwd, id)?;
+                    let file = shared.hooks.transcript(harness, &cwd, id)?;
                     match file.metadata() {
                         Ok(metadata) => Some(metadata.is_file()),
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(false),
                         Err(_) => None,
                     }
                 });
-                let kind = if harness == crate::agent::harness::Harness::Claude && session.is_none() {
+                let kind = if harness.unrecorded() == Unrecorded::Fresh && session.is_none() {
                     Kind::New { prompt: None }
                 } else {
                     plan::agent_start(session.as_deref(), on_disk)
                 };
-                let injected = (harness == crate::agent::harness::Harness::Claude)
-                    .then(|| crate::usage::claude_settings(&settings.usage.claude, Some(cwd.as_str())))
-                    .flatten();
+                let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,
@@ -564,7 +556,7 @@ impl Resumer {
                     settings: injected.as_deref(),
                     extra: &[],
                 })?;
-                if session.is_none() && harness == crate::agent::harness::Harness::Codex {
+                if session.is_none() && harness.unrecorded() == Unrecorded::Latest {
                     rec.session_ambiguous = true;
                 }
                 if let (Kind::New { .. }, Some(id)) = (kind, &launch.session_id) {

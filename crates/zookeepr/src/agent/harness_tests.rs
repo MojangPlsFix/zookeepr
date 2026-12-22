@@ -329,3 +329,25 @@ fn claude_session_file_follows_its_project_store_name() {
         assert_eq!(session_file(other, dir, "/w", U), None, "{other:?}");
     }
 }
+
+#[test]
+fn facts_the_core_asks_instead_of_naming_a_harness() {
+    // Only Claude Code writes a transcript zookeepr can miss; only Codex names its session itself.
+    assert_eq!(
+        ALL.map(Harness::missing_transcript_is_fresh),
+        [true, false, false, false]
+    );
+    assert_eq!(ALL.map(|h| captures_session(h.key())), [false, true, false, false]);
+    assert!(!captures_session("vim"));
+    assert_eq!(
+        ALL.map(Harness::unrecorded),
+        [
+            Unrecorded::Fresh,
+            Unrecorded::Latest,
+            Unrecorded::Invalid,
+            Unrecorded::Invalid
+        ]
+    );
+    let by_path = ALL.map(|h| typed_argv(h, SessionRef::Path("/s.jsonl")).is_some());
+    assert_eq!(by_path, [false, false, true, true]);
+}

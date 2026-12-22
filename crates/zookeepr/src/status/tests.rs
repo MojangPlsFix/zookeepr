@@ -490,3 +490,18 @@ fn a_program_lost_with_its_terminal_leaves_no_status_even_unseen() {
     assert!(!lost(&mut empty, 53));
     assert_eq!(empty, AgentStatus::default());
 }
+
+#[test]
+fn the_view_names_the_harness_of_the_reporting_program() {
+    let harness = |app: Option<&str>| {
+        let status = AgentStatus {
+            app: app.map(str::to_owned),
+            ..AgentStatus::default()
+        };
+        view(&status).status.harness
+    };
+    assert_eq!(harness(Some("claude-code")).as_deref(), Some("claude"));
+    assert_eq!(harness(Some("oh-my-pi")).as_deref(), Some("omp"));
+    assert_eq!(harness(Some("vim")), None);
+    assert_eq!(harness(None), None);
+}

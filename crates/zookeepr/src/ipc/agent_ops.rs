@@ -17,7 +17,7 @@ use super::term_ops;
 use crate::agent::harness::Harness;
 use crate::agent::launch::{Kind, Plan};
 use crate::agent::prompt::{self, PromptError, UNIX_ARG_LIMIT};
-use crate::agent::sys::Request;
+use crate::agent::sys::{Request, launch_settings};
 use crate::core::app;
 
 /// The prompt text: `prompt`, or the UTF-8 contents of `prompt_file`.
@@ -75,9 +75,7 @@ pub fn plan(
 ) -> Result<(Harness, Plan), ErrorBody> {
     let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
     let settings = shared.prefs_now().0;
-    let injected = (harness == Harness::Claude)
-        .then(|| crate::usage::claude_settings(&settings.usage.claude, cwd))
-        .flatten();
+    let injected = launch_settings(harness, &settings.usage.claude, cwd);
     let plan = shared.agents.plan(&Request {
         harness,
         kind: Kind::New { prompt },

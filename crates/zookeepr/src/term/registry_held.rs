@@ -14,7 +14,7 @@ use zookeepr_vt::Hooks;
 
 use super::report::{self, Report};
 use super::{Entry, Info, Session, Sink, Terminals, VtEvent, colors, flush_due, lock, owned, program, program_name};
-use crate::agent::harness::Harness;
+use crate::agent::harness::captures_session;
 use crate::agent::relaunch_sys;
 use crate::core::holder::{self as rules, Adopt};
 use crate::core::holder_proto::Screen;
@@ -90,8 +90,8 @@ impl Terminals {
             inner.last_key += 1;
             inner.last_key
         };
-        let codex = matches!(&rec.kind, TermKind::Agent { harness, .. } if harness == Harness::Codex.key());
-        let program = program::adopt(&self.facts, &id, codex, held.pid);
+        let captures = matches!(&rec.kind, TermKind::Agent { harness, .. } if captures_session(harness));
+        let program = program::adopt(&self.facts, &id, captures, held.pid);
         let sink = Arc::new(Report {
             key,
             info: Arc::clone(&info),

@@ -67,20 +67,11 @@ pub fn reported(view: &StatusView) -> bool {
     status.word.is_some() || status.app.is_some() || status.msg.is_some()
 }
 
-/// The harness of a terminal: its record's harness (`agent spawn`), else the OSC 7501 `app` of a hand-typed agent
-/// (PLAN §Agents: `claude-code` → claude, `codex`, `pi`, `omp`/`oh-my-pi` → omp); `None` for a shell or another
-/// program.
-pub fn harness_of(harness: Option<&str>, app: Option<&str>) -> Option<Harness> {
-    if let Some(h) = harness.and_then(Harness::from_id) {
-        return Some(h);
-    }
-    match app? {
-        "claude-code" => Some(Harness::Claude),
-        "codex" => Some(Harness::Codex),
-        "pi" => Some(Harness::Pi),
-        "omp" | "oh-my-pi" => Some(Harness::Omp),
-        _ => None,
-    }
+/// The harness of a terminal: the key its record carries (`harness`: an agent, or a shell tab's hand-typed one),
+/// else the key of the program its status reports (`reported`: `status.harness`, the core's reading of its OSC 7501
+/// `app`); `None` for a shell or another program.
+pub fn harness_of(harness: Option<&str>, reported: Option<&str>) -> Option<Harness> {
+    harness.or(reported).map(Harness::of_key)
 }
 
 /// Whether `status` is in the blocked display state (an unseen error is, D39).
@@ -284,16 +275,14 @@ mod tests {
         );
     }
 
+    /// The record's key, else the key the core read from the status; one the app does not know is still a harness.
     #[test]
-    fn harness_from_the_record_then_the_status_app() {
-        assert_eq!(harness_of(Some("codex"), Some("claude-code")), Some(Harness::Codex));
+    fn harness_from_the_record_then_the_status() {
+        assert_eq!(harness_of(Some("codex"), Some("claude")), Some(Harness::Codex));
         assert_eq!(harness_of(Some("shell"), None), Some(Harness::Shell));
-        assert_eq!(harness_of(Some("nope"), Some("pi")), Some(Harness::Pi));
-        assert_eq!(harness_of(None, Some("claude-code")), Some(Harness::Claude));
-        assert_eq!(harness_of(None, Some("codex")), Some(Harness::Codex));
+        assert_eq!(harness_of(None, Some("claude")), Some(Harness::Claude));
         assert_eq!(harness_of(None, Some("omp")), Some(Harness::Omp));
-        assert_eq!(harness_of(None, Some("oh-my-pi")), Some(Harness::Omp));
-        assert_eq!(harness_of(None, Some("vim")), None);
+        assert_eq!(harness_of(Some("hermes"), Some("pi")), Some(Harness::Other("hermes")));
         assert_eq!(harness_of(None, None), None);
     }
 

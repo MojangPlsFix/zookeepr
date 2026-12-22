@@ -32,18 +32,19 @@ pub(crate) struct Watch {
     programs: Mutex<Programs>,
     /// The records file; `None` keeps them in memory only (not `core serve`).
     file: Option<PathBuf>,
-    /// Whether the terminal is a Codex agent, whose record names its session.
-    codex: bool,
-    /// Where a Codex session id goes: the terminal's sink (weak: the sink holds this watch) and id, set with its
+    /// Whether the terminal is an agent whose record names its session ([`captures_session`](
+    /// crate::agent::harness::captures_session)).
+    captures: bool,
+    /// Where that session id goes: the terminal's sink (weak: the sink holds this watch) and id, set with its
     /// hooks.
     sink: OnceLock<(Weak<dyn Sessions>, TerminalId)>,
-    /// The Codex session id last stored. Held while one is stored, so ids reach the sink in the order the records
+    /// The session id last stored. Held while one is stored, so ids reach the sink in the order the records
     /// changed; never taken with `programs` held (the sink takes the terminal's info, whose holder may be waiting
     /// for `programs`: a prompt's return checks the owners).
     thread: Mutex<Option<String>>,
 }
 
-/// Where a Codex agent's session id goes: the terminal's sink.
+/// Where a captured session id goes: the terminal's sink.
 pub(super) trait Sessions: Send + Sync {
     fn session(&self, terminal: &TerminalId, session: &str);
 }
@@ -77,7 +78,7 @@ fn now_ms() -> u64 {
 pub(super) fn arm(
     facts: &Facts,
     id: &TerminalId,
-    codex: bool,
+    captures: bool,
     rearmed: bool,
     env: &mut Vec<(OsString, OsString)>,
 ) -> Option<Arc<Watch>> {
@@ -92,7 +93,7 @@ pub(super) fn arm(
     // Saved once the program runs ([`Watch::started`]): a start that fails keeps the records of the last run. A
     // newer build's file stays as it is: this run's records are kept in memory only.
     let file = path(facts, id).filter(|file| !newer(file));
-    Some(Watch::new(Programs::new(token, user, rearmed), file, codex))
+    Some(Watch::new(Programs::new(token, user, rearmed), file, captures))
 }
 
 /// Checks `watch`'s owners now and, while one seen gone is in its grace, arms terminal `key`'s timer for the next
@@ -108,7 +109,7 @@ pub(super) fn check(watch: &Watch, host: &dyn Host, key: u64, pending: Option<In
 /// file removed, unless a newer build wrote it) when there is none, it is not private, its user is not this
 /// daemon's or its root is no longer that process. The resume that started the terminal has recovered ([`crate::core::holder::settle_adopted`]: the
 /// early window's timer went with the old core), so a later loss resumes its records again.
-pub(super) fn adopt(facts: &Facts, id: &TerminalId, codex: bool, pid: u32) -> Option<Arc<Watch>> {
+pub(super) fn adopt(facts: &Facts, id: &TerminalId, captures: bool, pid: u32) -> Option<Arc<Watch>> {
     let file = path(facts, id)?;
     let programs = read(&file);
     let valid = programs.filter(|programs| {
@@ -123,7 +124,7 @@ pub(super) fn adopt(facts: &Facts, id: &TerminalId, codex: bool, pid: u32) -> Op
         remove(&file);
         return None;
     };
-    let watch = Watch::new(programs, Some(file), codex);
+    let watch = Watch::new(programs, Some(file), captures);
     watch.settle();
     Some(watch)
 }
@@ -232,11 +233,11 @@ impl Terminals {
 }
 
 impl Watch {
-    fn new(programs: Programs, file: Option<PathBuf>, codex: bool) -> Arc<Watch> {
+    fn new(programs: Programs, file: Option<PathBuf>, captures: bool) -> Arc<Watch> {
         Arc::new(Watch {
             programs: Mutex::new(programs),
             file,
-            codex,
+            captures,
             sink: OnceLock::new(),
             thread: Mutex::new(None),
         })
@@ -278,7 +279,7 @@ impl Watch {
             // The root is saved with the token: an adopting core checks it.
             self.save(&mut programs);
         }
-        self.codex_thread();
+        self.capture_session();
     }
 
     /// A report from the terminal, applied under its lock so records change in report order.
@@ -296,12 +297,12 @@ impl Watch {
             }
             self.save(&mut programs);
         }
-        self.codex_thread();
+        self.capture_session();
     }
 
-    /// A Codex agent's chosen record names its session: stored when it changed.
-    fn codex_thread(&self) {
-        let Some((sink, id)) = self.sink.get().filter(|_| self.codex) else {
+    /// The chosen record of a capturing agent names its session: stored when it changed.
+    fn capture_session(&self) {
+        let Some((sink, id)) = self.sink.get().filter(|_| self.captures) else {
             return;
         };
         let mut stored = lock(&self.thread);

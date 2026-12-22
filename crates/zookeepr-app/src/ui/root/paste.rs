@@ -8,11 +8,13 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Task, Window};
 use zookeepr_proto::terminal::PUT_FILE_MAX;
 
+use super::status::tab_harness;
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::ui::terminal_view::{ClipImage, TerminalEvent};
 use crate::vm::paste::{self, PasteTarget, uploads::Uploads};
 use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::tabs::Harness;
 
 /// The notice an image paste shows while its put takes longer than [`SENDING_AFTER`].
 pub(super) const SENDING: &str = "Sending image…";
@@ -31,8 +33,7 @@ fn targets(s: &Session) -> HashMap<String, PasteTarget> {
         let root = automount_root(conn);
         let takes_files = conn.takes_files();
         for t in &conn.terminals {
-            let app = t.status.as_ref().and_then(|s| s.status.app.as_deref());
-            let harness = paste::harness_of(t.harness.as_deref(), app);
+            let harness = Some(tab_harness(t)).filter(|h| *h != Harness::Shell);
             let target = PasteTarget::new(&t.env, shell, cfg!(windows), root, harness, takes_files);
             out.insert(t.id.as_str().to_owned(), target);
         }

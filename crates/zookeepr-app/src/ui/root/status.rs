@@ -25,8 +25,8 @@ pub(super) fn tab_status(t: &TerminalInfo) -> Option<TabStatus> {
 
 /// The harness a terminal runs (its icon and name); a shell without one.
 pub(super) fn tab_harness(t: &TerminalInfo) -> Harness {
-    let app = t.status.as_ref().and_then(|s| s.status.app.as_deref());
-    status_vm::harness_of(t.harness.as_deref(), app).unwrap_or(Harness::Shell)
+    let reported = t.status.as_ref().and_then(|s| s.status.harness.as_deref());
+    status_vm::harness_of(t.harness.as_deref(), reported).unwrap_or(Harness::Shell)
 }
 
 /// The agent's status message.

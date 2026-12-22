@@ -17,7 +17,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
 
 use super::program::Identity;
-use crate::agent::harness::Harness;
+use crate::agent::harness::{Harness, Unrecorded};
 use crate::agent::launch::Kind;
 
 /// `stopped` reasons of terminals that do not come back.
@@ -37,8 +37,8 @@ pub enum Respawn {
     Shell { cwd: String },
     /// A login shell in `cwd` in place of `command`, which is not run again.
     Command { cwd: String, command: String },
-    /// `harness`'s resume of `session` (the latest session in `cwd`, its worktree, when `None`: Codex only), in
-    /// `cwd`.
+    /// `harness`'s resume of `session` (`None`: what its [`Unrecorded`] says, a new session or the latest one in
+    /// `cwd`, its worktree), in `cwd`.
     Agent {
         harness: Harness,
         session: Option<String>,
@@ -76,8 +76,8 @@ impl Respawn {
 
 /// How a [`Respawn::Agent`] with the stored `session` starts (Agent decisions 2026-12-21, retest 5): through its harness's
 /// resume of that id while its session file is there (`on_disk` `Some(true)`) or zookeepr cannot tell (`None`);
-/// as a fresh session when the file is gone (`Some(false)`); without an id, Codex's latest session in the worktree
-/// (D40). Claude's caller selects a fresh session when its id is empty.
+/// as a fresh session when the file is gone (`Some(false)`); without an id, the latest session in the worktree
+/// (D40). The caller of an [`Unrecorded::Fresh`] harness selects a fresh session itself.
 pub fn agent_start(session: Option<&str>, on_disk: Option<bool>) -> Kind<'_> {
     match (session, on_disk) {
         (Some(_), Some(false)) => Kind::New { prompt: None },
@@ -224,11 +224,11 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
             let Some(harness) = Harness::from_key(harness) else {
                 return Decision::Stop(SESSION_INVALID);
             };
-            let (session, cwds) = match (harness, session_id.as_str()) {
+            let (session, cwds) = match (session_id.as_str(), harness.unrecorded()) {
                 // A guess is made in the worktree, keeping two panes off one guessed session.
-                (Harness::Codex, "") => (None, [Some(worktree), None]),
-                (Harness::Claude, "") => (None, [start, Some(worktree)]),
-                (_, id) if is_uuid(id) => (Some(id.to_owned()), [start, Some(worktree)]),
+                ("", Unrecorded::Latest) => (None, [Some(worktree), None]),
+                ("", Unrecorded::Fresh) => (None, [start, Some(worktree)]),
+                (id, _) if is_uuid(id) => (Some(id.to_owned()), [start, Some(worktree)]),
                 _ => return Decision::Stop(SESSION_INVALID),
             };
             let Some(cwd) = cwds.into_iter().flatten().find(|p| world.is_dir(p)) else {
@@ -309,12 +309,13 @@ pub fn resumable(rec: &TerminalRec, with_safe_mode: bool) -> bool {
     }
 }
 
-/// The worktree a Codex agent without a captured id would guess its session in (`resume --last`); `None` for
+/// The worktree an agent without a session id would guess its session in ([`Unrecorded::Latest`]); `None` for
 /// every other terminal.
 fn guess_scope(rec: &TerminalRec) -> Option<&str> {
     match &rec.kind {
         TermKind::Agent { harness, session_id }
-            if session_id.is_empty() && Harness::from_key(harness) == Some(Harness::Codex) =>
+            if session_id.is_empty()
+                && Harness::from_key(harness).is_some_and(|h| h.unrecorded() == Unrecorded::Latest) =>
         {
             Some(rec.worktree.as_str())
         }

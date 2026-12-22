@@ -12,7 +12,6 @@
 use unicode_segmentation::UnicodeSegmentation;
 use zookeepr_proto::text::hidden;
 
-use crate::icons::Icon;
 use crate::vm::rail::{Tone, Tooltip};
 
 // Metrics (`ui-spec [metrics.strip]`, `[metrics]`, `[limits]`; logical px at scale 1).
@@ -59,7 +58,7 @@ pub const TOOLTIP_CLOSE: &str = "Close";
 /// `copy.palette_rename_tab_path`: the palette step of `tab.rename` (AC-TABS-23).
 pub const RENAME_TAB_PATH: &str = "Rename tab ›";
 
-/// What a tab runs: its icon, its fallback name and its new-tab chooser entry.
+/// What a tab runs: its icon, its fallback name and its new-tab chooser entry ([`harness`] has how each shows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Harness {
     Shell,
@@ -67,54 +66,8 @@ pub enum Harness {
     Codex,
     Omp,
     Pi,
-}
-
-impl Harness {
-    /// Chooser order (PLAN §Tab strip: Shell, Claude Code, Codex, omp, Pi).
-    pub const ALL: [Harness; 5] = [
-        Harness::Shell,
-        Harness::Claude,
-        Harness::Codex,
-        Harness::Omp,
-        Harness::Pi,
-    ];
-
-    /// The wire and `ui-spec [icons]` key.
-    pub const fn id(self) -> &'static str {
-        match self {
-            Harness::Shell => "shell",
-            Harness::Claude => "claude",
-            Harness::Codex => "codex",
-            Harness::Omp => "omp",
-            Harness::Pi => "pi",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Harness> {
-        Harness::ALL.into_iter().find(|h| h.id() == id)
-    }
-
-    /// `ui-spec [icons]`: the asset keyed by the harness id.
-    pub const fn icon(self) -> Icon {
-        match self {
-            Harness::Shell => Icon::Shell,
-            Harness::Claude => Icon::Claude,
-            Harness::Codex => Icon::Codex,
-            Harness::Omp => Icon::Omp,
-            Harness::Pi => Icon::Pi,
-        }
-    }
-
-    /// `ui-spec [copy] harness_names`.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Harness::Shell => "Shell",
-            Harness::Claude => "Claude Code",
-            Harness::Codex => "Codex",
-            Harness::Omp => "omp",
-            Harness::Pi => "Pi",
-        }
-    }
+    /// A harness the app has no presentation of, by its key.
+    Other(&'static str),
 }
 
 /// The agent state a tab's status glyph shows (D27, R10). A tab without an agent has none (AC-TABS-12).
@@ -182,11 +135,17 @@ pub const M1_CHOOSER: [ChooserEntry; 1] = [ChooserEntry {
 }];
 
 /// The new-tab chooser's entries (AC-TABS-21): the shell and each harness the core reports on PATH
-/// (`welcome.harnesses`, `core.status`), in chooser order. A program that is not on PATH has no entry.
+/// (`welcome.harnesses`, `core.status`), in chooser order, those the app has no presentation of last. A program that
+/// is not on PATH has no entry.
 pub fn chooser_entries(harnesses: &[String]) -> Vec<ChooserEntry> {
-    Harness::ALL
-        .into_iter()
-        .filter(|h| available(*h, harnesses))
+    let built_in = Harness::ALL.into_iter().filter(|h| available(*h, harnesses));
+    // A key no core described (none sends one) has no entry.
+    let others = harnesses
+        .iter()
+        .filter_map(|key| Harness::from_id(key))
+        .filter(|h| matches!(h, Harness::Other(_)));
+    built_in
+        .chain(others)
         .map(|harness| ChooserEntry { harness, on_path: true })
         .collect()
 }
@@ -277,6 +236,8 @@ pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[
     }
 }
 
+#[path = "tabs/harness.rs"]
+mod harness;
 #[path = "tabs/layout.rs"]
 mod layout;
 #[path = "tabs/pending.rs"]
