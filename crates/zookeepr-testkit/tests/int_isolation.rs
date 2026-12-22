@@ -156,6 +156,17 @@ fn sentinel_home_untouched_by_daemon_cli_and_deploy() {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), v.display().to_string()))
         .collect();
+    // The distro's own default instance, as a real install leaves it: the fingerprint below holds it unchanged.
+    let default_state = fake_home.join(".local/share/zookeepr/state");
+    let sealed = default_state
+        .ancestors()
+        .find(|dir| dir.is_dir())
+        .expect("the fake HOME");
+    let mode = fs::metadata(sealed).expect("stat").permissions();
+    fs::set_permissions(sealed, fs::Permissions::from_mode(0o700)).expect("unseal");
+    fs::create_dir_all(&default_state).expect("default state");
+    fs::write(default_state.join("workspace.json"), "{}").expect("default workspace");
+    fs::set_permissions(sealed, mode).expect("seal");
     let audit = FsAudit::install(&inst);
     let home_names = names(&fake_home);
     let before: Vec<(PathBuf, Vec<String>)> = [fake_home.clone(), outside]
@@ -267,6 +278,19 @@ fn sentinel_home_untouched_by_daemon_cli_and_deploy() {
         deployed,
         "the daemon runs the deployed binary, not a second copy"
     );
+    // AC-WSL-31: connect as the app's bridge does and run a terminal in the isolated instance.
+    let mut bridge = Command::new(&wsl_traced);
+    bridge
+        .args(["core", "connect"])
+        .env_clear()
+        .envs(wsl_env.iter().map(|(k, v)| (k, v)));
+    let mut app = TestApp::connect_with(&inst, bridge, "app");
+    let id = app.terminal(&["sh", "-c", "echo ran-here; exec cat"], Some(&folder));
+    wait_for("the isolated terminal's output", PATIENCE, || {
+        app.read(&id, 20).to_string().contains("ran-here").then_some(())
+    });
+    app.ok("terminal.close", json!({"id": id, "force": true}));
+    drop(app);
     let (code, stopped) = traced_run(&["core", "stop"]);
     assert_eq!(code, 0, "{stopped}");
 

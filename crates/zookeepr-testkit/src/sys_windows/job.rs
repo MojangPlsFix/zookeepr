@@ -24,6 +24,13 @@ pub fn breakaway_ok_job() -> io::Result<OwnedHandle> {
     job(None, JOB_OBJECT_LIMIT_BREAKAWAY_OK)
 }
 
+/// A new unnamed Job Object that kills its members on close and allows breakaway: the job `zookeepr-app` puts its
+/// bridges in, for a test that plays the launcher (AC-CORE-30).
+pub fn app_job() -> io::Result<OwnedHandle> {
+    use windows_sys::Win32::System::JobObjects::{JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
+    job(None, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+}
+
 /// A new Job Object, named `name` when given, with the limit flags `flags`.
 fn job(name: Option<&str>, flags: u32) -> io::Result<OwnedHandle> {
     use windows_sys::Win32::System::JobObjects::{

@@ -22,9 +22,7 @@ AC-PTY-26 partial  # [3] No test asserts that the recorded command line of the s
 
 # ---- Data loss
 AC-PKG-29 partial  # [8] Unproven in the shown code: Linux scrubbing of ZOOKEEPR_HOME/STATE_DIR, the purge without --force from another instance and the systemd-run detachment, and the Windows native-call environment, instance-scoped -Purge and stopping the app (with the interactive prompt) under -Purge.
-AC-WSL-10 partial  # [8] Unproven: the daemon being alive 5 s after GUI termination, survival of the WSL keeper and a PTY child, a direct IsProcessInJob(daemon, app_job) false check (only implied by survival), and the recorded manual launcher matrix.
-AC-WSL-31 partial  # [6] Nothing shown asserts that the spawned keeper's argv carries the instance's ZOOKEEPR_HOME, or that the default $HOME/.local/share/zookeepr is unchanged after a connect and terminal run (it is checked only after deploy).
-AC-CORE-30 partial  # [4] Nothing asserts that the daemon is outside the job, that the bridge process is gone within 1 s (the bound is 2 s), or that core status shows live_terminals:1 after the job closes.
+AC-WSL-10 partial  # [3] The manual launcher matrix (Explorer, Windows Terminal, VS Code) is not recorded.
 
 # ---- Correctness
 AC-CORE-27 partial  # [7] Unproven: the /run/user/$UID probe path (systemd_manager_detection asserts an XDG_RUNTIME_DIR-derived path, contrary to the criterion), the systemd-run unit under XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir, and daemon survival after SIGHUP to the launching CLI's process group.
