@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.2] - 2026-12-21
+## [0.1.0-alpha.2] - 2026-12-22
 
 First public alpha for Windows x64 (with WSL) and Linux x86_64. zookeepr groups Claude Code, Codex, omp
 and Pi by project and git worktree, shows which agents need input, and keeps terminals running across core updates.

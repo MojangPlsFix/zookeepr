@@ -474,15 +474,28 @@ os.waitpid(pid, 0)'
         bad "systemd-run: $(cat "$home/systemd-run.log" 2>/dev/null)"
     [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] || bad "core stop under systemd: $(cat "$home/stop.log" 2>/dev/null)"
     rm -rf "$home/rt" "$home/bin-stub/systemd-run"
-    # A plain uninstall with --force detaches too, and keeps the data.
+    # A plain uninstall with --force detaches too, and keeps the data; nothing goes while a core still runs.
     rm -f "$home/stop.log"
-    run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
+    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "reinstall failed"; return; }
     mkdir -p "$terminal_bin" "$versioned"
     stub_core
+    local lock=$home/.local/state/zookeepr/core.lock core log _
+    ( exec 9>>"$lock"; flock 9; exec sleep 30 ) &
+    core=$!
+    for _ in $(seq 100); do flock -n "$lock" true 2>/dev/null || break; sleep 0.05; done
+    out=$(in_terminal "$versioned" --uninstall --force 2>&1) || bad "uninstall --force under a running core did not detach: $out"
+    log=$(sed -n 's/.*(log: \(.*\)).*/\1/p' <<<"$out")
+    for _ in $(seq 100); do grep -q 'core still runs' "$log" 2>/dev/null && break; sleep 0.05; done
+    grep -q 'core still runs' "$log" || bad "the detached uninstall does not say a core runs: $(cat "$log")"
+    kill "$core" 2>/dev/null || true
+    wait "$core" 2>/dev/null || true
+    [[ -e $dest/bin/zookeepr && -L $home/.local/bin/zookeepr ]] || bad "the detached uninstall removed something under a running core"
+    rm -f "$home/stop.log"
     out=$(in_terminal "$versioned" --uninstall --force 2>&1) || bad "uninstall --force in its own terminal failed: $out"
     grep -q 'uninstall finishes on its own' <<<"$out" || bad "uninstall --force did not detach: $out"
     unhooked() { local _; for _ in $(seq 100); do [[ -e $dest/bin ]] || return 0; sleep 0.05; done; return 1; }
     unhooked || bad "uninstall --force left the binaries"
+    [[ ! -L $home/.local/bin/zookeepr ]] || bad "uninstall --force left the links"
     [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] || bad "detached plain uninstall: $(cat "$home/stop.log" 2>/dev/null)"
     [[ -d $terminal_bin && -d $versioned ]] || bad "a plain uninstall removed data"
     # A terminal of another instance (a dev build's) is not ended: no --force needed, and its core is left alone.

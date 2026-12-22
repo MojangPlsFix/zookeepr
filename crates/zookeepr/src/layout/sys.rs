@@ -119,7 +119,7 @@ pub fn current_platform() -> Platform {
 }
 
 /// Resolves this process's layout from its env, working directory and the real filesystem, in the run dir the instance
-/// runs in ([`in_use`]). Creates nothing.
+/// runs in ([`in_use`]). Creates nothing; the records of PTY holders that are gone may be forgotten.
 pub fn resolve_current() -> Result<Layout, LayoutError> {
     let env = process_env()?;
     let cwd = std::env::current_dir()

@@ -119,8 +119,9 @@ where
                 return print(&Err(err));
             }
             let caller = outcome::caller(terminal.as_deref(), cwd.as_deref());
-            let outcome = std::env::current_exe()
-                .map_err(|err| ErrorBody::new(ErrorCode::Unavailable, format!("cannot locate zookeepr: {err}")))
+            let argv0 = std::env::args_os().next();
+            let outcome = crate::serving::own_exe(std::env::current_exe(), argv0.as_ref(), None)
+                .ok_or_else(|| ErrorBody::new(ErrorCode::Unavailable, "cannot locate zookeepr's executable"))
                 .and_then(|exe| session::call(&layout, &call, caller, &exe));
             print(&outcome)
         }
