@@ -106,6 +106,7 @@ impl EnvConn {
         self.ops.clear();
         self.streams.clear();
         self.attaching.clear();
+        self.versions.lost();
         self.state.lost(now);
         let mut updates = vec![
             Update::Lost {
@@ -264,6 +265,7 @@ impl EnvConn {
                         call,
                         result: Err(err.message),
                     }],
+                    Pending::Harness(call) => self.harness_answer(call, Err(err.message)),
                     Pending::PutFile { terminal } => vec![Update::FilePut {
                         terminal,
                         result: Err(err.message),
@@ -465,6 +467,7 @@ impl EnvConn {
                     message: e.to_string(),
                 }],
             },
+            Pending::Harness(call) => self.harness_answer(call, Ok(value)),
             Pending::Skill(call) => vec![Update::Skill {
                 call,
                 result: serde_json::from_value(value).map_err(|e| format!("skill reply: {e}")),

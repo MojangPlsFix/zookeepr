@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "harness": "claude",
+      "source": "https://downloads.claude.ai/claude-code-releases/latest",
+      "latest": "2.1.355",
+      "at_ms": 1797930000000,
+      "tried_ms": 1797930000000
+    },
+    {
+      "harness": "omp",
+      "source": "https://registry.npmjs.org/-/package/@oh-my-pi/pi-coding-agent/dist-tags#latest",
+      "at_ms": 0,
+      "tried_ms": 1797930000000
+    }
+  ]
+}

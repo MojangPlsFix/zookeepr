@@ -6,11 +6,13 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::ids::OpId;
 use zookeepr_proto::msg::{DaemonMsg, Reply};
+use zookeepr_proto::update::{AGENT_UPDATE, AgentUpdated};
 
 pub const EXIT_OK: i32 = 0;
 /// A command error, including a method deadline (`timeout`).
@@ -61,6 +63,32 @@ pub fn envelope(outcome: &Result<Value, ErrorBody>) -> Value {
                 error["hint"] = Value::String(hint.clone());
             }
             json!({"ok": false, "error": error})
+        }
+    }
+}
+
+/// Why an answered request still failed: the updates of `agent update` that were refused or failed, one with its own
+/// error, several as `update_failed`. The rows stay in the envelope's `result`.
+pub fn failed_updates(method: &str, result: &Value) -> Option<ErrorBody> {
+    if method != AGENT_UPDATE {
+        return None;
+    }
+    let done = AgentUpdated::deserialize(result).ok()?;
+    let failed: Vec<&ErrorBody> = done.results.iter().filter_map(|row| row.error.as_ref()).collect();
+    match failed[..] {
+        [] => None,
+        [error] => Some(error.clone()),
+        _ => {
+            let messages: Vec<&str> = failed.iter().map(|error| error.message.as_str()).collect();
+            Some(ErrorBody::new(
+                ErrorCode::UpdateFailed,
+                format!(
+                    "{} of {} updates failed: {}",
+                    failed.len(),
+                    done.results.len(),
+                    messages.join("; ")
+                ),
+            ))
         }
     }
 }

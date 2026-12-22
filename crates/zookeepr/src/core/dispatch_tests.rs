@@ -242,7 +242,7 @@ fn table_routes_exactly_the_skeleton_methods() {
         Some(Method::UsageClaudeStatusline)
     );
     assert_eq!(Method::route("agent.report_session"), Some(Method::AgentReportSession));
-    assert_eq!(METHODS.len(), 53);
+    assert_eq!(METHODS.len(), 55);
 }
 
 #[test]

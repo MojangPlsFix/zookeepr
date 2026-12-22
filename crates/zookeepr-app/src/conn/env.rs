@@ -33,6 +33,7 @@ use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
+use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::status_pace::StatusPacer;
 use crate::vm::upgrade::Upgrade;
@@ -60,6 +61,7 @@ pub const WORKTREE_HIDE: &str = "worktree.hide";
 
 mod exited;
 mod features;
+mod harnesses;
 mod incoming;
 mod lenient;
 mod projects;
@@ -157,6 +159,8 @@ enum Pending {
     ResumeAll,
     /// `skill.*` of the Agent skills page, answered as [`Update::Skill`].
     Skill(SkillCall),
+    /// `agent.versions` or `agent.update`, answered as [`Update::Versions`].
+    Harness(harnesses::HarnessCall),
     /// `usage.refresh {}` (a long operation), answered as [`Update::Usage`].
     UsageRefresh,
     /// `terminal.put_file` of an image pasted into `terminal`, answered as [`Update::FilePut`].
@@ -307,6 +311,8 @@ pub enum Update {
         call: SkillCall,
         result: Result<SkillStatus, String>,
     },
+    /// [`EnvConn::versions`] changed.
+    Versions,
     /// The image pasted into `terminal` was written on its machine (the path), or not (why); also when the link
     /// ended before the answer.
     FilePut {
@@ -367,6 +373,8 @@ pub struct EnvConn {
     pub display: Display,
     /// The core's usage readings (M4.U2).
     pub usage: UsageStore,
+    /// The harnesses' versions, once asked for ([`EnvConn::read_versions`]).
+    pub versions: HarnessVersions,
 }
 
 impl EnvConn {
@@ -399,6 +407,7 @@ impl EnvConn {
             settings,
             display,
             usage: UsageStore::default(),
+            versions: HarnessVersions::default(),
         }
     }
 

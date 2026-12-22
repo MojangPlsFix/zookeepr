@@ -20,5 +20,6 @@ pub mod statefile;
 pub mod terminal;
 pub mod text;
 pub mod unknown;
+pub mod update;
 pub mod usage;
 pub mod worktree;

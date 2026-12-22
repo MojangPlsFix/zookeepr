@@ -72,6 +72,18 @@ impl Respawn {
             Respawn::Agent { .. } | Respawn::Typed { .. } | Respawn::Reported { .. }
         )
     }
+
+    /// The harness it starts, when it is one: a reported command's is the tab's, else the one its program is.
+    pub fn harness(&self) -> Option<Harness> {
+        match self {
+            Respawn::Shell { .. } | Respawn::Command { .. } => None,
+            Respawn::Agent { harness, .. } | Respawn::Typed { harness, .. } => Some(*harness),
+            Respawn::Reported { harness, argv, .. } => harness.or_else(|| {
+                let program = argv.first()?.rsplit(['/', '\\']).next()?;
+                Harness::from_key(program.strip_suffix(".exe").unwrap_or(program))
+            }),
+        }
+    }
 }
 
 /// How a [`Respawn::Agent`] with the stored `session` starts (Agent decisions 2026-12-21, retest 5): through its harness's

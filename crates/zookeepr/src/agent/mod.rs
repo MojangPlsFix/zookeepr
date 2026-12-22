@@ -14,4 +14,5 @@ pub mod rows;
 mod scratch;
 pub mod sys;
 pub mod typed;
+pub mod update;
 pub mod wait;

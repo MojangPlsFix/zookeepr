@@ -111,7 +111,10 @@ fn guide_covers_verbs_codes_and_rules() {
         ("worktree", &["list", "current", "create", "rename", "move", "remove"]),
         ("group", &["create", "rename", "remove"]),
         ("terminal", &["new", "list", "send", "read", "close"]),
-        ("agent", &["spawn", "list", "send", "output", "wait", "resume"]),
+        (
+            "agent",
+            &["spawn", "list", "send", "output", "wait", "resume", "update"],
+        ),
         ("notify", &[]),
         ("skill", &["install", "remove"]),
         ("core", &["status", "stop", "restart"]),

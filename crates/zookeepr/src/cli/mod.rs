@@ -27,8 +27,17 @@ use outcome::{EXIT_OK, EXIT_TRANSPORT, EXIT_USAGE};
 
 /// Writes the envelope of `outcome` to stdout and returns its exit code.
 fn print(outcome: &Result<Value, ErrorBody>) -> i32 {
+    print_with(outcome, None)
+}
+
+/// [`print`], an error with the `result` it still has (the rows of `agent update` when one failed).
+fn print_with(outcome: &Result<Value, ErrorBody>, result: Option<&Value>) -> i32 {
+    let mut envelope = outcome::envelope(outcome);
+    if let Some(result) = result {
+        envelope["result"] = result.clone();
+    }
     let stdout = std::io::stdout();
-    let text = outcome::render(&outcome::envelope(outcome), stdout.is_terminal());
+    let text = outcome::render(&envelope, stdout.is_terminal());
     // A closed stdout leaves only the exit code to report with.
     let _ = stdout.lock().write_all(text.as_bytes());
     outcome::exit_code(outcome)
@@ -123,6 +132,11 @@ where
             let outcome = crate::serving::own_exe(std::env::current_exe(), argv0.as_ref(), None)
                 .ok_or_else(|| ErrorBody::new(ErrorCode::Unavailable, "cannot locate zookeepr's executable"))
                 .and_then(|exe| session::call(&layout, &call, caller, &exe));
+            if let Ok(result) = &outcome
+                && let Some(failed) = outcome::failed_updates(call.method, result)
+            {
+                return print_with(&Err(failed), Some(result));
+            }
             print(&outcome)
         }
         Plan::Guide => EXIT_OK,
@@ -204,6 +218,19 @@ mod tests {
             Duration::from_secs(12)
         );
         assert_eq!(deadline_for(&call("agent.wait", json!({}))), Duration::from_secs(115));
+        // The daemon runs one updater after the other, each at most 10 min.
+        for (params, minutes) in [
+            (json!({"harnesses": ["pi"]}), 10),
+            (json!({"harnesses": ["pi", "omp"]}), 20),
+            (json!({"all": true}), 40),
+        ] {
+            let deadline = deadline_for(&call("agent.update", params));
+            assert!(deadline > Duration::from_secs(minutes * 60), "{deadline:?}");
+        }
+        assert_eq!(
+            deadline_for(&call("agent.versions", json!({}))),
+            Duration::from_secs(45)
+        );
         // The daemon cuts a longer timeout to 600 s.
         assert_eq!(
             deadline_for(&call("agent.wait", json!({"timeout_s": 600}))),

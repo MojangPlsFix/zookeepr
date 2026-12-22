@@ -14,11 +14,11 @@ use super::{ExecError, ExecOutput, ExecRequest, MAX_CONCURRENT, WORKERS};
 
 /// How long pipe readers get to hit EOF after the child is gone before stragglers (grandchildren holding
 /// the pipe) are killed with the group.
-const PIPE_GRACE: Duration = Duration::from_millis(200);
+pub(super) const PIPE_GRACE: Duration = Duration::from_millis(200);
 /// How long readers get after the group kill; a process that escaped the group keeps its pipe and is abandoned.
-const PIPE_FINAL: Duration = Duration::from_millis(500);
+pub(super) const PIPE_FINAL: Duration = Duration::from_millis(500);
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -165,17 +165,22 @@ fn command(req: &ExecRequest) -> Command {
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
+    detached(&mut cmd);
+    cmd
+}
+
+/// Keeps `cmd` off the daemon's terminal and, on Windows, from opening a console window.
+pub(super) fn detached(cmd: &mut Command) {
     // Own session, so its own process group (a timeout kills grandchildren too) and no controlling terminal (a
     // shell started interactive, as the login-shell probe does, cannot stop on taking the daemon's terminal).
     #[cfg(unix)]
-    crate::pty::sys_new_session(&mut cmd);
+    crate::pty::sys_new_session(cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd
 }
 
 /// Kill the child and, on Unix, everything left in its process group.
@@ -302,7 +307,7 @@ fn execute(req: &ExecRequest) -> Result<ExecOutput, ExecError> {
 
 /// Wait up to `total` for readers to finish (or disconnect, meaning they never started), removing each
 /// one that did. `true` when none remain.
-fn drain(readers: &mut Vec<&Receiver<()>>, total: Duration) -> bool {
+pub(super) fn drain(readers: &mut Vec<&Receiver<()>>, total: Duration) -> bool {
     let deadline = Instant::now() + total;
     while let Some(r) = readers.last() {
         let left = deadline.saturating_duration_since(Instant::now());

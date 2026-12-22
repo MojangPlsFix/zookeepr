@@ -160,6 +160,8 @@ pub enum Cmd {
         args: Vec<String>,
     },
     Exit(i32),
+    /// `<harness> --version` reports this from now on: what an updater does.
+    Version(String),
     KillSelf(String),
 }
 
@@ -257,6 +259,7 @@ pub fn parse_line(line: &str) -> Result<Option<Cmd>, String> {
             }
         }
         ("exit", _) => Cmd::Exit(num(rest.first(), "exit")?),
+        ("version", _) => Cmd::Version(one(rest, "version")?),
         ("kill-self", _) => Cmd::KillSelf(one(rest, "kill-self")?),
         _ => return Err(format!("unknown command {trimmed:?}")),
     };
@@ -550,6 +553,7 @@ mod tests {
         );
         assert_eq!(p("exit 7"), Cmd::Exit(7));
         assert_eq!(p("exit -1"), Cmd::Exit(-1));
+        assert_eq!(p("version 1.2.0"), Cmd::Version("1.2.0".to_owned()));
         assert_eq!(p("kill-self TERM"), Cmd::KillSelf("TERM".to_owned()));
         for bad in [
             "exit",

@@ -24,6 +24,7 @@ use super::keeper::Shell;
 use super::platform::{self, Listener, PathKind};
 use super::resumer::Resumer;
 use crate::agent::sys::Agents;
+use crate::agent::update::sys::Service as Updates;
 use crate::core::app;
 use crate::core::dispatch::StopKind;
 use crate::core::info::DaemonInfo;
@@ -175,6 +176,8 @@ pub(crate) struct Shared {
     pub(crate) usage: Arc<Usage>,
     /// The harness session hooks (D41).
     pub(crate) hooks: hooks::Hooks,
+    /// The harnesses' versions and updates.
+    pub(crate) updates: Updates,
 }
 
 impl Shared {
@@ -222,6 +225,7 @@ impl Shared {
             resumer,
             usage,
             hooks,
+            updates: Updates::default(),
         }
     }
 
@@ -604,6 +608,11 @@ impl Server {
         Arc::clone(&self.shared.holds)
     }
 
+    /// The harnesses' versions and updates.
+    pub fn updates(&self) -> &Updates {
+        &self.shared.updates
+    }
+
     /// Registers the usage providers this daemon runs (the credential roots of its layout).
     pub fn register_usage(&self, providers: crate::usage::provider::Providers) {
         self.shared.usage.register(providers);
@@ -614,6 +623,7 @@ impl Server {
         self.shared.git.stop();
         self.shared.usage.stop();
         self.shared.usage.flush();
+        self.shared.updates.close();
         self.shared.terminals.close_starts();
         self.shared.resumer.close();
         // A server dropped without a daemon drain (tests) still leaves no program running.

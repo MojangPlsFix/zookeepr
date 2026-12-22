@@ -195,6 +195,7 @@ script = "idle.zkfake"                # log, then block on ctl until EOF or a si
 | `wait input <bytes>` | raw mode; blocks until these bytes arrive on stdin |
 | `wait signal <SIG>` | blocks until the signal arrives (Windows: the console event standing in for it, `INT` = Ctrl+C, `TERM`/`HUP` = console close) |
 | `cli <args…>` | runs `zookeepr <args>` found on `PATH` **inside the PTY**, as an agent would. Appends `{argv, exit, stdout, stderr, ms}` to `<h>/fake/<pid>.cli.jsonl` |
+| `version <x.y.z>` | `<harness> --version` reports it from now on (a fake updater: a `[[launch]]` with `argv = ["update"]`) |
 | `spawn-child [--setsid] [--ignore-hup] zk-test-block <pipe>` | starts a descendant for tree-kill and escape tests |
 | `exit <code>` / `kill-self <SIG>` | ends the run |
 
@@ -297,7 +298,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 |---|---|---|
 | `<h>/test/bootstrap.toml` passthrough; direct `core serve` | AC-CORE-47, conventions | every int/e2e |
 | `ZOOKEEPR_TEST_FAULT=<point>` (`store.after_tmp`, `store.after_bak`, `store.mid_replace`, `store.before_dirsync`, `spawn.after_first`, `connect.eperm`, `proto.reject`, `send.overflow`: the first `terminal.send` of the run is refused with `input_overflow` before anything is written, AC-CLI-23), `ZOOKEEPR_TEST_CLIENT_QUEUE_CAP`, `ZOOKEEPR_TEST_PROTO`; wire `test.screen_dump`. `connect.eperm` makes the connect fail with `EPERM` (AC-CLI-05); `proto.reject` is the forced rejection | `acceptance/core.md`, `acceptance/agents-cli.md` | INT-02/03/05, E2E-03/06/11/16/17 |
-| Fixture HTTP transport `<h>/test/http.json` + `http-requests.jsonl`; `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` (shortened HTTP timeout); HOLD point `usage.after_provider` (hold after provider completion) | `acceptance/usage-build.md` | E2E-10, INT-14 |
+| Fixture HTTP transport `<h>/test/http.json` + `http-requests.jsonl`; `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` (shortened HTTP timeout); its `published` key answers the harnesses' publishers by address (`tests/agent_update.rs`, with `ZOOKEEPR_TEST_UPDATE_TIMEOUT_MS`, the shortened updater time); HOLD point `usage.after_provider` (hold after provider completion) | `acceptance/usage-build.md` | E2E-10, INT-14 |
 | `ZOOKEEPR_TEST_INTEROP_LAUNCHER` (fake interop launcher); `ZOOKEEPR_TEST_REGISTRY_FILE` (registry reader); `ZOOKEEPR_TEST_SPAWN_LOG` (spawn recorder); `ZOOKEEPR_TEST_PROC_ROOT` (`/proc` read counter) | `acceptance/terminal-wsl.md` | INT-13, E2E-15, INT-09 |
 | `ZOOKEEPR_TEST_CLOCK=virtual` + wire `test.clock {advance_ms}`. It also covers idle exit; there is no `ZOOKEEPR_TEST_IDLE_MS` | §2.8 | most journeys |
 | `ZOOKEEPR_TEST_BOOT_ID_FILE` | §2.8 | E2E-05, INT-08 |

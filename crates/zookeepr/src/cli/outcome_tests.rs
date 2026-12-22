@@ -6,7 +6,7 @@ use zookeepr_proto::msg::{Event, EventBody, Response};
 use super::*;
 
 /// PLAN §Error codes, the daemon-side list plus the two client-side codes.
-const CANONICAL: [&str; 37] = [
+const CANONICAL: [&str; 38] = [
     "bad_request",
     "project_not_found",
     "worktree_not_found",
@@ -38,6 +38,7 @@ const CANONICAL: [&str; 37] = [
     "spawn_failed",
     "input_overflow",
     "usage_disabled",
+    "update_failed",
     "timeout",
     "proto_mismatch",
     "breakaway_denied",
@@ -221,4 +222,27 @@ fn the_request_waits_for_the_handshake_answer() {
         opening(Err(RecvTimeoutError::Disconnected), false, early),
         Opening::Unavailable(_)
     ));
+}
+
+/// `agent update` exits 1 when one update failed or was refused, whatever the others did.
+#[test]
+fn a_failed_update_is_a_command_error() {
+    let row = |outcome: &str, error: Option<&str>| {
+        let error = error.map(|message| json!({"code": "busy", "message": message}));
+        json!({"harness": "x", "name": "X", "outcome": outcome, "error": error})
+    };
+    let failed = |rows: &[Value]| failed_updates("agent.update", &json!({"results": rows}));
+    let fine = [row("updated", None), row("current", None), row("manual", None)];
+    assert_eq!(failed(&fine), None);
+    let one = failed(&[fine[0].clone(), row("refused", Some("a"))]).unwrap();
+    assert_eq!((one.code, one.message.as_str()), (ErrorCode::Busy, "a"));
+    assert_eq!(exit_code(&Err(one)), EXIT_COMMAND);
+    let two = failed(&[row("refused", Some("a")), fine[0].clone(), row("failed", Some("b"))]).unwrap();
+    assert_eq!(two.code, ErrorCode::UpdateFailed);
+    assert_eq!(two.message, "2 of 3 updates failed: a; b");
+    // No other method's result is read as one.
+    assert_eq!(
+        failed_updates("status", &json!({"results": [row("failed", Some("a"))]})),
+        None
+    );
 }

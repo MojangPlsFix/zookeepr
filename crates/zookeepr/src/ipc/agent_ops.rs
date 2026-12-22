@@ -65,7 +65,8 @@ fn project_root(shared: &Shared, reference: &str) -> Result<String, ErrorBody> {
 }
 
 /// The new-session launch of harness `key` with `prompt` and the user's `extra` arguments; a missing harness or a
-/// prompt the command line cannot carry fails here, before anything is created.
+/// prompt the command line cannot carry fails here, before anything is created, and so does one being updated (`busy`:
+/// an update may take minutes, longer than a caller waits, and its agent would start when nobody expects it).
 pub fn plan(
     shared: &Shared,
     key: &str,
@@ -74,6 +75,7 @@ pub fn plan(
     cwd: Option<&str>,
 ) -> Result<(Harness, Plan), ErrorBody> {
     let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
+    shared.updates.gate.check(harness)?;
     let settings = shared.prefs_now().0;
     let injected = launch_settings(harness, &settings.usage.claude, cwd);
     let plan = shared.agents.plan(&Request {
@@ -95,6 +97,7 @@ pub fn start(
     quiet: bool,
     by: Creator,
 ) -> Result<TerminalInfo, ErrorBody> {
+    let _starting = shared.updates.gate.start(harness)?;
     let (settings, display) = shared.prefs_now();
     new.argv.clone_from(&plan.argv);
     let kind = TermKind::Agent {

@@ -42,6 +42,8 @@ More commands:
     zookeepr agent spawn codex --worktree app/login-fix --prompt "Review the diff."   (also --project, --cwd,
                                           --prompt-file F, --title T, --quiet; harness arguments after --)
     zookeepr agent resume t_…             start a stopped agent again; --all resumes every stopped one
+    zookeepr agent update [--check]       installed and newest version of each agent program; changes nothing
+    zookeepr agent update claude | --all  run its own updater; refused (`busy`) while an agent of it runs here
     zookeepr terminal new --worktree W [--title T] [-- argv…]    a shell, or the command after --
     zookeepr terminal send t_… "text" [--no-enter] [--force]
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
@@ -66,6 +68,8 @@ a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` cou
 - Use `agent wait`, never a sleep loop, to wait for an agent.
 - Spawn helpers you start and wait for yourself with `agent spawn --quiet`: the user gets no notification when they
   are done (blocked and failed still notify). Never for work the user asked to hear about.
+- Never run `agent update` with a name or `--all` unless the user asked: it changes programs the user relies on. When it
+  is refused, tell the user which terminals to end; do not close them.
 - Close or remove only what you created. `terminal close`, `worktree remove` and `project remove` act at once.
 - Give an agent its task with `--prompt` (or `--prompt-file`) at the start, not by typing into a fresh tab.
 - Every JSON result is for you; do not paste raw ids or output at the user without saying what they are.
@@ -79,7 +83,7 @@ is working or blocked: needs `--force`), `target_blocked`, `not_running`, `not_a
 with `--folder`), `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`,
 `locked_worktree`, `is_main_worktree`, `caller_inside` (you run inside the worktree you are removing),
 `git_missing`, `git_too_old`, `git_failed`, `harness_not_found`, `prompt_too_long`, `prompt_unencodable`,
-`spawn_failed`, `input_overflow`, `usage_disabled`, `timeout` (a long operation outlived the CLI: the hint names
+`spawn_failed`, `input_overflow`, `usage_disabled`, `update_failed` (the rows of `result` say why), `timeout` (a long operation outlived the CLI: the hint names
 its op, and `zookeepr status` shows the result), `proto_mismatch` (a
 `zookeepr` of another build than the core, never the one in zookeepr's terminals: run `zookeepr core restart`), `breakaway_denied`
 and `internal`. Exit 3 carries `unavailable` (no daemon and none could start) or `sandbox_denied`.

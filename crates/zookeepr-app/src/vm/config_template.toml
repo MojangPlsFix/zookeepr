@@ -42,6 +42,8 @@
 [agents]
 # Codex without its daemon: "auto" probes `codex --help`; or true / false.
 #codex_no_daemon = "auto"
+# Ask the makers of your installed agents, at most once a day, whether a newer version exists. Nothing about you is sent.
+#check_updates = true
 
 [notify]
 # Operating system toasts for agents that need attention.

@@ -44,6 +44,7 @@ fn every_app_state_file_is_written_back_whole() {
             StateFile::Workspace
             | StateFile::Core
             | StateFile::Usage
+            | StateFile::AgentVersions
             | StateFile::Programs
             | StateFile::Hooks
             | StateFile::Holder => continue,

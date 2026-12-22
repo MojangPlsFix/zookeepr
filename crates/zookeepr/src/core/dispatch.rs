@@ -10,7 +10,7 @@
 //! (`project.add|list|remove|update`, M1.D11), worktree methods (`worktree.list|update|current`, M2.D1, M2.C1) and
 //! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
 //! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
-//! operations `worktree.create` and `worktree.remove` (M2.P1, P6) are decoded into a [`LongOp`] the IO shell runs
+//! operations `worktree.create`, `worktree.remove` (M2.P1, P6) and `agent.update` are decoded into a [`LongOp`] the IO shell runs
 //! off the connection, and `op.result` reads their state. The wire `status` and `notify` (M3.C1) are completed and
 //! routed by the IO shell. Feature methods join the table as their modules land.
 
@@ -38,10 +38,9 @@ use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillPara
 use zookeepr_proto::terminal::{
     TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
 };
+use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
-use zookeepr_proto::worktree::{
-    WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
-};
+use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches};
 
 use crate::core::app::{self, AppConn};
 use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
@@ -61,12 +60,14 @@ pub const TEST_CLOCK: &str = "test.clock";
 
 mod admission;
 mod known;
+mod long;
 mod replies;
 mod report;
 mod term_update;
 mod usage;
 mod workspace;
 pub use admission::Admission;
+pub use long::LongOp;
 pub use replies::*;
 pub use term_update::*;
 pub use usage::UsageOp;
@@ -186,10 +187,12 @@ pub enum Method {
     UsageRefresh,
     UsageClaudeStatusline,
     AgentReportSession,
+    AgentVersions,
+    AgentUpdate,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 53] = [
+pub const METHODS: [(&str, Method); 55] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -243,6 +246,8 @@ pub const METHODS: [(&str, Method); 53] = [
     (USAGE_REFRESH, Method::UsageRefresh),
     (USAGE_CLAUDE_STATUSLINE, Method::UsageClaudeStatusline),
     (AGENT_REPORT_SESSION, Method::AgentReportSession),
+    (AGENT_VERSIONS, Method::AgentVersions),
+    (AGENT_UPDATE, Method::AgentUpdate),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -409,32 +414,6 @@ impl ProjectOp {
     }
 }
 
-/// A long operation (PLAN §Requests): answered with an op id at once, its result later on the same request id.
-/// `caller` is the connection's `hello` caller (the default project, `caller_inside`); `by` records the agent
-/// terminal a create starts (M3.A12).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LongOp {
-    WorktreeCreate {
-        params: WorktreeCreate,
-        caller: Caller,
-        by: Creator,
-    },
-    WorktreeRemove {
-        params: WorktreeRemove,
-        caller: Caller,
-    },
-}
-
-impl LongOp {
-    /// The wire method.
-    pub fn method(&self) -> &'static str {
-        match self {
-            LongOp::WorktreeCreate { .. } => WORKTREE_CREATE,
-            LongOp::WorktreeRemove { .. } => WORKTREE_REMOVE,
-        }
-    }
-}
-
 /// What the IO shell does with a decided message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -499,6 +478,11 @@ pub enum Action {
     OpResult {
         id: u64,
         op: zookeepr_proto::ids::OpId,
+    },
+    /// Read the installed harnesses' versions off the connection and answer request `id` (`agent.versions`).
+    Versions {
+        id: u64,
+        params: VersionsParams,
     },
     /// Perform `op` on the skill stub off the connection and answer request `id` with its result (M3.A14).
     Skill {
@@ -758,23 +742,11 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::GroupRename => project(req, |p| ProjectOp::GroupRename(p, caller(conn))),
         Method::GroupRemove => project(req, |p| ProjectOp::GroupRemove(p, caller(conn))),
         Method::WorktreeBranches => project(req, ProjectOp::WorktreeBranches),
-        Method::WorktreeCreate | Method::WorktreeRemove => {
-            let caller = caller(conn);
-            let op = if method == Method::WorktreeCreate {
-                req.params::<WorktreeCreate>().map(|params| LongOp::WorktreeCreate {
-                    params,
-                    caller,
-                    by: conn.creator(),
-                })
-            } else {
-                req.params::<WorktreeRemove>()
-                    .map(|params| LongOp::WorktreeRemove { params, caller })
-            };
-            match op {
-                Ok(op) => Action::Long { id: req.id, op },
-                Err(err) => send(req.id, Err(err)),
-            }
-        }
+        Method::WorktreeCreate | Method::WorktreeRemove | Method::AgentUpdate => long::on_request(method, conn, req),
+        Method::AgentVersions => match req.params::<VersionsParams>() {
+            Ok(params) => Action::Versions { id: req.id, params },
+            Err(err) => send(req.id, Err(err)),
+        },
         Method::OpResult => match req.params::<OpResultParams>() {
             Ok(params) => Action::OpResult {
                 id: req.id,

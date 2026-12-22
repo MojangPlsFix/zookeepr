@@ -300,11 +300,9 @@ pub fn standard_install(name: &str, var: &dyn Fn(&str) -> Option<OsString>) -> O
     Some(PathBuf::from(format!(r"{}\{dir}\{name}", root.trim_end_matches('\\'))))
 }
 
-/// The child's whole environment: `base` (the daemon's env; on Windows the user's freshly built block) without
-/// the stripped and the zookeepr-set variables, its `PATH` (first one, original name) with `facts.bin_dir` in
-/// front, then zookeepr's variables. Names that are not UTF-8 pass through.
-pub fn env(base: impl IntoIterator<Item = (OsString, OsString)>, facts: &EnvFacts<'_>) -> Vec<(OsString, OsString)> {
-    let os = facts.os;
+/// `base` (the daemon's env; on Windows the user's freshly built block) without the stripped and the zookeepr-set
+/// variables, its `PATH` (first one, original name) with `bin_dir` in front. Names that are not UTF-8 pass through.
+fn cleaned(base: impl IntoIterator<Item = (OsString, OsString)>, os: Os, bin_dir: &Path) -> Vec<(OsString, OsString)> {
     let mut out = Vec::new();
     let mut path = None;
     for (key, value) in base {
@@ -320,12 +318,32 @@ pub fn env(base: impl IntoIterator<Item = (OsString, OsString)>, facts: &EnvFact
         out.push((key, value));
     }
     let (path_key, old) = path.unwrap_or_else(|| ("PATH".into(), OsString::new()));
-    let mut path = facts.bin_dir.as_os_str().to_owned();
+    let mut path = bin_dir.as_os_str().to_owned();
     if !old.is_empty() {
         path.push(os.path_separator());
         path.push(old);
     }
     out.push((path_key, path));
+    out
+}
+
+/// The environment of a program that runs for the user outside a terminal (a harness's updater): what a terminal's
+/// program gets from `base`, without the terminal's own variables, so nothing in it takes itself for a tab.
+pub fn tool_env(
+    base: impl IntoIterator<Item = (OsString, OsString)>,
+    os: Os,
+    bin_dir: &Path,
+) -> Vec<(OsString, OsString)> {
+    let mut out = cleaned(base, os, bin_dir);
+    out.push(("TERM".into(), "dumb".into()));
+    // The launch script puts it in front of the login shell's `PATH` again.
+    out.push(("ZOOKEEPR_BIN_DIR".into(), bin_dir.as_os_str().to_owned()));
+    out
+}
+
+/// The child's whole environment: `base` [`cleaned`], then zookeepr's variables.
+pub fn env(base: impl IntoIterator<Item = (OsString, OsString)>, facts: &EnvFacts<'_>) -> Vec<(OsString, OsString)> {
+    let mut out = cleaned(base, facts.os, facts.bin_dir);
     let env_id = facts.env.to_string();
     let set: [(&str, &OsStr); 8] = [
         ("TERM", TERM.as_ref()),

@@ -16,7 +16,7 @@ use zookeepr_proto::msg::EventBody;
 use zookeepr_proto::notify::Notify;
 
 use crate::agent::harness::{self, Harness};
-use crate::agent::hooks::{self, sys};
+use crate::agent::hooks::{self, Roots, sys};
 use crate::env::Probe;
 use crate::ipc::hub::Hub;
 use crate::term::spawn::Os;
@@ -113,9 +113,18 @@ impl Hooks {
     /// wait for the login shell's environment); `None` when zookeepr cannot tell, as for a server that keeps no hooks.
     pub(crate) fn transcript(&self, harness: Harness, cwd: &str, id: &str) -> Option<PathBuf> {
         let dir = harness.spec().transcript?.dir;
+        harness::session_file(harness, dir(&self.roots()?), cwd, id)
+    }
+
+    /// The harness config dirs of this environment (it may wait for the login shell's environment); `None` for a
+    /// server that keeps no hooks.
+    pub(crate) fn roots(&self) -> Option<Roots> {
         let place = self.place.as_ref()?;
-        let roots = sys::login_roots(place.isolated.as_deref(), &place.home, place.probe.as_deref());
-        harness::session_file(harness, dir(&roots), cwd, id)
+        Some(sys::login_roots(
+            place.isolated.as_deref(),
+            &place.home,
+            place.probe.as_deref(),
+        ))
     }
 
     /// Installs (`on`) or removes the hooks, after any switch set before, unless that was the last thing done.
