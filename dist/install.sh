@@ -92,6 +92,11 @@ stop_core() {
     if ! said=$("${cli[@]}" core stop 2>&1) && [[ $said != *'no core is running'* ]]; then
         note "core stop failed, so a core or its terminals may still run: $said"
     fi
+    # The core holds core.lock until it has exited, wherever its socket is.
+    local lock=$state/zookeepr/core.lock
+    if [[ -f $lock ]] && command -v flock >/dev/null && ! flock -n "$lock" true; then
+        die "zookeepr's core still runs and could not be stopped (core stop: $said); nothing was uninstalled"
+    fi
     "${cli[@]}" agent hooks remove || note "agent hooks remove failed: zookeepr's session hooks may be left behind"
 }
 
@@ -102,9 +107,10 @@ detach_uninstall() {
     local log worker v setenv=()
     log=$(mktemp "${TMPDIR:-/tmp}/zookeepr-uninstall.XXXXXX")
     worker="exec >>$(printf %q "$log") 2>&1 </dev/null
-$(declare -p data dest manifest config state purge MANIFEST_NAME)
-$(declare -f note stop_core remove_files)
+$(declare -p data dest manifest config state purge bindir LINKS MANIFEST_NAME)
+$(declare -f die note stop_core remove_links remove_files)
 stop_core
+remove_links
 remove_files"
     for v in HOME PATH XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR; do
         [[ -z ${!v:-} ]] || setenv+=("--setenv=$v=${!v}")
@@ -118,7 +124,7 @@ remove_files"
     fi
 }
 
-# Everything after the links: the manifest's files, the app's login entry and, with --purge, the data.
+# Everything but the links: the manifest's files, the app's login entry and, with --purge, the data.
 remove_files() {
     local rel
     if [[ -f $manifest ]]; then
@@ -202,12 +208,12 @@ do_uninstall() {
         die "uninstalling stops the core of this install, which ends the terminal it runs in ($ZOOKEEPR_TERMINAL_ID): run it outside zookeepr, or add --force"
     fi
     quit_app
-    remove_links
     if ((own)); then
         detach_uninstall
         return
     fi
     stop_core
+    remove_links
     remove_files
 }
 

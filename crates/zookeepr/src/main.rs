@@ -18,7 +18,8 @@ fn exit(code: i32) -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     let hidden = hidden(&args);
-    if let Ok(exe) = std::env::current_exe() {
+    let bin_dir = std::env::var_os("ZOOKEEPR_BIN_DIR");
+    if let Some(exe) = zookeepr::serving::own_exe(std::env::current_exe(), args.first(), bin_dir) {
         let rest = args.get(1..).unwrap_or_default();
         match zookeepr::serving::forward(&exe, rest, zookeepr::ipc::sys_forward) {
             Some(Ok(code)) => return exit(code),

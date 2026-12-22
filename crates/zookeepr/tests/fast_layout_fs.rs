@@ -271,6 +271,53 @@ fn child(mode: &str, cwd: &Path, vars: &[(&str, &std::ffi::OsStr)]) -> String {
         .join("\n")
 }
 
+/// AC-ENV-23: a core started without a usable `$XDG_RUNTIME_DIR` listens under the state dir. While it, or a PTY
+/// holder of it, runs there, a process that has the variable finds it there; later the variable counts again.
+#[test]
+fn a_running_instance_keeps_its_run_dir() {
+    use std::os::unix::net::UnixListener;
+    let t = TempRoot::new();
+    let (state, last, runtime) = (t.path("zookeepr"), t.path("zookeepr/run"), t.path("rt"));
+    mkdir(&state, 0o755);
+    mkdir(&last, 0o700);
+    mkdir(&runtime, 0o700);
+    fs::write(
+        format!("{state}/core.json"),
+        format!(r#"{{"version":1,"run_dir":"{last}"}}"#),
+    )
+    .expect("core.json");
+    let socket = |extra: &[(&str, &str)]| {
+        let (home, root) = (t.path("home"), t.path(""));
+        let mut vars = vec![
+            ("HOME", home.as_str()),
+            ("XDG_STATE_HOME", &root),
+            ("XDG_RUNTIME_DIR", &runtime),
+        ];
+        vars.extend(extra);
+        let vars: Vec<_> = vars.iter().map(|(k, v)| (*k, std::ffi::OsStr::new(v))).collect();
+        let out = child("resolve", &t.0, &vars);
+        out.rsplit_once("socket=").expect("a socket").1.to_owned()
+    };
+    let (there, here) = (format!("{last}/core.sock"), format!("{runtime}/zookeepr/core.sock"));
+
+    assert_eq!(socket(&[]), here, "nothing runs there");
+    let core = UnixListener::bind(&there).expect("bind");
+    assert_eq!(socket(&[]), there, "the core runs there");
+    let named = t.path("named/core.sock");
+    assert_eq!(socket(&[("ZOOKEEPR_SOCKET", &named)]), named, "a named socket is exact");
+    fs::set_permissions(&last, fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert_eq!(socket(&[]), here, "a dir others may enter is not trusted");
+    fs::set_permissions(&last, fs::Permissions::from_mode(0o700)).expect("chmod");
+    drop(core);
+    assert_eq!(socket(&[]), here, "the core is gone");
+
+    fs::write(format!("{last}/h-abc123.json"), r#"{"token":"t"}"#).expect("record");
+    let holder = UnixListener::bind(format!("{last}/h-abc123")).expect("bind");
+    assert_eq!(socket(&[]), there, "a holder runs there");
+    drop(holder);
+    assert_eq!(socket(&[]), here, "the holder is gone");
+}
+
 #[test]
 fn process_shell_reads_env_cwd_and_platform() {
     let t = TempRoot::new();

@@ -407,9 +407,9 @@ fn perform(
                 .poll(&op, shared.clock.wall_ms());
             reply(queue, result(request, poll))
         }
-        // A `core.status` here was read under the lock already released: a `core` banner published since reaches
-        // the client first, and its `safe_mode` is then overwritten until the next banner. Queuing under that lock
-        // would send `welcome` before its role is recorded.
+        // A `core.status` here was read under the lock already released: a `core` event published since reaches the
+        // client first, so a subscriber takes what those events carry from them, never from this reply. Queuing under
+        // that lock would send `welcome` before its role is recorded.
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
         Action::View { id: request, view } => {

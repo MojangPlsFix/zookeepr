@@ -309,8 +309,8 @@ impl EnvConn {
                     (serde_json::from_value::<CoreStatus>(value), self.welcome.as_mut())
                 {
                     Harness::describe(&status.harness_descriptors);
+                    // Not its `safe_mode`: a `core` event newer than this reply may have come first.
                     welcome.harnesses = status.harnesses;
-                    self.state.set_safe_mode(status.safe_mode);
                 }
                 vec![Update::Harnesses, Update::Phase]
             }

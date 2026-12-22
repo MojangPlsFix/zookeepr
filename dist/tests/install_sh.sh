@@ -280,6 +280,24 @@ case_uninstall_stops_the_core_and_removes_the_hooks() {
             bad "uninstall $purge: $(cat "$home/stop.log" 2>/dev/null)"
         [[ ! -e $home/$share/zookeepr/bin ]] || bad "uninstall $purge left the binaries"
     done
+    # A core that `core stop` did not reach still holds core.lock: nothing is removed under it.
+    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "install failed"; return; }
+    stub_core
+    local lock=$home/.local/state/zookeepr/core.lock holder _ said
+    mkdir -p "${lock%/*}"; echo kept >"${lock%/*}/workspace.json"
+    ( exec 9>>"$lock"; flock 9; exec sleep 30 ) &
+    holder=$!
+    for _ in $(seq 100); do flock -n "$lock" true 2>/dev/null || break; sleep 0.05; done
+    for purge in '' --purge; do
+        # shellcheck disable=SC2086
+        said=$(run "$rel/install.sh" --uninstall $purge 2>&1) && bad "uninstall $purge under a running core went on"
+        grep -q 'core still runs' <<<"$said" || bad "uninstall $purge does not say a core runs: $said"
+        [[ -e $home/$share/zookeepr/bin/zookeepr && -L $home/.local/bin/zookeepr && -e ${lock%/*}/workspace.json ]] ||
+            bad "uninstall $purge removed something under a running core"
+    done
+    kill "$holder" 2>/dev/null || true
+    wait "$holder" 2>/dev/null || true
+    said=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall after the core ended failed: $said"
     # A config that could not be changed is reported, and the uninstall still finishes.
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
     printf '#!/bin/sh\nexit 1\n' >"$home/$share/zookeepr/bin/zookeepr"

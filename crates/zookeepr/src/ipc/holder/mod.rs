@@ -79,16 +79,21 @@ pub fn keys(layout: &Layout) -> io::Result<Vec<String>> {
     Ok(keys)
 }
 
-/// Whether holder `key` still listens, or may: only a missing or refused socket says it is gone, and then its record
-/// is forgotten.
+/// Whether a process listens on `socket`, or may: only a missing or refused socket says that none does.
+pub fn listens(socket: &Path) -> bool {
+    !matches!(
+        platform::sys_connect(socket),
+        Err(err) if matches!(err.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound)
+    )
+}
+
+/// Whether holder `key` still listens, or may; the record of one that is gone is forgotten.
 pub fn live(layout: &Layout, key: &str) -> bool {
-    match platform::sys_connect(&socket_path(layout, key)) {
-        Err(err) if matches!(err.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
-            forget(layout, key);
-            false
-        }
-        _ => true,
+    let live = listens(&socket_path(layout, key));
+    if !live {
+        forget(layout, key);
     }
+    live
 }
 
 /// Whether a holder of this instance still listens, or may; the records of the ones gone are forgotten on the way.

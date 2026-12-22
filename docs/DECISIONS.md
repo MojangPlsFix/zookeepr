@@ -1095,7 +1095,6 @@ job blocks the release.
 - **Windows: the program the copy hands over to ends with the copy,** through a kill-on-close job that allows
   breakaway, so a core or keeper it starts still outlives both.
 
-
 ## Agent decision (2026-12-22): distros shown again, and stops that cannot be sent
 
 (agent; from the reviews of the alpha branch. Refines D37 and D12.)
@@ -1122,3 +1121,19 @@ job blocks the release.
 - **The app quits before its core is stopped,** or it starts the core again. On Linux there is no request to quit it:
   `install.sh --uninstall` is refused while it runs, and `--force` ends it with SIGTERM. Windows keeps asking first
   when it can, then ends it.
+
+## Agent decision (2026-12-22): a running instance keeps its run dir, and installs from an administrator's shell
+
+(agent; from the third review of the alpha branch. Amends D45 and D55.)
+
+- **While a core or a PTY holder runs, its instance stays in the run dir it was started with** (`core.json.run_dir`,
+  if it still passes the owner and mode check), whatever `XDG_RUNTIME_DIR` says now. A WSL distro whose user session was
+  not up at the first launch, `su`, or a login without a runtime dir would otherwise look for the core elsewhere, find
+  none, and be kept from starting one by `core.lock`. `ZOOKEEPR_SOCKET` and `ZOOKEEPR_HOME` stay exact. The start's own
+  refusal to leave holders behind stays, for a core whose socket was named.
+- **`install.sh --uninstall` removes nothing while `core.lock` is held** after its `core stop`.
+- **`install.ps1` does not start the app from an administrator's PowerShell;** it says to use the Start menu. The app
+  would be elevated, and its core refuses to run (D45). Starting it with normal rights from there would need the
+  desktop shell's help, which is not worth it for one click.
+- **The terminals' `zookeepr` never takes itself for another build** when the OS does not tell it its own path, and on
+  Windows runs the serving build without a job when the caller's job allows none inside it.

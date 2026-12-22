@@ -191,6 +191,16 @@ fn private(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// The executable this process runs, to tell whether it is a terminals' copy. The OS may not say (`current`: a sandbox
+/// without `/proc`); then it is the path it was started by (`argv0`), or for a bare name the `zookeepr` of the
+/// terminal's `ZOOKEEPR_BIN_DIR`, first on its `PATH`. Never "unknown": the copy would serve the call as an old build.
+pub fn own_exe(current: io::Result<PathBuf>, argv0: Option<&OsString>, bin_dir: Option<OsString>) -> Option<PathBuf> {
+    current
+        .ok()
+        .or_else(|| argv0.map(PathBuf::from).filter(|path| path.is_absolute()))
+        .or_else(|| bin_dir.map(|dir| Path::new(&dir).join(copy::exe_name())))
+}
+
 /// Started as `exe` with `args` (without the program name): the copy in a [`dir`] hands over to the build its
 /// `serving` file names, through `hand_over`, and yields its exit code (Unix `exec`s and never returns). `None`:
 /// this process serves the call itself, which any `zookeepr` outside a `terminal-bin` does, and the copy only when

@@ -30,8 +30,9 @@ pub fn sys_hand_over(cmd: &mut std::process::Command) -> io::Result<i32> {
 
 /// [`sys_hand_over`] for the terminals' `zookeepr` ([`crate::serving`]), whose program ends with it, as after an
 /// `exec`: a caller that ends the process it started (a hook's timeout) must not leave that program running with its
-/// pipes. The job lets what breaks away (a core, a keeper) outlive both ([`super::sys_own_job`]).
+/// pipes. The job lets what breaks away (a core, a keeper) outlive both ([`super::sys_own_job`]). A caller's own job
+/// may allow no job inside it: the program then runs without one, as a core does.
 pub fn sys_forward(cmd: &mut std::process::Command) -> io::Result<i32> {
-    let _job = super::sys_own_job()?;
+    let _job = super::sys_own_job().ok();
     sys_hand_over(cmd)
 }

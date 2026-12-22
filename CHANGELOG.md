@@ -165,6 +165,11 @@ measurements from the development machine, not certification on the target hardw
 
 ### Fixed
 
+- Installing from a PowerShell that runs as administrator no longer starts zookeepr as administrator too, where its
+  core refuses to run: the installer says to start it from the Start menu.
+- WSL and Linux: zookeepr finds its running core again when `XDG_RUNTIME_DIR` changed since the core started (for
+  example, a distro whose user session was not up yet at the first launch).
+- `install.sh --uninstall` removes nothing when the core still runs after it was asked to stop.
 - When a terminal keeper (PTY holder) is still running but zookeepr's core cannot take it over, or a terminal it
   keeps cannot be reattached, the core now says so and does not start, instead of marking those terminals lost and
   starting their programs a second time.

@@ -151,6 +151,8 @@ class Stub {
                        ZOOKEEPR_RELEASE_URL = (Join-Path $sb.Root 'no-release'); ZOOKEEPR_VERSION = $null; ZOOKEEPR_HOME = $null
                        ZOOKEEPR_STATE_DIR = $null; ZOOKEEPR_SOCKET = $null; ZOOKEEPR_TERMINAL_ID = $null; ZOOKEEPR_ENV = $null
                        ZOOKEEPR_BIN_DIR = $null
+                       # The CI runner is elevated, where the installer starts the app only when this allows it.
+                       ZOOKEEPR_ALLOW_ELEVATED = '1'
                        # A pwsh 7 host's module path would stop powershell.exe 5.1 from finding its own modules.
                        PSModulePath = $null }
             foreach ($k in $Override.Keys) { $vars[$k] = $Override[$k] }
@@ -282,6 +284,14 @@ class Stub {
             $r = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "reinstall failed: $($r.Out)"
             Start-Sleep -Milliseconds 500
             Assert-True (-not (Test-Path $sb.Log)) '-NoLaunch started the app'
+            # An administrator's PowerShell does not start the app, and says how to.
+            $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
+            $admin = $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+            $r = Invoke-Installer @('-Archive', $rel.Zip) -Override @{ ZOOKEEPR_ALLOW_ELEVATED = $null }
+            Assert-True ($r.Code -eq 0) "install failed: $($r.Out)"
+            Assert-True (($r.Out -match 'from the Start menu') -eq $admin) "elevated is ${admin}: $($r.Out)"
+            Assert-True (($r.Out -match 'started zookeepr-app.exe') -ne $admin) "elevated is ${admin}: $($r.Out)"
+            Stop-Scratch
             # An upgrade replaces the tree: a file the new release dropped goes, no staging or backup dir is left.
             $r1 = New-Release (Join-Path $sb.Root 'up1') 'v1' 'stale.txt'
             $r2 = New-Release (Join-Path $sb.Root 'up2') 'v2'

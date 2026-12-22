@@ -267,3 +267,20 @@ fn a_dir_that_does_not_become_private_is_an_error() {
     assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     assert!(err.to_string().contains(rig.root.to_str().unwrap()), "{err}");
 }
+
+#[test]
+fn a_process_the_os_does_not_name_goes_by_how_it_was_started() {
+    let unknown = || Err(io::Error::from(io::ErrorKind::NotFound));
+    let abs = |name: &str| std::env::temp_dir().join(name);
+    let named = abs("serving").join("zookeepr");
+    let argv0 = named.clone().into_os_string();
+    let bin = Some(abs("terminal-bin").into_os_string());
+    let bare = OsString::from("zookeepr");
+    assert_eq!(own_exe(Ok(abs("real")), Some(&argv0), bin.clone()), Some(abs("real")));
+    // The serving build is started by its full path, so it never hands over again.
+    assert_eq!(own_exe(unknown(), Some(&argv0), bin.clone()), Some(named));
+    let copy = Some(abs("terminal-bin").join(copy::exe_name()));
+    assert_eq!(own_exe(unknown(), Some(&bare), bin.clone()), copy);
+    assert_eq!(own_exe(unknown(), None, bin), copy);
+    assert_eq!(own_exe(unknown(), Some(&bare), None), None);
+}

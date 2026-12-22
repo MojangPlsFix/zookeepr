@@ -7,7 +7,7 @@
     Verifies the release zip against SHA256SUMS, expands it to %LOCALAPPDATA%\Programs\zookeepr, adds a Start-menu
     shortcut with the toast AppUserModelID "zookeepr.app", registers zookeepr under "Installed apps" (HKCU; its
     Uninstall runs the installed copy of this script, the running script's own text whatever the zip bundles) and
-    starts zookeepr-app.exe. It refuses while zookeepr-app.exe (or a zookeepr.exe) from the install directory runs; a
+    starts zookeepr-app.exe (from an administrator's PowerShell it only says to start it from the Start menu). It refuses while zookeepr-app.exe (or a zookeepr.exe) from the install directory runs; a
     native core runs from its own copy and is left alone.
 
     The one-line install (nothing it fetches carries a Mark of the Web):
@@ -257,6 +257,11 @@ function Get-InstanceEnv([string]$Dir) {
         $vars[$name] = if ($v) { $v } else { $null }
     }
     $vars
+}
+
+function Test-Elevated {
+    $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
+    $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
 # Runs $Body with this process's environment set to $Vars (Get-InstanceEnv), restored after: what $Body starts runs
@@ -631,6 +636,11 @@ function Invoke-Install($Loc) {
     else { Say 'PATH is unchanged (zookeepr is on PATH inside its own terminals); -AddToPath puts it on yours' }
 
     if ($NoLaunch) { return }
+    # The app would run as administrator too, and its core refuses that (D45).
+    if ((Test-Elevated) -and $env:ZOOKEEPR_ALLOW_ELEVATED -ne '1') {
+        Say 'this PowerShell runs as administrator, which zookeepr does not: start zookeepr from the Start menu'
+        return
+    }
     Invoke-AsInstance (Get-InstanceEnv $Loc.Install) { Start-Process -FilePath $exe -WorkingDirectory $Loc.Install | Out-Null }
     Say 'started zookeepr-app.exe'
 }

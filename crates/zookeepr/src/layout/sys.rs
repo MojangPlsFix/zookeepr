@@ -5,8 +5,11 @@ use std::io;
 use std::path::Path;
 
 use zookeepr_proto::layout::{
-    DirFacts, ENV_KEYS, Env, Facts, Inputs, Layout, LayoutError, Platform, check_run_dir, resolve,
+    DirFacts, ENV_KEYS, Env, Facts, Inputs, Layout, LayoutError, Platform, SOCKET_NAME, SocketSource, check_run_dir,
+    resolve,
 };
+
+use crate::ipc::holder;
 
 #[cfg(windows)]
 use crate::ipc::platform;
@@ -115,7 +118,8 @@ pub fn current_platform() -> Platform {
     Platform::detect(cfg!(windows), std::env::var("WSL_DISTRO_NAME").ok().as_deref())
 }
 
-/// Resolves this process's layout from its env, working directory and the real filesystem. Creates nothing.
+/// Resolves this process's layout from its env, working directory and the real filesystem, in the run dir the instance
+/// runs in ([`in_use`]). Creates nothing.
 pub fn resolve_current() -> Result<Layout, LayoutError> {
     let env = process_env()?;
     let cwd = std::env::current_dir()
@@ -129,6 +133,38 @@ pub fn resolve_current() -> Result<Layout, LayoutError> {
         cwd: &cwd,
         facts: &RealFacts::new(),
     })
+    .map(in_use)
+}
+
+/// `layout` in the run dir its running core or PTY holders use. `$XDG_RUNTIME_DIR` may differ from the one the core was
+/// started with (a WSL distro whose user session was not up yet, `su`, a login without one), and the run dir with it:
+/// without this the core that runs is unreachable and holds `core.lock` against a second one. A socket the environment
+/// names, and an isolated home, are exact.
+fn in_use(layout: Layout) -> Layout {
+    #[derive(serde::Deserialize)]
+    struct Recorded {
+        run_dir: Option<std::path::PathBuf>,
+    }
+    if !matches!(layout.socket_source, SocketSource::Runtime | SocketSource::StateRun) {
+        return layout;
+    }
+    let recorded = std::fs::read(crate::ipc::daemon::core_json(&layout))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Recorded>(&bytes).ok())
+        .and_then(|core| core.run_dir)
+        .filter(|run| run.is_absolute() && *run != layout.run);
+    let Some(run) = recorded else { return layout };
+    let ours = sys_stat(&run).is_ok_and(|st| check_run_dir(layout.platform, st, sys_euid()).is_ok());
+    let there = Layout {
+        socket: run.join(SOCKET_NAME),
+        run,
+        ..layout.clone()
+    };
+    if ours && (holder::listens(&there.socket) || holder::any_live(&there)) {
+        there
+    } else {
+        layout
+    }
 }
 
 /// Creates the run dir (mode 0700; Windows: a DACL for this user alone) when it is missing, then re-checks owner and
