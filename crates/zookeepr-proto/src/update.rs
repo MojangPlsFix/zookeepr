@@ -179,6 +179,7 @@ mod tests {
         // Left out, neither key means "all": the core refuses such a request.
         let none: UpdateParams = serde_json::from_value(json!({})).unwrap();
         assert_eq!((none.harnesses.len(), none.all), (0, false));
+        assert_eq!(serde_json::to_value(&none).unwrap(), json!({}));
         let all = UpdateParams {
             all: true,
             ..UpdateParams::default()

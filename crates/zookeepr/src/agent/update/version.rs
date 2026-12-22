@@ -125,6 +125,8 @@ mod tests {
         ] {
             assert_eq!(shown(text).as_deref(), Some(want), "{text}");
         }
+        let longest = format!("1.2.3-{}", "a".repeat(PRE_MAX));
+        assert_eq!(shown(&longest).as_ref(), Some(&longest));
         let long = format!("1.2.3-{}", "a".repeat(PRE_MAX + 1));
         for text in [
             "",
@@ -133,6 +135,7 @@ mod tests {
             "v2",
             "1.2.",
             "99999999999.1.1",
+            "99999999999.1.2.3",
             "1.2.3-",
             "<html>",
             &long,

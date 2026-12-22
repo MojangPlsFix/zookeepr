@@ -46,9 +46,11 @@ impl HarnessVersions {
                 .find(|row| row.harness == harness)
                 .ok_or_else(|| "the core named no result".to_owned())
         });
+        let mut rows = self.answer.iter().flat_map(|answer| &answer.harnesses);
+        let known = rows.find(|row| row.harness == harness);
         let row = row.unwrap_or_else(|message| UpdateResult {
             harness: harness.to_owned(),
-            name: harness.to_owned(),
+            name: known.map_or(harness, |row| row.name.as_str()).to_owned(),
             outcome: UpdateOutcome::Failed,
             log: vec![message],
             ..UpdateResult::default()
@@ -120,13 +122,17 @@ mod tests {
         assert_eq!(store.offered(), ["free", "second"]);
         store.update_asked("free");
         assert_eq!(store.offered(), ["second"], "asked for once");
+        // The end of one says nothing about another.
+        store.update_asked("second");
+        store.update_ended("second", Err("no".to_owned()));
+        assert_eq!(store.offered(), ["second"]);
         store.lost();
         assert_eq!(store.offered(), ["free", "second"]);
     }
 
     #[test]
     fn an_update_keeps_its_end_until_the_next_one() {
-        let mut store = store(json!([]));
+        let mut store = store(json!([{"harness": "x", "name": "X"}, {"harness": "pi", "name": "Pi"}]));
         store.update_asked("pi");
         assert!(store.ended("pi").is_none());
         let done = json!({"results": [{"harness": "pi", "name": "Pi", "outcome": "updated", "to": "1.2.0"}]});
@@ -143,6 +149,7 @@ mod tests {
             store.update_ended("pi", answer);
             let row = store.ended("pi").unwrap();
             assert_eq!((row.outcome, row.log.join("")), (UpdateOutcome::Failed, why.to_owned()));
+            assert_eq!(row.name, "Pi");
         }
     }
 
