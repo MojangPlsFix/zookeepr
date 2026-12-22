@@ -499,12 +499,14 @@ function Wait-AppQuit([string]$Dir) {
     while (@(Get-Running $Dir).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
 }
 
+# The reason for the app, which shows it.
+function Save-Failure([string]$Message) {
+    Say $Message
+    [IO.File]::WriteAllText((Join-Path $Update 'error.txt'), $Message)
+}
+
 function Invoke-Update($Loc) {
-    try { Invoke-Install $Loc }
-    catch {
-        Say $_.Exception.Message
-        [IO.File]::WriteAllText((Join-Path $Update 'error.txt'), $_.Exception.Message)
-    }
+    try { Invoke-Install $Loc } catch { Save-Failure $_.Exception.Message }
     # Whichever version is installed now; one that never quit is left alone.
     $exe = Join-Path $Loc.Install 'zookeepr-app.exe'
     if (@(Get-Running $Loc.Install | Where-Object ProcessName -eq 'zookeepr-app').Count -eq 0) {
@@ -776,6 +778,7 @@ try {
     }
     Invoke-Main
 } catch {
+    if ($Update) { Save-Failure $_.Exception.Message }
     if ($Uninstall -and (Test-Interactive)) {
         # The Installed apps console closes on exit: keep the reason readable.
         Write-Host "install.ps1: $($_.Exception.Message)"

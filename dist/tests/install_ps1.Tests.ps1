@@ -315,6 +315,7 @@ class Stub {
             $dir = New-Update 'up5' $r4
             $r = Invoke-Installer @('-Update', $dir, '-InstallDir', $sb.Install)
             Assert-True ($r.Code -ne 0 -and (Get-Version) -eq 'v2') "updated a folder of someone else: $($r.Out)"
+            Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match 'not installed by') 'the reason was not reported'
         }
     }
 
