@@ -182,6 +182,9 @@ impl Launch {
         if self.clear_env {
             cmd.env_clear();
         }
+        // A core started through the bridge, or a distro's Windows programs, would inherit the modules of the
+        // PowerShell that started the app (`zookeepr`'s `term::spawn::is_stripped`).
+        cmd.env_remove("PSModulePath");
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

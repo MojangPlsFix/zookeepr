@@ -1221,3 +1221,6 @@ job blocks the release.
     (R16) and has no magnifier either.
   - The Attention `+N` entry opens the search listing the items not shown; typing searches everything.
   - A click on the search row leaves the focus in the terminal, so Escape goes back there.
+- **Terminals on Windows do not inherit `PSModulePath`** (agent; amends D22). Started from PowerShell 7, as the one-line
+  install does, the app passed that version's module path to every program: Windows PowerShell then found neither
+  `Get-FileHash` nor a PSReadLine it can load, so zookeepr's prompt marks failed there too.
