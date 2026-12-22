@@ -337,9 +337,6 @@ fn ac_wt_03_mono_matches_are_painted_at_the_emphasis_weight() {
                 w: advance * "login".len() as f32,
                 ..title
             };
-            if !shot.backend.has_pixels() {
-                return;
-            }
             // The row's own fill (it may be the selected one), left of the name.
             let row = shot.bounds_of(&format!("palette.row:branch:{name}"));
             let (x, y) = shot.device_point((row.x + 2.0, row.y + 2.0));
