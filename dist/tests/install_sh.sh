@@ -349,7 +349,7 @@ case_uninstall_with_the_app_running() {
     [[ -e $dest/bin/zookeepr && ! -e $home/stop.log ]] || bad "uninstall --force with app.lock held changed something"
     kill "$holder" 2>/dev/null || true
     wait "$holder" 2>/dev/null || true
-    run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall after the app quit failed"
+    out=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall after the app quit failed: $out"
 }
 
 # Dogfooding (DECISIONS, Agent decisions 2026-12-20): uninstalling inside a terminal of this install would end that
