@@ -477,7 +477,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Start.** On daemon start the file is loaded, and readings appear in the `events.subscribe` snapshot, with 0 network calls until the predicate holds.
   - **Corruption.** A corrupt `usage.json` is quarantined, never overwritten in place.
 - **Verify:** unit; integration
-- **Test:** `crates/zookeepr/src/usage/store.rs::tests::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/store_tests.rs::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/shell_tests.rs::saves_five_minutes_after_the_first_change_and_arms_the_timer_once`; `crates/zookeepr/src/usage/shell_tests.rs::attach_loads_the_saved_state_without_publishing` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/src/usage/store.rs::tests::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/store_tests.rs::usage_json_contents_and_debounce`; `crates/zookeepr/src/usage/shell_tests.rs::saves_five_minutes_after_the_first_change_and_arms_the_timer_once`; `crates/zookeepr/src/usage/shell_tests.rs::attach_loads_the_saved_state_without_publishing`; `crates/zookeepr/tests/usage_e2e.rs::a_reading_is_saved_at_the_clean_exit_and_shown_after_a_start_with_no_call`; `crates/zookeepr/tests/usage_e2e.rs::a_corrupt_usage_file_is_set_aside_with_its_bytes`
 - **Source:** D49, D53; PLAN §Atomic writes; M4.Q13
 - **Milestone:** M4
 

@@ -1,13 +1,16 @@
 //! INT-14 · readings per environment (D49, D52; AC-USE-21): two daemons in separate isolated homes, each with its
 //! own Claude credentials and fixture answers, serve only their own readings, read from their own
-//! `<h>/providers/`, tagged with their own environment. The scripted flows of the usage service (watch, throttles,
-//! holds, switches, leaks, persistence) are journey E2E-10. Helpers come from `just e2e-build`.
+//! `<h>/providers/`, tagged with their own environment; and `usage.json` through the daemon (AC-USE-44): written by
+//! the clean exit, loaded at start with no network call, quarantined when corrupt. The scripted flows of the usage
+//! service (watch, throttles, holds, switches, leaks) are journey E2E-10. Helpers come from `just e2e-build`.
 #![cfg(feature = "test-hooks")]
+
+use std::fs;
 
 use serde_json::{Value, json};
 use zookeepr_proto::msg::Reply;
-use zookeepr_testkit::usage::{CLAUDE_URL, claude_200, claude_credentials, http_calls, http_script};
-use zookeepr_testkit::{Instance, TestApp};
+use zookeepr_testkit::usage::{CLAUDE_URL, SENTINEL, claude_200, claude_credentials, http_calls, http_script};
+use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
 /// An instance whose Claude answers `pct` %, refreshed once; returns it with its `events.subscribe` snapshot.
 fn home(pct: f64) -> (Instance, Value, Value) {
@@ -16,12 +19,16 @@ fn home(pct: f64) -> (Instance, Value, Value) {
     http_script(&inst, &json!({"claude": [claude_200(pct, 1.0)]}));
     let mut app = TestApp::connect(&inst);
     app.subscribe();
-    let (_, reply) = app.call_op("usage.refresh", json!({"provider": "claude"}));
-    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    refresh(&mut app);
     assert_eq!(http_calls(&inst, CLAUDE_URL), 1);
     let snapshot = TestApp::connect_as(&inst, "cli").subscribe();
     let env = inst.daemon().core_status()["env"]["id"].clone();
     (inst, snapshot, env)
+}
+
+fn refresh(app: &mut TestApp) {
+    let (_, reply) = app.call_op("usage.refresh", json!({"provider": "claude"}));
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
 }
 
 fn claude_pct(snapshot: &Value) -> Vec<f64> {
@@ -54,4 +61,51 @@ fn two_envs_never_substitute() {
             assert!(root.starts_with(inst.root()), "{} is outside <h>", root.display());
         }
     }
+}
+
+#[test]
+fn a_reading_is_saved_at_the_clean_exit_and_shown_after_a_start_with_no_call() {
+    // AC-USE-44. The virtual clock never passes the 5 min debounce: only the clean exit can write the file.
+    let inst = Instance::builder().virtual_clock().build();
+    claude_credentials(&inst);
+    http_script(&inst, &json!({"claude": [claude_200(42.0, 1.0)]}));
+    let mut app = TestApp::connect(&inst);
+    refresh(&mut app);
+    let file = inst.layout().state.join("usage.json");
+    assert!(!file.exists(), "debounced");
+    inst.cli().args(["core", "stop"]).run().assert_ok();
+    wait_for("the core's exit", PATIENCE, || (!inst.daemon_lock_held()).then_some(()));
+    let saved = fs::read_to_string(&file).expect("usage.json");
+    for secret in [SENTINEL, "Bearer", "Authorization"] {
+        assert!(!saved.contains(secret), "{secret} in {saved}");
+    }
+
+    let snapshot = TestApp::connect(&inst).subscribe();
+    assert_eq!(claude_pct(&snapshot), [42.0], "{snapshot}");
+    assert_eq!(http_calls(&inst, CLAUDE_URL), 1, "the start fetches nothing");
+}
+
+#[test]
+fn a_corrupt_usage_file_is_set_aside_with_its_bytes() {
+    // AC-USE-44.
+    let inst = Instance::builder().build();
+    let state = &inst.layout().state;
+    fs::create_dir_all(state).unwrap();
+    let garbage = "{\"version\":1,\"providers\":[tr";
+    fs::write(state.join("usage.json"), garbage).unwrap();
+    let snapshot = TestApp::connect(&inst).subscribe();
+    assert_eq!(claude_pct(&snapshot), Vec::<f64>::new(), "{snapshot}");
+    let aside: Vec<String> = fs::read_dir(state)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("usage.json.corrupt-")
+        })
+        .map(|p| fs::read_to_string(p).unwrap())
+        .collect();
+    assert_eq!(aside, [garbage]);
+    assert!(!state.join("usage.json").exists(), "nothing was written over it");
 }
