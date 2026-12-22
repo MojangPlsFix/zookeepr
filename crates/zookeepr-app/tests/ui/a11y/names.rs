@@ -31,7 +31,13 @@ use std::collections::BTreeSet;
 use zookeepr_proto::model::ProjectView;
 
 use crate::{
-    harness::{Scenario, a11y::A11yTree, fake_core::real_id, render::Driver, render::Shot},
+    harness::{
+        Scenario,
+        a11y::A11yTree,
+        fake_core::{real_id, settle},
+        render::Driver,
+        render::Shot,
+    },
     splitter::{move_to, press, release},
 };
 
@@ -278,6 +284,8 @@ fn run(path: &Path) {
         d.keys(first);
         d.type_text(typed);
         d.keys(last);
+        // Some paths ask the core first (closing a tab waits for its `terminal.list`).
+        settle(d);
     };
     match path.effect {
         Effect::Shows(text) => {
