@@ -2,13 +2,13 @@
 //! real entries), a stopped distro started from its notice, a distro kept running by a held `wsl.exe`, a git
 //! repository inside the distro, and the deployed core's files.
 
-use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::{AppDriver, TEST_ENVS};
-use zookeepr_testkit::wsl::{Distro, WslSide, wsl_command};
-use zookeepr_testkit::{Instance, Must, PATIENCE, journey, sh_quote, wait_for};
+use zookeepr_testkit::wsl::{Distro, WslSide};
+pub use zookeepr_testkit::wsl::{Held, hold};
+use zookeepr_testkit::{Instance, PATIENCE, journey, sh_quote};
 
 use crate::app_steps::shows;
 use crate::envs2_steps::rail;
@@ -30,30 +30,6 @@ fn real_envs(distros: &[&Distro]) -> (String, String) {
         .map(|d| json!({"id": d.env_id(), "real": true}))
         .collect();
     (TEST_ENVS.to_owned(), Value::Array(list).to_string())
-}
-
-/// A `wsl.exe -d <distro> --exec sleep` child: the distro runs while it lives (killed on drop).
-pub struct Held(Child);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// Starts `distro` and keeps it running until the returned handle drops.
-pub fn hold(distro: &Distro) -> Held {
-    let child = wsl_command()
-        .args(["--distribution", distro.name(), "--exec", "/bin/sleep", "86400"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .must("hold the distro");
-    wait_for(&format!("{} running", distro.name()), PATIENCE, || {
-        distro.is_running().then_some(())
-    });
-    Held(child)
 }
 
 /// Selects the distro's rail button; a stopped one is started from its notice and confirmed (D37); returns once the
