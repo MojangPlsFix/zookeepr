@@ -117,7 +117,10 @@ fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
                     env("Arch", EnvState::Stopped),
                 ]
             );
-            assert_eq!(*asked.lock().expect("asked"), ["Debian", "Arch"]);
+            // Both are asked at the same time, in no given order.
+            let mut both = asked.lock().expect("asked").clone();
+            both.sort();
+            assert_eq!(both, ["Arch", "Debian"]);
             assert!(!marker("Arch").exists() && !marker("Hidden").exists());
 
             // Unregistered while selected and connected: the native one is shown, and nothing reconnects.
