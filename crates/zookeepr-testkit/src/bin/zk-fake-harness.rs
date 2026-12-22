@@ -94,7 +94,7 @@ mod imp {
             .append(true)
             .open(path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        writeln!(file, "{line}").map_err(err)
+        file.write_all(format!("{line}\n").as_bytes()).map_err(err)
     }
 
     fn append(path: &Path, line: &Value) -> Result<(), String> {
@@ -370,6 +370,10 @@ mod imp {
             "script": script, "mode": inv.mode.as_str(), "session": session, "prompt": inv.prompt,
             "node_entry": entry,
         });
+        // Before the launch is logged: a test may kill the core as soon as it sees the launch, and then resumes it.
+        if let (Mode::New | Mode::Open, Some(id)) = (&inv.mode, &session) {
+            create_session(&home, &name, id)?;
+        }
         append(&home.join("fake.log"), &record)?;
 
         let plan = || {
@@ -408,11 +412,7 @@ mod imp {
                     return Ok(1);
                 }
             }
-            Mode::New | Mode::Open => {
-                if let Some(id) = &session {
-                    create_session(&home, &name, id)?;
-                }
-            }
+            Mode::New | Mode::Open => {}
         }
 
         let Some(script) = script else {
