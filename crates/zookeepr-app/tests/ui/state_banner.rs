@@ -12,7 +12,7 @@ use zookeepr_proto::frame::encode_msg;
 use zookeepr_proto::handshake::{EnvInfo, EnvKind, Handshake, PROTO, Persistence, Refused, RefusedCode, Welcome};
 
 use crate::harness::{Spec, case, render::Shot, test_bin};
-use crate::state::{App, GLYPH_SPAN, copy, disconnected, hued};
+use crate::state::{App, GLYPH_SPAN, copy, hued};
 
 /// One handshake frame, written by `zk-emit` before `zk-test-block` holds the link open.
 fn fake_bridge(handshake: &Handshake) -> Launch {
@@ -24,6 +24,18 @@ fn fake_bridge_logging(handshake: &Handshake, log: Option<&Path>) -> Launch {
     let mut frame = Vec::new();
     encode_msg(&mut frame, handshake).expect("encode the handshake");
     scripted_bridge(&frame, log)
+}
+
+/// A core that sends `handshake` and ends the link.
+fn closing_bridge(handshake: &Handshake) -> Launch {
+    let mut frame = Vec::new();
+    encode_msg(&mut frame, handshake).expect("encode the handshake");
+    let text: String = frame.iter().map(|b| format!("\\x{b:02x}")).collect();
+    Launch {
+        program: test_bin("zk-emit"),
+        args: vec!["--text".into(), text.into()],
+        ..fake_bridge(handshake)
+    }
 }
 
 /// The build of the scripted core: that of `zk-emit`, the binary that plays it, as a real core's is the build of its
@@ -257,11 +269,12 @@ fn ac_state_20_banners_span_the_work_column() {
         "s-disconnected",
         "probe",
         || {
-            {
-                let mut t = disconnected("s-disconnected");
-                let dump = t.app.driver.text_dump();
-                assert_banner_layout(&t.lost, &dump, "disconnected", "Core disconnected, reconnecting", &[]);
-            }
+            // A core that says its welcome and ends the link: the banner of a lost connection (the real loss is
+            // `ac_state_08`'s).
+            let mut lost = banner_app_on("s-disconnected", closing_bridge(&degraded_welcome()), "disconnected");
+            let (dump, shot) = (lost.driver.text_dump(), lost.driver.capture());
+            assert_banner_layout(&shot, &dump, "disconnected", "Core disconnected, reconnecting", &[]);
+            drop(lost);
             let mut app = banner_app("s-degraded", &degraded_welcome(), "degraded");
             let (dump, shot) = (app.driver.text_dump(), app.driver.capture());
             app.kill_bridge_trees();
