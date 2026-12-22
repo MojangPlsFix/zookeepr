@@ -195,6 +195,13 @@ fn error_messages_name_the_problem() {
             "run dir /r has mode 0755, expected 0700",
         ),
         (
+            LayoutError::UntrustedRunDir {
+                path: "/r".into(),
+                reason: Untrusted::Acl,
+            },
+            "run dir /r is not private to this user: its owner or DACL lets others in",
+        ),
+        (
             LayoutError::UncRoot {
                 path: "\\\\wsl$\\x".into(),
             },

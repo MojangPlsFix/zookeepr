@@ -242,10 +242,10 @@ fn default_layout_per_os() {
     assert_eq!(w.socket, p("C:\\Users\\u\\AppData\\Local\\zookeepr\\run\\core.sock"));
     assert_eq!(w.socket_source, SocketSource::StateRun);
     assert_eq!(w.core, p("C:\\Users\\u\\AppData\\Local\\zookeepr\\core"));
-    assert!(
-        facts.seen.borrow().is_empty(),
-        "Windows asks no unix facts: {:?}",
-        facts.seen.borrow()
+    assert_eq!(
+        *facts.seen.borrow(),
+        ["C:\\Users\\u\\AppData\\Local\\zookeepr\\run"],
+        "Windows asks no unix facts, only who may enter the run dir"
     );
 
     // Missing platform variables are loud.
@@ -730,9 +730,23 @@ fn windows_default_run_dir() {
     assert_eq!(w.run, p("C:\\Users\\u\\AppData\\Local\\zookeepr\\run"));
     let w = run(
         Platform::Windows,
-        &env.with("ZOOKEEPR_STATE_DIR", "st"),
+        &env.clone().with("ZOOKEEPR_STATE_DIR", "st"),
         &Fake::default(),
     )
     .expect("override");
     assert_eq!(w.socket, p("C:\\work\\st\\run\\core.sock"));
+
+    // The default run dir gets the isolated one's rule: the facts answer mode 0700 only for a directory this user owns
+    // whose DACL allows no one else, and anything less is refused.
+    let default_run = "C:\\Users\\u\\AppData\\Local\\zookeepr\\run";
+    let private = Fake::default().dir(default_run, UID, 0o700);
+    run(Platform::Windows, &env, &private).expect("a private run dir");
+    let shared = Fake::default().dir(default_run, UID, 0o755);
+    assert_eq!(
+        run(Platform::Windows, &env, &shared).expect_err("others may enter"),
+        LayoutError::UntrustedRunDir {
+            path: default_run.into(),
+            reason: Untrusted::Acl,
+        }
+    );
 }

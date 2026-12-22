@@ -419,3 +419,57 @@ fn the_job_hook_puts_the_daemon_in_the_named_job() {
     assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("zk-test-job-missing"));
 }
+
+/// `icacls <path> <args>`, which must succeed.
+fn icacls(path: &Path, args: &[&str]) {
+    let out = Command::new("icacls").arg(path).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "icacls {args:?}: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn a_run_dir_other_users_may_read_is_refused() {
+    // AC-SEC-04: a pre-created run dir with an extra `Users:(RX)` ACE.
+    let home = Home::new();
+    let run = home.layout.socket.parent().unwrap();
+    std::fs::create_dir_all(run).unwrap();
+    let user = format!(
+        "{}\\{}",
+        std::env::var("USERDOMAIN").unwrap(),
+        std::env::var("USERNAME").unwrap()
+    );
+    // This user's alone first (an elevated shell would own it as Administrators): the control a core serves on.
+    icacls(run, &["/setowner", &user]);
+    icacls(run, &["/inheritance:r", "/grant:r", &format!("{user}:(OI)(CI)F")]);
+    let mut daemon = home.serve();
+    let (stopped, code) = home.cli(&["core", "stop"]);
+    assert_eq!(code, 0, "{stopped}");
+    wait_exit(&mut daemon);
+
+    // The one difference: `BUILTIN\Users` may list it.
+    icacls(run, &["/grant", "*S-1-5-32-545:(RX)"]);
+    let found = aces(run);
+    assert_eq!(found.len(), 2, "{found:?}");
+    // Started as the launcher starts it (`ZOOKEEPR_SOCKET` named), so it gets as far as its log.
+    let mut serve = home
+        .command(&["core", "serve"])
+        .env("ZOOKEEPR_SOCKET", &home.layout.socket)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_exit(&mut serve);
+    assert_eq!(serve.wait().unwrap().code(), Some(1));
+    let log = std::fs::read_to_string(home.layout.core_log()).unwrap();
+    let reason = format!("run dir {} is not private to this user", run.display());
+    assert!(log.contains(&reason), "{log}");
+    assert!(Client::try_connect(&home).is_none(), "nothing is bound");
+
+    let (status, code) = home.cli(&["core", "status"]);
+    assert_eq!((code, &status["error"]["code"]), (3, &json!("unavailable")), "{status}");
+    let message = status["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&reason), "{message}");
+    assert_eq!(aces(run), found, "the DACL is left as found");
+}

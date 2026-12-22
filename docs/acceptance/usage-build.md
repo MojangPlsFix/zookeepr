@@ -543,7 +543,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Broader ACL.** A pre-created `<h>\run` with an extra `Users:(RX)` ACE makes the daemon refuse to serve: it logs the reason, and the M1 client (`zookeepr core status`) exits 3 `unavailable`.
   - **Platform default (injected facts).** A pure layout test with an injected `%LOCALAPPDATA%` and SID asserts that, without `ZOOKEEPR_HOME`, the run directory resolves to `%LOCALAPPDATA%\zookeepr\run` and receives the same ACL policy. No real profile path is touched.
 - **Verify:** windows; unit (injected facts)
-- **Test:** `crates/zookeepr/tests/core_windows.rs::core_serve_status_and_a_terminal_over_the_socket`; `crates/zookeepr-proto/tests/fast_layout.rs::windows_default_run_dir` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/core_windows.rs::core_serve_status_and_a_terminal_over_the_socket`; `crates/zookeepr/tests/core_windows.rs::a_run_dir_other_users_may_read_is_refused`; `crates/zookeepr-proto/tests/fast_layout.rs::windows_default_run_dir`
 - **Source:** D45; PLAN §Security; M0.S6
 - **Milestone:** M1
 

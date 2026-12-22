@@ -149,8 +149,13 @@ pub enum SocketSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Untrusted {
     NotDir,
-    Owner { found: u32, expected: u32 },
+    Owner {
+        found: u32,
+        expected: u32,
+    },
     Mode(u32),
+    /// Windows: someone else owns the directory, or its DACL lets someone besides this user in.
+    Acl,
 }
 
 /// A layout that cannot be used. Every variant maps to the `unavailable` error code at the CLI.
@@ -192,6 +197,10 @@ impl fmt::Display for LayoutError {
                     write!(f, "run dir {path} is owned by uid {found}, expected {expected}")
                 }
                 Untrusted::Mode(mode) => write!(f, "run dir {path} has mode {:04o}, expected 0700", mode & 0o7777),
+                Untrusted::Acl => write!(
+                    f,
+                    "run dir {path} is not private to this user: its owner or DACL lets others in"
+                ),
             },
             Self::UncRoot { path } => write!(f, "root {path} is a UNC path; roots must be local to the environment"),
             Self::Io { path, error } => write!(f, "{path}: {error}"),
@@ -492,6 +501,15 @@ pub fn check_dir(st: DirFacts, uid: u32) -> Result<(), Untrusted> {
     Ok(())
 }
 
+/// [`check_dir`] for the run dir on `platform`. Windows has no uid or mode: [`Facts::stat`] reports mode 0700 only
+/// for a directory this user owns whose DACL allows no one else (AC-SEC-04).
+pub fn check_run_dir(platform: Platform, st: DirFacts, uid: u32) -> Result<(), Untrusted> {
+    check_dir(st, uid).map_err(|reason| match reason {
+        Untrusted::Mode(_) if platform == Platform::Windows => Untrusted::Acl,
+        reason => reason,
+    })
+}
+
 fn check_socket(
     p: Platform,
     socket: &str,
@@ -505,10 +523,7 @@ fn check_socket(
             bytes: socket.len(),
         });
     }
-    if p == Platform::Windows {
-        return Ok(());
-    }
-    if facts.on_drvfs(run) {
+    if p != Platform::Windows && facts.on_drvfs(run) {
         return Err(LayoutError::SocketOnDrvfs {
             path: socket.to_owned(),
         });
@@ -516,7 +531,7 @@ fn check_socket(
     if source != SocketSource::Explicit
         && let Some(st) = facts.stat(run)
     {
-        check_dir(st, facts.uid()).map_err(|reason| LayoutError::UntrustedRunDir {
+        check_run_dir(p, st, facts.uid()).map_err(|reason| LayoutError::UntrustedRunDir {
             path: run.to_owned(),
             reason,
         })?;
