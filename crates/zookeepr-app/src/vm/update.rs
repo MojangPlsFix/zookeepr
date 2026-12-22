@@ -14,6 +14,9 @@ use zookeepr_proto::release::{Answer, Release, Version};
 
 /// Between two checks of a running app.
 pub const CHECK_EVERY_MS: u64 = 24 * 60 * 60 * 1000;
+/// After a failed check a window that gains focus asks again, this much later at the earliest: an app started at login is
+/// often there before the network.
+pub const RETRY_MS: u64 = 5 * 60 * 1000;
 /// What `install.ps1` leaves in the install dir it made (its `$OptionsFile`).
 pub const OPTIONS_FILE: &str = "install-options.json";
 /// What `install.sh` leaves in the install dir it made (its `MANIFEST_NAME`).
@@ -121,6 +124,8 @@ pub struct Updates {
     enabled: bool,
     /// The app can replace its own installation.
     replaceable: bool,
+    /// The last check: when it was made (Unix ms), and whether it was answered; `None` while it runs.
+    last: Option<(u64, Option<bool>)>,
 }
 
 impl Updates {
@@ -139,6 +144,7 @@ impl Updates {
             memory,
             enabled,
             replaceable,
+            last: None,
         };
         if updates.news.is_none() && !updates.news_wanted {
             updates.settle();
@@ -172,9 +178,33 @@ impl Updates {
         turned_on
     }
 
+    /// A check starts.
+    pub fn asked(&mut self, now_ms: u64) {
+        self.last = Some((now_ms, None));
+    }
+
+    /// The check that ran failed: nothing changes, and it is repeated sooner ([`Updates::due`]).
+    pub fn unanswered(&mut self) {
+        self.last = self.last.map(|(at, _)| (at, Some(false)));
+    }
+
+    /// Whether a window that gains focus asks again: the last answer is a day old (the timer stands still while the
+    /// computer sleeps), or the last check failed a while ago.
+    pub fn due(&self, now_ms: u64) -> bool {
+        self.last.is_some_and(|(at, answered)| {
+            let wait = match answered {
+                None => return false,
+                Some(true) => CHECK_EVERY_MS,
+                Some(false) => RETRY_MS,
+            };
+            now_ms.saturating_sub(at) >= wait
+        })
+    }
+
     /// The check answered: the version to raise a notification for, once per version. What an update in progress
     /// installs does not change under it.
     pub fn answered(&mut self, answer: Answer) -> Option<Version> {
+        self.last = self.last.map(|(at, _)| (at, Some(true)));
         if self.news_wanted {
             self.news_wanted = false;
             self.news = answer

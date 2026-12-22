@@ -75,7 +75,10 @@ fn in_short_is_plain_text_of_its_own_section_only() {
     let many = format!("### In short\n{}", "- p\n".repeat(POINTS + 1));
     assert_eq!(in_short(&many).len(), POINTS);
     let fits = "x".repeat(POINT_CHARS);
-    assert_eq!(in_short(&format!("### In short\n- {fits}")), [fits.clone()]);
+    assert_eq!(
+        in_short(&format!("### In short\n- {fits}")),
+        std::slice::from_ref(&fits)
+    );
     assert_eq!(in_short(&format!("### In short\n- {fits}x")), [format!("{fits}…")]);
 }
 

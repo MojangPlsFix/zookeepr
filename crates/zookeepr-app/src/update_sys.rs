@@ -168,6 +168,8 @@ fn error(dir: &Path) -> Option<String> {
 /// At the app's start: what an installer that ran while no app did reported, and the end of its folder.
 pub fn take_failure(dir: &Path) -> Option<String> {
     let failure = error(dir);
+    // On its own: the installer that started this app may still hold a file there, and a reason shows once.
+    let _ = fs::remove_file(dir.join(ERROR));
     clear(dir);
     failure
 }

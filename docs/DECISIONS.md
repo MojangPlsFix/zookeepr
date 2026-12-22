@@ -1233,7 +1233,8 @@ job blocks the release.
   turns the check, and with it the notice, off.
   - The request is a plain `GET` of the public release list with `User-Agent: zookeepr/<version>`: no account, no id,
     nothing about the machine. It is silent when it fails. The next one is 24 hours after the last answer: one timer, no
-    polling in between (D15). A pre-release is offered only to a pre-release.
+    polling in between (D15). (agent) A window that gains focus asks as well when the last check failed at least 5 minutes
+    ago (an app started at login is often there before the network) or the timer slept through the day. A pre-release is offered only to a pre-release.
   - An instance with its own `ZOOKEEPR_HOME` never asks, unless `ZOOKEEPR_UPDATE_URL` names a server (tests, trying a
     release before it is published); that variable also replaces GitHub for an installed app.
   - **What `SHA256SUMS` proves.** It comes from the same release as the files, so it catches a damaged or incomplete

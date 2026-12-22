@@ -2,7 +2,7 @@
 //! button and the card, and "Update now" up to the restart. The decisions are `vm::update`; the check, the download and
 //! the installer run on threads of their own (`update_sys`) and report here.
 //!
-//! Between two checks one timer sleeps for the whole day (D15). An instance with its own `ZOOKEEPR_HOME` has none of
+//! Between two checks one timer sleeps for the whole day (D15); a window that gains focus catches up on a failed one. An instance with its own `ZOOKEEPR_HOME` has none of
 //! this unless a test server is configured (`Source::of`).
 
 use std::path::Path;
@@ -149,10 +149,20 @@ impl RootView {
         if !wanted(cx) {
             return;
         }
+        let now = self.clock.unix_ms();
         let Some(updates) = self.updates.as_mut() else { return };
         updates.next = None;
+        updates.vm.asked(now);
         let (check, events) = (updates.jobs.check.clone(), updates.events.clone());
         std::thread::spawn(move || events.push(Event::Checked(check(()))));
+    }
+
+    /// A window gained focus: asks again when the last check failed or the timer slept through the day.
+    pub fn check_updates_when_due(&mut self, cx: &mut Context<Self>) {
+        let now = self.clock.unix_ms();
+        if self.updates.as_ref().is_some_and(|u| u.vm.due(now)) {
+            self.check_updates(cx);
+        }
     }
 
     /// `[app] check_updates` may have changed.
@@ -178,6 +188,7 @@ impl RootView {
                     // Offline is no news: only the log says so.
                     Err(why) => {
                         tracing::info!("the update check failed: {why}");
+                        updates.vm.unanswered();
                         None
                     }
                 };

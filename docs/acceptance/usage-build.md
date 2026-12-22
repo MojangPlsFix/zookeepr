@@ -1303,7 +1303,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-30 — The app finds a newer release
 - **Statement:**
-  - **When.** At its start and 24 h after each answer or failure (the injected clock), and at no other time, the app runs `zookeepr update check`, unless `[app] check_updates` is false. With `ZOOKEEPR_HOME` set it never does, unless `ZOOKEEPR_UPDATE_URL` names a server.
+  - **When.** At its start, 24 h after each answer or failure (the injected clock), and when a window gains focus with the last failure 5 min or the last answer 24 h ago, the app runs `zookeepr update check`, unless `[app] check_updates` is false. With `ZOOKEEPR_HOME` set it never does, unless `ZOOKEEPR_UPDATE_URL` names a server.
   - **What is sent.** One `GET` of the public release list with `User-Agent: zookeepr/<version>` and no other header that could name the user or the machine.
   - **What counts.** The highest version above the running one by semver order. Drafts and entries that are no version are skipped; a pre-release (by its version or GitHub's mark) counts only while the running version is one.
   - **What follows.** A newer version raises one notification, ever (none with `notify.os_toasts = false`), whose click opens the update card, and stays in the app until it runs, also offline and after a restart. The same, an older, a malformed answer and an unreachable server show nothing; a failure is a line in `app.log`.

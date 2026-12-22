@@ -193,6 +193,20 @@ fn a_failed_step_says_why_and_can_be_tried_again() {
     }
 }
 
+#[test]
+fn a_focused_window_asks_again_after_a_day_or_sooner_after_a_failure() {
+    let mut updates = started(Memory::default());
+    assert!(!updates.due(u64::MAX), "the first check is the start's");
+    updates.asked(1_000);
+    assert!(!updates.due(u64::MAX), "it still runs");
+    updates.unanswered();
+    assert!(!updates.due(1_000 + RETRY_MS - 1) && updates.due(1_000 + RETRY_MS));
+    updates.asked(2_000);
+    updates.answered(found(None));
+    assert!(!updates.due(2_000 + CHECK_EVERY_MS - 1) && updates.due(2_000 + CHECK_EVERY_MS));
+    assert!(!updates.due(0), "the clock was set back");
+}
+
 /// Windows installs after the app quit: what failed there is told by the version that starts again.
 #[test]
 fn a_failure_after_the_quit_shows_at_the_next_start() {

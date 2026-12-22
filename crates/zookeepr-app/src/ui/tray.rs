@@ -268,6 +268,7 @@ impl TrayApp {
         if AppConfig::reload(cx, Trigger::Focus) {
             self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
         }
+        self.root.update(cx, |root, cx| root.check_updates_when_due(cx));
     }
 
     fn perform(&mut self, effects: &[Effect], cx: &mut Context<Self>) {
