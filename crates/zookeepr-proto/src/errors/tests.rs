@@ -62,6 +62,10 @@ fn paths_name_no_project_and_no_user() {
             ("the home /home/mira.kovac is gone", "the home ~ is gone"),
             // Another user's folder that starts alike is not the home.
             ("/home/mira.kovac2/x: denied", "<path>: denied"),
+            ("/homeXmira.kovac/x: denied", "<path>: denied"),
+            ("open /srv/acme 'x' failed", "open <path>… failed"),
+            ("open /srv/acme =x y", "open <path>"),
+            ("at x:src/acme gone", "at … gone"),
             ("failed:/opt/acme/bin", "failed:<path>"),
             ("open file (/opt/acme)", "open file (<path>"),
             ("the worktree acme/login-fix is gone", "the worktree … is gone"),
@@ -112,6 +116,7 @@ fn values_tokens_and_accounts_are_left_out() {
             ("an @ sign @home x@ y", "an @ sign @home x@ y"),
             ("mira is not Kovac's miracle", "<user> is not <user>'s miracle"),
             ("api_token=hunter2 next", "api_token= <token> next"),
+            ("api_tokens=hunter2 next", "api_tokens= <token> next"),
             ("Password: hunter2 next", "Password: <token> next"),
             ("Authorization: Bearer abc def", "Authorization: <token> def"),
             ("sent Bearer abc def", "sent Bearer <token> def"),
@@ -421,6 +426,7 @@ fn the_longest_issue_stays_under_the_limit() {
     };
     let url = issue_url("app", &long);
     assert!(url.len() <= MAX_URL, "{}", url.len());
+    assert!(issue_url("app", &error("a-b c", 1)).contains("a-b%20c"));
     // Cut no more than needed, and only when needed.
     let short = KeptError {
         message: "x".repeat(MAX_MESSAGE),
@@ -463,10 +469,16 @@ fn a_burst_is_one_write() {
             ..error("a", 4)
         }]
     );
-    // Nobody can write now, and a flush gives up rather than hang a crashing process.
+    // Nobody can write now, and a flush gives up rather than hang a crashing process; one with patience waits.
     recorder.record(error("b", 5));
     recorder.flush(Duration::from_millis(20));
     assert!(rx.try_recv().is_err());
+    let (ended, flushed) = mpsc::channel();
+    std::thread::spawn(move || {
+        recorder.flush(WAIT);
+        ended.send(()).unwrap();
+    });
+    assert!(flushed.recv_timeout(Duration::from_millis(50)).is_err());
     gate.wait();
     assert_eq!(rx.recv_timeout(WAIT).unwrap().1, [error("b", 5)]);
     gate.wait();

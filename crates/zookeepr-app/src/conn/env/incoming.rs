@@ -16,7 +16,7 @@ use zookeepr_proto::terminal::TerminalFilePut;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
-use super::refusal::{log_refusal, refused, unreadable};
+use super::refusal::{log_refusal, refused};
 use super::{
     EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update,
     WORKTREE_HIDE, WORKTREE_LIST,
@@ -354,7 +354,10 @@ impl EnvConn {
                     }
                     updates
                 }
-                Err(e) => unreadable(WORKTREE_HIDE, &e),
+                Err(err) => {
+                    tracing::error!(%err, "the answer to {WORKTREE_HIDE} cannot be read");
+                    Vec::new()
+                }
             },
             Pending::CloseCheck { terminal } => {
                 self.set_terminals(value);
@@ -453,7 +456,10 @@ impl EnvConn {
             }
             Pending::Branches { project } => match serde_json::from_value(value) {
                 Ok(branches) => vec![Update::Branches { project, branches }],
-                Err(e) => unreadable(WORKTREE_BRANCHES, &e),
+                Err(err) => {
+                    tracing::error!(%err, "the answer to {WORKTREE_BRANCHES} cannot be read");
+                    Vec::new()
+                }
             },
             Pending::FsComplete { typed, routed } => {
                 let answers: Vec<String> = serde_json::from_value(value).unwrap_or_default();

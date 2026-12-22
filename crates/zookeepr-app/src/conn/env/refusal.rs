@@ -52,12 +52,6 @@ pub(super) fn refused(method: &str, err: &ErrorBody) -> Vec<Update> {
     notice.map(Update::Refused).into_iter().collect()
 }
 
-/// An answer to `method` this build cannot read.
-pub(super) fn unreadable(method: &str, why: &serde_json::Error) -> Vec<Update> {
-    tracing::error!(err = %why, "the answer to {method} cannot be read");
-    Vec::new()
-}
-
 /// The method `pending` waits for.
 fn method(pending: &Pending) -> &'static str {
     match pending {
