@@ -203,7 +203,7 @@ impl Environments {
 pub struct Resume {
     pub enabled: bool,
     pub max_parallel_agents: u32,
-    /// Keep the harnesses' session hooks installed (User decisions 2026-12-19); `false` removes them.
+    /// The session hooks of the agents that are set up (User decisions 2026-12-19); `false` removes them all.
     pub harness_hooks: bool,
 }
 

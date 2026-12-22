@@ -21,7 +21,7 @@ use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::layout::SkillRoots;
 use zookeepr_proto::skill::{SkillRow, SkillState, SkillStatus};
 
@@ -37,13 +37,6 @@ const SCRATCH_TRIES: usize = 16;
 /// Held for a whole request: two requests never hold the same skill root open at once (on Windows the second open
 /// of a root a first still holds is refused).
 static REQUEST: Mutex<()> = Mutex::new(());
-
-/// Performs `op` on the skill roots of this process's instance layout.
-pub fn perform(op: Op) -> Result<SkillStatus, ErrorBody> {
-    let layout =
-        crate::layout::resolve_current().map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
-    run(op, &layout.skills)
-}
 
 /// Performs `op` on `roots`: every target is processed, then the first failure, if any, is the answer.
 pub fn run(op: Op, roots: &SkillRoots) -> Result<SkillStatus, ErrorBody> {

@@ -307,10 +307,8 @@ fn bound(scenario: &str) -> Vec<String> {
             copy("modal_cancel"),
             copy("confirm_action_close_tab"),
         ],
-        // The page's heading, intro and targets (the rows' statuses depend on the core under test).
-        "s4-skills" | "s4-skills-installed" => ["skills_title", "skills_about", "skills_target_claude"]
-            .map(copy)
-            .to_vec(),
+        // The page's heading and intro.
+        "s4-skills" | "s4-skills-installed" => ["skills_title", "skills_about"].map(copy).to_vec(),
         other => panic!("AC-COPY-10: no [copy] binding for {other}"),
     }
 }

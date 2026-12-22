@@ -240,15 +240,6 @@ fn changed_settings_are_pushed_to_a_live_core() {
 }
 
 #[test]
-fn a_skill_write_names_its_target() {
-    assert_eq!(SkillCall::Status.target(), None);
-    for target in [SkillTarget::Claude, SkillTarget::Agents] {
-        assert_eq!(SkillCall::Install(target).target(), Some(target));
-        assert_eq!(SkillCall::Remove(target).target(), Some(target));
-    }
-}
-
-#[test]
 fn every_link_gets_the_next_number() {
     let (mut c, _rx, first) = conn();
     let (tx, _second_rx) = mpsc::channel();

@@ -955,9 +955,10 @@ win: win-preflight
     ci/win.sh launch
 
 # Windows side only (run by `just win` inside C:\dev\zookeepr): fetch, MSVC release build, stage into %LOCALAPPDATA%\zookeepr-dev\.
+# The app gets the test builds' icon (`crates/zookeepr-app/build.rs`).
 [group('windows')]
 [windows]
-build-win:
+build-win $ZOOKEEPR_DEV_ICON="1":
     just fetch
     cargo build --release --locked --target x86_64-pc-windows-msvc -p zookeepr-app -p zookeepr
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/stage-win.ps1

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::layout::SkillRoots;
 #[cfg(unix)]
 use zookeepr_proto::skill::SkillTarget;

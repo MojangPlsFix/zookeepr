@@ -139,6 +139,11 @@ impl RootView {
         self.updates.as_ref().map(|u| &u.vm)
     }
 
+    /// Whether the card has something to say on its own ([`Updates::unseen`]).
+    pub fn update_unseen(&self) -> bool {
+        self.updates.as_ref().is_some_and(|u| u.vm.unseen())
+    }
+
     /// The open update card.
     pub fn update_card(&self) -> Option<&Entity<UpdateCard>> {
         self.updates.as_ref()?.card.as_ref().map(|card| &card.view)
@@ -239,7 +244,11 @@ impl RootView {
     fn updates_changed(&mut self, cx: &mut Context<Self>) {
         let Some(updates) = self.updates.as_mut() else { return };
         match (updates.vm.card(), &updates.card) {
-            (Some(card), Some(open)) => open.view.update(cx, |view, cx| view.update(card, cx)),
+            (Some(card), Some(open)) => {
+                open.view.update(cx, |view, cx| view.update(card, cx));
+                // Whatever it says is on screen.
+                updates.vm.card_opened();
+            }
             (None, _) => updates.card = None,
             _ => {}
         }
@@ -260,15 +269,10 @@ impl RootView {
         })
     }
 
-    /// News of the running version and a failed update open the card on their own, without taking the focus, as soon
-    /// as there is a window.
+    /// News of the running version and a failed update open the card on their own, without taking the focus, once there
+    /// is a window with nothing else open: `Set up your agents?` comes first.
     pub(super) fn show_unseen_update(&mut self, cx: &mut Context<Self>) {
-        let failed = |vm: &Updates| matches!(vm.stage(), crate::vm::update::Stage::Failed(_));
-        let unseen = self
-            .updates
-            .as_ref()
-            .is_some_and(|u| u.card.is_none() && (u.vm.has_news() || failed(&u.vm)));
-        if unseen && self.window.is_some() {
+        if self.update_unseen() && !self.covered() {
             self.open_update(cx);
         }
     }
@@ -349,6 +353,7 @@ impl RootView {
                 self.focus_terminal(window, cx);
             }
         }
+        self.open_waiting(window, cx);
     }
 
     /// The window is gone, and the card with it.

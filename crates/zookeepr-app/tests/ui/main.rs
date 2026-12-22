@@ -41,6 +41,7 @@ mod scale;
 mod scroll;
 mod scrollbars;
 mod search;
+mod setup;
 mod skills;
 mod smoke;
 mod splitter;

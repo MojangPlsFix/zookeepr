@@ -118,6 +118,8 @@ pub struct Updates {
     stage: Stage,
     /// The running release's "In short", still to be shown.
     news: Option<Release>,
+    /// The failure of [`Stage::Failed`] was not on screen yet.
+    failure_unseen: bool,
     /// The app was updated, and its "In short" is not known yet.
     news_wanted: bool,
     /// `[app] check_updates`.
@@ -140,6 +142,7 @@ impl Updates {
             news_wanted: updated && news.is_none() && enabled,
             news,
             stage: Stage::Idle,
+            failure_unseen: false,
             running,
             memory,
             enabled,
@@ -150,7 +153,7 @@ impl Updates {
             updates.settle();
         }
         if let Some(why) = failure.filter(|_| updates.offer().is_some()) {
-            updates.stage = Stage::Failed(why);
+            updates.fail(why);
         }
         updates
     }
@@ -243,17 +246,23 @@ impl Updates {
     /// The step under way ended; true when the next one follows: the installer after the download, the restart after
     /// the installer.
     pub fn stepped(&mut self, done: Result<(), String>) -> bool {
-        self.stage = match (done, &self.stage) {
-            (Err(why), _) => Stage::Failed(why),
-            (Ok(()), Stage::Downloading) => Stage::Installing,
-            (Ok(()), stage) => stage.clone(),
-        };
+        match done {
+            Err(why) => self.fail(why),
+            Ok(()) if self.stage == Stage::Downloading => self.stage = Stage::Installing,
+            Ok(()) => {}
+        }
         self.busy()
     }
 
-    /// Whether the running version's "In short" waits to be shown.
-    pub fn has_news(&self) -> bool {
-        self.news.is_some()
+    fn fail(&mut self, why: String) {
+        self.stage = Stage::Failed(why);
+        self.failure_unseen = true;
+    }
+
+    /// Whether the card says something the user must not have to look for: the running version's "In short", or why an
+    /// update failed.
+    pub fn unseen(&self) -> bool {
+        self.news.is_some() || self.failure_unseen
     }
 
     /// The card, the running version's news first; `None` when there is neither news nor a newer release.
@@ -288,6 +297,7 @@ impl Updates {
 
     /// The card is on screen: its news never show again after a restart.
     pub fn card_opened(&mut self) {
+        self.failure_unseen = false;
         if self.news.is_some() {
             self.settle();
         }

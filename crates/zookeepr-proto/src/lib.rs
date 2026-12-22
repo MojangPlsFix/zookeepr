@@ -16,6 +16,7 @@ pub mod model;
 pub mod msg;
 pub mod notify;
 pub mod release;
+pub mod setup;
 pub mod skill;
 pub mod statefile;
 pub mod terminal;

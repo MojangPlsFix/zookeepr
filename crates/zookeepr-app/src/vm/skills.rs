@@ -1,82 +1,49 @@
-//! The Agent skills page model (M3.U12, D47; AC-PANEL-34..39, AC-SKILL-18).
+//! The Agents page model (M3.U12, D47 as amended 2026-12-22; AC-PANEL-34..39, AC-SKILL-18).
 //!
-//! One section per rail environment, in rail order. A connected environment lists its two targets from
-//! `skill.status`: Claude Code (`~/.claude/skills`) and Codex / Pi / omp (`~/.agents/skills`), each with the
-//! status of its stub and at most one action: Not installed → Install, Update available → Update, Installed →
-//! Remove, Modified by you → none (a file the user changed is never overwritten or deleted). A stopped distro
-//! shows only the line `Start <distro> to manage skills`, which opens the start confirmation: nothing is sent to
-//! it and no distro boots before that is confirmed (D37). The keyboard visits every action, every row without an
-//! action and every stopped-environment line, in section order, and wraps ([`Page::step`]).
+//! One section per rail environment, in rail order. A connected environment lists the harnesses found there, each with
+//! the one status of its setup (skill and session hook) and at most one action, as its core decided them. An alpha 2
+//! core knows only the skill: its section lists the two skill roots and says so. A stopped distro shows only the line
+//! `Start <distro> to set up its agents`, which opens the start confirmation: nothing is sent to it and no distro boots
+//! before that is confirmed (D37). `Install all` stands under the sections with what the last one did. The keyboard
+//! visits every action, every row without an action, every stopped-environment line and `Install all`, in that order,
+//! and wraps ([`Page::step`]).
 //!
 //! The model decides; `ui/skills.rs` paints it and `ui/root/skills.rs` sends what [`Page::activate`] asks for.
 
-use zookeepr_proto::skill::{SkillRow, SkillState, SkillStatus, SkillTarget};
+use zookeepr_proto::setup::{SetupAction, SetupRow, SetupState, SetupStatus};
 
 use crate::vm::env_chooser;
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::rail::EnvState;
+use crate::vm::setup::SetupCall;
 use crate::vm::tabs::Harness;
 
 /// `copy.skills_title`: the page heading.
-pub const TITLE: &str = "Agent skills";
+pub const TITLE: &str = "Agents";
 /// `copy.skills_about`: the line under it.
-pub const ABOUT: &str = "Lets agents run zookeepr commands: worktrees, terminals, agents.";
+pub const ABOUT: &str = "Set up, agents come back after a restart and can use zookeepr commands.";
+/// `copy.skills_hooks_off`, under the head of an environment.
+pub const HOOKS_OFF: &str = "harness_hooks = false in config.toml: agents you type yourself don't come back.";
+/// `copy.skills_older_core`, under the head of an environment.
+pub const OLDER_CORE: &str = "An older zookeepr core runs here: until it restarts, only the skill is shown.";
+/// `copy.skills_none`: an environment without a harness.
+pub const NONE: &str = "No agents found here.";
 
-/// `copy.skills_statuses`, in [`SkillState`] order of declaration.
-pub fn status_label(state: SkillState) -> &'static str {
+/// `copy.skills_statuses`, in [`SetupState`] order of declaration.
+pub fn status_label(state: SetupState) -> &'static str {
     match state {
-        SkillState::NotInstalled => "Not installed",
-        SkillState::Installed => "Installed",
-        SkillState::UpdateAvailable => "Update available",
-        SkillState::Modified => "Modified by you",
-        SkillState::Unknown => "Unknown",
+        SetupState::NotInstalled => "Not installed",
+        SetupState::Installed => "Installed",
+        SetupState::UpdateAvailable => "Update available",
+        SetupState::Modified => "Modified by you",
+        SetupState::Failed => "Failed",
+        SetupState::Unknown => "Unknown",
     }
 }
 
-/// `copy.skills_target_claude` and `copy.skills_target_agents`.
-pub fn target_label(target: SkillTarget) -> &'static str {
-    match target {
-        SkillTarget::Claude => "Claude Code",
-        SkillTarget::Agents => "Codex, Pi, omp",
-        SkillTarget::Unknown => "Other",
-    }
-}
-
-/// The harnesses that read the target's skill root (the row's icons).
-pub fn target_harnesses(target: SkillTarget) -> &'static [Harness] {
-    match target {
-        SkillTarget::Claude => &[Harness::Claude],
-        SkillTarget::Agents => &[Harness::Codex, Harness::Pi, Harness::Omp],
-        SkillTarget::Unknown => &[],
-    }
-}
-
-/// The stub's directory as the page shows it: `path` (the `SKILL.md` file, in the environment's own spelling)
-/// without the file name and with the environment's `home` written `~`.
-pub fn display_path(path: &str, home: &str) -> String {
-    let dir = match path.rfind(['/', '\\']) {
-        Some(at) if path[at + 1..].eq_ignore_ascii_case("SKILL.md") => &path[..=at],
-        _ => path,
-    };
-    let home = home.trim_end_matches(['/', '\\']);
-    match dir.strip_prefix(home) {
-        Some(rest) if !home.is_empty() && (rest.starts_with('/') || rest.starts_with('\\')) => format!("~{rest}"),
-        _ => dir.to_owned(),
-    }
-}
-
-/// The target as ids spell it (`skills.row:<env>:claude`).
-pub fn target_key(target: SkillTarget) -> &'static str {
-    match target {
-        SkillTarget::Claude => "claude",
-        SkillTarget::Agents => "agents",
-        SkillTarget::Unknown => "unknown",
-    }
-}
-
-/// `copy.skills_start_env` for environment `env_id` (`Start Arch to manage skills`).
+/// `copy.skills_start_env` for environment `env_id` (`Start Arch to set up its agents`).
 pub fn start_line(env_id: &str) -> String {
-    format!("Start {} to manage skills", env_chooser::env_name(env_id))
+    format!("Start {} to set up its agents", env_chooser::env_name(env_id))
 }
 
 /// A row's one action, `copy.skills_actions`.
@@ -95,15 +62,22 @@ impl Action {
             Action::Remove => "Remove",
         }
     }
-}
 
-/// The action a row in `state` offers; `None` for a file the user modified (never written, never removed).
-pub fn action_for(state: SkillState) -> Option<Action> {
-    match state {
-        SkillState::NotInstalled => Some(Action::Install),
-        SkillState::UpdateAvailable => Some(Action::Update),
-        SkillState::Installed => Some(Action::Remove),
-        SkillState::Modified | SkillState::Unknown => None,
+    fn of(action: SetupAction) -> Option<Action> {
+        match action {
+            SetupAction::Install => Some(Action::Install),
+            SetupAction::Update => Some(Action::Update),
+            SetupAction::Remove => Some(Action::Remove),
+            SetupAction::Unknown => None,
+        }
+    }
+
+    /// The request that performs it on the row `key`.
+    pub fn call(self, key: &str) -> SetupCall {
+        match self {
+            Action::Install | Action::Update => SetupCall::Install(Some(vec![key.to_owned()])),
+            Action::Remove => SetupCall::Remove(key.to_owned()),
+        }
     }
 }
 
@@ -119,13 +93,19 @@ pub struct EnvInfo {
     pub home: String,
 }
 
-/// One target's row.
+/// One harness's row; one skill root's of an older core.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    pub target: SkillTarget,
-    /// The stub's path in the environment, `~/…` as the daemon reports it.
-    pub path: String,
-    pub state: SkillState,
+    /// The harness's wire key, or the skill root's.
+    pub key: String,
+    pub name: String,
+    pub state: SetupState,
+    /// The action the row offers.
+    pub action: Option<Action>,
+    /// What is missing, what stays or why it failed.
+    pub note: Option<String>,
+    /// The files it is made of, as the daemon reports them.
+    pub paths: Vec<String>,
     /// Its action was sent and has no answer yet: a second activation sends nothing.
     pub busy: bool,
     /// Why its last action was refused, shown on the row until the row changes or is tried again.
@@ -133,16 +113,38 @@ pub struct Row {
 }
 
 impl Row {
-    /// The action the row offers now.
-    pub fn action(&self) -> Option<Action> {
-        action_for(self.state)
+    /// The row's icons: its harness, or the harnesses that read an older core's skill root.
+    pub fn icons(&self) -> Vec<Harness> {
+        match self.key.as_str() {
+            "agents" => vec![Harness::Codex, Harness::Omp, Harness::Pi],
+            key => vec![Harness::of_key(key)],
+        }
+    }
+
+    /// The files with the environment's `home` written `~`, one per line: the row's tooltip.
+    pub fn files(&self, home: &str) -> String {
+        let shown: Vec<String> = self.paths.iter().map(|path| display_path(path, home)).collect();
+        shown.join("\n")
+    }
+
+    fn incomplete(&self) -> bool {
+        matches!(self.action, Some(Action::Install | Action::Update))
+    }
+}
+
+/// `path` with the environment's `home` written `~`.
+fn display_path(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.starts_with('/') || rest.starts_with('\\')) => format!("~{rest}"),
+        _ => path.to_owned(),
     }
 }
 
 /// What a section shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Body {
-    /// Connected, `skill.status` not answered yet.
+    /// Connected, its status not answered yet.
     Loading,
     /// The status could not be read.
     Failed(String),
@@ -159,26 +161,31 @@ pub struct Section {
     pub env: String,
     pub label: String,
     pub home: String,
+    /// [`HOOKS_OFF`] or [`OLDER_CORE`], when one holds for it.
+    pub note: Option<&'static str>,
     pub body: Body,
 }
 
 /// A keyboard stop, and what a click or Enter on it means.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// A row's action button: `skills.row.action:<env>:<target>`.
-    Action { env: String, target: SkillTarget },
-    /// A row without an action (Modified by you): `skills.row:<env>:<target>`.
-    Row { env: String, target: SkillTarget },
+    /// A row's action button: `skills.row.action:<env>:<harness>`.
+    Action { env: String, key: String },
+    /// A row without an action: `skills.row:<env>:<harness>`.
+    Row { env: String, key: String },
     /// A stopped environment's line: `skills.notice:<env>`.
     Notice { env: String },
+    /// `skills.install_all`.
+    InstallAll,
 }
 
 impl Stop {
     pub fn id(&self) -> String {
         match self {
-            Stop::Action { env, target } => format!("skills.row.action:{env}:{}", target_key(*target)),
-            Stop::Row { env, target } => format!("skills.row:{env}:{}", target_key(*target)),
+            Stop::Action { env, key } => format!("skills.row.action:{env}:{key}"),
+            Stop::Row { env, key } => format!("skills.row:{env}:{key}"),
             Stop::Notice { env } => format!("skills.notice:{env}"),
+            Stop::InstallAll => "skills.install_all".to_owned(),
         }
     }
 }
@@ -186,14 +193,12 @@ impl Stop {
 /// What the root does after an activation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// `skill.install {target}` (Install and Update) or `skill.remove {target}` (Remove) to `env`'s daemon.
-    Send {
-        env: String,
-        target: SkillTarget,
-        action: Action,
-    },
+    /// Performs `action` on the row `key` in `env`'s daemon.
+    Send { env: String, key: String, action: Action },
     /// Ask to start the stopped distro `env` (the palette confirmation).
     Start(String),
+    /// Install every setup that is not complete, in every connected environment.
+    InstallAll,
 }
 
 /// The keys the page takes; every other chord is ignored while it is open (it is modal).
@@ -231,6 +236,9 @@ pub struct Page {
     focus: usize,
     /// The user moved the focus: until then it stays on the first stop, whichever section's answer arrives first.
     moved: bool,
+    /// What the last "Install all" did, or that one runs.
+    summary: Option<String>,
+    running: bool,
 }
 
 fn body_for(env: &EnvInfo) -> Body {
@@ -249,8 +257,7 @@ fn starting_line(env_id: &str) -> String {
 }
 
 impl Page {
-    /// The page over `envs` (rail order): connected ones wait for their `skill.status`
-    /// ([`Page::connected`] names them).
+    /// The page over `envs` (rail order): connected ones wait for their status ([`Page::connected`] names them).
     pub fn open(envs: &[EnvInfo]) -> Page {
         Page {
             sections: envs
@@ -259,11 +266,11 @@ impl Page {
                     env: env.id.clone(),
                     label: env.label.clone(),
                     home: env.home.clone(),
+                    note: None,
                     body: body_for(env),
                 })
                 .collect(),
-            focus: 0,
-            moved: false,
+            ..Page::default()
         }
     }
 
@@ -271,7 +278,7 @@ impl Page {
         &self.sections
     }
 
-    /// The environments that get a `skill.status` when the page opens: every connected one, in order.
+    /// The environments that are read when the page opens: every connected one, in order.
     pub fn connected(&self) -> Vec<String> {
         self.sections
             .iter()
@@ -280,28 +287,57 @@ impl Page {
             .collect()
     }
 
+    /// `copy.setup_summary` of the last "Install all" ([`crate::vm::setup::Run`]).
+    pub fn summary(&self) -> Option<&str> {
+        self.summary.as_deref()
+    }
+
+    /// Whether `Install all` has something to do now, or is at it; it is not shown otherwise.
+    pub fn offers_all(&self) -> bool {
+        self.running
+            || self.sections.iter().any(|section| match &section.body {
+                Body::Rows(rows) => section.note != Some(OLDER_CORE) && rows.iter().any(Row::incomplete),
+                _ => false,
+            })
+    }
+
+    /// Whether an "Install all" runs.
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    /// An "Install all" started (`None`), or ended with this summary.
+    pub fn ran(&mut self, summary: Option<String>) {
+        self.keeping_focus(|page| {
+            page.running = summary.is_none();
+            page.summary = summary;
+        });
+    }
+
     fn section_mut(&mut self, env: &str) -> Option<&mut Section> {
         self.sections.iter_mut().find(|s| s.env == env)
     }
 
-    /// The keyboard stops in section order.
+    /// The keyboard stops in section order, then `Install all`.
     pub fn stops(&self) -> Vec<Stop> {
         let mut stops = Vec::new();
         for section in &self.sections {
             let env = section.env.clone();
             match &section.body {
                 Body::Rows(rows) => stops.extend(rows.iter().map(|row| {
-                    let env = env.clone();
-                    let target = row.target;
-                    if row.action().is_some() {
-                        Stop::Action { env, target }
+                    let (env, key) = (env.clone(), row.key.clone());
+                    if row.action.is_some() {
+                        Stop::Action { env, key }
                     } else {
-                        Stop::Row { env, target }
+                        Stop::Row { env, key }
                     }
                 })),
                 Body::Stopped(_) => stops.push(Stop::Notice { env }),
                 Body::Loading | Body::Failed(_) | Body::Starting(_) => {}
             }
+        }
+        if self.offers_all() {
+            stops.push(Stop::InstallAll);
         }
         stops
     }
@@ -352,45 +388,55 @@ impl Page {
             .unwrap_or_else(|| self.focus.min(stops.len().saturating_sub(1)));
     }
 
-    /// `skill.status` / `skill.install` / `skill.remove` of `env` answered: the rows of its targets take the new
-    /// state (the first answer of a section lists the targets it names, claude first). `wrote` is the target of
-    /// the install or remove that was answered (`None` for a status read): only its row stops being busy and
-    /// loses its error; another row keeps an action still in flight, and an error stays while its state does.
-    pub fn answered(&mut self, env: &str, status: &SkillStatus, wrote: Option<SkillTarget>) {
+    /// `call` of `env` answered with `status`: every harness found there, but from an older core (`skill_only`) only the
+    /// rows the call names. The rows it wrote stop being busy and lose their error; another row keeps an action still
+    /// in flight, and an error stays while its state does.
+    pub fn answered(&mut self, env: &str, status: &SetupStatus, skill_only: bool, call: &SetupCall) {
         self.keeping_focus(|page| {
             let Some(section) = page.section_mut(env) else { return };
             if matches!(section.body, Body::Stopped(_) | Body::Starting(_)) {
                 return;
             }
-            let Body::Rows(rows) = &mut section.body else {
-                section.body = Body::Rows(known_targets(status).map(row_of).collect());
-                sort_rows(&mut section.body);
-                return;
+            section.note = match (skill_only, status.hooks_off) {
+                (true, _) => Some(OLDER_CORE),
+                (false, true) => Some(HOOKS_OFF),
+                (false, false) => None,
             };
-            for reply in known_targets(status) {
-                match rows.iter_mut().find(|r| r.target == reply.target) {
-                    Some(row) => {
-                        let mut new = row_of(reply);
-                        let wrote = wrote == Some(reply.target);
-                        new.busy = row.busy && !wrote;
-                        new.error = row.error.take().filter(|_| !wrote && row.state == new.state);
-                        *row = new;
+            let mut old = match std::mem::replace(&mut section.body, Body::Loading) {
+                Body::Rows(rows) => rows,
+                _ => Vec::new(),
+            };
+            let mut rows: Vec<Row> = Vec::new();
+            for reply in &status.harnesses {
+                let mut new = row_of(reply);
+                if let Some(at) = old.iter().position(|row| row.key == new.key) {
+                    let was = old[at].clone();
+                    let wrote = call.writes(&new.key);
+                    new.busy = was.busy && !wrote;
+                    new.error = was.error.filter(|_| !wrote && was.state == new.state);
+                    if skill_only {
+                        old[at] = new;
+                        continue;
                     }
-                    None => rows.push(row_of(reply)),
                 }
+                rows.push(new);
             }
-            sort_rows(&mut section.body);
+            if skill_only {
+                old.extend(rows);
+                rows = old;
+            }
+            section.body = Body::Rows(rows);
         });
     }
 
-    /// A request to `env` was refused or never answered: a section without rows shows `message`; one with rows
-    /// keeps them, and the write of `target` (none for a status read) stops being busy with `message` on its row.
-    pub fn failed(&mut self, env: &str, target: Option<SkillTarget>, message: &str) {
+    /// `call` to `env` was refused or never answered: a section without rows shows `message`; one with rows keeps
+    /// them, and the rows the call would have written stop being busy with `message` on them.
+    pub fn failed(&mut self, env: &str, call: &SetupCall, message: &str) {
         self.keeping_focus(|page| {
             let Some(section) = page.section_mut(env) else { return };
             match &mut section.body {
                 Body::Rows(rows) => {
-                    for row in rows.iter_mut().filter(|r| Some(r.target) == target) {
+                    for row in rows.iter_mut().filter(|row| call.writes(&row.key)) {
                         row.busy = false;
                         row.error = Some(message.to_owned());
                     }
@@ -413,20 +459,21 @@ impl Page {
                     .iter()
                     .position(|s| s.env == env.id)
                     .map(|at| page.sections.remove(at));
-                let body = match (kept, env.state) {
+                let (body, note) = match (kept, env.state) {
                     (Some(old), EnvState::Connected) if !matches!(old.body, Body::Stopped(_) | Body::Starting(_)) => {
-                        old.body
+                        (old.body, old.note)
                     }
                     (_, EnvState::Connected) => {
                         read.push(env.id.clone());
-                        Body::Loading
+                        (Body::Loading, None)
                     }
-                    _ => body_for(env),
+                    _ => (body_for(env), None),
                 };
                 sections.push(Section {
                     env: env.id.clone(),
                     label: env.label.clone(),
                     home: env.home.clone(),
+                    note,
                     body,
                 });
             }
@@ -436,7 +483,7 @@ impl Page {
     }
 
     /// What activating `stop` asks for. An action sends once: its row is busy until the answer. Nothing for a
-    /// stop that is not there, a row without an action or a row already busy.
+    /// stop that is not there, a row without an action, a row already busy or an "Install all" already running.
     pub fn activate(&mut self, stop: &Stop) -> Option<Command> {
         match stop {
             Stop::Notice { env } => {
@@ -444,18 +491,19 @@ impl Page {
                 matches!(section.body, Body::Stopped(_)).then(|| Command::Start(env.clone()))
             }
             Stop::Row { .. } => None,
-            Stop::Action { env, target } => {
+            Stop::InstallAll => (!self.running && self.offers_all()).then_some(Command::InstallAll),
+            Stop::Action { env, key } => {
                 let section = self.section_mut(env)?;
                 let Body::Rows(rows) = &mut section.body else {
                     return None;
                 };
-                let row = rows.iter_mut().find(|r| r.target == *target)?;
-                let action = row.action().filter(|_| !row.busy)?;
+                let row = rows.iter_mut().find(|r| r.key == *key)?;
+                let action = row.action.filter(|_| !row.busy)?;
                 row.busy = true;
                 row.error = None;
                 Some(Command::Send {
                     env: env.clone(),
-                    target: *target,
+                    key: key.clone(),
                     action,
                 })
             }
@@ -469,25 +517,16 @@ impl Page {
     }
 }
 
-/// The rows of the targets this build knows; a newer core's other targets are left out.
-fn known_targets(status: &SkillStatus) -> impl Iterator<Item = &SkillRow> {
-    status.targets.iter().filter(|row| row.target != SkillTarget::Unknown)
-}
-
-fn row_of(reply: &SkillRow) -> Row {
+fn row_of(reply: &SetupRow) -> Row {
     Row {
-        target: reply.target,
-        path: reply.path.clone(),
+        key: reply.harness.clone(),
+        name: reply.name.clone(),
         state: reply.state,
+        action: reply.action.and_then(Action::of),
+        note: reply.note.clone(),
+        paths: reply.paths.clone(),
         busy: false,
         error: None,
-    }
-}
-
-/// Claude Code first, then Codex / Pi / omp (the order of [`SkillTarget::ALL`]).
-fn sort_rows(body: &mut Body) {
-    if let Body::Rows(rows) = body {
-        rows.sort_by_key(|r| SkillTarget::ALL.iter().position(|t| *t == r.target));
     }
 }
 

@@ -90,17 +90,17 @@ fn news_show_once_after_an_update() {
         (vec!["New in 0.1.0-alpha.4.".to_owned()], Some(Action::Close))
     );
     // Never on screen (the app only sat in the tray): still owed.
-    assert!(restarted(&updates, "0.1.0-alpha.4").has_news());
+    assert!(restarted(&updates, "0.1.0-alpha.4").unseen());
     updates.card_opened();
-    assert!(updates.has_news(), "while the card is open");
-    assert!(!restarted(&updates, "0.1.0-alpha.4").has_news());
+    assert!(updates.unseen(), "while the card is open");
+    assert!(!restarted(&updates, "0.1.0-alpha.4").unseen());
 
     updates.card_closed();
     assert_eq!(updates.card(), None);
 
     // Updated by hand to a release this app never told: its check brings them.
     let mut updates = restarted(&old, "0.1.0-alpha.5");
-    assert!(!updates.has_news());
+    assert!(!updates.unseen());
     let running = || Some(release("0.1.0-alpha.5"));
     updates.answered(Answer {
         newer: None,
@@ -113,7 +113,7 @@ fn news_show_once_after_an_update() {
         newer: None,
         running: running(),
     });
-    assert!(!updates.has_news(), "a later check");
+    assert!(!updates.unseen(), "a later check");
 
     // A first start, the same version again and an older one have none.
     let mut first = started(Memory::default());
@@ -121,14 +121,14 @@ fn news_show_once_after_an_update() {
         newer: None,
         running: Some(release(RUNNING)),
     });
-    assert!(!first.has_news());
+    assert!(!first.unseen());
     for again in [RUNNING, "0.1.0-alpha.2"] {
         let mut updates = restarted(&first, again);
         updates.answered(Answer {
             newer: None,
             running: Some(release(again)),
         });
-        assert!(!updates.has_news(), "{again}");
+        assert!(!updates.unseen(), "{again}");
     }
 }
 
@@ -146,7 +146,7 @@ fn news_without_points_do_not_show() {
         newer: None,
         running: Some(silent),
     });
-    assert!(!updates.has_news());
+    assert!(!updates.unseen());
     assert_eq!(updates.memory().seen, Some(version("0.1.0-alpha.5")));
 }
 

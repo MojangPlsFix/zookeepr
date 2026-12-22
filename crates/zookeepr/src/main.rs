@@ -67,14 +67,14 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
         Some([agent, report]) if agent == zookeepr::agent::report::NOUN && report == zookeepr::agent::report::VERB => {
             |args| exit(zookeepr::agent::report_sys::run(&tail(args)))
         }
-        // The installers' uninstall (D55): takes this instance's session hooks out; hidden.
+        // The installers' uninstall (D55): takes this instance's agent setup out; hidden.
         _ if args.get(1..).is_some_and(|rest| {
             rest.iter()
                 .map(|a| a.to_str())
                 .eq(zookeepr::agent::hooks::REMOVE_ARGV.map(Some))
         }) =>
         {
-            |_| exit(zookeepr::agent::hooks::sys::remove_now())
+            |_| exit(zookeepr::agent::setup::sys::remove_now())
         }
         // The app's own update (D55): the release check and the download; hidden, reaches no core.
         Some([update, verb])

@@ -134,7 +134,7 @@ On Linux: `u=https://github.com/MojangPlsFix/zookeepr/releases/latest/download; 
 `SHA256SUMS`. The PowerShell installer does not guarantee that Windows security settings or workplace policies
 will allow an unsigned app to run.
 
-**Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the session hooks it added to your agents' configs (also in WSL), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking).
+**Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the setup it added to your agents (session hooks and skills, also in WSL; a skill you edited stays), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking).
 
 ### Linux (x86_64, glibc 2.35 or newer, X11 or Wayland)
 
@@ -198,7 +198,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+PageUp`, `PageDown`, `Home`, `End` | Scroll the terminal by a page, to the top, to the bottom |
 | `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
 
-Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Next blocked agent`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agent skills`, `Open logs folder`.
+Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Next blocked agent`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agents`, `Install all agent setups`, `Open logs folder`.
 
 ### Changing keys with `[keys]`
 
@@ -231,7 +231,7 @@ Programs that end by themselves are never restarted. Closing a *tab* ends its te
 Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a real loss, a reboot or a holder that died, zookeepr brings back what was running:
 
 - **Shells** start again in the directory they were last in.
-- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too: the first time its core starts, zookeepr adds a small session hook to each harness's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) and says so once; `harness_hooks = false` under `[resume]` removes them. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
+- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
 - Programs that exited, tabs you closed, and everything after **Quit and stop all terminals** do not resume.
 
@@ -251,7 +251,7 @@ After a reboot, zookeepr starts at login (tray only) and resumes your agents wit
 
 ## Agents
 
-`zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agent's skills folders until you ask: **Manage agent skills** in the palette, or `zookeepr skill install`.
+`zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Install all agent setups** in the palette, or `zookeepr skill install` for the skill alone.
 
 Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at is blocked, fails or finishes; clicking one opens its tab. Turn them off with `os_toasts = false` under `[notify]`.
 

@@ -1,26 +1,17 @@
 # docs/ui/FIXTURES.md §7.12 `s4-skills-installed`: `s4-skills` + `keys "down"`, `keys "enter"` (Install on
-# `native`/`agents`), `keys "down"`, `keys "enter"` (Update on `wsl:Ubuntu`/`claude`). The host tests
-# (tests/ui/skills.rs) check the two recorded writes and read this file's steps. FakeCore holds only the native
-# environment, so on the real root the second Enter wraps to Claude Code's row and installs it too.
+# `native`/`codex`), `keys "down"`, `keys "enter"` (Update on `wsl:Ubuntu`/`claude`).
 id = "s4-skills-installed"
 available = "M3"
-base = "base-c3"
+base = "s4-skills"
 scene = "app-root"
 size = [1280.0, 800.0]
 scales = [1.0]
-
-# Installing writes into the core's skill roots: a delta that changes nothing gives this scenario a core of its
-# own (`Fixture::core_key`), so no other scenario sees what it installed.
-[[delta]]
-op = "set"
-id = "p_zookeepr"
-fields = { name = "zookeepr" }
 
 [[step]]
 action = "palette.open"
 
 [[step]]
-type = "manage agent skills"
+type = "manage agents"
 
 [[step]]
 keys = "enter"
@@ -36,9 +27,3 @@ keys = "down"
 
 [[step]]
 keys = "enter"
-
-[expect]
-writes = [
-  { env = "native", method = "skill.install", target = "agents" },
-  { env = "wsl:Ubuntu", method = "skill.install", target = "claude" },
-]

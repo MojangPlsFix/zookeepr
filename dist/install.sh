@@ -25,7 +25,7 @@
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
 # hicolor icons. --global also links ~/.local/bin/zookeepr and zookeepr-app. Every installed path is listed in
 # <install dir>/.install-manifest, which --uninstall follows. --uninstall first stops this install's core and takes its
-# session hooks out of the harness configs; --purge (with --uninstall) also deletes the install dir completely, the
+# agent setup (session hooks and skills) out of the harness configs; --purge (with --uninstall) also deletes the install dir completely, the
 # state (~/.local/state/zookeepr) and the config (~/.config/zookeepr). A running zookeepr app would start the core
 # again: --uninstall is refused until it has quit (tray icon, Quit), and with --force it quits the app itself. Run
 # inside a terminal of this install, --uninstall would end that terminal with the core: it is refused there unless
@@ -89,7 +89,7 @@ remove_links() {
     done
 }
 
-# Stops this install's core and removes its session hooks; never those of the terminal this runs in (a dev instance's,
+# Stops this install's core and removes its agent setup (session hooks and skills); never those of the terminal this runs in (a dev instance's,
 # for one).
 stop_core() {
     [[ -x $dest/bin/zookeepr ]] || return 0

@@ -225,7 +225,7 @@ fn palette_slides_out_and_ends_on_the_instant_layout() {
     );
 }
 
-/// The Agent skills page, a dialog-like overlay of its own view, slides out the same way.
+/// The Agents page, a dialog-like overlay of its own view, slides out the same way.
 #[test]
 fn skills_page_slides_out_and_ends_on_the_instant_layout() {
     case(

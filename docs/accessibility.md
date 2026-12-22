@@ -12,7 +12,7 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
   activates. The terminal keeps `Tab` for the program running in it; chrome focus is entered with a chord
   (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+O` search, `Ctrl+Shift+F` project filter, `Ctrl+Shift+P`
   palette).
-- The palette, the Edit modal, confirmation dialogs and the Agent skills page walk their own stops.
+- The palette, the Edit modal, confirmation dialogs and the Agents page walk their own stops.
 - Cancelling an overlay returns focus to the control that opened it, the first one of a chain (palette → Edit
   modal), else to the terminal (AC-TERM-08, AC-KEY-07).
 - The Projects header's filter glyph and `+` are focusable but no `Tab` stops (the cycle goes Attention → tree); the

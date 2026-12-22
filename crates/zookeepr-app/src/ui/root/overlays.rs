@@ -195,7 +195,9 @@ impl RootView {
     /// Focus back to the invoker of the closed palette or dialog: the chrome stop it was opened from, else the
     /// terminal.
     pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A palette opened over the Agent skills page (a distro start) returns to the page.
+        // What waited for the overlay to close asks next, unless the overlay's own action opens another one first.
+        cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
+        // A palette opened over the Agents page (a distro start) returns to the page.
         if let Some(page) = &self.skills {
             window.focus(&page.focus_handle(cx), cx);
         } else {
@@ -232,14 +234,16 @@ impl RootView {
 
     /// The visible session changed (another tab or environment) under the overlays it owned: an open dialog or
     /// Edit modal closes as Cancel, sending nothing, and the palette closes. Focus is the caller's: it shows the
-    /// new session. True when something was open.
+    /// new session. The question about every environment's agents stays. True when something was closed.
     pub(super) fn dismiss_overlays(&mut self, cx: &mut Context<Self>) -> bool {
-        let open =
-            self.palette.is_some() || self.dialog.is_some() || self.edit_modal().is_some() || self.usage.is_some();
+        let dialog = self.dialog.is_some() && !self.asks_setup(cx);
+        let open = self.palette.is_some() || dialog || self.edit_modal().is_some() || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette(cx);
         }
-        self.close_dialog(cx);
+        if dialog {
+            self.close_dialog(cx);
+        }
         self.usage = None;
         self.close_edit_modal(cx);
         self.invoker = None;

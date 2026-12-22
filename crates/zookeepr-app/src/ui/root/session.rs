@@ -120,6 +120,7 @@ impl RootView {
             palette: None,
             dialog: None,
             skills: None,
+            setup_run: None,
             chooser: None,
             search: None,
             start_prompt: None,
@@ -423,6 +424,7 @@ impl RootView {
         }
         self.refresh_paste_targets();
         self.flush_deferred_toasts(window.is_window_active(), cx);
+        self.open_waiting(window, cx);
         cx.notify();
     }
 
@@ -454,6 +456,7 @@ impl RootView {
                     self.select_tab(lost, window, cx);
                 }
                 self.push_views(window, cx);
+                self.read_setup(env);
             }
             Update::Usage => self.usage_changed(env, window, cx),
             Update::Harnesses => {
@@ -590,7 +593,7 @@ impl RootView {
                     self.ask_refused_close(&id, window, cx);
                 }
             }
-            Update::Skill { call, result } => self.skills_answer(env, call, result, cx),
+            Update::Setup { call, result } => self.setup_answered(env, &call, &result, cx),
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
             // OS notifications (M3.U9); the attention badges follow the status records instead.

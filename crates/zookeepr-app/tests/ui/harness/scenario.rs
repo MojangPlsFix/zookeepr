@@ -150,12 +150,12 @@ impl Fixture {
         // `[[timeline]]` and `[expect]` totals (FIXTURES §7.11) are replayed against a daemon by
         // `tests/notify_timeline.rs` and replayed against the notifier by `src/vm/attention_tests.rs`, not by this
         // harness, and so are the `[app]` overrides of its variant `s-notify-no-toasts` and the `[[route]]` states
-        // of `f3-tray-toast`. The Agent skills page's `[[skill]]`
-        // rows (FIXTURES §7.12) are the data of `tests/ui/skills.rs`' fake daemons; `s-cli-spawn`'s `[[spawn]]`
+        // of `f3-tray-toast`. The Agents page's `[[setup]]` rows (FIXTURES §7.12) are
+        // `fake_core::setup_rows`' and the data of `tests/ui/skills.rs`' fake daemons; `s-cli-spawn`'s `[[spawn]]`
         // is the CLI call `tests/ui/env_switch.rs` makes. The `[[usage]]` readings (and `s-usage-thresholds`'
         // state B, `[[usage_b]]`) are `usage_fixture`'s. All are read by `Fixture::raw`.
         for key in [
-            "delta", "window", "timeline", "expect", "skill", "app", "route", "spawn", "usage", "usage_b",
+            "delta", "window", "timeline", "expect", "setup", "app", "route", "spawn", "usage", "usage_b",
         ] {
             table.remove(key);
         }
@@ -238,7 +238,7 @@ impl Fixture {
             .unwrap_or(true)
     }
 
-    /// The fixture file as a table, for the keys `Fixture` itself does not model (`[[skill]]`, `[expect]`).
+    /// The fixture file as a table, for the keys `Fixture` itself does not model (`[[setup]]`, `[expect]`).
     pub fn raw(id: &str) -> toml::Table {
         let path = fixture_path(id);
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
