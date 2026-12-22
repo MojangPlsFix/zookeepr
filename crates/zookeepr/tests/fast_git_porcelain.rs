@@ -250,12 +250,12 @@ fn at_record_end(bytes: &[u8], cut: usize, end: &[u8]) -> bool {
 fn a_cut_off_worktree_listing_fails_instead_of_applying_a_part() {
     // AC-GIT-07: a killed git stops anywhere, the output cap keeps any prefix and marks it.
     let newline = fixture("worktree-list.txt");
-    let z = fixture("worktree-list-z.bin");
+    let z = z_form().then(|| fixture("worktree-list-z.bin"));
     type Parse = fn(&[u8]) -> Result<Vec<Worktree>, ParseError>;
-    let forms: [(&[u8], &[u8], Parse); 2] = [
-        (&newline, b"\n\n", parse_worktree_list),
-        (&z, b"\0\0", parse_worktree_list_z),
-    ];
+    let mut forms: Vec<(&[u8], &[u8], Parse)> = vec![(&newline, b"\n\n", parse_worktree_list)];
+    if let Some(z) = &z {
+        forms.push((z, b"\0\0", parse_worktree_list_z));
+    }
     for (bytes, end, parse) in forms {
         assert_eq!(parse(bytes).unwrap().len(), 7);
         for cut in 0..bytes.len() {
