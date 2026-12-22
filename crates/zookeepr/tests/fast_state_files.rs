@@ -193,7 +193,7 @@ fn newer_workspaces() -> Vec<(&'static str, Vec<u8>)> {
         edited.into_bytes()
     };
     vec![
-        ("a higher version", edit("\"version\": 2", "\"version\": 3")),
+        ("a higher version", edit("\"version\": 3", "\"version\": 4")),
         (
             "a new terminal state",
             edit("\"type\": \"pending\"", "\"type\": \"hibernating\""),
@@ -248,9 +248,9 @@ fn a_newer_workspace_is_refused_and_left_as_it_is() {
             // A higher version is told apart from values this build does not know at its own.
             let said = err.to_string();
             let by = if what == "a higher version" {
-                "has version 3, this build supports up to 2"
+                "has version 4, this build supports up to 3"
             } else {
-                "(version 2) holds data of a newer build"
+                "(version 3) holds data of a newer build"
             };
             assert!(said.contains(by), "{what}: {said}");
             assert_eq!(dir.files(), before, "{what}");

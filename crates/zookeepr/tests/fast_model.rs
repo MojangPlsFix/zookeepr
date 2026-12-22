@@ -98,6 +98,8 @@ fn term(id: u32, root: &str) -> TerminalRec {
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: None,
     }
 }
@@ -255,7 +257,7 @@ fn state_file_exists_with_version_and_env_after_open() {
     let tmp = TempDir::new();
     let _svc = open_with(&tmp, EnvId::Wsl("Test".into()));
     let doc = json(&tmp.state());
-    assert_eq!(doc["version"], 2);
+    assert_eq!(doc["version"], 3);
     assert_eq!(doc["env"], "wsl:Test");
     assert_eq!(doc["projects"], Value::Array(vec![]));
 }
@@ -426,7 +428,7 @@ fn both_files_bad_starts_empty_and_publishes_a_fresh_file() {
     assert_eq!(report.source, Source::Empty);
     assert!(!report.problems.is_empty());
     assert!(svc.list_projects().is_empty());
-    assert_eq!(json(&file)["version"], 2);
+    assert_eq!(json(&file)["version"], 3);
     let quarantined = fs::read_dir(file.parent().unwrap())
         .unwrap()
         .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".corrupt-"))
@@ -535,9 +537,9 @@ fn m1_workspace_json_migrates_forward() {
     let (mut svc, report) = Service::open(store_env(), file.clone(), EnvId::Native, cfg!(windows), ids()).unwrap();
     assert_eq!(report.migrated_from, Some(1));
     let doc = json(&file);
-    assert_eq!(doc["version"], 2);
+    assert_eq!(doc["version"], 3);
     let mut expected = m1_document(&notes);
-    expected["version"] = 2.into();
+    expected["version"] = 3.into();
     let reloaded: zookeepr::model::Workspace = serde_json::from_value(expected).unwrap();
     assert_eq!(svc.workspace().projects, reloaded.projects);
     assert_eq!(svc.workspace().terminals, reloaded.terminals);
@@ -547,7 +549,7 @@ fn m1_workspace_json_migrates_forward() {
     assert!(wts.len() == 1 && wts[0].main && wts[0].path.as_str() == notes);
     // The migrated model takes new work and stays at version 2.
     svc.add_project(&tmp.dir("b"), None, true).unwrap();
-    assert_eq!(json(&file)["version"], 2);
+    assert_eq!(json(&file)["version"], 3);
     assert_eq!(svc.list_projects().len(), 2);
 }
 

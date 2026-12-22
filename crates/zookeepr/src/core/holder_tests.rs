@@ -19,6 +19,8 @@ fn rec(state: TermState) -> TerminalRec {
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: None,
     }
 }

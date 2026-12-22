@@ -61,6 +61,7 @@ fn session(env: &str, tab: &str, harness: Harness, project: Option<&str>, label:
         harness,
         agent: true,
         status: Some(TabStatus::Blocked),
+        markable: false,
         msg: msg.map(str::to_owned),
         since_ms: Some(0),
     }
@@ -783,4 +784,67 @@ fn ac_tray_19_windows_toast_route_iconuri_then_override() {
 fn kind_names() {
     let names = [Kind::Blocked, Kind::Error, Kind::Done, Kind::Notify].map(Kind::name);
     assert_eq!(names, ["blocked", "error", "done", "notify"]);
+}
+
+#[test]
+fn only_a_seen_finished_turn_can_be_marked_unread() {
+    // AC-PANEL-45.
+    use zookeepr_proto::model::{AgentStatus, Completion, StatusView, Word};
+    let markable = |word, completion, seen| {
+        can_mark_unread(&StatusView {
+            status: AgentStatus {
+                word,
+                completion,
+                ..AgentStatus::default()
+            },
+            state: None,
+            error: false,
+            seen,
+        })
+    };
+    assert!(markable(Some(Word::Done), Some(Completion::Done), true));
+    assert!(markable(Some(Word::Error), Some(Completion::Error), true));
+    assert!(markable(Some(Word::Idle), Some(Completion::IdleAfterWorking), true));
+    assert!(
+        !markable(Some(Word::Done), Some(Completion::Done), false),
+        "unseen already"
+    );
+    assert!(
+        !markable(Some(Word::Idle), Some(Completion::Done), true),
+        "interrupted later"
+    );
+    for word in [None, Some(Word::Working), Some(Word::Blocked)] {
+        assert!(!markable(word, Some(Completion::Done), true), "{word:?}");
+    }
+}
+
+#[test]
+fn marking_acts_on_the_focused_row_else_the_visible_tab() {
+    // AC-PANEL-45.
+    let mark = |env, tab, markable, stale| Session {
+        markable,
+        stale,
+        ..session(env, tab, Harness::Claude, None, "l", None)
+    };
+    let all = [
+        mark(NATIVE, "t_1", true, false),
+        mark(UBUNTU, "t_2", true, false),
+        mark(NATIVE, "t_3", false, false),
+        mark(UBUNTU, "t_4", true, true),
+    ];
+    let tab = |row, visible| mark_target(&all, row, visible).map(|s| s.tab.as_str());
+    assert_eq!(tab(None, Some((NATIVE, "t_1"))), Some("t_1"));
+    assert_eq!(
+        tab(Some("t_2"), Some((NATIVE, "t_1"))),
+        Some("t_2"),
+        "the row, of any environment"
+    );
+    assert_eq!(
+        tab(Some("t_3"), Some((NATIVE, "t_1"))),
+        None,
+        "not the visible tab instead of the row"
+    );
+    assert_eq!(tab(None, Some((UBUNTU, "t_1"))), None, "another environment's tab");
+    assert_eq!(tab(Some("t_4"), None), None, "a snapshot's row");
+    assert_eq!(tab(None, None), None);
 }

@@ -1137,3 +1137,23 @@ job blocks the release.
   desktop shell's help, which is not worth it for one click.
 - **The terminals' `zookeepr` never takes itself for another build** when the OS does not tell it its own path, and on
   Windows runs the serving build without a job when the caller's job allows none inside it.
+
+## User decisions (2026-12-22): mark as unread, quiet helpers
+
+(user; amends D30, D39, D44 and D53's `workspace.json`.)
+
+- **Mark as unread.** An agent whose latest turn ended done or failed, and was seen, can be marked unread: palette
+  action `agent.mark_unread` (`Mark as unread`, no default chord) on the focused Attention or Agents row, else on
+  the visible tab's agent. It returns to Attention and the badges, and stays until its tab is left and entered
+  again, also while its tab is still the visible one. A new turn ends the mark. Marking raises no notification.
+  The core owns it, as it owns "seen": `agent.mark_unread {id}` (`conflict` while there is no finished turn), and
+  the mark survives a core restart. (agent) The mark is `seen_gen` behind `completion_gen`; only a mark made on
+  the app's visible tab is stored besides (`unread_hold`). "Left" is an `app.view` that no longer shows the tab
+  (another tab or environment, or the window closed to the tray); losing and regaining focus is not. A core
+  without the feature (`welcome.features`) is not offered the action.
+- **Quiet helpers.** `agent spawn --quiet`: no notification when that agent's turn is done; blocked and failed
+  still notify, and Attention, badges, the Agents list and `agent wait` are unchanged. The flag is on the
+  terminal's record, survives a restart and a resume, and `agent list` shows `quiet: true`. (agent) It goes when
+  the agent quits to a shell.
+- (agent) Both are `workspace.json` fields, so the file is version 3: an older core refuses it and leaves it
+  untouched (PLAN §State files).

@@ -40,7 +40,7 @@ Start an agent on a task in its own worktree, then supervise it:
 More commands:
 
     zookeepr agent spawn codex --worktree app/login-fix --prompt "Review the diff."   (also --project, --cwd,
-                                          --prompt-file F, --title T; harness arguments after --)
+                                          --prompt-file F, --title T, --quiet; harness arguments after --)
     zookeepr agent resume t_…             start a stopped agent again; --all resumes every stopped one
     zookeepr terminal new --worktree W [--title T] [-- argv…]    a shell, or the command after --
     zookeepr terminal send t_… "text" [--no-enter] [--force]
@@ -64,6 +64,8 @@ a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` cou
 - Never answer another agent's permission prompt or question. A `blocked` agent is the user's to answer: tell the
   user, and do not `agent send` into it (zookeepr refuses with `target_blocked` anyway; `--force` is not yours to use).
 - Use `agent wait`, never a sleep loop, to wait for an agent.
+- Spawn helpers you start and wait for yourself with `agent spawn --quiet`: the user gets no notification when they
+  are done (blocked and failed still notify). Never for work the user asked to hear about.
 - Close or remove only what you created. `terminal close`, `worktree remove` and `project remove` act at once.
 - Give an agent its task with `--prompt` (or `--prompt-file`) at the start, not by typing into a fresh tab.
 - Every JSON result is for you; do not paste raw ids or output at the user without saying what they are.

@@ -345,13 +345,14 @@ fn agent_verbs_map() {
             "--title",
             "T",
             "--focus",
+            "--quiet",
             "--",
             "-x",
         ]),
         (
             "agent.spawn",
             json!({"harness":"pi","cwd":under("d"),"prompt_file":under("p.txt"),"title":"T","focus":true,
-                "extra":["-x"]})
+                "quiet":true,"extra":["-x"]})
         )
     );
     assert_eq!(

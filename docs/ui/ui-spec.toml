@@ -788,6 +788,7 @@ toast_title_done = "{worktree} is done"        # accepted default (scope review)
 action_reset_panel_width = "Reset panel width" # PROPOSED: palette action panel.reset_width (AC-PANEL-33)
 action_reset_panel_sections = "Reset panel sections"  # PROPOSED: palette action panel.reset_sections (AC-PANEL-43)
 action_agent_skills = "Manage agent skills"    # D47 palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
+action_mark_unread = "Mark as unread"          # user 2026-12-22: palette action agent.mark_unread (AC-PANEL-45), no chord
 settings_actions = ["Open config", "Manage agent skills", "Open logs folder"]  # D47: rows of the palette the rail settings button opens, in order (AC-RAIL-15)
 palette_rename_tab_path = "Rename tab ›"       # PROPOSED: palette step path, by symmetry with "New worktree ›" (AC-TABS-23)
 palette_zoom_row = "Zoom: {percent} %"         # user decision 2026-12-14: one row per type.zoom step, sets the terminal zoom (AC-A11Y-09)

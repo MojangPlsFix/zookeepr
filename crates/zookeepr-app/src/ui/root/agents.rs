@@ -11,6 +11,7 @@ use super::{RootView, UiZoom};
 use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent};
 use crate::ui::projects::ProjectsView;
 use crate::vm::agents::{EnvLists, Session, attention, by_recency, sessions};
+use crate::vm::attention::mark_target;
 use crate::vm::palette::{Mode, Palette};
 use crate::vm::rail::{EnvState, env_label};
 use crate::vm::sections::{self, Caps};
@@ -20,6 +21,8 @@ use crate::vm::session::{GoToSession, Jump, Target, listed};
 pub(super) const SESSION_GOTO: &str = "session.goto";
 /// `agent.next_blocked` (palette, unbound by default, M3.U7).
 pub(super) const AGENT_NEXT_BLOCKED: &str = "agent.next_blocked";
+/// `agent.mark_unread` (palette, unbound): on the focused Attention or Agents row, else the visible tab's agent.
+pub(super) const AGENT_MARK_UNREAD: &str = zookeepr_proto::agent::AGENT_MARK_UNREAD;
 /// `agents.focus` (`Ctrl+Shift+A`).
 pub(super) const AGENTS_FOCUS: &str = "agents.focus";
 /// `panel.reset_sections` (`copy.action_reset_panel_sections`, AC-PANEL-43).
@@ -39,6 +42,9 @@ pub(super) fn filter_block(zoom: crate::vm::metrics::ZoomStep) -> f32 {
 pub(super) struct Lists {
     model: Entity<PanelAgents>,
     pub(super) agents: Entity<AgentsView>,
+    attention: Entity<AttentionView>,
+    /// The tab of the Attention or Agents row the keyboard was on when the palette opened or the action ran.
+    row: Option<String>,
     /// The rows of the open Go to session palette.
     go_to: Option<GoToSession>,
     /// A jump into an environment that is not connected yet, kept until its lists arrive.
@@ -57,10 +63,13 @@ impl Lists {
         let model = cx.new(|_| PanelAgents::default());
         let attention = cx.new(|cx| AttentionView::new(model.clone(), cx));
         let agents = cx.new(|cx| AgentsView::new(model.clone(), cx));
-        projects.update(cx, |p, cx| p.set_attention(attention.into(), cx));
+        let strip = attention.clone();
+        projects.update(cx, |p, cx| p.set_attention(strip.into(), cx));
         Lists {
             model,
             agents,
+            attention,
+            row: None,
             go_to: None,
             jump: Jump::default(),
             tick: None,
@@ -219,6 +228,33 @@ impl RootView {
             }
             PanelEvent::Leave => self.focus_terminal(window, cx),
             PanelEvent::Reset(split) => self.set_caps(sections::reset(self.caps(), split), cx),
+        }
+    }
+
+    /// Keeps the row the keyboard is on, before the palette takes the focus or an action runs.
+    pub(super) fn note_row(&mut self, window: &Window, cx: &gpui::App) {
+        let attention = self.lists.attention.read(cx).focused_tab(window);
+        let row = attention.or_else(|| self.lists.agents.read(cx).focused_tab(window));
+        self.lists.row = row.map(str::to_owned);
+    }
+
+    /// The environment (index) and tab `agent.mark_unread` acts on now: the noted row, else the visible tab, when
+    /// its agent has a seen result and its connected core takes the request.
+    pub(super) fn mark_target(&self, cx: &gpui::App) -> Option<(usize, String)> {
+        let s = self.session.as_ref()?;
+        let env = s.env().spec.id.as_str();
+        let visible = s.active.as_deref().map(|tab| (env, tab));
+        let listed = self.lists.model.read(cx).sessions();
+        let found = mark_target(listed, self.lists.row.as_deref(), visible)?;
+        let at = s.envs.iter().position(|e| e.spec.id == found.env)?;
+        s.envs[at].marks_unread().then(|| (at, found.tab.clone()))
+    }
+
+    pub(super) fn mark_unread(&mut self, cx: &gpui::App) {
+        if let Some((env, tab)) = self.mark_target(cx)
+            && let Some(s) = self.session.as_mut()
+        {
+            s.envs[env].mark_unread(&tab);
         }
     }
 

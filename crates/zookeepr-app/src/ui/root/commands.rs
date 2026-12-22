@@ -4,7 +4,7 @@
 use gpui::{Context, Window};
 use zookeepr_proto::usage::USAGE_REFRESH;
 
-use super::agents::{AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS, SESSION_GOTO};
+use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS, SESSION_GOTO};
 use super::editing;
 use super::flows;
 use super::{
@@ -33,6 +33,9 @@ impl RootView {
         {
             self.quick_launch(harness, window, cx);
             return true;
+        }
+        if id == actions::PALETTE_OPEN || id == AGENT_MARK_UNREAD {
+            self.note_row(window, cx);
         }
         if !self.handles(id, cx) {
             return false;
@@ -85,6 +88,7 @@ impl RootView {
             SESSION_GOTO => self.open_go_to_session(window, cx),
             AGENTS_FOCUS => self.focus_agents(window, cx),
             AGENT_NEXT_BLOCKED => self.next_blocked(window, cx),
+            AGENT_MARK_UNREAD => self.mark_unread(cx),
             PROJECT_ADD => self.open_add_project(window, cx),
             PROJECT_GOTO => self.open_go_to_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
@@ -143,6 +147,7 @@ impl RootView {
             PROJECT_GOTO | SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP
             | SKILLS_OPEN | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT
             | TAB_MOVE_RIGHT => self.session.is_some(),
+            AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session
                     .as_ref()

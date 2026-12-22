@@ -413,15 +413,9 @@ fn perform(
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
         Action::View { id: request, view } => {
-            let watched = view
-                .visible_terminal
-                .clone()
-                .filter(|t| crate::status::watched(&view, t));
             // The view first: a completion arriving between the two judges the terminal watched, not unseen.
-            shared.hub.set_view(id, view);
-            if let Some(terminal) = watched {
-                shared.terminals.seen(&terminal);
-            }
+            shared.hub.set_view(id, view.clone());
+            shared.terminals.viewed(&view);
             shared.git.view_changed(shared);
             shared.usage_view_changed();
             shared.hooks.app_viewed();
@@ -796,6 +790,7 @@ fn terminal(
             Err(err) => reply(queue, result::<Value>(request, Err(err))),
         },
         TermOp::Close(params) => reply(queue, result(request, terminals.close_guarded(&params))),
+        TermOp::MarkUnread(params) => reply(queue, result(request, terminals.mark_unread(&params.id))),
         TermOp::Update(params) => match terminals.update(&params) {
             Ok(()) => reply(queue, done(request)),
             Err(err) => reply(queue, result::<Value>(request, Err(err))),

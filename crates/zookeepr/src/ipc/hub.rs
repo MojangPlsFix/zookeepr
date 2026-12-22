@@ -771,6 +771,11 @@ impl Host for Hub {
         self.app_view()
             .is_some_and(|view| crate::status::watched(&view, terminal))
     }
+
+    fn on_screen(&self, terminal: &zookeepr_proto::ids::TerminalId) -> bool {
+        self.app_view()
+            .is_some_and(|view| crate::status::on_screen(&view) == Some(terminal))
+    }
 }
 
 /// What [`Hub::reply_ordered`] queues.

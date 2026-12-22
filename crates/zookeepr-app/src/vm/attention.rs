@@ -18,6 +18,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use zookeepr_proto::model::{Completion, StatusView, Word};
 use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
 
 use crate::vm::agents::{DOT, Session};
@@ -40,6 +41,35 @@ pub const KEPT: usize = 64;
 pub const DEFER_MS: u64 = 10_000;
 /// At most this many unlisted terminals' `attention` events wait.
 const DEFERRED: usize = 16;
+
+/// Whether `agent.mark_unread` applies to the agent with status `view`: its latest turn ended done or failed
+/// (`idle` after a turn is the done of a harness that never reports it) and that result was seen.
+pub fn can_mark_unread(view: &StatusView) -> bool {
+    let status = &view.status;
+    let finished = match status.word {
+        Some(Word::Done | Word::Error) => true,
+        Some(Word::Idle) => status.completion == Some(Completion::IdleAfterWorking),
+        _ => false,
+    };
+    finished && view.seen
+}
+
+/// The session `agent.mark_unread` acts on: the one of the keyboard's Attention or Agents `row` (its tab), else of
+/// the `visible` tab (environment, tab). `None` unless its result can be marked and it is not drawn from a snapshot.
+pub fn mark_target<'a>(
+    sessions: &'a [Session],
+    row: Option<&str>,
+    visible: Option<(&str, &str)>,
+) -> Option<&'a Session> {
+    let found = match row {
+        Some(tab) => sessions.iter().find(|s| s.tab == tab),
+        None => {
+            let (env, tab) = visible?;
+            sessions.iter().find(|s| s.env == env && s.tab == tab)
+        }
+    };
+    found.filter(|s| s.markable && !s.stale)
+}
 
 /// What raised a toast.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
