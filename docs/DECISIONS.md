@@ -1059,3 +1059,8 @@ None.
 - **AC-WSL-17: `<h>/run` has a protected DACL with explicit ACEs for the current user only, and `core.sock` grants the
   current user only, explicitly or inherited from `<h>/run`** (agent). The socket's only ACE is inherited from the
   protected run directory, which gives the same protection as an explicit one (docs/spikes/e-uds.md).
+
+## User decision (2026-12-22): SSH servers are planned after the alpha
+
+- **Remote servers over SSH are planned for after the first alpha, before the browser companion; Windows machines follow
+  Linux servers and start with a spike** (user). D2 still holds for the alpha: no remoting ships in it.

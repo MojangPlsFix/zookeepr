@@ -508,6 +508,33 @@ terminal scrollback search · plain-URL detection and link opening (OSC 8 is par
 This phase starts after [Phase 1](#phase-1-before-the-first-published-alpha-cleanup-refactoring-and-extensibility) exits. Browser work
 uses the shared contracts rather than adding a second implementation of existing behavior. D2 still applies.
 
+#### Remote servers over SSH
+
+**Goal:** add a machine such as `user@server` in the GUI and get it in the rail like a WSL distro, with its own projects,
+worktrees, agents and usage. The core runs on the server, so its terminals keep running when the connection drops or
+the PC is off. Comes before the browser companion (user, 2026-12-22); D2 changes when the first item starts.
+
+- [ ] **Prove it with one Linux server.** Run `zookeepr core connect` over the system's `ssh` and deploy the static Linux
+  core the way the WSL deploy does (same check, versions and cleanup), in the user's home, without root. Nothing listens
+  on the network but the server's own SSH. arm64 servers need an arm64 core (D3).
+- [ ] **Settle the security rules first.** `ssh` owns keys, agent, config and known hosts: zookeepr stores no password or key
+  and never accepts an unknown host by itself. Decide how `ssh` asks for a password, a passphrase or a host key in the
+  GUI. Agent logins, tokens and usage stay on the server. Threat model in `docs/security.md`, and a security review.
+- [ ] **Add, name, reorder and remove servers in the GUI**, with the hosts of `~/.ssh/config` offered. Removing one asks
+  whether to uninstall the core there and says what still runs.
+- [ ] **Bad networks.** Reconnect with backoff, no input replayed after a cut, a repaint instead of a backlog on a slow link,
+  and a cached tree while the server is away. Test with an injected delay and cuts.
+- [ ] **Windows machines, after Linux servers.** Windows has an optional OpenSSH server, so the same path may work, or reach
+  the WSL distros of that machine. A spike answers what is unknown before anything is promised: whether the core and its
+  terminals outlive the SSH session (sshd may end its process group), whether an administrator's login is elevated
+  (the core refuses to run elevated), whether ConPTY and the agents work without a desktop session, and which login is
+  needed for the user's credentials.
+
+#### WSL systems added while zookeepr runs
+
+- [ ] A distro installed or removed while the app runs appears in or leaves the rail without a restart, and is never booted
+  by the check (D37). Today discovery runs only at the app's start.
+
 #### Browser companion
 
 **Goal:** host a web client on the machine running zookeepr, while keeping the native GUI. The two can be open
