@@ -188,7 +188,7 @@ pub(crate) struct Home {
 /// Real cores running at a time: the scenarios share the machine with the pixel suite's timing budgets, but they
 /// mostly wait on process start-up and shell output, so one at a time would leave the suite's threads idle behind
 /// them.
-const CORE_TURNS: usize = 2;
+const CORE_TURNS: usize = 4;
 
 /// Turns taken, and the wake-up of a case waiting for one.
 static TURNS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
