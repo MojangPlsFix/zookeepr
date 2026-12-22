@@ -115,8 +115,7 @@ fn next_write(file: StateFile, old: &[u8]) -> Vec<u8> {
             value.fit(program::MAX_BYTES).unwrap()
         }
         StateFile::Hooks => {
-            let roots = zookeepr::agent::hooks::roots(None, &dir.0, &|_| None);
-            let record = owners::other(old, &roots, &dir.0).expect("a record");
+            let record = owners::other(old, &[], &dir.0).expect("a record");
             assert!(!owners::newer(old), "not read as this build's");
             serde_json::to_vec(&record).unwrap()
         }

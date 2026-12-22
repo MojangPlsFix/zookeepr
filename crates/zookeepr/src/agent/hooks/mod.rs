@@ -312,24 +312,23 @@ pub fn notice(installed: &[Harness]) -> Option<(String, String)> {
 /// 2026-12-20) to take our hooks out as `harness_hooks = false` would. Hidden, like `report-session`.
 pub const REMOVE_ARGV: [&str; 3] = ["agent", "hooks", "remove"];
 
-/// What `zookeepr agent hooks remove` prints for `done` (the result of a removing [`sys::sync`]), and its exit
-/// code: 1 when a harness's file could not be changed, else 0.
-pub fn removal_report(done: &[(Harness, sys::Done)]) -> (String, i32) {
+/// What `zookeepr agent hooks remove` prints for `done` (a removing [`sys::sync_instance`]): each config dir it
+/// changed, could not change, or left to another instance. Exit code 1 when one could not be changed, else 0.
+pub fn removal_report(done: &[sys::Synced]) -> (String, i32) {
     let mut out = String::new();
     let mut code = 0;
-    for (harness, done) in done {
+    for (harness, dir, done) in done {
+        let (name, dir) = (harness.name(), dir.display());
         match done {
-            sys::Done::Removed => out.push_str(&format!("removed the {} session hook\n", harness.name())),
+            sys::Done::Removed => out.push_str(&format!("removed the {name} session hook from {dir}\n")),
             sys::Done::Failed => {
                 code = 1;
                 out.push_str(&format!(
-                    "could not change the {} config; its zookeepr session hook is still there\n",
-                    harness.name()
+                    "could not change the {name} config in {dir}; zookeepr's session hook may still be there\n"
                 ));
             }
             sys::Done::Shared => out.push_str(&format!(
-                "left the {} session hook: another zookeepr instance still keeps it\n",
-                harness.name()
+                "left the {name} session hook in {dir}: another zookeepr instance still keeps it\n"
             )),
             sys::Done::Installed | sys::Done::Kept | sys::Done::Absent => {}
         }

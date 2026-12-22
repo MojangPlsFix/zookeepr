@@ -610,7 +610,7 @@ criteria and mockup with it.
     "nothing visible", and when a line is too long;
   - preparing a release collects the lines into `CHANGELOG.md` and removes the files; `ci/release-notes.sh` keeps
     publishing that section. An agent drafts **In short** and the user reads it before the tag;
-- [ ] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
+- [x] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
   uninstall and `agent hooks remove` leave the hook in the user's own Codex folder and do not say so.
 - [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
   that kills its core leaves the PTY holder running.

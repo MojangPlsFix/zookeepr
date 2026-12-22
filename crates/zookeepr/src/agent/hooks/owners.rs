@@ -4,8 +4,9 @@
 //! terminal's variables. So an instance that opts out (`[resume] harness_hooks = false`) removes it only from the
 //! config dirs no other instance still keeps it in. Each keeping instance has a record in the machine's (in WSL, the
 //! distro's) default state dir, `<state>/hooks/<instance8>.json`: its home, whose removal makes the record stale, and
-//! its config dirs. Builds of different versions share these files, so a record one of them cannot read still counts
-//! ([`other`]). Pure: [`super::sys`] reads and writes the records.
+//! the config dirs it keeps the hook in, those of an earlier start under another `CODEX_HOME` (or the like) included,
+//! so a removal finds them from any terminal. Builds of different versions share these files, so a record one of
+//! them cannot read still counts ([`other`]). Pure: [`super::sys`] reads and writes the records.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +17,8 @@ use super::super::harness::{self, Harness};
 use super::Roots;
 use crate::term::spawn::Os;
 
-/// One instance's record: it keeps the hook in `dirs` while `home` exists.
+/// One instance's record: it keeps the hook in `dirs` while `home` exists. After an opt-out, `dirs` are those the
+/// hook could not be removed from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     /// [`StateFile::Hooks`]'s version; a record without one is at version 1.
@@ -27,12 +29,12 @@ pub struct Record {
 }
 
 impl Record {
-    /// The record of the instance at `home` keeping the hooks of `roots`.
-    pub fn new(home: &Path, roots: &Roots) -> Record {
+    /// The record of the instance at `home` keeping the hook in `dirs`.
+    pub fn new(home: &Path, dirs: Vec<PathBuf>) -> Record {
         Record {
             version: SCHEMA.current,
             home: home.to_path_buf(),
-            dirs: dirs(roots).into_iter().map(|(_, dir)| dir).collect(),
+            dirs,
         }
     }
 }
@@ -40,21 +42,40 @@ impl Record {
 /// The versioning contract of a record (no history yet).
 pub const SCHEMA: Schema = Schema::new(StateFile::Hooks.version());
 
-/// What another instance's record file tells an instance with `roots`. One this build cannot read (a newer build's)
-/// counts as keeping every config dir of `roots` while the home it names exists; every version names it `home`, and
-/// without that the record counts as long as `registry` holds it. `None`: not JSON at all, so no record.
-pub fn other(bytes: &[u8], roots: &Roots, registry: &Path) -> Option<Record> {
-    if let Parsed::Ok { value, .. } = parse_unversioned(bytes, &SCHEMA) {
-        return Some(value);
+/// The record in `bytes`, when this build can read all of it.
+pub fn readable(bytes: &[u8]) -> Option<Record> {
+    match parse_unversioned(bytes, &SCHEMA) {
+        Parsed::Ok { value, .. } => Some(value),
+        _ => None,
+    }
+}
+
+/// What another instance's record file tells an instance looking at the config dirs `asked`. One this build cannot
+/// read (a newer build's) counts as keeping every one of them while the home it names exists; every version names it
+/// `home`, and without that the record counts as long as `registry` holds it. `None`: not JSON at all, so no record.
+pub fn other(bytes: &[u8], asked: &[PathBuf], registry: &Path) -> Option<Record> {
+    if let Some(record) = readable(bytes) {
+        return Some(record);
     }
     let doc: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let home = doc.get("home").and_then(serde_json::Value::as_str);
-    Some(Record::new(home.map_or(registry, Path::new), roots))
+    Some(Record::new(home.map_or(registry, Path::new), asked.to_vec()))
 }
 
 /// Whether a newer build wrote these record bytes.
 pub fn newer(bytes: &[u8]) -> bool {
     matches!(parse_unversioned::<Record>(bytes, &SCHEMA), Parsed::TooNew(_))
+}
+
+/// The dirs of `lists` in order, each once.
+pub fn union(lists: &[&[PathBuf]]) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    for dir in lists.iter().flat_map(|list| list.iter()) {
+        if !all.contains(dir) {
+            all.push(dir.clone());
+        }
+    }
+    all
 }
 
 /// The config dir in `roots` of each harness with a hook.
@@ -79,18 +100,13 @@ pub fn registry(os: Os, home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Pa
     state.join("zookeepr").join("hooks")
 }
 
-/// The harnesses of `mine` whose hook stays when this instance opts out: another instance's record that is not
-/// stale (`live` says its home exists) keeps that config dir.
-pub fn shared(mine: &Roots, others: &[Record], live: &dyn Fn(&Path) -> bool) -> Vec<Harness> {
-    let kept: Vec<&PathBuf> = others
+/// The config dirs whose hook stays when this instance opts out: those another instance's record that is not stale
+/// (`live` says its home exists) keeps.
+pub fn kept(others: &[Record], live: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+    others
         .iter()
         .filter(|record| live(&record.home))
-        .flat_map(|record| &record.dirs)
-        .collect();
-    dirs(mine)
-        .into_iter()
-        .filter(|(_, dir)| kept.contains(&dir))
-        .map(|(harness, _)| harness)
+        .flat_map(|record| record.dirs.iter().cloned())
         .collect()
 }
 
@@ -102,26 +118,25 @@ mod tests {
         super::super::roots(None, Path::new(home), &|_| None)
     }
 
+    fn config_dirs(roots: &Roots) -> Vec<PathBuf> {
+        dirs(roots).into_iter().map(|(_, dir)| dir).collect()
+    }
+
     /// `parts` joined as the host joins paths.
     fn p(parts: &[&str]) -> PathBuf {
         parts.iter().collect()
     }
 
     #[test]
-    fn records_name_every_config_dir() {
-        let roots = real("/u");
+    fn every_harness_has_its_config_dir() {
         assert_eq!(
-            Record::new(Path::new("/u/dev/.dev-home"), &roots),
-            Record {
-                version: 1,
-                home: PathBuf::from("/u/dev/.dev-home"),
-                dirs: vec![
-                    p(&["/u", ".claude"]),
-                    p(&["/u", ".codex"]),
-                    p(&["/u", ".omp", "agent", "extensions"]),
-                    p(&["/u", ".pi", "agent", "extensions"]),
-                ],
-            }
+            config_dirs(&real("/u")),
+            [
+                p(&["/u", ".claude"]),
+                p(&["/u", ".codex"]),
+                p(&["/u", ".omp", "agent", "extensions"]),
+                p(&["/u", ".pi", "agent", "extensions"]),
+            ]
         );
         // omp shares Pi's dir: one entry for it.
         let shared_dir = super::super::roots(None, Path::new("/u"), &|name| {
@@ -133,12 +148,11 @@ mod tests {
 
     #[test]
     fn a_record_this_build_cannot_read_keeps_every_dir() {
-        let mine = real("/u");
+        let mine = config_dirs(&real("/u"));
         let registry = Path::new("/r");
-        let kept = |home: &str| Some(Record::new(Path::new(home), &mine));
+        let every = |home: &str| Some(Record::new(Path::new(home), mine.clone()));
         let read = |text: &str| other(text.as_bytes(), &mine, registry);
         // The same version, and the form written before records had one.
-        let claude = p(&["/u", ".claude"]);
         for text in [r#"{"version":1,"home":"/v","dirs":[]}"#, r#"{"home":"/v","dirs":[]}"#] {
             assert_eq!(
                 read(text).map(|r| (r.home, r.dirs)),
@@ -152,16 +166,15 @@ mod tests {
             r#"{"version":2,"home":"/v","keeps":{}}"#,
             r#"{"version":1,"home":"/v","dirs":[],"harnesses":["claude"]}"#,
         ] {
-            assert_eq!(read(text), kept("/v"), "{text}");
+            assert_eq!(read(text), every("/v"), "{text}");
             assert!(newer(text.as_bytes()), "{text}");
-            assert!(shared(&mine, &[read(text).unwrap()], &|_| true).contains(&Harness::Claude));
+            assert_eq!(readable(text.as_bytes()), None, "{text}");
         }
         // No `home` to go by: it counts while the records dir does.
-        assert_eq!(read(r#"{"version":2}"#), kept("/r"));
-        assert_eq!(read("[]"), kept("/r"));
+        assert_eq!(read(r#"{"version":2}"#), every("/r"));
+        assert_eq!(read("[]"), every("/r"));
         assert_eq!(read("not json"), None);
         assert!(!newer(b"not json"));
-        assert!(Record::new(registry, &mine).dirs.contains(&claude));
     }
 
     #[test]
@@ -190,25 +203,27 @@ mod tests {
 
     #[test]
     fn an_opt_out_leaves_the_dirs_a_live_instance_keeps() {
-        let mine = real("/u");
-        let other = |home: &str, dirs: Vec<PathBuf>| Record {
-            version: 1,
-            home: PathBuf::from(home),
-            dirs,
-        };
+        let record = |home: &str, dirs: &[&str]| Record::new(Path::new(home), dirs.iter().map(PathBuf::from).collect());
         let live = |home: &Path| home != Path::new("/gone");
-        assert_eq!(shared(&mine, &[], &live), []);
-        let alpha = other(
-            "/u/.local/state/zookeepr",
-            vec![p(&["/u", ".claude"]), p(&["/u", ".pi", "agent", "extensions"])],
+        assert!(kept(&[], &live).is_empty());
+        // A stale record (its home removed) keeps nothing.
+        let others = [
+            record("/u/.local/state/zookeepr", &["/u/.claude", "/w"]),
+            record("/gone", &["/u/.codex"]),
+            record("/v", &["/v/.claude"]),
+        ];
+        assert_eq!(
+            kept(&others, &live),
+            ["/u/.claude", "/w", "/v/.claude"].map(PathBuf::from)
         );
-        assert_eq!(shared(&mine, &[alpha], &live), [Harness::Claude, Harness::Pi]);
-        // A stale record (its home removed) keeps nothing; one with other dirs keeps only those.
-        let stale = other("/gone", vec![p(&["/u", ".codex"])]);
-        let elsewhere = other(
-            "/v",
-            vec![p(&["/v", ".claude"]), p(&["/u", ".omp", "agent", "extensions"])],
+    }
+
+    #[test]
+    fn dirs_are_listed_once_in_order() {
+        let list = |dirs: &[&str]| dirs.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            union(&[&list(&["/a", "/b"]), &list(&["/c", "/a"]), &list(&["/b"])]),
+            list(&["/a", "/b", "/c"])
         );
-        assert_eq!(shared(&mine, &[stale, elsewhere], &live), [Harness::Omp]);
     }
 }

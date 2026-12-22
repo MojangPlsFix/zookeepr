@@ -1150,7 +1150,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     
     It keeps `%APPDATA%\zookeepr` and `%LOCALAPPDATA%\zookeepr`.
   - **Purge.** Interactive, it then asks "Also delete settings and history? [y/N]" (No by default; `-Quiet` and runs without a console never ask). Yes, or `-Purge`, removes both data directories as well (and the instance's `ZOOKEEPR_STATE_DIR`; for an isolated instance its `ZOOKEEPR_HOME` instead of both), and runs the script's purge in each distro whose core it found.
-  - **Hooks command.** `zookeepr agent hooks remove` removes only our session hooks from the instance's harness config dirs (an isolated instance's `<h>/providers/<harness>`), keeps everything else in the files, says what it removed ("no session hooks to remove" when none) and starts no daemon; a file it cannot change makes it exit 1.
+  - **Hooks command.** `zookeepr agent hooks remove` removes only our session hooks from the instance's harness config dirs (an isolated instance's `<h>/providers/<harness>`), keeps everything else in the files, names each config dir it changed, could not change or left to another instance ("no session hooks to remove" when none; which dirs: AC-RESUME-36) and starts no daemon; a file it cannot change makes it exit 1.
 - **Verify:** windows (Pester, a stub `wsl.exe`); unit; integration
 - **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`; `crates/zookeepr/src/agent/hooks/tests.rs::the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_change`; `crates/zookeepr/tests/fast_cli.rs::fast_cli_agent_hooks_remove_takes_out_only_ours`
 - **Source:** D55, D12, D41, User decisions 2026-12-20; ROADMAP M5 exit criteria

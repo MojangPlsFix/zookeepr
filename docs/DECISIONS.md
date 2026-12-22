@@ -1151,3 +1151,10 @@ job blocks the release.
   again has a new GUID and starts empty (agent). Registrations still installing or uninstalling are not listed, also
   at app start. One whose first-run setup of `wsl --install` has not ended is listed stopped and asked once the setup
   ends, so its core is never started as root (agent).
+- **Uninstall finds the session hook in the user's own folders** **[user]**: run from a terminal that names another
+  `CODEX_HOME` (Orca does), `zookeepr agent hooks remove` and the uninstall left the hook in the user's real Codex
+  folder and said nothing. An instance's record (`hooks/<instance8>.json`, same version) now keeps every folder it put
+  the hook into, those of earlier starts while the hook is still there; a removal (the opt-out too) covers those, the
+  current ones and the harnesses' default ones, and names each folder it changed, could not change, or left to another
+  instance; a folder it could not change stays on record for the next run (agent). A read-only config file is not
+  rewritten, at install or removal (agent).
