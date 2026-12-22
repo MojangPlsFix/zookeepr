@@ -4,8 +4,8 @@
 //! `pty/` and `ipc/platform/`; deciding code stays separate from IO. Never depended on by `zookeepr-app`.
 //!
 //! `core serve` (the daemon) and `core connect` (the stdio bridge) are dispatched here before any argument
-//! parsing; everything else is the `cli` grammar. The copy in `<state>/bin` first hands over to the serving core's
-//! build (`zookeepr::serving`).
+//! parsing; everything else is the `cli` grammar. The copy in `<state>/terminal-bin` first hands over to the serving
+//! core's build (`zookeepr::serving`).
 
 use std::process::ExitCode;
 
@@ -16,11 +16,16 @@ fn exit(code: i32) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    if let Some(code) = std::env::current_exe().ok().and_then(|exe| {
+    if let Ok(exe) = std::env::current_exe() {
         let rest = args.get(1..).unwrap_or_default();
-        zookeepr::serving::forward(&exe, rest, zookeepr::ipc::sys_hand_over)
-    }) {
-        return exit(code);
+        match zookeepr::serving::forward(&exe, rest, zookeepr::ipc::sys_forward) {
+            Some(Ok(code)) => return exit(code),
+            Some(Err(message)) => {
+                eprintln!("zookeepr: {message}");
+                return exit(zookeepr::ipc::launch::policy::EXIT_TRANSPORT);
+            }
+            None => {}
+        }
     }
     match args.get(1..3) {
         Some([core, serve]) if core == "core" && serve == "serve" && args.len() == 3 => {

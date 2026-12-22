@@ -168,3 +168,8 @@ pub fn sys_hand_over(cmd: &mut std::process::Command) -> io::Result<i32> {
     use std::os::unix::process::CommandExt;
     Err(cmd.exec())
 }
+
+/// [`sys_hand_over`] for the terminals' `zookeepr` ([`crate::serving`]): `exec` leaves no second process.
+pub fn sys_forward(cmd: &mut std::process::Command) -> io::Result<i32> {
+    sys_hand_over(cmd)
+}

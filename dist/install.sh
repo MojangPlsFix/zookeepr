@@ -3,7 +3,7 @@
 # (~/.local/share), except the opt-in links in ~/.local/bin; sudo is never used.
 #
 #   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--global]
-#   install.sh --uninstall [--purge [--force]]
+#   install.sh --uninstall [--purge] [--force]
 #   curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 #
 # Where the release comes from, first match wins:
@@ -20,10 +20,11 @@
 # Files go to ${XDG_DATA_HOME:-~/.local/share}/zookeepr/{bin,LICENSE,THIRD-PARTY-NOTICES,licenses} (its core/ directory,
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
 # hicolor icons. --global also links ~/.local/bin/zookeepr and zookeepr-app. Every installed path is listed in
-# <install dir>/.install-manifest, which --uninstall follows. --purge (with --uninstall) also stops the core and deletes
-# the install dir completely, the state (~/.local/state/zookeepr) and the config (~/.config/zookeepr). Run inside a
-# terminal of this install, --purge would end that terminal with the core: it is refused there unless --force is given,
-# and with --force the core stop and the removal finish detached from that terminal (a log in $TMPDIR says how).
+# <install dir>/.install-manifest, which --uninstall follows. --uninstall first stops this install's core and takes its
+# session hooks out of the harness configs; --purge (with --uninstall) also deletes the install dir completely, the
+# state (~/.local/state/zookeepr) and the config (~/.config/zookeepr). Run inside a terminal of this install,
+# --uninstall would end that terminal with the core: it is refused there unless --force is given, and with --force the
+# core stop and the removal finish detached from that terminal (a log in $TMPDIR says how).
 set -euo pipefail
 umask 022
 
@@ -50,7 +51,7 @@ while (($#)); do
     esac
 done
 ((!purge || uninstall)) || die "--purge goes with --uninstall"
-((!force || purge)) || die "--force goes with --purge"
+((!force || uninstall)) || die "--force goes with --uninstall"
 [[ -n ${HOME:-} && $HOME == /* ]] || die "HOME is not an absolute path"
 
 data=${XDG_DATA_HOME:-}
@@ -80,17 +81,20 @@ remove_links() {
     done
 }
 
-# This install's core, never the one of the terminal this runs in (a dev instance's, for one).
+# Stops this install's core and removes its session hooks; never those of the terminal this runs in (a dev instance's,
+# for one).
 stop_core() {
     [[ -x $dest/bin/zookeepr ]] || return 0
-    env -u ZOOKEEPR_SOCKET -u ZOOKEEPR_TERMINAL_ID -u ZOOKEEPR_ENV -u ZOOKEEPR_BIN_DIR -u ZOOKEEPR_HOME \
-        -u ZOOKEEPR_STATE_DIR "$dest/bin/zookeepr" core stop >/dev/null 2>&1 || true
+    local cli=(env -u ZOOKEEPR_SOCKET -u ZOOKEEPR_TERMINAL_ID -u ZOOKEEPR_ENV -u ZOOKEEPR_BIN_DIR -u ZOOKEEPR_HOME
+        -u ZOOKEEPR_STATE_DIR "$dest/bin/zookeepr")
+    "${cli[@]}" core stop >/dev/null 2>&1 || true
+    "${cli[@]}" agent hooks remove || note "agent hooks remove failed: zookeepr's session hooks may be left behind"
 }
 
 # Stopping the core of this install hangs up the terminal this runs in: SIGHUP, then SIGKILL for its process groups,
 # and with systemd the end of its PTY holder's unit, whose control group this process is in. So the stop and the
 # removal run as a new session (setsid), in a unit of their own where systemd runs the cores, writing to a log.
-detach_purge() {
+detach_uninstall() {
     local log worker v setenv=()
     log=$(mktemp "${TMPDIR:-/tmp}/zookeepr-uninstall.XXXXXX")
     worker="exec >>$(printf %q "$log") 2>&1 </dev/null
@@ -101,7 +105,7 @@ remove_files"
     for v in HOME PATH XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR; do
         [[ -z ${!v:-} ]] || setenv+=("--setenv=$v=${!v}")
     done
-    note "stopping the core ends this terminal; the purge finishes on its own (log: $log)"
+    note "stopping the core ends this terminal; the uninstall finishes on its own (log: $log)"
     # Ignored from before the fork: this script's exit hangs the terminal up before setsid may have run.
     trap '' HUP
     if ! { [[ -e ${XDG_RUNTIME_DIR:-/nonexistent}/systemd/private ]] && command -v systemd-run >/dev/null &&
@@ -142,18 +146,20 @@ remove_files() {
 
 do_uninstall() {
     # A terminal of this install runs the zookeepr of its state dir (ZOOKEEPR_BIN_DIR); one an older core started,
-    # its versioned core copy from $dest/core.
+    # its versioned copy in $dest/core. Compared by identity (-ef): a trailing slash or a link in XDG_STATE_HOME or
+    # XDG_DATA_HOME spells the same directory differently.
     local own=0 bin=${ZOOKEEPR_BIN_DIR:-}
-    [[ -n ${ZOOKEEPR_TERMINAL_ID:-} && ($bin == "$state/zookeepr/bin" || $bin == "$dest/core/"*) ]] && own=1
-    if ((purge && own && !force)); then
-        die "--purge stops the core of this install, which ends the terminal it runs in ($ZOOKEEPR_TERMINAL_ID): run it outside zookeepr, or add --force"
+    [[ -n ${ZOOKEEPR_TERMINAL_ID:-} && -n $bin &&
+        ($bin -ef $state/zookeepr/terminal-bin || $(dirname -- "$bin") -ef $dest/core) ]] && own=1
+    if ((own && !force)); then
+        die "uninstalling stops the core of this install, which ends the terminal it runs in ($ZOOKEEPR_TERMINAL_ID): run it outside zookeepr, or add --force"
     fi
     remove_links
-    if ((purge && own)); then
-        detach_purge
+    if ((own)); then
+        detach_uninstall
         return
     fi
-    ((!purge)) || stop_core
+    stop_core
     remove_files
 }
 

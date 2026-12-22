@@ -62,7 +62,8 @@ fn complete(bin: &Path, len: u64) -> bool {
     fs::metadata(bin).is_ok_and(|md| md.is_file() && md.len() == len)
 }
 
-fn unique_suffix() -> String {
+/// `<pid>-<nanos>-<n>`: a name suffix no other launcher or core picks.
+pub(crate) fn unique_suffix() -> String {
     static N: AtomicU32 = AtomicU32::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

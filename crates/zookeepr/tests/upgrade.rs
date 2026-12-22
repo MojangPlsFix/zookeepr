@@ -371,6 +371,21 @@ fn old_terminals_use_the_serving_build() {
     );
     let version = in_terminal(&inst, typed, "--version");
     assert_eq!(version["stdout"].as_str().map(str::trim), Some(serving.as_str()));
+
+    // The named build is gone (deleted, quarantined): the terminals' copy, an old build, serves nothing itself.
+    let terminal_bin = inst.layout().state.join("terminal-bin");
+    let gone = inst.path("test/gone").join("zookeepr");
+    std::fs::write(terminal_bin.join("serving"), s(&gone)).expect("repoint");
+    let copy = terminal_bin.join(format!("zookeepr{}", std::env::consts::EXE_SUFFIX));
+    let out = inst
+        .command(&copy)
+        .args(["core", "restart"])
+        .output()
+        .expect("run the copy");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains(s(&gone)), "{stderr}");
+    assert!(inst.daemon().same_process(&again), "the serving core is untouched");
 }
 
 /// The `term.banner.action:*` id the app's state shows, if any.

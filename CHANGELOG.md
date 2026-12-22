@@ -55,8 +55,8 @@ measurements from the development machine, not certification on the target hardw
 - A multi-line paste into a program without bracketed paste asks before sending ("Paste N lines?").
 - `zookeepr core stop --force`. Without `--force`, `core stop` typed in a zookeepr terminal of the core it would stop
   is refused, since it would end that terminal too; `core restart` keeps every terminal and is never refused.
-  `install.sh --uninstall --purge` asks for `--force` the same way; with `--force` the purge finishes on its own after
-  the terminal closes (a log in `$TMPDIR` says how it went). Its `core stop` (also `install.ps1`'s, and the Windows
+  `install.sh --uninstall` (with or without `--purge`) asks for `--force` the same way; with `--force` it finishes on
+  its own after the terminal closes (a log in `$TMPDIR` says how it went). Its `core stop` (also `install.ps1`'s, and the Windows
   uninstall's hook removal and `-Purge`) reaches the installed instance, not the one of the terminal it runs in.
 - Windows: the Installed apps entry's Uninstall is always the `install.ps1` that installed, so installing an older
   release with a newer `install.ps1` keeps a working Uninstall.
@@ -183,6 +183,10 @@ measurements from the development machine, not certification on the target hardw
   hooks and the Claude usage statusline keep working in them, and `zookeepr core restart` typed there no longer starts
   the old version again. Terminals opened before this update still use the old one until reopened.
 - A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.
+- Linux: `install.sh --uninstall`, with or without `--purge`, now stops zookeepr's core and removes its session hooks
+  from Claude Code, Codex, omp and Pi, as the Windows uninstall does.
+- `zookeepr core status` no longer says that no core runs when something on the core's socket answers with something
+  else; it reports the core as unavailable and shows the answer.
 - In a distro that mounts Windows drives somewhere other than `/mnt/`, choosing an icon image and "Open in Explorer"
   now use that folder. A path Explorer cannot open safely shows an error instead.
 - Auto-resume records what it starts and which hand-typed sessions it drops in one write: a failed write no longer

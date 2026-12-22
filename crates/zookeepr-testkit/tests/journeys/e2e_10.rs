@@ -296,7 +296,7 @@ zk_journey! {
             assert_eq!(settings["statusLine"]["type"], "command", "{settings}");
             let exe = command.strip_suffix(" usage report-claude").must(format!("the reporter command: {command}"));
             // Outlives an upgrade with the terminal: whichever core serves, its own `zookeepr` (AC-UPG-15).
-            let serving = inst.layout().state.join("bin").join(format!("zookeepr{}", std::env::consts::EXE_SUFFIX));
+            let serving = inst.layout().state.join("terminal-bin").join(format!("zookeepr{}", std::env::consts::EXE_SUFFIX));
             assert_eq!(std::path::Path::new(exe), serving);
             assert!(!argv.iter().any(|a| a.contains("--chain")), "{argv:?}");
             let oauth = http_calls(&inst, CLAUDE_URL);
