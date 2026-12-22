@@ -754,6 +754,7 @@ fn test_clock_only_with_the_virtual_clock() {
         // Without the feature the method does not exist, whatever the clock.
         let e = err(&h.request(2, "test.clock", json!({"advance_ms":60000})), 2);
         assert!(e.message.contains("unknown method test.clock"), "{}", e.message);
+        // not-a-skip: the build without the hook has asserted its own half
         return;
     }
     assert_eq!(

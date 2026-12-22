@@ -3,7 +3,7 @@
 
 Checks .github/workflows/*.yml and .github/actions/*/action.yml. Later tasks extend RULES (M2.B1: e2e-nightly-shape,
 M2.X2: mutants-nightly-shape, M5.B1/B4: release-shape and ui-smoke in ci/ci_lint_release.py, M5.B6: e2e-gate, M5.X6:
-release-mutation-gate). Every violation prints `ci-lint: <rule>: <message>`.
+release-mutation-gate, test-caps in ci/ci_lint_caps.py). Every violation prints `ci-lint: <rule>: <message>`.
 Needs python3 and `yq` (mikefarah, preinstalled on GitHub runners) to read YAML; runs `actionlint` when installed
 (CI_LINT_REQUIRE_ACTIONLINT=1 makes a missing actionlint or shellcheck an error; CI's deny job and `just precheck` set it).
 
@@ -822,6 +822,7 @@ def main() -> int:
     check_nextest()
     __import__("ci_lint_nightly").check(sys.modules[__name__], pins)  # e2e-nightly-shape, test-weekly-shape (M2.B1)
     __import__("ci_lint_release").check(sys.modules[__name__], pins, ci_doc)  # smoke-packages, release-shape, ui-smoke
+    __import__("ci_lint_caps").check(sys.modules[__name__])  # test-caps
     jf = (ROOT / "justfile").read_text()
     if re.search(r"--retries\b", jf):
         err("no-retries", "justfile passes --retries")

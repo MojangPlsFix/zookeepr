@@ -138,6 +138,7 @@ fn ac_state_26_config_reloads_on_focus_and_by_action() {
                             window.draw(cx).clear(cx);
                         });
                         if cx.update(|cx| done(root.read(cx), cx)) {
+                            // not-a-skip: the awaited state is there
                             return;
                         }
                         let state = cx.update(|cx| {

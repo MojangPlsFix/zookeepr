@@ -256,7 +256,7 @@ fn ac_panel_44_d_thumb_ink_brightens_under_the_pointer() {
             overflow_tree(&mut d);
             let shot = d.capture();
             if !shot.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let ink = |shot: &crate::harness::render::Shot| {
                 let (x0, y0, x1, y1) = shot.device_rect(shot.bounds_of(TREE_THUMB));

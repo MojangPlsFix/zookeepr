@@ -136,6 +136,7 @@ fn input_logger() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |prefix: &str| args.iter().find_map(|a| a.strip_prefix(prefix).map(str::to_owned));
     let Some(log) = arg(LOG_ARG) else {
+        // not-a-skip: the program a test starts in a terminal; nothing to do in a normal run
         return;
     };
     // `\r` must reach the log as `\r`, not translated by the line discipline.

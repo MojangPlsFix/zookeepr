@@ -208,7 +208,7 @@ fn unfocused_ten_minutes_no_git() {
         clock.advance(Duration::from_secs(60));
     }
     settle("no git while unfocused", quiet, || inst.git_shim_log().len());
-    let unfocused_log = inst.core_log().get(log_from..).unwrap_or_default().to_owned();
+    let unfocused_log = inst.core_log().get(log_from..).expect("the log only grows").to_owned();
     assert!(
         !unfocused_log.contains("git "),
         "core.log has no git span:\n{unfocused_log}"

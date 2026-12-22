@@ -22,6 +22,7 @@ const REPORT: &str = "zk-detach ";
 #[test]
 fn launcher_probe() {
     let Some(zookeepr) = std::env::var_os(LAUNCHER) else {
+        // not-a-skip: this is the re-executed launcher's half
         return;
     };
     let job = app_job().expect("the job");

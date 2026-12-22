@@ -226,6 +226,7 @@ fn a_lost_holders_sessions_end_before_the_resume_plans_them() {
                 assert!(lost.is_some(), "the end is not a loss");
                 thread::sleep(Duration::from_millis(50));
                 lock(&session_log).push("ended");
+                // not-a-skip: the watched event arrived: the thread ends
                 return;
             }
         }

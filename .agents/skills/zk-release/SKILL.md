@@ -34,8 +34,8 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 |---|---|
 | `linux`, `windows` | `just dist`, `just no-test-hooks`, the artifact manifest; on Windows the import check and `--smoke` |
 | `smoke-linux` | The package runs on Ubuntu 22.04 with the documented packages |
-| `e2e-gate` | `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` are green for the tagged commit |
-| `mutation-gate` | At least 90 % of mutants caught, plus the skips check |
+| `e2e-gate` | The tagged commit's nightly jobs are green (`e2e-*`, `int-*-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`; not `flake-hunt`), and a stable tag has its WSL2 record |
+| `mutation-gate` | Every mutation shard job succeeded and has a result with a good baseline, at least 90 % of mutants are caught, plus the skips check |
 
 ## When it fails
 

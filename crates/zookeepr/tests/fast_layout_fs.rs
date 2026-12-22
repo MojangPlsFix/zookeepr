@@ -227,6 +227,7 @@ fn real_facts() {
 /// Child half of the process-env tests: runs only when re-executed with `ZKL_CHILD` set.
 #[test]
 fn child_probe() {
+    // not-a-skip: this is the re-executed child's half
     let Ok(mode) = std::env::var("ZKL_CHILD") else { return };
     match mode.as_str() {
         "resolve" => {

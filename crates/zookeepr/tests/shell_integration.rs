@@ -1,8 +1,8 @@
 //! Real-PTY tests of the shell integration scripts (M1.T12; AC-SHELL-01 … 14, 16): each shell that is installed
 //! runs interactively on a PTY with the integration the spawn plan builds, and the raw output is checked for
-//! OSC 7 and OSC 133 and for the user's own hooks. Shells that are not installed are covered by the
-//! script-content unit tests in `env/shell_integration.rs`; the Windows-only rows (cmd, Windows PowerShell,
-//! pwsh UTF-8 console) need the ConPTY runner.
+//! OSC 7 and OSC 133 and for the user's own hooks. A shell that is not installed is a capability skip
+//! (`zsh`, `fish`, `pwsh`; testing/E2E.md §2.7); the Windows-only rows (cmd, Windows PowerShell, pwsh UTF-8 console)
+//! need the ConPTY runner.
 //!
 //! Every test runs on a temp `HOME`; the scripts go to a temp core dir. A step ends when the next prompt is on
 //! screen (the next `133;B`), so nothing waits on the clock.
@@ -22,7 +22,7 @@ use rig::*;
 /// The marks of one shell through the whole cycle (AC-SHELL-01 … 04).
 fn osc7_133(shell: Shell) {
     let Some((mut rig, _)) = start(shell, |_| {}) else {
-        return;
+        return shell.missing();
     };
     let first = marks(&rig.first_prompt());
     assert_in_order(&first, &["A", "B"]);
@@ -84,7 +84,7 @@ fn bash_osc7_133() {
 #[test]
 fn zsh_osc7_133() {
     let Some((rig, _)) = start(Shell::Zsh, |temp| temp.write_home("zdot/.zshrc", "")) else {
-        return;
+        return Shell::Zsh.missing();
     };
     let shell_dir = rig.temp.shell_dir();
     assert_eq!(rig.env_var("ZDOTDIR").as_deref(), shell_dir.join("zsh").to_str());
@@ -176,7 +176,7 @@ fn bash_user_prompt_command_preserved() {
 #[test]
 fn zsh_user_zdotdir_and_hooks_preserved() {
     let Some(zsh) = Shell::Zsh.path() else {
-        return;
+        return Shell::Zsh.missing();
     };
     let temp = Temp::new();
     let zdot = temp.home().join("zdot");
@@ -229,7 +229,7 @@ fn zsh_first_prompt_marked_under_a_theme() {
             "autoload -Uz add-zsh-hook\n__theme() { PS1='THEME> ' }\nadd-zsh-hook precmd __theme\n",
         );
     }) else {
-        return;
+        return Shell::Zsh.missing();
     };
     // Up to the prompt's text: an A here comes before it.
     let first = rig.step_from(0, "the themed first prompt", |bytes| {
@@ -249,7 +249,7 @@ fn zsh_first_prompt_marked_under_a_theme() {
 #[test]
 fn fish_user_prompt_preserved() {
     let Some(fish) = Shell::Fish.path() else {
-        return;
+        return Shell::Fish.missing();
     };
     let temp = Temp::new();
     temp.write_home(
@@ -280,7 +280,7 @@ fn fish_user_prompt_preserved() {
 #[test]
 fn pwsh_user_prompt_preserved() {
     let Some(pwsh) = Shell::Pwsh.path() else {
-        return;
+        return Shell::Pwsh.missing();
     };
     let temp = Temp::new();
     temp.write_home(

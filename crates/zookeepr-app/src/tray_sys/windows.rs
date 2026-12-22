@@ -538,8 +538,7 @@ mod tests {
         let shell = wide("Shell_TrayWnd");
         // SAFETY: a NUL-terminated class name that outlives the call.
         if unsafe { FindWindowW(shell.as_ptr(), std::ptr::null()) }.is_null() {
-            eprintln!("skipped: no taskbar in this session");
-            return;
+            return zookeepr_testkit::skip_without("taskbar", "no taskbar in this session");
         }
         let events = Arc::new(Mutex::new(Vec::new()));
         let seen = events.clone();

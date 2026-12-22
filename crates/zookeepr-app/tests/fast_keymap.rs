@@ -101,7 +101,7 @@ fn quick_launch_follows_the_digit_row_on_us_and_french() {
 /// `Ctrl+Shift+*` style patterns from `keys.rules`.
 fn matches(pattern: &str, chord: Chord) -> bool {
     let label = chord.to_string();
-    let key = label.rsplit('+').next().unwrap_or_default();
+    let key = label.rsplit('+').next().expect("rsplit yields at least one part");
     match pattern {
         "Ctrl+Shift+*" => label.starts_with("Ctrl+Shift+") && !chord.alt,
         "Ctrl+<letter>" => label == format!("Ctrl+{key}") && key.len() == 1 && key.chars().all(char::is_alphabetic),

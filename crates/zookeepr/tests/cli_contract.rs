@@ -108,7 +108,7 @@ fn usage_errors_exit_2_no_daemon_contact() {
 fn autostart_failure_unavailable_exit_3() {
     // AC-CLI-04: the versioned-copy dir is unwritable, so no daemon can be prepared.
     if is_root() {
-        return;
+        return zookeepr_testkit::skip_without("unprivileged", "root writes into a 0500 core dir");
     }
     let home = Home::new();
     fs::create_dir_all(&home.layout.core).unwrap();
@@ -308,7 +308,9 @@ fn managed_terminal_never_autostarts() {
             &[("ZOOKEEPR_TEST_FAULT", "connect.eperm")],
         );
     }
-    if !is_root() {
+    if is_root() {
+        zookeepr_testkit::skip_without("unprivileged", "root ignores mode 000: the EACCES case");
+    } else {
         fs::set_permissions(&live, fs::Permissions::from_mode(0o000)).unwrap();
         assert_sandbox_denied(&home, live.to_str().unwrap(), "EACCES", &[]);
     }

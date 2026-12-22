@@ -338,7 +338,10 @@ fn real_tray_on_the_fake_session_bus() {
 
     // The bus is dropped before the instance, whose leak check would see its `dbus-daemon`.
     let inst = Instance::builder().build();
-    let Some(mut bus) = FakeSessionBus::start() else { return };
+    let mut bus = match FakeSessionBus::start() {
+        Ok(bus) => bus,
+        Err(why) => return zookeepr_testkit::skip_without("dbus", &why),
+    };
     let mut app = AppDriver::launch_env(&inst, &[], &[bus.env()]);
     let state = connected(&mut app);
     assert_eq!(state["tray"]["kind"], "sni", "{state:#}");

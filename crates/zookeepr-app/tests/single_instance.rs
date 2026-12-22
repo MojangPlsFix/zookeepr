@@ -50,6 +50,7 @@ impl Drop for Home {
 #[test]
 fn hold_helper() {
     let Some(state) = std::env::var_os(HOLD_ENV) else {
+        // not-a-skip: this is the helper process's half
         return;
     };
     let lock = instance::acquire(Path::new(&state)).expect("holder: app.lock");

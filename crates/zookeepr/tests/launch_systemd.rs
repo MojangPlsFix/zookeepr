@@ -1,8 +1,8 @@
 //! The systemd detach path (AC-CORE-25, M1.D5): on a host with a user systemd manager, an autostart runs the
 //! daemon as a transient service whose environment holds only the allowlisted keys, with control-group cleanup;
 //! and no daemon ever registers itself for autostart (AC-WSL-55, D42). Its environment is the allowlist's resolved
-//! values on this path and on the `setsid` one (AC-WSL-13). The systemd tests skip without a manager unless
-//! `ZOOKEEPR_REQUIRE_SYSTEMD=1` turns the skip into a failure.
+//! values on this path and on the `setsid` one (AC-WSL-13). The systemd tests need the `systemd-user` capability
+//! (testing/E2E.md §2.7).
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
@@ -43,20 +43,11 @@ impl Drop for Unit<'_> {
     }
 }
 
-/// `$XDG_RUNTIME_DIR` when a user systemd manager runs; `None` (a skip) otherwise, unless
-/// `ZOOKEEPR_REQUIRE_SYSTEMD=1` makes that a failure.
+/// `$XDG_RUNTIME_DIR` when a user systemd manager runs.
 fn manager_runtime() -> Option<String> {
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
     let manager = !runtime.is_empty() && Path::new(&runtime).join("systemd/private").exists();
-    if !manager {
-        assert_ne!(
-            std::env::var("ZOOKEEPR_REQUIRE_SYSTEMD").as_deref(),
-            Ok("1"),
-            "no user systemd manager"
-        );
-        return None;
-    }
-    Some(runtime)
+    manager.then_some(runtime)
 }
 
 /// A variable only the caller has; the daemon never gets it (AC-WSL-13).
@@ -163,7 +154,9 @@ fn the_setsid_path_passes_the_same_instance_checks() {
 
 #[test]
 fn systemd_service_env_and_unit_isolated() {
-    let Some(runtime) = manager_runtime() else { return };
+    let Some(runtime) = manager_runtime() else {
+        return zookeepr_testkit::skip_without("systemd-user", "no user systemd manager");
+    };
     let root = std::env::temp_dir().join(format!("zkls-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("fakehome")).unwrap();
@@ -271,7 +264,9 @@ fn names(dir: &Path) -> Vec<String> {
 /// any `*zookeepr*`.
 #[test]
 fn no_persistent_unit_registered() {
-    let Some(runtime) = manager_runtime() else { return };
+    let Some(runtime) = manager_runtime() else {
+        return zookeepr_testkit::skip_without("systemd-user", "no user systemd manager");
+    };
     let root = std::env::temp_dir().join(format!("zkpu-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("fakehome")).unwrap();
