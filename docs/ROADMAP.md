@@ -526,6 +526,19 @@ criteria and mockup with it.
   - the file is read again before each write, and a symlinked one is written where it points;
   - a file that does not parse is never written: the page names the error and offers to open the file;
   - key bindings are recorded by pressing them, and a clash is shown before it is saved.
+- [ ] **Skill and session hook together on the agents page** (user; amends D47 and AC-PANEL-34 to 41). The Agent skills
+  page knows only the skill (what lets an agent run zookeepr commands), so it reads "Not installed" although the session
+  hook (what brings a hand-typed agent back after a restart) is there. The page shows both parts per row, and for the
+  shared `~/.agents/skills` row the hook of each of Codex, Pi and omp:
+  - "Installed" only when both parts are in place, else what is missing; Install and Update write both, Remove takes both;
+  - a removed hook stays removed: today the start of the core writes it again unless `harness_hooks = false`, which is
+    one switch for all harnesses;
+  - **Install all** (user) does this for every connected environment and every harness found there. It skips "Modified by
+    you", never starts a stopped distro, and says what it skipped and why;
+  - a harness installed while the core runs gets its hook when the page is opened or Install is used, not only at the
+    next core start (`ipc/server/hooks.rs` `reconcile` applies a switch once).
+  - Open question for the user: hooks stay automatic (user, 2026-12-19; recommended), or come only with Install, as in
+    Herdr, where neither integration nor skill is written unasked.
 - [ ] **One search on top, the filter at its list** (proposed, waits for the user; amends D26, D30b). Today the field on
   top of the panel filters only the selected environment's projects, though it stands above Attention and Agents, and
   the magnifier at the bottom of the rail finds every open tab of every environment. Proposal: the top field becomes
