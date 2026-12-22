@@ -539,6 +539,19 @@ criteria and mockup with it.
     next core start (`ipc/server/hooks.rs` `reconcile` applies a switch once).
   - Open question for the user: hooks stay automatic (user, 2026-12-19; recommended), or come only with Install, as in
     Herdr, where neither integration nor skill is written unasked.
+- [ ] **Agent versions and updates in one place** (user, after Omarchy; amends D44, D50 and `docs/security.md`). The agents
+  page shows each harness's installed and latest version per environment, with Update and Update all; the CLI has
+  `zookeepr agent update [--check] [<harness>…|--all]` for its own environment (D43).
+  - **One entry per harness in the harness table** (`agent/harness.rs` `Spec`): how to read the installed version, where
+    the latest one is published, and its own updater's argv (`claude update`, `codex update`, `omp update`; Pi's is to be
+    verified). `None`: no version check and no button. A new harness brings its entry and nothing else changes; the fake
+    harness proves that and `zk-add-harness` gets the step.
+  - zookeepr runs the harness's own updater and never replaces its files itself. An install that needs root or belongs to
+    a package manager gets the command to run, not a button.
+  - No update while an agent of that harness runs in that environment, typed ones included: an agent that loads files as
+    it runs breaks when they are replaced (seen with omp on 2026-12-22). The page names what still runs.
+  - The check runs in the background with the update notice below, at most daily, and its result is stored. No stopped
+    distro is started for it.
 - [ ] **One search on top, the filter at its list** (proposed, waits for the user; amends D26, D30b). Today the field on
   top of the panel filters only the selected environment's projects, though it stands above Attention and Agents, and
   the magnifier at the bottom of the rail finds every open tab of every environment. Proposal: the top field becomes
@@ -559,6 +572,22 @@ criteria and mockup with it.
 - [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
   that kills its core leaves the PTY holder running.
 - [ ] The WSL item [below](#wsl-systems-added-while-zookeepr-runs).
+
+### Alpha 4: update agents before their sessions come back
+
+- [ ] **Ask before the restore** (user; amends D41). After a restart of the PC no agent runs, which is the safe moment to
+  update. When lost agent sessions are about to resume and a stored check says their harness has a newer version, the
+  app asks once per start: **Update and resume** or **Resume without updating**, with the harnesses, versions and
+  environments. Then the sessions come back as today.
+  - Only the agents of a harness with an update wait (a new gate in `ipc/resumer.rs`, beside safe mode). Shells and every
+    other agent come back at once, and the start never waits for the network: the answer was stored before.
+  - One harness is updated once per environment, different harnesses at the same time; each resumes when its own is done.
+  - A failed or hanging update ends after a limit; its sessions resume on the installed version, with the reason shown.
+  - No app attached: nothing to ask, resume without updating. A core that dies while asking or updating asks again or
+    resumes, and never loses or doubles a session.
+  - A setting: ask (default), always update, never.
+- [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
+  them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
 
 ### Phase 2 after alpha: new features
 
