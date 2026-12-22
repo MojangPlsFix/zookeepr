@@ -48,6 +48,11 @@ impl Errors {
         }
     }
 
+    /// The window is gone: what happens from now on is not seen.
+    pub(super) fn close(&mut self) {
+        self.view = None;
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.view.is_some()
     }

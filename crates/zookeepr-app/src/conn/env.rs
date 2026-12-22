@@ -353,7 +353,9 @@ pub struct EnvConn {
     closing: Vec<String>,
     /// What this core sent that could not be read.
     skipped: lenient::Skipped,
-    pub settings: Settings,
+    /// The `core.settings` pushed on every connect; `None` while there are none of the user's (an unusable
+    /// `config.toml` since the app's start), when the core keeps its last ones (AC-CONFIG-03).
+    pub settings: Option<Settings>,
     pub display: Display,
     /// The core's usage readings (M4.U2).
     pub usage: UsageStore,
@@ -362,7 +364,7 @@ pub struct EnvConn {
 }
 
 impl EnvConn {
-    pub fn new(index: usize, spec: EnvSpec, settings: Settings, display: Display) -> EnvConn {
+    pub fn new(index: usize, spec: EnvSpec, settings: impl Into<Option<Settings>>, display: Display) -> EnvConn {
         let state = ConnState::new(spec.launch.is_some());
         EnvConn {
             index,
@@ -388,7 +390,7 @@ impl EnvConn {
             resuming: Vec::new(),
             closing: Vec::new(),
             skipped: Default::default(),
-            settings,
+            settings: settings.into(),
             display,
             usage: UsageStore::default(),
             setup: None,
@@ -680,11 +682,17 @@ impl EnvConn {
         self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire(CORE_RESTART))
     }
 
-    /// `core.settings` with `settings` (on connect and after a config reload).
+    /// `core.settings` with `settings` after a config reload; a core that is not connected gets them when it is.
     pub fn push_settings(&mut self, settings: Settings) {
-        self.settings = settings;
+        self.settings = Some(settings);
         if self.state.accepts_input() {
-            let params = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+            self.send_settings();
+        }
+    }
+
+    fn send_settings(&mut self) {
+        if let Some(settings) = &self.settings {
+            let params = serde_json::to_value(settings).unwrap_or(Value::Null);
             self.request(CORE_SETTINGS, params, Pending::Fire(CORE_SETTINGS));
         }
     }

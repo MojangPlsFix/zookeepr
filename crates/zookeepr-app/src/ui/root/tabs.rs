@@ -51,6 +51,8 @@ impl RootView {
             .filter(|tab| terminals.iter().any(|t| t.id.as_str() == *tab))
             .map(str::to_owned);
         let first_worktree = s.strip_worktree.is_none() && worktree.is_some();
+        // The user went to another worktree: it shows, not the settings page over it.
+        let moved = s.strip_worktree.is_some() && s.strip_worktree != worktree;
         let add = worktree.is_some();
         s.strip_worktree = worktree;
         let ids: Vec<String> = s.env().terminals.iter().map(|t| t.id.as_str().to_owned()).collect();
@@ -80,8 +82,12 @@ impl RootView {
             .or(neighbour)
             .or(remembered)
             .or_else(|| terminals.first().map(|t| t.id.as_str().to_owned()));
-        if active != s.active {
-            self.select_tab(active.clone(), window, cx);
+        let changed = active != s.active;
+        if moved {
+            self.leave_settings(window, cx);
+        }
+        if changed {
+            self.show_tab(active.clone(), window, cx);
         }
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
@@ -127,9 +133,15 @@ impl RootView {
         cx.notify();
     }
 
+    /// The user's choice of a tab: it shows, in the place of the settings page too.
+    pub(super) fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_settings(window, cx);
+        self.show_tab(id, window, cx);
+    }
+
     /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the
     /// LRU's overflow. Moving away from a visible tab closes the overlays it owned (as Cancel).
-    pub(super) fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .session
             .as_ref()
@@ -167,7 +179,7 @@ impl RootView {
             .as_deref()
             .and_then(|id| conn.terminals.iter().find(|t| t.id.as_str() == id))
             .cloned();
-        if self.palette.is_none() && self.dialog.is_none() {
+        if self.palette.is_none() && self.dialog.is_none() && self.settings.is_none() {
             match &id {
                 Some(id) => s.mirrors.focus(id, window, cx),
                 // The focused view may be gone with its tab: global chords still reach the root.
@@ -195,6 +207,8 @@ impl RootView {
             .selected_project()
             .map(|p| p.project.id.as_str().to_owned());
         let focused = window.is_window_active();
+        // Under the settings page no terminal is seen, so none of its results are.
+        let covered = self.settings.is_some();
         let Some(s) = self.session.as_mut() else { return };
         let selected_env = s.env().spec.id.clone();
         let input = ViewInput {
@@ -205,7 +219,7 @@ impl RootView {
             visible_terminal: s.active.as_deref(),
         };
         let input = ViewInput {
-            visible_terminal: input.visible_terminal.filter(|id| !s.pending.contains(id)),
+            visible_terminal: input.visible_terminal.filter(|id| !covered && !s.pending.contains(id)),
             ..input
         };
         let views: Vec<_> = s.envs.iter().map(|e| view_for(&e.spec.id, &input)).collect();
@@ -264,7 +278,7 @@ impl RootView {
             let exists = |id: &str| s.pending.contains(id) || s.env().terminals.iter().any(|t| t.id.as_str() == id);
             let previous = over.into_iter().find_map(|p| p.previous).filter(|p| exists(p));
             s.active = None;
-            self.select_tab(previous, window, cx);
+            self.show_tab(previous, window, cx);
         }
         self.refresh_tabs(window, cx);
     }

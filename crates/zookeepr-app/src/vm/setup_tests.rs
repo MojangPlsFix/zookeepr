@@ -174,8 +174,27 @@ fn install_all_says_what_it_did_and_what_it_skipped_and_why() {
     assert!(run.ended() && run.has_failed());
     assert_eq!(
         run.summary(),
-        "Set up Claude Code in Windows. Skipped: Arch (stopped), Fedora (still starting), Old (older core, restart it \
-         first), omp in Ubuntu (you edited its skill). Failed: Codex in Ubuntu (config.toml is read-only)."
+        "Set up Claude Code in Windows. Skipped: omp in Ubuntu (you edited its skill), Arch (stopped), Fedora (still \
+         starting), Old (older core, restart it first). Failed: Codex in Ubuntu (config.toml is read-only)."
+    );
+}
+
+/// AC-PANEL-51: the line follows the rail, not which environment answers first.
+#[test]
+fn a_summary_keeps_the_order_of_the_environments() {
+    let known = status(true, &[]);
+    let envs = [
+        env(NATIVE, "Windows", Connected, Known::Status(&known)),
+        env("wsl:Ubuntu", "Ubuntu", Connected, Known::Status(&known)),
+    ];
+    let (mut run, calls) = Run::start(&envs, &Plan::All);
+    let done = installed(&[("Codex", Some("done"), None), ("Pi", Some("done"), None)]);
+    let claude = installed(&[("Claude Code", Some("done"), None)]);
+    assert!(run.answered("wsl:Ubuntu", &calls[1].1, Ok(&done)));
+    assert!(run.answered(NATIVE, &calls[0].1, Ok(&claude)));
+    assert_eq!(
+        run.summary(),
+        "Set up Claude Code in Windows, Codex in Ubuntu, Pi in Ubuntu."
     );
 }
 

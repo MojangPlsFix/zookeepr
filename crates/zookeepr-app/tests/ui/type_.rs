@@ -95,6 +95,7 @@ fn open(extra: &'static str, backend: Backend) -> Driver {
         size: Some([SIZE.0, SIZE.1]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     Driver::from_parts(cx, window, backend, &fixture, 1.0, SIZE, missing, notifies)

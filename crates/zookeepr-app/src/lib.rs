@@ -25,11 +25,14 @@ pub mod open_path;
 pub mod reveal_plan;
 #[cfg(feature = "gui")]
 pub mod run_sys;
+pub mod signal;
 #[cfg(feature = "gui")]
 pub mod tray_sys;
 #[cfg(feature = "gui")]
 pub mod ui;
 pub mod vm;
+#[cfg(feature = "gui")]
+pub mod watch_sys;
 #[cfg(windows)]
 pub mod win_job;
 pub mod wsl;

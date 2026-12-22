@@ -172,6 +172,7 @@ fn fixture(id: &str) -> Fixture {
         size: Some([1280.0, 800.0]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     }
 }

@@ -39,6 +39,9 @@ pub struct Fixture {
     #[serde(default = "default_clock")]
     #[allow(dead_code)]
     pub clock: String,
+    /// The text of `config.toml` at the start; an empty file without it.
+    #[serde(default)]
+    pub config: String,
     /// Inputs after the first frame (FIXTURES.md §1 `[[step]]`), run before the scenario's own steps.
     #[serde(default)]
     pub step: Vec<FixtureStep>,

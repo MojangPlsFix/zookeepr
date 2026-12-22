@@ -21,6 +21,7 @@ must_include = [
   "crates/zookeepr-app/src/vm/**/*.rs",
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
+  "crates/zookeepr-app/src/signal.rs",     # a change told from another thread to the UI thread
   "crates/zookeepr-app/src/icons.rs",      # chrome icon assets and font-outline SVG export
   "crates/zookeepr/src/store/**/*.rs",
   "crates/zookeepr/src/env/**/*.rs",
@@ -119,6 +120,7 @@ must_exclude = [
   "crates/zookeepr/src/usage/fixture_sys.rs", # compiled only with `test-hooks` (the fixture transport of the e2e tests); the mutation suite builds without it
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
+  "crates/zookeepr-app/src/watch_sys.rs",  # inotify and Windows folder notifications; decisions in vm/config/load.rs
   "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "crates/zookeepr/src/lib.rs",            # module declarations only

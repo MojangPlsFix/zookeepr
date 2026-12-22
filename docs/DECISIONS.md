@@ -1166,6 +1166,34 @@ job blocks the release.
   (agent) The tray mark is the normal mark cut out of a
   solid tile, in the same white or black; the label uses the secondary text role. The app's own start decides it,
   so test harnesses with isolated homes are unmarked.
+- **Problems in `config.toml` show in the window** **[user]** (AC-CONFIG-01 to 06; amends D52): a banner under the tabs in
+  the dress of AC-STATE-20 names the first one with its line, what is wrong and what applies instead, then `+N more`, with
+  `Open config` and `Dismiss`. It goes when the file is right; dismissed, only a different problem brings it back.
+  - A wrong value falls back alone, to the value in force before; only a file that does not parse keeps everything.
+  - A file that is unusable when the app starts sends no `core.settings` and leaves start at login alone. Once fixed, all
+    of it applies.
+  - A saved change applies while the window has focus: the file's folders are watched while a window is open (inotify,
+    `FindFirstChangeNotificationW`), no timer runs while the file rests (D15). Tray-only nothing is watched, as before.
+  - `[log] level` works, for `app.log` and also on a reload; `ZOOKEEPR_LOG` wins over it.
+  - Details (agent): a clash of shortcuts is a problem too, also of an own one with another action's default; numbers have
+    limits (`font_size` 6 to 96), `line_height` stays clamped; the folder rests 100 ms before the file is read; a file that
+    is gone or empty counts only on a focus or `Reload config`, since an editor may be saving; the banner's text wraps
+    instead of being cut; `core.log` does not follow `[log] level`.
+- **A settings page** **[user]** (AC-CONFIG-07 to 14, AC-RAIL-15; amends D9, D26, D29, D47, D52 and PLAN's non-goals): the
+  rail's gear opens it in the work column, in the terminal's place, no longer the palette with three actions. Every key of
+  `config.toml` is on it in sections, with what it does, its default and a reset; it links to the config file, Agents
+  and the logs folder. `config.toml` stays the only store and can be edited by hand as before.
+  - A change writes its own key and keeps every other byte; the file is read again first; the write is atomic, goes behind a
+    symbolic link and keeps the permissions. A file that does not parse is never written: the page is read-only and says why.
+  - Shortcuts are recorded by pressing them, only those D29 allows; a clash names the other action and saves nothing.
+  - `[usage.claude] poll` says that it asks Anthropic with the saved Claude login; its default stays on.
+  - Details (agent): `toml_edit` says where a key stands and the text is cut there, since printing its document would change
+    line endings; what was written is read again, and refused when more than the one key changed. The page is not modal and
+    goes when a tab, a worktree or an environment is shown; results under it do not count as seen. `Open settings`
+    (`settings.open`) is a palette action without a default chord. `Reset` shows while the value is not the default or is
+    wrong. Memory is in MiB. Leaving a field saves a right value. A clash is refused, not swapped: the other action is set
+    to `None` first. The page's link to the Agents page is `Agents`.
+
 ## User decisions (2026-12-22): mark as unread, quiet helpers
 
 (user; amends D30, D39, D44 and D53's `workspace.json`.)

@@ -49,7 +49,6 @@ use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::ui::window::{self, AppConfig};
 use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
-use crate::vm::config::Section;
 use crate::vm::e2e_control::{
     Backend, KEYBOARD_LAYOUT, Layout, MirrorFacts, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp,
     centre, event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry,
@@ -143,12 +142,7 @@ pub fn run(background: bool) -> ! {
         }
     };
     let mut config = AppConfig::load(distros);
-    window::reconcile_login(config.config().app.start_at_login);
-    config.set_on_applied(Box::new(|config, diff| {
-        if diff.contains(Section::App) {
-            window::reconcile_login(config.app.start_at_login);
-        }
-    }));
+    config.follow();
     let mut envs = config.environments(window::native_launch());
     for spec in &mut envs {
         if let Some(t) = pseudo.iter().find(|t| t.id == spec.id && !t.real) {

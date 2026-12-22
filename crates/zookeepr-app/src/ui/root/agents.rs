@@ -290,6 +290,7 @@ impl RootView {
     }
 
     fn show_session(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_settings(window, cx);
         if let Some(worktree) = &target.worktree {
             self.open_worktree(worktree, window, cx);
         } else if let Some(project) = &target.project {

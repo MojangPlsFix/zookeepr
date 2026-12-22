@@ -4,11 +4,9 @@
 //! `vm::errors`. Nothing here opens a connection.
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::future::poll_fn;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::task::{Poll, Waker};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +18,7 @@ use zookeepr_proto::errors::{APP_FILE, ErrorsFile, Keeper, LOCK_FILE, Raw, Recor
 use zookeepr_proto::layout::Platform;
 use zookeepr_proto::statefile::{Parsed, bak_path, parse};
 
+use crate::signal::Signal;
 use crate::vm::ui_state::{Source, Store, UiFs, UiStore};
 
 /// This app's version.
@@ -98,36 +97,6 @@ impl Files {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         }
-    }
-}
-
-/// "The app's errors changed", from the thread that wrote them to the UI thread.
-#[derive(Clone, Default)]
-pub struct Signal(Arc<Mutex<(bool, Option<Waker>)>>);
-
-impl Signal {
-    fn set(&self) {
-        let waker = {
-            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            state.0 = true;
-            state.1.take()
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    /// Resolves once it was set since the last time.
-    pub async fn next(&self) {
-        poll_fn(|cx| {
-            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            if std::mem::take(&mut state.0) {
-                return Poll::Ready(());
-            }
-            state.1 = Some(cx.waker().clone());
-            Poll::Pending
-        })
-        .await
     }
 }
 

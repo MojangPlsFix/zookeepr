@@ -12,12 +12,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, GraphicalEnvironment, QuitMode, Subscription, Window,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, GraphicalEnvironment, QuitMode, Subscription, Task, Window,
     WindowHandle, WindowOptions, WindowingRequest,
 };
 
 use crate::conn::env::EnvSpec;
 use crate::tray_sys::TrayEvent;
+use crate::ui::config_watch;
 use crate::ui::root::{RootEvent, RootView};
 use crate::ui::window::AppConfig;
 use crate::vm::close::TrayHost;
@@ -111,6 +112,8 @@ pub struct TrayApp {
     /// begins headless (`window::run`); closing the window returns to it; opening one leaves it.
     headless: bool,
     window_subs: Vec<Subscription>,
+    /// Applies a saved `config.toml` while the window is open.
+    config_watch: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -179,6 +182,7 @@ impl TrayApp {
                         if this.window.is_some_and(|w| w.window_id() == id) {
                             this.window = None;
                             this.window_subs.clear();
+                            this.config_watch = None;
                             this.handle(Event::WindowClosed, cx);
                         }
                     });
@@ -200,6 +204,7 @@ impl TrayApp {
                 icon,
                 headless: tray_only,
                 window_subs: Vec::new(),
+                config_watch: None,
                 _subs: subs,
             };
             this.perform(&effects, cx);
@@ -261,11 +266,15 @@ impl TrayApp {
         self.lifecycle
     }
 
-    /// A window gained focus: reload `config.toml` when its mtime changed since the last load, and then push
-    /// `core.settings` once to every core (AC-PROTO-46, AC-STATE-26).
+    /// A window gained focus: reload `config.toml` when it changed since the last load (AC-PROTO-46, AC-STATE-26).
     pub fn on_window_focus(&mut self, cx: &mut Context<Self>) {
         follow_os_motion(cx);
-        if AppConfig::reload(cx, Trigger::Focus) {
+        self.check_config(Trigger::Focus, cx);
+    }
+
+    /// Checks `config.toml` for `trigger`; new settings are pushed once to every core.
+    pub(super) fn check_config(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
+        if AppConfig::reload(cx, trigger) {
             self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
         }
     }
@@ -389,7 +398,11 @@ impl TrayApp {
         });
         cx.spawn(async move |this, cx| match opening.await {
             Ok(handle) => {
-                let _ = this.update(cx, |this, _| this.window = Some(handle));
+                let _ = this.update(cx, |this, cx| {
+                    this.window = Some(handle);
+                    let file = AppConfig::get(cx).paths().file().to_path_buf();
+                    this.config_watch = Some(config_watch::watch(file, cx));
+                });
             }
             Err(e) => {
                 tracing::error!(error = %format_args!("{e:#}"), "cannot open the window");

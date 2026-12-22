@@ -45,8 +45,7 @@ use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
 use crate::vm::close::TrayHost;
 use crate::vm::config::{
-    Config, ConfigDiff, ConfigError, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Reload, Section, Stamp, StdFs,
-    Trigger,
+    Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Problem, Reload, Section, Stamp, StdFs, Trigger,
 };
 use crate::vm::dev_mark::DevMark;
 use crate::vm::distro_list::{Changes, DistroList, Registered};
@@ -295,19 +294,21 @@ pub type OnApplied = Box<dyn FnMut(&Config, &ConfigDiff)>;
 ///
 /// API for the views (read it with `cx.global::<AppConfig>()` or [`AppConfig::get`]):
 /// - [`AppConfig::config`]: the settings in force. They change only through [`AppConfig::reload`].
+/// - [`AppConfig::problems`]: what is wrong with the file, for the banner; also logged.
 /// - [`AppConfig::keymap`]: the keymap from `[keys]` over the defaults (`Keymap::from_config`), given the
-///   registry's action ids; bad entries are logged and skipped.
+///   registry's action ids.
 /// - [`AppConfig::distros`]: every registered WSL distro (`docker-desktop*` already removed,
 ///   `[environments] hidden` NOT applied), with its state (`Connected` when running, else `Stopped`): the
 ///   `RailInput::distros` input, alongside [`AppConfig::hidden`] for `RailInput::hidden`.
 ///   [`AppConfig::visible_distros`] applies `hidden`.
 /// - [`AppConfig::environments`]: the environments to connect to: native first, then the visible distros
 ///   (no launch until their core is deployed, M1.W2).
-/// - [`AppConfig::settings_for`]: the `core.settings` for one environment id (its `[shell]` entry by OS).
+/// - [`AppConfig::settings_for`]: the `core.settings` for one environment id (its `[shell]` entry by OS); none
+///   while the file was unusable since the app's start, so the cores keep theirs.
 /// - [`AppConfig::config_path`]: the file for `config.open` (recreated from the template when deleted);
 ///   [`AppConfig::logs_dir`]: the folder for "Open logs folder".
-/// - [`AppConfig::reload`]: `config.reload` ([`Trigger::Action`]) and the window-focus check
-///   ([`Trigger::Focus`]). Warnings and errors are logged. It returns true when new settings are in force: the
+/// - [`AppConfig::reload`]: `config.reload` ([`Trigger::Action`]), the window-focus check ([`Trigger::Focus`]) and
+///   a change in the file's folder ([`Trigger::Change`]). It returns true when new settings are in force: the
 ///   caller then pushes `core.settings` once to every core with `RootView::push_settings`. An unusable file keeps
 ///   the previous settings and returns false.
 /// - [`AppConfig::generation`]: bumped by every applied reload. Observers registered with
@@ -332,10 +333,12 @@ impl Global for AppConfig {}
 
 impl AppConfig {
     /// Loads `config.toml` (writing the template on first run) through `fs` and keeps the discovered `distros`.
-    /// Warnings and a failed load (defaults in force) are logged.
     pub fn new(fs: Box<dyn ConfigFs>, paths: ConfigPaths, distros: Vec<Distro>) -> AppConfig {
-        let (loader, reload) = ConfigLoader::start(fs, paths);
-        log_reload(&reload);
+        let (loader, _, template_error) = ConfigLoader::start(fs, paths, crate::ui::actions::ids().collect());
+        if let Some(e) = template_error {
+            tracing::warn!("config.toml: could not write the default template: {e}");
+        }
+        log_problems(loader.problems());
         AppConfig {
             loader,
             distros: DistroList::new(distros),
@@ -398,6 +401,16 @@ impl AppConfig {
         self.loader.config()
     }
 
+    /// What is wrong with the file as last read, in file order.
+    pub fn problems(&self) -> &[Problem] {
+        self.loader.problems()
+    }
+
+    /// The config file and the logs folder.
+    pub fn paths(&self) -> &ConfigPaths {
+        self.loader.paths()
+    }
+
     /// How many reloads have put new settings in force since start.
     pub fn generation(&self) -> u64 {
         self.generation
@@ -405,11 +418,8 @@ impl AppConfig {
 
     /// `[keys]` over the default bindings; `known` is every action id of the registry.
     pub fn keymap(&self, known: impl IntoIterator<Item = &'static str>) -> Keymap {
-        let (keymap, warnings) = Keymap::from_config(&self.config().keys, known);
-        for warning in warnings {
-            tracing::warn!("config.toml [keys]: {warning:?}");
-        }
-        keymap
+        // What it warns about is among the problems of the load.
+        Keymap::from_config(&self.config().keys, known).0
     }
 
     /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start, or as a
@@ -454,57 +464,87 @@ impl AppConfig {
     }
 
     /// `core.settings` for environment `env_id`: the native core uses this OS's `[shell]` entry, a distro `unix`.
-    pub fn settings_for(&self, env_id: &str) -> Settings {
+    /// `None` from a start with an unusable file until it is fixed (AC-CONFIG-03).
+    pub fn settings_for(&self, env_id: &str) -> Option<Settings> {
         let os = match NativeOs::CURRENT {
             NativeOs::Windows if env_id == NATIVE_ID => CoreOs::Windows,
             _ => CoreOs::Unix,
         };
-        self.config().core_settings(os)
+        self.loader.usable().then(|| self.config().core_settings(os))
     }
 
     /// `config.open`: the file to hand to the opener, recreated from the template when it was deleted.
-    pub fn config_path(&self) -> Result<PathBuf, ConfigError> {
+    pub fn config_path(&self) -> Result<PathBuf, String> {
         self.loader.open_config_path()
     }
 
     /// "Open logs folder": the folder to hand to the opener.
     pub fn logs_dir(&self) -> &Path {
-        self.loader.logs_dir()
+        self.loader.paths().logs_dir()
     }
 
-    /// Checks `config.toml` for `trigger` (logging warnings and errors); true when new settings are in force,
+    /// Checks `config.toml` for `trigger` (logging its problems); true when new settings are in force,
     /// and the caller pushes `core.settings` once to every core.
     pub fn reload(cx: &mut App, trigger: Trigger) -> bool {
         cx.global_mut::<AppConfig>().check(trigger)
     }
 
+    /// The settings page's change of the key at `path` ([`ConfigLoader::change`]), in force at once like an edit by
+    /// hand: the caller then pushes `core.settings`. The error says why the file was not written.
+    pub fn change(cx: &mut App, path: &str, value: Option<&toml::Value>) -> Result<(), String> {
+        let config = cx.global_mut::<AppConfig>();
+        let result = config.loader.change(path, value);
+        // Not written: what stopped it may be an edit from outside, which the page then shows.
+        config.check(if result.is_ok() {
+            Trigger::Action
+        } else {
+            Trigger::Focus
+        });
+        result
+    }
+
+    /// The file as last read, for the settings page.
+    pub fn loader(&self) -> &ConfigLoader<Box<dyn ConfigFs>> {
+        &self.loader
+    }
+
     fn check(&mut self, trigger: Trigger) -> bool {
-        let reload = match trigger {
-            Trigger::Focus => self.loader.on_focus(),
-            Trigger::Action => self.loader.reload(),
-        };
-        log_reload(&reload);
-        let Reload::Applied(applied) = reload else {
+        let reload = self.loader.check(trigger);
+        if reload == Reload::Skipped {
+            return false;
+        }
+        log_problems(self.loader.problems());
+        let Reload::Applied(diff) = reload else {
             return false;
         };
         self.generation += 1;
         if let Some(hook) = self.on_applied.as_mut() {
-            hook(self.loader.config(), &applied.diff);
+            hook(self.loader.config(), &diff);
         }
         true
     }
+
+    /// Makes the login registration and the app's log follow the config, now and after every reload. A file that is
+    /// unusable at the app's start leaves both as they are until it is fixed (AC-CONFIG-03).
+    pub fn follow(&mut self) {
+        let follow = |config: &Config, diff: &ConfigDiff| {
+            if diff.contains(Section::App) {
+                reconcile_login(config.app.start_at_login);
+            }
+            if diff.contains(Section::Log) {
+                crate::applog::set_level(&config.log.level);
+            }
+        };
+        if self.loader.usable() {
+            follow(self.loader.config(), &ConfigDiff::all());
+        }
+        self.set_on_applied(Box::new(follow));
+    }
 }
 
-/// Logs a load's warnings, or why the previous settings stay in force.
-fn log_reload(reload: &Reload) {
-    match reload {
-        Reload::Skipped => {}
-        Reload::Applied(applied) => {
-            for warning in &applied.warnings {
-                tracing::warn!("{warning}");
-            }
-        }
-        Reload::Failed(e) => tracing::warn!("{e}; the previous settings stay in force"),
+fn log_problems(problems: &[Problem]) {
+    for problem in problems {
+        tracing::warn!("{problem}");
     }
 }
 
@@ -512,7 +552,7 @@ fn log_reload(reload: &Reload) {
 struct NoConfigDir(String);
 
 impl ConfigFs for NoConfigDir {
-    fn mtime(&self, _: &Path) -> io::Result<Stamp> {
+    fn stamp(&self, _: &Path) -> io::Result<Stamp> {
         Ok(None)
     }
 
@@ -522,6 +562,10 @@ impl ConfigFs for NoConfigDir {
 
     fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
         Err(io::Error::other(format!("no config dir: {}", self.0)))
+    }
+
+    fn replace(&self, path: &Path, _: &Stamp, contents: &str) -> io::Result<bool> {
+        self.create_new(path, contents).map(|()| true)
     }
 }
 
@@ -638,12 +682,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         }
     };
     let mut config = AppConfig::load(discover());
-    reconcile_login(config.config().app.start_at_login);
-    config.set_on_applied(Box::new(|config, diff| {
-        if diff.contains(Section::App) {
-            reconcile_login(config.app.start_at_login);
-        }
-    }));
+    config.follow();
     let envs = config.environments(native_launch());
     let mailbox = Mailbox::default();
     let mark = layout_inputs().map_or_else(|_| DevMark::default(), |(_, env, _)| DevMark::of(&env));

@@ -1,5 +1,5 @@
-# docs/ui/FIXTURES.md `s-rail-settings`: c3-main + `click rail.config` (capture "rows"); the Enter/Escape round
-# over Open config, Manage agents and Open logs folder is the test's.
+# docs/ui/FIXTURES.md `s-rail-settings`: c3-main + `click rail.config`: the settings page opens; its links and the way
+# back are the test's.
 id = "s-rail-settings"
 available = "M1"
 base = "base-c3"

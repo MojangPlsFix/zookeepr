@@ -1,0 +1,29 @@
+# docs/ui/FIXTURES.md `s-settings-small`: the settings page in the smallest window, with a refused value.
+id = "s-settings-small"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [420.0, 420.0]
+scales = [1.0]
+config = """
+[terminal]
+font_size = 15
+[shell]
+unix = "/home/daniel/.nix-profile/bin/fish"
+[environments]
+hidden = ["wsl:Arch"]
+[keys]
+"tab.new" = "Ctrl+Shift+Y"
+"""
+
+[[step]]
+click = "rail.config"
+
+[[step]]
+keys = "down down down enter"
+
+[[step]]
+type = "200"
+
+[[step]]
+keys = "enter"

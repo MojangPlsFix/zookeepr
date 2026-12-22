@@ -261,14 +261,39 @@ const NAMED: usize = 3;
 /// A running "Install all".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Run {
-    /// The environments (id, name) whose answer is still out, and what they were asked.
-    waiting: Vec<(String, String, SetupCall)>,
+    /// The environments whose answer is still out.
+    waiting: Vec<Waiting>,
     many: bool,
     /// Some environment has a harness at all.
     any: bool,
-    done: Vec<String>,
-    skipped: Vec<String>,
-    failed: Vec<String>,
+    done: Listed,
+    skipped: Listed,
+    failed: Listed,
+}
+
+/// An environment of a [`Run`]: its place among them, and what it was asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Waiting {
+    place: usize,
+    id: String,
+    name: String,
+    call: SetupCall,
+}
+
+/// Entries in the order of their environments, whichever answers first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Listed(Vec<(usize, String)>);
+
+impl Listed {
+    fn add(&mut self, place: usize, entry: String) {
+        let at = self.0.partition_point(|(other, _)| *other <= place);
+        self.0.insert(at, (place, entry));
+    }
+
+    fn line(&self) -> String {
+        let entries: Vec<&str> = self.0.iter().map(|(_, entry)| entry.as_str()).collect();
+        entries.join(", ")
+    }
 }
 
 impl Run {
@@ -279,7 +304,7 @@ impl Run {
             many: envs.len() > 1,
             ..Run::default()
         };
-        for env in envs {
+        for (place, env) in envs.iter().enumerate() {
             let only = match plan {
                 Plan::All => None,
                 Plan::Offered(offered) => match offered.iter().find(|one| one.env == env.id) {
@@ -289,18 +314,22 @@ impl Run {
             };
             let name = &env.name;
             match (env.state, env.known) {
-                (EnvState::Stopped, _) => run.skipped.push(format!("{name} (stopped)")),
-                (EnvState::Starting, _) => run.skipped.push(format!("{name} (still starting)")),
+                (EnvState::Stopped, _) => run.skipped.add(place, format!("{name} (stopped)")),
+                (EnvState::Starting, _) => run.skipped.add(place, format!("{name} (still starting)")),
                 (EnvState::Connected, Known::SkillOnly) => {
-                    run.skipped.push(format!("{name} (older core, restart it first)"));
+                    run.skipped.add(place, format!("{name} (older core, restart it first)"));
                 }
                 (EnvState::Connected, _) => {
-                    run.waiting
-                        .push((env.id.clone(), name.clone(), SetupCall::Install(only)));
+                    run.waiting.push(Waiting {
+                        place,
+                        id: env.id.clone(),
+                        name: name.clone(),
+                        call: SetupCall::Install(only),
+                    });
                 }
             }
         }
-        let calls = run.waiting.iter().map(|(env, _, call)| (env.clone(), call.clone()));
+        let calls = run.waiting.iter().map(|w| (w.id.clone(), w.call.clone()));
         let calls = calls.collect();
         (run, calls)
     }
@@ -312,15 +341,14 @@ impl Run {
 
     /// Environment `env` answered `call`, or will not (`Err`: why). False when this run did not ask it.
     pub fn answered(&mut self, env: &str, call: &SetupCall, result: Result<&SetupStatus, &str>) -> bool {
-        let asked = |(id, _, asked): &(String, String, SetupCall)| id == env && asked == call;
-        let Some(at) = self.waiting.iter().position(asked) else {
+        let Some(at) = self.waiting.iter().position(|w| w.id == env && w.call == *call) else {
             return false;
         };
-        let (_, name, _) = self.waiting.remove(at);
+        let Waiting { place, name, .. } = self.waiting.remove(at);
         let status = match result {
             Ok(status) => status,
             Err(why) => {
-                self.failed.push(format!("{name} ({why})"));
+                self.failed.add(place, format!("{name} ({why})"));
                 return true;
             }
         };
@@ -333,11 +361,11 @@ impl Run {
             };
             match row.outcome {
                 None => {}
-                Some(SetupOutcome::Done) => self.done.push(what),
-                Some(SetupOutcome::Modified) => self.skipped.push(format!("{what} (you edited its skill)")),
+                Some(SetupOutcome::Done) => self.done.add(place, what),
+                Some(SetupOutcome::Modified) => self.skipped.add(place, format!("{what} (you edited its skill)")),
                 Some(SetupOutcome::Failed | SetupOutcome::Unknown) => {
                     let why = row.note.as_deref().unwrap_or("not set up");
-                    self.failed.push(format!("{what} ({why})"));
+                    self.failed.add(place, format!("{what} ({why})"));
                 }
             }
         }
@@ -346,22 +374,22 @@ impl Run {
 
     /// Whether something could not be set up.
     pub fn has_failed(&self) -> bool {
-        !self.failed.is_empty()
+        !self.failed.0.is_empty()
     }
 
     /// What was done, what was skipped and what failed, with why, on one line.
     pub fn summary(&self) -> String {
-        let mut line = match self.done.len() {
-            0 if !self.any && self.failed.is_empty() => "No agents found.".to_owned(),
-            0 if self.failed.is_empty() => "Nothing left to set up.".to_owned(),
+        let mut line = match self.done.0.len() {
+            0 if !self.any && self.failed.0.is_empty() => "No agents found.".to_owned(),
+            0 if self.failed.0.is_empty() => "Nothing left to set up.".to_owned(),
             0 => String::new(),
-            1..=NAMED => format!("Set up {}.", self.done.join(", ")),
+            1..=NAMED => format!("Set up {}.", self.done.line()),
             count => format!("Set up {count} agents."),
         };
         for (what, list) in [("Skipped", &self.skipped), ("Failed", &self.failed)] {
-            if !list.is_empty() {
+            if !list.0.is_empty() {
                 let gap = if line.is_empty() { "" } else { " " };
-                line.push_str(&format!("{gap}{what}: {}.", list.join(", ")));
+                line.push_str(&format!("{gap}{what}: {}.", list.line()));
             }
         }
         line

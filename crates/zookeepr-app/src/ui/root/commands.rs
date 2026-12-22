@@ -10,9 +10,9 @@ use super::flows;
 use super::search::SESSION_GOTO;
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
-    PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE,
-    SKILLS_OPEN, TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE,
-    WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
+    PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
+    SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME,
+    WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
 };
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
@@ -78,6 +78,7 @@ impl RootView {
                 self.open_palette(Palette::open(Mode::Commands, items), window, cx);
                 self.chooser = Some(chooser);
             }
+            SETTINGS_OPEN => self.open_settings(window, cx),
             CONFIG_OPEN => match AppConfig::get(cx).config_path() {
                 Ok(path) => cx.open_with_system(&path),
                 Err(e) => {
@@ -167,6 +168,7 @@ impl RootView {
             | ERRORS_OPEN
             | LOGS_OPEN => true,
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
+            SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN

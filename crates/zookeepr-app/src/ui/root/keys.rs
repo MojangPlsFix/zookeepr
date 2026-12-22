@@ -50,15 +50,18 @@ impl RootView {
     /// frame has not drawn yet (a new or just selected one) still gets them, and no other tab's input handler
     /// does. A pending tab takes text keys too, since no input handler of its own exists yet.
     fn terminal_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings.is_some() {
+            return false;
+        }
         let Some(s) = self.session.as_ref() else { return false };
         let Some(id) = s.active.as_deref() else { return false };
         s.mirrors.key(id, event, s.pending.contains(id), window, cx)
     }
 
-    /// A key release goes where its press went: the visible tab's view, while no dialog or palette is open
+    /// A key release goes where its press went: the visible tab's view, while nothing covers it
     /// (win32-input mode needs every release, `TerminalView::release_key`).
     pub(super) fn capture_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() || self.palette.is_some() || self.page_open() {
+        if self.dialog.is_some() || self.palette.is_some() || self.page_open() || self.settings.is_some() {
             return;
         }
         let Some(s) = self.session.as_ref() else { return };
@@ -85,8 +88,12 @@ impl RootView {
         if self.edit_key(event, window, cx) {
             return;
         }
+        if self.palette.is_none() && self.recording_key(event, cx) {
+            return;
+        }
         // Enter on a tab whose resume failed starts it fresh (AC-STATE-15); every other key is the terminal's.
         if self.palette.is_none()
+            && self.settings.is_none()
             && chord.is_some_and(|c| c == Chord::bare(Key::Enter))
             && self.start_fresh_key(window, cx)
         {
