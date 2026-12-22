@@ -21,7 +21,6 @@ AC-SEC-15 partial  # [4] No integration test shows that `zookeepr status` exits 
 AC-PTY-26 partial  # [3] No test asserts that the recorded command line of the spawned child runs through `cmd.exe` with `/d /s /c`; only a planner unit test checks the built string, which has `/e:ON /v:OFF` before those flags.
 
 # ---- Data loss
-AC-PKG-29 partial  # [8] Unproven in the shown code: Linux scrubbing of ZOOKEEPR_HOME/STATE_DIR, the purge without --force from another instance and the systemd-run detachment, and the Windows native-call environment, instance-scoped -Purge and stopping the app (with the interactive prompt) under -Purge.
 AC-WSL-10 partial  # [3] The manual launcher matrix (Explorer, Windows Terminal, VS Code) is not recorded.
 
 # ---- Correctness
