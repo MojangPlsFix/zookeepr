@@ -544,6 +544,16 @@ criteria and mockup with it.
   the magnifier at the bottom of the rail finds every open tab of every environment. Proposal: the top field becomes
   the one search over tabs, agents, projects and worktrees of all environments; the project filter moves to the
   Projects header; the rail shows the magnifier, at its top, only while the panel is collapsed.
+- [ ] **Update notice** (proposed after the user's question; amends D55, D50's network rule and `docs/security.md`, which
+  says "no update check"). The app asks GitHub for the latest release at its start and once a day, sends nothing about
+  the user, and stays silent when that fails. A newer version shows once as a notification and stays visible in the app
+  until it is installed, with its release notes and **Update now**: download, check against `SHA256SUMS`, quit the app,
+  install, start again. Terminals keep running, as in an update by hand. Nothing is installed without that click, and
+  `config.toml` and the settings page can turn the check off. Test with a fake release server, a failed and a tampered
+  download, and an update with open terminals.
+- [ ] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
+  and icon. Mark theirs in the window title, the tray icon and its tooltip, from the isolated `ZOOKEEPR_HOME`; a release
+  in the normal home never shows it.
 - [ ] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
   uninstall and `agent hooks remove` leave the hook in the user's own Codex folder and do not say so.
 - [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
