@@ -592,6 +592,15 @@ criteria and mockup with it.
 - [ ] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
   and icon. Mark theirs in the window title, the tray icon and its tooltip, from the isolated `ZOOKEEPR_HOME`; a release
   in the normal home never shows it.
+- [ ] **Short changelogs that write themselves** (user). The notes of alpha 2 are 72,000 characters long. From alpha 3:
+  - a release starts with **In short**: at most six lines in plain words, plus what the user has to do, if anything. Then
+    New, Changed and Fixed, one line per change, without file names, criteria or internals; details belong in the docs;
+  - each change brings its line as a small file (`changes/<name>.md`: kind and text) instead of editing `CHANGELOG.md`,
+    which parallel branches always conflict in. CI fails when product code changes with neither a line nor a stated
+    "nothing visible", and when a line is too long;
+  - preparing a release collects the lines into `CHANGELOG.md` and removes the files; `ci/release-notes.sh` keeps
+    publishing that section. An agent drafts **In short** and the user reads it before the tag;
+  - the update notice shows **In short**, and so does the app once after an update.
 - [ ] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
   uninstall and `agent hooks remove` leave the hook in the user's own Codex folder and do not say so.
 - [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
