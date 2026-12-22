@@ -39,6 +39,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
   "crates/zookeepr-app/src/icons.rs",      # chrome icon assets and font-outline SVG export (pinned by unit tests)
+  "crates/zookeepr-app/src/conn/**/*.rs",  # client engine: per-environment protocol state, attach streams, frame decoding, pasted paths (IO shell functions in exclude_re)
 ]
 exclude_globs = [                      # out of scope (D18a); exclusion wins over examine_globs
   "crates/ghostty-vt-sys/**",              # FFI
@@ -97,7 +98,6 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/usage/shell.rs",    # IO shell: sequences usage/ decisions, publishes, writes usage.json; decisions live in usage/{merge,manual,state,persist}.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
-  "crates/zookeepr-app/src/conn/**",       # IO shell; decisions live in vm/conn_state.rs and vm/attach_plan.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
@@ -111,6 +111,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/wsl_deploy.rs",    # WSL deploy IO shell (wsl.exe pipe, stdin bytes); plan in vm/deploy.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO (Shell_NotifyIconW, StatusNotifierItem over D-Bus); decisions live in vm/tray.rs and vm/autostart.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO (WinRT toasts, org.freedesktop.Notifications over D-Bus); decisions live in vm/attention.rs and vm/toast.rs
+  "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only (the upgrade flow through a connection); decisions live in vm/upgrade.rs and conn/env/
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules
@@ -120,6 +121,11 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   "<impl Debug for .*>::fmt",              # formatting only, no behaviour contract
   "replace sys_[a-z0-9_]+ ",               # thin syscall wrappers named `sys_*` (platform code is otherwise confined to pty/ and ipc/platform/)
   "replace discover_app ",                 # wsl.rs IO shell over SystemHost (Windows only); constant empty elsewhere, logic lives in discover/rail_distros
+  'conn/mod\.rs:.*\b(Launch::start|Launch::distro_running|Link::spawn|pump|read_loop|forward_stderr)\b', # IO shell of the client engine: bridge spawn, its reader, writer and stderr threads, the `wsl.exe` liveness query; frame decoding stays in scope
+  'replace EnvConn::(link_no|sync) ',       # compiled only with `ui-test` (the UI harness); the mutation suite builds without it
+  'EnvConn::requests_pending',             # compiled only with `ui-test`, as above
+  'replace Inbox::is_empty ',              # compiled only with `ui-test`, as above
+  'conn/mod\.rs:.*replace << with >>$',     # equivalent mutant: a THREAD_STACK below the platform minimum is rounded up to it
   "replace distro_running ",              # wsl.rs IO shell over SystemHost (Windows only); constant None elsewhere, logic lives in distro_running_on
   "replace <impl UsageProvider for Offline>::credential_files ",  # equivalent mutant: an offline provider watches no file, so `vec![]` is its body
 ]

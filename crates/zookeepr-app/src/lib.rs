@@ -1,11 +1,11 @@
 //! Library half of `zookeepr-app`, shared by the binary and the UI test harness (`tests/ui`).
 //!
-//! Boundary: never depends on the `zookeepr` crate (D14). `vm/` holds gpui-free view models (mutation scope);
-//! `ui/` holds rendering only and is the one module behind the default `gui` feature, so `vm/`, `wsl` and
-//! `font_files` build, test and mutation-test without GPUI (`--no-default-features`).
+//! Boundary: never depends on the `zookeepr` crate (D14). `vm/` holds gpui-free view models and `conn/` the
+//! gpui-free client engine (both in the mutation scope); `ui/` holds rendering only. `ui/` and the OS integrations
+//! sit behind the default `gui` feature, so the rest builds, tests and mutation-tests without GPUI
+//! (`--no-default-features`).
 
 pub mod applog;
-#[cfg(feature = "gui")]
 pub mod conn;
 pub mod dozen;
 #[cfg(feature = "test-hooks")]

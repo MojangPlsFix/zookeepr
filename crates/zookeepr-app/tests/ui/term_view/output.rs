@@ -6,7 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Modifiers};
-use zookeepr_app::ui::terminal_view::{ByteSource, TerminalEvent, TerminalView};
+use zookeepr_app::conn::mirror::ByteSource;
+use zookeepr_app::ui::terminal_view::{TerminalEvent, TerminalView};
 use zookeepr_app::vm::keymap::Keymap;
 use zookeepr_app::vm::metrics::{TerminalFont, ZoomStep};
 

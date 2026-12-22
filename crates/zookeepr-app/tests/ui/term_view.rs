@@ -17,8 +17,9 @@ use gpui::{
     ScrollDelta, ScrollEvent, Styled as _, Window, div, point, px,
 };
 use zookeepr_app::{
+    conn::mirror::{ByteSource, InputSink},
     ui::{
-        terminal_view::{ByteSource, InputSink, TerminalEvent, TerminalView},
+        terminal_view::{TerminalEvent, TerminalView},
         theme,
     },
     vm::keymap::Keymap,

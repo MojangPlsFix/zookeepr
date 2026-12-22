@@ -99,13 +99,18 @@ pub fn env_file_path(path: &str, env: &str, automount_root: Option<&str>) -> Str
 /// `ZOOKEEPR_HOME` set, under the distro's isolated instance root for that (absolute) home (D52).
 pub fn wsl_launch(distro: &str) -> Launch {
     let exe = std::env::current_exe().ok();
-    let home = std::env::var_os("ZOOKEEPR_HOME")
+    wsl_launch_in(distro, exe.as_deref(), std::env::var_os("ZOOKEEPR_HOME"))
+}
+
+/// [`wsl_launch`] of the app at `exe` run with `ZOOKEEPR_HOME` = `home`.
+fn wsl_launch_in(distro: &str, exe: Option<&Path>, home: Option<OsString>) -> Launch {
+    let home = home
         .filter(|h| !h.is_empty())
         .map(|h| std::path::absolute(&h).unwrap_or_else(|_| PathBuf::from(h)));
     let home = home.as_deref().map(|h| h.to_string_lossy());
     Launch::wsl(Deploy::wsl(
         distro,
-        crate::wsl_deploy::bundled_core(exe.as_deref()),
+        crate::wsl_deploy::bundled_core(exe),
         home.as_deref(),
     ))
 }
@@ -637,6 +642,46 @@ mod tests {
     }
 
     #[test]
+    fn a_distro_launch_is_isolated_only_under_a_set_zookeepr_home() {
+        let exe = Path::new("/app/zookeepr-app");
+        let bundled = crate::wsl_deploy::bundled_core(Some(exe));
+        let home = std::env::temp_dir().join("zk-home");
+        for (set, isolated) in [
+            (None, None),
+            (Some(OsString::new()), None),
+            (Some(home.clone().into_os_string()), Some(home.to_string_lossy())),
+        ] {
+            assert_eq!(
+                wsl_launch_in("Ubuntu", Some(exe), set),
+                Launch::wsl(Deploy::wsl("Ubuntu", bundled.clone(), isolated.as_deref()))
+            );
+        }
+    }
+
+    #[test]
+    fn added_paths_go_to_the_environment_that_reads_them() {
+        assert_eq!(
+            project_target(r"\\wsl$\Ubuntu\home\x", "native"),
+            ("wsl:Ubuntu".into(), "/home/x".into())
+        );
+        assert_eq!(
+            project_target("/srv/repo", "wsl:Arch"),
+            ("wsl:Arch".into(), "/srv/repo".into())
+        );
+    }
+
+    #[test]
+    fn a_native_bridge_build_names_the_binary_it_runs() {
+        assert_eq!(bin_name(), if cfg!(windows) { "zookeepr.exe" } else { "zookeepr" });
+        let file = std::env::temp_dir().join(format!("zk-build-{}", std::process::id()));
+        std::fs::write(&file, b"core").unwrap();
+        let build = native_build(&file).expect("a readable binary");
+        assert!(build.starts_with(&format!("{BUILD}+")), "{build}");
+        assert_eq!(native_build(&file.join("missing")), None);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
     fn wsl_launch_execs_the_deployed_core() {
         let deploy = Deploy::wsl("Ubuntu", "/app/linux/zookeepr".into(), None);
         let launch = Launch::wsl(deploy.clone());
@@ -697,6 +742,25 @@ mod tests {
         ));
     }
 
+    /// Runs `future` on this thread, parked between polls: a push that wakes nobody hangs the test.
+    fn block_on<T>(future: impl Future<Output = T>) -> T {
+        struct Unpark(thread::Thread);
+        impl std::task::Wake for Unpark {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = Waker::from(Arc::new(Unpark(thread::current())));
+        let mut context = std::task::Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+                return value;
+            }
+            thread::park();
+        }
+    }
+
     #[test]
     fn inbox_batches_and_wakes() {
         let inbox = Inbox::default();
@@ -707,11 +771,11 @@ mod tests {
         };
         inbox.push(item(1));
         inbox.push(item(2));
-        let batch = gpui::block_on(inbox.next());
+        let batch = block_on(inbox.next());
         assert_eq!(batch.len(), 2);
         let other = inbox.clone();
         let t = thread::spawn(move || other.push(item(3)));
-        let batch = gpui::block_on(inbox.next());
+        let batch = block_on(inbox.next());
         t.join().unwrap();
         assert_eq!(batch, vec![item(3)]);
         assert!(inbox.drain().is_empty());

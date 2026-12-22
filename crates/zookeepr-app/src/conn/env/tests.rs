@@ -51,7 +51,7 @@ fn methods(frames: &[Frame]) -> Vec<(u64, String)> {
         .collect()
 }
 
-fn welcome(persistence: Persistence) -> Item {
+pub(super) fn welcome(persistence: Persistence) -> Item {
     Item::Msg(DaemonMsg::Welcome(Box::new(Welcome {
         proto: PROTO,
         build: crate::conn::BUILD.into(),
