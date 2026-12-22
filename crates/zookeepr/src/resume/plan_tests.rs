@@ -68,6 +68,8 @@ fn rec(n: u32, kind: TermKind) -> TerminalRec {
         pid_start: Some((ROOT.pid, ROOT.start)),
         retry: None,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: None,
     }
 }

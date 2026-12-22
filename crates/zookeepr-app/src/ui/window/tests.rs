@@ -49,6 +49,8 @@ impl WslHost for Registry {
             guid: guid.to_owned(),
             name: Some(name.to_owned()),
             version: Some(2),
+            state: Some(1),
+            run_oobe: None,
         };
         Some(Lxss {
             default_guid: Some("{1}".to_owned()),

@@ -18,6 +18,8 @@ use crate::vm::conn_state::{ViewInput, view_for};
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
+use crate::vm::session::Target;
+use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Harness, Move, PendingTab, StripInput, TabInput};
 
 impl RootView {
@@ -90,6 +92,11 @@ impl RootView {
         }
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
+        let tree = self.projects.read(cx).tree();
+        let place = tree.selected().zip(tree.selected_project()).and_then(|(w, p)| {
+            let project = p.project.alias.as_deref().unwrap_or(&p.project.name);
+            tabs_vm::place_line(project, w.display_name())
+        });
         let last_used = self.ui.new_tab_kind();
         let Some(s) = self.session.as_mut() else { return };
         let mut input = StripInput::new(titlebar::chrome(window, cx));
@@ -120,6 +127,7 @@ impl RootView {
         input.worktree_label = label;
         input.panel_toggle = toggle;
         input.add = add;
+        input.place = place;
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
         self.feed_tree_status(cx);
@@ -375,7 +383,7 @@ impl RootView {
                     view.update(cx, |v, cx| v.paste_confirmed(text, cx));
                 }
             }
-            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) => {}
+            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) | Action::Agents(_) => {}
         }
     }
 
@@ -403,8 +411,10 @@ impl RootView {
             let action = view.dialog().action_for(resolution, view.state().checked());
             this.close_dialog(cx);
             this.restore_invoker(window, cx);
-            if let Some(action) = action {
-                this.perform(action, &env, cx);
+            match action {
+                Some(Action::Agents(reply)) => this.setup_reply(reply, Plan::All, window, cx),
+                Some(action) => this.perform(action, &env, cx),
+                None => {}
             }
             cx.notify();
         })
@@ -628,7 +638,7 @@ impl RootView {
             .session
             .as_ref()
             .and_then(|s| Some((s.env().spec.id.as_str(), s.active.as_deref()?)));
-        let target = crate::vm::agents::next_blocked(&all, current).map(super::agents::target_of);
+        let target = crate::vm::agents::next_blocked(&all, current).map(Target::of);
         if let Some(target) = target {
             self.open_session(target, window, cx);
         }

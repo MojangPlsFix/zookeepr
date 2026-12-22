@@ -1,4 +1,4 @@
-//! The palette and its steps: opening and closing it, the chooser steps (`New worktree…`, `Go to project…`),
+//! The palette and its steps: opening and closing it, the chooser steps (`New worktree…`, the new tab),
 //! their picks and commands, and the `Add project…` path step.
 
 use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, Window};
@@ -7,10 +7,8 @@ use zookeepr_proto::worktree::Branches;
 use super::{RootEvent, RootView, not_connected};
 use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
-use crate::vm::jump::{EnvProjects, GoToProject};
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
-use crate::vm::rail::{RailAction, env_label};
 use crate::vm::{jump, tabs as tabs_vm};
 
 impl RootView {
@@ -72,25 +70,6 @@ impl RootView {
         }
     }
 
-    /// `project.goto`: every connected environment's projects (AC-PAL-19).
-    pub(super) fn open_go_to_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = &self.session else { return };
-        let labels: Vec<String> = s.envs.iter().map(|e| env_label(&e.spec.id, &e.spec.name)).collect();
-        let envs: Vec<EnvProjects<'_>> = s
-            .envs
-            .iter()
-            .zip(&labels)
-            .map(|(e, label)| EnvProjects {
-                env: &e.spec.id,
-                label,
-                projects: e.projects(),
-            })
-            .collect();
-        let go_to = GoToProject::new(&envs);
-        self.open_palette(Palette::open(Mode::GoToProject, go_to.items()), window, cx);
-        self.go_to = Some(go_to);
-    }
-
     /// The new-tab chooser in the palette (AC-TABS-21): the programs on PATH, the last-used kind preselected.
     pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_tab_worktree(window, cx).is_none() {
@@ -114,13 +93,6 @@ impl RootView {
         let entries = tabs_vm::chooser_entries(s.env().harnesses());
         let items = jump::harness_items(&entries, &self.keymap);
         view.update(cx, |view, cx| view.replace_chooser(items, cx));
-    }
-
-    /// Go to project's choice: its environment becomes the selected one, then the project the current one.
-    pub(super) fn go_to_project(&mut self, env: String, project: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.rail_action(RailAction::SelectEnv(env), window, cx);
-        self.projects.update(cx, |p, cx| p.select_project(project, cx));
-        self.focus_terminal(window, cx);
     }
 
     /// A chosen palette row that is not an action: a worktree jump or a program for a new tab.
@@ -163,7 +135,7 @@ impl RootView {
     pub(super) fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         self.chooser = None;
         self.start_prompt = None;
-        self.go_to = None;
+        self.search = None;
         // Over nothing it slides in; a step replacing an open palette stays put.
         let fresh = self.palette.is_none();
         let view = cx.new(|cx| {
@@ -223,7 +195,9 @@ impl RootView {
     /// Focus back to the invoker of the closed palette or dialog: the chrome stop it was opened from, else the
     /// terminal.
     pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A palette opened over the Agent skills page (a distro start) returns to the page.
+        // What waited for the overlay to close asks next, unless the overlay's own action opens another one first.
+        cx.defer_in(window, |this, window, cx| this.ask_setup(window, cx));
+        // A palette opened over the Agents page (a distro start) returns to the page.
         if let Some(page) = &self.skills {
             window.focus(&page.focus_handle(cx), cx);
         } else {
@@ -254,20 +228,22 @@ impl RootView {
         }
         self.chooser = None;
         self.start_prompt = None;
-        self.go_to = None;
+        self.search = None;
         self.lists.jump.dismiss();
     }
 
     /// The visible session changed (another tab or environment) under the overlays it owned: an open dialog or
     /// Edit modal closes as Cancel, sending nothing, and the palette closes. Focus is the caller's: it shows the
-    /// new session. True when something was open.
+    /// new session. The question about every environment's agents stays. True when something was closed.
     pub(super) fn dismiss_overlays(&mut self, cx: &mut Context<Self>) -> bool {
-        let open =
-            self.palette.is_some() || self.dialog.is_some() || self.edit_modal().is_some() || self.usage.is_some();
+        let dialog = self.dialog.is_some() && !self.asks_setup(cx);
+        let open = self.palette.is_some() || dialog || self.edit_modal().is_some() || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette(cx);
         }
-        self.close_dialog(cx);
+        if dialog {
+            self.close_dialog(cx);
+        }
         self.usage = None;
         self.close_edit_modal(cx);
         self.invoker = None;

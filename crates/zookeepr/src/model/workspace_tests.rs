@@ -54,6 +54,8 @@ fn term(id: u32, worktree: &str) -> TerminalRec {
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: None,
     }
 }
@@ -577,7 +579,7 @@ fn document_shape_matches_plan() {
     add(&mut ws, "/home/u/notes");
     ws.add_terminal(term(0x7a01c3e2, "/home/u/notes")).unwrap();
     let json = serde_json::to_value(&ws).unwrap();
-    assert_eq!(json["version"], 2);
+    assert_eq!(json["version"], 3);
     assert_eq!(json["env"], "wsl:Ubuntu");
     assert!(json.get("windows_host").is_none());
     let p = &json["projects"][0];

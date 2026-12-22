@@ -20,6 +20,7 @@ use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::config::ConfigPaths;
 use zookeepr_app::vm::conn_state::Phase;
+use zookeepr_app::vm::distro_list::Registered;
 use zookeepr_app::vm::keymap::{Chord, Key, KeyLayout};
 use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
@@ -494,5 +495,6 @@ fn m1_u22_tab_keeps_its_project_after_cd() {
     assert_eq!(tabs(&mut app), [id], "the tab stays in its project");
 }
 
+mod distros;
 pub(crate) mod through_root;
 use through_root::config;

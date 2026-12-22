@@ -146,7 +146,7 @@ fn ac_stat_02_a_glyphs_sit_centred_in_their_lead_slots() {
     );
 }
 
-/// AC-STAT-02 in Go to session: the slot leads every row, empty for a shell, and the glyph is centred in it.
+/// AC-STAT-02 in the search: the slot leads every row, empty for a shell, and the glyph is centred in it.
 #[test]
 fn ac_stat_02_b_session_rows_keep_the_slot_empty_without_a_status() {
     case(
@@ -180,7 +180,7 @@ fn ac_stat_02_b_session_rows_keep_the_slot_empty_without_a_status() {
     );
 }
 
-/// AC-STAT-03: colour stays on the glyph: in the tree, the tab strip, Attention, Agents and Go to session no pixel
+/// AC-STAT-03: colour stays on the glyph: in the tree, the tab strip, Attention, Agents and the search no pixel
 /// outside the glyph boxes (and the tinted project icons, D31) has a hue, text or background.
 #[test]
 fn ac_stat_03_only_the_glyph_carries_colour() {

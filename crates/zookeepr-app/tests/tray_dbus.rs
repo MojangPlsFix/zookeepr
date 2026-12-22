@@ -141,7 +141,7 @@ fn no_sni_host_registers_nothing() {
         Err(why) => return zookeepr_testkit::skip_without("dbus", &why),
     };
     let (sink, events) = sink();
-    let tray = linux::start(Some(&bus.address), icon(), sink).expect("bus");
+    let tray = linux::start(Some(&bus.address), icon(), "zookeepr", sink).expect("bus");
     assert!(tray.is_none());
     let client = bus.connect();
     let dbus = zbus::blocking::fdo::DBusProxy::new(&client).expect("proxy");
@@ -165,7 +165,7 @@ fn sni_item_registers_serves_the_menu_and_follows_the_host() {
     };
     let (watcher_conn, items) = watcher(&bus);
     let (sink, events) = sink();
-    let tray = linux::start(Some(&bus.address), icon(), sink)
+    let tray = linux::start(Some(&bus.address), icon(), "zookeepr", sink)
         .expect("bus")
         .expect("a tray host");
     let name = tray.name().to_owned();

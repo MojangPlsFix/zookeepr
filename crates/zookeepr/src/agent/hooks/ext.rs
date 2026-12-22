@@ -28,6 +28,12 @@ pub fn is_ours(text: &str) -> bool {
             .any(|line| line.starts_with("// ZOOKEEPR_INTEGRATION="))
 }
 
+/// Whether `text` is our extension for `harness`.
+pub fn is_of(text: &str, harness: Harness) -> bool {
+    let marker = format!("// ZOOKEEPR_INTEGRATION={}", harness.key());
+    is_ours(text) && text.lines().take(8).any(|line| line == marker)
+}
+
 #[cfg(test)]
 #[path = "ext_run_tests.rs"]
 mod run_tests;

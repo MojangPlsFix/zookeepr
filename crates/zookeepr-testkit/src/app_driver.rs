@@ -92,6 +92,15 @@ pub struct AppDriver {
     checking: bool,
 }
 
+/// Records a `Not now` for the core of `home`, unless it has a record already (`setup.json`, PLAN §State files).
+fn decline_setup(home: &TestHome) {
+    let record = home.path("state/setup.json");
+    if !record.exists() {
+        std::fs::create_dir_all(home.path("state")).must("create the state dir");
+        std::fs::write(&record, r#"{"version":1,"answer":"not_now"}"#).must("write setup.json");
+    }
+}
+
 impl AppDriver {
     /// Launches the app with its main window and waits for its `ready` event.
     #[track_caller]
@@ -109,6 +118,19 @@ impl AppDriver {
     /// (`FakeSessionBus::env`: the real StatusNotifierItem on that bus).
     #[track_caller]
     pub fn launch_env(home: &TestHome, args: &[&str], env: &[(String, String)]) -> AppDriver {
+        decline_setup(home);
+        AppDriver::start(home, args, env)
+    }
+
+    /// [`AppDriver::launch`] for a user who was never asked `Set up your agents?`; every other launch comes after a
+    /// `Not now`, so that the question covers no journey.
+    #[track_caller]
+    pub fn launch_unasked(home: &TestHome) -> AppDriver {
+        AppDriver::start(home, &[], &[])
+    }
+
+    #[track_caller]
+    fn start(home: &TestHome, args: &[&str], env: &[(String, String)]) -> AppDriver {
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
         let exe = installed_app(home);
         let mut child = home

@@ -72,14 +72,14 @@ fn tree_focused(app: &mut App) -> bool {
 }
 
 /// Whether every device pixel of `id` is `colors.bg`: nothing drawn there.
-fn blank(shot: &crate::harness::render::Shot, id: &str) -> bool {
+pub(crate) fn blank(shot: &crate::harness::render::Shot, id: &str) -> bool {
     let bg = Spec::get().color("bg");
     let (x0, y0, x1, y1) = shot.device_rect(shot.bounds_of(id));
     (y0..y1).all(|y| (x0..x1).all(|x| shot.pixel(x, y) == bg))
 }
 
 /// Whether `id` holds the `muted` 12 px `icon` (`metrics.icon_small`), centred.
-fn muted_icon(shot: &crate::harness::render::Shot, id: &str, icon: Icon) -> bool {
+pub(crate) fn muted_icon(shot: &crate::harness::render::Shot, id: &str, icon: Icon) -> bool {
     shot.icons_inked(&[(id, icon, ICON_SMALL)], Spec::get().color("muted"))
 }
 

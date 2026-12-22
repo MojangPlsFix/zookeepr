@@ -1,10 +1,11 @@
-//! The session hooks (D41, User decisions 2026-12-19; like Herdr TUI's `src/integration`): each environment's daemon
-//! keeps, in that environment's harness config dirs, a `SessionStart` hook (Claude Code `settings.json`, Codex
-//! `hooks.json` with its trust in `config.toml`) or an extension (omp, Pi) that runs `zookeepr agent
-//! report-session` from the terminal's own `ZOOKEEPR_BIN_DIR`, so a hand-typed agent's session reaches the daemon
+//! The session hooks (D41, User decisions 2026-12-19; like Herdr TUI's `src/integration`): of the harnesses the user
+//! set up ([`super::setup`]), each environment's daemon keeps, in that environment's harness config dirs, a
+//! `SessionStart` hook (Claude Code `settings.json`, Codex `hooks.json` with its trust in `config.toml`) or an
+//! extension (omp, Pi) that runs `zookeepr agent report-session` from the terminal's own `ZOOKEEPR_BIN_DIR`, so a
+//! hand-typed agent's session reaches the daemon
 //! of the terminal it runs in. Installed idempotently: our entry is recognised by its command and replaced only
 //! when it differs; everything else in the file stays as it was. `[resume] harness_hooks = false` removes only our
-//! entries. Pure: [`sys`] reads and writes the files.
+//! entries and lets none in. Pure: [`sys`] reads and writes the files.
 
 pub mod codex;
 pub mod ext;
@@ -289,49 +290,42 @@ pub fn uninstall(text: &str) -> Result<Option<String>, Malformed> {
     Ok((stripped != text).then_some(stripped))
 }
 
-/// The one-time notice (title, body) once hooks are in place for `installed` (accepted default copy, User
-/// decisions 2026-12-19); `None` when there are none.
-pub fn notice(installed: &[Harness]) -> Option<(String, String)> {
-    let names: Vec<&str> = installed.iter().map(|h| h.name()).collect();
-    let list = match names.as_slice() {
-        [] => return None,
-        [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    Some((
-        "Session hooks added".to_owned(),
-        format!(
-            "zookeepr added a session hook to {list} so agents you start in a terminal come back in the same \
-             conversation after a restart. To remove it, set harness_hooks = false under [resume] in zookeepr's \
-             config.toml."
-        ),
-    ))
-}
-
 /// `zookeepr agent hooks remove`: what the installers' uninstall runs in each environment (D55, User decisions
-/// 2026-12-20) to take our hooks out as `harness_hooks = false` would. Hidden, like `report-session`.
+/// 2026-12-20 and 2026-12-22) to take the agents' whole setup out ([`super::setup`]). Hidden, like `report-session`.
 pub const REMOVE_ARGV: [&str; 3] = ["agent", "hooks", "remove"];
 
-/// What `zookeepr agent hooks remove` prints for `done` (the result of a removing [`sys::sync`]), and its exit
-/// code: 1 when a harness's file could not be changed, else 0.
-pub fn removal_report(done: &[(Harness, sys::Done)]) -> (String, i32) {
+/// What `zookeepr agent hooks remove` prints for `done` (of [`sys::remove_hooks`]) and `skills` (each skill file and
+/// what became of it; [`sys::Done::Kept`]: the user edited it): each config dir and file it changed, could not change,
+/// or left. Exit code 1 when one could not be changed, else 0.
+pub fn removal_report(done: &[sys::Synced], skills: &[(PathBuf, sys::Done)]) -> (String, i32) {
     let mut out = String::new();
     let mut code = 0;
-    for (harness, done) in done {
+    for (harness, dir, done) in done {
+        let (name, dir) = (harness.name(), dir.display());
         match done {
-            sys::Done::Removed => out.push_str(&format!("removed the {} session hook\n", harness.name())),
-            sys::Done::Failed => {
+            sys::Done::Removed => out.push_str(&format!("removed the {name} session hook from {dir}\n")),
+            sys::Done::Failed(_) => {
                 code = 1;
                 out.push_str(&format!(
-                    "could not change the {} config; its zookeepr session hook is still there\n",
-                    harness.name()
+                    "could not change the {name} config in {dir}; zookeepr's session hook may still be there\n"
                 ));
             }
             sys::Done::Shared => out.push_str(&format!(
-                "left the {} session hook: another zookeepr instance still keeps it\n",
-                harness.name()
+                "left the {name} session hook in {dir}: another zookeepr instance still keeps it\n"
             )),
             sys::Done::Installed | sys::Done::Kept | sys::Done::Absent => {}
+        }
+    }
+    for (path, done) in skills {
+        let path = path.display();
+        match done {
+            sys::Done::Removed => out.push_str(&format!("removed the zookeepr skill {path}\n")),
+            sys::Done::Kept => out.push_str(&format!("left the zookeepr skill {path}: you edited it\n")),
+            sys::Done::Failed(why) => {
+                code = 1;
+                out.push_str(&format!("could not remove the zookeepr skill {path}: {why}\n"));
+            }
+            sys::Done::Installed | sys::Done::Shared | sys::Done::Absent => {}
         }
     }
     if out.is_empty() {

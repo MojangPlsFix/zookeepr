@@ -88,6 +88,10 @@ impl RootView {
     fn settings_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_rail(cx);
         self.push_views(window, cx);
+        if self.settings.is_none() {
+            // What waited for the page to close asks next.
+            cx.defer_in(window, |this, window, cx| this.ask_setup(window, cx));
+        }
         cx.notify();
     }
 

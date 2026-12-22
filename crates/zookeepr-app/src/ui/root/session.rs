@@ -121,11 +121,13 @@ impl RootView {
             dialog: None,
             skills: None,
             settings: None,
+            setup_run: None,
             chooser: None,
-            go_to: None,
+            search: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),
             tool_focus: cx.focus_handle().tab_stop(true),
+            search_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,
             config_notice: Default::default(),
@@ -133,6 +135,7 @@ impl RootView {
             _key_layout: key_layout,
             font,
             session: None,
+            registrations: None,
             window: None,
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
@@ -273,7 +276,8 @@ impl RootView {
             _pump: pump,
         });
         self.add_distro_envs(cx);
-        self.open_snapshots(0, cx);
+        let count = self.session.as_ref().map_or(0, |s| s.envs.len());
+        self.open_snapshots(0..count, cx);
         let Some(s) = self.session.as_mut() else { return };
         // The environment selected when the app last ran, while it is listed (AC-RAIL-19).
         s.selected = self.ui.start_env(s.envs.iter().map(|e| e.spec.id.as_str()));
@@ -289,11 +293,14 @@ impl RootView {
             self.spawn_link(env, cx);
         }
         self.show_layout(cx);
+        if let Some(now) = self.registrations.take() {
+            self.distros_registered(now, cx);
+        }
     }
 
     /// Every discovered distro gets a connection, hidden ones included, so a reload that shows one again can
     /// select it; one without a deployed core (M1.W2) never connects.
-    fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
         let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let Some(config) = cx.try_global::<AppConfig>() else {
             return;
@@ -349,7 +356,8 @@ impl RootView {
         }
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_distro_envs(cx);
-        self.open_snapshots(known, cx);
+        let count = self.session.as_ref().map_or(0, |s| s.envs.len());
+        self.open_snapshots(known..count, cx);
         self.follow_hidden(cx);
         self.refresh_rail(cx);
         self.sync_settings(cx);
@@ -435,6 +443,7 @@ impl RootView {
         }
         self.refresh_paste_targets();
         self.flush_deferred_toasts(window.is_window_active(), cx);
+        self.ask_setup(window, cx);
         cx.notify();
     }
 
@@ -466,6 +475,7 @@ impl RootView {
                     self.show_tab(lost, window, cx);
                 }
                 self.push_views(window, cx);
+                self.read_setup(env);
             }
             Update::Usage => self.usage_changed(env, window, cx),
             Update::Harnesses => {
@@ -481,7 +491,7 @@ impl RootView {
                 // Status events arrive as terminal changes: the rail badges and the window title follow
                 // (AC-RAIL-07, AC-TRAY-23).
                 self.refresh_rail(cx);
-                self.refresh_title(window);
+                self.refresh_title(window, cx);
                 if selected {
                     self.refresh_tabs(window, cx);
                     self.dismiss_moot_dialog(window, cx);
@@ -522,7 +532,7 @@ impl RootView {
                     }
                 }
                 if selected {
-                    self.select_tab(Some(terminal), window, cx);
+                    self.show_tab(Some(terminal), window, cx);
                     self.refresh_tabs(window, cx);
                 }
             }
@@ -602,7 +612,7 @@ impl RootView {
                     self.ask_refused_close(&id, window, cx);
                 }
             }
-            Update::Skill { call, result } => self.skills_answer(env, call, result, cx),
+            Update::Setup { call, result } => self.setup_answered(env, &call, &result, cx),
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
             // OS notifications (M3.U9); the attention badges follow the status records instead.
@@ -670,7 +680,7 @@ impl RootView {
     pub(super) fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         self.refresh_rail(cx);
-        self.refresh_title(window);
+        self.refresh_title(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
         s.mirrors.set_open(conn.state.accepts_input(), cx);
@@ -717,8 +727,9 @@ impl RootView {
                 .collect(),
             blocked: self.blocked_per_env(),
             done: self.done_per_env(),
-            usage: self.usage_inputs(),
+            usage: self.usage_inputs(cx),
             host: super::native_host(cx),
+            search: self.rail_search(),
         };
         let mut model = RailModel::build(&input);
         model.settings_open = self.settings.is_some();

@@ -155,7 +155,7 @@ impl Driver {
                 .map(session_row)
                 .collect();
             let skills = r.skills_page(cx).map(|page| {
-                use crate::vm::skills::{Body, status_label, target_key};
+                use crate::vm::skills::{Body, status_label};
                 let sections: Vec<Value> = page
                     .sections()
                     .iter()
@@ -164,9 +164,9 @@ impl Driver {
                             Body::Rows(rows) => rows
                                 .iter()
                                 .map(|row| {
-                                    json!({"target": target_key(row.target), "path": row.path,
-                                           "status": status_label(row.state),
-                                           "action": row.action().map(|a| a.label()), "error": row.error})
+                                    json!({"harness": row.key, "paths": row.paths,
+                                           "status": status_label(row.state), "note": row.note,
+                                           "action": row.action.map(|a| a.label()), "error": row.error})
                                 })
                                 .collect(),
                             _ => Vec::new(),
@@ -185,12 +185,13 @@ impl Driver {
                 .map(|n| json!({"kind": format!("{:?}", n.kind), "text": n.text}));
             let usage = r.usage_store().map(|store| {
                 use crate::vm::rail::UsageReading;
-                use crate::vm::usage::{Body, rail_inputs};
-                let rail: Vec<Value> = rail_inputs(store.readings(), None)
+                use crate::vm::usage::{Body, Popover, shown_percent};
+                let rail: Vec<Value> = r
+                    .usage_inputs(cx)
                     .into_iter()
                     .map(|u| {
                         let value = match u.reading {
-                            UsageReading::Percent(p) => json!(format!("{p}%")),
+                            UsageReading::Percent(p) => json!(format!("{}%", shown_percent(p, u.remaining))),
                             UsageReading::Error => Value::Null,
                         };
                         json!({"provider": u.provider, "value": value, "short": u.short,
@@ -198,30 +199,30 @@ impl Driver {
                     })
                     .collect();
                 let popover = r.usage_popover().map(|p| {
-                    let model = p.read(cx).model();
-                    let blocks: Vec<Value> = model
-                        .blocks
-                        .iter()
-                        .map(|b| match &b.body {
-                            Body::Lines(lines) => {
-                                let lines: Vec<Value> = lines
-                                    .iter()
-                                    .map(|l| json!({"label": l.label, "value": l.value, "reset": l.reset}))
-                                    .collect();
-                                json!({"provider": b.provider, "account": b.account, "lines": lines})
-                            }
-                            Body::Reason(reason) => {
-                                json!({"provider": b.provider, "account": b.account, "reason": reason})
-                            }
-                        })
-                        .collect();
-                    json!({"ago": model.ago, "blocks": blocks})
+                    let Popover {
+                        provider,
+                        account,
+                        ago,
+                        body,
+                    } = p.read(cx).model();
+                    match body {
+                        Body::Lines(lines) => {
+                            let lines: Vec<Value> = lines
+                                .iter()
+                                .map(|l| json!({"label": l.label, "value": l.value, "reset": l.reset}))
+                                .collect();
+                            json!({"provider": provider, "account": account, "ago": ago, "lines": lines})
+                        }
+                        Body::Reason(reason) => {
+                            json!({"provider": provider, "account": account, "ago": ago, "reason": reason})
+                        }
+                    }
                 });
                 json!({"rail": rail, "popover": popover, "throttled": store.throttled(),
                        "answers": store.answers(), "readings": store.readings()})
             });
             json!({
-                "title": r.title(),
+                "title": r.title(cx),
                 "phase": r.phase().map(phase_name),
                 "core_pid": r.core_pid(),
                 "tabs": tabs,

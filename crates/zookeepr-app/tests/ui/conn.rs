@@ -29,11 +29,11 @@ use zookeepr_proto::frame::{Decoder, Kind, Origin};
 use zookeepr_proto::msg::Settings;
 
 use crate::harness::{
-    Backend, case, core_env, kill_pid, remove_home,
+    Backend, case, core_env, fake_harnesses, kill_pid, remove_home,
     render::{Driver, new_context},
     report::untimed,
     scenario::Fixture,
-    test_home, zookeepr_bin,
+    test_home, with_fakebin, zookeepr_bin,
 };
 use crate::term_view::{SMALL, Term};
 
@@ -265,17 +265,15 @@ impl Home {
     /// The child environment: this home only ([`core_env`]), with `<root>/fakebin` (the fake harnesses of
     /// [`Home::fake_claude`]) first on `PATH`.
     pub(crate) fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-        let mut env = core_env(&self.root, &self.root.join("fakehome"));
-        if let Some((_, path)) = env.iter_mut().find(|(key, _)| key == "PATH") {
-            let dirs =
-                std::iter::once(self.root.join("fakebin")).chain(std::env::split_paths(path).collect::<Vec<_>>());
-            *path = std::env::join_paths(dirs).expect("core PATH");
-        }
-        env
+        with_fakebin(core_env(&self.root, &self.root.join("fakehome")), &self.root)
     }
 
-    /// Installs the testkit's fake `claude` into `<root>/fakebin/` (before the core starts, which finds it on its
-    /// `PATH`, on Unix the login shell's: the fake home's `.profile` puts it first): a launch prints `up` and exits
+    /// The fake harnesses `names`, not set up yet, for a core that has not started ([`fake_harnesses`]).
+    pub(crate) fn harnesses(&self, names: &[&str]) -> zookeepr_testkit::FakeHarness {
+        fake_harnesses(&self.root, &self.root.join("fakehome"), names)
+    }
+
+    /// Installs a fake `claude` ([`Self::harnesses`]), whose setup the user declined: a launch prints `up` and exits
     /// 1 once `exit 1` is typed; a resume prints `resumed` when it starts and `fresh` once `echo fresh` is typed,
     /// then stays.
     pub(crate) fn fake_claude(&self) {
@@ -284,17 +282,9 @@ impl Home {
 
     /// [`Self::fake_claude`] with `launch` as the script of a fresh launch.
     pub(crate) fn fake_claude_launch(&self, launch: &str) {
-        #[cfg(unix)]
-        std::fs::write(
-            self.root.join("fakehome/.profile"),
-            format!("PATH=\"{}:$PATH\"\nexport PATH\n", self.root.join("fakebin").display()),
-        )
-        .expect("write .profile");
-        let fake = zookeepr_testkit::FakeHarness::install_at(
-            &self.root,
-            &crate::harness::test_bin("zk-fake-harness"),
-            &["claude"],
-        );
+        std::fs::create_dir_all(self.state()).expect("state dir");
+        std::fs::write(self.state().join("setup.json"), r#"{"version":1,"answer":"not_now"}"#).expect("setup.json");
+        let fake = self.harnesses(&["claude"]);
         fake.plan(
             "[default]\nscript = \"up.zkfake\"\n\n[[launch]]\nharness = \"claude\"\nargv = [\"--resume\", \"*\"]\n\
              script = \"fresh.zkfake\"\n",

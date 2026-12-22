@@ -178,12 +178,12 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
     );
 }
 
-/// AC-PAL-24 (s-new-tab-chooser, f3-go-to-session): the new-tab chooser and Go to session open as palette steps,
+/// AC-PAL-24 (s-new-tab-chooser, f3-go-to-session): the new-tab chooser and the search open as palette steps,
 /// one at a time, not as separate surfaces.
 #[test]
-fn ac_pal_24_chooser_and_go_to_session_are_palette_steps() {
+fn ac_pal_24_chooser_and_search_are_palette_steps() {
     case(
-        "ac_pal_24_chooser_and_go_to_session_are_palette_steps",
+        "ac_pal_24_chooser_and_search_are_palette_steps",
         Some("AC-PAL-24"),
         "s-new-tab-chooser",
         "interact",
@@ -200,7 +200,7 @@ fn ac_pal_24_chooser_and_go_to_session_are_palette_steps() {
             app.driver.keys("escape");
             assert_eq!(palette(&mut app), None);
             app.driver.keys("ctrl-shift-o");
-            assert_eq!(palette(&mut app).map(|(mode, _)| mode), Some(Mode::GoToSession));
+            assert_eq!(palette(&mut app).map(|(mode, _)| mode), Some(Mode::Search));
             app.driver.keys("escape");
             assert_eq!(palette(&mut app), None);
             app.kill_bridge_trees();

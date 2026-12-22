@@ -46,6 +46,7 @@ use zookeepr_proto::msg::TerminalInfo;
 use crate::conn::env::{EnvConn, Update};
 use crate::conn::{Inbox, Incoming, Wire};
 use crate::ui::theme::Hairlines as _;
+use crate::ui::window::dev_mark;
 use crate::ui::{
     close_confirm::ConfirmView,
     palette::PaletteView,
@@ -60,11 +61,11 @@ use crate::ui::{
 use crate::vm::close::{QuitProgress, QuitStop, StopResult};
 use crate::vm::conn_state::{Banner, Phase, ViewInput, view_for};
 use crate::vm::env_chooser::{Chooser, StartPrompt};
-use crate::vm::jump::GoToProject;
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::{TerminalFont, ZoomStep};
 use crate::vm::panel as panel_vm;
 use crate::vm::rail::{EnvState, NativeOs, RailAction, wsl_env_id};
+use crate::vm::search::Search;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::ui_state::{UiState, UiStore};
 
@@ -72,6 +73,8 @@ mod agents;
 mod commands;
 /// The banner about problems in `config.toml` (AC-CONFIG-01).
 mod config;
+/// WSL distros installed or unregistered while the app runs (D37).
+mod distros;
 /// The E2E invariant checker's facts (`$.facts`, testing/E2E.md §2.6).
 #[cfg(feature = "test-hooks")]
 mod e2e_facts;
@@ -84,10 +87,13 @@ mod layout;
 mod overlays;
 mod paste;
 mod render;
+mod search;
 mod session;
 /// The settings page (AC-CONFIG-07).
 mod settings;
-/// The Agent skills page (M3.U12).
+/// The agents' setup: the question, the bar and "Install all" (User decisions 2026-12-22).
+mod setup;
+/// The Agents page (M3.U12).
 mod skills;
 /// The environment snapshots (`envs/*.json`, M2.D2).
 mod snapshots;
@@ -104,6 +110,7 @@ mod usage;
 /// The terminal zoom pill.
 mod zoom;
 
+pub use distros::follow_distros;
 pub use toasts::Toasts;
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
@@ -138,12 +145,11 @@ const SIDEBAR_TOGGLE: &str = "sidebar.toggle";
 /// The palette actions the root runs for the panel (AC-PANEL-33) and the project list (M1.U22).
 const PANEL_RESET_WIDTH: &str = "panel.reset_width";
 const PROJECT_ADD: &str = "project.add";
-/// The palette steps of M2.U2: Go to project and New worktree.
-const PROJECT_GOTO: &str = "project.goto";
+/// The palette's New worktree step (M2.U2).
 const WORKTREE_CREATE: &str = "worktree.create";
 /// The PROJECTS tree's actions (M2.U1, PLAN §Keybindings).
 const SIDEBAR_FOCUS: &str = "sidebar.focus";
-/// The panel filter (M2.U4, `Ctrl+Shift+F`).
+/// The project filter (M2.U4, `Ctrl+Shift+F`).
 const PANEL_SEARCH: &str = "panel.search";
 const WORKTREE_NEXT: &str = "worktree.next";
 const WORKTREE_PREV: &str = "worktree.prev";
@@ -167,6 +173,7 @@ const CONFIG_RELOAD: &str = "config.reload";
 const SETTINGS_OPEN: &str = "settings.open";
 const LOGS_OPEN: &str = "logs.open";
 const SKILLS_OPEN: &str = "skills.open";
+const AGENTS_INSTALL_ALL: &str = "agents.install_all";
 const CORE_STOP: &str = "core.stop";
 /// The grid an attach asks for before the terminal area was laid out.
 const DEFAULT_GRID: (u16, u16) = (80, 24);
@@ -410,20 +417,24 @@ pub struct RootView {
     palette: Option<Entity<PaletteView>>,
     /// The open destructive confirmation (close a busy tab, quit and stop).
     dialog: Option<Entity<ConfirmView>>,
-    /// The open Agent skills page (M3.U12).
+    /// The open Agents page (M3.U12).
     skills: Option<Entity<SkillsView>>,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
+    /// The "Install all" that waits for its environments.
+    setup_run: Option<crate::vm::setup::Run>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
-    /// The rows of the open Go to project palette.
-    go_to: Option<GoToProject>,
+    /// Where the rows of the open search go.
+    search: Option<Search>,
     /// The open palette confirmation to start a stopped distro.
     start_prompt: Option<StartPrompt>,
     /// The panel notice's action (`Start Arch`).
     notice_focus: FocusHandle,
     /// The panel toggle of the panel head (`panel.head.hide`) or, while disconnected, of the strip.
     tool_focus: FocusHandle,
+    /// The panel's search row.
+    search_focus: FocusHandle,
     /// The chrome focus stop the open palette or dialog was opened from (the tree, a rail button, …): closing it
     /// returns focus there, the tree with its cursor, instead of the terminal (AC-KEY-07, AC-PAL-11).
     invoker: Option<FocusHandle>,
@@ -437,6 +448,8 @@ pub struct RootView {
     /// `config [terminal]`'s font (size and line height), followed on reload (M1.U8).
     font: TerminalFont,
     session: Option<Session>,
+    /// A registry reading that arrived before the session started.
+    registrations: Option<Vec<crate::vm::distro_list::Registered>>,
     /// The window the root is shown in; `None` while tray-only (M1.U23).
     window: Option<AnyWindowHandle>,
     /// The subscriptions bound to that window, dropped with it.
@@ -454,7 +467,7 @@ pub struct RootView {
     panel_room: Option<u32>,
     /// The timers that show held status changes (AC-STAT-13).
     releases: status::Releases,
-    /// The Attention strip, the Agents list and Go to session (M3.U1, M3.U2, M3.U11, M3.U13).
+    /// The Attention strip and the Agents list, and the jump on its way (M3.U1, M3.U2, M3.U11, M3.U13).
     lists: agents::Lists,
     /// The open usage popover (M4.U6).
     usage: Option<usage::OpenUsage>,
@@ -557,8 +570,10 @@ impl RootView {
     }
 
     /// The window title for the selected environment's phase (what [`Window::set_window_title`] last got).
-    pub fn title(&self) -> Option<String> {
-        self.session.as_ref().map(|s| s.env().state.title(self.title_count()))
+    pub fn title(&self, cx: &gpui::App) -> Option<String> {
+        self.session
+            .as_ref()
+            .map(|s| dev_mark(cx).window_title(s.env().state.title(self.title_count())))
     }
 
     /// `(env id, pid)` of every environment's running bridge (`core connect` / `wsl.exe`).

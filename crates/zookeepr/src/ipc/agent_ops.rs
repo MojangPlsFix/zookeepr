@@ -92,6 +92,7 @@ pub fn start(
     harness: Harness,
     plan: &Plan,
     mut new: TerminalNew,
+    quiet: bool,
     by: Creator,
 ) -> Result<TerminalInfo, ErrorBody> {
     let (settings, display) = shared.prefs_now();
@@ -102,7 +103,7 @@ pub fn start(
     };
     shared
         .terminals
-        .create_agent(new, kind, by, &settings, display.as_ref())
+        .create_agent(new, kind, quiet, by, &settings, display.as_ref())
 }
 
 /// `agent.spawn` for connection `by`, whose `hello` caller is `caller`.
@@ -129,7 +130,7 @@ pub fn spawn(shared: &Shared, params: AgentSpawn, by: Creator, caller: &Caller) 
         &params.extra,
         new.cwd.as_deref(),
     )?;
-    let terminal = start(shared, harness, &plan, new, by)?;
+    let terminal = start(shared, harness, &plan, new, params.quiet, by)?;
     let focused = params.focus
         && shared.hub.to_app(&app::focus_requested(
             &shared.info.env.id,

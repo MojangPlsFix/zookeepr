@@ -21,7 +21,7 @@ pub const TITLE: &str = "Settings";
 /// `copy.settings_links`: action ids and what the page calls them.
 pub const LINKS: [(&str, &str); 3] = [
     ("config.open", "Open config"),
-    ("skills.open", "Agent skills"),
+    ("skills.open", "Agents"),
     ("logs.open", "Open logs folder"),
 ];
 pub const CLOSE_ID: &str = "settings.close";

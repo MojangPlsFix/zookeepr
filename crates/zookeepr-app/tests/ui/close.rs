@@ -152,6 +152,7 @@ fn envs() -> Vec<EnvButton> {
         done: Default::default(),
         notes: Default::default(),
         usage: Vec::new(),
+        search: None,
     })
     .envs
 }
@@ -219,7 +220,7 @@ impl Host {
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
             // This harness opens no paste confirmation.
-            Action::RemoveProject { .. } | Action::Paste { .. } => {}
+            Action::RemoveProject { .. } | Action::Paste { .. } | Action::Agents(_) => {}
         }
     }
 

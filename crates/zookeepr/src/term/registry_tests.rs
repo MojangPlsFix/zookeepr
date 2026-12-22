@@ -646,6 +646,8 @@ fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> Terminal
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: None,
     }
 }

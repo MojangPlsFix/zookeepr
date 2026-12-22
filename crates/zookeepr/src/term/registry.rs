@@ -34,6 +34,7 @@ use crate::env::shell_integration;
 use crate::ipc::holder::link::Holders;
 use crate::model::random_ids;
 use crate::pty::{Exit, Size, Spawn};
+use crate::status::attention::Marks;
 use crate::status::{self, Event};
 
 /// Where the foreground process is read (unused on Windows).
@@ -63,7 +64,11 @@ pub struct Terminals {
 /// Where a terminal's program comes from.
 enum Origin {
     /// A new terminal created by `by`, recorded as `agent` when it is one.
-    New { by: Creator, agent: Option<TermKind> },
+    New {
+        by: Creator,
+        agent: Option<TermKind>,
+        quiet: bool,
+    },
     /// The record of an earlier run comes back (auto-resume, `terminal.resume`), first showing `note`; `rec` is the
     /// record the resume was decided on, and carries the retry state and ambiguity label the record takes.
     Resume {
@@ -127,8 +132,8 @@ struct Info {
     flush: Option<Instant>,
     /// The agent status (M3.A1), mirrored in the record.
     status: AgentStatus,
-    /// When this terminal last raised attention (M3.A11 rate limit), on the daemon's wall clock.
-    attention_ms: Option<u64>,
+    /// The record's `quiet` and `unread_hold`, and when this terminal last raised attention.
+    marks: Marks,
     /// The daemon's wall clock at the last PTY output, else at the start (`TerminalInfo::last_active_ms`).
     last_active_ms: u64,
     /// A shell tab's hand-typed agent as its record holds it (D41).
@@ -255,21 +260,31 @@ impl Terminals {
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
-        self.start(params, Origin::New { by, agent: None }, settings, display)
+        let origin = Origin::New {
+            by,
+            agent: None,
+            quiet: false,
+        };
+        self.start(params, origin, settings, display)
     }
 
     /// `agent.spawn`: [`Terminals::create`] of the launch argv in `params` (the agent is the PTY's direct program
     /// behind its wrapper, M3.A4), recorded as `agent` (`TermKind::Agent`) so the session id is durable before the
-    /// program starts.
+    /// program starts. `quiet`: its finished turns raise no notification.
     pub fn create_agent(
         &self,
         params: TerminalNew,
         agent: TermKind,
+        quiet: bool,
         by: Creator,
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
-        let origin = Origin::New { by, agent: Some(agent) };
+        let origin = Origin::New {
+            by,
+            agent: Some(agent),
+            quiet,
+        };
         self.start(params, origin, settings, display)
     }
 
@@ -373,8 +388,10 @@ impl Terminals {
         // A resume's status: an agent's harness reports again; a fresh shell's program starts with none.
         let mut status = AgentStatus::default();
         let now = self.host.wall_ms();
+        let mut marks = Marks::default();
         let (worktree, note) = match origin {
-            Origin::New { by, .. } => {
+            Origin::New { by, quiet, .. } => {
+                marks.quiet = quiet;
                 let worktree = self.records.add(TerminalRec {
                     id: id.clone(),
                     worktree: start_cwd.clone(),
@@ -397,6 +414,8 @@ impl Terminals {
                     pid_start: None,
                     retry: None,
                     session_ambiguous: false,
+                    quiet,
+                    unread_hold: false,
                     typed_agent: None,
                 })?;
                 (worktree, None)
@@ -415,6 +434,8 @@ impl Terminals {
                     ));
                 };
                 status.clone_from(&taken.after.status);
+                marks.quiet = taken.after.quiet;
+                marks.unread_hold = taken.after.unread_hold;
                 (rec.worktree, note)
             }
         };
@@ -437,7 +458,7 @@ impl Terminals {
             removed: false,
             flush: None,
             status,
-            attention_ms: None,
+            marks,
             last_active_ms: self.host.wall_ms(),
             typed: typed.typed,
             prompt_back: false,
@@ -626,6 +647,7 @@ impl Terminals {
             self.records.move_to(&params.id, order as usize)?;
         }
         if params.seen == Some(true) {
+            self.release_hold(&params.id);
             self.seen(&params.id);
         }
         let Some(title) = &params.title else {
@@ -645,20 +667,6 @@ impl Terminals {
             self.host.publish(&upsert(&record));
         }
         Ok(())
-    }
-
-    /// Terminal `id` was looked at: its latest result is seen (D39), live or a record of an earlier run.
-    pub fn seen(&self, id: &TerminalId) {
-        if let Ok(entry) = self.find(id) {
-            let mut info = lock(&entry.info);
-            if !info.removed && report::seen(&mut info, self.host.wall_ms()) {
-                status_changed(id, &info.status, &*self.host, &*self.records);
-            }
-        } else if let Some(mut rec) = self.persisted(id)
-            && status::apply(&mut rec.status, Event::Seen, true, 0)
-        {
-            status_changed(id, &rec.status, &*self.host, &*self.records);
-        }
     }
 
     /// The timer reached the coalescing deadline terminal `key` asked for: its reports due then go out.
@@ -693,6 +701,10 @@ fn flush_due(entry: &Entry, now: Option<Instant>) {
 #[path = "registry_resume.rs"]
 mod resume;
 use resume::Taken;
+
+/// Seen results and the "unread" mark (D39).
+#[path = "registry_marks.rs"]
+mod marks;
 
 #[path = "registry_records.rs"]
 mod records;

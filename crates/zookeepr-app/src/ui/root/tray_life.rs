@@ -110,6 +110,7 @@ impl RootView {
         }
         self.push_views(window, cx);
         self.finish_toast_jump(window, cx);
+        self.ask_setup(window, cx);
     }
 
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
@@ -121,7 +122,7 @@ impl RootView {
         self.palette = None;
         self.chooser = None;
         self.start_prompt = None;
-        self.go_to = None;
+        self.search = None;
         self.lists.jump.cancel();
         self.dialog = None;
         self.settings = None;
@@ -189,7 +190,7 @@ impl RootView {
     }
 
     /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.
-    fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
+    pub(super) fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let selected = env == s.selected;
         match update {
@@ -200,8 +201,10 @@ impl RootView {
                 let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
                 s.envs[env].resync(grid);
                 self.push_hidden_views();
+                self.read_setup(env);
                 self.refresh_rail(cx);
             }
+            Update::Setup { call, result } => self.setup_answered(env, &call, &result, cx),
             // The rail's environments are what the sessions (toasts, Attention, the title count) list, with or
             // without a window: a login start has none yet (AC-NOTIF-08).
             Update::Terminals => {

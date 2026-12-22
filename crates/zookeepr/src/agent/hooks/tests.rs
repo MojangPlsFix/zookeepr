@@ -207,52 +207,64 @@ fn a_file_of_another_shape_is_left_alone() {
 }
 
 #[test]
-fn the_notice_names_the_harnesses() {
-    assert_eq!(notice(&[]), None);
-    let (title, body) = notice(&[Harness::Claude]).unwrap();
-    assert_eq!(title, "Session hooks added");
-    assert!(
-        body.starts_with("zookeepr added a session hook to Claude Code so agents"),
-        "{body}"
-    );
-    assert!(body.contains("harness_hooks = false under [resume]"));
-    let (_, body) = notice(&[Harness::Claude, Harness::Codex, Harness::Omp, Harness::Pi]).unwrap();
-    assert!(body.contains("to Claude Code, Codex, omp and Pi so"), "{body}");
-    let (_, body) = notice(&[Harness::Codex, Harness::Pi]).unwrap();
-    assert!(body.contains("to Codex and Pi so"), "{body}");
-}
-
-#[test]
 fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_change() {
     use sys::Done;
-    let (text, code) = removal_report(&[
-        (Harness::Claude, Done::Removed),
-        (Harness::Codex, Done::Absent),
-        (Harness::Omp, Done::Kept),
-        (Harness::Pi, Done::Removed),
-    ]);
+    let at = |harness, dir: &str, done| (harness, PathBuf::from(dir), done);
+    let (text, code) = removal_report(
+        &[
+            at(Harness::Claude, "/u/.claude", Done::Removed),
+            at(Harness::Codex, "/u/.codex", Done::Absent),
+            at(Harness::Omp, "/u/omp", Done::Kept),
+            at(Harness::Pi, "/u/pi", Done::Removed),
+        ],
+        &[],
+    );
     assert_eq!(
         text,
-        "removed the Claude Code session hook\nremoved the Pi session hook\n"
+        "removed the Claude Code session hook from /u/.claude\nremoved the Pi session hook from /u/pi\n"
     );
     assert_eq!(code, 0);
-    let (text, code) = removal_report(&[(Harness::Codex, Done::Failed), (Harness::Claude, Done::Installed)]);
+    let (text, code) = removal_report(
+        &[
+            at(Harness::Codex, "/u/.codex", Done::Failed("why".to_owned())),
+            at(Harness::Claude, "/u/.claude", Done::Installed),
+        ],
+        &[],
+    );
     assert_eq!(
         text,
-        "could not change the Codex config; its zookeepr session hook is still there\n"
+        "could not change the Codex config in /u/.codex; zookeepr's session hook may still be there\n"
     );
     assert_eq!(code, 1);
     // Another instance keeps it (dogfooding, AC-RESUME-31): left in place, which is no failure.
     assert_eq!(
-        removal_report(&[(Harness::Claude, Done::Shared)]),
+        removal_report(&[at(Harness::Claude, "/w", Done::Shared)], &[]),
         (
-            "left the Claude Code session hook: another zookeepr instance still keeps it\n".to_owned(),
+            "left the Claude Code session hook in /w: another zookeepr instance still keeps it\n".to_owned(),
             0
         )
     );
+    // The skill files: removed, edited by the user, or not removable.
+    let file = |path: &str, done| (PathBuf::from(path), done);
+    let skills = [
+        file("/a", Done::Removed),
+        file("/b", Done::Kept),
+        file("/c", Done::Absent),
+    ];
+    assert_eq!(
+        removal_report(&[], &skills),
+        (
+            "removed the zookeepr skill /a\nleft the zookeepr skill /b: you edited it\n".to_owned(),
+            0
+        )
+    );
+    assert_eq!(
+        removal_report(&[], &[file("/a", Done::Failed("full".to_owned()))]),
+        ("could not remove the zookeepr skill /a: full\n".to_owned(), 1)
+    );
     for done in [Done::Absent, Done::Kept, Done::Installed] {
         assert_eq!(
-            removal_report(&[(Harness::Claude, done)]),
+            removal_report(&[at(Harness::Claude, "/u/.claude", done)], &[]),
             ("no session hooks to remove\n".to_owned(), 0)
         );
     }

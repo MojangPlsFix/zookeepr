@@ -53,7 +53,7 @@ pub const TAB_NEW_SHELL: &str = "tab.new_shell";
 /// Every action, in palette order (ties of the scorer keep this order).
 ///
 /// The palettes list an entry once its host handles it: tabs, panel, zoom, config and quit (M1), worktrees, groups,
-/// project editing, reordering, filter and Go to project (M2.U1–U5), Go to session, the Agents list, agent tabs and
+/// project editing, reordering and the filter (M2.U1–U5), the search, the Agents list, agent tabs and
 /// the skills page (M3), usage (M4).
 pub const ACTIONS: &[ActionDef] = &[
     def(PALETTE_OPEN, "Command palette", Ctx::Global),
@@ -86,14 +86,14 @@ pub const ACTIONS: &[ActionDef] = &[
         Ctx::List,
     ),
     def("project.add", "Add project…", Ctx::Palette),
-    def("project.goto", "Go to project…", Ctx::Palette),
     def("project.rename", "Edit project…", Ctx::List),
     def("project.remove", "Remove project…", Ctx::List),
     def("group.create", "New group…", Ctx::List),
     def("group.rename", "Edit group…", Ctx::List),
     def("group.remove", "Remove group", Ctx::List),
-    def("session.goto", "Go to session…", Ctx::Palette),
+    def("session.goto", "Search everything…", Ctx::Palette),
     def("agent.next_blocked", "Next blocked agent", Ctx::Global),
+    def("agent.mark_unread", "Mark as unread", Ctx::List),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
     def("agents.focus", "Focus agents", Ctx::Global),
@@ -106,6 +106,12 @@ pub const ACTIONS: &[ActionDef] = &[
     def("worktree.move_down", "Move worktree down", Ctx::List),
     def("edit.copy", "Copy", Ctx::Terminal),
     def("edit.paste", "Paste", Ctx::Terminal),
+    def("scroll.page_up", "Scroll page up", Ctx::Terminal),
+    def("scroll.page_down", "Scroll page down", Ctx::Terminal),
+    def("scroll.top", "Scroll to top", Ctx::Terminal),
+    def("scroll.bottom", "Scroll to bottom", Ctx::Terminal),
+    def("scroll.prompt_prev", "Previous prompt", Ctx::Terminal),
+    def("scroll.prompt_next", "Next prompt", Ctx::Terminal),
     def("zoom.in", "Zoom in", Ctx::Global),
     def("zoom.out", "Zoom out", Ctx::Global),
     def("zoom.reset", "Reset zoom", Ctx::Global),
@@ -113,7 +119,8 @@ pub const ACTIONS: &[ActionDef] = &[
     def("settings.open", "Open settings", Ctx::Global),
     def("config.open", "Open config", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
-    def("skills.open", "Manage agent skills", Ctx::Global),
+    def("skills.open", "Manage agents", Ctx::Global),
+    def("agents.install_all", "Install all agent setups", Ctx::Global),
     def("logs.open", "Open logs folder", Ctx::Global),
     def("core.stop", "Quit and stop all terminals", Ctx::Global),
 ];
@@ -220,6 +227,7 @@ mod tests {
             ("Edit group…", "group.rename"),
             ("Remove group", "group.remove"),
             ("Reload usage", "usage.refresh"),
+            ("Mark as unread", "agent.mark_unread"),
             ("Quit and stop all terminals", "core.stop"),
         ] {
             assert_eq!(ACTIONS.iter().find(|a| a.title == title).map(|a| a.id), Some(method));
@@ -266,6 +274,7 @@ mod tests {
             done: Default::default(),
             notes: Default::default(),
             usage: Vec::new(),
+            search: None,
         })
         .envs;
         let keymap = Keymap::defaults();
@@ -332,6 +341,6 @@ mod tests {
         for cut in ["Jump", "urgent", "Clear status", "Send next", "Prune", "Recent"] {
             assert!(ACTIONS.iter().all(|a| !a.title.contains(cut)), "{cut}");
         }
-        assert_eq!(find("skills.open").map(|a| a.title), Some("Manage agent skills"));
+        assert_eq!(find("skills.open").map(|a| a.title), Some("Manage agents"));
     }
 }

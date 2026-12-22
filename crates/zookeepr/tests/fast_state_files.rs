@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 use zookeepr::agent::hooks::owners;
+use zookeepr::agent::setup;
 use zookeepr::core::startup::{CORE_VERSION, CoreRecord};
 use zookeepr::ipc::holder;
 use zookeepr::model::{OpenError, Service, random_ids};
@@ -115,10 +116,14 @@ fn next_write(file: StateFile, old: &[u8]) -> Vec<u8> {
             value.fit(program::MAX_BYTES).unwrap()
         }
         StateFile::Hooks => {
-            let roots = zookeepr::agent::hooks::roots(None, &dir.0, &|_| None);
-            let record = owners::other(old, &roots, &dir.0).expect("a record");
+            let record = owners::other(old, &[], &dir.0).expect("a record");
             assert!(!owners::newer(old), "not read as this build's");
             serde_json::to_vec(&record).unwrap()
+        }
+        StateFile::Setup => {
+            let path = dir.put(setup::FILE, old);
+            let loaded = load::<setup::Record>(&Env::system(), &path, &setup::SCHEMA).unwrap();
+            to_bytes(&loaded.value.expect("what is set up")).unwrap()
         }
         StateFile::Holder => {
             let record: holder::Record = serde_json::from_slice(old).unwrap();
@@ -193,7 +198,7 @@ fn newer_workspaces() -> Vec<(&'static str, Vec<u8>)> {
         edited.into_bytes()
     };
     vec![
-        ("a higher version", edit("\"version\": 2", "\"version\": 3")),
+        ("a higher version", edit("\"version\": 3", "\"version\": 4")),
         (
             "a new terminal state",
             edit("\"type\": \"pending\"", "\"type\": \"hibernating\""),
@@ -248,9 +253,9 @@ fn a_newer_workspace_is_refused_and_left_as_it_is() {
             // A higher version is told apart from values this build does not know at its own.
             let said = err.to_string();
             let by = if what == "a higher version" {
-                "has version 3, this build supports up to 2"
+                "has version 4, this build supports up to 3"
             } else {
-                "(version 2) holds data of a newer build"
+                "(version 3) holds data of a newer build"
             };
             assert!(said.contains(by), "{what}: {said}");
             assert_eq!(dir.files(), before, "{what}");

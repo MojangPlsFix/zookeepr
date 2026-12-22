@@ -148,7 +148,7 @@ pub const SECTIONS: [Section; 6] = [
             entry(
                 "resume.harness_hooks",
                 "Session hooks",
-                "Adds a hook to Claude Code, Codex, omp and Pi, so agents you start by hand resume too.",
+                "Lets the setup of an agent add its hook, so one you start by hand resumes too. Off removes the hooks.",
             ),
             later(
                 From::NewAgents,

@@ -18,6 +18,7 @@ use std::cmp::Reverse;
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::TerminalInfo;
 
+use crate::vm::attention::can_mark_unread;
 use crate::vm::jump::project_name;
 use crate::vm::new_worktree::age;
 use crate::vm::resume;
@@ -61,6 +62,8 @@ pub struct Session {
     pub harness: Harness,
     pub agent: bool,
     pub status: Option<TabStatus>,
+    /// Its latest finished turn was seen: `agent.mark_unread` applies ([`can_mark_unread`]).
+    pub markable: bool,
     /// The sanitized agent message (AC-PANEL-23).
     pub msg: Option<String>,
     /// The last status change (Unix ms) when there is a status record, else the terminal's last activity (its last
@@ -149,6 +152,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         agent: harness.is_some() || view.is_some(),
         harness: harness.unwrap_or(Harness::Shell),
         status: status::shown(view, resume::resuming(t.state.as_ref())),
+        markable: view.is_some_and(can_mark_unread),
         msg: msg_of(view),
         since_ms: view.map(|v| v.status.since_ms).or(t.last_active_ms),
     }
@@ -318,7 +322,7 @@ pub fn more_label(n: usize) -> String {
     format!("+{n}")
 }
 
-/// Sessions by recency for Go to session: the latest status change first, then the ones without a status record
+/// Sessions by recency for the search: the latest status change first, then the ones without a status record
 /// in list order.
 pub fn by_recency(sessions: &[Session]) -> Vec<&Session> {
     let mut sorted: Vec<&Session> = sessions.iter().collect();

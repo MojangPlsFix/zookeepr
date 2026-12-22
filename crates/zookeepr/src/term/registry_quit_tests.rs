@@ -55,7 +55,7 @@ fn ended_agent(f: &Fixture, script: &str) -> TerminalId {
     };
     let id = f
         .terms
-        .create_agent(params, kind, Creator::App, &Settings::default(), None)
+        .create_agent(params, kind, false, Creator::App, &Settings::default(), None)
         .expect("spawned")
         .id;
     wait_until("the agent's end", || {

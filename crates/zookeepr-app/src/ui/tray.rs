@@ -30,12 +30,24 @@ use crate::vm::ui_state::UiState;
 /// Whether this process logged its first presented frame (`zookeepr::perf`, AC-BUD-04): later windows never do.
 static FIRST_FRAME_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Tray events from the tray's thread to the UI thread: one wake per burst, no polling.
-#[derive(Clone, Default)]
-pub struct Mailbox(Arc<Mutex<(VecDeque<TrayEvent>, Option<Waker>)>>);
+/// Events from another thread (the tray's, the WSL registration watch) to the UI thread: one wake per burst, no
+/// polling.
+pub struct Mailbox<T = TrayEvent>(Arc<Mutex<(VecDeque<T>, Option<Waker>)>>);
 
-impl Mailbox {
-    pub fn push(&self, event: TrayEvent) {
+impl<T> Clone for Mailbox<T> {
+    fn clone(&self) -> Self {
+        Mailbox(self.0.clone())
+    }
+}
+
+impl<T> Default for Mailbox<T> {
+    fn default() -> Self {
+        Mailbox(Arc::new(Mutex::new((VecDeque::new(), None))))
+    }
+}
+
+impl<T> Mailbox<T> {
+    pub fn push(&self, event: T) {
         let waker = {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             state.0.push_back(event);
@@ -46,7 +58,7 @@ impl Mailbox {
         }
     }
 
-    async fn next(&self) -> Vec<TrayEvent> {
+    pub(crate) async fn next(&self) -> Vec<T> {
         poll_fn(|cx| {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             if state.0.is_empty() {
@@ -58,7 +70,9 @@ impl Mailbox {
         })
         .await
     }
+}
 
+impl Mailbox {
     /// The [`crate::tray_sys::Sink`] that feeds this mailbox.
     pub fn sink(&self) -> crate::tray_sys::Sink {
         let mailbox = self.clone();

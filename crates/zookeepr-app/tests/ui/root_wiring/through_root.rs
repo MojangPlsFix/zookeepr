@@ -3,7 +3,7 @@
 use super::*;
 
 /// A root in a headless window with `config` as the app's [`AppConfig`].
-fn open_root(scenario: &str, config: AppConfig) -> (Driver, Entity<RootView>) {
+pub(super) fn open_root(scenario: &str, config: AppConfig) -> (Driver, Entity<RootView>) {
     let backend = Backend::selected();
     let (mut cx, missing) = new_context(backend);
     let notifies = Rc::new(Cell::new(0));
@@ -191,7 +191,7 @@ fn palette_titles(driver: &mut Driver, root: &Entity<RootView>) -> Vec<String> {
     })
 }
 
-fn selected_env(driver: &mut Driver, root: &Entity<RootView>) -> Option<(String, EnvState)> {
+pub(super) fn selected_env(driver: &mut Driver, root: &Entity<RootView>) -> Option<(String, EnvState)> {
     driver.cx.update(|cx| {
         root.read(cx)
             .rail_envs(cx)

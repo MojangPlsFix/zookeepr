@@ -284,7 +284,7 @@ fn a_broken_file_leaves_nothing_to_change() {
         links,
         [
             ("Open config", Some(Act::Run("config.open"))),
-            ("Agent skills", Some(Act::Run("skills.open"))),
+            ("Agents", Some(Act::Run("skills.open"))),
             ("Open logs folder", Some(Act::Run("logs.open"))),
         ]
     );

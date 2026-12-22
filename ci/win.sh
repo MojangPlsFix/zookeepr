@@ -4,7 +4,7 @@
 #   sync          make the Windows clone C:\dev\zookeepr equal to this WSL revision (a temp commit for dirty trees)
 #   stage-linux   copy the musl `zookeepr` to C:\dev\zookeepr\target\stage\linux\zookeepr
 #   build         run `just build-win` inside the Windows clone
-#   launch        start the staged app with a dev ZOOKEEPR_HOME that may use the real home (harnesses, hooks), without
+#   launch [-Network]   start the staged app with a dev ZOOKEEPR_HOME that may use the real home (harnesses, hooks), without
 #                 the variables of a zookeepr terminal it is run in (ci/dev-launch.ps1)
 #   run RECIPE…   `just fetch`, then `just RECIPE…` inside the Windows clone (`just win-test-int`, `just win-e2e`)
 #   wsl-setup [--wsl2|--remove]   import (or unregister) the WSL test distros with ci/wsl/setup.ps1 (testing/E2E.md §5.3)
@@ -264,11 +264,11 @@ wsl2_record() {
     echo "win: recorded $(tr -d '\r' <"$file" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"])') for ${sha:0:12} in refs/notes/e2e-wsl2; push it: git push origin refs/notes/e2e-wsl2"
 }
 
-# The dev app is the real test install of the user: its cores find the real harnesses and install their session hooks
-# into the real harness config dirs (Windows and WSL), User decisions 2026-12-19. The script travels as source, so the
+# The dev app is the real test install of the user: its cores find the real harnesses, and what the user sets up on
+# its Agents page goes into the real harness config dirs (Windows and WSL), User decisions 2026-12-22. The script travels as source, so the
 # Windows clone need not be synced.
 launch() {
-    ps "& { $(<ci/dev-launch.ps1) }"
+    ps "& { $(<ci/dev-launch.ps1) } $*"
 }
 
 # gc: delete every entry under C:\dev that starts with zk- (agent clones, their bare repos, logs, scratch). The shared
@@ -295,7 +295,7 @@ gc) gc ;;
 sync) sync ;;
 stage-linux) stage_linux ;;
 build) build ;;
-launch) launch ;;
+launch) shift; launch "$@" ;;
 run) shift; run "$@" ;;
 wsl-setup) shift; wsl_setup "$@" ;;
 stage-wsl) stage_wsl ;;

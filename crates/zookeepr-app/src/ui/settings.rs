@@ -29,7 +29,7 @@ use crate::vm::config::keys_path;
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::{Act, Cell, Look, Page, Row, Section, Step, TITLE, entered};
 
-// The Agent skills page's sizes (`ui/skills.rs`), without its box.
+// The Agents page's sizes (`ui/skills.rs`), without its box.
 const WIDTH: f32 = 736.0;
 const PADDING: f32 = 16.0;
 const TITLE_SIZE: f32 = 15.0;

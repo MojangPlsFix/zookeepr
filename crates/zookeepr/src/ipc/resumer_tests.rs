@@ -31,6 +31,8 @@ fn claimant(n: u32, dir: &str, since_ms: u64) -> TerminalRec {
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: Some(TypedAgent {
             harness: "codex".to_owned(),
             session_id: U.to_owned(),

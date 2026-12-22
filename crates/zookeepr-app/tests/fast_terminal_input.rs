@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use zookeepr_app::vm::scroll_step::ScrollStep;
 use zookeepr_app::{
     font_files::FontFile,
     vm::{
@@ -668,4 +669,33 @@ fn ctrl_c_copies_a_selection_else_it_is_the_programs() {
     let keys: BTreeMap<String, String> = [("edit.copy".to_string(), "none".to_string())].into();
     let unbound = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id)).0;
     assert!(!copy_key(&unbound, c, true), "edit.copy unbound: ^C always");
+}
+
+#[test]
+fn scroll_actions_move_the_viewport_by_pages_and_to_the_ends() {
+    let mut t = Terminal::new(20, 10, Hooks::new()).expect("terminal");
+    let offset = |t: &mut Terminal, id: &str, rows| {
+        let step = ScrollStep::from_action(id).expect(id);
+        t.scroll_viewport(step.viewport(rows)).expect("scroll");
+        t.scrollbar().expect("scrollbar").offset
+    };
+    // An empty scrollback has nowhere to go.
+    for id in ["scroll.page_up", "scroll.top", "scroll.page_down", "scroll.bottom"] {
+        assert_eq!(offset(&mut t, id, 10), 0, "{id}");
+    }
+    for i in 0..50 {
+        t.write(format!("\x1b]133;A\x1b\\$ {i}\r\n").as_bytes());
+    }
+    let bottom = t.scrollbar().expect("scrollbar").offset;
+    assert_eq!(offset(&mut t, "scroll.page_up", 10), bottom - 9);
+    assert_eq!(offset(&mut t, "scroll.page_down", 10), bottom);
+    // A one-row terminal still moves.
+    assert_eq!(offset(&mut t, "scroll.page_up", 1), bottom - 1);
+    assert_eq!(offset(&mut t, "scroll.top", 10), 0);
+    assert_eq!(offset(&mut t, "scroll.page_up", 10), 0);
+    assert_eq!(offset(&mut t, "scroll.bottom", 10), bottom);
+    assert_eq!(offset(&mut t, "scroll.prompt_prev", 10), bottom - 1);
+    assert_eq!(offset(&mut t, "scroll.prompt_prev", 10), bottom - 2);
+    assert_eq!(offset(&mut t, "scroll.prompt_next", 10), bottom - 1);
+    assert_eq!(ScrollStep::from_action("edit.copy"), None);
 }

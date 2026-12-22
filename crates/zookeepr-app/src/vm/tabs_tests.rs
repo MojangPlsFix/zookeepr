@@ -99,6 +99,7 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("collapsed_label_padding_left", COLLAPSED_LABEL_PADDING_LEFT),
         ("collapsed_label_padding_right", COLLAPSED_LABEL_PADDING_RIGHT),
         ("collapsed_label_gap", COLLAPSED_LABEL_GAP),
+        ("tooltip_max_width", TOOLTIP_MAX_WIDTH),
     ] {
         assert_eq!(num(s, key), ours, "metrics.strip.{key}");
     }
@@ -110,6 +111,10 @@ fn metrics_icons_and_copy_equal_ui_spec() {
     assert_eq!(num(limits, "tab_min_width"), TAB_MIN_WIDTH);
     assert_eq!(num(limits, "tab_max_width"), TAB_MAX_WIDTH);
     assert_eq!(num(limits, "tab_title_max_chars") as usize, TITLE_MAX_CHARS);
+    assert_eq!(
+        num(limits, "tab_tooltip_title_max_chars") as usize,
+        TOOLTIP_TITLE_MAX_CHARS
+    );
     let roles = table(&spec, "type.roles");
     for role in ["tab_active", "tab_inactive"] {
         assert_eq!(num(table(roles, role), "size"), TITLE_SIZE, "{role}");
@@ -213,6 +218,49 @@ fn ac_tabs_10_title_precedence_and_sanitization() {
         "Claude Code"
     );
     assert_eq!(display_title(Some(""), Some("✳ Fix login"), "x"), "Fix login");
+}
+
+#[test]
+fn ac_tabs_28_the_tooltip_has_the_uncut_clean_title_and_the_place() {
+    let tip = |osc: &str, user: Option<&str>, place: Option<&str>| {
+        let mut t = tab("t", Harness::Shell, "zsh");
+        t.osc_title = Some(osc.into());
+        t.user_title = user.map(str::to_owned);
+        let strip = TabStrip::new(StripInput {
+            tabs: vec![t],
+            place: place.map(str::to_owned),
+            ..StripInput::new(Chrome::Windows)
+        });
+        let tab = &strip.tabs()[0];
+        (tab.title.clone(), strip.tooltip(tab))
+    };
+    let long = "⠋ Update the UI section of docs/PLAN.md to match the round 3 design notes";
+    let (title, shown) = tip(long, None, Some("zookeepr › main"));
+    assert_eq!(title, "Update the UI section of docs/PLAN.md to");
+    assert_eq!(
+        shown.title,
+        "Update the UI section of docs/PLAN.md to match the round 3 design notes"
+    );
+    assert_eq!(shown.note.as_deref(), Some("zookeepr › main"));
+    // A renamed tab says its new name; an unknown place leaves the title alone.
+    let (title, shown) = tip(long, Some("build"), None);
+    assert_eq!((title.as_str(), shown.title.as_str()), ("build", "build"));
+    assert_eq!(shown.note, None);
+    // Hostile characters go, and the tooltip has its own limit.
+    let (_, shown) = tip("a\u{202e}b\u{1b}\u{7}  c\nd\u{200b}", None, None);
+    assert_eq!(shown.title, "ab c d");
+    let (_, shown) = tip(&"é".repeat(500), None, None);
+    assert_eq!(shown.title, "é".repeat(TOOLTIP_TITLE_MAX_CHARS));
+}
+
+#[test]
+fn ac_tabs_28_place_names_both_or_nothing() {
+    assert_eq!(
+        place_line("zoo\u{202e}keepr", "fix\n⠋pty").as_deref(),
+        Some("zookeepr › fix pty")
+    );
+    assert_eq!(place_line("", "main"), None);
+    assert_eq!(place_line("zookeepr", "\u{200b}"), None);
 }
 
 #[test]

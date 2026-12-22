@@ -50,6 +50,10 @@ pub trait Host: Send + Sync {
     fn wall_ms(&self) -> u64;
     /// Whether the app shows `terminal` in a focused window now (its results are seen as they come, D39).
     fn watched(&self, terminal: &TermId) -> bool;
+    /// Whether `terminal` is the app's visible tab, focused or not.
+    fn on_screen(&self, terminal: &TermId) -> bool {
+        self.watched(terminal)
+    }
 }
 
 /// The terminals' records in `workspace.json` (the workspace model; nothing persists without one). Changes that

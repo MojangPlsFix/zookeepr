@@ -1,6 +1,7 @@
 //! Usage in the root (M4.U2, M4.U3, M4.U6; D49–D51): the rail's usage buttons come from the selected
-//! environment's readings only; a button opens the detail popover anchored to it; ↻ and the palette's
-//! `Reload usage` send `usage.refresh` to the selected environment's core.
+//! environment's readings only; a button opens that provider's detail popover anchored to it, switches an open one
+//! to it or closes its own; ↻ and the palette's `Reload usage` send `usage.refresh` to the selected environment's
+//! core.
 //!
 //! The popover's texts depend on the clock (`3m ago`, `resets in 38m`): while it is open and the window is
 //! focused, one timer waits for the next text change ([`usage_vm::next_change_ms`]); unfocused, none is armed and
@@ -8,13 +9,14 @@
 
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context, Entity, Subscription, Task, Window};
+use gpui::{AppContext as _, Context, Entity, Pixels, Point, Subscription, Task, Window};
 use zookeepr_proto::usage::Provider;
 
 use super::RootView;
 use crate::ui::clock;
 use crate::ui::rail::usage_button_height;
 use crate::ui::usage_popover::{PopoverEvent, UsagePopover};
+use crate::ui::window::AppConfig;
 use crate::vm::rail::{Stop, UsageInput};
 use crate::vm::usage::{self as usage_vm, Popover, UsageStore};
 
@@ -25,7 +27,7 @@ pub(super) struct OpenUsage {
     view: Entity<UsagePopover>,
     /// The next repaint of its clock texts; only while the window is focused.
     tick: Option<Task<()>>,
-    _subs: [Subscription; 2],
+    _subs: [Subscription; 3],
 }
 
 impl RootView {
@@ -45,11 +47,12 @@ impl RootView {
     }
 
     /// The rail's usage buttons: the selected environment's readings, the open popover's trigger filled.
-    pub(super) fn usage_inputs(&self) -> Vec<UsageInput> {
+    pub(crate) fn usage_inputs(&self, cx: &gpui::App) -> Vec<UsageInput> {
         let Some(store) = self.usage_store() else {
             return Vec::new();
         };
-        usage_vm::rail_inputs(store.readings(), self.usage.as_ref().map(|u| u.provider))
+        let open = self.usage.as_ref().map(|u| u.provider);
+        usage_vm::rail_inputs(store.readings(), open, show_remaining(cx))
     }
 
     /// `usage.refresh` to the selected environment's core (↻, palette `Reload usage`, AC-USAGE-07).
@@ -67,8 +70,18 @@ impl RootView {
         }
     }
 
+    /// A click or `Enter` on `provider`'s rail button: closes its own popover, else opens it (in place of another
+    /// provider's).
+    pub(super) fn toggle_usage(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
+        if self.usage.as_ref().is_some_and(|u| u.provider == provider) {
+            self.close_usage(window, cx);
+        } else {
+            self.open_usage(provider, window, cx);
+        }
+    }
+
     /// The popover of `provider`'s button, focus on its ↻ (AC-USAGE-09).
-    pub(super) fn open_usage(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_usage(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
         let Some((model, bottom)) = self.usage_view_state(provider, cx) else {
             return;
         };
@@ -77,8 +90,14 @@ impl RootView {
             cx.subscribe_in(&view, window, |this, _, event: &PopoverEvent, window, cx| match event {
                 PopoverEvent::Refresh => this.reload_usage(),
                 PopoverEvent::Dismiss => this.close_usage(window, cx),
+                PopoverEvent::PressedOutside(at) => {
+                    if !this.on_usage_button(*at, window, cx) {
+                        this.close_usage(window, cx);
+                    }
+                }
             }),
             cx.observe_window_activation(window, |this, window, cx| this.sync_usage(window, cx)),
+            cx.observe_global_in::<AppConfig>(window, |this, window, cx| this.sync_usage(window, cx)),
         ];
         view.update(cx, |view, cx| view.focus_refresh(window, cx));
         self.usage = Some(OpenUsage {
@@ -91,7 +110,20 @@ impl RootView {
         self.sync_usage(window, cx);
     }
 
-    /// Escape or a click outside: the popover goes and focus returns to its trigger.
+    /// Whether `at` is on a rail usage button, whose own click then switches or closes the popover.
+    fn on_usage_button(&self, at: Point<Pixels>, window: &Window, cx: &Context<Self>) -> bool {
+        let Some(s) = self.session.as_ref() else { return false };
+        let model = s.rail.read(cx).model();
+        let height = usage_button_height(cx);
+        let insets = model
+            .usage
+            .iter()
+            .filter_map(|u| model.usage_bottom_inset(u.provider, height));
+        let window_height = f32::from(window.viewport_size().height);
+        usage_vm::on_trigger((f32::from(at.x), f32::from(at.y)), window_height, insets, height)
+    }
+
+    /// Escape, a click outside or on the trigger: the popover goes and focus returns to its trigger.
     pub(super) fn close_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.usage.take() else { return };
         self.refresh_rail(cx);
@@ -104,7 +136,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// The popover's rows at the clock's now and its anchor (the rail as last built); `None` when its trigger is
+    /// The popover's content at the clock's now and its anchor (the rail as last built); `None` when its trigger is
     /// gone.
     fn usage_view_state(&self, provider: Provider, cx: &Context<Self>) -> Option<(Popover, f32)> {
         let s = self.session.as_ref()?;
@@ -114,7 +146,8 @@ impl RootView {
             .model()
             .usage_bottom_inset(provider, usage_button_height(cx))?;
         let now = i64::try_from(self.clock.unix_ms()).unwrap_or(i64::MAX);
-        let model = usage_vm::popover(s.env().usage.readings(), now, &|at| clock::utc_offset_s(cx, at))?;
+        let offset = |at| clock::utc_offset_s(cx, at);
+        let model = usage_vm::popover(s.env().usage.readings(), provider, now, &offset, show_remaining(cx))?;
         Some((model, bottom))
     }
 
@@ -131,7 +164,7 @@ impl RootView {
         let wait = window.is_window_active().then(|| {
             let now = i64::try_from(self.clock.unix_ms()).unwrap_or(i64::MAX);
             let readings = self.usage_store().map(UsageStore::readings).unwrap_or_default();
-            Duration::from_millis(usage_vm::next_change_ms(readings, now))
+            Duration::from_millis(usage_vm::next_change_ms(readings, provider, now))
         });
         let Some(open) = self.usage.as_mut() else { return };
         open.view.update(cx, |view, cx| view.update(model, bottom, cx));
@@ -142,4 +175,10 @@ impl RootView {
             })
         });
     }
+}
+
+/// `[usage] show_remaining`.
+fn show_remaining(cx: &gpui::App) -> bool {
+    cx.try_global::<AppConfig>()
+        .is_some_and(|c| c.config().usage.show_remaining)
 }

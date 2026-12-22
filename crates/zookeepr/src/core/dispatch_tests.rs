@@ -228,11 +228,16 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("skill.status"), Some(Method::SkillStatus));
     assert_eq!(Method::route("skill.install"), Some(Method::SkillInstall));
     assert_eq!(Method::route("skill.remove"), Some(Method::SkillRemove));
+    assert_eq!(Method::route("setup.status"), Some(Method::SetupStatus));
+    assert_eq!(Method::route("setup.install"), Some(Method::SetupInstall));
+    assert_eq!(Method::route("setup.remove"), Some(Method::SetupRemove));
+    assert_eq!(Method::route("setup.answer"), Some(Method::SetupAnswer));
     assert_eq!(Method::route("agent.spawn"), Some(Method::AgentSpawn));
     assert_eq!(Method::route("agent.list"), Some(Method::AgentList));
     assert_eq!(Method::route("agent.send"), Some(Method::AgentSend));
     assert_eq!(Method::route("agent.output"), Some(Method::AgentOutput));
     assert_eq!(Method::route("agent.wait"), Some(Method::AgentWait));
+    assert_eq!(Method::route("agent.mark_unread"), Some(Method::AgentMarkUnread));
     assert_eq!(Method::route("notify"), Some(Method::Notify));
     assert_eq!(Method::route("usage.show"), Some(Method::UsageShow));
     assert_eq!(Method::route("usage.refresh"), Some(Method::UsageRefresh));
@@ -241,7 +246,7 @@ fn table_routes_exactly_the_skeleton_methods() {
         Some(Method::UsageClaudeStatusline)
     );
     assert_eq!(Method::route("agent.report_session"), Some(Method::AgentReportSession));
-    assert_eq!(METHODS.len(), 52);
+    assert_eq!(METHODS.len(), 57);
 }
 
 #[test]

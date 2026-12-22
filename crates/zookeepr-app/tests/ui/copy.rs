@@ -232,7 +232,7 @@ fn bound(scenario: &str) -> Vec<String> {
             .iter()
             .fold(copy(key), |text, (k, v)| text.replace(&format!("{{{k}}}"), v))
     };
-    let tree = || vec![copy("panel_filter_placeholder"), copy("section_projects")];
+    let tree = || vec![copy("search_placeholder"), copy("section_projects")];
     let modal = |title: String, primary: &str| {
         let mut v = vec![title, copy("modal_cancel"), copy(primary)];
         v.extend(
@@ -248,13 +248,14 @@ fn bound(scenario: &str) -> Vec<String> {
     };
     match scenario {
         "c3-main" | "c3-keyboard" => tree(),
-        // The query `log` replaces the placeholder.
-        "c3-filter" => vec![copy("section_projects")],
+        // The query `log` replaces the filter's placeholder.
+        "c3-filter" => tree(),
         "c3-collapsed" => vec![],
         "c3-usage" => {
             let mut v = tree();
-            v.extend(["usage_title", "usage_ago_fixture"].map(copy));
-            v.extend(copy_list("usage_rows"));
+            v.push(copy("usage_ago_fixture"));
+            // Claude's windows; `Premium requests` is in Copilot's own popover (AC-USAGE-06).
+            v.extend(copy_list("usage_rows").into_iter().take(3));
             v
         }
         "c3-rename" => {
@@ -295,7 +296,7 @@ fn bound(scenario: &str) -> Vec<String> {
             copy("empty_projects_action"),
             copy("section_projects"),
         ],
-        // The query `plan` replaces the palette placeholder; the panel behind keeps its filter and header.
+        // The query `plan` replaces the palette placeholder; the panel behind keeps its search row and header.
         "f3-go-to-session" => tree(),
         "f3-confirm" => vec![
             copy("confirm_title_working"),
@@ -306,10 +307,8 @@ fn bound(scenario: &str) -> Vec<String> {
             copy("modal_cancel"),
             copy("confirm_action_close_tab"),
         ],
-        // The page's heading, intro and targets (the rows' statuses depend on the core under test).
-        "s4-skills" | "s4-skills-installed" => ["skills_title", "skills_about", "skills_target_claude"]
-            .map(copy)
-            .to_vec(),
+        // The page's heading and intro.
+        "s4-skills" | "s4-skills-installed" => ["skills_title", "skills_about"].map(copy).to_vec(),
         other => panic!("AC-COPY-10: no [copy] binding for {other}"),
     }
 }

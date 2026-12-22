@@ -20,6 +20,7 @@ use crate::agent::relaunch_sys;
 use crate::core::holder::{self as rules, Adopt};
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::Held;
+use crate::status::attention::Marks;
 
 /// How long a handover waits for the sessions' queued input to reach the holder.
 const INPUT_DRAIN: Duration = Duration::from_secs(2);
@@ -98,7 +99,11 @@ impl Terminals {
             removed: false,
             flush: None,
             status: rec.status.clone(),
-            attention_ms: None,
+            marks: Marks {
+                quiet: rec.quiet,
+                unread_hold: rec.unread_hold,
+                attention_ms: None,
+            },
             last_active_ms: self.host.wall_ms(),
             typed: rec.typed_agent.clone(),
             prompt_back: false,

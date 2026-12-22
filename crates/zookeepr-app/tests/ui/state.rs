@@ -464,7 +464,7 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
             assert_eq!(t.app.banner(), Some(Banner::Disconnected));
             let banner = "term.banner:disconnected";
             assert!(t.lost.has_id(banner), "the reconnect banner");
-            assert_eq!(t.app.read(|r, _| r.title()), Some(copy("window_title_reconnecting")));
+            assert_eq!(t.app.read(|r, cx| r.title(cx)), Some(copy("window_title_reconnecting")));
             let dump = t.app.driver.text_dump();
             assert!(dump.has("Core disconnected, reconnecting"), "{:?}", dump.strings());
             assert_eq!(
@@ -591,7 +591,7 @@ fn ac_state_10_reconnect_clears_the_banner_and_resyncs() {
                 "the mirror equals the core's screen:\nmirror {mirror:?}\ndaemon {daemon:?}"
             );
             assert_eq!(t.app.banner(), None, "the banner is gone");
-            assert_eq!(t.app.read(|r, _| r.title()), Some(copy("window_title")));
+            assert_eq!(t.app.read(|r, cx| r.title(cx)), Some(copy("window_title")));
             let shot = t.app.driver.capture();
             shot.assert_absent("term.banner:disconnected");
             if shot.backend.has_pixels() {

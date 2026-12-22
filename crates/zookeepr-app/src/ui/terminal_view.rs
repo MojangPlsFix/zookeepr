@@ -34,7 +34,7 @@ use zookeepr_vt::{
     Error, Hooks, Terminal,
     input::{self, FOCUS_REPORTING, FocusEvent, KeyEncoder, KeyEvent, Mods, MouseEncoder},
     render::RenderState,
-    text::Scroll,
+    text::{Scroll, Scrollbar},
 };
 
 use crate::{
@@ -49,6 +49,7 @@ use crate::{
         input_hold::{HeldInput, InputHold},
         keymap::Keymap,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
+        scroll_step::ScrollStep,
         terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
     },
 };
@@ -405,6 +406,32 @@ impl TerminalView {
     /// The selection as a copy puts it on the clipboard.
     pub fn selection_text(&self) -> Result<Option<String>, Error> {
         self.term.selection_format_alloc()
+    }
+
+    /// Scrolls by keyboard or palette ([`ScrollStep`]): the viewport, which typing returns to the output, or on the
+    /// alternate screen the program itself.
+    pub fn scroll_step(&mut self, step: ScrollStep, cx: &mut Context<Self>) {
+        report(self.try_scroll_step(step));
+        cx.notify();
+    }
+
+    fn try_scroll_step(&mut self, step: ScrollStep) -> Result<(), Error> {
+        if !self.any_mode(&terminal_input::ALT_SCREEN)? {
+            return self.term.scroll_viewport(step.viewport(self.grid.1));
+        }
+        if let Some(key) = step.program_key()
+            && !self.input_hold.is_held()
+        {
+            let mut out = Vec::new();
+            self.encode_key(&key, &mut out)?;
+            self.sink.send(&out);
+        }
+        Ok(())
+    }
+
+    /// Where the viewport sits in the scrollback.
+    pub fn scrollbar(&self) -> Result<Scrollbar, Error> {
+        self.term.scrollbar()
     }
 
     /// Feeds waiting output into the mirror for one turn of [`terminal_input::DRAIN_PACING`]; more output waits for

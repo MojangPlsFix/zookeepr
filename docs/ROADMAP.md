@@ -508,27 +508,30 @@ terminal scrollback search · plain-URL detection and link opening (OSC 8 is par
 The user's findings (2026-12-22) and known gaps. The commit that builds an item amends its decision, acceptance
 criteria and mockup with it.
 
-- [ ] **One provider per usage popover** (user; amends D51, AC-USAGE-01 to 13). A click on a provider's icon in the rail
+- [x] **One provider per usage popover** (user; amends D51, AC-USAGE-01 to 13). A click on a provider's icon in the rail
   shows only that provider: icon, name, account, age and ↻ in the head, then its windows. A click on another provider's
   icon while it is open switches to that one, a second click on the same icon closes it. Today every icon opens the
   same list of all providers.
-- [ ] **Progress bars in the usage popover** (user). Each window gets a thin bar under its label, value and reset text:
+- [x] **Progress bars in the usage popover** (user). Each window gets a thin bar under its label, value and reset text:
   neutral below 80 %, the blocked colour from 80 %, the error colour from 90 %, as the values today. With
   `show_remaining` the bar shows what is left, like the number. No animation; the number stays, so the bar is never the
   only cue.
-- [ ] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
+- [x] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
   The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
   with the same cleaning. The status glyph and the close button keep their own tooltips.
-- [ ] **Scroll the terminal with the keyboard** (user, from the research of 2026-12-22). `Ctrl+Shift+PageUp`/`PageDown` by a
+- [x] **Scroll the terminal with the keyboard** (user, from the research of 2026-12-22). `Ctrl+Shift+PageUp`/`PageDown` by a
   page, `Ctrl+Shift+Home`/`End` to the top and bottom; "Previous prompt" and "Next prompt" in the palette. The wrapper has
   it (`zookeepr-vt` `Scroll`), the app uses only the wheel. The chords can be rebound for programs that read them.
-- [ ] **Mark as unread** (user, same). An action on an agent whose last turn is done or failed: it returns to Attention and
-  stays there until its tab is left and entered again. The daemon keeps it beside "seen" (D39).
-- [ ] **Quiet helpers** (user, same). `zookeepr agent spawn --quiet`: no notification when that agent is done, still one when
+- [x] **Mark as unread** (user, same). An action on an agent whose last turn is done or failed: it returns to Attention and
+  stays there until its tab is left and entered again. The daemon keeps it beside "seen" (D39). (agent: the palette
+  action `agent.mark_unread` without a default chord; "left" is the app's view showing another tab, environment or
+  no window, not a focus change)
+- [x] **Quiet helpers** (user, same). `zookeepr agent spawn --quiet`: no notification when that agent is done, still one when
   it is blocked or failed; Attention and Agents show it as before. The skill guide tells agents when to use it.
+  (agent: only `agent spawn` takes it; `worktree create --agent` shares no option set with it)
 - [x] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
-  like Agent skills, with every key of `config.toml` in sections, its default and a reset. It also leads to the
-  config file, Agent skills and the logs folder. `config.toml` stays the only store and can still be edited by hand:
+  like Agents, with every key of `config.toml` in sections, its default and a reset. It also leads to the
+  config file, Agents and the logs folder. `config.toml` stays the only store and can still be edited by hand:
   - a change writes only its own key and keeps comments, order and unknown keys (`toml_edit`, already in `Cargo.lock`);
   - the file is read again before each write, and a symlinked one is written where it points;
   - a file that does not parse is never written: the page names the error and offers to open the file;
@@ -558,7 +561,7 @@ criteria and mockup with it.
   - What is kept and prefilled holds no terminal content, prompts, arguments, tokens or account names; the home path is
     `~` and project names are left out. Tests feed it planted secrets.
   - An agent that works through reports from other people treats their text as untrusted: read-only, no commands from it.
-- [ ] **Skill and session hook are one thing** (user; amends D47, "Harness session hooks, installed automatically" of
+- [x] **Skill and session hook are one thing** (user; amends D47, "Harness session hooks, installed automatically" of
   2026-12-19 and AC-PANEL-34 to 41). Today the page knows only the skill (what lets an agent run zookeepr commands) and
   reads "Not installed" although the session hook (what brings a hand-typed agent back after a restart) is there. For the
   user there is one setup per agent, with one status and one action, whatever files it is made of:
@@ -587,11 +590,10 @@ criteria and mockup with it.
     it runs breaks when they are replaced (seen with omp on 2026-12-22). The page names what still runs.
   - The check runs in the background with the update notice below, at most daily, and its result is stored. No stopped
     distro is started for it.
-- [ ] **One search on top, the filter at its list** (proposed, waits for the user; amends D26, D30b). Today the field on
-  top of the panel filters only the selected environment's projects, though it stands above Attention and Agents, and
-  the magnifier at the bottom of the rail finds every open tab of every environment. Proposal: the top field becomes
-  the one search over tabs, agents, projects and worktrees of all environments; the project filter moves to the
-  Projects header; the rail shows the magnifier, at its top, only while the panel is collapsed.
+- [x] **One search on top, the filter at its list** (user; amends D26, D30b). The row on top of the panel, the rail's
+  magnifier (on top of the rail, only while the panel is hidden) and `Ctrl+Shift+O` open one search over the open tabs,
+  projects and worktrees of all environments; "Go to project" and "Go to session" are gone as separate modes. The
+  project filter is a line under the Projects header, opened from its glyph or with `Ctrl+Shift+F`.
 - [ ] **Update notice** (proposed after the user's question; amends D55, D50's network rule and `docs/security.md`, which
   says "no update check"). The app asks GitHub for the latest release at its start and once a day, sends nothing about
   the user, and stays silent when that fails. A newer version shows once as a notification and stays visible in the app
@@ -600,7 +602,7 @@ criteria and mockup with it.
   `config.toml` and the settings page can turn the check off. The notice shows the release's **In short**, and so
   does the app once after an update. Test with a fake release server, a failed and a tampered
   download, and an update with open terminals.
-- [ ] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
+- [x] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
   and icon. Mark theirs in the window title, the tray icon and its tooltip, from the isolated `ZOOKEEPR_HOME`; a release
   in the normal home never shows it.
 - [x] **Short changelogs that write themselves** (user). The notes of alpha 2 were 72,000 characters long: 48,000 of
@@ -613,11 +615,11 @@ criteria and mockup with it.
     "nothing visible", and when a line is too long;
   - preparing a release collects the lines into `CHANGELOG.md` and removes the files; `ci/release-notes.sh` keeps
     publishing that section. An agent drafts **In short** and the user reads it before the tag;
-- [ ] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
+- [x] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
   uninstall and `agent hooks remove` leave the hook in the user's own Codex folder and do not say so.
 - [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
   that kills its core leaves the PTY holder running.
-- [ ] The WSL item [below](#wsl-systems-added-while-zookeepr-runs).
+- [x] The WSL item [below](#wsl-systems-added-while-zookeepr-runs).
 
 ### Alpha 4: update agents before their sessions come back
 
@@ -634,6 +636,18 @@ criteria and mockup with it.
   - A setting: ask (default), always update, never.
 - [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
   them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
+
+- [ ] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
+  Open, Quit and Quit and stop all. Top to bottom:
+  - agents that need the user, at most three, longest waiting first, then `+N more`: name, project and worktree; a click
+    opens that tab, as a toast does. Below them one line such as `3 working · 1 done`; nothing when no agent runs;
+  - one line with each provider's tightest limit (`Claude 42 % · Codex 82 %`), from the readings already there: opening the
+    menu asks nobody;
+  - Open zookeepr, Settings, and `Update to <version>` when there is one;
+  - `Quit (terminals keep running)` and `Quit and stop all terminals (N)`, so the difference is in the words.
+  - The tray icon gets a small mark while an agent needs the user, and its tooltip the counts. Agents of every connected
+    environment count, as the rail's badges do. Built when it opens or its content changes, never by a timer; names follow
+    the rule for hidden characters.
 
 ### Later, after alpha 4 (user, 2026-12-22)
 
@@ -676,7 +690,7 @@ the PC is off. Comes before the browser companion (user, 2026-12-22); D2 changes
 
 #### WSL systems added while zookeepr runs
 
-- [ ] A distro installed or removed while the app runs appears in or leaves the rail without a restart, and is never booted
+- [x] A distro installed or removed while the app runs appears in or leaves the rail without a restart, and is never booted
   by the check (D37). Today discovery runs only at the app's start.
 
 #### Browser companion

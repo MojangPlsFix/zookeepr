@@ -156,10 +156,14 @@ impl ConfirmView {
     }
 
     fn button(&self, button: Button, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let question = self.dialog.decline.is_some();
         let (id, label, ink) = match button {
             Button::Cancel | Button::Option => (
                 "dialog.btn:cancel",
-                SharedString::from(crate::vm::close::CANCEL),
+                self.dialog
+                    .decline
+                    .as_ref()
+                    .map_or(crate::vm::close::CANCEL.into(), |a| SharedString::from(a.label.clone())),
                 theme::FG,
             ),
             Button::Alternate => (
@@ -177,11 +181,11 @@ impl ConfirmView {
             Button::Confirm => (
                 "dialog.btn:action",
                 SharedString::from(self.dialog.confirm.clone()),
-                theme::ERROR.color,
+                if question { theme::FG } else { theme::ERROR.color },
             ),
         };
         let focused = self.state.focus() == button;
-        let ink = if focused && button != Button::Confirm {
+        let ink = if focused && (question || button != Button::Confirm) {
             theme::FG_STRONG
         } else {
             ink

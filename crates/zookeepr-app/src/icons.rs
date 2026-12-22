@@ -84,7 +84,7 @@ icons! {
     EnvUbuntu = "env_ubuntu", '\u{f31b}';
     EnvLinux = "env_linux", '\u{f17c}';
     EnvArch = "env_arch", '\u{f303}';
-    /// The rail's Go to session and the Custom icon search field.
+    /// The search (panel and rail) and the Custom icon search field.
     Search = "search", '\u{ea6d}';
     /// The panel filter field.
     Filter = "filter", '\u{eaf1}';

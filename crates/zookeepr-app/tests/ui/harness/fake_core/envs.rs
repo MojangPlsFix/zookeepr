@@ -23,6 +23,11 @@ pub fn config(distros: Vec<Distro>) -> AppConfig {
     config_over(MemConfig::default(), distros)
 }
 
+/// [`config`] over a `config.toml` that reads `text`.
+pub fn config_with(text: &str, distros: Vec<Distro>) -> AppConfig {
+    config_over(MemConfig::new(text), distros)
+}
+
 fn config_over(file: MemConfig, distros: Vec<Distro>) -> AppConfig {
     AppConfig::new(
         Box::new(file),

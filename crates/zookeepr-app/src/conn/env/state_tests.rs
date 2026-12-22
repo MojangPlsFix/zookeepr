@@ -229,3 +229,22 @@ fn set_launch_none_ends_the_link_and_leaves_nothing_to_deploy() {
     assert!(c.wire().is_none());
     assert_eq!(c.set_launch(None, 3), []);
 }
+
+/// AC-RAIL-23: an unregistered distro's connection keeps none of its lists, so one registered under the same name
+/// starts empty; the link number goes on, so an old link's queued items are never taken for a new one's.
+#[test]
+fn a_forgotten_environment_keeps_no_lists() {
+    let (mut c, link, _sent) = conn("wsl:Arch", "Arch");
+    let tab: TerminalInfo = serde_json::from_value(json!({
+        "id": "t_00000001", "title": "t", "env": "wsl:Arch", "cwd": "/home/u", "worktree": "/home/u",
+        "kind": "shell", "running": true, "persistence": "durable",
+    }))
+    .expect("tab");
+    c.seed(Vec::new(), Vec::new(), vec![tab]);
+    c.forget();
+    assert!(c.terminals.is_empty() && c.wire().is_none());
+    assert_eq!(c.state.phase(), Phase::NotDeployed);
+    assert_eq!(c.spec.launch, None);
+    let (tx, _rx) = mpsc::channel();
+    assert_eq!(c.adopt(Wire::new(tx), 0), link + 1);
+}

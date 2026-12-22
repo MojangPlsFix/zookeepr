@@ -58,14 +58,14 @@ fn assert_rail_hairline(shot: &Shot) {
     );
 }
 
-/// The chrome's hairlines: the rail's, the panel's edge, its head and filter, the Agents seam, the strip's bottom and
+/// The chrome's hairlines: the rail's, the panel's edge, its head and search row, the Agents seam, the strip's bottom and
 /// every tab's right edge.
 fn assert_hairlines(shot: &Shot) {
     assert_rail_hairline(shot);
     for (id, edge) in [
         ("panel", Edge::Right),
         ("panel.head", Edge::Bottom),
-        ("panel.filter", Edge::Bottom),
+        ("panel.search", Edge::Bottom),
         ("panel.agents", Edge::Top),
         ("tabs", Edge::Bottom),
     ] {

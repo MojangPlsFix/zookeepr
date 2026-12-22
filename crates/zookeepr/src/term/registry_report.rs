@@ -15,7 +15,8 @@ use super::{Info, lock, record, upsert};
 use crate::agent::harness::Harness;
 use crate::pty::Exit;
 use crate::resume;
-use crate::status::{self, Event, attention};
+use crate::status::attention::{self, Marks};
+use crate::status::{self, Event};
 
 /// A terminal's sink: input refusals, notifications and activity become events; the end, title and cwd update
 /// its record (published as an `upsert`).
@@ -64,12 +65,13 @@ impl Report {
         info.prompt_back = returned(event, info.prompt_back);
         let shell = info.kind == TerminalKind::Shell;
         let Info {
-            status,
-            attention_ms,
-            harness,
-            ..
+            status, marks, harness, ..
         } = &mut *info;
-        let applied = attention::apply(status, event, true, || self.host.watched(terminal), attention_ms, now);
+        let held = marks.unread_hold;
+        let applied = attention::apply(status, event, true, || self.host.watched(terminal), marks, now);
+        if held && !marks.unread_hold {
+            store_release(&*self.records, terminal);
+        }
         let harness = shell.then(|| shell_harness(event, status.app.as_deref(), harness.as_deref()));
         let settled = harness
             .as_ref()
@@ -126,6 +128,10 @@ impl Report {
             info.state = Some(TermState::Pending);
             info.harness = None;
             info.typed = None;
+            info.marks = Marks {
+                attention_ms: info.marks.attention_ms,
+                ..Marks::default()
+            };
             info.status = status;
             if !info.removed {
                 status_changed(terminal, &info.status, &*self.host, &*self.records);
@@ -160,6 +166,8 @@ pub(super) fn to_shell(rec: &mut TerminalRec, now_ms: u64) {
     rec.retry = None;
     rec.session_ambiguous = false;
     rec.typed_agent = None;
+    rec.quiet = false;
+    rec.unread_hold = false;
     status::lost(&mut rec.status, now_ms);
 }
 
@@ -192,10 +200,20 @@ pub(super) fn settle(status: &mut AgentStatus, prompt: bool, harness: Option<&st
     status::agent_gone(prompt, harness.is_some(), names) && status::forget_agent(status, now_ms)
 }
 
-/// Terminal `id`'s latest result was looked at (D39) at `now_ms`; a shell tab whose agent is gone (its prompt
-/// returned since the report, [`returned`]) then drops its status ([`settle`]). Returns whether `info.status`
-/// changed.
+/// Clears terminal `id`'s held "unread" mark in its record.
+pub(super) fn store_release(records: &dyn Records, id: &TerminalId) {
+    if let Err(err) = records.update(id, &mut |rec| rec.unread_hold = false) {
+        tracing::warn!(terminal = %id, error = %err.message, "cannot release the unread mark");
+    }
+}
+
+/// Terminal `id`'s latest result was looked at (D39) at `now_ms`, unless it is marked unread and its tab was not
+/// left since; a shell tab whose agent is gone (its prompt returned since the report, [`returned`]) then drops its
+/// status ([`settle`]). Returns whether `info.status` changed.
 pub(super) fn seen(info: &mut Info, now_ms: u64) -> bool {
+    if info.marks.unread_hold {
+        return false;
+    }
     let seen = status::apply(&mut info.status, Event::Seen, true, now_ms);
     let shell = info.kind == TerminalKind::Shell;
     let settled = shell && settle(&mut info.status, info.prompt_back, info.harness.as_deref(), now_ms);
@@ -383,7 +401,7 @@ mod tests {
             removed: false,
             flush: None,
             status,
-            attention_ms: None,
+            marks: Marks::default(),
             last_active_ms: 0,
             typed: None,
             prompt_back: false,
