@@ -636,6 +636,9 @@ criteria and mockup with it.
   plain URLs, also across wrapped rows, `http` and `https` only. Moves "plain-URL detection" out of "Deferred past v1".
 - [ ] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
   (libghostty-vt's search, in the bindings but not wrapped yet). Its key is chosen with the search on top.
+- [ ] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
+  built-in ones and to the palette, for example lazygit or an agent zookeepr does not know. App only: `terminal.new` takes
+  an `argv` already. It adds no harness and no resume command (D4); a program that reports OSC 7501 gets a status.
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 
