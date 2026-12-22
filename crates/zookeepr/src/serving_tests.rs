@@ -245,3 +245,25 @@ fn the_collector_is_told_the_version_dir_the_pointer_names() {
     install(&rig.root, &outside).unwrap();
     assert_eq!(version_dir(&rig.root, &core), None);
 }
+
+#[test]
+fn a_publish_that_fails_leaves_nothing_behind() {
+    let rig = Rig::new();
+    let before = fs::read_dir(&rig.root).unwrap().count();
+    install(&rig.root, &rig.root.join("no-such-build")).unwrap_err();
+    assert_eq!(fs::read_dir(&rig.root).unwrap().count(), before);
+}
+
+/// A file system without permissions takes the change and ignores it; a link does the same for its own mode.
+#[cfg(unix)]
+#[test]
+fn a_dir_that_does_not_become_private_is_an_error() {
+    let rig = Rig::new();
+    let (dir, link) = (rig.root.join("d"), rig.root.join("l"));
+    fs::create_dir(&dir).unwrap();
+    make_private(&dir).unwrap();
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    let err = make_private(&link).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert!(err.to_string().contains(rig.root.to_str().unwrap()), "{err}");
+}

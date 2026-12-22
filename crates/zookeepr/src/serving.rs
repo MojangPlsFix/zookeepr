@@ -125,6 +125,22 @@ fn point(bin: &Path, target: &str) -> io::Result<()> {
     rename_over(&tmp, &bin.join(POINTER))
 }
 
+/// Makes `dir` private to this user. An error where that has no effect (a Windows drive in a WSL distro): the copy
+/// would refuse to run there ([`forward`]), so the core says it at its start.
+fn make_private(dir: &Path) -> io::Result<()> {
+    platform::sys_private_dir(dir)?;
+    if private(dir) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!(
+            "{} cannot hold files private to you: keep zookeepr's state on a file system with permissions",
+            dir.parent().unwrap_or(dir).display()
+        ),
+    ))
+}
+
 /// Makes [`exe`] run `serving`, the executable of the core about to serve; a crash on the way leaves what was there
 /// working. An error, and nothing removed, when [`dir`] holds something that is not zookeepr's. Only the holder of
 /// `core.lock` calls this.
@@ -139,13 +155,17 @@ pub fn install(state: &Path, serving: &Path) -> io::Result<()> {
     let found = found(&bin)?;
     sweep(state);
     if matches!(found, Found::Ours) && exe(state).is_file() {
-        platform::sys_private_dir(&bin)?;
+        make_private(&bin)?;
         return point(&bin, target);
     }
     let staging = state.join(format!("{STAGING}{}", copy::unique_suffix()));
-    copy::fill(&staging, serving)?;
-    platform::sys_private_dir(&staging)?;
-    point(&staging, target)?;
+    copy::fill(&staging, serving)
+        .and_then(|_| make_private(&staging))
+        .and_then(|()| point(&staging, target))
+        .inspect_err(|_| {
+            // Just made here under a name of its own.
+            let _ = fs::remove_dir_all(&staging);
+        })?;
     match found {
         Found::Nothing => {}
         Found::Empty => fs::remove_dir(&bin)?,
