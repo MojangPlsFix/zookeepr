@@ -599,8 +599,8 @@ criteria and mockup with it.
 - [ ] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
   and icon. Mark theirs in the window title, the tray icon and its tooltip, from the isolated `ZOOKEEPR_HOME`; a release
   in the normal home never shows it.
-- [ ] **Short changelogs that write themselves** (user). The notes of alpha 2 were 72,000 characters long, most of it the
-  test report `ci/release-gate.py` appends. From alpha 3:
+- [ ] **Short changelogs that write themselves** (user). The notes of alpha 2 were 72,000 characters long: 48,000 of
+  changelog and the test report `ci/release-gate.py` appends. From alpha 3:
   - the notes carry one line on the tests with a link and any waiver; the full report is an artifact of the run;
   - a release starts with **In short**: at most six lines in plain words, plus what the user has to do, if anything. Then
     New, Changed and Fixed, one line per change, without file names, criteria or internals; details belong in the docs;

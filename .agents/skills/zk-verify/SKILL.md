@@ -51,5 +51,5 @@ variables with `zookeepr_testkit::outside_terminal`.
 2. `just precheck` is green and `just mutants-diff` shows zero missed mutants.
 3. Integration suites and journeys covering the touched area pass, and journey steps cite their AC ids.
 4. UI tasks: `just ui-test` passes and the `just ui-report` side-by-side is checked; put its path in the summary.
-5. User-visible changes are in `CHANGELOG.md`.
+5. User-visible changes have their line in `changes/`.
 6. `human-pending` criteria and `advisory` goldens are listed in the summary; neither counts as passed.
