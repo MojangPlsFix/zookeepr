@@ -1,15 +1,16 @@
-//! The usage detail popover (M4.U6, D51, R12; `layout-c3.html` `.pop`): opened from a rail usage button, it lists
-//! every selected-environment provider with its account, each window's value and reset text, the last update
-//! and the ↻ reload. Its bottom edge aligns with its trigger's, right of the rail (AC-USAGE-01).
+//! The usage detail popover (M4.U6, D51, R12; `layout-c3.html` `.pop`): one provider's, opened from its rail
+//! button. The head has its icon and name, the age of the reading and the ↻ reload; then the account, then each
+//! window's label, value and reset text over a thin bar. Its bottom edge aligns with its trigger's, right of the
+//! rail (AC-USAGE-01).
 //!
-//! Paints only: the rows are `vm::usage::Popover`, the anchor comes from the root. Keyboard: ↻ is the focus stop
+//! Paints only: the content is `vm::usage::Popover`, the anchor comes from the root. Keyboard: ↻ is the focus stop
 //! (focused on open); Enter or Space on it reloads; Escape, like a click outside, dismisses it and the root
 //! returns focus to the trigger (AC-USAGE-09). The view emits [`PopoverEvent`]s.
 
 use gpui::{
     AppContext as _, ClickEvent, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use zookeepr_proto::usage::Tone as Level;
 
@@ -23,7 +24,7 @@ use crate::ui::{
     theme::{self, Color, RowState},
 };
 use crate::vm::rail::{Tooltip, WIDTH as RAIL_WIDTH};
-use crate::vm::usage::{Block, Body, Line, Popover, provider_icon, provider_id, provider_name};
+use crate::vm::usage::{Body, Line, Popover, provider_icon, provider_id, provider_name};
 
 // `ui-spec [metrics.popover]` and `[metrics.rail] popover_gap` (logical px).
 pub const USAGE_WIDTH: f32 = 320.0;
@@ -31,6 +32,9 @@ pub const PADDING: f32 = 12.0;
 pub const SECTION_GAP: f32 = 12.0;
 pub const HEADER_HEIGHT: f32 = 24.0;
 pub const ROW_HEIGHT: f32 = 24.0;
+pub const ACCOUNT_HEIGHT: f32 = 16.0;
+pub const BAR_HEIGHT: f32 = 4.0;
+pub const WINDOW_GAP: f32 = 8.0;
 pub const LINE_INDENT: f32 = 22.0;
 pub const VALUE_COLUMN: f32 = 40.0;
 pub const RESET_COLUMN: f32 = 112.0;
@@ -41,7 +45,7 @@ pub const LEFT: f32 = RAIL_WIDTH + theme::HAIRLINE + RAIL_GAP;
 const HEADER_PULL: f32 = 4.0;
 /// Title-row and header gaps (`gap: 8px`).
 const ROW_GAP: f32 = 8.0;
-/// `type.roles`: `popover_title` 13/500, `usage_value` 13, `usage_reset`, `time` and `secondary` 12.
+/// `type.roles`: `popover_title` 13/500 (the provider name), `usage_value` 13, `usage_reset`, `time` and `secondary` 12.
 const TITLE_SIZE: f32 = 13.0;
 const VALUE_SIZE: f32 = 13.0;
 const SMALL_SIZE: f32 = 12.0;
@@ -49,8 +53,7 @@ const PROVIDER_ICON: f32 = 14.0;
 /// The ↻ tool (`.tool`, 24 px square) and its glyph.
 const TOOL: f32 = 24.0;
 const TOOL_ICON: f32 = 16.0;
-/// `copy.usage_title`, `copy.tooltip_refresh`.
-pub const TITLE: &str = "Usage";
+/// `copy.tooltip_refresh`.
 pub const TOOLTIP_REFRESH: &str = "Refresh";
 
 /// What the popover asks the root to do.
@@ -58,8 +61,10 @@ pub const TOOLTIP_REFRESH: &str = "Refresh";
 pub enum PopoverEvent {
     /// ↻: `usage.refresh`.
     Refresh,
-    /// Escape or a click outside.
+    /// Escape.
     Dismiss,
+    /// A mouse press outside, at this window position.
+    PressedOutside(Point<Pixels>),
 }
 
 pub struct UsagePopover {
@@ -84,7 +89,7 @@ impl UsagePopover {
         &self.model
     }
 
-    /// New rows or a new anchor (readings changed, the clock moved, the rail grew).
+    /// New content or a new anchor (readings changed, the clock moved, the rail grew).
     pub fn update(&mut self, model: Popover, bottom: f32, cx: &mut Context<Self>) {
         if self.model != model || self.bottom != bottom {
             self.model = model;
@@ -156,6 +161,8 @@ impl UsagePopover {
                 };
                 cx.new(|_| RailTooltip(tip)).into()
             });
+        let provider = self.model.provider;
+        let id = provider_id(provider);
         div()
             .flex_none()
             .h(px(HEADER_HEIGHT))
@@ -165,12 +172,17 @@ impl UsagePopover {
             .items_center()
             .gap(px(ROW_GAP))
             .child(ui_id(
+                icon(provider_icon(provider), PROVIDER_ICON, theme::FG),
+                format!("usage.popover.icon:{id}"),
+            ))
+            .child(ui_id(
                 div()
+                    .flex_none()
                     .font(ui_font(500))
                     .text_size(px(TITLE_SIZE))
                     .text_color(theme::FG_STRONG)
-                    .child(TITLE),
-                "usage.popover.title",
+                    .child(provider_name(provider)),
+                format!("usage.popover.name:{id}"),
             ))
             .child(div().flex_1())
             .child(ui_id(
@@ -198,60 +210,58 @@ fn level_color(level: Level) -> Color {
     }
 }
 
-fn block(block: &Block) -> impl IntoElement {
-    let id = provider_id(block.provider);
-    let title = div()
-        .flex_none()
-        .h(px(ROW_HEIGHT))
-        .flex()
-        .items_center()
-        .gap(px(ROW_GAP))
-        .text_color(theme::FG)
-        .child(ui_id(
-            icon(provider_icon(block.provider), PROVIDER_ICON, theme::FG),
-            format!("usage.popover.icon:{id}"),
-        ))
-        .child(ui_id(
-            div().flex_none().child(provider_name(block.provider)),
-            format!("usage.popover.name:{id}"),
-        ))
-        .child(div().flex_1())
-        .children(block.account.clone().map(|account| {
-            ui_id(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(SMALL_SIZE))
-                    .text_color(theme::MUTED)
-                    .child(account),
-                format!("usage.popover.account:{id}"),
-            )
-        }));
-    let body: Vec<gpui::AnyElement> = match &block.body {
-        Body::Lines(lines) => lines
-            .iter()
-            .enumerate()
-            .map(|(i, line)| window_line(id, i, line).into_any_element())
-            .collect(),
-        Body::Reason(reason) => vec![
-            ui_id(
-                div()
-                    .min_h(px(ROW_HEIGHT))
-                    .pl(px(LINE_INDENT))
-                    .flex()
-                    .items_center()
-                    .text_size(px(SMALL_SIZE))
-                    .text_color(theme::MUTED)
-                    .child(reason.clone()),
-                format!("usage.popover.reason:{id}"),
-            )
+/// The bar's fill: neutral below the warn threshold, else the value's colour.
+fn bar_color(level: Level) -> Color {
+    match level {
+        Level::Normal => theme::MUTED,
+        Level::Warn | Level::Critical => level_color(level),
+    }
+}
+
+/// The account line and the windows, or the error's reason.
+fn content(model: &Popover) -> impl IntoElement {
+    let id = provider_id(model.provider);
+    let account = model.account.clone().map(|account| {
+        ui_id(
+            div()
+                .h(px(ACCOUNT_HEIGHT))
+                .pl(px(LINE_INDENT))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(SMALL_SIZE))
+                .text_color(theme::MUTED)
+                .child(account),
+            format!("usage.popover.account:{id}"),
+        )
+    });
+    let body = match &model.body {
+        Body::Lines(lines) => div()
+            .flex()
+            .flex_col()
+            .gap(px(WINDOW_GAP))
+            .children(lines.iter().enumerate().map(|(i, line)| window_line(id, i, line)))
             .into_any_element(),
-        ],
+        Body::Reason(reason) => ui_id(
+            div()
+                .min_h(px(ROW_HEIGHT))
+                .pl(px(LINE_INDENT))
+                .flex()
+                .items_center()
+                .text_size(px(SMALL_SIZE))
+                .text_color(theme::MUTED)
+                .child(reason.clone()),
+            format!("usage.popover.reason:{id}"),
+        )
+        .into_any_element(),
     };
     ui_id(
-        div().flex().flex_col().child(title).children(body),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(WINDOW_GAP))
+            .children(account)
+            .child(body),
         format!("usage.popover.provider:{id}"),
     )
 }
@@ -260,11 +270,10 @@ fn window_line(id: &str, i: usize, line: &Line) -> impl IntoElement {
     // The reset text continues the value's clause (`42% resets in 38m`, the lowercase of layout-c3): drawn with
     // its leading space like the other sentences drawn in pieces. Right-aligned, the space shows nothing.
     let reset = line.reset.as_ref().map(|r| format!(" {r}")).unwrap_or_default();
-    ui_id(
+    let row = ui_id(
         div()
             .flex_none()
             .h(px(ROW_HEIGHT))
-            .pl(px(LINE_INDENT))
             .flex()
             .items_center()
             .child(ui_id(
@@ -299,7 +308,27 @@ fn window_line(id: &str, i: usize, line: &Line) -> impl IntoElement {
                 )),
             ),
         format!("usage.popover.line:{id}:{i}"),
-    )
+    );
+    // Decoration only: no focus stop and no name, the value beside the label is the text.
+    let fill = (line.fill > 0).then(|| {
+        div().h_full().w(relative(f32::from(line.fill) / 100.0)).child(ui_id(
+            div()
+                .size_full()
+                .rounded(px(theme::RADIUS_MAX))
+                .bg(bar_color(line.tone)),
+            format!("usage.popover.fill:{id}:{i}"),
+        ))
+    });
+    let bar = ui_id(
+        div()
+            .h(px(BAR_HEIGHT))
+            .w_full()
+            .rounded(px(theme::RADIUS_MAX))
+            .bg(theme::LINE)
+            .children(fill),
+        format!("usage.popover.bar:{id}:{i}"),
+    );
+    div().flex().flex_col().pl(px(LINE_INDENT)).child(row).child(bar)
 }
 
 impl Render for UsagePopover {
@@ -319,7 +348,9 @@ impl Render for UsagePopover {
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(400))
             .occlude()
-            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PopoverEvent::Dismiss)))
+            .on_mouse_down_out(cx.listener(|_, event: &MouseDownEvent, _, cx| {
+                cx.emit(PopoverEvent::PressedOutside(event.position));
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
@@ -328,7 +359,7 @@ impl Render for UsagePopover {
                 }
             }))
             .child(header)
-            .children(self.model.blocks.iter().map(block))
+            .child(content(&self.model))
             .hairline_frame(theme::LINE_STRONG, window);
         ui_id(pop, "usage.popover")
     }

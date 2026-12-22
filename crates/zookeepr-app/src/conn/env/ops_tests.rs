@@ -1,5 +1,7 @@
 //! Worktree, project and usage operations over a live connection: replies, `op` progress and refusals.
 
+use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
 use zookeepr_proto::worktree::WORKTREE_REMOVE;
 
 use super::*;

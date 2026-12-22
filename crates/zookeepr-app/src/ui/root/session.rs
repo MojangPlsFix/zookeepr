@@ -702,7 +702,7 @@ impl RootView {
                 .collect(),
             blocked: self.blocked_per_env(),
             done: self.done_per_env(),
-            usage: self.usage_inputs(),
+            usage: self.usage_inputs(cx),
             host: super::native_host(cx),
         };
         let model = RailModel::build(&input);

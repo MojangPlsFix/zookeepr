@@ -211,6 +211,7 @@ harness_icon_margin = 8     # c3:90 (agents rows)
 time_padding = 8            # c3:91
 
 [metrics.strip]
+tooltip_max_width = 360     # user 2026-12-22: the tab tooltip wraps here (AC-TABS-28)
 height = 32                 # R7; PLAN §Tab strip; c3:95 (hairline at y = 31 shared with the panel head)
 tab_padding_x = 12          # c3:96
 tab_gap = 8                 # c3:96
@@ -260,7 +261,9 @@ padding = 12                # R12; c3:114
 section_gap = 12            # R12; c3:114 gap 12px
 usage_width = 320           # c3:114
 header_height = 24          # c3:115
-provider_row_height = 24    # c3:118
+account_height = 16         # user 2026-12-22: the account line under the popover head
+bar_height = 4              # user 2026-12-22: each window's bar, under its line
+window_gap = 8              # user 2026-12-22: between windows, and between the account and the first
 line_height = 24            # c3:120
 line_indent = 22            # c3:120 (14 px icon + 8 px gap)
 value_column = 40           # c3:120
@@ -538,6 +541,7 @@ config_hidden_key = "hidden"              # `[environments] hidden = ["wsl:Arch"
 tab_min_width = 88               # R7; PLAN §Tab strip
 tab_max_width = 200              # R7; PLAN §Tab strip
 tab_title_max_chars = 40         # PLAN §Tab strip "sanitized OSC title … ≤ 40 chars"
+tab_tooltip_title_max_chars = 200  # user 2026-12-22: the tab tooltip shows the longer title (AC-TABS-28)
 attention_max_rows = 2           # M3.U2 "at most 2 visible rows plus a +N entry"
 agents_max_height_fraction = 0.40  # M3.U1 "40 % height cap + scroll"
 projects_min_visible_rows = 3    # approved by the user 2026-12-14: M3.U2 minimum PROJECTS area under the default caps; once a splitter stored a cap Projects gives down to its header (user 2026-12-17)
@@ -718,7 +722,6 @@ tooltip_close = "Close"                        # c3:399
 tooltip_reset_zoom = "Reset zoom  Ctrl+0"      # user 2026-12-17: the terminal zoom label's hover text, chord after two spaces as every R15 tooltip (AC-TABS-26)
 zoom_label = "{percent}%"                      # user 2026-12-17: the terminal zoom label while the level is not 100 % (AC-TABS-26)
 zoom_pill = "Zoom {percent}%"                  # user 2026-12-17: the pill after each terminal zoom change (AC-TERM-12)
-usage_title = "Usage"                          # R12; c3:411
 usage_ago_fixture = "3m ago"                   # R12; c3:411
 usage_rows = ["5-hour", "Weekly", "Weekly · Sonnet", "Premium requests"]   # DESIGN-NOTES layout-c2 fix 12; c3:405-408
 modal_edit_project = "Edit project"            # R6; c3:474

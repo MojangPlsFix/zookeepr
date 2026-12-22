@@ -253,8 +253,9 @@ fn bound(scenario: &str) -> Vec<String> {
         "c3-collapsed" => vec![],
         "c3-usage" => {
             let mut v = tree();
-            v.extend(["usage_title", "usage_ago_fixture"].map(copy));
-            v.extend(copy_list("usage_rows"));
+            v.push(copy("usage_ago_fixture"));
+            // Claude's windows; `Premium requests` is in Copilot's own popover (AC-USAGE-06).
+            v.extend(copy_list("usage_rows").into_iter().take(3));
             v
         }
         "c3-rename" => {

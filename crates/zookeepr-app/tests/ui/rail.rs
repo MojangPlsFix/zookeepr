@@ -61,6 +61,7 @@ fn usage(provider: Provider, reading: UsageReading, tooltip: &str) -> UsageInput
             title: tooltip.into(),
             note: None,
         },
+        remaining: false,
         open: false,
     }
 }

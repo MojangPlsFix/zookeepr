@@ -1195,3 +1195,12 @@ job blocks the release.
   current ones and the harnesses' default ones, and names each folder it changed, could not change, or left to another
   instance; a folder it could not change stays on record for the next run (agent). A read-only config file is not
   rewritten, at install or removal (agent).
+- **One provider per usage popover, with bars** **[user]** (amends D51, AC-USAGE-01 to 13): a provider's rail icon
+  opens its popover alone (icon, name, age, ↻, then account and windows; no "Usage" title); another icon switches to it,
+  the same one closes it. Each window has a 4 px bar: `colors.line` track, `muted` fill below 80 %, the blocked colour
+  from 80 %, the error colour from 90 %; an error shows no bar; no animation. With `[usage] show_remaining` bars and
+  numbers show what is left, in the tone of the used share (agent: the account gets its own line; the rail, its tooltip
+  and short line follow `show_remaining` too, which nothing did before). AC-USAGE-14, 15.
+- **Tab tooltip** **[user]**: hovering a tab (not its glyph or close button) shows the whole title, cleaned as in the
+  strip but cut at 200 characters, over `project › worktree`; the strip is unchanged (agent: wraps at 360 px).
+  AC-TABS-28.

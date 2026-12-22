@@ -219,7 +219,7 @@ impl RootView {
             }
             RailAction::Leave => self.focus_terminal(window, cx),
             RailAction::OpenSearch => self.open_go_to_session(window, cx),
-            RailAction::OpenUsage(provider) => self.open_usage(provider, window, cx),
+            RailAction::OpenUsage(provider) => self.toggle_usage(provider, window, cx),
         }
     }
 
