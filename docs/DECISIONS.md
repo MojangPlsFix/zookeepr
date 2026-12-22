@@ -1143,12 +1143,8 @@ job blocks the release.
 - **Release notes are short** **[user]**: they start with "In short", at most six plain bullets, then one line per change
   (AC-BUILD-30, AC-PKG-06). Changes collect as one file each in `changes/`, so parallel branches never conflict in
   `CHANGELOG.md` (agent). The test report is no longer part of the notes; a pre-release still says what was not tested.
-- **Claude usage is asked from Claude Code itself** **[user, after T3 Code]** (amends D48, D50, D51). The core starts the
-  user's installed `claude` without a prompt and asks it over its stream-json control channel (`initialize`, then
-  `get_usage` with `skipBehaviors`), as T3 Code does through the Agent SDK. Claude Code uses and renews its own login;
-  zookeepr no longer reads `.credentials.json` and no longer calls `/api/oauth/usage`. Reason:
-  https://code.claude.com/docs/en/legal-and-compliance (read 2026-12-22) says developers may not "collect, store, or
-  intermediate" Claude sign-ins. It stays on by default, with the same schedule and `[usage.claude] poll` as its switch
-  (user). Tried once on Linux with 2.1.355: answered in 0.7 s with the 5-hour, weekly and per-model windows, about 160 MB
-  while it ran, no session written. Anthropic calls the request experimental, so the status line stays the first source,
-  and an answer that is missing or changed shape means "status line only", never a return to the direct call.
+- **Claude usage stays as it is** **[user]**: status line first, plus polling with the saved login, on by default as in Orca
+  (confirms D48, D50, D51). Checked 2026-12-22: https://code.claude.com/docs/en/legal-and-compliance says developers may not
+  "collect, store, or intermediate" Claude sign-ins, and `/api/oauth/usage` is undocumented, so this is a grey area; no
+  report of a ban for reading usage was found. `[usage.claude] poll = false` stops it, the reload button included. The
+  alternative, asking the installed Claude Code (`IDEAS.md`), was tried and not taken.

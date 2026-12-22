@@ -516,10 +516,6 @@ criteria and mockup with it.
   neutral below 80 %, the blocked colour from 80 %, the error colour from 90 %, as the values today. With
   `show_remaining` the bar shows what is left, like the number. No animation; the number stays, so the bar is never the
   only cue.
-- [ ] **Ask Claude Code for its usage** (user; DECISIONS 2026-12-22). The core asks the installed `claude` over its control
-  channel instead of calling Anthropic with the saved login. The direct call and the credential read go away. Look at the
-  same for Codex: `codex app-server` with `account/rateLimits/read`, which T3 Code uses (D48 ruled it out because it may
-  renew the login; Codex renewing its own is the point here).
 - [ ] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
   The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
   with the same cleaning. The status glyph and the close button keep their own tooltips.
