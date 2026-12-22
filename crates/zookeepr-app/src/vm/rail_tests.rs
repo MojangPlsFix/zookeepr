@@ -53,6 +53,7 @@ fn usage(provider: Provider, reading: UsageReading) -> UsageInput {
         reading,
         short: None,
         tooltip: Tooltip::plain(&format!("{} tooltip", provider_id(provider))),
+        remaining: false,
         open: false,
     }
 }

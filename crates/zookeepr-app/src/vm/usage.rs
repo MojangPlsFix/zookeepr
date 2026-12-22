@@ -5,14 +5,15 @@
 //! selected environment's store, so another environment's reading is never shown (D49, AC-RAIL-09).
 //!
 //! From a store this builds the rail buttons ([`rail_inputs`]: icon, most-constrained percentage, tooltip), the
-//! short window line (`5h 42% · wk 18%`, shown instead of the percentage where it fits) and the detail popover
-//! ([`popover`]: every window with its reset text, the account and the last update). Rules:
+//! short window line (`5h 42% · wk 18%`, shown instead of the percentage where it fits) and one provider's detail
+//! popover ([`popover`]: its account, last update and every window with its value, bar and reset text). Rules:
 //! - A provider has a button when its reading has windows, or is an error the user can act on. Nothing is shown
 //!   while a provider is unavailable here (signed out, no subscription, no `gh`): first run shows nothing
 //!   (AC-RAIL-10, `s-usage-none`).
 //! - An error hides every value: icon only in the rail, the reason in its tooltip and on its popover line
 //!   (D51, AC-RAIL-11, AC-USAGE-10).
 //! - Values round to whole percent; ≥ 80 % warns, ≥ 90 % is critical (D51, [`crate::vm::rail::usage_tone`]).
+//!   With `[usage] show_remaining` every number and bar shows what is left; the tone stays that of the used share.
 //! - Times are injected: `now_ms` from the app's clock, the local UTC offset at an instant from `ui::clock`.
 //!
 //! No `gpui` import: `ui/rail.rs` and `ui/usage_popover.rs` paint these.
@@ -22,7 +23,7 @@ use zookeepr_proto::usage::{self, Failure, Provider, Reading, RefreshResult, Sta
 use crate::icons::Icon;
 
 use super::new_worktree::age;
-use super::rail::{Tooltip, UsageInput, UsageReading};
+use super::rail::{Tooltip, USAGE_BUTTON_WIDTH, UsageInput, UsageReading, WIDTH as RAIL_WIDTH};
 
 /// Average advance of a rail value character (`type.roles.rail_usage_value`, 11 px Geist, tabular digits), for
 /// deciding whether the short line fits.
@@ -147,6 +148,11 @@ pub fn percent(window: &Window) -> u8 {
     window.used_pct.round().clamp(0.0, 100.0) as u8
 }
 
+/// The percentage a surface shows for `used`: with `[usage] show_remaining`, what is left of it.
+pub fn shown_percent(used: u8, remaining: bool) -> u8 {
+    if remaining { 100u8.saturating_sub(used) } else { used }
+}
+
 /// The popover label (`copy.usage_rows`): `5-hour`, `Weekly`, `Weekly · Sonnet`, `Premium requests`.
 pub fn window_label(kind: &WinKind) -> String {
     match kind {
@@ -228,10 +234,10 @@ fn summary(reading: &Reading) -> Vec<&Window> {
 }
 
 /// The short window line (D51): `5h 42% · wk 18%`.
-pub fn short_line(reading: &Reading) -> String {
+pub fn short_line(reading: &Reading, remaining: bool) -> String {
     summary(reading)
         .iter()
-        .map(|w| format!("{} {}%", short_label(&w.kind), percent(w)))
+        .map(|w| format!("{} {}%", short_label(&w.kind), shown_percent(percent(w), remaining)))
         .collect::<Vec<_>>()
         .join(" · ")
 }
@@ -243,10 +249,13 @@ pub fn fits(text: &str, room: f32) -> bool {
 }
 
 /// The tooltip line of a reading with values (AC-RAIL-18): `Claude: 5-hour 42% · weekly 18%`.
-fn summary_tooltip(reading: &Reading) -> String {
+fn summary_tooltip(reading: &Reading, remaining: bool) -> String {
     let windows: Vec<String> = summary(reading)
         .iter()
-        .map(|w| format!("{} {}%", in_sentence(&window_label(&w.kind)), percent(w)))
+        .map(|w| {
+            let value = shown_percent(percent(w), remaining);
+            format!("{} {value}%", in_sentence(&window_label(&w.kind)))
+        })
         .collect();
     format!("{}: {}", provider_name(reading.provider), windows.join(" · "))
 }
@@ -273,19 +282,20 @@ pub fn reason(reading: &Reading) -> String {
 }
 
 /// The rail's usage buttons for one environment's readings (claude, codex, copilot); `open` is the provider
-/// whose popover is open (AC-RAIL-12).
-pub fn rail_inputs(readings: &[Reading], open: Option<Provider>) -> Vec<UsageInput> {
+/// whose popover is open (AC-RAIL-12), `remaining` is `[usage] show_remaining`.
+pub fn rail_inputs(readings: &[Reading], open: Option<Provider>, remaining: bool) -> Vec<UsageInput> {
     shown_readings(readings)
         .into_iter()
         .map(|shown| match shown {
             Shown::Values(reading) => UsageInput {
                 provider: reading.provider,
                 reading: UsageReading::Percent(usage::headline(reading).map_or(0, percent)),
-                short: Some(short_line(reading)),
+                short: Some(short_line(reading, remaining)),
                 tooltip: Tooltip {
-                    title: summary_tooltip(reading),
+                    title: summary_tooltip(reading, remaining),
                     note: None,
                 },
+                remaining,
                 open: open == Some(reading.provider),
             },
             Shown::Error(reading) => UsageInput {
@@ -296,26 +306,21 @@ pub fn rail_inputs(readings: &[Reading], open: Option<Provider>) -> Vec<UsageInp
                     title: format!("{}: {}", provider_name(reading.provider), reason(reading)),
                     note: reading.message.as_deref().map(str::to_owned),
                 },
+                remaining,
                 open: open == Some(reading.provider),
             },
         })
         .collect()
 }
 
-/// The detail popover (R12, D51, AC-USAGE-02/04/06/10).
+/// One provider's detail popover (R12, D51, AC-USAGE-02/04/06/10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Popover {
-    /// `3m ago`: the age of the newest check.
-    pub ago: String,
-    pub blocks: Vec<Block>,
-}
-
-/// One provider's block: its title row and its lines.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Block {
     pub provider: Provider,
-    /// The account name (email, login), right-aligned in the title row.
+    /// The account name (email, login), on its own line under the head.
     pub account: Option<String>,
+    /// `3m ago`: the age of the reading's last check.
+    pub ago: String,
     pub body: Body,
 }
 
@@ -327,18 +332,21 @@ pub enum Body {
     Reason(String),
 }
 
-/// One window line: label, value, reset text.
+/// One window line: label, value, reset text and bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub label: String,
     /// `42%`.
     pub value: String,
+    /// The bar's width, 0–100: the number in `value`.
+    pub fill: u8,
+    /// The tone of the used share, for the value and the bar.
     pub tone: usage::Tone,
     /// `resets in 2h 13m`; `None` when the provider gives no reset time.
     pub reset: Option<String>,
 }
 
-/// The account a block names: the label the core read (email), else Copilot's login (`host:login` key).
+/// The account a popover names: the label the core read (email), else Copilot's login (`host:login` key).
 fn account(reading: &Reading) -> Option<String> {
     if let Some(label) = &reading.account_label {
         return Some(label.to_string());
@@ -347,48 +355,58 @@ fn account(reading: &Reading) -> Option<String> {
     (reading.provider == Provider::Copilot).then(|| key.0.rsplit(':').next().unwrap_or(&key.0).to_owned())
 }
 
-/// The popover for one environment's readings at `now_ms`; `offset_s` gives the local UTC offset (seconds) at a
-/// unix ms. `None` when no provider shows.
-pub fn popover(readings: &[Reading], now_ms: i64, offset_s: &dyn Fn(i64) -> i32) -> Option<Popover> {
-    let shown = shown_readings(readings);
-    let checked = shown
-        .iter()
-        .map(|s| match s {
-            Shown::Values(r) | Shown::Error(r) => r.checked_at_ms,
-        })
-        .max()?;
-    let blocks = shown
-        .iter()
-        .map(|s| match s {
-            Shown::Values(reading) => Block {
-                provider: reading.provider,
-                account: account(reading),
-                body: Body::Lines(
-                    ordered(reading)
-                        .into_iter()
-                        .map(|w| {
-                            let value = percent(w);
-                            Line {
-                                label: window_label(&w.kind),
-                                value: format!("{value}%"),
-                                tone: usage::tone(f32::from(value)),
-                                reset: w.resets_at_ms.map(|at| reset_text(now_ms, at, offset_s(at))),
-                            }
-                        })
-                        .collect(),
-                ),
-            },
-            Shown::Error(reading) => Block {
-                provider: reading.provider,
-                account: account(reading),
-                body: Body::Reason(reason(reading)),
-            },
-        })
-        .collect();
+/// The reading `provider`'s button shows, if it has one.
+fn shown_of(readings: &[Reading], provider: Provider) -> Option<Shown<'_>> {
+    readings.iter().filter(|r| r.provider == provider).find_map(shown)
+}
+
+/// `provider`'s popover at `now_ms`; `offset_s` gives the local UTC offset (seconds) at a unix ms, `remaining` is
+/// `[usage] show_remaining`. `None` when the provider does not show.
+pub fn popover(
+    readings: &[Reading],
+    provider: Provider,
+    now_ms: i64,
+    offset_s: &dyn Fn(i64) -> i32,
+    remaining: bool,
+) -> Option<Popover> {
+    let (reading, body) = match shown_of(readings, provider)? {
+        Shown::Values(reading) => {
+            let lines = ordered(reading)
+                .into_iter()
+                .map(|w| {
+                    let used = percent(w);
+                    let value = shown_percent(used, remaining);
+                    Line {
+                        label: window_label(&w.kind),
+                        value: format!("{value}%"),
+                        fill: value,
+                        tone: usage::tone(f32::from(used)),
+                        reset: w.resets_at_ms.map(|at| reset_text(now_ms, at, offset_s(at))),
+                    }
+                })
+                .collect();
+            (reading, Body::Lines(lines))
+        }
+        Shown::Error(reading) => (reading, Body::Reason(reason(reading))),
+    };
     Some(Popover {
-        ago: ago_text(now_ms, checked),
-        blocks,
+        provider,
+        account: account(reading),
+        ago: ago_text(now_ms, reading.checked_at_ms),
+        body,
     })
+}
+
+/// Whether the point `at` (window px) is on one of the rail's usage buttons, given each button's distance from the
+/// bottom of a `window_height` window and their height. A press there is the button's own: it switches or closes
+/// the popover, so it is no outside click.
+pub fn on_trigger(at: (f32, f32), window_height: f32, insets: impl IntoIterator<Item = f32>, height: f32) -> bool {
+    let left = (RAIL_WIDTH - USAGE_BUTTON_WIDTH) / 2.0;
+    let from_bottom = window_height - at.1;
+    (left..left + USAGE_BUTTON_WIDTH).contains(&at.0)
+        && insets
+            .into_iter()
+            .any(|inset| from_bottom > inset && from_bottom <= inset + height)
 }
 
 /// `3m ago`; `just now` under a minute (AC-COPY-13).
@@ -449,23 +467,20 @@ pub fn reset_text(now_ms: i64, at_ms: i64, offset_s: i32) -> String {
     format!("resets {} {day}", MONTHS[month - 1])
 }
 
-/// Milliseconds from `now_ms` until a popover text of `readings` next changes (the last-update age or a reset
+/// Milliseconds from `now_ms` until a text of `provider`'s popover next changes (the last-update age or a reset
 /// countdown crossing a minute); the popover's tick waits this long (AC-USAGE-08).
-pub fn next_change_ms(readings: &[Reading], now_ms: i64) -> u64 {
-    let shown = shown_readings(readings);
+pub fn next_change_ms(readings: &[Reading], provider: Provider, now_ms: i64) -> u64 {
     let to_next_minute = |elapsed: i64| MINUTE_MS - elapsed.rem_euclid(MINUTE_MS);
-    let ages = shown.iter().map(|s| match s {
-        Shown::Values(r) | Shown::Error(r) => to_next_minute(now_ms - r.checked_at_ms),
-    });
-    let resets = shown
-        .iter()
-        .filter_map(|s| match s {
-            Shown::Values(r) => Some(r),
-            Shown::Error(_) => None,
-        })
-        .flat_map(|r| r.windows.iter().filter_map(|w| w.resets_at_ms))
-        .map(|at| to_next_minute(now_ms - at));
-    let next = ages.chain(resets).min().unwrap_or(MINUTE_MS);
+    let next = match shown_of(readings, provider) {
+        Some(Shown::Values(r)) => r
+            .windows
+            .iter()
+            .filter_map(|w| w.resets_at_ms)
+            .map(|at| to_next_minute(now_ms - at))
+            .fold(to_next_minute(now_ms - r.checked_at_ms), i64::min),
+        Some(Shown::Error(r)) => to_next_minute(now_ms - r.checked_at_ms),
+        None => MINUTE_MS,
+    };
     u64::try_from(next).unwrap_or(0)
 }
 

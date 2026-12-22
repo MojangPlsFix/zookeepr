@@ -137,15 +137,14 @@ fn ac_usage_01_popover_box_and_anchor() {
             let pad = popover_metric("padding");
             near(
                 &shot,
-                "title left",
-                shot.bounds_of("usage.popover.title").x,
+                "icon left",
+                shot.bounds_of("usage.popover.icon:claude").x,
                 pop.x + 1.0 + pad,
             );
             let claude = shot.bounds_of("usage.popover.provider:claude");
-            near(&shot, "block left", claude.x, pop.x + 1.0 + pad);
-            near(&shot, "block right", claude.right(), pop.right() - 1.0 - pad);
-            let copilot = shot.bounds_of("usage.popover.provider:copilot");
-            near(&shot, "bottom padding", pop.bottom() - 1.0 - copilot.bottom(), pad);
+            near(&shot, "content left", claude.x, pop.x + 1.0 + pad);
+            near(&shot, "content right", claude.right(), pop.right() - 1.0 - pad);
+            near(&shot, "bottom padding", pop.bottom() - 1.0 - claude.bottom(), pad);
             // A line_strong edge, a bg interior, corners no rounder than radius_max (2 px).
             let mid = pop.center().1;
             let edge = token("line_strong");
@@ -166,9 +165,9 @@ fn ac_usage_01_popover_box_and_anchor() {
 }
 
 #[test]
-fn ac_usage_02_header_reads_title_age_and_refresh() {
+fn ac_usage_02_head_reads_icon_name_age_and_refresh() {
     case(
-        "ac_usage_02_header_reads_title_age_and_refresh",
+        "ac_usage_02_head_reads_icon_name_age_and_refresh",
         Some("AC-USAGE-02"),
         "c3-usage",
         "probe, unit",
@@ -176,10 +175,10 @@ fn ac_usage_02_header_reads_title_age_and_refresh() {
             let mut d = Scenario::new("c3-usage").open();
             let shot = d.capture();
             let text = d.text_dump();
-            assert!(text.has(&copy("usage_title")), "title");
+            assert!(text.has("Claude"), "name");
             assert!(text.has(&copy("usage_ago_fixture")), "age");
             let bg = token("bg");
-            assert_ink(&shot, "usage.popover.title", bg, token("fg_strong"));
+            assert_ink(&shot, "usage.popover.name:claude", bg, token("fg_strong"));
             assert_ink(&shot, "usage.popover.ago", bg, token("muted"));
             assert_ink(&shot, "usage.popover.refresh", bg, token("muted"));
             near(
@@ -188,15 +187,20 @@ fn ac_usage_02_header_reads_title_age_and_refresh() {
                 shot.bounds_of("usage.popover.refresh").h,
                 popover_metric("header_height"),
             );
-            // No subtitle: the first provider block follows the header after one section gap.
-            let (header, claude) = (
+            let (icon, name, ago, refresh) = (
+                shot.bounds_of("usage.popover.icon:claude"),
+                shot.bounds_of("usage.popover.name:claude"),
+                shot.bounds_of("usage.popover.ago"),
                 shot.bounds_of("usage.popover.refresh"),
-                shot.bounds_of("usage.popover.provider:claude"),
+            );
+            assert!(
+                icon.right() < name.x && name.right() < ago.x && ago.right() < refresh.x,
+                "icon · name · age · reload"
             );
             near(
                 &shot,
-                "header → first block",
-                claude.y - header.bottom(),
+                "head → content",
+                shot.bounds_of("usage.popover.provider:claude").y - refresh.bottom(),
                 popover_metric("section_gap"),
             );
             assert_tooltip(&mut d, "usage.popover.refresh", &copy("tooltip_refresh"));
@@ -205,42 +209,37 @@ fn ac_usage_02_header_reads_title_age_and_refresh() {
 }
 
 #[test]
-fn ac_usage_03_blocks_are_separated_by_space_only() {
+fn ac_usage_03_a_popover_holds_its_own_provider_only() {
     case(
-        "ac_usage_03_blocks_are_separated_by_space_only",
+        "ac_usage_03_a_popover_holds_its_own_provider_only",
         Some("AC-USAGE-03"),
         "c3-usage",
-        "scan",
+        "interact",
         || {
-            let shot = shot_of("c3-usage");
-            let gap = popover_metric("section_gap");
-            for pair in PROVIDERS.windows(2) {
-                let above = shot.bounds_of(&format!("usage.popover.provider:{}", pair[0]));
-                let below = shot.bounds_of(&format!("usage.popover.provider:{}", pair[1]));
-                near(
-                    &shot,
-                    &format!("{} → {}", pair[0], pair[1]),
-                    below.y - above.bottom(),
-                    gap,
-                );
-                shot.probe_region(
-                    Rect {
-                        x: above.x,
-                        y: above.bottom(),
-                        w: above.w,
-                        h: below.y - above.bottom(),
-                    },
-                    token("bg"),
-                );
+            let mut d = Scenario::new("c3-main").open();
+            for p in PROVIDERS {
+                // One click switches an open popover to the clicked provider.
+                d.click(&format!("rail.usage:{p}"));
+                let shot = d.capture();
+                let blocks: Vec<String> = shot
+                    .ids_matching("usage.popover.provider:")
+                    .iter()
+                    .map(|b| b.id.to_string())
+                    .collect();
+                assert_eq!(blocks, [format!("usage.popover.provider:{p}")]);
+                assert!(popover_open(&mut d) && refresh_focused(&mut d), "{p}: ↻ focused");
+                let trigger = shot.bounds_of(&format!("rail.usage:{p}"));
+                near(&shot, p, shot.bounds_of("usage.popover").bottom(), trigger.bottom());
+                shot.probe_px((trigger.x + 5.0, trigger.y + 5.0), token("fill_selected"));
             }
         },
     );
 }
 
 #[test]
-fn ac_usage_04_title_rows_and_window_columns() {
+fn ac_usage_04_account_and_window_columns() {
     case(
-        "ac_usage_04_title_rows_and_window_columns",
+        "ac_usage_04_account_and_window_columns",
         Some("AC-USAGE-04"),
         "c3-usage",
         "layout",
@@ -250,41 +249,33 @@ fn ac_usage_04_title_rows_and_window_columns() {
             let indent = popover_metric("line_indent");
             let reset_col = popover_metric("reset_column");
             let bg = token("bg");
-            for p in PROVIDERS {
-                let block = shot.bounds_of(&format!("usage.popover.provider:{p}"));
-                let icon = shot.bounds_of(&format!("usage.popover.icon:{p}"));
-                let name = shot.bounds_of(&format!("usage.popover.name:{p}"));
-                let account = shot.bounds_of(&format!("usage.popover.account:{p}"));
-                near(&shot, "icon left", icon.x, block.x);
-                assert!(
-                    icon.right() < name.x && name.right() < account.x,
-                    "{p}: icon · name · account"
+            let block = shot.bounds_of("usage.popover.provider:claude");
+            let name = shot.bounds_of("usage.popover.name:claude");
+            let account = shot.bounds_of("usage.popover.account:claude");
+            near(&shot, "account under the name", account.x + indent, name.x);
+            near(&shot, "account at the top", account.y, block.y);
+            assert_ink(&shot, "usage.popover.account:claude", bg, token("muted"));
+            let lines: Vec<Rect> = shot
+                .ids_matching("usage.popover.line:claude:")
+                .iter()
+                .map(|b| b.bounds)
+                .collect();
+            assert_eq!(lines.len(), 3);
+            for (i, line) in lines.into_iter().enumerate() {
+                near(&shot, "line height", line.h, row);
+                let label = shot.bounds_of(&format!("usage.popover.label:claude:{i}"));
+                let value = shot.bounds_of(&format!("usage.popover.value:claude:{i}"));
+                let reset = shot.bounds_of(&format!("usage.popover.reset:claude:{i}"));
+                near(&shot, "label indent", label.x, block.x + indent);
+                near(
+                    &shot,
+                    "value column right edge",
+                    value.right(),
+                    line.right() - reset_col,
                 );
-                near(&shot, "account right-aligned", account.right(), block.right());
-                assert_ink(&shot, &format!("usage.popover.name:{p}"), bg, token("fg"));
-                assert_ink(&shot, &format!("usage.popover.account:{p}"), bg, token("muted"));
-                let lines: Vec<Rect> = shot
-                    .ids_matching(&format!("usage.popover.line:{p}:"))
-                    .iter()
-                    .map(|b| b.bounds)
-                    .collect();
-                assert!(!lines.is_empty(), "{p}: no window line");
-                for (i, line) in lines.into_iter().enumerate() {
-                    near(&shot, "line height", line.h, row);
-                    let label = shot.bounds_of(&format!("usage.popover.label:{p}:{i}"));
-                    let value = shot.bounds_of(&format!("usage.popover.value:{p}:{i}"));
-                    let reset = shot.bounds_of(&format!("usage.popover.reset:{p}:{i}"));
-                    near(&shot, "label indent", label.x, block.x + indent);
-                    near(
-                        &shot,
-                        "value column right edge",
-                        value.right(),
-                        line.right() - reset_col,
-                    );
-                    near(&shot, "reset column right edge", reset.right(), line.right());
-                    assert_ink(&shot, &format!("usage.popover.label:{p}:{i}"), bg, token("muted"));
-                    assert_ink(&shot, &format!("usage.popover.reset:{p}:{i}"), bg, token("muted"));
-                }
+                near(&shot, "reset column right edge", reset.right(), line.right());
+                assert_ink(&shot, &format!("usage.popover.label:claude:{i}"), bg, token("muted"));
+                assert_ink(&shot, &format!("usage.popover.reset:claude:{i}"), bg, token("muted"));
             }
         },
     );
@@ -298,12 +289,63 @@ fn ac_usage_05_values_take_the_threshold_colours() {
         "c3-usage",
         "probe",
         || {
-            let shot = shot_of("c3-usage");
+            let mut d = Scenario::new("c3-main").open();
             let bg = token("bg");
-            assert_ink(&shot, "usage.popover.value:codex:0", bg, status("blocked"));
-            assert_ink(&shot, "usage.popover.value:copilot:0", bg, status("error"));
-            for id in ["claude:0", "claude:1", "claude:2", "codex:1"] {
-                assert_ink(&shot, &format!("usage.popover.value:{id}"), bg, token("fg"));
+            for (p, inks) in [
+                ("claude", &["fg", "fg", "fg"][..]),
+                ("codex", &["blocked", "fg"]),
+                ("copilot", &["error"]),
+            ] {
+                d.click(&format!("rail.usage:{p}"));
+                let shot = d.capture();
+                for (i, ink) in inks.iter().enumerate() {
+                    let ink = match *ink {
+                        "fg" => token("fg"),
+                        other => status(other),
+                    };
+                    assert_ink(&shot, &format!("usage.popover.value:{p}:{i}"), bg, ink);
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn ac_usage_14_each_window_has_a_bar_of_its_share_in_its_tone() {
+    case(
+        "ac_usage_14_each_window_has_a_bar_of_its_share_in_its_tone",
+        Some("AC-USAGE-14"),
+        "c3-usage",
+        "layout, probe",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            for (p, windows) in [
+                ("claude", &[(42.0, "muted"), (18.0, "muted"), (31.0, "muted")][..]),
+                ("codex", &[(82.0, "blocked"), (47.0, "muted")]),
+                ("copilot", &[(93.0, "error")]),
+            ] {
+                d.click(&format!("rail.usage:{p}"));
+                let shot = d.capture();
+                for (i, (pct, tone)) in windows.iter().enumerate() {
+                    let line = shot.bounds_of(&format!("usage.popover.line:{p}:{i}"));
+                    let bar = shot.bounds_of(&format!("usage.popover.bar:{p}:{i}"));
+                    let fill = shot.bounds_of(&format!("usage.popover.fill:{p}:{i}"));
+                    near(&shot, "bar height", bar.h, popover_metric("bar_height"));
+                    near(&shot, "bar under its line", bar.y, line.bottom());
+                    near(&shot, "bar left", bar.x, line.x);
+                    near(&shot, "bar right", bar.right(), line.right());
+                    near(&shot, "fill width", fill.w, bar.w * pct / 100.0);
+                    let ink = match *tone {
+                        "muted" => token("muted"),
+                        other => status(other),
+                    };
+                    assert_eq!(px_at(&shot, fill.center()), ink, "{p}:{i} fill");
+                    assert_eq!(
+                        px_at(&shot, (bar.right() - 4.0, bar.center().1)),
+                        token("line"),
+                        "track"
+                    );
+                }
             }
         },
     );
@@ -322,8 +364,9 @@ fn ac_usage_06_content_matches_the_fixture() {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as i64)
                 .expect("clock");
-            let model = popover(&readings, now, &|_| 0).expect("the fixture's readings show");
-            let accounts: Vec<Option<&str>> = model.blocks.iter().map(|b| b.account.as_deref()).collect();
+            let model = |p| popover(&readings, p, now, &|_| 0, false).expect("the fixture's readings show");
+            let models = [Provider::Claude, Provider::Codex, Provider::Copilot].map(model);
+            let accounts: Vec<Option<&str>> = models.iter().map(|m| m.account.as_deref()).collect();
             assert_eq!(
                 accounts,
                 [
@@ -339,9 +382,9 @@ fn ac_usage_06_content_matches_the_fixture() {
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect();
             let mut resets = Vec::new();
-            for block in &model.blocks {
-                let Body::Lines(lines) = &block.body else {
-                    panic!("{:?} shows no values", block.provider)
+            for model in &models {
+                let Body::Lines(lines) = &model.body else {
+                    panic!("{:?} shows no values", model.provider)
                 };
                 for line in lines {
                     assert!(
@@ -363,14 +406,20 @@ fn ac_usage_06_content_matches_the_fixture() {
                     "resets Jan 1"
                 ]
             );
-            // And the root paints exactly these.
-            let shot = shot_of("c3-usage");
+            // And the root paints exactly these, each provider in its own popover.
+            let mut d = Scenario::new("c3-main").open();
+            let mut painted = Vec::new();
+            for p in PROVIDERS {
+                d.click(&format!("rail.usage:{p}"));
+                d.capture();
+                painted.extend(d.text_dump().strings().iter().map(|s| s.to_string()));
+            }
             for text in resets
                 .iter()
                 .chain(rows.iter())
                 .chain(["mojangplsfix".to_owned()].iter())
             {
-                assert!(shot.text().has(text), "{text:?} is not painted");
+                assert!(painted.iter().any(|s| s == text), "{text:?} is not painted");
             }
         },
     );
@@ -431,6 +480,17 @@ fn ac_usage_09_open_dismiss_and_focus_return() {
                 popover_open(&mut d) && refresh_focused(&mut d),
                 "Enter on the trigger opens it"
             );
+            // The same icon again closes it.
+            d.click("rail.usage:claude");
+            assert!(!popover_open(&mut d), "a second click closes it");
+            assert_eq!(rail_focus(&mut d), Some(Stop::Usage(Provider::Claude)));
+            // Switched to another provider, Escape returns to that one's trigger.
+            d.click("rail.usage:claude");
+            d.click("rail.usage:codex");
+            assert!(popover_open(&mut d) && refresh_focused(&mut d), "switched in one click");
+            d.keys("escape");
+            assert_eq!(rail_focus(&mut d), Some(Stop::Usage(Provider::Codex)));
+            d.click("rail.usage:claude");
             // An outside click on the rail's empty middle.
             d.click_at((22.0, 300.0));
             assert!(!popover_open(&mut d), "an outside click dismisses it");
@@ -452,14 +512,15 @@ fn ac_usage_10_an_error_shows_its_reason_instead_of_values() {
         "probe, unit",
         || {
             let mut d = Scenario::new("s-usage-error").open();
-            d.click("rail.usage:claude");
+            d.click("rail.usage:codex");
             let shot = d.capture();
             assert!(shot.has_id("usage.popover.reason:codex"));
-            assert!(
-                shot.ids_matching("usage.popover.value:codex:").is_empty(),
-                "no Codex value"
-            );
-            assert!(shot.has_id("usage.popover.value:claude:0"), "the others keep theirs");
+            for part in ["value", "bar"] {
+                assert!(
+                    shot.ids_matching(&format!("usage.popover.{part}:codex:")).is_empty(),
+                    "no Codex {part}"
+                );
+            }
             assert!(d.text_dump().has("updates the next time Codex runs"));
             assert_ink(&shot, "usage.popover.reason:codex", token("bg"), token("muted"));
         },
@@ -510,7 +571,7 @@ fn ac_type_15_values_share_one_right_edge() {
         || {
             let shot = shot_of("c3-usage");
             let values = shot.ids_matching("usage.popover.value:");
-            assert_eq!(values.len(), 6, "every window's value");
+            assert_eq!(values.len(), 3, "every window's value");
             let right = values[0].bounds.right();
             for value in &values {
                 near(&shot, &value.id, value.bounds.right(), right);

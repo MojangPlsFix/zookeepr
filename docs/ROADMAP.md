@@ -508,15 +508,15 @@ terminal scrollback search · plain-URL detection and link opening (OSC 8 is par
 The user's findings (2026-12-22) and known gaps. The commit that builds an item amends its decision, acceptance
 criteria and mockup with it.
 
-- [ ] **One provider per usage popover** (user; amends D51, AC-USAGE-01 to 13). A click on a provider's icon in the rail
+- [x] **One provider per usage popover** (user; amends D51, AC-USAGE-01 to 13). A click on a provider's icon in the rail
   shows only that provider: icon, name, account, age and ↻ in the head, then its windows. A click on another provider's
   icon while it is open switches to that one, a second click on the same icon closes it. Today every icon opens the
   same list of all providers.
-- [ ] **Progress bars in the usage popover** (user). Each window gets a thin bar under its label, value and reset text:
+- [x] **Progress bars in the usage popover** (user). Each window gets a thin bar under its label, value and reset text:
   neutral below 80 %, the blocked colour from 80 %, the error colour from 90 %, as the values today. With
   `show_remaining` the bar shows what is left, like the number. No animation; the number stays, so the bar is never the
   only cue.
-- [ ] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
+- [x] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
   The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
   with the same cleaning. The status glyph and the close button keep their own tooltips.
 - [ ] **Scroll the terminal with the keyboard** (user, from the research of 2026-12-22). `Ctrl+Shift+PageUp`/`PageDown` by a

@@ -6,7 +6,7 @@
 //! The host draws a 1 px `line` column left of the strip, standing in for the panel's right hairline that the
 //! active first tab's left hairline lies on in the root layout.
 
-use std::{cell::Cell, cell::RefCell, rc::Rc};
+use std::{cell::Cell, cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -19,7 +19,7 @@ use zookeepr_app::{
     vm::tabs::{
         ADD_BUTTON, CAPTION_BUTTON_HEIGHT, CAPTION_BUTTON_WIDTH, COLLAPSED_TOGGLE_WIDTH, Chrome, HARNESS_ICON, HEIGHT,
         Harness, Hit, ICON_SMALL, LayoutInput, Scroll, StripInput, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH,
-        TAB_PADDING_X, TabInput, TabRequests, TabStatus, tab_width,
+        TAB_PADDING_X, TOOLTIP_CLOSE_TAB, TOOLTIP_MAX_WIDTH, TabInput, TabRequests, TabStatus, tab_width,
     },
 };
 
@@ -779,6 +779,51 @@ fn ac_tabs_19_c3_collapsed_golden() {
             let shot = crate::harness::Scenario::new("c3-collapsed").render();
             assert!(!shot.has_id("panel"), "the panel is collapsed in the golden");
             shot.golden();
+        },
+    );
+}
+
+#[test]
+fn ac_tabs_28_hover_shows_the_whole_title_and_the_place() {
+    case(
+        "ac_tabs_28_hover_shows_the_whole_title_and_the_place",
+        Some("AC-TABS-28"),
+        "s-tab-long-title",
+        "interact",
+        || {
+            let mut input = c3_main();
+            input.tabs[0].osc_title = Some(LONG_TITLE.into());
+            input.place = Some("zookeepr › ui-mockups".into());
+            let mut opened = open("s-tab-long-title", input);
+            let d = &mut opened.driver;
+            let tooltip_of = |d: &mut Driver, id: &str| {
+                d.hover(id);
+                d.advance(Duration::from_millis(600));
+                let shot = d.capture();
+                (shot.bounds_of("tooltip"), d.text_dump())
+            };
+            let (surface, text) = tooltip_of(d, "tabs.tab.title:t_update_ui_plan");
+            assert!(text.has("zookeepr › ui-mockups"), "{:?}", text.strings());
+            assert!(
+                text.strings().iter().any(|s| s.contains("round 3 design notes")),
+                "the uncut title: {:?}",
+                text.strings()
+            );
+            assert!(surface.w <= TOOLTIP_MAX_WIDTH, "wrapped: {}", surface.w);
+            // The glyph and the close button say their own and nothing of the tab's.
+            for (id, own) in [
+                ("tabs.tab.glyph:t_update_ui_plan", "Blocked"),
+                ("tabs.tab.close:t_update_ui_plan", TOOLTIP_CLOSE_TAB),
+            ] {
+                let (_, text) = tooltip_of(d, id);
+                assert!(!text.has("zookeepr › ui-mockups"), "{id}: {:?}", text.strings());
+                let own = own.split("  ").next().unwrap_or(own);
+                assert!(
+                    text.strings().iter().any(|s| s.contains(own)),
+                    "{id}: {:?}",
+                    text.strings()
+                );
+            }
         },
     );
 }

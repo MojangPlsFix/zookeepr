@@ -84,6 +84,11 @@ impl RootView {
         }
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
+        let tree = self.projects.read(cx).tree();
+        let place = tree.selected().zip(tree.selected_project()).and_then(|(w, p)| {
+            let project = p.project.alias.as_deref().unwrap_or(&p.project.name);
+            tabs_vm::place_line(project, w.display_name())
+        });
         let last_used = self.ui.new_tab_kind();
         let Some(s) = self.session.as_mut() else { return };
         let mut input = StripInput::new(titlebar::chrome(window, cx));
@@ -114,6 +119,7 @@ impl RootView {
         input.worktree_label = label;
         input.panel_toggle = toggle;
         input.add = add;
+        input.place = place;
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
         self.feed_tree_status(cx);

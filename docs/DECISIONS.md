@@ -1137,3 +1137,15 @@ job blocks the release.
   desktop shell's help, which is not worth it for one click.
 - **The terminals' `zookeepr` never takes itself for another build** when the OS does not tell it its own path, and on
   Windows runs the serving build without a job when the caller's job allows none inside it.
+
+## User decisions (2026-12-22)
+
+- **One provider per usage popover, with bars** **[user]** (amends D51, AC-USAGE-01 to 13): a provider's rail icon
+  opens its popover alone (icon, name, age, ↻, then account and windows; no "Usage" title); another icon switches to it,
+  the same one closes it. Each window has a 4 px bar: `colors.line` track, `muted` fill below 80 %, the blocked colour
+  from 80 %, the error colour from 90 %; an error shows no bar; no animation. With `[usage] show_remaining` bars and
+  numbers show what is left, in the tone of the used share (agent: the account gets its own line; the rail, its tooltip
+  and short line follow `show_remaining` too, which nothing did before). AC-USAGE-14, 15.
+- **Tab tooltip** **[user]**: hovering a tab (not its glyph or close button) shows the whole title, cleaned as in the
+  strip but cut at 200 characters, over `project › worktree`; the strip is unchanged (agent: wraps at 360 px).
+  AC-TABS-28.

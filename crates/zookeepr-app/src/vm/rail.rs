@@ -25,7 +25,7 @@ use zookeepr_proto::usage::Provider;
 
 use crate::icons::Icon;
 
-use super::usage::{fits, provider_id};
+use super::usage::{fits, provider_id, shown_percent};
 use super::wsl_id;
 
 // Metrics (`ui-spec [metrics.rail]`, logical px at scale 1). The unit tests compare them with the spec file.
@@ -294,6 +294,8 @@ pub struct UsageInput {
     pub short: Option<String>,
     /// `Claude: 5-hour 42% · weekly 18%`, or the error reason (AC-RAIL-11/18); built by `vm::usage`.
     pub tooltip: Tooltip,
+    /// `[usage] show_remaining`: the value shows what is left; its tone stays that of the used share.
+    pub remaining: bool,
     /// The usage popover is open on this button (AC-RAIL-12).
     pub open: bool,
 }
@@ -330,7 +332,7 @@ impl UsageButton {
             UsageReading::Percent(p) => {
                 let text = match &input.short {
                     Some(short) if fits(short, USAGE_BUTTON_WIDTH) => short.clone(),
-                    _ => format!("{p}%"),
+                    _ => format!("{}%", shown_percent(p, input.remaining)),
                 };
                 (Some(text), usage_tone(p))
             }
