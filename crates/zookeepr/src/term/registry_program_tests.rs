@@ -34,12 +34,15 @@ impl Drop for Dir {
 #[derive(Default)]
 struct Sink {
     info: Mutex<()>,
+    /// A session is on its way in (it may still wait for `info`).
+    entered: AtomicBool,
     sessions: Mutex<Vec<String>>,
     watch: Mutex<Option<Arc<Watch>>>,
 }
 
 impl Sessions for Sink {
     fn session(&self, _: &TerminalId, session: &str) {
+        self.entered.store(true, Ordering::Release);
         let _info = lock(&self.info);
         lock(&self.sessions).push(session.to_owned());
     }
@@ -68,9 +71,11 @@ fn me() -> Option<(String, Identity)> {
     let user = crate::pty::sys_resume_user()?;
     match crate::pty::sys_process(std::process::id()) {
         Proc::Alive { identity, .. } => Some((user, identity)),
-        _ => None,
+        other => panic!("this process is alive: {other:?}"),
     }
 }
+
+const NO_REPORTS: &str = "a root or elevated daemon takes no OSC 7577 report";
 
 fn set(argv: &[&str], pid: u32, time: u64) -> Reported {
     Reported {
@@ -93,11 +98,12 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 }
 
 /// A Codex agent's report taken at its start stores its session while the reader, holding the terminal's info,
-/// checks the owners at a prompt's return: the start never holds the records while it waits for the info.
+/// checks the owners at a prompt's return: the start never holds the records while it waits for the info. The records
+/// file follows the stored session, so a daemon lost in between has the session on the terminal's record.
 #[test]
 fn a_codex_session_stored_at_the_start_never_waits_with_the_records_held() {
     let Some((user, me)) = me() else {
-        return;
+        return zookeepr_testkit::skip_without("unprivileged", NO_REPORTS);
     };
     let dir = Dir::new("deadlock");
     let file = dir.0.join("t1.json");
@@ -113,8 +119,8 @@ fn a_codex_session_stored_at_the_start_never_waits_with_the_records_held() {
         let watch = Arc::clone(&watch);
         move || watch.started(me.pid)
     });
-    // Saved: the start goes on to store the session, and waits for the info.
-    wait_until("the records saved", || file.exists());
+    wait_until("the session on its way", || sink.entered.load(Ordering::Acquire));
+    assert!(!file.exists(), "saved before its session was stored");
     let (checked, check) = mpsc::channel();
     let checking = thread::spawn({
         let watch = Arc::clone(&watch);
@@ -130,6 +136,7 @@ fn a_codex_session_stored_at_the_start_never_waits_with_the_records_held() {
         "the owners were checked while the start waited for the info"
     );
     assert_eq!(*lock(&sink.sessions), [U]);
+    assert!(file.exists());
 }
 
 /// A closed terminal's watch and sink go with it: the watch holds its sink weakly.
@@ -149,7 +156,7 @@ fn a_watch_and_its_sink_holding_it_are_dropped_together() {
 #[test]
 fn an_adoption_settles_the_resume_the_terminal_came_from() {
     let Some((user, me)) = me() else {
-        return;
+        return zookeepr_testkit::skip_without("unprivileged", NO_REPORTS);
     };
     let dir = Dir::new("adopt");
     let facts = facts(&dir.0);
@@ -208,4 +215,41 @@ fn a_records_file_is_always_read_back() {
     exact.token.push('t');
     write(&file, &serde_json::to_vec(&exact).unwrap()).unwrap();
     assert!(read(&file).is_none(), "one byte more is cut short");
+}
+
+/// AC-PERSIST-30: a records file a newer build wrote is neither read, replaced nor removed, so it is all there when
+/// that build runs again.
+#[test]
+fn a_newer_records_file_is_left_as_it_is() {
+    let Some((user, me)) = me() else {
+        return zookeepr_testkit::skip_without("unprivileged", NO_REPORTS);
+    };
+    let dir = Dir::new("newer");
+    let facts = facts(&dir.0);
+    let file = path(&facts, &id()).unwrap();
+    let mut programs = Programs::new("token".to_owned(), user, false);
+    assert!(programs.start(Some(me)).is_empty());
+    let current = String::from_utf8(serde_json::to_vec(&programs).unwrap()).unwrap();
+    let newer = [
+        current.replacen("\"version\":1", "\"version\":2", 1),
+        current.replacen('{', "{\"restart\":\"always\",", 1),
+        format!("{current}{}", " ".repeat(program::MAX_BYTES)),
+    ];
+    for newer in newer {
+        write(&file, newer.as_bytes()).unwrap();
+        let kept = |after: &str| assert_eq!(std::fs::read(&file).unwrap(), newer.as_bytes(), "{after}");
+        assert!(load(&facts, &id()).is_none());
+        assert!(adopt(&facts, &id(), false, me.pid).is_none());
+        kept("an adoption");
+        let watch = arm(&facts, &id(), false, false, &mut Vec::new()).expect("armed");
+        watch.started(me.pid);
+        kept("a start");
+        watch.forget();
+        forget(&facts, &id());
+        kept("a close");
+    }
+    // Junk is still dropped.
+    write(&file, b"junk").unwrap();
+    assert!(adopt(&facts, &id(), false, me.pid).is_none());
+    assert!(!file.exists());
 }

@@ -5,8 +5,14 @@ use std::io;
 use std::path::Path;
 
 use zookeepr_proto::layout::{
-    DirFacts, ENV_KEYS, Env, Facts, Inputs, Layout, LayoutError, Platform, check_dir, resolve,
+    DirFacts, ENV_KEYS, Env, Facts, Inputs, Layout, LayoutError, Platform, SOCKET_NAME, SocketSource, check_run_dir,
+    resolve,
 };
+
+use crate::ipc::holder;
+
+#[cfg(windows)]
+use crate::ipc::platform;
 
 /// The real [`Facts`]: `stat`, `realpath` and `statfs` on the live filesystem.
 #[derive(Debug, Clone, Copy)]
@@ -112,7 +118,8 @@ pub fn current_platform() -> Platform {
     Platform::detect(cfg!(windows), std::env::var("WSL_DISTRO_NAME").ok().as_deref())
 }
 
-/// Resolves this process's layout from its env, working directory and the real filesystem. Creates nothing.
+/// Resolves this process's layout from its env, working directory and the real filesystem, in the run dir the instance
+/// runs in ([`in_use`]). Creates nothing; the records of PTY holders that are gone may be forgotten.
 pub fn resolve_current() -> Result<Layout, LayoutError> {
     let env = process_env()?;
     let cwd = std::env::current_dir()
@@ -126,10 +133,42 @@ pub fn resolve_current() -> Result<Layout, LayoutError> {
         cwd: &cwd,
         facts: &RealFacts::new(),
     })
+    .map(in_use)
 }
 
-/// Creates the run dir (mode 0700 on Unix) when it is missing, then re-checks owner and mode. An existing dir with
-/// the wrong owner or mode is an error and is left untouched (never chmodded).
+/// `layout` in the run dir its running core or PTY holders use. `$XDG_RUNTIME_DIR` may differ from the one the core was
+/// started with (a WSL distro whose user session was not up yet, `su`, a login without one), and the run dir with it:
+/// without this the core that runs is unreachable and holds `core.lock` against a second one. A socket the environment
+/// names, and an isolated home, are exact.
+fn in_use(layout: Layout) -> Layout {
+    #[derive(serde::Deserialize)]
+    struct Recorded {
+        run_dir: Option<std::path::PathBuf>,
+    }
+    if !matches!(layout.socket_source, SocketSource::Runtime | SocketSource::StateRun) {
+        return layout;
+    }
+    let recorded = std::fs::read(crate::ipc::daemon::core_json(&layout))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Recorded>(&bytes).ok())
+        .and_then(|core| core.run_dir)
+        .filter(|run| run.is_absolute() && *run != layout.run);
+    let Some(run) = recorded else { return layout };
+    let ours = sys_stat(&run).is_ok_and(|st| check_run_dir(layout.platform, st, sys_euid()).is_ok());
+    let there = Layout {
+        socket: run.join(SOCKET_NAME),
+        run,
+        ..layout.clone()
+    };
+    if ours && (holder::listens(&there.socket) || holder::any_live(&there)) {
+        there
+    } else {
+        layout
+    }
+}
+
+/// Creates the run dir (mode 0700; Windows: a DACL for this user alone) when it is missing, then re-checks owner and
+/// mode (Windows: owner and DACL). An existing dir that fails the check is an error and is left untouched.
 pub fn prepare_run_dir(layout: &Layout) -> Result<(), LayoutError> {
     let run = &layout.run;
     if let Some(parent) = run.parent() {
@@ -140,12 +179,8 @@ pub fn prepare_run_dir(layout: &Layout) -> Result<(), LayoutError> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(io_error(&run.to_string_lossy(), &e)),
     }
-    if layout.platform == Platform::Windows {
-        // The user-only DACL is applied and verified by the IPC layer (AC-SEC-04).
-        return Ok(());
-    }
     let st = sys_stat(run).map_err(|e| io_error(&run.to_string_lossy(), &e))?;
-    check_dir(st, sys_euid()).map_err(|reason| LayoutError::UntrustedRunDir {
+    check_run_dir(layout.platform, st, sys_euid()).map_err(|reason| LayoutError::UntrustedRunDir {
         path: run.to_string_lossy().into_owned(),
         reason,
     })
@@ -170,21 +205,25 @@ fn sys_euid() -> u32 {
 
 #[cfg(unix)]
 fn sys_stat(path: &Path) -> io::Result<DirFacts> {
-    let st = rustix::fs::stat(path)?;
-    Ok(DirFacts {
-        is_dir: rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Directory,
-        uid: st.st_uid,
-        mode: st.st_mode,
-    })
-}
-
-#[cfg(not(unix))]
-fn sys_stat(path: &Path) -> io::Result<DirFacts> {
+    use std::os::unix::fs::MetadataExt;
     let md = std::fs::metadata(path)?;
     Ok(DirFacts {
         is_dir: md.is_dir(),
+        uid: md.uid(),
+        mode: md.mode(),
+    })
+}
+
+/// Windows has no uid or mode: 0700 stands for "owned by this user, and the DACL allows no one else", which a
+/// directory whose security cannot be read is not.
+#[cfg(windows)]
+fn sys_stat(path: &Path) -> io::Result<DirFacts> {
+    let md = std::fs::metadata(path)?;
+    let private = platform::sys_open_nofollow(path).and_then(|dir| platform::sys_owner_only(&dir));
+    Ok(DirFacts {
+        is_dir: md.is_dir(),
         uid: 0,
-        mode: 0o700,
+        mode: if private.unwrap_or(false) { 0o700 } else { 0o755 },
     })
 }
 
@@ -204,9 +243,9 @@ fn sys_mkdir_private(path: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn sys_mkdir_private(path: &Path) -> io::Result<()> {
-    std::fs::create_dir(path)
+    platform::sys_create_private_dir(path)
 }
 
 #[cfg(test)]

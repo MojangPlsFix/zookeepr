@@ -40,6 +40,19 @@ fn keys_name_the_programs_in_chooser_order() {
     assert_eq!(Harness::from_key("claude-code"), None);
 }
 
+/// The app offers and names harnesses from these: every one of the table, in chooser order.
+#[test]
+fn descriptors_list_every_harness_with_its_name() {
+    let listed: Vec<(String, String)> = descriptors().into_iter().map(|d| (d.key, d.name)).collect();
+    let names = ["Claude Code", "Codex", "omp", "Pi"];
+    let table: Vec<(String, String)> = ALL
+        .iter()
+        .zip(names)
+        .map(|(h, name)| (h.key().to_owned(), name.to_owned()))
+        .collect();
+    assert_eq!(listed, table);
+}
+
 #[test]
 fn minimum_versions_and_session_id_ownership() {
     assert_eq!(Harness::Claude.min_version(), Version(2, 1, 295));
@@ -328,4 +341,26 @@ fn claude_session_file_follows_its_project_store_name() {
     for other in [Harness::Codex, Harness::Omp, Harness::Pi] {
         assert_eq!(session_file(other, dir, "/w", U), None, "{other:?}");
     }
+}
+
+#[test]
+fn facts_the_core_asks_instead_of_naming_a_harness() {
+    // Only Claude Code writes a transcript zookeepr can miss; only Codex names its session itself.
+    assert_eq!(
+        ALL.map(Harness::missing_transcript_is_fresh),
+        [true, false, false, false]
+    );
+    assert_eq!(ALL.map(|h| captures_session(h.key())), [false, true, false, false]);
+    assert!(!captures_session("vim"));
+    assert_eq!(
+        ALL.map(Harness::unrecorded),
+        [
+            Unrecorded::Fresh,
+            Unrecorded::Latest,
+            Unrecorded::Invalid,
+            Unrecorded::Invalid
+        ]
+    );
+    let by_path = ALL.map(|h| typed_argv(h, SessionRef::Path("/s.jsonl")).is_some());
+    assert_eq!(by_path, [false, false, true, true]);
 }

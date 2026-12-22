@@ -164,9 +164,19 @@ mod tests {
 
     #[test]
     fn bounds_and_default_are_the_spec_values() {
-        assert_eq!((MIN_WIDTH, DEFAULT_WIDTH, MAX_WIDTH), (180, 220, 400));
-        assert_eq!(RESIZE_HIT, 4.0);
-        assert_eq!(HANDLE_WIDTH, 9.0);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+        let spec: toml::Table =
+            toml::from_str(&std::fs::read_to_string(path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+        let panel = |key: &str| {
+            spec["metrics"]["panel"][key]
+                .as_integer()
+                .unwrap_or_else(|| panic!("metrics.panel.{key}"))
+        };
+        let widths = [MIN_WIDTH, DEFAULT_WIDTH, MAX_WIDTH].map(i64::from);
+        assert_eq!(widths, ["width_min", "width", "width_max"].map(panel));
+        assert_eq!(f64::from(RESIZE_HIT), panel("resize_hit") as f64);
+        // The hit band on both sides of the 1 px hairline.
+        assert_eq!(f64::from(HANDLE_WIDTH), (2 * panel("resize_hit") + 1) as f64);
         // The hit area is at least 6 px wide.
         const { assert!(HANDLE_WIDTH >= 6.0) };
     }

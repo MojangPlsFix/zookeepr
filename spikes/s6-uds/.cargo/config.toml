@@ -1,3 +1,0 @@
-# Static CRT: the second-user test runs the exe from a plain directory without the VC runtime on PATH.
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]

@@ -11,18 +11,16 @@
 
 use std::cell::Cell;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
     AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, Keystroke, WindowBounds, WindowOptions, point, px, size,
 };
 use zookeepr_app::conn::Launch;
-use zookeepr_app::conn::env::EnvSpec;
 use zookeepr_app::conn::instance;
 use zookeepr_app::tray_sys::TrayEvent;
 use zookeepr_app::ui::root::RootView;
@@ -34,70 +32,27 @@ use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::ui_state::UiState;
 use zookeepr_proto::layout::{self, Platform};
 
-use crate::harness::{Backend, core_env, kill_pid, remove_home, render::new_context, test_home, zookeepr_bin};
+use crate::conn::Home;
+use crate::harness::{Backend, render::new_context};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 
-/// One real core at a time (shared with nothing else in this module).
-static ONE_CORE: Mutex<()> = Mutex::new(());
-
-/// A temp `ZOOKEEPR_HOME` with a fake `HOME`; its cores are killed on drop.
-struct Home {
-    root: PathBuf,
-    pids: Vec<u32>,
-    _one: MutexGuard<'static, ()>,
+/// What the tray tests ask of a [`Home`] beyond its own.
+trait TrayHome {
+    fn launch(&self) -> Launch;
+    fn core_status(&self) -> serde_json::Value;
+    fn config_paths(&self) -> ConfigPaths;
+    fn core_json(&self) -> serde_json::Value;
 }
 
-impl Home {
-    fn new() -> Home {
-        let guard = ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner);
-        let root = test_home(false);
-        std::fs::create_dir_all(root.join("fakehome")).expect("home");
-        Home {
-            root,
-            pids: Vec::new(),
-            _one: guard,
-        }
-    }
-
-    fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-        core_env(&self.root, &self.root.join("fakehome"))
-    }
-
+impl TrayHome for Home {
     fn launch(&self) -> Launch {
-        let mut launch = Launch::native(zookeepr_bin());
-        launch.env = self.env();
-        launch.clear_env = true;
-        launch
-    }
-
-    fn spec(&self) -> EnvSpec {
-        EnvSpec {
-            id: "native".into(),
-            name: zookeepr_app::vm::rail::NativeOs::CURRENT.name().into(),
-            launch: Some(self.launch()),
-        }
-    }
-
-    /// `zookeepr <args>` in this home: its JSON `result`.
-    fn cli(&self, args: &[&str]) -> serde_json::Value {
-        let out = Command::new(zookeepr_bin())
-            .args(args)
-            .env_clear()
-            .envs(self.env())
-            .stdin(Stdio::null())
-            .output()
-            .expect("zookeepr");
-        let text = String::from_utf8_lossy(&out.stdout);
-        let value: serde_json::Value =
-            serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("{args:?}: {e}: {text:?}"));
-        assert_eq!(value["ok"], true, "{args:?}: {value}");
-        value["result"].clone()
+        self.spec().launch.expect("a local launch")
     }
 
     fn core_status(&self) -> serde_json::Value {
-        self.cli(&["core", "status"])
+        self.cli(&["core", "status"], &[])
     }
 
     /// This home's `config.toml` folder (the app's config in these tests) and state dir.
@@ -139,15 +94,6 @@ impl ConfigFs for CountingFs {
 
     fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
         StdFs.create_new(path, contents)
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        for pid in &self.pids {
-            kill_pid(*pid);
-        }
-        remove_home(&self.root);
     }
 }
 
@@ -355,7 +301,7 @@ fn ac_tray_01_close_to_tray_keeps_the_connection_and_reopens() {
 
     // Events while tray-only: a CLI-made terminal in the project, then a second launch's `app.activate` reopens
     // the window.
-    let made = home.cli(&["terminal", "new", "--cwd", &work]);
+    let made = home.cli(&["terminal", "new", "--cwd", &work], &[]);
     let made = made["id"].as_str().expect("terminal id").to_owned();
     let activated = instance::activate(&home.launch(), instance::ACTIVATE_TIMEOUT).expect("app.activate");
     assert!(activated, "the core had an app to activate");
@@ -395,7 +341,7 @@ fn ac_tray_03_quit_leaves_the_core_running() {
     let mut t = Tray::start(&home, true, TrayHost::Present);
     let pid = t.connected(&mut home);
     let work = crate::conn::add_work_project(&home.env());
-    home.cli(&["terminal", "new", "--cwd", &work]);
+    home.cli(&["terminal", "new", "--cwd", &work], &[]);
     t.tray(TrayCommand::Quit);
     assert!(t.exited.load(Ordering::SeqCst), "Quit exits");
     assert_eq!(t.read(|r, _| r.quit_progress()), None, "no core.stop");
@@ -413,7 +359,7 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
     let work = crate::conn::add_work_project(&home.env());
-    home.cli(&["terminal", "new", "--cwd", &work]);
+    home.cli(&["terminal", "new", "--cwd", &work], &[]);
     t.tray(TrayCommand::QuitAndStop);
     t.wait("the window with the confirmation", |t| t.window().is_some());
     assert_eq!(

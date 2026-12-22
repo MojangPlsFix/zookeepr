@@ -1,6 +1,8 @@
 //! Real-daemon cases of the connection: relaunch, kill, restart and the first attach's grid.
 
 use super::*;
+#[cfg(target_os = "linux")]
+use zookeepr_proto::model::Shown;
 
 /// A terminal whose program starts again under the same id in the same daemon run (an early-exit retry of an agent,
 /// `agent resume` of an exited one) takes its visible tab back: the daemon dropped the old program's stream, so the
@@ -78,6 +80,31 @@ fn real_daemon_reconnect_after_kill() {
     home.pids.push(second);
     assert_eq!(app.banner(), None, "the banner clears on reconnect");
     app.new_tab_and_run("echo two", "two");
+}
+
+/// A tab the app takes for an idle shell is closed without `force`; the core keeps it while its program reports
+/// that it is working, the app asks, and only that confirmation closes it.
+#[cfg(target_os = "linux")]
+#[test]
+fn real_daemon_a_close_the_core_refuses_asks_first() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("tab");
+    // `read` is the shell's own, so no foreground child makes the app ask on its own.
+    app.driver
+        .type_text("printf '\\033]7501;state=working\\033\\\\'; read x")
+        .keys("enter");
+    let listed = |a: &mut App| a.read(|r, _| r.terminals().iter().find(|t| t.id.as_str() == tab).cloned());
+    app.wait("the working state", |a| {
+        listed(a).is_some_and(|t| t.status.is_some_and(|s| s.state == Some(Shown::Working)))
+    });
+    app.driver.keys("ctrl-shift-w");
+    app.wait("the question", |a| a.read(|r, cx| r.dialog(cx).is_some()));
+    assert!(listed(&mut app).is_some(), "asked, not closed");
+    app.driver.keys("tab enter");
+    app.wait("the tab's removal", |a| listed(a).is_none());
 }
 
 /// I8 (E2E-31): a close dialog open when the core dies goes with it, as Cancel. What it confirms could not reach

@@ -78,6 +78,9 @@ pub enum BranchKept {
     NotMerged,
     /// The project's default branch is never deleted.
     DefaultBranch,
+    /// A reason a newer daemon sends; the branch was still kept.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `worktree.remove` result.

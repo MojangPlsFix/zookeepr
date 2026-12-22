@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 
 use zookeepr_proto::model::{Shown, StatusView, Worktree};
+use zookeepr_proto::text::{hidden, joiner};
 
 use crate::vm::rail::Tooltip;
 use crate::vm::tabs::{Harness, TabStatus};
@@ -54,7 +55,17 @@ pub fn shown(view: Option<&StatusView>, resuming: bool) -> Option<TabStatus> {
         Shown::Blocked => TabStatus::Blocked,
         Shown::Done => TabStatus::Done,
         Shown::Idle => TabStatus::Idle,
+        Shown::Unknown => return None,
     })
+}
+
+/// The status a close of a tab or worktree is decided by: a state this build does not know (a newer core's) counts
+/// as working, so it is asked about before anything stops it; else what the tab shows.
+pub fn close_status(view: Option<&StatusView>, resuming: bool) -> Option<TabStatus> {
+    if view.is_some_and(|v| v.state == Some(Shown::Unknown)) {
+        return Some(TabStatus::Working);
+    }
+    shown(view, resuming)
 }
 
 /// Whether status `view` still holds what a program reported (a word, `app` or `msg`). A shell tab whose agent is
@@ -65,20 +76,11 @@ pub fn reported(view: &StatusView) -> bool {
     status.word.is_some() || status.app.is_some() || status.msg.is_some()
 }
 
-/// The harness of a terminal: its record's harness (`agent spawn`), else the OSC 7501 `app` of a hand-typed agent
-/// (PLAN §Agents: `claude-code` → claude, `codex`, `pi`, `omp`/`oh-my-pi` → omp); `None` for a shell or another
-/// program.
-pub fn harness_of(harness: Option<&str>, app: Option<&str>) -> Option<Harness> {
-    if let Some(h) = harness.and_then(Harness::from_id) {
-        return Some(h);
-    }
-    match app? {
-        "claude-code" => Some(Harness::Claude),
-        "codex" => Some(Harness::Codex),
-        "pi" => Some(Harness::Pi),
-        "omp" | "oh-my-pi" => Some(Harness::Omp),
-        _ => None,
-    }
+/// The harness of a terminal: the key its record carries (`harness`: an agent, or a shell tab's hand-typed one),
+/// else the key of the program its status reports (`reported`: `status.harness`, the core's reading of its OSC 7501
+/// `app`); `None` for a shell or another program.
+pub fn harness_of(harness: Option<&str>, reported: Option<&str>) -> Option<Harness> {
+    harness.or(reported).map(Harness::of_key)
 }
 
 /// Whether `status` is in the blocked display state (an unseen error is, D39).
@@ -210,26 +212,12 @@ pub fn tooltip(status: TabStatus, msg: Option<&str>) -> Tooltip {
     }
 }
 
-/// Bidi controls and invisible characters that never reach the screen (AC-PANEL-23).
-fn hidden(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{FEFF}'
-    )
-}
-
 /// One displayable line: hidden characters removed, other controls (line breaks, tabs) as spaces, trimmed, cut
 /// to at most [`MSG_MAX_BYTES`] bytes with a closing `…` (AC-PANEL-23).
 pub fn sanitize_msg(msg: &str) -> String {
     let line: String = msg
         .chars()
-        .filter(|c| !hidden(*c))
+        .filter(|c| !(hidden(*c) || joiner(*c)))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let line = line.trim();
@@ -296,16 +284,28 @@ mod tests {
         );
     }
 
+    /// A newer core's state shows no glyph, yet closing asks as for a working agent.
     #[test]
-    fn harness_from_the_record_then_the_status_app() {
-        assert_eq!(harness_of(Some("codex"), Some("claude-code")), Some(Harness::Codex));
+    fn an_unknown_state_counts_as_working_for_a_close() {
+        let unknown = view(Some(Shown::Unknown), false);
+        assert_eq!(shown(Some(&unknown), false), None);
+        assert_eq!(close_status(Some(&unknown), false), Some(TabStatus::Working));
+        assert_eq!(close_status(Some(&unknown), true), Some(TabStatus::Working));
+        assert_eq!(
+            close_status(Some(&view(Some(Shown::Idle), false)), false),
+            Some(TabStatus::Idle)
+        );
+        assert_eq!(close_status(None, false), None);
+    }
+
+    /// The record's key, else the key the core read from the status; one the app does not know is still a harness.
+    #[test]
+    fn harness_from_the_record_then_the_status() {
+        assert_eq!(harness_of(Some("codex"), Some("claude")), Some(Harness::Codex));
         assert_eq!(harness_of(Some("shell"), None), Some(Harness::Shell));
-        assert_eq!(harness_of(Some("nope"), Some("pi")), Some(Harness::Pi));
-        assert_eq!(harness_of(None, Some("claude-code")), Some(Harness::Claude));
-        assert_eq!(harness_of(None, Some("codex")), Some(Harness::Codex));
+        assert_eq!(harness_of(None, Some("claude")), Some(Harness::Claude));
         assert_eq!(harness_of(None, Some("omp")), Some(Harness::Omp));
-        assert_eq!(harness_of(None, Some("oh-my-pi")), Some(Harness::Omp));
-        assert_eq!(harness_of(None, Some("vim")), None);
+        assert_eq!(harness_of(Some("hermes"), Some("pi")), Some(Harness::Other("hermes")));
         assert_eq!(harness_of(None, None), None);
     }
 

@@ -263,7 +263,7 @@ fn an_opt_out_leaves_what_another_live_instance_keeps() {
     }
     fs::write(registry.join("junk.json"), "not json").unwrap();
     fs::write(registry.join("notes.txt"), "{}").unwrap();
-    assert_eq!(records(&registry, "dddddddd"), [Record::new(&alpha, &roots)]);
+    assert_eq!(records(&registry, "dddddddd", &roots), [Record::new(&alpha, &roots)]);
     assert_eq!(done(&sync(&roots, Os::Unix, true, &[]))[0], Done::Installed);
 
     // The dev instance opts out: the daily driver still keeps Claude's entry.
@@ -357,4 +357,30 @@ fn a_concurrent_registration_and_opt_out_keep_the_entry() {
             "round {round}: {settings}"
         );
     }
+}
+
+/// AC-PERSIST-30: an opt-out keeps the entry for another instance whose record a newer build wrote, and an older
+/// build of that instance leaves the record as it is.
+#[test]
+fn a_newer_builds_record_keeps_the_hook_and_its_bytes() {
+    let tmp = Scratch::new("hooks-newer");
+    let roots = roots(&tmp.path().join("harnesses"));
+    fs::create_dir_all(&roots.claude).unwrap();
+    let registry = tmp.path().join("registry");
+    let (alpha, dev) = (tmp.path().join("alpha"), tmp.path().join("dev"));
+    fs::create_dir_all(&alpha).unwrap();
+    fs::create_dir_all(&dev).unwrap();
+    let on = sync_instance(&roots, Some(&registry), (&alpha, "aaaaaaaa"), Os::Unix, true);
+    assert_eq!(done(&on)[0], Done::Installed);
+    let home = serde_json::to_string(&alpha).unwrap();
+    let newer = format!(r#"{{"version":2,"home":{home},"entries":{{}}}}"#);
+    fs::write(registry.join("aaaaaaaa.json"), &newer).unwrap();
+
+    let off = sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, false);
+    assert_eq!(done(&off)[0], Done::Shared);
+    let settings = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
+    assert!(settings.contains("agent report-session claude"), "{settings}");
+
+    sync_instance(&roots, Some(&registry), (&alpha, "aaaaaaaa"), Os::Unix, true);
+    assert_eq!(fs::read_to_string(registry.join("aaaaaaaa.json")).unwrap(), newer);
 }

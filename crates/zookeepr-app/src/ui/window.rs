@@ -24,6 +24,7 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
@@ -35,7 +36,7 @@ use zookeepr_proto::msg::Settings;
 
 use crate::conn::env::EnvSpec;
 use crate::conn::instance::{self, Instance};
-use crate::conn::{Launch, bin_name, locate_zookeepr, wsl_launch};
+use crate::conn::{self, Launch, bin_name, locate_zookeepr, wsl_launch};
 use crate::tray_sys;
 use crate::ui::fonts;
 use crate::ui::root::Toasts;
@@ -308,7 +309,14 @@ pub struct AppConfig {
     distros: Vec<Distro>,
     generation: u64,
     on_applied: Option<OnApplied>,
+    /// How a distro's core is launched ([`wsl_launch`]; a test names its stand-in).
+    distro_launch: Box<dyn Fn(&str) -> Launch>,
+    /// Whether a distro runs now ([`conn::distro_running`]; a test answers itself).
+    distro_query: DistroQuery,
 }
+
+/// Whether the named distro runs now, `None` when that cannot be told. Asked off the UI thread.
+pub type DistroQuery = Arc<dyn Fn(&str) -> Option<bool> + Send + Sync>;
 
 impl Global for AppConfig {}
 
@@ -323,6 +331,8 @@ impl AppConfig {
             distros,
             generation: 0,
             on_applied: None,
+            distro_launch: Box::new(wsl_launch),
+            distro_query: Arc::new(conn::distro_running),
         }
     }
 
@@ -350,6 +360,27 @@ impl AppConfig {
     /// Runs `hook` after every applied reload (the login registration follows `[app]`).
     pub fn set_on_applied(&mut self, hook: OnApplied) {
         self.on_applied = Some(hook);
+    }
+
+    /// The launch of distro `name`'s core.
+    pub fn distro_launch(&self, name: &str) -> Launch {
+        (self.distro_launch)(name)
+    }
+
+    /// Replaces the launch a distro shown after a reload gets.
+    #[cfg(feature = "ui-test")]
+    pub fn set_distro_launch(&mut self, launch: Box<dyn Fn(&str) -> Launch>) {
+        self.distro_launch = launch;
+    }
+
+    /// The running-state query for one distro.
+    pub fn distro_query(&self) -> DistroQuery {
+        self.distro_query.clone()
+    }
+
+    /// Replaces the running-state query (tests answer for their stand-in distros).
+    pub fn set_distro_query(&mut self, query: DistroQuery) {
+        self.distro_query = query;
     }
 
     /// The settings in force.

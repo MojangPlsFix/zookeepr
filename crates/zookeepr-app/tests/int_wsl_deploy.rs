@@ -1,5 +1,5 @@
 //! The WSL deploy (M1.W2, D54; AC-WSL-01 – 05, 26 – 29, 31): the embedded script driven through `wsl_deploy`, the
-//! same code the app's connect runs, with the S5 cases of `spikes/s5-wsl/run-deploy.sh` (fresh home, second start,
+//! same code the app's connect runs, with the S5 cases of `docs/spikes/d-wsl.md` (fresh home, second start,
 //! missing and wrong link, corrupt and truncated binary, truncated and killed pipe, isolated root) plus wrong hash,
 //! concurrent deploys and a read-only home.
 //!
@@ -60,14 +60,13 @@ struct Target {
 }
 
 impl Target {
-    /// `None` on Windows without `ZOOKEEPR_TEST_WSL_DISTRO` (the case is skipped).
+    /// `None` on Windows without `ZOOKEEPR_TEST_WSL_DISTRO`.
     fn new(case: &str) -> Option<Target> {
         let scratch = std::env::temp_dir().join(unique(&format!("zk-w2-{case}-")));
         std::fs::create_dir_all(&scratch).expect("scratch dir");
         #[cfg(windows)]
         {
             let Some(distro) = std::env::var("ZOOKEEPR_TEST_WSL_DISTRO").ok().filter(|d| !d.is_empty()) else {
-                eprintln!("skipped: ZOOKEEPR_TEST_WSL_DISTRO names no throwaway distro");
                 let _ = std::fs::remove_dir_all(&scratch);
                 return None;
             };
@@ -176,7 +175,7 @@ macro_rules! target {
     ($case:expr) => {
         match Target::new($case) {
             Some(t) => t,
-            None => return,
+            None => return zookeepr_testkit::skip_without("wsl", "ZOOKEEPR_TEST_WSL_DISTRO names no throwaway distro"),
         }
     };
 }

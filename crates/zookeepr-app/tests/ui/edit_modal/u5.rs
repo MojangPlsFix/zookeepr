@@ -88,7 +88,6 @@ fn ac_modal_02_opens_with_focus_in_the_name() {
             let mut app = c3_app(Backend::selected(), "ac-modal-02");
             open(&mut app, "project.rename", zk());
             assert_eq!(focus(&app), Some(Stop::Name));
-            let selects = edit(&app).map(|e| e.selects_name()).expect("open");
             let shot = app.driver.capture();
             if shot.backend.has_pixels() {
                 shot.probe_hairline("modal.name", Edge::Bottom, color("fg"));
@@ -113,17 +112,12 @@ fn ac_modal_02_opens_with_focus_in_the_name() {
                     "no caret: tallest caret-coloured column {best} px"
                 );
             }
-            // Typing edits the name (replacing it when it opened selected).
+            // Typing edits the name: the caret is at its end, so the text is appended.
             app.driver.type_text("zk").keys("enter");
-            let name = if selects {
-                "zk".to_owned()
-            } else {
-                "zookeeprzk".to_owned()
-            };
             let sent = requests(&app);
             assert_eq!(sent.len(), 1, "{sent:?}");
             assert_eq!(sent[0].0, "project.rename");
-            assert_eq!(sent[0].1["name"], json!(name));
+            assert_eq!(sent[0].1["name"], json!("zookeeprzk"));
         },
     );
 }

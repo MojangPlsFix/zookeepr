@@ -115,6 +115,9 @@ fn worktree_create_with_agent_new_and_reused() {
 fn spawn_result_shape() {
     // AC-CLI-26.
     let inst = Instance::builder().fake_harnesses(&["claude", "codex"]).build();
+    // They stay: the result shows an agent that quit already as it is.
+    inst.fake().plan("[default]\nscript = \"stay.zkfake\"\n");
+    inst.fake().script("stay.zkfake", "wait ctl\n");
     let dir = inst.path("src/w");
     inst.add_folder(&dir);
     let dir = s(&dir);

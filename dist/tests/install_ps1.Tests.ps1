@@ -43,7 +43,8 @@ class Stub {
         string log = Environment.GetEnvironmentVariable("ZK_STUB_LOG");
         string line = name + " " + string.Join(" ", a);
         // The instance a native zookeepr process would reach.
-        foreach (string v in new[] { "ZOOKEEPR_SOCKET", "ZOOKEEPR_HOME", "ZOOKEEPR_STATE_DIR" }) {
+        foreach (string v in new[] { "ZOOKEEPR_SOCKET", "ZOOKEEPR_TERMINAL_ID", "ZOOKEEPR_ENV", "ZOOKEEPR_BIN_DIR",
+                                     "ZOOKEEPR_HOME", "ZOOKEEPR_STATE_DIR" }) {
             string value = Environment.GetEnvironmentVariable(v);
             if (name != "wsl.exe" && !string.IsNullOrEmpty(value)) line += " " + v + "=" + value;
         }
@@ -150,6 +151,8 @@ class Stub {
                        ZOOKEEPR_RELEASE_URL = (Join-Path $sb.Root 'no-release'); ZOOKEEPR_VERSION = $null; ZOOKEEPR_HOME = $null
                        ZOOKEEPR_STATE_DIR = $null; ZOOKEEPR_SOCKET = $null; ZOOKEEPR_TERMINAL_ID = $null; ZOOKEEPR_ENV = $null
                        ZOOKEEPR_BIN_DIR = $null
+                       # The CI runner is elevated, where the installer starts the app only when this allows it.
+                       ZOOKEEPR_ALLOW_ELEVATED = '1'
                        # A pwsh 7 host's module path would stop powershell.exe 5.1 from finding its own modules.
                        PSModulePath = $null }
             foreach ($k in $Override.Keys) { $vars[$k] = $Override[$k] }
@@ -281,6 +284,14 @@ class Stub {
             $r = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "reinstall failed: $($r.Out)"
             Start-Sleep -Milliseconds 500
             Assert-True (-not (Test-Path $sb.Log)) '-NoLaunch started the app'
+            # An administrator's PowerShell does not start the app, and says how to.
+            $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
+            $admin = $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+            $r = Invoke-Installer @('-Archive', $rel.Zip) -Override @{ ZOOKEEPR_ALLOW_ELEVATED = $null }
+            Assert-True ($r.Code -eq 0) "install failed: $($r.Out)"
+            Assert-True (($r.Out -match 'from the Start menu') -eq $admin) "elevated is ${admin}: $($r.Out)"
+            Assert-True (($r.Out -match 'started zookeepr-app.exe') -ne $admin) "elevated is ${admin}: $($r.Out)"
+            Stop-Scratch
             # An upgrade replaces the tree: a file the new release dropped goes, no staging or backup dir is left.
             $r1 = New-Release (Join-Path $sb.Root 'up1') 'v1' 'stale.txt'
             $r2 = New-Release (Join-Path $sb.Root 'up2') 'v2'
@@ -468,7 +479,8 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             $dev = Join-Path $sb.Root 'dev'
             foreach ($d in 'home', 'state') { New-Item -ItemType Directory (Join-Path $dev $d) -Force | Out-Null; Set-Content (Join-Path $dev "$d\keep") 'x' }
             $terminal = @{ ZOOKEEPR_HOME = (Join-Path $dev 'home'); ZOOKEEPR_STATE_DIR = (Join-Path $dev 'state')
-                ZOOKEEPR_SOCKET = (Join-Path $dev 'home\run\core.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native' }
+                ZOOKEEPR_SOCKET = (Join-Path $dev 'home\run\core.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native'
+                ZOOKEEPR_BIN_DIR = (Join-Path $dev 'state\terminal-bin') }
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
             $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal
@@ -508,7 +520,87 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Assert-True ((Test-Path (Join-Path $sb.Data 'config.toml')) -and (Test-Path (Join-Path $sb.LocalData 'workspace.json'))) 'the isolated purge deleted the default data'
             Assert-True ((Test-Path (Join-Path $dev 'home\keep')) -and (Test-Path (Join-Path $dev 'state\keep'))) 'the isolated purge deleted the dev instance'
             Assert-True (@(Get-Content $sb.Log) -match '^wsl\.exe -d Ubuntu --exec /bin/sh -s purge \.zookeepr-home/[0-9a-f]{8} 1 \+script$') "isolated purge in WSL: $(Get-Content $sb.Log -Raw)"
+            # A state dir of the installed instance's own (the user's environment) is the one the calls get and -Purge
+            # deletes; the terminal's stays.
+            $own = Join-Path $sb.Root 'own-state'
+            Remove-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_HOME
+            Set-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_STATE_DIR -Value $own
+            Prepare
+            New-Item -ItemType Directory $own -Force | Out-Null
+            Remove-Item $sb.Log -ErrorAction SilentlyContinue
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal; Assert-True ($r.Code -eq 0) "purge with a state dir failed: $($r.Out)"
+            $log = @(Get-Content $sb.Log)
+            Assert-True ($log -contains "zookeepr.exe core stop ZOOKEEPR_STATE_DIR=$own") "core stop ran as: $($log -join ' | ')"
+            Assert-True ($log -contains "zookeepr.exe agent hooks remove ZOOKEEPR_STATE_DIR=$own") "hook removal ran as: $($log -join ' | ')"
+            Assert-True (-not (Test-Path $own)) 'the purge left the installed state dir'
+            Assert-True ((Test-Path (Join-Path $dev 'home\keep')) -and (Test-Path (Join-Path $dev 'state\keep'))) 'the purge deleted the dev instance'
             $r = Invoke-Installer @('-Purge'); Assert-True ($r.Code -ne 0) '-Purge without -Uninstall was accepted'
+        }
+    }
+
+    # AC-PKG-29: uninstall stops the installed app first; someone who can answer is asked, and a "no" changes nothing.
+    It 'uninstall_stops_the_app_asking_first' {
+        Invoke-InShells 'stopapp' {
+            $sb = $ctx.Sb
+            $rel = New-Release (Join-Path $sb.Root 'rel') 'v1'
+            $i = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $exe = Join-Path $sb.Install 'zookeepr-app.exe'
+            New-Item -ItemType Directory $sb.Data -Force | Out-Null
+            Set-Content (Join-Path $sb.Data 'config.toml') 'a=1' -Encoding ASCII
+            $app = Start-Stub $exe
+            $r = Invoke-Installer @('-Uninstall', '-Purge')
+            Assert-True ($r.Code -eq 0) "purge with the app running failed: $($r.Out)"
+            Assert-True ($app.WaitForExit(5000)) 'the app still runs'
+            Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Data)) 'the purge left files'
+
+            # With a console there is a question first. A child's console cannot be answered from here: the script's own
+            # functions run with the two console probes replaced.
+            $i = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($i.Code -eq 0) "reinstall failed: $($i.Out)"
+            $app = Start-Stub $exe
+            $ast = [Management.Automation.Language.Parser]::ParseFile($ctx.Installer, [ref]$null, [ref]$null)
+            $defs = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
+                    $n.Name -in 'Fail', 'Say', 'Test-Under', 'Get-Running', 'Stop-App' }, $true)
+            Assert-True ($defs.Count -eq 5) "found $($defs.Count) of the functions"
+            $asked = Join-Path $sb.Root 'asked.txt'
+            function Invoke-StopApp([string]$Answer) {
+                & {
+                    foreach ($d in $defs) { . ([scriptblock]::Create($d.Extent.Text)) }
+                    function Test-Interactive { $true }
+                    function Ask([string]$Question) { Set-Content -LiteralPath $asked -Value $Question; $Answer -eq 'y' }
+                    Stop-App $sb.Install
+                }
+            }
+            $refused = $null
+            try { Invoke-StopApp 'n' } catch { $refused = $_.Exception.Message }
+            Assert-True ($refused -like '*nothing was uninstalled*') "a no was not refused: $refused"
+            Assert-True ((Get-Content $asked) -like "*running*pid $($app.Id)*") "asked: $(Get-Content $asked)"
+            Assert-True (-not $app.HasExited) 'the app was stopped against the answer'
+            Invoke-StopApp 'y'
+            Assert-True ($app.WaitForExit(5000)) 'a yes left the app running'
+        }
+    }
+
+    # In a terminal of the installed instance the core stop would end the uninstall half done: refused before anything
+    # is stopped or removed. The terminal names that instance's socket, or its ZOOKEEPR_BIN_DIR a dir of it.
+    It 'uninstall_refused_in_its_own_terminal' {
+        Invoke-InShells 'ownterminal' {
+            $sb = $ctx.Sb
+            $rel = New-Release (Join-Path $sb.Root 'rel') 'v1'
+            $i = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $own = @(
+                @{ ZOOKEEPR_SOCKET = (Join-Path $sb.LocalData 'run\core.sock') },
+                @{ ZOOKEEPR_SOCKET = (Join-Path $sb.LocalData 'RUN\.\core.sock') },
+                @{ ZOOKEEPR_BIN_DIR = (Join-Path $sb.LocalData 'terminal-bin') },
+                @{ ZOOKEEPR_BIN_DIR = (Join-Path $sb.LocalData 'core\0.0.1-abcd1234') })
+            $app = Start-Stub (Join-Path $sb.Install 'zookeepr-app.exe')
+            Remove-Item $sb.Log -ErrorAction SilentlyContinue
+            foreach ($terminal in $own) {
+                $terminal.ZOOKEEPR_TERMINAL_ID = 't_1'
+                $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal
+                $what = $terminal.Values -join ' '
+                Assert-True ($r.Code -ne 0 -and $r.Out -like '*nothing was uninstalled*') "not refused in $what`: $($r.Out)"
+                Assert-True (-not $app.HasExited -and (Test-Path $sb.Install) -and -not (Test-Path $sb.Log)) "something ran in $what"
+            }
         }
     }
 

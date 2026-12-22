@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "pid": 4242,
+  "build": "0.4.0+1a2b3c4d",
+  "proto": 4,
+  "started_ms": 1765612300000,
+  "boot_id": "0b5c",
+  "boot_time_ms": 1765500000000,
+  "clean_exit": false,
+  "unclean_starts_ms": [
+    1765612000000
+  ],
+  "run_dir": "/run/user/1000/zookeepr",
+  "display": {
+    "bg": "#000000",
+    "cell": [
+      8,
+      17
+    ],
+    "cursor": "#d0d0d0",
+    "fg": "#d0d0d0",
+    "grid": [
+      130,
+      48
+    ]
+  },
+  "settings": {
+    "agents": {
+      "codex_no_daemon": "auto"
+    },
+    "resume": {
+      "enabled": true,
+      "max_parallel_agents": 2
+    },
+    "scrollback": {
+      "lines": 10000,
+      "max_bytes": 8388608
+    },
+    "shell": "auto",
+    "shell_integration": true
+  }
+}

@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::handshake::{EnvInfo, Persistence};
+use crate::handshake::{EnvInfo, HarnessDescriptor, Persistence};
 
 pub const CORE_STATUS: &str = "core.status";
 pub const CORE_STOP: &str = "core.stop";
@@ -27,6 +27,9 @@ pub enum StartClass {
     Reboot,
     Crash,
     CrashLoop,
+    /// A class a newer daemon sends.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `core.status` result.
@@ -55,6 +58,9 @@ pub struct CoreStatus {
     /// As in `welcome`: the harnesses installed in this environment, re-resolved on each request.
     #[serde(default)]
     pub harnesses: Vec<String>,
+    /// As in `welcome`: every harness the daemon knows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub harness_descriptors: Vec<HarnessDescriptor>,
 }
 
 /// `core.status` params (none).

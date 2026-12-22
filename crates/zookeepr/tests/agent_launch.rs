@@ -7,11 +7,16 @@
 //! Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use zookeepr::agent::harness::Harness;
+use zookeepr::agent::hooks;
+use zookeepr::term::spawn::Os;
 use zookeepr_proto::msg::{Event, EventBody, RecordKind, Reply};
+use zookeepr_testkit::fake_harness::claude_transcript;
 use zookeepr_testkit::{Instance, InstanceBuilder, PATIENCE, TestApp, wait_for};
 
 const UUID_V4: fn(&str) -> bool = |s| {
@@ -367,7 +372,7 @@ fn login_shell_wrapper_execs_harness() {
     let t = terminal_id(&r);
     let launch = launch_of(&inst, &t);
     assert_eq!(launch["env"]["FOO"], "bar");
-    let bin_dir = inst.zookeepr().parent().unwrap().to_string_lossy().into_owned();
+    let bin_dir = inst.layout().state.join("terminal-bin").to_string_lossy().into_owned();
     let path = launch["env"]["PATH"].as_str().unwrap();
     assert!(path.starts_with(&format!("{bin_dir}:")), "{path}");
     // The wrapper `exec`s: the harness is the PTY's direct child, its parent the daemon's PTY holder.
@@ -439,8 +444,9 @@ fn wrapper_fish_and_unknown_shell_fallback() {
         .build();
     launches_exactly(&inst);
     drop(inst);
-    let runs = fs::read_to_string(&runs).unwrap_or_default();
+    let runs = fs::read_to_string(&runs).expect("the unknown shell ran (the daemon's env probe at least)");
     fs::remove_dir_all(&dir).unwrap();
+    assert!(!runs.is_empty(), "the unknown shell logged no run");
     assert!(
         !runs.contains("claude"),
         "the unknown shell ran the agent instead of /bin/sh: {runs}"
@@ -530,7 +536,9 @@ fn spawn_headless_reports_persistence() {
     assert_eq!(r["terminal"]["harness"], "pi");
     assert_ne!(r["focused"], true);
     let status = inst.cli().args(["status"]).run().assert_ok().clone();
-    assert_eq!(r["persistence"], status["core"]["persistence"]);
+    // A native Linux daemon in no kill-on-close job is durable, and both results say so (two missing keys are equal).
+    assert_eq!(r["persistence"], "durable", "{r}");
+    assert_eq!(status["core"]["persistence"], "durable", "{status}");
 }
 
 /// AC-AGENT-34: with no app attached, an agent starts at the grid of the app's last `display.set` (kept in
@@ -577,7 +585,7 @@ fn harnesses_lists_what_is_on_path() {
 
 /// AC-AGENT-47: a harness whose folder only the user's interactive startup file puts on `PATH` (`.bashrc` behind
 /// the usual "not interactive: return" guard, `.zshrc`, which a non-interactive login zsh never reads) is listed in
-/// `core.status` `harnesses`, the list the new-tab chooser offers. zsh when installed.
+/// `core.status` `harnesses`, the list the new-tab chooser offers. The zsh half needs the `zsh` capability.
 #[test]
 fn harnesses_include_what_the_interactive_rc_adds() {
     for (shell, rc) in [("bash", ".bashrc"), ("zsh", ".zshrc")] {
@@ -586,6 +594,7 @@ fn harnesses_include_what_the_interactive_rc_adds() {
             .find(|path| path.is_file())
         else {
             assert_ne!(shell, "bash", "bash is required");
+            zookeepr_testkit::skip_without("zsh", "zsh is not on PATH");
             continue;
         };
         let inst = Instance::builder()
@@ -610,13 +619,133 @@ fn harnesses_include_what_the_interactive_rc_adds() {
     }
 }
 
+/// Everything under `dir`: each path relative to it, with a file's bytes (`None` for a directory).
+fn tree(dir: &Path) -> BTreeMap<String, Option<String>> {
+    let mut found = BTreeMap::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(next) = open.pop() {
+        for entry in fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.strip_prefix(dir).unwrap().to_str().unwrap().to_owned();
+            if path.is_dir() {
+                found.insert(name, None);
+                open.push(path);
+            } else {
+                found.insert(name, Some(fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    found
+}
+
+/// AC-AGENT-16: the daemon keeps its session hooks in the harness config dirs of its environment (an isolated
+/// instance: `<h>/providers/`), and a spawn changes nothing else there, nor under the fake HOME.
 #[test]
 fn no_harness_config_written() {
-    let inst = instance(Instance::builder());
+    let claude = r#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#;
+    let codex = "model = \"o3\"\n";
+    let inst = Instance::builder()
+        .fake_harnesses(&["claude", "codex", "pi", "omp"])
+        .build();
+    for (file, text) in [
+        ("claude/settings.json", claude),
+        ("claude/CLAUDE.md", "mine\n"),
+        ("codex/config.toml", codex),
+        ("codex/AGENTS.md", "mine\n"),
+        ("omp/agent/settings.json", "{}\n"),
+        ("pi/agent/settings.json", "{}\n"),
+    ] {
+        let path = inst.path("providers").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let before = tree(&inst.path("providers"));
+    inst.start_daemon_direct();
+    // The positive control: the daemon does write these dirs, so the comparison below looks where writes go.
+    let omp = "omp/agent/extensions/zookeepr-session.ts";
+    let pi = "pi/agent/extensions/zookeepr-session.ts";
+    wait_for("the session hooks", PATIENCE, || {
+        let now = tree(&inst.path("providers"));
+        let has = |file: &str, what: &str| {
+            now.get(file)
+                .and_then(Option::as_deref)
+                .is_some_and(|t| t.contains(what))
+        };
+        (has("claude/settings.json", "report-session claude")
+            && has("codex/hooks.json", "SessionStart")
+            && has("codex/config.toml", "trusted_hash")
+            && has(omp, "report-session")
+            && has(pi, "report-session"))
+        .then_some(())
+    });
     let cwd = src(&inst);
+    let mut transcript = None;
     for h in ["claude", "codex", "pi", "omp"] {
         let r = spawn(&inst, &[h, "--cwd", &cwd]);
         launch_of(&inst, &terminal_id(&r));
+        if h == "claude" {
+            let id = r["session_id"].as_str().unwrap();
+            let file = claude_transcript(&inst.path("providers/claude"), Path::new(&cwd), id);
+            wait_for("the fake's transcript", PATIENCE, || file.is_file().then_some(()));
+            transcript = Some(file);
+        }
     }
+    let after = tree(&inst.path("providers"));
+
+    let changed: BTreeSet<&str> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .map(String::as_str)
+        .collect();
+    // The fake Claude writes its session's transcript itself, as Claude Code does: exactly that file and its dirs.
+    let providers = inst.path("providers");
+    let transcript = transcript.expect("claude was spawned");
+    let harness_own: Vec<&str> = transcript
+        .ancestors()
+        .take(3)
+        .map(|path| path.strip_prefix(&providers).unwrap().to_str().unwrap())
+        .collect();
+    let expected: BTreeSet<&str> = [
+        "claude/settings.json",
+        "codex/config.toml",
+        "codex/hooks.json",
+        "omp/agent/extensions",
+        omp,
+        "pi/agent/extensions",
+        pi,
+    ]
+    .into_iter()
+    .chain(harness_own)
+    .collect();
+    assert_eq!(changed, expected, "beyond the session hooks");
+    let text = |file: &str| after[file].clone().unwrap();
+    let parsed = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    // Claude Code: the user's settings with our one `SessionStart` group added.
+    let mut settings = parsed(&text("claude/settings.json"));
+    let added = settings["hooks"].as_object_mut().unwrap().remove("SessionStart");
+    assert_eq!(added, Some(json!([hooks::group(Harness::Claude, Os::Unix)])));
+    assert_eq!(settings, parsed(claude));
+    // Codex: our group, trusted in `config.toml` beside the user's own lines.
+    assert_eq!(
+        parsed(&text("codex/hooks.json")),
+        json!({"hooks": {"SessionStart": [hooks::group(Harness::Codex, Os::Unix)]}})
+    );
+    let mut config: toml_edit::DocumentMut = text("codex/config.toml").parse().unwrap();
+    assert_eq!(config["features"]["hooks"].as_bool(), Some(true));
+    assert_eq!(config["features"].as_table_like().unwrap().len(), 1);
+    let state = config["hooks"]["state"].as_table_like().unwrap();
+    let keys: Vec<&str> = state.iter().map(|(key, _)| key).collect();
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    assert!(
+        keys[0].ends_with("/providers/codex/hooks.json:session_start:0:0"),
+        "{keys:?}"
+    );
+    assert_eq!(config["hooks"].as_table_like().unwrap().len(), 1);
+    config.remove("features");
+    config.remove("hooks");
+    assert_eq!(config.to_string(), codex);
+    assert_eq!(after[omp].as_deref(), Some(hooks::ext::text(Harness::Omp).as_str()));
+    assert_eq!(after[pi].as_deref(), Some(hooks::ext::text(Harness::Pi).as_str()));
     inst.assert_sentinels_untouched();
 }

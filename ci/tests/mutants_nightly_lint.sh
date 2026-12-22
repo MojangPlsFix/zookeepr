@@ -40,9 +40,9 @@ grep -q 'mutants-nightly-shape' <<<"$out" && check "the real workflow fails: $ou
 
 break_it "push trigger" "triggers must be exactly" 's = s.replace("on:\n", "on:\n  push:\n    branches: [main]\n", 1)'
 break_it "no schedule" "triggers must be exactly" 's = s.replace("  schedule:\n    - cron: \"37 2 * * *\"\n", "")'
-break_it "denominator" "shard must run exactly" 's = s.replace("}}/8", "}}/7")'
+break_it "denominator" "shard must run exactly" 's = s.replace("}}/16", "}}/15")'
 break_it "arguments differ" "shard must run exactly" 's = s.replace(" --no-shuffle", "")'
-break_it "matrix gap" "matrix .k. must be 0..N-1" 's = s.replace("k: [0, 1, 2, 3, 4, 5, 6, 7]", "k: [0, 1, 2, 3, 4, 5, 7]")'
+break_it "matrix gap" "matrix .k. must be 0..N-1" 's = s.replace("k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]", "k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15]")'
 break_it "fail-fast" "fail-fast: false" 's = s.replace("fail-fast: false", "fail-fast: true")'
 break_it "upload name" "shard must upload" 's = s.replace("name: mutants-shard-${{ matrix.k }}", "name: shard-${{ matrix.k }}")'
 break_it "shard upload only on success" "needs .if: always" 's = s.replace("      - name: upload mutants.out\n        if: always()\n", "      - name: upload mutants.out\n", 1)'

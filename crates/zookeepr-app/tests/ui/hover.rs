@@ -183,7 +183,7 @@ fn fills_under_the_pointer(name: &str, id: impl FnOnce(&mut Driver) -> String) {
     case(name, None, "c3-main", "probe", || {
         let mut driver = Scenario::new("c3-main").open();
         if !driver.capture().backend.has_pixels() {
-            return;
+            return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
         }
         let id = id(&mut driver);
         driver.hover("term");
@@ -239,7 +239,7 @@ fn tab_title_brightens_under_the_pointer() {
         || {
             let mut driver = Scenario::new("c3-main").open();
             if !driver.capture().backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             // A tab other than the active one (which reads `fg_strong`).
             let root = crate::tree::root_of(&mut driver);

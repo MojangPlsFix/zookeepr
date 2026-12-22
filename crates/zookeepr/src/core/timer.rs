@@ -104,11 +104,12 @@ mod tests {
     use super::*;
 
     /// A scripted inbox over a fake clock: each wait records itself and pops the next scripted event. A
-    /// `Timeout` advances the clock to the deadline it waited for.
+    /// `Timeout` advances the clock to the deadline it waited for, unless the timeouts are `early`.
     struct Fake {
         now: u64,
         script: VecDeque<Recv<&'static str>>,
         waits: Vec<Option<u64>>,
+        early: bool,
     }
 
     impl Fake {
@@ -117,13 +118,14 @@ mod tests {
                 now: 0,
                 script: script.into(),
                 waits: Vec::new(),
+                early: false,
             }
         }
 
         fn pop(&mut self, deadline: Option<u64>) -> Recv<&'static str> {
             self.waits.push(deadline);
             let next = self.script.pop_front().unwrap_or(Recv::Closed);
-            if let (Recv::Timeout, Some(at)) = (&next, deadline) {
+            if let (Recv::Timeout, Some(at), false) = (&next, deadline, self.early) {
                 self.now = at;
             }
             next
@@ -188,11 +190,12 @@ mod tests {
         assert_eq!(fires, vec!["idle"]);
         assert_eq!(rx.try_recv(), Ok(()));
         // A spurious timeout before the deadline fires nothing.
-        let mut inbox = Fake::new(vec![Recv::Cmd(Cmd::Arm("x", 10))]);
-        inbox.script.push_back(Recv::Cmd(Cmd::Cancel("y")));
+        let mut inbox = Fake::new(vec![Recv::Cmd(Cmd::Arm("x", 10)), Recv::Timeout]);
+        inbox.early = true;
         let mut fires = Vec::new();
         run(&mut inbox, |k| fires.push(k));
         assert!(fires.is_empty());
+        assert_eq!(inbox.waits, vec![None, Some(10), Some(10)]);
     }
 
     #[test]

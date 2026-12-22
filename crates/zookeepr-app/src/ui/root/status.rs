@@ -23,10 +23,15 @@ pub(super) fn tab_status(t: &TerminalInfo) -> Option<TabStatus> {
     status_vm::shown(t.status.as_ref(), resume::resuming(t.state.as_ref()))
 }
 
+/// The status a close of the terminal is decided by ([`status_vm::close_status`]).
+pub(super) fn tab_close_status(t: &TerminalInfo) -> Option<TabStatus> {
+    status_vm::close_status(t.status.as_ref(), resume::resuming(t.state.as_ref()))
+}
+
 /// The harness a terminal runs (its icon and name); a shell without one.
 pub(super) fn tab_harness(t: &TerminalInfo) -> Harness {
-    let app = t.status.as_ref().and_then(|s| s.status.app.as_deref());
-    status_vm::harness_of(t.harness.as_deref(), app).unwrap_or(Harness::Shell)
+    let reported = t.status.as_ref().and_then(|s| s.status.harness.as_deref());
+    status_vm::harness_of(t.harness.as_deref(), reported).unwrap_or(Harness::Shell)
 }
 
 /// The agent's status message.

@@ -14,6 +14,7 @@ pub fn enabled(switches: &UsageSwitches, provider: Provider) -> bool {
         Provider::Claude => switches.claude.enabled,
         Provider::Codex => switches.codex.enabled,
         Provider::Copilot => switches.copilot.enabled,
+        Provider::Unknown => false,
     }
 }
 

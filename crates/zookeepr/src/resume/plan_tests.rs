@@ -65,7 +65,7 @@ fn rec(n: u32, kind: TermKind) -> TerminalRec {
         state: TermState::Lost,
         status: AgentStatus::default(),
         created_by: Creator::App,
-        pid_start: None,
+        pid_start: Some((ROOT.pid, ROOT.start)),
         retry: None,
         session_ambiguous: false,
         typed_agent: None,
@@ -413,7 +413,12 @@ fn a_commit_takes_only_the_records_still_as_planned() {
     let plan = plan(&records, Gate::Resume, false, &world);
     assert_eq!(plan.stops, [(id(3), WORKTREE_MISSING)]);
     let deferred = |id: &TerminalId| *id == TerminalId::from_u32(2);
-    let commit = |rec: &TerminalRec| plan.commit(&records, rec, deferred);
+    let commit = |rec: &TerminalRec| {
+        let mut next = rec.clone();
+        let committed = plan.commit(&records, &mut next, deferred);
+        assert_eq!(committed, next != *rec);
+        committed.then_some(next.state)
+    };
     let stopped = TermState::Stopped {
         reason: WORKTREE_MISSING.into(),
     };
@@ -435,7 +440,41 @@ fn a_commit_takes_only_the_records_still_as_planned() {
         now.state = state;
         assert_eq!(commit(&now), None, "{at}");
     }
-    assert_eq!(plan.commit(&records[1..], &records[0], deferred), None, "unread");
+    assert!(!plan.commit(&records[1..], &mut records[0].clone(), deferred), "unread");
+}
+
+/// A plan applies to the version of a record it was made from, and a duplicate hand-typed session is forgotten
+/// in the change that queues its shell.
+#[test]
+fn a_commit_forgets_with_the_state_and_only_on_the_version_planned() {
+    let records = vec![typed_shell(1, "codex", U, 100), typed_shell(2, "codex", U, 200)];
+    let plan = plan(&records, Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
+    assert_eq!(plan.forget, [id(1)]);
+    let mut duplicate = records[0].clone();
+    assert!(plan.commit(&records, &mut duplicate, |_| false));
+    assert_eq!((duplicate.state, duplicate.typed_agent), (TermState::Pending, None));
+    let mut kept = records[1].clone();
+    assert!(plan.commit(&records, &mut kept, |_| false));
+    assert_eq!(kept.typed_agent, records[1].typed_agent);
+    let newer: [fn(&mut TerminalRec); 4] = [
+        |rec| rec.kind = TermKind::Command { argv: Vec::new() },
+        |rec| rec.typed_agent = None,
+        |rec| {
+            rec.retry = Some(zookeepr_proto::model::Retry {
+                failures: 1,
+                next_at_ms: 0,
+                eligible: true,
+            });
+        },
+        |rec| rec.pid_start = Some((1, 2)),
+    ];
+    for (at, change) in newer.into_iter().enumerate() {
+        let mut now = records[0].clone();
+        change(&mut now);
+        let before = now.clone();
+        assert!(!plan.commit(&records, &mut now, |_| false), "{at}");
+        assert_eq!(now, before, "{at}");
+    }
 }
 
 /// A shell whose hand-typed agent ran with session `session` of `harness`.
@@ -612,12 +651,14 @@ fn hand_typed_agent_that_exited_is_not_resumed() {
     assert_eq!(plan(&[exited], Gate::Resume, false, &world), Plan::default());
 }
 
-/// The process every test record comes from.
+/// The first process of every test terminal's last run, and the process its test record comes from.
+const ROOT: Identity = Identity { pid: 30, start: 3 };
 const OWNER: Identity = Identity { pid: 40, start: 4 };
 
 /// An OSC 7577 record of `argv` with the reported `cwd` and the owner's `owner_cwd`.
 fn reported(argv: &[&str], cwd: Option<&str>, owner_cwd: Option<&str>) -> Reported {
     Reported {
+        root: ROOT,
         owner: OWNER,
         argv: typed_argv(argv),
         cwd: cwd.map(str::to_owned),
@@ -719,6 +760,24 @@ fn an_agent_resumes_its_reported_command_as_its_program() {
     assert!(matches!(
         decide(&codex, &with_record(Fake::new(&["/w"]), 1, gone)),
         Decision::Respawn(Respawn::Agent { .. })
+    ));
+}
+
+/// A record resumes only the run of the terminal it was taken in: after a later run that left the file as it was
+/// (a newer build's, which an older core cannot replace), nothing of it comes back.
+#[test]
+fn a_record_of_an_earlier_run_is_not_resumed() {
+    let fake = with_record(Fake::new(&["/w"]), 1, reported(&["nvim"], None, None));
+    let shell = Decision::Respawn(Respawn::Shell { cwd: "/w".into() });
+    // Another pid, the same pid started again, and a run whose identity was never recorded.
+    for run in [Some((31, 3)), Some((30, 4)), None] {
+        let mut later = rec(1, TermKind::Shell);
+        later.pid_start = run;
+        assert_eq!(decide(&later, &fake), shell, "{run:?}");
+    }
+    assert!(matches!(
+        decide(&rec(1, TermKind::Shell), &fake),
+        Decision::Respawn(Respawn::Reported { .. })
     ));
 }
 

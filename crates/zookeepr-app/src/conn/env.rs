@@ -21,7 +21,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Rgb, Settings,
+    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Settings,
     TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
@@ -59,7 +59,9 @@ pub const PROJECT_REMOVE: &str = "project.remove";
 /// `worktree.hide`.
 pub const WORKTREE_HIDE: &str = "worktree.hide";
 
+mod exited;
 mod incoming;
+mod lenient;
 mod projects;
 
 /// What an environment is and how to reach it.
@@ -123,6 +125,10 @@ enum Pending {
     },
     /// `terminal.list` read before closing `terminal`, for its foreground program.
     CloseCheck {
+        terminal: String,
+    },
+    /// An unforced `terminal.close` of `terminal`: `busy` ends in [`Update::CloseRefused`].
+    Close {
         terminal: String,
     },
     /// `core.stop` of "Quit and stop all terminals".
@@ -261,6 +267,8 @@ pub enum Update {
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
     CloseChecked(String),
+    /// The core kept the tab: its agent is busy, so closing it takes a confirmation.
+    CloseRefused(String),
     /// `worktree.create` ended: `worktree` was created (or, `created:false`, an existing checkout was reused).
     WorktreeCreated {
         worktree: Worktree,
@@ -309,26 +317,8 @@ pub enum Update {
     Failed(String),
 }
 
-/// The colours, cell and grid the app paints with (`display.set`), for query replies while no app is attached.
-pub fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
-    use crate::ui::theme::{Color, ZOOKEEPR_OLED as P};
-    let rgb = |c: Color| Rgb(c.rgb());
-    Display {
-        fg: rgb(P.fg),
-        bg: rgb(P.bg),
-        cursor: rgb(P.cursor),
-        palette: P.ansi.iter().map(|&c| rgb(c)).collect(),
-        cell: [cell.0, cell.1],
-        grid: [grid.0, grid.1],
-    }
-}
-
 fn skill_params(target: SkillTarget) -> Value {
     serde_json::to_value(SkillParams { target: Some(target) }).unwrap_or(Value::Null)
-}
-
-fn project_view(value: Value) -> Option<ProjectView> {
-    serde_json::from_value(value).ok()
 }
 
 /// One environment's connection.
@@ -369,6 +359,10 @@ pub struct EnvConn {
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
     resuming: Vec<TerminalId>,
+    /// Exited tabs already sent `terminal.close` ([`EnvConn::close_exited`]).
+    closing: Vec<String>,
+    /// What this core sent that could not be read.
+    skipped: lenient::Skipped,
     pub settings: Settings,
     pub display: Display,
     /// The core's usage readings (M4.U2).
@@ -400,10 +394,25 @@ impl EnvConn {
             link_build: None,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
+            closing: Vec::new(),
+            skipped: Default::default(),
             settings,
             display,
             usage: UsageStore::default(),
         }
+    }
+
+    /// The environment stops being connected (`None`) or may be again (`launch`): the current link ends as a lost
+    /// one does, and the next attempt starts fresh. The lists stay as the cache.
+    pub fn set_launch(&mut self, launch: Option<Launch>, now: u64) -> Vec<Update> {
+        let updates = if self.link.is_some() {
+            self.end_link(now)
+        } else {
+            Vec::new()
+        };
+        self.state = ConnState::new(launch.is_some());
+        self.spec.launch = launch;
+        updates
     }
 
     /// The number of the current link: what its items carry, so older links' are dropped.
@@ -586,10 +595,18 @@ impl EnvConn {
         self.live_request(TERMINAL_LIST, json!({}), pending)
     }
 
-    /// `terminal.close`: kills the program and removes the tab. The user already confirmed (or nothing needed
-    /// confirming), so it is forced past the daemon's busy-agent guard (D44, AC-CLI-25).
+    /// `terminal.close` as the user confirmed it (or for a program that ended): forced past the daemon's
+    /// busy-agent guard (D44, AC-CLI-25). Kills the program and removes the tab.
     pub fn close_terminal(&mut self, id: &str) -> bool {
         self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": true }), Pending::Fire)
+    }
+
+    /// An unconfirmed `terminal.close`: the daemon refuses it while the tab's agent is busy.
+    pub fn try_close(&mut self, id: &str) -> bool {
+        let pending = Pending::Close {
+            terminal: id.to_owned(),
+        };
+        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": false }), pending)
     }
 
     /// `core.status {}`: the harnesses on PATH are read again; the answer comes as [`Update::Harnesses`].
@@ -784,10 +801,28 @@ impl EnvConn {
     }
 }
 
+/// A stand-in for the theme's `display.set` values: the engine takes them from its caller.
+#[cfg(test)]
+pub(crate) fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
+    use zookeepr_proto::msg::Rgb;
+    Display {
+        fg: Rgb([0xd0; 3]),
+        bg: Rgb([0; 3]),
+        cursor: Rgb([0xf0; 3]),
+        palette: Vec::new(),
+        cell: [cell.0, cell.1],
+        grid: [grid.0, grid.1],
+    }
+}
+
+#[cfg(test)]
+mod request_tests;
 #[cfg(test)]
 mod resume_tests;
 #[cfg(test)]
 mod skill_tests;
+#[cfg(test)]
+mod skip_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

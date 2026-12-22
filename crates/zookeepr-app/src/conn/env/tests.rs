@@ -51,7 +51,7 @@ fn methods(frames: &[Frame]) -> Vec<(u64, String)> {
         .collect()
 }
 
-fn welcome(persistence: Persistence) -> Item {
+pub(super) fn welcome(persistence: Persistence) -> Item {
     Item::Msg(DaemonMsg::Welcome(Box::new(Welcome {
         proto: PROTO,
         build: crate::conn::BUILD.into(),
@@ -68,6 +68,7 @@ fn welcome(persistence: Persistence) -> Item {
         ghostty: "1.1.0".into(),
         features: Vec::new(),
         harnesses: Vec::new(),
+        harness_descriptors: Vec::new(),
         safe_mode: false,
         live_terminals: 0,
         persistence,
@@ -558,7 +559,39 @@ fn notify_and_attention_events_become_updates() {
     );
 }
 
-/// The app asked the user already (or the tab was idle): its close is forced past the daemon's busy-agent guard.
+/// An unconfirmed close goes unforced, and only the core's `busy` answer asks for a confirmation.
+#[test]
+fn an_unconfirmed_close_is_unforced_and_a_busy_answer_comes_back() {
+    let (mut c, rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 2);
+    c.on_item(link, ok(4, json!([info("t_1")])), 2);
+    sent(&rx);
+    let close = |c: &mut EnvConn, err: ErrorBody| {
+        assert!(c.try_close("t_1"));
+        let request = sent(&rx)
+            .iter()
+            .find(|f| f.kind() == Kind::Msg)
+            .map(|f| decode_client_msg(f.payload()).expect("client msg"));
+        let Some(ClientMsg::Request(request)) = request else {
+            panic!("no request sent");
+        };
+        assert_eq!(request.p, json!({"id": "t_1", "force": false}));
+        let reply = Item::Msg(DaemonMsg::Response(Response {
+            id: request.id,
+            reply: Reply::Err(err),
+        }));
+        c.on_item(link, reply, 3)
+    };
+    let guard = ErrorBody::new(ErrorCode::Busy, "no").with_hint("pass --force to close it anyway");
+    assert_eq!(close(&mut c, guard), [Update::CloseRefused("t_1".into())]);
+    // A core that is stopping is `busy` too: nothing works in the tab because of it.
+    for code in [ErrorCode::Busy, ErrorCode::Internal] {
+        assert_eq!(close(&mut c, ErrorBody::new(code, "no")), [Update::Failed("no".into())]);
+    }
+}
+
+/// The user confirmed (or the program ended): the close is forced past the daemon's busy-agent guard.
 #[test]
 fn close_terminal_forces_past_the_busy_guard() {
     let (mut c, rx, link) = conn();

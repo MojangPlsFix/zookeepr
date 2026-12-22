@@ -1,8 +1,10 @@
 //! COPY area (TEST-PLAN §3.8 `text`, §3.5 `golden`): sentence case (AC-COPY-01), no uppercase micro-labels
-//! (AC-COPY-02), no `!` or `please` (AC-COPY-05), no forbidden phrase (AC-COPY-06), fixture realism (AC-COPY-07)
+//! (AC-COPY-02), an ellipsis only where a prompt opens (AC-COPY-04), no `!` or `please` (AC-COPY-05), no forbidden phrase (AC-COPY-06), fixture realism (AC-COPY-07)
 //! and every bound `[copy]` string verbatim (AC-COPY-10) on every available mockup scenario, one test each;
 //! verbs first (AC-COPY-03), placeholders (AC-COPY-08), one state per full frame (AC-COPY-11) and an unmarked
 //! normal state (AC-COPY-12).
+
+use zookeepr_app::ui::actions;
 
 use crate::harness::{Scenario, Spec, case, fixture_data::ScenarioData, mockups, render::Shot};
 
@@ -174,6 +176,24 @@ fn no_forbidden_copy(shot: &Shot) -> Vec<String> {
     bad
 }
 
+/// AC-COPY-04: a painted line ends in `…` only as an action that opens another prompt (the registry's such titles,
+/// `Custom…`, `Choose image…`, `Create branch … from…`) or as user data cut off.
+fn ellipsis_only_opens_a_prompt(line: &str, data: &ScenarioData) -> Result<(), String> {
+    let allowed = !line.ends_with('…')
+        || data.is_data(line)
+        || data.is_branch(line)
+        || actions::ACTIONS.iter().any(|a| a.title == line)
+        || ["modal_custom_icon", "modal_choose_image"].iter().any(|key| copy(key) == line)
+        // Its pieces are shaped apart and a name already painted is not shaped again, so only the tail is sure to be
+        // read with its ellipsis.
+        || copy("create_branch_from_row")
+            .split_once("{name}")
+            .is_some_and(|(_, tail)| line.ends_with(tail));
+    allowed
+        .then_some(())
+        .ok_or_else(|| format!("{line:?} ends in an ellipsis and opens no prompt"))
+}
+
 /// AC-COPY-07, painted part: no `copy.realism_forbidden` marker, accounts only from `copy.fixture_accounts`, and
 /// no displayed minute age of 10 or more that is a multiple of 10.
 fn realistic_painted(shot: &Shot) -> Vec<String> {
@@ -304,6 +324,11 @@ pub(crate) fn copy_audit(name: &str, scenario: &str) {
         for line in &flow {
             bad.extend(sentence_case(line, &data).err().map(|e| format!("AC-COPY-01: {e}")));
             bad.extend(no_caps_label(line, &data).err().map(|e| format!("AC-COPY-02: {e}")));
+            bad.extend(
+                ellipsis_only_opens_a_prompt(line, &data)
+                    .err()
+                    .map(|e| format!("AC-COPY-04: {e}")),
+            );
         }
         bad.extend(no_forbidden_copy(&shot));
         bad.extend(realistic_painted(&shot));
@@ -339,8 +364,24 @@ const COVERED: [&str; 18] = [
 ];
 
 #[test]
-fn ac_copy_01_02_05_06_07_10_11_cover_every_mockup_scenario() {
-    mockups::assert_covers_every_mockup("AC-COPY-01/02/05/06/07/10/11", &COVERED);
+fn ac_copy_01_02_04_05_06_07_10_11_cover_every_mockup_scenario() {
+    mockups::assert_covers_every_mockup("AC-COPY-01/02/04/05/06/07/10/11", &COVERED);
+    // The list is bound to the tests: each scenario has its audit and its full-frame case.
+    let tests = [
+        include_str!("copy/audit.rs"),
+        include_str!("copy/frames.rs"),
+        include_str!("skills/real.rs"),
+    ]
+    .concat();
+    for scenario in COVERED {
+        let slug = scenario.replace('-', "_");
+        for name in [
+            format!("fn ac_copy_01_02_04_05_06_07_10_{slug}()"),
+            format!("fn ac_copy_11_{slug}()"),
+        ] {
+            assert!(tests.contains(&name), "{scenario}: no {name}");
+        }
+    }
 }
 
 /// Minutes since the epoch of `2026-12-13T14:30:00+00:00` (UTC offsets only).

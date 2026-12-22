@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use git_fixture::{Repo, s};
 use serde_json::json;
+use zookeepr::serving;
 use zookeepr_proto::frame::{Frame, Kind};
 use zookeepr_testkit::sys_windows::{alive, image_path, processes, start_time};
-use zookeepr_testkit::{DaemonHandle, Hold, Instance, TestApp};
+use zookeepr_testkit::{BlockHandle, DaemonHandle, Hold, Instance, PATIENCE, TestApp, procs, wait_for};
 
 const TERMINALS: usize = 5;
 
@@ -183,8 +184,8 @@ fn packaged_shell_ping(app: &mut TestApp, daemon: &DaemonHandle, pwsh: &str) -> 
 #[test]
 fn what_a_packaged_shell_started_ends_with_its_tab_and_with_a_killed_daemon() {
     let Some(pwsh) = store_pwsh() else {
-        eprintln!("no pwsh from the Store here: nothing starts outside the terminal's job");
-        return;
+        let why = "no pwsh from the Store: nothing starts outside the terminal's job";
+        return zookeepr_testkit::skip_without("pwsh-store", why);
     };
     let inst = Instance::builder().build();
     let mut daemon = inst.start_daemon_direct();
@@ -200,4 +201,35 @@ fn what_a_packaged_shell_started_ends_with_its_tab_and_with_a_killed_daemon() {
     daemon.kill9_with_holders();
     daemon.wait_exit(Duration::from_secs(20));
     none_left(&second, Duration::from_secs(5));
+}
+
+#[test]
+fn what_the_terminals_zookeepr_starts_ends_with_it() {
+    // AC-UPG-15: Windows has no `exec`, so the terminals' copy stays as the parent of the build it hands over to.
+    // A caller that ends only what it started (a hook's timeout) must not leave that build running.
+    let inst = Instance::builder().build();
+    let block = BlockHandle::new(&inst);
+    let state = inst.path("test/forward");
+    std::fs::create_dir_all(&state).expect("state dir");
+    // The copy is this build; what it hands over to is a program that runs until its pipe closes.
+    serving::install(&state, &inst.zookeepr()).expect("publish");
+    serving::install(&state, &inst.helper("zk-test-block")).expect("point");
+    let mut forwarder = inst
+        .command(serving::exe(&state))
+        .arg(block.arg())
+        .spawn()
+        .expect("spawn the copy");
+    procs::own(forwarder.id());
+    let (pid, started) = wait_for("the program the copy hands over to", PATIENCE, || {
+        processes().into_iter().find_map(|(pid, parent)| {
+            let image = image_path(pid).filter(|_| parent == forwarder.id())?;
+            (image.file_name()? == "zk-test-block.exe").then_some((pid, start_time(pid)?))
+        })
+    });
+    forwarder.kill().expect("end the copy");
+    forwarder.wait().expect("wait for the copy");
+    procs::disown(forwarder.id());
+    wait_for("the program to end with the copy", PATIENCE, || {
+        (!alive(pid, started)).then_some(())
+    });
 }

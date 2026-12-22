@@ -1,4 +1,3 @@
-use serde_json::json;
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::usage::{AccountKey, Source, ThrottleReason, Tone as Level};
 
@@ -91,7 +90,7 @@ fn native() -> Vec<Reading> {
 
 fn store_of(readings: &[Reading]) -> UsageStore {
     let mut store = UsageStore::default();
-    assert!(store.set(&serde_json::to_value(readings).unwrap()));
+    assert!(store.set(readings.to_vec()));
     store
 }
 
@@ -99,13 +98,9 @@ fn store_of(readings: &[Reading]) -> UsageStore {
 fn store_follows_snapshots_and_changes_only_on_new_readings() {
     let mut store = store_of(&c3());
     assert_eq!(store.readings(), c3().as_slice());
-    assert!(
-        !store.set(&serde_json::to_value(c3()).unwrap()),
-        "same readings: no change"
-    );
-    assert!(!store.set(&json!({"not": "readings"})), "garbage changes nothing");
+    assert!(!store.set(c3()), "same readings: no change");
     assert_eq!(store.readings().len(), 3);
-    assert!(store.set(&json!([])));
+    assert!(store.set(Vec::new()));
     assert!(store.readings().is_empty());
 }
 

@@ -19,8 +19,20 @@ fn confirm(decision: TabClose) -> Dialog {
     }
 }
 
+/// Sent without asking, and so without force.
 fn close_now() -> TabClose {
-    TabClose::Now(Action::CloseTab { id: "t_1".into() })
+    TabClose::Now(Action::CloseTab {
+        id: "t_1".into(),
+        force: false,
+    })
+}
+
+/// An ended program has nothing the core's busy guard should keep.
+fn close_ended() -> TabClose {
+    TabClose::Now(Action::CloseTab {
+        id: "t_1".into(),
+        force: true,
+    })
 }
 
 #[test]
@@ -34,7 +46,13 @@ fn idle_shell_closes_at_once_and_shell_child_asks() {
         "nvim is still running in Login rework. Closing the tab stops it."
     );
     assert_eq!(d.confirm, "Close tab");
-    assert_eq!(d.action, Action::CloseTab { id: "t_1".into() });
+    assert_eq!(
+        d.action,
+        Action::CloseTab {
+            id: "t_1".into(),
+            force: true
+        }
+    );
 }
 
 #[test]
@@ -69,10 +87,26 @@ fn working_and_blocked_agents_ask_with_the_mockup_copy() {
 fn an_exited_tab_never_asks() {
     let mut shell = facts(Harness::Shell, None, Some("nvim"));
     shell.running = false;
-    assert_eq!(tab_close(&shell), close_now());
+    assert_eq!(tab_close(&shell), close_ended());
     let mut agent = facts(Harness::Codex, Some(TabStatus::Working), None);
     agent.running = false;
-    assert_eq!(tab_close(&agent), close_now());
+    assert_eq!(tab_close(&agent), close_ended());
+}
+
+#[test]
+fn a_refused_close_asks_and_its_confirm_forces() {
+    let forced = Action::CloseTab {
+        id: "t_1".into(),
+        force: true,
+    };
+    for status in [None, Some(TabStatus::Idle), Some(TabStatus::Working)] {
+        let d = close_refused(&facts(Harness::Omp, status, None));
+        assert_eq!((d.title.as_str(), &d.action), (TITLE_WORKING, &forced), "{status:?}");
+    }
+    for status in [TabStatus::Blocked, TabStatus::Error] {
+        let d = close_refused(&facts(Harness::Claude, Some(status), None));
+        assert_eq!((d.title.as_str(), &d.action), (TITLE_BLOCKED, &forced), "{status:?}");
+    }
 }
 
 #[test]
@@ -293,8 +327,12 @@ fn quit_stop_targets_connected_cores_and_waits_for_every_answer() {
         env("native", EnvState::Connected),
         env("wsl:Debian", EnvState::Starting),
     ];
-    let mut q = QuitStop::new(&envs);
-    assert_eq!(q.targets(), ["native", "wsl:Ubuntu"]);
+    let mut sent = Vec::new();
+    let mut q = QuitStop::start(&envs, |env| {
+        sent.push(env.to_owned());
+        true
+    });
+    assert_eq!(sent, ["wsl:Ubuntu", "native"]);
     assert_eq!(q.progress(), QuitProgress::Waiting);
     // Answers for other environments change nothing.
     assert_eq!(q.record("wsl:Arch", StopResult::Stopped), QuitProgress::Waiting);
@@ -308,7 +346,7 @@ fn quit_stop_reports_failures_only_after_everyone_answered() {
         env("native", EnvState::Connected),
         env("wsl:Ubuntu", EnvState::Connected),
     ];
-    let mut q = QuitStop::new(&envs);
+    let mut q = QuitStop::start(&envs, |_| true);
     assert_eq!(
         q.record("native", StopResult::Failed("busy".into())),
         QuitProgress::Waiting
@@ -319,10 +357,30 @@ fn quit_stop_reports_failures_only_after_everyone_answered() {
     );
     // No connected core: nothing to wait for.
     assert_eq!(
-        QuitStop::new(&[env("wsl:Arch", EnvState::Stopped)]).progress(),
+        QuitStop::start(&[env("wsl:Arch", EnvState::Stopped)], |_| false).progress(),
         QuitProgress::Exit
     );
-    assert_eq!(QuitStop::new(&[]).progress(), QuitProgress::Exit);
+    assert_eq!(QuitStop::start(&[], |_| true).progress(), QuitProgress::Exit);
+}
+
+/// A `core.stop` that could not be sent has no answer to wait for: that environment did not stop.
+#[test]
+fn quit_stop_never_waits_for_a_request_that_was_not_sent() {
+    let envs = [
+        env("native", EnvState::Connected),
+        env("wsl:Ubuntu", EnvState::Connected),
+    ];
+    let unsent = |env: &str| (env.to_owned(), NOT_SENT.to_owned());
+    let mut q = QuitStop::start(&envs, |env| env == "native");
+    assert_eq!(q.progress(), QuitProgress::Waiting, "native was asked");
+    assert_eq!(
+        q.record("native", StopResult::Stopped),
+        QuitProgress::Failed(vec![unsent("wsl:Ubuntu")])
+    );
+    assert_eq!(
+        QuitStop::start(&envs, |_| false).progress(),
+        QuitProgress::Failed(vec![unsent("native"), unsent("wsl:Ubuntu")])
+    );
 }
 
 /// The dialog copy is the spec's `[copy]` (accepted by the user on 2026-12-14).

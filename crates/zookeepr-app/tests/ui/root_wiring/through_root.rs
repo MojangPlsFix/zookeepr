@@ -44,7 +44,7 @@ pub(super) fn config(fs: &MemFs, distros: Vec<Distro>) -> AppConfig {
 
 /// A `core connect` stand-in that never answers (the attempt stays `Starting`); with `marker`, it creates that
 /// file first, so a test sees whether the app ever started it.
-fn silent(label: &str, marker: Option<&Path>) -> Launch {
+pub(crate) fn silent(label: &str, marker: Option<&Path>) -> Launch {
     #[cfg(unix)]
     let (program, args) = {
         let mut args = vec!["-c".into(), r#"[ -n "$0" ] && touch "$0"; exec cat >/dev/null"#.into()];
@@ -71,6 +71,108 @@ fn silent(label: &str, marker: Option<&Path>) -> Launch {
         deploy: None,
         zookeepr: None,
     }
+}
+
+/// AC-RAIL-22, D37: a reload that shows a hidden distro again connects it when it runs now, whatever start found, and
+/// never boots one that does not or cannot be asked;
+/// hiding the one shown disconnects it and shows the native environment.
+#[test]
+fn ac_rail_22_a_reload_connects_an_unhidden_distro_and_drops_a_hidden_one() {
+    case(
+        "ac_rail_22_a_reload_connects_an_unhidden_distro_and_drops_a_hidden_one",
+        Some("AC-RAIL-22"),
+        "s-hidden-distro",
+        "interact",
+        || {
+            let dir = crate::harness::test_home(true);
+            let (ubuntu, arch) = (dir.join("ubuntu-started"), dir.join("arch-started"));
+            let hide = "[environments]\nhidden = [\"wsl:ubuntu\", \"wsl:Arch\"]\n";
+            let fs = MemFs::default();
+            fs.put(hide);
+            let distro = |name: &str, state| Distro {
+                name: name.into(),
+                state,
+                guid: None,
+            };
+            let distros = vec![distro("Ubuntu", EnvState::Connected), distro("Arch", EnvState::Stopped)];
+            let mut config = config(&fs, distros);
+            // What `wsl.exe -l --running -q` answers now, per distro; `None` is a failed query.
+            let running = Arc::new(Mutex::new(HashMap::from([
+                ("Ubuntu", Some(true)),
+                ("Arch", Some(false)),
+            ])));
+            let answers = running.clone();
+            config.set_distro_query(Arc::new(move |name| {
+                answers.lock().expect("answers").get(name).copied().flatten()
+            }));
+            let (u, a) = (ubuntu.clone(), arch.clone());
+            config.set_distro_launch(Box::new(move |name| {
+                silent(name, Some(if name == "Ubuntu" { &u } else { &a }))
+            }));
+            let envs = config.environments(silent("native", None));
+            let (mut driver, root) = open_root("s-hidden-distro", config);
+            driver
+                .cx
+                .update_window(driver.window, |_, window, cx| {
+                    root.update(cx, |r, cx| r.connect(envs, Settings::default(), window, cx))
+                })
+                .expect("connect");
+            driver.frame();
+            let reload = |driver: &mut Driver, text: &str| {
+                fs.put(text);
+                assert!(run(driver, &root, "config.reload"));
+                driver.frame();
+            };
+            let started = |driver: &mut Driver, marker: &Path| {
+                let start = Instant::now();
+                while !marker.exists() {
+                    assert!(start.elapsed() < PATIENCE, "{} never started", marker.display());
+                    std::thread::sleep(POLL);
+                    driver.frame();
+                }
+            };
+
+            let state = |driver: &mut Driver, id: &str| {
+                driver
+                    .cx
+                    .update(|cx| root.read(cx).rail_envs(cx).into_iter().find(|e| e.id == id))
+                    .map(|e| e.state)
+            };
+
+            reload(&mut driver, "");
+            started(&mut driver, &ubuntu);
+            assert!(!arch.exists(), "a stopped distro is not booted (D37)");
+            assert_eq!(state(&mut driver, "wsl:Arch"), Some(EnvState::Stopped));
+
+            driver.capture();
+            driver.click("rail.env:wsl:Ubuntu");
+            assert_eq!(
+                selected_env(&mut driver, &root).map(|(id, _)| id).as_deref(),
+                Some("wsl:Ubuntu")
+            );
+            reload(&mut driver, hide);
+            assert_eq!(
+                selected_env(&mut driver, &root).map(|(id, _)| id).as_deref(),
+                Some("native")
+            );
+
+            // Terminated while hidden, or the query fails: what start found is not reused.
+            for answer in [Some(false), None] {
+                std::fs::remove_file(&ubuntu).ok();
+                running.lock().expect("answers").insert("Ubuntu", answer);
+                reload(&mut driver, "");
+                assert_eq!(state(&mut driver, "wsl:Ubuntu"), Some(EnvState::Stopped), "{answer:?}");
+                assert!(!ubuntu.exists(), "{answer:?} never boots");
+                reload(&mut driver, hide);
+            }
+
+            // Arch was started outside the app while hidden.
+            running.lock().expect("answers").insert("Arch", Some(true));
+            reload(&mut driver, "");
+            started(&mut driver, &arch);
+            assert_eq!(state(&mut driver, "wsl:Arch"), Some(EnvState::Starting));
+        },
+    );
 }
 
 fn palette_titles(driver: &mut Driver, root: &Entity<RootView>) -> Vec<String> {

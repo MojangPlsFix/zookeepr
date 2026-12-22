@@ -16,7 +16,7 @@ use zookeepr_proto::model::EnvId;
 
 use super::clock::{CLOCK_HOOK, DaemonClock, parse_clock_file, real_wall_ms};
 use super::core_file::CoreFile;
-use super::holder::link::{Held, Holders};
+use super::holder::link::{Found, Holders};
 use super::keeper::{INTEROP_LAUNCHER_HOOK, Shell};
 use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server, StopHandle};
@@ -45,6 +45,10 @@ type Ids = Box<dyn FnMut() -> u32 + Send>;
 /// slow to take its `CTRL_CLOSE_EVENT` (a loaded machine) is ended by the job well within it, not at its edge.
 const CHILD_GRACE: Duration = Duration::from_secs(1);
 
+/// `test-hooks`: while this file exists in `<state>`, a drained `core serve` does not exit (AC-UPG-13).
+#[cfg(feature = "test-hooks")]
+const EXIT_GATE: &str = "test.exit_gate";
+
 /// Windows test hook (E2E.md §2.13): the named Job Object `core serve` joins first, so the testkit's cleanup can
 /// kill the daemon's whole tree.
 pub const JOB_HOOK: &str = "ZOOKEEPR_TEST_JOB";
@@ -58,7 +62,8 @@ pub(crate) fn hook(name: &str) -> Option<String> {
     }
 }
 
-/// Test hook: `1` / `0` stands in for the token elevation, so the refusal runs without an elevated shell.
+/// Test hook: `1` / `0` stands in for the token elevation, so the refusal runs without an elevated shell and the OSC
+/// 7577 user check (`pty::sys_resume_user`, Windows) runs on an elevated one.
 pub const ELEVATED_HOOK: &str = "ZOOKEEPR_TEST_ELEVATED";
 
 /// The elevation rule (D45, risk 15c): an elevated daemon would hand an elevated shell to every process of the
@@ -79,7 +84,7 @@ pub(crate) fn elevation_check(elevated: io::Result<bool>, allow: Option<&str>) -
     ))
 }
 
-fn elevation() -> io::Result<bool> {
+pub(crate) fn elevation() -> io::Result<bool> {
     match hook(ELEVATED_HOOK) {
         Some(v) => Ok(v == "1"),
         None => platform::sys_is_elevated(),
@@ -131,17 +136,12 @@ pub fn usage_json(layout: &Layout) -> PathBuf {
 
 /// Takes the readings a previous run saved (no network involved) and starts saving them.
 fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: PathBuf) {
-    let file = match store::load::<crate::usage::store::UsageFile>(env, &path, &crate::usage::store::SCHEMA) {
-        Ok(loaded) => {
-            report(&path, &loaded.report);
-            loaded.value
-        }
-        Err(err) => {
-            tracing::warn!(file = %path.display(), %err, "usage.json is unreadable; starting without readings");
-            None
-        }
-    };
-    server.attach_usage(Writer::new(env.clone(), path), file, Some(claude_root));
+    let (saves, loaded) = crate::usage::open_file(env, &path);
+    let file = loaded.and_then(|loaded| {
+        report(&path, &loaded.report);
+        loaded.value
+    });
+    server.attach_usage(saves, file, Some(claude_root));
 }
 
 /// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler. In a
@@ -303,7 +303,7 @@ struct RealStart {
     /// The PTY holders every terminal runs in.
     holders: Arc<Holders>,
     /// What the holders still running hold, until the start adopts it.
-    held: Vec<Held>,
+    found: Found,
 }
 
 fn report(file: &Path, report: &store::LoadReport) {
@@ -343,6 +343,12 @@ impl StartIo for RealStart {
         Ok(())
     }
 
+    fn take_over(&mut self, previous: Option<&CoreRecord>) -> Result<(), String> {
+        let run = previous.and_then(|record| record.run_dir.as_deref()).map(Path::new);
+        self.found = self.holders.connect_all(run).map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
     fn commit_core(&mut self, record: &CoreRecord) -> Result<(), String> {
         let bytes = to_bytes(record).map_err(|err| err.to_string())?;
         self.core_writer.commit(&bytes).map_err(|err| err.to_string())
@@ -352,10 +358,8 @@ impl StartIo for RealStart {
         let service = self.service.as_mut().ok_or("workspace.json was not read")?;
         // Running terminals a holder still runs are adopted, not lost; those a holder of another wire version runs
         // drain there, stopped here (never resumed beside the running originals).
-        let found = self.holders.connect_all();
-        self.held = found.held;
-        let held: HashSet<&str> = self.held.iter().map(|held| held.name.as_str()).collect();
-        let old: HashSet<&str> = found.old.iter().map(String::as_str).collect();
+        let held: HashSet<&str> = self.found.held.iter().map(|held| held.name.as_str()).collect();
+        let old: HashSet<&str> = self.found.old.iter().map(String::as_str).collect();
         let changed = service
             .set_terminal_states(|rec| {
                 let id = rec.id.as_str();
@@ -409,15 +413,20 @@ impl StartIo for RealStart {
         Ok(server)
     }
 
-    fn plan_resume(&mut self, server: &Server, safe_mode: bool) {
+    fn plan_resume(&mut self, server: &Server, safe_mode: bool) -> Result<(), String> {
         let (settings, display) = (server.settings(), server.display());
-        for held in std::mem::take(&mut self.held) {
-            server.terminals().adopt(held, &settings, display.as_ref(), safe_mode);
+        for held in std::mem::take(&mut self.found.held) {
+            if let Err(err) = server.terminals().adopt(held, &settings, display.as_ref(), safe_mode) {
+                // The start ends here, the sessions with it: their programs stay with the holders for the next one.
+                self.holders.leave();
+                return Err(err);
+            }
         }
         self.holders.finish_adoption();
         // Before anything resumes: the launch files no adopted shell still needs go.
         server.terminals().sweep_launches();
         server.resume_start(safe_mode);
+        Ok(())
     }
 
     fn serve(&mut self, server: &mut Server) -> Result<(), String> {
@@ -532,9 +541,6 @@ pub fn run() -> i32 {
     if let Err(msg) = elevation_check(elevation(), std::env::var("ZOOKEEPR_ALLOW_ELEVATED").ok().as_deref()) {
         tracing::error!("{msg}");
         eprintln!("zookeepr core serve: {msg}");
-        // Closing the daemon's kill-on-close job ends this process with exit code 0 (Windows), hiding the refusal:
-        // the handle stays open until the process is gone.
-        std::mem::forget(own_job);
         return 1;
     }
     let own_job = own_job
@@ -578,6 +584,7 @@ pub fn run() -> i32 {
         proto: info.proto,
         now_ms: clock.wall_ms(),
         boot: boot_facts(),
+        run_dir: layout.run.to_string_lossy().into_owned(),
     };
     let mut io = RealStart {
         env,
@@ -596,7 +603,7 @@ pub fn run() -> i32 {
         info,
         clock,
         holders: Holders::new(layout.clone(), super::launch::own_build().to_owned()),
-        held: Vec::new(),
+        found: Found::default(),
     };
     let started = match startup::start(&mut io, &facts) {
         Ok(started) => started,
@@ -620,6 +627,8 @@ pub fn run() -> i32 {
     server.holds().before_signals();
     term.arm(server.stop_handle(), |stop| stop.request(StopKind::Signal));
     let kind = server.wait_stop();
+    #[cfg(feature = "test-hooks")]
+    server.holds().before_drain();
     tracing::info!(?kind, "core serve draining");
     // `bind` set it; the committed record is the same either way.
     let core_file = io
@@ -636,7 +645,7 @@ pub fn run() -> i32 {
         handed: HashSet::new(),
     };
     let errors = lifecycle::drain(&mut drain, kind);
-    server.shutdown();
+    server.shutdown_for_exit();
     // The hung-up terminals' programs and console hosts, and any exec child, end before the daemon does; what is
     // still running at the budget is killed with the job when the daemon exits.
     if let Some(job) = &own_job {
@@ -647,6 +656,13 @@ pub fn run() -> i32 {
     }
     for error in &errors {
         tracing::error!(%error, "unclean drain; the next start is classified unclean");
+    }
+    #[cfg(feature = "test-hooks")]
+    if layout.state.join(EXIT_GATE).exists() {
+        tracing::info!("test hold: the exit gate");
+        while layout.state.join(EXIT_GATE).exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     tracing::info!(?kind, "core serve exiting");
     i32::from(!errors.is_empty())

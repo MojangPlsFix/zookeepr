@@ -8,6 +8,8 @@
 //! `<root>/test/bootstrap.toml` (the only way a daemon-side hook reaches the autostarted core), and removed with every
 //! process that refers to it when the side drops.
 
+mod held;
+
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -17,6 +19,8 @@ use zookeepr_proto::layout::wsl_instance_root;
 use crate::fake::json_lines;
 use crate::instance::{TestHome, render_bootstrap};
 use crate::{Must, PATIENCE, bin_dir, journey, sh_quote, wait_for};
+
+pub use held::{Held, hold};
 
 /// The distro variables `just e2e-wsl` sets.
 pub const DISTRO_VAR: &str = "ZOOKEEPR_TEST_WSL_DISTRO";
@@ -125,8 +129,12 @@ impl Distro {
         format!("wsl:{}", self.name)
     }
 
-    /// `/bin/sh -c script` in the distro as its default user (`root` with `as_root`), output as it came.
+    /// `/bin/sh -c script` in the distro as its default user (`root` with `as_root`), output as it came; the default
+    /// user's through the held shell while there is one ([`hold`]).
     pub fn exec(&self, script: &str, as_root: bool) -> Output {
+        if !as_root && let Some(out) = held::run(&self.name, script) {
+            return out;
+        }
         let mut c = wsl_command();
         c.args(["--distribution", &self.name]);
         if as_root {

@@ -12,8 +12,9 @@ workspace = true
 
 [features]
 default = ["gui"]
-# The GPUI views (`ui/`) and the binary. Off (`--no-default-features`), the crate is the gpui-free `vm/`, `wsl` and
-# `font_files`: what cargo-mutants builds, so a mutant relinks no GPUI (`.cargo/mutants.toml`).
+# The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
+# gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
+# (`.cargo/mutants.toml`).
 gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:zbus", "dep:windows"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
@@ -129,11 +130,6 @@ path = "tests/ui/main.rs"
 required-features = ["ui-test"]
 harness = true
 
-# `src/vm/` imports no gpui (AGENTS.md crate boundaries); hermetic, so it joins the mutation suite.
-[[test]]
-name = "fast_vm_boundary"
-path = "tests/vm_boundary.rs"
-
 # `vm/env_snapshot.rs` (M2.D2): snapshot content, a stopped distro from its cache, rename/unregister/re-register;
 # hermetic, so it joins the mutation suite.
 [[test]]
@@ -174,7 +170,6 @@ path = "tests/fast_terminal_input.rs"
 [[test]]
 name = "single_instance"
 path = "tests/single_instance.rs"
-required-features = ["gui"]
 
 # Start at login (M1.U24): the XDG autostart entry under a temp HOME, isolation to `<h>/autostart/` (AC-PKG-18, 19).
 [[test]]
@@ -198,7 +193,6 @@ path = "tests/fast_applog.rs"
 [[test]]
 name = "app_log"
 path = "tests/app_log.rs"
-required-features = ["gui"]
 
 # The bridge job (M1.T13, AC-CORE-34, Windows): flags, bridges die with the app, the daemon survives.
 [[test]]
@@ -241,4 +235,4 @@ required-features = ["gui", "int-tests"]
 [[test]]
 name = "int_env_close"
 path = "tests/int_env_close.rs"
-required-features = ["gui", "int-tests"]
+required-features = ["int-tests"]

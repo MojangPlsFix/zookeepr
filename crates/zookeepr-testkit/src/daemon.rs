@@ -50,6 +50,12 @@ impl DaemonHandle {
 
     /// `zookeepr core serve` as a child of the harness, with the base and bootstrap variables, once it serves.
     pub fn start_direct(home: &TestHome) -> DaemonHandle {
+        DaemonHandle::start_direct_with(home, &[])
+    }
+
+    /// [`DaemonHandle::start_direct`] with variables only this daemon's own environment carries (no file under `<h>`
+    /// names them).
+    pub fn start_direct_with(home: &TestHome, extra: &[(&str, &str)]) -> DaemonHandle {
         let n = home.next_id();
         let log = OpenOptions::new()
             .create(true)
@@ -60,6 +66,7 @@ impl DaemonHandle {
             .command(home.zookeepr())
             .args(["core", "serve"])
             .envs(home.bootstrap().iter().map(|(k, v)| (k, v)))
+            .envs(extra.iter().copied())
             .stdout(log.try_clone().must("clone log"))
             .stderr(log)
             .spawn()

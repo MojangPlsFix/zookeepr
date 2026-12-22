@@ -122,6 +122,7 @@ jobs:
     outputs:
       warm: ${{ steps.cache.outputs.cache-hit }}
     env:
+      ZOOKEEPR_TEST_CAPS: root,dbus
       # The test archive is uploaded between jobs: without debug info it is ~120 MB instead of ~2 GB.
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
@@ -210,6 +211,9 @@ jobs:
         run: just fetch-selftest
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The app without `gui`: its view models and their imports reach neither GPUI nor `ui/`.
+      - name: vm-boundary
+        run: just vm-boundary
       # The container runs as root over a checkout the runner user owns: git refuses it without safe.directory.
       - name: file-size
         run: |
@@ -425,6 +429,7 @@ jobs:
     outputs:
       warm: ${{ steps.cache.outputs.cache-hit }}
     env:
+      ZOOKEEPR_TEST_CAPS: taskbar,node
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
@@ -498,7 +503,9 @@ jobs:
           ZK_INSTALL_TEST_REAL_START_MENU: "1"
         run: just installers-check
 
-  # The int suites and the fast e2e tier from linux's bundle, as user `zk`. Both run even when the other fails.
+  # The int suites, the fast e2e tier and the unit tier from linux's bundle, as user `zk`, and the root-only tests as
+  # root. Each step runs even when an earlier one fails. Every test job declares what it has in ZOOKEEPR_TEST_CAPS
+  # (testing/E2E.md §2.7; `just ci-lint` rule `test-caps`).
   int-e2e-linux:
     needs: [changes, linux]
     if: needs.changes.outputs.code == 'true'
@@ -515,6 +522,8 @@ jobs:
       contents: read
       actions: read
       packages: read
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `cargo nextest` is a cargo subcommand: the toolchain is only there to dispatch it, nothing is compiled.
@@ -531,6 +540,16 @@ jobs:
       - name: e2e
         if: ${{ !cancelled() }}
         run: ci/as-user.sh zk ci/run-archived.sh test-bins e2e --tier fast
+      # The unit tier again, unprivileged: `linux` runs it as root, which ignores the permissions some tests rely on.
+      - name: unit (unprivileged)
+        if: ${{ !cancelled() }}
+        run: ci/as-user.sh zk ci/run-archived.sh test-bins test-unit
+      # AC-SEC-03: a peer of another uid, refused by SO_PEERCRED; only root can connect as one.
+      - name: other-uid refusal (root)
+        if: ${{ !cancelled() }}
+        env:
+          ZOOKEEPR_TEST_CAPS: root
+        run: ci/run-archived.sh test-bins test-root
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -544,6 +563,42 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # A release build ignores the test bootstrap and every variable that would move a credential request
+  # (AC-CORE-48, AC-SEC-11): the release `zookeepr` of musl-linux, which test-policy's no-test-hooks also checks.
+  release-allowlist:
+    needs: [changes, linux, musl-linux]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    timeout-minutes: 15
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-bins-cli
+      - name: release-allowlist
+        run: |
+          tar -xzf linux-bins-cli.tar.gz
+          ci/as-user.sh zk ci/run-archived.sh test-bins release-allowlist bin/zookeepr
+
   int-e2e-windows:
     needs: [changes, windows]
     if: needs.changes.outputs.code == 'true'
@@ -552,6 +607,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      ZOOKEEPR_TEST_CAPS: taskbar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -599,6 +656,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -628,6 +687,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      ZOOKEEPR_TEST_CAPS: taskbar,node
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -660,6 +721,8 @@ jobs:
     if: needs.changes.outputs.wsl == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
+    env:
+      ZOOKEEPR_TEST_CAPS: wsl,taskbar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -718,6 +781,7 @@ jobs:
       actions: read
       packages: read
     env:
+      ZOOKEEPR_TEST_CAPS: pixels
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
@@ -768,6 +832,7 @@ jobs:
       contents: read
       actions: read
     env:
+      ZOOKEEPR_TEST_CAPS: ""
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
@@ -919,6 +984,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -983,6 +1050,8 @@ jobs:
       fail-fast: false
       matrix:
         k: ${{ fromJSON(needs.mutants-pr-plan.outputs.matrix) }}
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,node
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1068,7 +1137,7 @@ jobs:
   # e2e-wsl (WSL_SKIPPABLE) when it found no WSL-relevant change. Any other skip is a failure.
   ci-passed:
     if: always()
-    needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, int-e2e-linux, int-e2e-windows, dogfood-linux, dogfood-windows, e2e-wsl, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
+    needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, release-allowlist, int-e2e-linux, int-e2e-windows, dogfood-linux, dogfood-windows, e2e-wsl, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1077,7 +1146,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
-          SKIPPABLE: linux lint-linux release-linux musl-linux smoke-2204 windows release-windows int-e2e-linux int-e2e-windows dogfood-linux dogfood-windows ui-linux ui-windows
+          SKIPPABLE: linux lint-linux release-linux musl-linux smoke-2204 windows release-windows release-allowlist int-e2e-linux int-e2e-windows dogfood-linux dogfood-windows ui-linux ui-windows
           WSL: ${{ needs.changes.outputs.wsl }}
           WSL_SKIPPABLE: e2e-wsl
         run: |

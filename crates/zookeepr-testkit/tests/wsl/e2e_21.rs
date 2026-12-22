@@ -156,3 +156,40 @@ zk_journey! {
         });
     }
 }
+
+zk_journey! {
+    id = "E2E-21", milestone = "M3", platforms = "wsl2", tier = "full",
+    fn e2e_21_app_kill_wsl2_full(j) {
+        let inst = j.instance(|b| b);
+        let distro = Distro::main();
+        let side = WslSide::prepare(&inst, &distro, &[], &[]);
+        let mut app = launch_real(&inst, &[&distro]);
+        connected(&mut app);
+        select_and_start(&mut app, &distro);
+        let repo = distro_repo(&side, "lib");
+        side.ok(&["project", "add", &repo]);
+        side.ok(&["terminal", "new", "--cwd", &repo, "--", "sleep", "600"]);
+
+        j.step("the app killed: 5 s later the core, its keeper and the terminal's program are the same ones", &[
+            "AC-WSL-10",
+        ], || {
+            let pids = || -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+                let inside = side.processes();
+                let sleeping = inside.iter().filter(|(_, c)| c.starts_with("sleep 600")).map(|(p, _)| *p).collect();
+                (side.pids("core serve"), keepers(&side).iter().map(|p| p.pid).collect(), sleeping)
+            };
+            let before = wait_for("a core, a keeper and the program", PATIENCE, || {
+                let now = pids();
+                (now.0.len() == 1 && now.1.len() == 1 && now.2.len() == 1).then_some(now)
+            });
+            app.kill();
+            // An observation window (E2E.md §2.12): no wsl.exe of the test holds the distro meanwhile.
+            let killed = Instant::now();
+            while killed.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            assert_eq!(pids(), before);
+            side.ok(&["core", "stop"]);
+        });
+    }
+}

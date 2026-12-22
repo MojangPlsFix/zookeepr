@@ -16,6 +16,8 @@ Rules (each violation prints `e2e-coverage: <rule>: <message>`):
                each with the row's id, platforms out of the row's, one of the row's milestones and a tier the row
                allows (a row without `fast` has only `full` tests; a row with `fast` has at least one fast test);
                together they cover every platform of the row
+  pointers     every `Test:` pointer of docs/acceptance/*.md and docs/ui/ACCEPTANCE.md names a file, function, CI
+               step or heading that exists, or is listed as unproven in ci/test-pointer-allow.txt (ci/test_pointers.py)
   journey-acs  a journey's tests tag only ACs of its §7.2 row; once its last milestone is due, their union equals
                the row. Until then the ACs still missing are printed as pending, not failed.
 A journey's §3.1 milestone is due when earlier than the one in progress or, in it, once every ROADMAP task of that
@@ -35,7 +37,9 @@ from coverage_common import (  # noqa: E402
     AC_ID, ROOT, cells, due, milestone, milestones, parse_acceptance, owners, reached, section, tasks, withdrawn,
 )
 
-CORE_COLUMNS = {"stmt": 1, "verify": 2, "ms": 5}
+import test_pointers  # noqa: E402
+
+CORE_COLUMNS = {"stmt": 1, "verify": 2, "test": 3, "ms": 5}
 UI_COLUMNS = {"stmt": 1, "verify": 3, "ms": 5}
 TRACED = re.compile(r"\b(e2e|integration|windows|wsl)\b", re.I)
 PLATFORM = {"L": "linux", "W": "windows", "WSL": "wsl", "WSL2": "wsl2"}
@@ -113,8 +117,8 @@ def platforms_of(test: dict) -> set[str]:
     return {p.strip() for p in test.get("platforms", "").split(",") if p.strip()}
 
 
-def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
-    """(problems, pending notes)."""
+def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str], list[int]]:
+    """(problems, pending notes, [criteria nothing proves, criteria partly proven])."""
     problems: list[str] = []
     pending: list[str] = []
     roadmap = (root / "docs/ROADMAP.md").read_text(encoding="utf-8")
@@ -128,6 +132,8 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
     cited73 = {a for acs in table73.values() for a in acs} | set(AC_ID.findall("\n".join(section(lines, "### 7.3", "## "))))
 
     known = core | ui
+    pointer_problems, *unproven = test_pointers.check(root, known)
+    problems += pointer_problems
     for ac in sorted(cited72 | cited73):
         if ac not in known:
             problems.append(f"known-ids: §7 cites {ac}, which no acceptance file defines")
@@ -218,10 +224,10 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
         else:
             later = [m for m in row["milestones"] if m not in done]
             pending.append(f"{jid}: {len(missing)} AC(s) of its row wait for M{later[0]}: {', '.join(missing)}")
-    return problems, pending
+    return problems, pending, unproven
 
 
-def report(problems: list[str], pending: list[str], current: int) -> int:
+def report(problems: list[str], pending: list[str], unproven: list[int], current: int) -> int:
     for p in pending:
         print(f"e2e-coverage: pending: {p}")
     for p in problems:
@@ -229,11 +235,18 @@ def report(problems: list[str], pending: list[str], current: int) -> int:
     if problems:
         print(f"e2e-coverage: {len(problems)} problem(s) at M{current}", file=sys.stderr)
         return 1
-    print(f"e2e-coverage: ok at M{current} ({len(pending)} pending)")
+    print(f"e2e-coverage: ok at M{current} ({len(pending)} pending; {unproven[0]} criteria unproven and {unproven[1]} "
+          f"partly proven, {test_pointers.ALLOW})")
     return 0
 
 
 FIXTURE = {
+    "justfile": "a-recipe:\n    true\n",
+    ".github/workflows/w.yml": "jobs:\n  job:\n    steps:\n      - name: a step\n        run: x\n",
+    "docs/checklists/c.md": "## Two words\n",
+    "crates/x/tests/x.rs": "mod inner;\n#[test]\nfn proves_it() {}\n",
+    "crates/x/tests/x/inner.rs": "fn in_a_module() {}\n",
+    "ci/test-pointer-allow.txt": "# unproven\n",
     "docs/ROADMAP.md": "- [x] **M1.X9** journeys\n- [ ] **M2.X1** later\n",
     "docs/acceptance/a.md": (
         "| ID | Statement | Verify | Test | Source | M |\n|---|---|---|---|---|---|\n"
@@ -288,7 +301,7 @@ def selftest() -> int:
                     text = text.replace(old, new)
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(text, encoding="utf-8")
-            problems, pending = lint(root, current)
+            problems, pending, _ = lint(root, current)
         label = expect or "a clean tree"
         if expect is None and problems:
             failures.append(f"a clean tree reported {problems}")
@@ -333,6 +346,29 @@ def selftest() -> int:
     run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", m3.replace("[ ] **M3.X4", "[x] **M3.X4"))}, acs04, current=3)
     run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", "- [ ] **M3.Y1** other\n")}, None, current=3, absent=acs04)
     run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", "- [x] **M3.Y1** other\n")}, acs04)
+    def pointer(test: str, allow: str = "") -> dict[str, tuple[str, str]]:
+        return {"docs/acceptance/a.md": ("| AC-CORE-03 | unit only | unit | `t` |", f"| AC-CORE-03 | unit only | unit | {test} |"),
+                "ci/test-pointer-allow.txt": ("# unproven\n", f"# unproven\n{allow}")}
+
+    good = ("`…/tests/x.rs::tests::proves_it`, `::in_a_module`; `justfile::a-recipe`; `.github/workflows/w.yml::job/a step`; "
+            "`docs/checklists/c.md#two-words`; `docs/checklists/c.md §Two Words`; rule `not-a-pointer`")
+    run(pointer(good), None)
+    for test, why in [
+        ("`crates/x/tests/gone.rs::proves_it`", "no file"),
+        ("`crates/x/tests/x.rs::gone_test`", "has no `gone_test`"),
+        ("`crates/x/tests/x.rs::proves_it`, `::gone_too`", "has no `gone_too`"),
+        ("`.github/workflows/w.yml::job/gone step`", "has no `job/gone step`"),
+        ("`justfile::gone-recipe`", "has no `gone-recipe`"),
+        ("`docs/checklists/c.md#gone`", "has no `gone`"),
+        ("`docs/checklists/c.md §Gone`", "has no heading"),
+    ]:
+        run(pointer(test), "pointers: AC-CORE-03")
+    entry = "AC-CORE-03 `justfile::gone-recipe`".replace("`", "")
+    run(pointer("`justfile::gone-recipe`", f"{entry}  # nothing yet\n"), None)
+    run(pointer("`justfile::a-recipe`", f"{entry}  # nothing yet\n"), "pointers: ci/test-pointer-allow.txt")
+    run(pointer("`justfile::a-recipe` (partly)", "AC-CORE-03 partial  # half\n"), None)
+    run(pointer("`justfile::a-recipe` (partly)"), "pointers: AC-CORE-03: Test says")
+    run(pointer("`justfile::a-recipe`", "AC-CORE-03 partial  # half\n"), "pointers: ci/test-pointer-allow.txt: `AC-CORE-03 partial`")
     wsl_ticked = {"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", f"- [x] **{WSL_TASK}** WSL jobs\n")}
     run(wsl_ticked, "journey: E2E-20 (M1, reached) has no e2e_20_* test")
     run(wsl_ticked, "journey: E2E-03 (M1, reached) has no test for ['wsl']")
@@ -352,9 +388,9 @@ def main(argv: list[str]) -> int:
     current = None
     if "--milestone" in argv:
         current = milestone(argv[argv.index("--milestone") + 1])
-    problems, pending = lint(ROOT, current)
+    problems, pending, unproven = lint(ROOT, current)
     roadmap = (ROOT / "docs/ROADMAP.md").read_text(encoding="utf-8")
-    return report(problems, pending, reached(roadmap) if current is None else current)
+    return report(problems, pending, unproven, reached(roadmap) if current is None else current)
 
 
 if __name__ == "__main__":

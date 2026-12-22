@@ -51,7 +51,7 @@ mod window;
 
 pub use console::{console, ctrl_event, wait_signal};
 pub use files::{is_socket, pids_using};
-pub use job::{assign_current, breakaway_ok_job, in_job, kill_on_close_job, pid_in_job};
+pub use job::{app_job, assign_current, breakaway_ok_job, in_job, kill_on_close_job, pid_in_job};
 pub use pipe::{pipe_accept, pipe_inbound, pipe_instance};
 pub use window::foreground_pid;
 
@@ -372,11 +372,20 @@ pub fn close_windows(pid: u32, class: &str) -> usize {
 
 /// The file names of the modules loaded in `pid` (lower case; a Toolhelp module snapshot).
 pub fn modules(pid: u32) -> Vec<String> {
+    module_ranges(pid).iter().map(|m| file_name(&m.2)).collect()
+}
+
+/// The full paths of the modules loaded in `pid`, as `GetModuleFileNameW` names them.
+pub fn module_paths(pid: u32) -> Vec<PathBuf> {
     module_ranges(pid).into_iter().map(|m| m.2).collect()
 }
 
-/// The modules loaded in `pid`: `(base, end, lower-case file name)`.
-fn module_ranges(pid: u32) -> Vec<(usize, usize, String)> {
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().to_lowercase()
+}
+
+/// The modules loaded in `pid`: `(base, end, path)`.
+fn module_ranges(pid: u32) -> Vec<(usize, usize, PathBuf)> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
     };
@@ -392,15 +401,15 @@ fn module_ranges(pid: u32) -> Vec<(usize, usize, String)> {
     let mut ok = unsafe { Module32FirstW(raw(&snap), &raw mut entry) };
     while ok != 0 {
         let end = entry
-            .szModule
+            .szExePath
             .iter()
             .position(|&u| u == 0)
-            .unwrap_or(entry.szModule.len());
+            .unwrap_or(entry.szExePath.len());
         let base = entry.modBaseAddr as usize;
         out.push((
             base,
             base + entry.modBaseSize as usize,
-            String::from_utf16_lossy(&entry.szModule[..end]).to_lowercase(),
+            PathBuf::from(OsString::from_wide(&entry.szExePath[..end])),
         ));
         // SAFETY: as above.
         ok = unsafe { Module32NextW(raw(&snap), &raw mut entry) };
@@ -435,7 +444,7 @@ pub fn thread_start_modules(pid: u32, tids: &[u32]) -> Vec<Option<String>> {
             ranges
                 .iter()
                 .find(|(base, end, _)| (*base..*end).contains(&start))
-                .map(|m| m.2.clone())
+                .map(|m| file_name(&m.2))
         })
         .collect()
 }

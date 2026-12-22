@@ -31,6 +31,7 @@ use windows_sys::Win32::System::Threading::{
     TerminateProcess, UpdateProcThreadAttribute,
 };
 use windows_sys::core::BOOL;
+use zookeepr_proto::layout::Env;
 
 use super::PathKind;
 use crate::core::boot::{BootFacts, filetime_to_unix_ms, windows_boot_id};
@@ -181,7 +182,7 @@ pub fn sys_peer_uid(_stream: &Stream) -> io::Result<u32> {
     Ok(sys_euid())
 }
 
-/// User-only DACLs (S6, `spikes/s6-uds/src/acl.rs`): built from SDDL with the user's SID, applied protected.
+/// User-only DACLs (S6, docs/spikes/e-uds.md): built from SDDL with the user's SID, applied protected.
 #[path = "windows_acl.rs"]
 pub(super) mod acl;
 
@@ -512,12 +513,15 @@ pub fn sys_unlink_stale_socket(path: &Path) -> io::Result<()> {
     }
 }
 
-/// The daemon's own Job Object (D10): `core serve` joins it at start, so every process it starts from then on is a
+/// The daemon's own Job Object (D10; also the forwarder's, `sys_forward`): `core serve` joins it at start, so every process it starts from then on is a
 /// member: ConPTY's `OpenConsole.exe` hosts and the programs on them (each terminal's job nests inside it), and
 /// the exec runner's children such as git. `KILL_ON_JOB_CLOSE`: the daemon's exit or crash closes the only handle
 /// and ends all of them. `BREAKAWAY_OK`: what must outlive the daemon (the WSL keeper, a successor core) is started
 /// with `CREATE_BREAKAWAY_FROM_JOB` by [`sys_spawn_daemon`] and leaves it.
-pub struct OwnJob(Owned);
+///
+/// Dropping it does not close the handle: that would end this very process with exit code 0, whatever it was about to
+/// return, so a core that refuses to serve would report that another one already does.
+pub struct OwnJob(std::mem::ManuallyDrop<Owned>);
 
 /// Creates the daemon's job and puts this process into it (nested under any job it is already in).
 pub fn sys_own_job() -> io::Result<OwnJob> {
@@ -549,7 +553,7 @@ pub fn sys_own_job() -> io::Result<OwnJob> {
     if unsafe { AssignProcessToJobObject(job.0, current_process()) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(OwnJob(job))
+    Ok(OwnJob(std::mem::ManuallyDrop::new(job)))
 }
 
 impl OwnJob {
@@ -606,8 +610,18 @@ pub fn sys_join_job(name: &str) -> io::Result<()> {
 }
 
 /// Windows needs no list: a directory whose executable runs cannot be renamed, so the collector skips it.
-pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
-    Vec::new()
+pub fn sys_running_exes() -> io::Result<Vec<std::path::PathBuf>> {
+    Ok(Vec::new())
+}
+
+/// Starts `cmd` detached from this process ([`sys_spawn_daemon`]); Windows has no user services to give it to.
+pub fn sys_start_detached(_unit: &str, _caller: &Env, cmd: &DaemonCommand) -> Result<(), SpawnError> {
+    sys_spawn_daemon(cmd)
+}
+
+/// [`sys_start_detached`] starts no services.
+pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
+    Ok(false)
 }
 
 #[cfg(test)]

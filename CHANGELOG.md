@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.2] - 2026-12-21
+## [0.1.0-alpha.2] - 2026-12-22
 
 First public alpha for Windows x64 (with WSL) and Linux x86_64. zookeepr groups Claude Code, Codex, omp
 and Pi by project and git worktree, shows which agents need input, and keeps terminals running across core updates.
@@ -18,6 +18,7 @@ measurements from the development machine, not certification on the target hardw
 
 ### Added
 
+- With `ZOOKEEPR_LOG=debug`, `core.log` records every `git` the core runs.
 - Quitting an agent started from the UI keeps its tab open and returns to your login shell in the same folder.
   A Claude session with a known missing transcript no longer attempts a failing resume. Hand-typed Claude and
   Codex sessions clear their agent indicator when the shell prompt returns.
@@ -54,8 +55,8 @@ measurements from the development machine, not certification on the target hardw
 - A multi-line paste into a program without bracketed paste asks before sending ("Paste N lines?").
 - `zookeepr core stop --force`. Without `--force`, `core stop` typed in a zookeepr terminal of the core it would stop
   is refused, since it would end that terminal too; `core restart` keeps every terminal and is never refused.
-  `install.sh --uninstall --purge` asks for `--force` the same way; with `--force` the purge finishes on its own after
-  the terminal closes (a log in `$TMPDIR` says how it went). Its `core stop` (also `install.ps1`'s, and the Windows
+  `install.sh --uninstall` (with or without `--purge`) asks for `--force` the same way; with `--force` it finishes on
+  its own after the terminal closes (a log in `$TMPDIR` says how it went). Its `core stop` (also `install.ps1`'s, and the Windows
   uninstall's hook removal and `-Purge`) reaches the installed instance, not the one of the terminal it runs in.
 - Windows: the Installed apps entry's Uninstall is always the `install.ps1` that installed, so installing an older
   release with a newer `install.ps1` keeps a working Uninstall.
@@ -164,6 +165,70 @@ measurements from the development machine, not certification on the target hardw
 
 ### Fixed
 
+- Installing from a PowerShell that runs as administrator no longer starts zookeepr as administrator too, where its
+  core refuses to run: the installer says to start it from the Start menu.
+- WSL and Linux: zookeepr finds its running core again when `XDG_RUNTIME_DIR` changed since the core started (for
+  example, a distro whose user session was not up yet at the first launch).
+- `install.sh --uninstall` removes nothing when the core still runs after it was asked to stop.
+- When a terminal keeper (PTY holder) is still running but zookeepr's core cannot take it over, or a terminal it
+  keeps cannot be reattached, the core now says so and does not start, instead of marking those terminals lost and
+  starting their programs a second time.
+- `install.sh --uninstall` and `install.ps1 -Uninstall` now notice that they run in a terminal of the zookeepr they
+  would stop also when its state is in a directory of its own (Linux), and on Windows at all, and remove nothing there.
+- `install.sh --uninstall` is refused while the zookeepr app runs (quit it from the tray icon, or add `--force` to
+  have it quit), so the app can no longer start the core again, with its session hooks, during the uninstall. A core
+  that cannot be stopped is now reported.
+- Windows: an agent or program reporting how to resume in a terminal that was open during an update now comes back
+  after a reboot.
+- Settings that a newer version saved are no longer lost when this version saves its own.
+- Add project: a folder picked with the arrow keys stays picked when the list of matching folders is refreshed a moment
+  later, so Enter opens it instead of trying the half-typed path.
+- An agent that quit while zookeepr's core was restarting gets its login shell in the same tab, instead of the tab
+  waiting for it forever.
+- A newer core can be checked, stopped and restarted by this version even when it sends values this version does not
+  know, and the app then skips only the row or event it cannot read instead of reconnecting or emptying a list.
+- Tab titles drop the same invisible characters as status messages (soft hyphen, Arabic letter mark, word joiner
+  and the invisible operators too); zero-width joiners still stay, so joined emoji and Persian or Indic titles show.
+- Windows: the core no longer takes over a run directory that other users may open. It refuses to start, and CLI
+  commands report which directory it is, instead of silently replacing its permissions.
+- Windows: a core that refuses to start now ends with an error instead of reporting success.
+- In a zookeepr terminal, `zookeepr core status` now reports `sandbox_denied` when it cannot reach the core socket,
+  instead of saying that no core runs.
+- A tab no longer stays at an old state (for example an agent shown as working after it finished) when the change
+  happened while the list of terminals, projects or worktrees was being read, or while a new terminal, agent,
+  project or worktree was being announced.
+- A terminal that fails to start or to be taken over after a core restart no longer leaves its program running
+  unseen.
+- Terminals that stay open across an upgrade now use the new version's `zookeepr`: CLI commands, the agent session
+  hooks and the Claude usage statusline keep working in them, and `zookeepr core restart` typed there no longer starts
+  the old version again. Terminals opened before this update still use the old one until reopened.
+- `New worktree…` no longer waits forever to create when the connection to the core is lost or missing; it says why.
+- A WSL distro hidden under a different letter case (`wsl:ubuntu` for `Ubuntu`) no longer gets a connection.
+- A WSL distro taken off `[environments] hidden` connects as soon as the config is reloaded, instead of only after an
+  app restart (a stopped one still starts only when you start it); a newly hidden one is disconnected.
+- Linux: `install.sh --uninstall`, with or without `--purge`, now stops zookeepr's core and removes its session hooks
+  from Claude Code, Codex, omp and Pi, as the Windows uninstall does.
+- `zookeepr core status` no longer says that no core runs when something on the core's socket answers with something
+  else; it reports the core as unavailable and shows the answer.
+- In a distro that mounts Windows drives somewhere other than `/mnt/`, choosing an icon image and "Open in Explorer"
+  now use that folder. A path Explorer cannot open safely shows an error instead.
+- Auto-resume records what it starts and which hand-typed sessions it drops in one write: a failed write no longer
+  starts anything, drops a session on its own, or lets two shells resume the same session.
+- A terminal whose resume cannot start keeps its record as it was, so a hand-typed agent still comes back at the
+  next recovery, and a stop or close made meanwhile stays.
+- A failure while showing the output of a terminal that stays open across core restarts now ends that terminal,
+  instead of leaving its program running behind a frozen screen. A terminal that cannot be taken over after a
+  restart is restored like other lost terminals.
+- An older zookeepr no longer sets aside, empties or overwrites state a newer one wrote. It says so and leaves the
+  files as they are: the core does not start on a newer `workspace.json` or `core.json`, the app does not save over a
+  newer `ui.json`, and opting out of the session hooks keeps them while a newer build still uses them.
+- State files of an older version are migrated by the app as by the core, instead of being set aside as damaged.
+- A list of worktrees that git did not finish printing (too long, or cut short) is no longer applied: it could drop
+  worktrees that still exist and close their terminals.
+- `core stop` answers only once the terminals are recorded as stopped: a core that died right after the answer could
+  bring them back at the next start.
+- A core restart starts the new core only once the old one has exited, also while it still waits for its terminals'
+  processes.
 - Coding agents that your shell's interactive startup file puts on `PATH` (`~/.zshrc`, `~/.bashrc`, `config.fish`)
   are offered in the new-tab chooser, also in WSL; before, only Shell was offered when, say, `~/.zshrc` added
   `~/.local/bin`. zookeepr also looks in `~/.local/bin`, `~/.bun/bin`, `~/.npm-global/bin` and nvm's node versions.

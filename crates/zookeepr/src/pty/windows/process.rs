@@ -3,14 +3,12 @@
 //!
 //! Derived from herdr-core crates/herdr-core/src/platform/windows_resume.rs, Apache-2.0; modified.
 
-use std::mem::{size_of, zeroed};
+use std::mem::size_of;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, FILETIME, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
-};
+use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -19,8 +17,8 @@ use super::foreground::{basic_info, open, read_process};
 use super::{owned, raw};
 use crate::resume::program::{Identity, Proc};
 
-/// The SID string of the user `process` runs as; `None` when `unelevated` and its token is elevated.
-fn account(process: HANDLE, unelevated: bool) -> Option<String> {
+/// The SID string of the user `process` runs as.
+fn account(process: HANDLE) -> Option<String> {
     let mut token = null_mut();
     // SAFETY: `token` receives a new handle, owned below.
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &raw mut token) } == 0 {
@@ -29,23 +27,6 @@ fn account(process: HANDLE, unelevated: bool) -> Option<String> {
     // SAFETY: as above.
     let token = unsafe { owned(token) };
     let mut n = 0u32;
-    if unelevated {
-        // SAFETY: an all-zero TOKEN_ELEVATION is valid.
-        let mut elevation: TOKEN_ELEVATION = unsafe { zeroed() };
-        // SAFETY: `elevation` is writable for the size passed.
-        let ok = unsafe {
-            GetTokenInformation(
-                raw(&token),
-                TokenElevation,
-                (&raw mut elevation).cast(),
-                size_of::<TOKEN_ELEVATION>() as u32,
-                &raw mut n,
-            )
-        };
-        if ok == 0 || elevation.TokenIsElevated != 0 {
-            return None;
-        }
-    }
     // SAFETY: a size query: no buffer, `n` receives the size needed.
     unsafe { GetTokenInformation(raw(&token), TokenUser, null_mut(), 0, &raw mut n) };
     if n < size_of::<TOKEN_USER>() as u32 {
@@ -71,13 +52,17 @@ fn account(process: HANDLE, unelevated: bool) -> Option<String> {
 }
 
 /// The user this daemon accepts reports as: its own SID, `None` when it runs elevated (no report is accepted then).
-pub(crate) fn user() -> Option<String> {
+pub fn sys_resume_user() -> Option<String> {
+    // The daemon's one elevation rule; a token that cannot be read counts as elevated.
+    if crate::ipc::daemon::elevation().unwrap_or(true) {
+        return None;
+    }
     // SAFETY: the pseudo handle of this process, never closed.
-    account(unsafe { GetCurrentProcess() }, true)
+    account(unsafe { GetCurrentProcess() })
 }
 
 /// What the system says about `pid`.
-pub(crate) fn process(pid: u32) -> Proc {
+pub fn sys_process(pid: u32) -> Proc {
     let handle = match open(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
         Ok(handle) => handle,
         Err(err) if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => return Proc::Gone,
@@ -99,7 +84,7 @@ pub(crate) fn process(pid: u32) -> Proc {
     let Ok(basic) = basic_info(&handle) else {
         return Proc::Unknown;
     };
-    let Some(user) = account(raw(&handle), false) else {
+    let Some(user) = account(raw(&handle)) else {
         return Proc::Unknown;
     };
     Proc::Alive {
@@ -113,9 +98,15 @@ pub(crate) fn process(pid: u32) -> Proc {
 }
 
 /// `pid`'s working directory, from its PEB.
-pub(crate) fn cwd(pid: u32) -> Option<String> {
+pub fn sys_process_cwd(pid: u32) -> Option<String> {
     read_process(pid)
         .ok()
         .map(|front| front.cwd.to_string_lossy().into_owned())
         .filter(|cwd| !cwd.is_empty())
+}
+
+/// No process identity for the duplicate guard: it never holds a resume back here, where a terminal's programs end with
+/// its kill-on-close job.
+pub fn sys_pid_start(_pid: u32) -> Option<(u32, u64)> {
+    None
 }

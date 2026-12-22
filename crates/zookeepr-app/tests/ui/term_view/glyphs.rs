@@ -183,7 +183,7 @@ fn ac_term_06_nerd_font_icons_fit_one_or_two_cells_at_every_scale() {
                 t.feed(&icon_stream(&glyphs));
                 let shot = t.driver.capture();
                 if !shot.backend.has_pixels() {
-                    return;
+                    return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
                 }
                 assert!(shot.missing_glyphs.is_empty(), "@{scale}: {:?}", shot.missing_glyphs);
                 let bg = rgb(theme::BG);

@@ -231,12 +231,7 @@ pub(crate) struct Lost {
     tab: String,
 }
 
-pub(crate) fn disconnected(scenario: &str) -> Lost {
-    disconnected_after(scenario, None)
-}
-
-/// [`disconnected`], with `typed` entered (and echoed) just before the loss.
-fn disconnected_after(scenario: &str, typed: Option<&str>) -> Lost {
+fn disconnected(scenario: &str) -> Lost {
     let mut home = untimed(Home::new);
     let bridge = Bridge::new();
     let mut app = App::open(scenario, spec_through(&home, &bridge));
@@ -253,10 +248,6 @@ fn disconnected_after(scenario: &str, typed: Option<&str>) -> Lost {
     app.wait("`one` on screen", |a| a.screen().lines().any(|l| l.trim() == "one"));
     let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("tab");
     let live = app.driver.capture();
-    if let Some(typed) = typed {
-        app.driver.type_text(typed).keys("enter");
-        app.wait("the command's echo", |a| a.screen().contains(typed));
-    }
     bridge.cut();
     app.kill_bridges();
     app.wait("the disconnect", |a| {
@@ -483,10 +474,8 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
                 1,
                 "icons.disconnected painted in the banner"
             );
-            // Keys typed while disconnected never reach the core: after the reconnect the screen has no `gated`.
+            // Typed while disconnected: it must never reach the shell, not even after the reconnect.
             t.app.driver.type_text("echo gated").keys("enter");
-            let screen = t.app.screen();
-            assert!(!screen.contains("gated"), "{screen:?}");
             if t.lost.backend.has_pixels() {
                 let error = hex_color(&["status", "error", "color"]);
                 assert!(
@@ -502,12 +491,13 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
                 );
                 assert!(dimmed(before, after), "terminal content dimmed: {before} → {after}");
             }
-            // Reconnect so the keys typed above are proven gone, not queued.
             t.bridge.restore();
             t.app.driver.advance(Duration::from_secs(1));
             t.app.wait("the reconnect", |a| a.phase() == Some(Phase::Connected));
+            // Keys reach the shell in order, so once a later command's output shows, a queued one would show above it.
+            t.app.driver.type_text("echo after").keys("enter");
             t.app
-                .wait("the resynced screen", |a| a.screen().lines().any(|l| l.trim() == "one"));
+                .wait("`after` on screen", |a| a.screen().lines().any(|l| l.trim() == "after"));
             let screen = t.app.screen();
             assert!(
                 !screen.contains("gated"),
@@ -558,13 +548,21 @@ fn ac_state_10_reconnect_clears_the_banner_and_resyncs() {
         "s-disconnected",
         "interact",
         || {
-            // Printed by the shell a second after the loss.
-            let delayed = if cfg!(windows) {
-                "Start-Sleep -Milliseconds 1000; echo two"
-            } else {
-                "sleep 1; echo two"
-            };
-            let mut t = disconnected_after("s-disconnected", Some(delayed));
+            let mut t = disconnected("s-disconnected");
+            // Printed by the shell after the loss.
+            untimed(|| {
+                let out = Command::new(zookeepr_bin())
+                    .args(["terminal", "send", &t.tab, "echo two"])
+                    .env_clear()
+                    .envs(t.home.env())
+                    .output()
+                    .expect("zookeepr terminal send");
+                assert!(
+                    out.status.success(),
+                    "terminal send: {}",
+                    String::from_utf8_lossy(&out.stdout)
+                );
+            });
             let two = |lines: &[String]| lines.iter().any(|l| l == "two");
             untimed(|| {
                 let start = Instant::now();

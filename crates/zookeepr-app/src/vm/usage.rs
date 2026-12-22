@@ -17,7 +17,6 @@
 //!
 //! No `gpui` import: `ui/rail.rs` and `ui/usage_popover.rs` paint these.
 
-use serde_json::Value;
 use zookeepr_proto::usage::{self, Failure, Provider, Reading, RefreshResult, Status, Throttled, WinKind, Window};
 
 use crate::icons::Icon;
@@ -45,6 +44,7 @@ pub const fn provider_id(provider: Provider) -> &'static str {
         Provider::Claude => "claude",
         Provider::Codex => "codex",
         Provider::Copilot => "copilot",
+        Provider::Unknown => "unknown",
     }
 }
 
@@ -54,6 +54,7 @@ pub const fn provider_name(provider: Provider) -> &'static str {
         Provider::Claude => "Claude",
         Provider::Codex => "Codex",
         Provider::Copilot => "Copilot",
+        Provider::Unknown => "Unknown",
     }
 }
 
@@ -62,7 +63,8 @@ pub const fn provider_icon(provider: Provider) -> Icon {
     match provider {
         Provider::Claude => Icon::Claude,
         Provider::Codex => Icon::Codex,
-        Provider::Copilot => Icon::Copilot,
+        // Only the providers of `Provider::ALL` are drawn.
+        Provider::Copilot | Provider::Unknown => Icon::Copilot,
     }
 }
 
@@ -77,12 +79,8 @@ pub struct UsageStore {
 }
 
 impl UsageStore {
-    /// The readings of a snapshot's `usage` field or a `usage.changed` event; true when they changed. A value
-    /// that is not a list of readings changes nothing.
-    pub fn set(&mut self, value: &Value) -> bool {
-        let Ok(readings) = serde_json::from_value::<Vec<Reading>>(value.clone()) else {
-            return false;
-        };
+    /// The readings of a snapshot's `usage` field or a `usage.changed` event; true when they changed.
+    pub fn set(&mut self, readings: Vec<Reading>) -> bool {
         if readings == self.readings {
             return false;
         }
@@ -128,7 +126,7 @@ const fn absent(failure: Option<Failure>) -> bool {
 
 fn shown(reading: &Reading) -> Option<Shown<'_>> {
     match reading.status {
-        Status::Unavailable => None,
+        Status::Unavailable | Status::Unknown => None,
         Status::Error if absent(reading.failure) => None,
         Status::Error => Some(Shown::Error(reading)),
         Status::Ok | Status::Fetching if reading.windows.is_empty() => None,
@@ -158,6 +156,7 @@ pub fn window_label(kind: &WinKind) -> String {
         WinKind::ModelWeekly(model) => format!("Weekly · {}", capitalized(model)),
         WinKind::Bucket(bucket) if &**bucket == PREMIUM_BUCKET => "Premium requests".to_owned(),
         WinKind::Bucket(bucket) => bucket.to_string(),
+        WinKind::Unknown(_) => "Other limit".to_owned(),
     }
 }
 
@@ -170,6 +169,7 @@ fn short_label(kind: &WinKind) -> String {
         WinKind::ModelWeekly(model) => format!("wk {}", model.to_lowercase()),
         WinKind::Bucket(bucket) if &**bucket == PREMIUM_BUCKET => "premium".to_owned(),
         WinKind::Bucket(bucket) => bucket.to_lowercase(),
+        WinKind::Unknown(_) => "other".to_owned(),
     }
 }
 
@@ -199,6 +199,7 @@ fn rank(kind: &WinKind) -> u8 {
         WinKind::Monthly => 3,
         WinKind::Bucket(bucket) if &**bucket == PREMIUM_BUCKET => 4,
         WinKind::Bucket(_) => 5,
+        WinKind::Unknown(_) => 6,
     }
 }
 
@@ -216,7 +217,7 @@ fn summary(reading: &Reading) -> Vec<&Window> {
         .filter(|w| match &w.kind {
             WinKind::FiveHour | WinKind::Weekly | WinKind::Monthly => true,
             WinKind::Bucket(bucket) => &**bucket == PREMIUM_BUCKET,
-            WinKind::ModelWeekly(_) => false,
+            WinKind::ModelWeekly(_) | WinKind::Unknown(_) => false,
         })
         .collect();
     if main.is_empty() {
@@ -261,7 +262,11 @@ pub fn reason(reading: &Reading) -> String {
         Some(Failure::Server) => format!("{name}'s server failed to answer"),
         Some(Failure::Parse) => format!("{name} sent an answer zookeepr does not understand"),
         Some(
-            Failure::MissingCredentials | Failure::NoSubscription | Failure::CliUnavailable | Failure::Unavailable,
+            Failure::MissingCredentials
+            | Failure::NoSubscription
+            | Failure::CliUnavailable
+            | Failure::Unavailable
+            | Failure::Unknown,
         )
         | None => "usage is unavailable".to_owned(),
     }

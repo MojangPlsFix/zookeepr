@@ -85,12 +85,12 @@ pub fn project_target(path: &str, selected: &str) -> (String, String) {
 }
 
 /// A file the app chose (the Edit modal's `Choose image…`, M2.U5) as environment `env` reads it: a WSL distro gets
-/// its Linux path (`C:\x.png` → `/mnt/c/x.png`, [`crate::wsl::windows_to_linux`]); a path it cannot map, and any
-/// path for the native environment, stay as they are.
-pub fn env_file_path(path: &str, env: &str) -> String {
-    match env.strip_prefix("wsl:") {
-        Some(distro) => crate::wsl::windows_to_linux(path, distro, crate::wsl::DEFAULT_AUTOMOUNT_ROOT)
-            .unwrap_or_else(|_| path.to_owned()),
+/// its Linux path over the distro's reported `automount_root` (`C:\x.png` → `/mnt/c/x.png`,
+/// [`crate::wsl::windows_to_linux`]); a path it cannot map, and any path for the native environment, stay as they are.
+pub fn env_file_path(path: &str, env: &str, automount_root: Option<&str>) -> String {
+    let root = automount_root.unwrap_or(crate::vm::wsl_id::DEFAULT_AUTOMOUNT_ROOT);
+    match crate::vm::wsl_id::distro_of(env) {
+        Some(distro) => crate::wsl::windows_to_linux(path, distro, root).unwrap_or_else(|_| path.to_owned()),
         None => path.to_owned(),
     }
 }
@@ -99,15 +99,25 @@ pub fn env_file_path(path: &str, env: &str) -> String {
 /// `ZOOKEEPR_HOME` set, under the distro's isolated instance root for that (absolute) home (D52).
 pub fn wsl_launch(distro: &str) -> Launch {
     let exe = std::env::current_exe().ok();
-    let home = std::env::var_os("ZOOKEEPR_HOME")
+    wsl_launch_in(distro, exe.as_deref(), std::env::var_os("ZOOKEEPR_HOME"))
+}
+
+/// [`wsl_launch`] of the app at `exe` run with `ZOOKEEPR_HOME` = `home`.
+fn wsl_launch_in(distro: &str, exe: Option<&Path>, home: Option<OsString>) -> Launch {
+    let home = home
         .filter(|h| !h.is_empty())
         .map(|h| std::path::absolute(&h).unwrap_or_else(|_| PathBuf::from(h)));
     let home = home.as_deref().map(|h| h.to_string_lossy());
     Launch::wsl(Deploy::wsl(
         distro,
-        crate::wsl_deploy::bundled_core(exe.as_deref()),
+        crate::wsl_deploy::bundled_core(exe),
         home.as_deref(),
     ))
+}
+
+/// Whether distro `name` runs now ([`crate::wsl::distro_running`]: boots nothing), `None` when that cannot be told.
+pub fn distro_running(name: &str) -> Option<bool> {
+    crate::wsl::distro_running(name)
 }
 
 /// How to start one environment's bridge.
@@ -132,7 +142,7 @@ impl Launch {
     /// boots nothing); `None` for any other launch or when the query fails. Asked off the UI thread when the bridge
     /// ended, so a terminated distro is not booted again by the reconnect (D37).
     pub fn distro_running(&self) -> Option<bool> {
-        self.deploy.as_ref().and_then(|d| crate::wsl::distro_running(&d.label))
+        self.deploy.as_ref().and_then(|d| distro_running(&d.label))
     }
 
     /// `<zookeepr> core connect` for the native environment.
@@ -230,8 +240,13 @@ pub enum Item {
         stream: u32,
         frame: StreamFrame,
     },
-    /// EOF, a read error or an undecodable frame: the link is over.
+    /// EOF, a read error or a frame that breaks the protocol: the link is over.
     Ended(String),
+    /// An event this build cannot read (a newer core's); it is skipped.
+    BadEvent {
+        ev: String,
+        why: String,
+    },
     /// The build of the core the link's bridge starts (`<ver>+<hash8>` of its `zookeepr`), queued before anything
     /// the bridge sends: what the core's `welcome.build` is held against (M5.D1).
     Build(String),
@@ -515,9 +530,7 @@ pub fn decode(frame: &Frame) -> Result<Item, String> {
     let stream = frame.stream();
     let payload = frame.parse_payload().map_err(|e| e.to_string())?;
     let frame = match payload {
-        Payload::Msg(bytes) => {
-            return decode_daemon_msg(bytes).map(Item::Msg).map_err(|bad| bad.error.message);
-        }
+        Payload::Msg(bytes) => return decode_msg(bytes),
         Payload::Data(bytes) => StreamFrame::Data(bytes.to_vec()),
         Payload::PaintBegin(paint) => StreamFrame::PaintBegin(paint),
         Payload::PaintEnd(_) => StreamFrame::PaintEnd,
@@ -528,6 +541,26 @@ pub fn decode(frame: &Frame) -> Result<Item, String> {
         }
     };
     Ok(Item::Stream { stream, frame })
+}
+
+/// A `MSG` payload. An event that cannot be read is skipped; anything else that cannot be read ends the link.
+fn decode_msg(bytes: &[u8]) -> Result<Item, String> {
+    /// What makes a message an event, whatever it carries.
+    #[derive(serde::Deserialize)]
+    struct EventHead {
+        ev: String,
+        #[serde(rename = "seq")]
+        _seq: u64,
+    }
+    match decode_daemon_msg(bytes) {
+        Ok(msg) => Ok(Item::Msg(msg)),
+        Err(bad) => serde_json::from_slice::<EventHead>(bytes)
+            .map(|head| Item::BadEvent {
+                ev: head.ev,
+                why: bad.error.message.clone(),
+            })
+            .map_err(|_| bad.error.message),
+    }
 }
 
 #[cfg(test)]
@@ -614,6 +647,46 @@ mod tests {
     }
 
     #[test]
+    fn a_distro_launch_is_isolated_only_under_a_set_zookeepr_home() {
+        let exe = Path::new("/app/zookeepr-app");
+        let bundled = crate::wsl_deploy::bundled_core(Some(exe));
+        let home = std::env::temp_dir().join("zk-home");
+        for (set, isolated) in [
+            (None, None),
+            (Some(OsString::new()), None),
+            (Some(home.clone().into_os_string()), Some(home.to_string_lossy())),
+        ] {
+            assert_eq!(
+                wsl_launch_in("Ubuntu", Some(exe), set),
+                Launch::wsl(Deploy::wsl("Ubuntu", bundled.clone(), isolated.as_deref()))
+            );
+        }
+    }
+
+    #[test]
+    fn added_paths_go_to_the_environment_that_reads_them() {
+        assert_eq!(
+            project_target(r"\\wsl$\Ubuntu\home\x", "native"),
+            ("wsl:Ubuntu".into(), "/home/x".into())
+        );
+        assert_eq!(
+            project_target("/srv/repo", "wsl:Arch"),
+            ("wsl:Arch".into(), "/srv/repo".into())
+        );
+    }
+
+    #[test]
+    fn a_native_bridge_build_names_the_binary_it_runs() {
+        assert_eq!(bin_name(), if cfg!(windows) { "zookeepr.exe" } else { "zookeepr" });
+        let file = std::env::temp_dir().join(format!("zk-build-{}", std::process::id()));
+        std::fs::write(&file, b"core").unwrap();
+        let build = native_build(&file).expect("a readable binary");
+        assert!(build.starts_with(&format!("{BUILD}+")), "{build}");
+        assert_eq!(native_build(&file.join("missing")), None);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
     fn wsl_launch_execs_the_deployed_core() {
         let deploy = Deploy::wsl("Ubuntu", "/app/linux/zookeepr".into(), None);
         let launch = Launch::wsl(deploy.clone());
@@ -674,6 +747,25 @@ mod tests {
         ));
     }
 
+    /// Runs `future` on this thread, parked between polls: a push that wakes nobody hangs the test.
+    fn block_on<T>(future: impl Future<Output = T>) -> T {
+        struct Unpark(thread::Thread);
+        impl std::task::Wake for Unpark {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = Waker::from(Arc::new(Unpark(thread::current())));
+        let mut context = std::task::Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+                return value;
+            }
+            thread::park();
+        }
+    }
+
     #[test]
     fn inbox_batches_and_wakes() {
         let inbox = Inbox::default();
@@ -684,11 +776,11 @@ mod tests {
         };
         inbox.push(item(1));
         inbox.push(item(2));
-        let batch = gpui::block_on(inbox.next());
+        let batch = block_on(inbox.next());
         assert_eq!(batch.len(), 2);
         let other = inbox.clone();
         let t = thread::spawn(move || other.push(item(3)));
-        let batch = gpui::block_on(inbox.next());
+        let batch = block_on(inbox.next());
         t.join().unwrap();
         assert_eq!(batch, vec![item(3)]);
         assert!(inbox.drain().is_empty());

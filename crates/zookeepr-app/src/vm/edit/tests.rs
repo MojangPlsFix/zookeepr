@@ -355,6 +355,10 @@ fn worktree_rename_sends_the_alias_or_clears_it() {
     );
 }
 
+/// Lines of the glyph table, in its order (inflating and searching all of it is `ac_modal_15`'s to cover).
+const RUST_GLYPHS: &str = "cod-workspace_trusted\tebc1\ncod-workspace_untrusted\tebc2\ndev-rust\te7a8\n\
+md-language_rust\tf1617\nseti-rust\te68b\nzz-other\tf000\n";
+
 #[test]
 fn ac_modal_13_14_custom_icon_searches_and_picks() {
     let mut edit = zk();
@@ -366,7 +370,7 @@ fn ac_modal_13_14_custom_icon_searches_and_picks() {
     keys(&mut edit, &[Next]);
     assert_eq!(edit.focus(), Stop::Colors, "the search replaces the grid stop");
     keys(&mut edit, &[Prev]);
-    edit.set_query(GLYPHS.lines(), "rust");
+    edit.set_query(RUST_GLYPHS, "rust");
     let names: Vec<&str> = edit
         .glyphs()
         .map(|(h, _)| h.iter().map(|h| h.name.as_str()).collect())
@@ -408,7 +412,7 @@ fn ac_modal_13_14_custom_icon_searches_and_picks() {
     // Clicks, the back chevron, an image.
     let mut edit = zk();
     edit.click_icon(48);
-    edit.set_query(GLYPHS.lines(), "U+F1617");
+    edit.set_query(RUST_GLYPHS, "U+F1617");
     assert_eq!(edit.click_glyph(1), Outcome::ChooseImage);
     edit.set_image("C:\\icons\\split-16.TXT");
     assert!(edit.glyphs().is_some(), "not a PNG or SVG");
@@ -424,7 +428,7 @@ fn ac_modal_13_14_custom_icon_searches_and_picks() {
     edit.set_image("/i/a.svg");
     assert_eq!(edit.icon(), &IconPick::Image("/i/a.svg".into()));
     edit.click_icon(48);
-    edit.set_query(GLYPHS.lines(), "f1617");
+    edit.set_query(RUST_GLYPHS, "f1617");
     assert_eq!(edit.click_glyph(0), Outcome::Stay);
     assert_eq!(edit.icon(), &IconPick::Glyph('\u{f1617}'));
     edit.click_icon(48);
@@ -433,11 +437,11 @@ fn ac_modal_13_14_custom_icon_searches_and_picks() {
     edit.set_focus(Stop::Name);
     edit.back();
     assert_eq!(edit.focus(), Stop::Name, "back without the view changes nothing");
-    edit.set_query(GLYPHS.lines(), "rust");
+    edit.set_query(RUST_GLYPHS, "rust");
     assert_eq!(edit.glyphs(), None, "a query without the view is ignored");
     let mut edit = zk();
     edit.click_icon(48);
-    edit.set_query(GLYPHS.lines(), "");
+    edit.set_query(RUST_GLYPHS, "");
     assert_eq!(edit.click_glyph(3), Outcome::ChooseImage, "no hits: only Choose image…");
 }
 

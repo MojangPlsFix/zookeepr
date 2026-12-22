@@ -21,7 +21,13 @@ use zookeepr_testkit::{Hold, Instance, PATIENCE, POLL, TestApp, wait_for};
 const SETTLE: Duration = Duration::from_millis(300);
 
 fn instance() -> Instance {
-    git_fixture::serve(Instance::builder().git_shim().virtual_clock())
+    // At `debug` the daemon logs every git it runs.
+    git_fixture::serve(
+        Instance::builder()
+            .git_shim()
+            .virtual_clock()
+            .bootstrap_env("ZOOKEEPR_LOG", "debug"),
+    )
 }
 
 #[track_caller]
@@ -203,12 +209,13 @@ fn unfocused_ten_minutes_no_git() {
     app.terminal(&[&block], Some(&repo.root));
     let quiet = inst.git_shim_log().len();
     let log_from = inst.core_log().len();
+    assert!(inst.core_log().contains("git run"), "the adds' git is in core.log");
     emit(&inst, &mut app, &a, D);
     for _ in 0..10 {
         clock.advance(Duration::from_secs(60));
     }
     settle("no git while unfocused", quiet, || inst.git_shim_log().len());
-    let unfocused_log = inst.core_log().get(log_from..).unwrap_or_default().to_owned();
+    let unfocused_log = inst.core_log().get(log_from..).expect("the log only grows").to_owned();
     assert!(
         !unfocused_log.contains("git "),
         "core.log has no git span:\n{unfocused_log}"

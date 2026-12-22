@@ -68,14 +68,15 @@ struct HookInput {
 }
 
 /// The report of a hook whose stdin was `input`, for terminal `terminal` at `seq`; `None` for another event, a
-/// subagent, or input that is not a hook's. `codex_thread` is the `CODEX_THREAD_ID` the hook inherited: a Codex
-/// started from another Codex's shell carries its parent's, and does not report over it.
+/// subagent, or input that is not a hook's. `parent_session` is the value of the harness's
+/// [`Spec::parent_session_env`](super::harness::Spec::parent_session_env) the hook inherited: a harness started from
+/// another's shell carries its parent's, and does not report over it.
 pub fn from_hook(
     args: &Args,
     input: &[u8],
     terminal: TerminalId,
     seq: u64,
-    codex_thread: Option<&str>,
+    parent_session: Option<&str>,
 ) -> Option<SessionReport> {
     let hook: HookInput = serde_json::from_slice(input).ok()?;
     if hook
@@ -87,8 +88,8 @@ pub fn from_hook(
         return None;
     }
     let session_id = hook.session_id.filter(|id| !id.is_empty())?;
-    if args.harness == Harness::Codex.key()
-        && codex_thread.is_some_and(|thread| !thread.is_empty() && thread != session_id)
+    if Harness::from_key(&args.harness).is_some_and(|harness| harness.spec().parent_session_env.is_some())
+        && parent_session.is_some_and(|parent| !parent.is_empty() && parent != session_id)
     {
         return None;
     }

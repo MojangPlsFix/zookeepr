@@ -1,14 +1,15 @@
 //! Environment starts and the rail (M1.U16, M1.U17, D37): the start prompt and its commands, rail clicks, focus
 //! back to the terminal, the reconnect banner's actions and `Open logs`.
 
-use gpui::{Context, Window};
+use gpui::{AppContext as _, Context, Window};
 
 use super::RootView;
 use crate::ui::actions;
+use crate::ui::window::AppConfig;
 use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser::{self, Command, EnvOp};
 use crate::vm::palette::{Mode, Palette};
-use crate::vm::rail::RailAction;
+use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
 
 impl RootView {
     /// The panel notice's `Start <distro>`: the palette confirmation, never the start itself (AC-STATE-06).
@@ -41,6 +42,103 @@ impl RootView {
             Command::Select(id) => self.rail_action(RailAction::SelectEnv(id), window, cx),
             Command::Start(id) => self.start_env(&id, window, cx),
         }
+    }
+
+    /// After a reload: a distro newly listed in `[environments] hidden` is disconnected, one no longer listed gets
+    /// its launch and connects only if it runs now (AC-RAIL-22, D37). Deferred to the window, which showing
+    /// another environment needs.
+    pub(super) fn follow_hidden(&mut self, cx: &mut Context<Self>) {
+        let Some(handle) = self.window else { return };
+        let root = cx.weak_entity();
+        cx.defer(move |cx| {
+            // A window closed meanwhile takes the root's session with it or leaves nothing to show.
+            let _ = cx.update_window(handle, |_, window, cx| {
+                root.update(cx, |root, cx| root.reconcile_hidden(window, cx))
+            });
+        });
+    }
+
+    fn reconcile_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(config) = cx.try_global::<AppConfig>() else {
+            return;
+        };
+        let Some(s) = self.session.as_ref() else { return };
+        // Every distro whose launch no longer matches the list: hidden with one, or shown without.
+        let changed: Vec<_> = config
+            .distros()
+            .iter()
+            .filter_map(|d| {
+                let id = wsl_env_id(&d.name);
+                let env = s.envs.iter().position(|e| e.spec.id == id)?;
+                let hidden = config.config().environments.is_hidden(&id);
+                (hidden == s.envs[env].spec.launch.is_some()).then(|| {
+                    let launch = (!hidden).then(|| config.distro_launch(&d.name));
+                    (env, d.name.clone(), launch)
+                })
+            })
+            .collect();
+        for (env, name, launch) in changed {
+            let Some(s) = self.session.as_ref() else { return };
+            if launch.is_none() && env == s.selected {
+                self.rail_action(RailAction::SelectEnv(NATIVE_ID.to_owned()), window, cx);
+            }
+            let now = self.now_ms(cx);
+            let Some(s) = self.session.as_mut() else { return };
+            s.linked[env] = false;
+            s.retry[env] = None;
+            s.stale[env] = true;
+            let shown = launch.is_some();
+            for update in s.envs[env].set_launch(launch, now) {
+                self.apply(env, update, window, cx);
+            }
+            if shown {
+                self.connect_shown(env, name, cx);
+            }
+        }
+        self.refresh_rail(cx);
+        cx.notify();
+    }
+
+    /// Asks whether a distro shown again runs (off the UI thread, booting nothing) and connects it only if it does.
+    /// Until the answer it is not connected; a confirmed start meanwhile drops the question.
+    fn connect_shown(&mut self, env: usize, name: String, cx: &mut Context<Self>) {
+        let Some(query) = cx.try_global::<AppConfig>().map(AppConfig::distro_query) else {
+            return;
+        };
+        let Some(s) = self.session.as_mut() else { return };
+        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+            let distro = name.clone();
+            let running = cx.background_executor().spawn(async move { query(&distro) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let state = env_chooser::shown_state(running);
+                if !env_chooser::connects(state, false) {
+                    this.distro_stopped(env, &name, cx);
+                    return;
+                }
+                if cx.has_global::<AppConfig>() {
+                    cx.global_mut::<AppConfig>().set_distro_state(&name, state);
+                }
+                if let Some(s) = this.session.as_mut() {
+                    s.linked[env] = true;
+                }
+                this.spawn_link(env, cx);
+                this.refresh_rail(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Distro `name` was found not running: it is drawn stopped and boots only when started from the app (D37).
+    pub(super) fn distro_stopped(&mut self, env: usize, name: &str, cx: &mut Context<Self>) {
+        tracing::info!("{name} stopped; it starts again only when started from the app");
+        if cx.has_global::<AppConfig>() {
+            cx.global_mut::<AppConfig>().set_distro_state(name, EnvState::Stopped);
+        }
+        if let Some(s) = self.session.as_mut() {
+            s.linked[env] = false;
+        }
+        self.refresh_rail(cx);
+        cx.notify();
     }
 
     /// The confirmed start of a stopped distro: its core connects from now on, which boots it (D37).

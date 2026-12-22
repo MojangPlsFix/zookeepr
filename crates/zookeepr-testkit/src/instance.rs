@@ -18,7 +18,7 @@
 //!
 //! Windows: `<h>` is `target\zk\<8 hex>` or `C:\zkt\<8 hex>`; the base environment carries the system variables
 //! a Windows process needs (`SystemRoot`, `PATHEXT`, …) with `USERPROFILE`, `HOMEDRIVE`/`HOMEPATH`, `HOME`,
-//! `APPDATA`, `LOCALAPPDATA`, `TEMP` under `<h>`, and `ZOOKEEPR_ALLOW_ELEVATED=1` (E2E.md §2.12 rule 10). The core
+//! `APPDATA`, `LOCALAPPDATA`, `TEMP` under `<h>` (`TMPDIR` on Unix), and `ZOOKEEPR_ALLOW_ELEVATED=1` (E2E.md §2.12 rule 10). The core
 //! keeps that profile for its terminals, so their shells' history, profiles and settings stay in `<h>`.
 
 use std::fs;
@@ -650,8 +650,10 @@ impl Instance {
 
     /// Graceful stop, then the leftovers: waits for them to exit, kills what remains. Returns what was killed.
     fn cleanup(&self) -> Vec<ProcInfo> {
-        // A PTY holder outlives a killed core: `core stop` starts a core that adopts and stops its terminals.
-        if self.home.daemon_lock_held() || self.home.holder_records() {
+        // Of a core the test killed only its PTY holders are left.
+        if !self.home.daemon_lock_held() {
+            self.home.kill_holders();
+        } else {
             let _ = self.cli().args(["core", "stop"]).deadline(STOP_DEADLINE).try_run();
             let start = Instant::now();
             while self.home.daemon_lock_held() && start.elapsed() < STOP_DEADLINE {

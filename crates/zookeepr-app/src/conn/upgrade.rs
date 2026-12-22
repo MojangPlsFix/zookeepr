@@ -14,6 +14,7 @@ mod tests {
     use crate::conn::env::{EnvConn, EnvSpec, display};
     use crate::conn::{Item, Launch, Wire};
     use crate::vm::conn_state::{Banner, Phase};
+    use crate::vm::upgrade::Upgrade;
 
     const OLD: &str = "0.0.1+0ld0ld00";
     /// The build the links' bridges start.
@@ -56,9 +57,11 @@ mod tests {
             (names(&first), restarts(&first)),
             (vec!["core.restart"], vec![json!(true)])
         );
+        assert_ne!(c.upgrade(), Upgrade::Current);
         // The build of the bridge's binary: the usual connect sequence.
         let (mut c, link, rx) = conn();
         c.on_item(link, welcome(CURRENT, 0), 1);
+        assert_eq!(c.upgrade(), Upgrade::Current);
         assert_eq!(
             names(&requests(&rx)),
             ["core.settings", "display.set", "events.subscribe"]
@@ -113,6 +116,7 @@ mod tests {
             ghostty: "1.1.0".into(),
             features: vec![PTY_HOLDER.into()],
             harnesses: Vec::new(),
+            harness_descriptors: Vec::new(),
             safe_mode: false,
             live_terminals,
             persistence: Persistence::Durable,

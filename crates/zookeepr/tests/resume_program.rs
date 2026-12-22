@@ -45,6 +45,14 @@ fn shown(inst: &Instance, t: &str, marker: &str) {
     });
 }
 
+/// The shell of `t` answers a command. A resume runs from the shell's startup and holds the terminal, so it is
+/// over, or never happens, once this returns.
+#[track_caller]
+fn answers(inst: &Instance, t: &str) {
+    ok(inst, &["terminal", "send", t, "echo back-$((6*7))"]);
+    shown(inst, t, "back-42");
+}
+
 /// A loss the terminals do not survive (the core and its PTY holder killed, as in a reboot), then a fresh core.
 fn lose(inst: &Instance) {
     let mut daemon = inst.daemon();
@@ -199,6 +207,7 @@ fn a_reported_program_comes_back_and_forged_reports_change_nothing() {
     wait_for("the forged tab back", PATIENCE, || {
         running(&inst, &forged).then_some(())
     });
+    answers(&inst, &forged);
     assert_eq!(launches(&inst, &forged).len(), 1, "no forgery was resumed");
     assert!(running(&inst, &typed));
 }
@@ -253,6 +262,7 @@ fn a_program_that_clears_or_whose_cwd_is_gone_is_not_resumed() {
     lose(&inst);
     for t in [&cleared, &moved] {
         wait_for("the shell back", PATIENCE, || running(&inst, t).then_some(()));
+        answers(&inst, t);
         assert_eq!(launches(&inst, t).len(), 1, "{t} came back as a plain shell");
     }
 }

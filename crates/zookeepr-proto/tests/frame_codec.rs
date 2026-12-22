@@ -237,7 +237,7 @@ fn malformed_payloads_rejected() {
         Err(FrameError::BadPayload { kind: Kind::Close })
     );
     assert_eq!(
-        bad(Kind::Close, br#"{"reason":"bored"}"#),
+        bad(Kind::Close, br#"{}"#),
         Err(FrameError::BadPayload { kind: Kind::Close })
     );
     assert_eq!(

@@ -146,6 +146,9 @@ pub enum RecordKind {
     Project,
     Worktree,
     Terminal,
+    /// A kind a newer daemon sends; receivers ignore the change.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `focus_requested`.
@@ -292,14 +295,12 @@ impl<'de> Deserialize<'de> for AutoBool {
         #[serde(untagged)]
         enum Raw {
             Bool(bool),
-            Word(String),
+            Word(#[allow(dead_code, reason = "read only to require a string")] String),
         }
         match Raw::deserialize(deserializer)? {
             Raw::Bool(on) => Ok(AutoBool::Fixed(on)),
-            Raw::Word(word) if word == "auto" => Ok(AutoBool::Auto),
-            Raw::Word(word) => Err(serde::de::Error::custom(format!(
-                "expected \"auto\", true or false, got {word:?}"
-            ))),
+            // Any other word is one a newer build sends: left to the probe, like `auto`.
+            Raw::Word(_) => Ok(AutoBool::Auto),
         }
     }
 }
@@ -427,6 +428,9 @@ pub enum RejectReason {
     TooLarge,
     /// The terminal's program is not running.
     NotRunning,
+    /// A reason a newer daemon sends; the input was still refused whole.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `input_rejected`: an app→daemon `DATA` input refused whole; the PTY received none of its bytes.
@@ -473,7 +477,12 @@ pub struct OpResultParams {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum OpPoll {
     Pending,
-    Done { result: OpResult },
+    Done {
+        result: OpResult,
+    },
+    /// A state a newer daemon sends; it is not `done`, so a waiter keeps waiting.
+    #[serde(other)]
+    Unknown,
 }
 
 /// One long operation of the last 10 min in [`StatusResult::ops`]: `{op, method, state, result?}`.
@@ -556,6 +565,9 @@ pub struct TerminalNew {
 pub enum TerminalKind {
     Shell,
     Command,
+    /// A kind a newer daemon sends: not known to be an idle shell.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A terminal as `terminal.new` and `terminal.list` return it.

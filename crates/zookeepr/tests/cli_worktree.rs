@@ -93,7 +93,7 @@ fn hinted_op(error: &Value) -> String {
         .strip_prefix("op ")
         .and_then(|rest| rest.strip_suffix(": zookeepr status shows the result"))
         .unwrap_or_else(|| panic!("hint {hint:?}"));
-    let digits = op.strip_prefix("op_").unwrap_or_default();
+    let digits = op.strip_prefix("op_").unwrap_or_else(|| panic!("op {op:?}"));
     assert!(
         !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase()),
         "{op}"
@@ -240,15 +240,25 @@ fn own_env_only() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let fakes = inst.path("t").join("fakes");
-        fs::create_dir_all(&fakes).unwrap();
+        // In the directory that is first on the daemon's `PATH`: the daemon does every verb's work.
+        let fakes = inst.path("fakebin");
         let log = inst.path("t").join("wsl.log");
+        fs::create_dir_all(inst.path("t")).unwrap();
         for name in ["wsl", "wsl.exe"] {
             let fake = fakes.join(name);
             fs::write(&fake, format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", s(&log))).unwrap();
             fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let path = format!("{}:{}", s(&fakes), std::env::var("PATH").unwrap_or_default());
+        let daemon_path = inst.bootstrap().iter().find(|(k, _)| k == "PATH").unwrap().1.clone();
+        // Positive control: with the daemon's environment the stand-ins run and log.
+        let control = output(
+            inst.command("sh")
+                .envs(inst.bootstrap().iter().map(|(k, v)| (k, v)))
+                .args(["-c", "wsl control; wsl.exe control"]),
+        );
+        assert!(control.status.success(), "{control:?}");
+        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+        fs::remove_file(&log).unwrap();
         let repo = Repo::new(&inst.path("t").join("w"));
         let root = s(&repo.root);
         for argv in [
@@ -266,7 +276,7 @@ fn own_env_only() {
             &["project", "remove", "app"],
         ] {
             inst.cli()
-                .env("PATH", path.clone())
+                .env("PATH", daemon_path.clone())
                 .args(argv.iter().copied())
                 .run()
                 .assert_ok();
@@ -584,4 +594,69 @@ fn worktree_current_by_terminal_and_cwd() {
         (1, &json!("not_in_worktree")),
         "{envelope}"
     );
+}
+
+#[test]
+fn project_remove_needs_force_for_a_working_agent_and_keeps_every_file() {
+    // AC-PROJ-10, AC-CLI-42; `project remove` forgets, it never deletes.
+    let inst = instance();
+    let (repo, p) = project(&inst, "a");
+    let linked = PathBuf::from(create(&inst, "feat-x", &[])["path"].as_str().unwrap());
+    let mine = [repo.root.join("mine.txt"), linked.join("mine.txt")];
+    for file in &mine {
+        fs::write(file, "uncommitted").unwrap();
+    }
+    let report = inst.path("t/working.bin");
+    fs::write(&report, "\x1b]7501;state=working\x1b\\").unwrap();
+    let (emit, report) = (s(&inst.helper("zk-emit")), s(&report));
+    let agent = id(&ok(
+        &inst,
+        &[
+            "terminal",
+            "new",
+            "--worktree",
+            &s(&linked),
+            "--",
+            &emit,
+            "--screen",
+            &report,
+        ],
+    ));
+    wait_for("the agent working", PATIENCE, || {
+        ok(&inst, &["terminal", "list"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == agent.as_str() && t["status"]["state"] == "working")
+            .then_some(())
+    });
+    let pid = procs::scan(inst.base(), false)
+        .into_iter()
+        .find(|q| q.cmdline.contains("--screen"))
+        .expect("the agent's process");
+    let worktrees = repo.git(&repo.root, &["worktree", "list", "--porcelain"]);
+
+    err(&inst, &["project", "remove", "app"], "busy");
+    assert!(procs::alive(pid.pid, pid.stat.start), "the agent keeps running");
+    assert_eq!(ok(&inst, &["project", "list"])[0]["id"], p.as_str());
+    let tabs = ok(&inst, &["terminal", "list"]);
+    assert!(
+        tabs.as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == agent.as_str() && t["running"] == true),
+        "{tabs}"
+    );
+
+    let removed = ok(&inst, &["project", "remove", "app", "--force"]);
+    assert_eq!(removed["terminals_closed"], json!([agent]));
+    wait_for("the agent's end", PATIENCE, || {
+        (!procs::alive(pid.pid, pid.stat.start)).then_some(())
+    });
+    assert_eq!(ok(&inst, &["project", "list"]), json!([]));
+    assert_eq!(ok(&inst, &["terminal", "list"]), json!([]));
+    for file in &mine {
+        assert_eq!(fs::read_to_string(file).unwrap(), "uncommitted", "{}", file.display());
+    }
+    assert_eq!(repo.git(&repo.root, &["worktree", "list", "--porcelain"]), worktrees);
 }

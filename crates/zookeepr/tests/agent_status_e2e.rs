@@ -148,8 +148,9 @@ fn attention_reaches_the_app_unless_watched() {
 #[test]
 fn daemon_never_calls_notifications() {
     // AC-NOTIF-16: no app, a private session bus with a fake notification server in the daemon's environment.
-    let Some(bus) = FakeSessionBus::start() else {
-        return;
+    let bus = match FakeSessionBus::start() {
+        Ok(bus) => bus,
+        Err(why) => return zookeepr_testkit::skip_without("dbus", &why),
     };
     let (key, address) = bus.env();
     let inst = instance(Instance::builder().bootstrap_env(&key, &address));

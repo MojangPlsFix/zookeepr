@@ -15,7 +15,7 @@ use zookeepr_vt::Hooks;
 
 use super::report::{self, Report};
 use super::{Entry, Info, Session, Sink, Terminals, VtEvent, colors, flush_due, lock, owned, program, program_name};
-use crate::agent::harness::Harness;
+use crate::agent::harness::captures_session;
 use crate::agent::relaunch_sys;
 use crate::core::holder::{self as rules, Adopt};
 use crate::core::holder_proto::Screen;
@@ -27,22 +27,39 @@ const INPUT_DRAIN: Duration = Duration::from_secs(2);
 impl Terminals {
     /// Adopts `held` at the daemon start when its record is running (it shows again with the program it runs, its
     /// screen rebuilt as [`Held::replay`] says; `safe_mode` replays no tail); otherwise it is killed and released.
-    /// A resume launch it came from has recovered ([`rules::settle_adopted`]); a holder that died before the
-    /// adoption leaves it lost.
-    pub fn adopt(&self, held: Held, settings: &Settings, display: Option<&Display>, safe_mode: bool) {
+    /// A resume launch it came from has recovered ([`rules::settle_adopted`]). An adoption that fails applies the end
+    /// the holder reported, if it did, by the ordinary exit rules; with the holder dead it leaves the terminal lost,
+    /// for the start's auto-resume to plan. Otherwise the program still runs in its holder: the error stops the
+    /// start, which must not run it a second time.
+    pub fn adopt(
+        &self,
+        held: Held,
+        settings: &Settings,
+        display: Option<&Display>,
+        safe_mode: bool,
+    ) -> Result<(), String> {
         let rec = held.name.parse::<TerminalId>().ok().and_then(|id| self.persisted(&id));
         let Some(mut rec) = rec.filter(|rec| rules::adopt(Some(&rec.state)) == Adopt::Adopt) else {
             tracing::info!(terminal = %held.name, "held terminal has no running record; ending it");
             held.discard();
-            return;
+            return Ok(());
         };
         let id = rec.id.clone();
-        if rules::settle_adopted(&mut rec)
+        // A record without its run's identity (an earlier Windows build kept none) takes the held program's while
+        // its holder says it runs: a later loss resumes only the records of the run the terminal record names.
+        let identity = rec
+            .pid_start
+            .is_none()
+            .then(|| program::run(held.pid))
+            .flatten()
+            .filter(|_| held.end().get().is_none());
+        if (rules::settle_adopted(&mut rec) || identity.is_some())
             && let Err(err) = self.records.update(&id, &mut |stored| {
                 rules::settle_adopted(stored);
+                stored.pid_start = stored.pid_start.or(identity);
             })
         {
-            tracing::warn!(terminal = %id, error = %err.message, "cannot record an adopted terminal's settled resume");
+            tracing::warn!(terminal = %id, error = %err.message, "cannot update an adopted terminal's record");
         }
         let (program, harness) = match &rec.kind {
             TermKind::Agent { harness, .. } => (harness.clone(), Some(harness.clone())),
@@ -73,6 +90,7 @@ impl Terminals {
             kind: match rec.kind {
                 TermKind::Shell => TerminalKind::Shell,
                 TermKind::Agent { .. } | TermKind::Command { .. } => TerminalKind::Command,
+                TermKind::Unknown => TerminalKind::Unknown,
             },
             harness,
             exit: None,
@@ -90,8 +108,8 @@ impl Terminals {
             inner.last_key += 1;
             inner.last_key
         };
-        let codex = matches!(&rec.kind, TermKind::Agent { harness, .. } if harness == Harness::Codex.key());
-        let program = program::adopt(&self.facts, &id, codex, held.pid);
+        let captures = matches!(&rec.kind, TermKind::Agent { harness, .. } if captures_session(harness));
+        let program = program::adopt(&self.facts, &id, captures, held.pid);
         let sink = Arc::new(Report {
             key,
             info: Arc::clone(&info),
@@ -118,18 +136,26 @@ impl Terminals {
             None => hooks,
         };
         let as_sink = Arc::clone(&sink) as Arc<dyn Sink>;
+        let end = held.end();
         let session = match Session::adopt(id.clone(), held, settings.scrollback, hooks, as_sink, quiet, safe_mode) {
             Ok(session) => session,
             Err(err) => {
+                tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                if let Some(exit) = end.get() {
+                    // It ended on its own: that end counts as any other does, the live count with it.
+                    sink.exited(&id, *exit);
+                    return Ok(());
+                }
                 self.running.fetch_sub(1, Ordering::AcqRel);
                 // Another terminal's change may have recorded the count with this one in it.
                 self.host.set_live(&self.running);
-                tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
                 if err.kind() == io::ErrorKind::NotConnected {
-                    // Its holder died first: lost, so the start's auto-resume plans it.
                     self.mark_lost(&[id.as_str().to_owned()]);
+                    return Ok(());
                 }
-                return;
+                return Err(format!(
+                    "cannot adopt terminal {id} ({err}); its program runs on in the PTY holder. Try again"
+                ));
             }
         };
         self.host.set_live(&self.running);
@@ -149,20 +175,24 @@ impl Terminals {
         self.insert(Arc::clone(&entry));
         report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
         flush_due(&entry, Some(Instant::now()));
+        Ok(())
     }
 
-    /// Terminals `names` were lost with their PTY holder: their running records become `lost` (durably) before
-    /// their sessions end, so the end keeps that state and auto-resume plans them.
+    /// Terminals `names` were lost (with their PTY holder, or in a failed adoption): their running records become
+    /// `lost` (durably), their turns over, before any session of theirs ends, so that end keeps the state and
+    /// auto-resume plans them.
     pub fn mark_lost(&self, names: &[String]) {
         for name in names {
             let Ok(id) = name.parse::<TerminalId>() else { continue };
             let marked = self.records.update(&id, &mut |rec| {
                 if rec.state == TermState::Running {
                     rec.state = TermState::Lost;
+                    let at = rec.status.since_ms;
+                    crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
                 }
             });
             if let Err(err) = marked {
-                tracing::error!(terminal = %id, error = %err.message, "cannot record a terminal lost with its holder");
+                tracing::error!(terminal = %id, error = %err.message, "cannot record a lost terminal");
             }
         }
     }

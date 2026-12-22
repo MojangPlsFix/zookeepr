@@ -321,37 +321,41 @@ fn ac_wt_03_mono_matches_are_painted_at_the_emphasis_weight() {
         "f3-new-worktree",
         "probe",
         || {
-            let shot = new_worktree().driver.capture();
+            let mut t = new_worktree();
+            t.driver.type_text("login");
+            let shot = t.driver.capture();
             let spec = Spec::get();
-            let (fg, bg) = (spec.color("fg"), spec.color("bg"));
             let emphasis = spec.raw["type"]["weight_emphasis"]
                 .as_integer()
                 .expect("weight_emphasis") as u16;
-            let run = |weight: u16| crate::harness::probe::TextRun {
-                text: "login".into(),
-                font: gpui::Font {
-                    weight: gpui::FontWeight(f32::from(weight)),
-                    ..mono_font(false)
-                },
-                size: 12.0,
-                origin: (100.0, 100.0),
+            // The name is one mono run, so every character is as wide as the next.
+            let name = "fix/login-firefox";
+            let title = shot.bounds_of(&format!("palette.row.title:branch:{name}"));
+            let advance = title.w / name.len() as f32;
+            let matched = crate::harness::ids::Rect {
+                x: title.x + advance * name.find("login").expect("match") as f32,
+                w: advance * "login".len() as f32,
+                ..title
             };
-            let regular = crate::harness::probe::calibrate_text(&shot, &run(400), fg, bg);
-            let bold = crate::harness::probe::calibrate_text(&shot, &run(emphasis), fg, bg);
-            let rect = shot.device_rect(crate::harness::ids::Rect {
-                x: 96.0,
-                y: 96.0,
-                w: 60.0,
-                h: 24.0,
-            });
-            let (light, heavy) = (
-                crate::harness::probe::ink_mass(&regular, rect, bg),
-                crate::harness::probe::ink_mass(&bold, rect, bg),
-            );
-            assert!(
-                heavy > light * 1.05,
-                "mono at {emphasis} paints {heavy:.1} ink, at 400 {light:.1}"
-            );
+            // The row's own fill (it may be the selected one), left of the name.
+            let row = shot.bounds_of(&format!("palette.row:branch:{name}"));
+            let (x, y) = shot.device_point((row.x + 2.0, row.y + 2.0));
+            let fill = shot.pixel(x, y);
+            let size = 12.0;
+            let calibration = |weight: u16| {
+                let run = crate::harness::probe::TextRun {
+                    text: "login".into(),
+                    font: gpui::Font {
+                        weight: gpui::FontWeight(f32::from(weight)),
+                        ..mono_font(false)
+                    },
+                    size,
+                    // The default line is centred on the row's 16 px one.
+                    origin: (matched.x, matched.y - (size * 1.618 - matched.h) / 2.0),
+                };
+                crate::harness::probe::calibrate_text(&shot, &run, spec.color("fg_strong"), fill)
+            };
+            shot.probe_weight(matched, fill, &calibration(emphasis), &calibration(400));
         },
     );
 }

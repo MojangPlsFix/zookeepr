@@ -89,6 +89,7 @@ impl Op {
             Op::Install(Some(SkillTarget::Claude)) | Op::Remove(Some(SkillTarget::Claude)) => &[SkillTarget::Claude],
             Op::Install(Some(SkillTarget::Agents)) | Op::Remove(Some(SkillTarget::Agents)) => &[SkillTarget::Agents],
             Op::Status | Op::Install(None) | Op::Remove(None) => &SkillTarget::ALL,
+            Op::Install(Some(SkillTarget::Unknown)) | Op::Remove(Some(SkillTarget::Unknown)) => &[],
         }
     }
 }
@@ -98,6 +99,8 @@ pub fn root(roots: &SkillRoots, target: SkillTarget) -> &Path {
     match target {
         SkillTarget::Claude => &roots.claude,
         SkillTarget::Agents => &roots.agents,
+        // No request covers it ([`Op::targets`]).
+        SkillTarget::Unknown => Path::new(""),
     }
 }
 
@@ -128,7 +131,7 @@ pub enum Step {
 pub fn step(op: Op, state: SkillState) -> Step {
     match (op, state) {
         (Op::Status, _) => Step::Keep,
-        (_, SkillState::Modified) => Step::Conflict,
+        (_, SkillState::Modified | SkillState::Unknown) => Step::Conflict,
         (Op::Install(_), SkillState::NotInstalled | SkillState::UpdateAvailable) => Step::Write,
         (Op::Remove(_), SkillState::Installed | SkillState::UpdateAvailable) => Step::Delete,
         (Op::Install(_), SkillState::Installed) | (Op::Remove(_), SkillState::NotInstalled) => Step::Keep,

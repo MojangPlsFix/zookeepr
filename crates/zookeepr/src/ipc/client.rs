@@ -2,7 +2,7 @@
 //! and `core restart [--if-idle]`. None of them autostarts a daemon, except `core stop` while terminals run in a PTY
 //! holder whose core is gone (a core adopts and stops them); `core restart` starts the CLI's own build once the old
 //! daemon has exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error,
-//! 3 transport error.
+//! 3 transport error. A socket the caller may not reach is `sandbox_denied` (D43), never "no core".
 
 use std::io;
 use std::path::Path;
@@ -10,15 +10,17 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
+use zookeepr_proto::frame::{Kind, Origin, ReadError, read_frame, write_frame};
 use zookeepr_proto::handshake::PROTO;
-use zookeepr_proto::layout::Layout;
+use zookeepr_proto::layout::{Env, Layout};
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
 
-use super::platform::{self, Stream};
+use super::holder;
+use super::launch::policy::EXIT_TRANSPORT;
+use super::launch::{self, Caller, LaunchError, decide};
+use super::platform::Stream;
 use super::server::CoreLock;
-use super::{holder, launch};
 use crate::core::info::VERSION;
 
 /// How long `core stop`/`core restart` wait for the old daemon to exit and the new one to answer.
@@ -42,15 +44,19 @@ struct Mgmt {
 
 impl Mgmt {
     /// Connects and says `hello` as `cli`. A `refused` handshake is fine: the management envelope still works.
-    fn connect(socket: &Path) -> io::Result<Mgmt> {
+    fn connect(env: &Env, socket: &Path) -> io::Result<Mgmt> {
         let mut mgmt = Mgmt {
-            sock: platform::sys_connect(socket)?,
+            sock: launch::connect_socket(env, socket)?,
         };
         let hello = json!({"hello":{"proto":PROTO,"client":"cli","build":VERSION}});
         mgmt.send(&hello)?;
-        match mgmt.recv()? {
-            Some(DaemonMsg::Welcome(_) | DaemonMsg::Refused(_)) => Ok(mgmt),
-            other => Err(io::Error::other(format!("unexpected handshake reply {other:?}"))),
+        match mgmt.recv_payload()? {
+            Some(payload) if is_handshake_reply(&payload) => Ok(mgmt),
+            Some(payload) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unexpected handshake reply: {}", excerpt(&payload)),
+            )),
+            None => Err(io::Error::other("the core closed the connection during the handshake")),
         }
     }
 
@@ -61,16 +67,21 @@ impl Mgmt {
 
     /// The next stream-0 message; `None` at EOF.
     fn recv(&mut self) -> io::Result<Option<DaemonMsg>> {
+        self.recv_payload()?
+            .map(|payload| decode_daemon_msg(&payload).map_err(|bad| io::Error::other(bad.error.message)))
+            .transpose()
+    }
+
+    /// The next stream-0 payload; `None` at EOF.
+    fn recv_payload(&mut self) -> io::Result<Option<Vec<u8>>> {
         loop {
             match read_frame(&mut self.sock, Origin::Daemon) {
-                Ok(Some(frame)) if frame.kind() == Kind::Msg => {
-                    return decode_daemon_msg(frame.payload())
-                        .map(Some)
-                        .map_err(|bad| io::Error::other(bad.error.message));
-                }
+                Ok(Some(frame)) if frame.kind() == Kind::Msg => return Ok(Some(frame.payload().to_vec())),
                 Ok(Some(_)) => {}
                 Ok(None) => return Ok(None),
-                Err(err) => return Err(io::Error::other(err.to_string())),
+                Err(ReadError::Io(err)) => return Err(io::Error::other(err)),
+                // A peer that answers with something else.
+                Err(ReadError::Frame(err)) => return Err(io::Error::new(io::ErrorKind::InvalidData, err.to_string())),
             }
         }
     }
@@ -98,6 +109,21 @@ impl Mgmt {
     }
 }
 
+/// Whether the core answered `hello`. Nothing inside the answer is read: a management command needs none of it, and
+/// a newer core's `welcome` this build cannot decode must not count as no core running.
+fn is_handshake_reply(payload: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Map<String, Value>>(payload)
+        .is_ok_and(|msg| msg.contains_key("welcome") || msg.contains_key("refused"))
+}
+
+/// The start of `payload` as text, for an error message.
+fn excerpt(payload: &[u8]) -> String {
+    const MAX: usize = 200;
+    let text = String::from_utf8_lossy(&payload[..payload.len().min(MAX)]);
+    let more = if payload.len() > MAX { "…" } else { "" };
+    format!("{text}{more}")
+}
+
 fn print_ok(result: &Value) -> i32 {
     println!("{}", json!({"ok":true,"result":result}));
     0
@@ -109,7 +135,7 @@ fn print_err(error: &ErrorBody, code: i32) -> i32 {
 }
 
 fn transport(message: impl Into<String>) -> i32 {
-    print_err(&ErrorBody::new(ErrorCode::Unavailable, message), 3)
+    print_err(&ErrorBody::new(ErrorCode::Unavailable, message), EXIT_TRANSPORT)
 }
 
 /// Waits until no process holds `core.lock` (the old daemon has exited), up to [`WAIT`].
@@ -135,21 +161,34 @@ fn start_own_build(layout: &Layout) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+/// The answer of `cmd` when nothing took the connection: the launcher's table (D43) first, so a blocked socket, and
+/// for a managed caller a missing or refused one, is `sandbox_denied`; else there is no core.
+fn unreachable_core(env: &Env, layout: &Layout, cmd: CoreCmd, err: &io::Error) -> i32 {
+    let caller = Caller::from_socket_var(env.get("ZOOKEEPR_SOCKET"));
+    match decide(caller, err, &layout.socket.to_string_lossy()) {
+        Err(blocked @ LaunchError::SandboxDenied(_)) => print_err(&blocked.body(), EXIT_TRANSPORT),
+        _ if cmd == CoreCmd::Status => print_ok(&json!({"running":false})),
+        _ => transport(format!("no core is running ({err})")),
+    }
+}
+
 /// Runs a management command against the instance at `layout`; returns the exit code.
 pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
-    let mut mgmt = match Mgmt::connect(&layout.socket) {
+    let env = launch::caller_env();
+    let mut mgmt = match Mgmt::connect(&env, &layout.socket) {
         Ok(mgmt) => mgmt,
-        Err(_) if cmd == CoreCmd::Status => return print_ok(&json!({"running":false})),
+        // Something answered: there is a core or another program on the socket, never "no core".
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => return transport(err.to_string()),
         // Terminals a PTY holder kept after its core died: a core adopts them first, so they stop like any other
         // (their records say `stopped`, never resumed).
         Err(_) if cmd == CoreCmd::Stop && holder::any_live(layout) => match start_own_build(layout)
             .map_err(io::Error::other)
-            .and_then(|()| Mgmt::connect(&layout.socket))
+            .and_then(|()| Mgmt::connect(&env, &layout.socket))
         {
             Ok(mgmt) => mgmt,
             Err(err) => return transport(format!("cannot start a core to stop the held terminals ({err})")),
         },
-        Err(err) => return transport(format!("no core is running ({err})")),
+        Err(err) => return unreachable_core(&env, layout, cmd, &err),
     };
     let (method, params) = match cmd {
         CoreCmd::Status => (CORE_STATUS, json!({})),
@@ -175,4 +214,63 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
         return transport(format!("cannot start the new core: {err}"));
     }
     print_ok(&result)
+}
+
+#[cfg(test)]
+mod tests {
+    use zookeepr_proto::layout::{Inputs, resolve};
+
+    use super::*;
+    use crate::ipc::platform;
+    use crate::layout::{RealFacts, current_platform};
+
+    #[test]
+    fn a_peer_that_answers_something_else_is_unavailable_not_a_stopped_core() {
+        let dir = std::env::temp_dir().join(format!("zkm{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let env = Env::new().with("ZOOKEEPR_HOME", dir.to_str().expect("UTF-8"));
+        let mut layout = resolve(&Inputs {
+            platform: current_platform(),
+            env: &env,
+            cwd: dir.to_str().expect("UTF-8"),
+            facts: &RealFacts::new(),
+        })
+        .expect("layout");
+        layout.socket = dir.join("s");
+        // What is written instead of `welcome`: another message, and bytes that are no frame.
+        let mut frame = Vec::new();
+        write_frame(&mut frame, 0, Kind::Msg, br#"{"hi":1}"#).expect("frame");
+        let answers = [frame.clone(), vec![0xff; 16], frame];
+        let listener = platform::sys_bind_owner_only(&layout.socket).expect("bind");
+        // Not joined: a failed assertion must not wait for connections that never come.
+        std::thread::spawn(move || {
+            for answer in &answers {
+                let mut peer = platform::sys_accept(&listener).expect("accept");
+                read_frame(&mut peer, Origin::Client).expect("hello");
+                std::io::Write::write_all(&mut peer, answer).expect("answer");
+            }
+        });
+        // Status would say `running:false` (exit 0) for no core at all.
+        assert_eq!(run(&layout, CoreCmd::Status), EXIT_TRANSPORT);
+        assert_eq!(run(&layout, CoreCmd::Stop), EXIT_TRANSPORT);
+        let err = Mgmt::connect(&env, &layout.socket).err().expect("refused").to_string();
+        assert!(err.ends_with(r#"reply: {"hi":1}"#), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_excerpt_is_cut_after_200_bytes() {
+        assert_eq!(excerpt(&[b'a'; 200]), "a".repeat(200));
+        assert_eq!(excerpt(&[b'a'; 201]), format!("{}…", "a".repeat(200)));
+    }
+
+    #[test]
+    fn any_welcome_or_refused_answers_hello_whatever_is_in_it() {
+        assert!(is_handshake_reply(br#"{"welcome":{"env":7}}"#));
+        assert!(is_handshake_reply(br#"{"refused":"reshaped","zz_future":1}"#));
+        for other in [br#"{"id":1,"ok":{}}"#.as_slice(), br#"["welcome"]"#, b"welcome"] {
+            assert!(!is_handshake_reply(other), "{}", String::from_utf8_lossy(other));
+        }
+    }
 }

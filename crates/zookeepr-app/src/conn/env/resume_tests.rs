@@ -43,6 +43,7 @@ fn welcome(safe_mode: bool, harnesses: &[&str]) -> Item {
         ghostty: "1.1.0".into(),
         features: Vec::new(),
         harnesses: harnesses.iter().map(|h| (*h).to_owned()).collect(),
+        harness_descriptors: Vec::new(),
         safe_mode,
         live_terminals: 0,
         persistence: Persistence::Durable,
@@ -190,11 +191,13 @@ fn core_status_refreshes_the_harnesses() {
     assert_eq!(sent.iter().map(|r| r.m.as_str()).collect::<Vec<_>>(), ["core.status"]);
     let status = json!({"running": true, "build": "t", "proto": PROTO, "pid": 1, "started_ms": 1,
         "env": {"id": "native", "kind": "native", "home": "/h", "shell": "/bin/sh", "uid": 1},
-        "start_class": "clean", "safe_mode": false, "live_terminals": 0, "persistence": "durable",
+        "start_class": "clean", "safe_mode": true, "live_terminals": 0, "persistence": "durable",
         "app_attached": true, "harnesses": ["claude", "pi"]});
     let updates = c.on_item(link, ok(sent[0].id, status), 3);
     assert!(updates.contains(&Update::Harnesses));
     assert_eq!(c.harnesses(), ["claude", "pi"]);
+    // The status may be older than the last `core` event, which said the core left safe mode.
+    assert_eq!(c.state.banner(7, "Linux").map(|b| b.key()), None);
 }
 
 /// The requests of Resume and of a new agent tab.

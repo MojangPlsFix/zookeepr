@@ -60,6 +60,8 @@ mod imp {
 
     struct Fake {
         name: String,
+        /// The arguments of this launch after the program name.
+        argv: Vec<String>,
         home: PathBuf,
         /// The session of this launch: given, continued, or none.
         session: Option<String>,
@@ -92,7 +94,7 @@ mod imp {
             .append(true)
             .open(path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        writeln!(file, "{line}").map_err(err)
+        file.write_all(format!("{line}\n").as_bytes()).map_err(err)
     }
 
     fn append(path: &Path, line: &Value) -> Result<(), String> {
@@ -279,6 +281,16 @@ mod imp {
                         &json!({"argv": args, "exit": exit, "stdout": stdout, "stderr": stderr, "ms": ms}),
                     )?;
                 }
+                Cmd::Statusline(input) => {
+                    let command = self
+                        .argv
+                        .iter()
+                        .position(|a| a == "--settings")
+                        .and_then(|at| serde_json::from_str::<Value>(self.argv.get(at + 1)?).ok())
+                        .and_then(|value| value["statusLine"]["command"].as_str().map(str::to_owned))
+                        .ok_or("this launch has no --settings statusline")?;
+                    hooks::run_command(&command, None, &input)?;
+                }
                 Cmd::SpawnChild {
                     setsid,
                     ignore_hup,
@@ -317,19 +329,24 @@ mod imp {
 
         sys::console();
         let (tx, stdin) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut input = std::io::stdin();
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = input.read(&mut buf) {
-                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
-                    return;
-                }
-            }
-        });
         let mut first = Vec::new();
-        let early = Instant::now();
-        while let Ok(chunk) = stdin.recv_timeout(Duration::from_millis(50).saturating_sub(early.elapsed())) {
-            first.extend(chunk);
+        {
+            // Raw over the window below: a terminal in canonical mode holds back input until a newline, and text
+            // typed without one must be counted too.
+            let _raw = sys::Raw::on();
+            std::thread::spawn(move || {
+                let mut input = std::io::stdin();
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = input.read(&mut buf) {
+                    if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                        return;
+                    }
+                }
+            });
+            let early = Instant::now();
+            while let Ok(chunk) = stdin.recv_timeout(Duration::from_millis(50).saturating_sub(early.elapsed())) {
+                first.extend(chunk);
+            }
         }
 
         let inv = invocation(&name, &argv);
@@ -358,6 +375,10 @@ mod imp {
             "script": script, "mode": inv.mode.as_str(), "session": session, "prompt": inv.prompt,
             "node_entry": entry,
         });
+        // Before the launch is logged: a test may kill the core as soon as it sees the launch, and then resumes it.
+        if let (Mode::New | Mode::Open, Some(id)) = (&inv.mode, &session) {
+            create_session(&home, &name, id)?;
+        }
         append(&home.join("fake.log"), &record)?;
 
         let plan = || {
@@ -396,11 +417,7 @@ mod imp {
                     return Ok(1);
                 }
             }
-            Mode::New | Mode::Open => {
-                if let Some(id) = &session {
-                    create_session(&home, &name, id)?;
-                }
-            }
+            Mode::New | Mode::Open => {}
         }
 
         let Some(script) = script else {
@@ -411,6 +428,7 @@ mod imp {
         let ctl = sys::Ctl::create(&home, pid)?;
         let mut me = Fake {
             name,
+            argv,
             home,
             session,
             pid,

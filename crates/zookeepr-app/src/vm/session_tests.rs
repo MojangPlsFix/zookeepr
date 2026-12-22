@@ -253,8 +253,17 @@ fn harness_and_worktree_match() {
 /// AC-COPY-14: the placeholder is `copy.palette_session_placeholder`, short, with no chord.
 #[test]
 fn ac_copy_14_session_placeholder() {
-    assert_eq!(SESSION_PLACEHOLDER, "Go to session");
-    assert!(SESSION_PLACEHOLDER.chars().count() <= 24);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+    let spec: toml::Table =
+        toml::from_str(&std::fs::read_to_string(path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+    assert_eq!(
+        Some(SESSION_PLACEHOLDER),
+        spec["copy"]["palette_session_placeholder"].as_str()
+    );
+    let max = spec["limits"]["placeholder_max_chars"]
+        .as_integer()
+        .expect("limits.placeholder_max_chars");
+    assert!(SESSION_PLACEHOLDER.chars().count() as i64 <= max);
     assert!(!SESSION_PLACEHOLDER.contains("Ctrl"));
 }
 

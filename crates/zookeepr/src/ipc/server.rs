@@ -14,7 +14,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
-use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{Display, EventBody, Settings};
 
 use super::clock::DaemonClock;
@@ -34,12 +33,14 @@ use crate::core::settings::{self, Prefs, Push};
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
 use crate::term::registry::Terminals;
-use crate::term::{Facts, Host, Records, Relaunch, Watch};
+use crate::term::{Host, Records, Watch};
 
+mod facts;
 mod git;
 mod holding;
 mod hooks;
 mod model;
+mod records;
 mod usage;
 
 use crate::usage::Usage;
@@ -176,35 +177,8 @@ pub(crate) struct Shared {
     pub(crate) hooks: hooks::Hooks,
 }
 
-/// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
-/// shell-integration dir and start-time probe. Only `core serve` brings hand-typed agents back inside their shells
-/// (D41), with launch files in its instance's state dir, and keeps pasted files, in `<state>/files`.
-fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>, hub: &Hub) -> Facts {
-    let exe = std::env::current_exe().ok();
-    let layout = core.as_ref().and_then(|_| crate::layout::resolve_current().ok());
-    let files = layout.as_ref().map(|layout| layout.state.join("files"));
-    let resume = layout
-        .zip(exe.clone())
-        .map(|(layout, helper)| Relaunch::at(&layout.state, helper));
-    let (shell_dir, probe) = core.unzip();
-    let bin_dir = exe
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .unwrap_or_default();
-    Facts {
-        env: info.env.id.parse().unwrap_or(EnvId::Native),
-        home: PathBuf::from(&info.env.home),
-        socket: socket.to_path_buf(),
-        bin_dir,
-        shell_dir,
-        probe,
-        persistence: info.durability(hub.keeper_flag()),
-        resume,
-        files,
-    }
-}
-
 impl Shared {
-    fn new(
+    pub(super) fn new(
         hub: Hub,
         config: Config,
         clock: Arc<DaemonClock>,
@@ -215,7 +189,7 @@ impl Shared {
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
         let hooks = hooks::Hooks::new(Arc::clone(&hub), PathBuf::from(&config.info.env.home), probe.clone());
         let agents = Agents::new(probe, config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl);
-        let facts = term_facts(&config.info, &config.socket, terminals, &hub);
+        let facts = facts::term_facts(&config.info, &config.socket, terminals, &hub);
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
         let git = Arc::new(Git::new());
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
@@ -368,7 +342,7 @@ pub struct Server {
     listener: Option<Listener>,
     accept: Option<JoinHandle<()>>,
     timer: Option<JoinHandle<()>>,
-    _lock: CoreLock,
+    lock: Option<CoreLock>,
 }
 
 impl Server {
@@ -413,6 +387,7 @@ impl Server {
         projects: Projects,
         keeper: Shell,
     ) -> io::Result<Server> {
+        facts::install_serving()?;
         Self::daemon(lock, config, life, Some(core), Some(terms), Some(projects), keeper)
     }
 
@@ -493,7 +468,7 @@ impl Server {
             listener: Some(listener),
             accept: None,
             timer,
-            _lock: lock,
+            lock: Some(lock),
         })
     }
 
@@ -538,13 +513,9 @@ impl Server {
         self.shared.projects.lock().take()
     }
 
-    /// Closes admission: from now on every request is answered `busy` and no program starts (one under way has
-    /// started when this returns, so the hang-up ends it).
+    /// Closes admission (`Shared::close_admission`).
     pub fn close_admission(&self) {
-        self.shared.hub.close_admission();
-        self.shared.git.stop();
-        self.shared.terminals.close_starts();
-        self.shared.resumer.close();
+        self.shared.close_admission();
     }
 
     /// Updates the live-terminal and pending counts that `core.status`, `restart_if_idle` and idle exit see.
@@ -609,6 +580,13 @@ impl Server {
 
     /// Drains and stops serving (the same as dropping the server).
     pub fn shutdown(self) {}
+
+    /// [`Server::shutdown`] for `core serve`: `core.lock` stays taken until this process ends, so a successor
+    /// starts only once the whole process is gone, not while it still waits for children (AC-UPG-13).
+    pub fn shutdown_for_exit(mut self) {
+        // Never closed: the OS releases it with the process.
+        std::mem::forget(self.lock.take());
+    }
 
     /// Starts saving the usage readings through `store` (`usage.json`), first taking what `file` holds.
     pub fn attach_usage(

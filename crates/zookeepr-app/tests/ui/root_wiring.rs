@@ -7,9 +7,11 @@
 //!   applied and reloaded (AC-PAL-07, AC-STATE-26).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{AppContext as _, Entity};
@@ -518,5 +520,5 @@ impl ConfigFs for MemFs {
     }
 }
 
-mod through_root;
+pub(crate) mod through_root;
 use through_root::config;

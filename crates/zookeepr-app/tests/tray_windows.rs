@@ -32,7 +32,7 @@ const ICON_ID: u32 = 1;
 const PATIENCE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(10);
 /// How long a quit on close would take at most: the close and any quit run in the same message.
-const ALIVE_FOR: Duration = Duration::from_secs(2);
+const ALIVE_FOR: Duration = Duration::from_millis(300);
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
@@ -109,8 +109,7 @@ fn close_keeps_the_app_in_the_tray_and_open_restores_it() {
     let taskbar = wide("Shell_TrayWnd");
     // SAFETY: a NUL-terminated class name.
     if unsafe { FindWindowW(taskbar.as_ptr(), std::ptr::null()) }.is_null() {
-        eprintln!("skipped: no taskbar in this session");
-        return;
+        return zookeepr_testkit::skip_without("taskbar", "no taskbar in this session");
     }
     let home = std::env::temp_dir().join(format!("zktraywin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);

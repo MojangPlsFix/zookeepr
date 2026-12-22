@@ -23,6 +23,8 @@ use zookeepr_proto::msg::{
     Request, Response, STATUS, StatusResult, decode_client_msg, decode_daemon_msg,
 };
 
+#[path = "envelope/futures.rs"]
+mod futures;
 #[path = "envelope/shapes.rs"]
 mod shapes;
 
@@ -164,7 +166,10 @@ fn request_response_shapes() {
             Some(code)
         );
     }
-    assert!(serde_json::from_value::<ErrorCode>(json!("already")).is_err());
+    assert_eq!(
+        serde_json::from_value::<ErrorCode>(json!("already")).ok(),
+        Some(ErrorCode::Unknown)
+    );
     assert_eq!(to_json(&RefusedCode::Already), json!("already"));
     assert_eq!(to_json(&RefusedCode::ProtoMismatch), json!("proto_mismatch"));
 

@@ -919,6 +919,29 @@ Accepted defaults:
 - One copy of each skill: omp and Codex read `.agents/skills`, and `.claude/skills` links to it for Claude Code.
   `just agent-docs` checks the budget, the frontmatter, the links and the recipes and paths they name.
 
+## Agent decision (2026-12-21): what the alpha freezes
+
+From the Fable review of the refactoring phase, which the user asked for. An installed alpha is the old side of every later
+upgrade, so three things are gates for its tag (ROADMAP Phase 1): terminals that outlive an upgrade use the serving core's
+build, old readers tolerate new values, and state files are versioned with fixtures of what the alpha writes. D11's exact
+protocol match stays: no N-1 support. Support for several clients at once waits for the browser companion.
+
+## Agent decision (2026-12-21): terminals run the serving core's build
+
+First gate of "what the alpha freezes". Amends where D11's and D22's `ZOOKEEPR_BIN_DIR` points. Amended on
+2026-12-22 (below): the directory is `<state>/terminal-bin`, not `<state>/bin`, and its copy refuses what it cannot
+hand over.
+
+- A terminal's `ZOOKEEPR_BIN_DIR` and first `PATH` entry are `<state>/bin`, not the versioned dir of the core that
+  started it; the session hooks and the injected statusline run the `zookeepr` there.
+- `<state>/bin/serving` holds the absolute UTF-8 path of the serving core's executable, replaced atomically by every
+  core before it serves. The `zookeepr` beside it hands over to that executable. The copy in `bin` is published once
+  and never replaced: Windows cannot overwrite a running exe, and renaming it aside would leave a moment without one.
+  The file's format is frozen, because an instance keeps the copy its first core made.
+- The version GC keeps the dir the file names.
+- Re-running the serving build only after a protocol refusal was rejected: every in-terminal caller would need the
+  rule, and `core restart` would still start the old build when the protocol matches.
+
 ## Agent decision (2026-12-21): the CI budget counts work, not queues
 
 - `ci/budget.sh` leaves out the time a job waits for a runner (testing/E2E.md §1.3). A nightly started beside a `main` run
@@ -966,13 +989,14 @@ From the user's request for commit rules "so things like lint do not fail on Git
 - Keep the current Cargo workspace. Share the protocol and pure client behavior where there are two actual
   callers; keep GPUI rendering, browser rendering and their platform affordances separate. Add no new crate or
   generic service layer just to anticipate a browser client.
-- **Order after alpha:** first complete the [cleanup and refactoring phase](ROADMAP.md#phase-1-after-alpha-cleanup-refactoring-and-extensibility)
-  so terminal recovery, WSL policy, OS adapters and harness extensions have stable shared contracts. An Apple
+- **Order:** first complete the [cleanup and refactoring phase](ROADMAP.md#phase-1-before-the-first-published-alpha-cleanup-refactoring-and-extensibility),
+  so terminal recovery, WSL policy, OS adapters and harness extensions have stable shared contracts. The next release
+  attempt waits for it too (user, 2026-12-21, later the same day: `v0.1.0-alpha.1` was never published). An Apple
   Silicon macOS spike and a fake additional harness exercise those seams without changing D3 or the supported
   harness list. Only then start [new feature work](ROADMAP.md#phase-2-after-alpha-new-features) for the browser
   companion and shipping macOS support. [Additional harness support](ROADMAP.md#parallel-workstream-additional-harness-support)
   is a separate workstream that can proceed when its adapter contract is ready; it does not block either phase.
-- This is follow-on direction, not an alpha or v1 release gate. D2 still excludes remoting from v1, and D45's
+- The browser companion is follow-on direction, not an alpha or v1 release gate. D2 still excludes remoting from v1, and D45's
   same-user local core socket stays unchanged. Start with a single-user loopback companion; private remote
   hosting requires a separate security decision. See [the browser roadmap](ROADMAP.md#browser-companion).
 
@@ -1031,3 +1055,85 @@ Cut items get no tasks and no acceptance criteria.
 ## Remaining open questions
 
 None.
+
+## Agent decision (2026-12-21): the core socket may inherit its ACE
+
+- **AC-WSL-17: `<h>/run` has a protected DACL with explicit ACEs for the current user only, and `core.sock` grants the
+  current user only, explicitly or inherited from `<h>/run`** (agent). The socket's only ACE is inherited from the
+  protected run directory, which gives the same protection as an explicit one (docs/spikes/e-uds.md).
+
+## User decision (2026-12-22): SSH servers are planned after the alpha
+
+- **Remote servers over SSH are planned for after the first alpha, before the browser companion; Windows machines follow
+  Linux servers and start with a spike** (user). D2 still holds for the alpha: no remoting ships in it.
+
+## Agent decision (2026-12-22): every nightly test job gates a tag
+
+(agent; tightens the `e2e-gate` of 2026-12-17): besides `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl`, a tag
+needs the nightly run's `int-linux-full`, `int-windows-full`, `systemd-linux`, `offline-guard`, `git-matrix` and
+`shell-matrix` jobs green for the tagged commit, not `flake-hunt` or `report`. A red int, systemd, offline, git or shell
+job blocks the release.
+
+## Agent decision (2026-12-22): the terminals' zookeepr has a directory of its own
+
+(agent; from the reviews of the alpha branch. Amends "terminals run the serving core's build" of 2026-12-21.)
+
+- **The directory is `<state>/terminal-bin`,** a name no install layout uses; `<state>/bin` is never touched. With
+  `XDG_STATE_HOME` equal to `XDG_DATA_HOME`, `<state>/bin` was the installer's `bin`. No migration: no release shipped
+  the old name.
+- **The core only replaces or adopts a `terminal-bin` that is zookeepr's own** (its `serving` file is in it, or it is
+  empty). With anything else there it refuses to start, names the path and deletes nothing. It fills a uniquely named
+  sibling and renames it into place; what a crashed publish left is removed only when both its name and its content are
+  a publish's.
+- **Only that copy forwards.** `zookeepr` reads `serving` only in a directory named `terminal-bin` that is private to
+  the user, and hands over only to an absolute path of an existing file. An installed or unpacked `zookeepr` never
+  reads a `serving` file beside it.
+- **The copy never serves a call itself when `serving` names another build it cannot run:** every command prints an
+  error naming that path on stderr and exits 3, and a public JSON command also prints the `unavailable` envelope on
+  stdout (D43); daemon modes and the hooks' and reporters' verbs write nothing there. The copy is the build that first
+  made it, so `core restart` typed in an open terminal would otherwise start an old build as the core.
+- **Windows: the program the copy hands over to ends with the copy,** through a kill-on-close job that allows
+  breakaway, so a core or keeper it starts still outlives both.
+
+## Agent decision (2026-12-22): distros shown again, and stops that cannot be sent
+
+(agent; from the reviews of the alpha branch. Refines D37 and D12.)
+
+- **A distro a config reload shows again is asked whether it runs** and connected only on a positive answer. Hidden,
+  nothing watched it: the state found at app start does not count, and a failed query never boots it. Until the answer
+  it is drawn stopped.
+- **The rail draws an environment connected only while its core has welcomed the app's link.**
+- **Quit and stop all terminals never waits for a stop that was not sent:** that environment counts as not stopped,
+  and the app stays open.
+
+## Agent decision (2026-12-22): a start or an uninstall never guesses about programs that may run
+
+(agent; from the second review of the alpha branch. Amends "PTY holder now" and D55.)
+
+- **A PTY holder that may live and cannot be taken over fails the core's start,** with an error naming it, before
+  anything is written: no welcome, a failed thread, an unreadable record, or a holder still listening under the run
+  dir of the last start (`XDG_RUNTIME_DIR` differs). Only a refused or missing socket says a holder is gone. A held
+  program that cannot be adopted stays in its holder and fails the start too. Going ahead would mark those terminals
+  lost and run their programs a second time. For the run dir check, `core.json` records `run_dir`; it is part of what
+  the alpha writes as version 1 (no release wrote a `core.json` fixture without it).
+- **Uninstall is refused in a terminal of the core it would stop,** told by that terminal's socket as well as by its
+  `ZOOKEEPR_BIN_DIR`, on Windows too (no `--force` there: run it from Settings › Apps).
+- **The app quits before its core is stopped,** or it starts the core again. On Linux there is no request to quit it:
+  `install.sh --uninstall` is refused while it runs, and `--force` ends it with SIGTERM. Windows keeps asking first
+  when it can, then ends it.
+
+## Agent decision (2026-12-22): a running instance keeps its run dir, and installs from an administrator's shell
+
+(agent; from the third review of the alpha branch. Amends D45 and D55.)
+
+- **While a core or a PTY holder runs, its instance stays in the run dir it was started with** (`core.json.run_dir`,
+  if it still passes the owner and mode check), whatever `XDG_RUNTIME_DIR` says now. A WSL distro whose user session was
+  not up at the first launch, `su`, or a login without a runtime dir would otherwise look for the core elsewhere, find
+  none, and be kept from starting one by `core.lock`. `ZOOKEEPR_SOCKET` and `ZOOKEEPR_HOME` stay exact. The start's own
+  refusal to leave holders behind stays, for a core whose socket was named.
+- **`install.sh --uninstall` removes nothing while `core.lock` is held** after its `core stop`.
+- **`install.ps1` does not start the app from an administrator's PowerShell;** it says to use the Start menu. The app
+  would be elevated, and its core refuses to run (D45). Starting it with normal rights from there would need the
+  desktop shell's help, which is not worth it for one click.
+- **The terminals' `zookeepr` never takes itself for another build** when the OS does not tell it its own path, and on
+  Windows runs the serving build without a job when the caller's job allows none inside it.

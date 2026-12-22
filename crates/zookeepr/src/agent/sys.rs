@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use zookeepr_proto::msg::AutoBool;
+use zookeepr_proto::msg::{AutoBool, ClaudeUsage};
 
 use super::harness::{self, Harness, Options};
 use super::launch::{self, Access, Fence, Kind, LaunchError, Plan, Target};
@@ -192,8 +192,10 @@ impl Agents {
         let target = self
             .find(req.harness, &search)
             .ok_or(LaunchError::NotFound(req.harness))?;
-        let codex_no_daemon =
-            req.harness == Harness::Codex && self.codex.no_daemon(req.codex_no_daemon, || codex_help(&target, path));
+        let codex_no_daemon = req.harness.spec().shared_daemon
+            && self
+                .codex
+                .no_daemon(req.codex_no_daemon, || daemon_help(req.harness, &target, path));
         let session = match req.kind {
             Kind::New { .. } if req.harness.owns_session_id() => Some(new_session_id()?),
             _ => None,
@@ -244,18 +246,28 @@ fn fence() -> Fence {
     Fence::isolated(home.map(canonical), instance.map(canonical))
 }
 
-/// `codex --help`'s stdout, run as the launch would run Codex (Unix: on the login `PATH`, for its node shebang).
-fn codex_help(target: &Target, path: &str) -> Option<String> {
+/// `<harness> --help`'s stdout, run as the launch would run it (Unix: on the login `PATH`, for its node shebang).
+fn daemon_help(harness: Harness, target: &Target, path: &str) -> Option<String> {
     let help = "--help".to_owned();
     let argv = match target {
         Target::Unix { program, .. } => vec![program.clone(), help],
-        Target::Windows(resolved) => resolved.argv(vec![Harness::Codex.program().to_owned(), help]),
+        Target::Windows(resolved) => resolved.argv(vec![harness.program().to_owned(), help]),
     };
     let req = ExecRequest::new(argv).env("PATH", path).timeout(HELP_TIMEOUT);
     exec::run(req)
         .inspect_err(|err| tracing::warn!(?err, "codex --help failed; launching Codex without --no-daemon"))
         .ok()
         .map(|out| out.stdout)
+}
+
+/// What a launch of `harness` in `cwd` gets as `--settings`: zookeepr's statusline, for the harness that takes it
+/// (D48).
+pub fn launch_settings(harness: Harness, usage: &ClaudeUsage, cwd: Option<&str>) -> Option<String> {
+    harness
+        .spec()
+        .statusline
+        .then(|| crate::usage::claude_settings(usage, cwd))
+        .flatten()
 }
 
 /// A fresh lowercase UUIDv4 from the OS random source.

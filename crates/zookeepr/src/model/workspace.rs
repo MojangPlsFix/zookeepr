@@ -9,6 +9,7 @@ use zookeepr_proto::ids::ProjectId;
 use zookeepr_proto::model::{
     EnvId, EnvPath, Project, ProjectEvent, ProjectKind, ProjectView, TermId, TerminalRec, WorktreeMeta, worktree_id,
 };
+use zookeepr_proto::statefile::StateFile;
 
 use super::names::{unique_name, validate_name};
 use super::path::{PathStyle, base_name, dedupe_key, normalize, resolve};
@@ -16,7 +17,7 @@ use super::worktrees::{Facts, GitRoot};
 
 /// The `workspace.json` schema version this build reads and writes. Version 2 (M2.D1) adds git projects and pins
 /// the main checkout's metadata first in each project's `worktrees`; `migrate` lifts version 1 documents.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = StateFile::Workspace.version();
 
 /// The daemon's `workspace.json`: one environment's projects (in user order) and terminal records.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

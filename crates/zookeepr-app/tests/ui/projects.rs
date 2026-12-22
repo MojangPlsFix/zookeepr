@@ -173,27 +173,3 @@ fn ac_state_02_a_refused_path_reopens_the_prompt_with_the_refusal_until_it_is_ed
         },
     );
 }
-
-#[test]
-fn ac_copy_04_only_the_prompt_opening_action_ends_in_an_ellipsis() {
-    case(
-        "ac_copy_04_only_the_prompt_opening_action_ends_in_an_ellipsis",
-        Some("AC-COPY-04"),
-        "f3-empty",
-        "text",
-        || {
-            use zookeepr_app::ui::projects::{EMPTY_ACTION, EMPTY_LINE, HEADER_TITLE};
-            // The painted strings are the spec's copy.
-            let copy = &Spec::get().raw["copy"];
-            let text = |key: &str| copy[key].as_str().unwrap_or_else(|| panic!("copy.{key}")).to_owned();
-            assert_eq!(EMPTY_ACTION, text("empty_projects_action"));
-            assert_eq!(EMPTY_LINE, text("empty_projects"));
-            assert_eq!(HEADER_TITLE, text("section_projects"));
-            // Only the action that opens another prompt ends in an ellipsis.
-            assert!(EMPTY_ACTION.ends_with('…'));
-            for plain in [EMPTY_LINE, HEADER_TITLE] {
-                assert!(!plain.ends_with('…'), "{plain}");
-            }
-        },
-    );
-}

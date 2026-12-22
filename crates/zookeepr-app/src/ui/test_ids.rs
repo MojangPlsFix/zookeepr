@@ -19,12 +19,7 @@ pub fn ui_id<E: IntoElement>(element: E, id: impl Into<SharedString>) -> impl In
 /// Wraps `element` so the UI harness can find it by `id`. Ids follow `<region>.<part>[.<sub>…][:<key>]`.
 #[cfg(feature = "ui-test")]
 pub fn ui_id<E: IntoElement>(element: E, id: impl Into<SharedString>) -> impl IntoElement {
-    recording::Tracked {
-        id: id.into(),
-        focused: false,
-        icon: false,
-        child: element.into_any_element(),
-    }
+    recording::Tracked::new(element, id.into())
 }
 
 /// Wraps the icon `element` (`ui::icons`) so the UI harness sees which asset `path` was painted where.
@@ -38,10 +33,8 @@ pub fn ui_icon<E: IntoElement>(element: E, path: impl Into<SharedString>) -> imp
 #[cfg(feature = "ui-test")]
 pub fn ui_icon<E: IntoElement>(element: E, path: impl Into<SharedString>) -> impl IntoElement {
     recording::Tracked {
-        id: path.into(),
-        focused: false,
         icon: true,
-        child: element.into_any_element(),
+        ..recording::Tracked::new(element, path.into())
     }
 }
 
@@ -58,10 +51,8 @@ pub fn ui_focus_id<E: IntoElement>(element: E, id: impl Into<SharedString>, focu
 #[cfg(feature = "ui-test")]
 pub fn ui_focus_id<E: IntoElement>(element: E, id: impl Into<SharedString>, focused: bool) -> impl IntoElement {
     recording::Tracked {
-        id: id.into(),
         focused,
-        icon: false,
-        child: element.into_any_element(),
+        ..recording::Tracked::new(element, id.into())
     }
 }
 
@@ -84,6 +75,7 @@ pub fn record(cx: &mut gpui::App, window: &gpui::Window, id: String, bounds: gpu
         order,
         visible,
         focused: false,
+        click: false,
     });
 }
 
@@ -95,8 +87,8 @@ mod recording {
     use std::panic::Location;
 
     use gpui::{
-        AnyElement, App, Bounds, Element, ElementId, Global, GlobalElementId, InspectorElementId, LayoutId, Pixels,
-        SharedString, Window,
+        AccessibleAction, AnyElement, App, Bounds, Element, ElementId, Global, GlobalElementId, InspectorElementId,
+        IntoElement, LayoutId, Pixels, SharedString, Window,
     };
 
     /// One tracked element in the frame being prepainted.
@@ -111,6 +103,8 @@ mod recording {
         pub visible: bool,
         /// The element holds keyboard focus ([`super::ui_focus_id`]).
         pub focused: bool,
+        /// The wrapped element itself has a click listener.
+        pub click: bool,
     }
 
     /// One painted icon ([`super::ui_icon`]): its asset path (`icons/<key>.svg`, `glyph/<hex>.svg`).
@@ -154,7 +148,25 @@ mod recording {
         pub focused: bool,
         /// `id` is an icon's asset path ([`super::ui_icon`]).
         pub icon: bool,
+        pub click: bool,
         pub child: AnyElement,
+    }
+
+    impl Tracked {
+        pub fn new<E: IntoElement>(element: E, id: SharedString) -> Self {
+            let element = element.into_element();
+            // Asked before the type is erased: GPUI adds `Click` for every element with a click listener, with or
+            // without a role.
+            let mut node = Default::default();
+            element.write_a11y_info(&mut node);
+            Self {
+                id,
+                focused: false,
+                icon: false,
+                click: node.supports_action(AccessibleAction::Click),
+                child: element.into_any_element(),
+            }
+        }
     }
 
     impl Element for Tracked {
@@ -205,6 +217,7 @@ mod recording {
                     order,
                     visible,
                     focused: self.focused,
+                    click: self.click,
                 });
             }
             self.child.prepaint(window, cx);

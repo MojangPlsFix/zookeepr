@@ -9,7 +9,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use super::super::harness::Harness;
+use super::super::harness::{self, Harness, Hook};
 use super::owners::{self, Record};
 use super::{Roots, codex, ext, group, install, jsonc, others, ours, uninstall};
 use crate::env::Probe;
@@ -78,15 +78,15 @@ fn failed(harness: Harness, path: &Path, what: &str) -> Done {
     Done::Failed
 }
 
-/// Claude Code's `settings.json` in `dir`.
-fn claude(dir: &Path, os: Os, on: bool) -> Done {
+/// `harness`'s `settings.json` in `dir`.
+fn settings_json(harness: Harness, dir: &Path, os: Os, on: bool) -> Done {
     let path = dir.join("settings.json");
     let text = match read(&path) {
         Ok(text) => text,
-        Err(err) => return failed(Harness::Claude, &path, &err.to_string()),
+        Err(err) => return failed(harness, &path, &err.to_string()),
     };
     let changed = match (on, text.as_deref()) {
-        (true, text) => install(text, &group(Harness::Claude, os)),
+        (true, text) => install(text, &group(harness, os)),
         (false, Some(text)) => uninstall(text),
         (false, None) => return Done::Absent,
     };
@@ -94,11 +94,11 @@ fn claude(dir: &Path, os: Os, on: bool) -> Done {
         Ok(Some(new)) => match write(&path, &new) {
             Ok(()) if on => Done::Installed,
             Ok(()) => Done::Removed,
-            Err(err) => failed(Harness::Claude, &path, &err.to_string()),
+            Err(err) => failed(harness, &path, &err.to_string()),
         },
         Ok(None) if on => Done::Kept,
         Ok(None) => Done::Absent,
-        Err(jsonc::Malformed) => failed(Harness::Claude, &path, "not a JSON object"),
+        Err(jsonc::Malformed) => failed(harness, &path, "not a JSON object"),
     }
 }
 
@@ -138,14 +138,14 @@ fn codex_trust(hooks_json: &Path, text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Codex's `hooks.json` and the trust in `config.toml` in `dir`, which Codex names by its canonical path when
-/// `by_canonical`. A `config.toml` the trust cannot be recorded in leaves both files alone.
-fn codex(dir: &Path, by_canonical: bool, os: Os, on: bool) -> Done {
+/// `harness`'s `hooks.json` and the trust in `config.toml` in `dir` ([`codex`]), which names it by its canonical
+/// path when `by_canonical`. A `config.toml` the trust cannot be recorded in leaves both files alone.
+fn trusted_hooks(harness: Harness, dir: &Path, by_canonical: bool, os: Os, on: bool) -> Done {
     let hooks_path = dir.join("hooks.json");
     let config_path = dir.join("config.toml");
     let (hooks, config) = match (read(&hooks_path), read(&config_path)) {
         (Ok(hooks), Ok(config)) => (hooks, config.unwrap_or_default()),
-        (Err(err), _) | (_, Err(err)) => return failed(Harness::Codex, dir, &err.to_string()),
+        (Err(err), _) | (_, Err(err)) => return failed(harness, dir, &err.to_string()),
     };
     let named = if by_canonical {
         plain(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()))
@@ -158,25 +158,21 @@ fn codex(dir: &Path, by_canonical: bool, os: Os, on: bool) -> Done {
         .map(|text| codex_trust(&canonical, text))
         .unwrap_or_default();
     if codex::trust(&config, &[], &[], &[]).is_err() {
-        return failed(
-            Harness::Codex,
-            &config_path,
-            "config.toml cannot record the hook's trust",
-        );
+        return failed(harness, &config_path, "config.toml cannot record the hook's trust");
     }
     let changed = match (on, hooks.as_deref()) {
-        (true, text) => install(text, &group(Harness::Codex, os)),
+        (true, text) => install(text, &group(harness, os)),
         (false, Some(text)) => uninstall(text),
         (false, None) => return Done::Absent,
     };
     let new = match changed {
         Ok(new) => new,
-        Err(jsonc::Malformed) => return failed(Harness::Codex, &hooks_path, "not a JSON object"),
+        Err(jsonc::Malformed) => return failed(harness, &hooks_path, "not a JSON object"),
     };
     if let Some(new) = &new
         && let Err(err) = write(&hooks_path, new)
     {
-        return failed(Harness::Codex, &hooks_path, &err.to_string());
+        return failed(harness, &hooks_path, &err.to_string());
     }
     let now = new.as_deref().or(hooks.as_deref()).unwrap_or_default();
     let moved = codex::moves(&canonical, &others(hooks.as_deref().unwrap_or_default()), &others(now));
@@ -190,16 +186,12 @@ fn codex(dir: &Path, by_canonical: bool, os: Os, on: bool) -> Done {
     match config {
         Ok(Some(text)) => {
             if let Err(err) = write(&config_path, &text) {
-                return failed(Harness::Codex, &config_path, &err.to_string());
+                return failed(harness, &config_path, &err.to_string());
             }
         }
         Ok(None) => {}
         Err(codex::Unusable) => {
-            return failed(
-                Harness::Codex,
-                &config_path,
-                "config.toml cannot record the hook's trust",
-            );
+            return failed(harness, &config_path, "config.toml cannot record the hook's trust");
         }
     }
     match (on, new.is_some()) {
@@ -210,7 +202,7 @@ fn codex(dir: &Path, by_canonical: bool, os: Os, on: bool) -> Done {
     }
 }
 
-/// omp's or Pi's extension in the extension dir `dir`, made when the harness's agent dir (its parent) exists.
+/// `harness`'s extension in the extension dir `dir`, made when the harness's agent dir (its parent) exists.
 fn extension(harness: Harness, dir: &Path, on: bool) -> Done {
     let path = dir.join(ext::FILE);
     let current = match read(&path) {
@@ -240,36 +232,37 @@ fn extension(harness: Harness, dir: &Path, on: bool) -> Done {
 }
 
 /// Installs (`on`) or removes our session hooks in every harness of `roots` on `os` whose config dir exists, but
-/// those in `shared`, which stay as they are; returns what happened to each.
+/// those in `shared`, which stay as they are; returns what happened to each harness with a hook.
 pub fn sync(roots: &Roots, os: Os, on: bool, shared: &[Harness]) -> Vec<(Harness, Done)> {
     let agent_dir = |dir: &Path| dir.parent().is_some_and(Path::is_dir);
-    let one = |harness: Harness| match harness {
+    let one = |harness: Harness, hook: Hook, dir: Option<&Path>| match (hook, dir) {
         _ if shared.contains(&harness) => Done::Shared,
-        Harness::Claude if roots.claude.is_dir() => claude(&roots.claude, os, on),
-        Harness::Codex if roots.codex.is_dir() => codex(&roots.codex, roots.codex_canonical, os, on),
-        Harness::Omp => match roots.omp.as_deref() {
-            Some(dir) if agent_dir(dir) => extension(harness, dir, on),
-            _ => Done::Absent,
-        },
-        Harness::Pi if agent_dir(&roots.pi) => extension(harness, &roots.pi, on),
+        (Hook::SettingsJson, Some(dir)) if dir.is_dir() => settings_json(harness, dir, os, on),
+        (Hook::TrustedHooksJson, Some(dir)) if dir.is_dir() => {
+            trusted_hooks(harness, dir, roots.codex_canonical, os, on)
+        }
+        (Hook::Extension, Some(dir)) if agent_dir(dir) => extension(harness, dir, on),
         _ => Done::Absent,
     };
-    [Harness::Claude, Harness::Codex, Harness::Omp, Harness::Pi]
+    harness::ALL
         .into_iter()
-        .map(|harness| (harness, one(harness)))
+        .filter_map(|harness| {
+            let (hook, dir) = harness.spec().hook?;
+            Some((harness, one(harness, hook, dir(roots))))
+        })
         .collect()
 }
 
-/// The records of the instances keeping the shared hook in `registry`, but `mine`'s (`<instance8>`); a record that
-/// cannot be read or parsed counts as none.
-pub fn records(registry: &Path, mine: &str) -> Vec<Record> {
+/// The records of the instances keeping the shared hook in `registry`, but `mine`'s (`<instance8>`), as an instance
+/// with `roots` reads them ([`owners::other`]); a file that cannot be read counts as none.
+pub fn records(registry: &Path, mine: &str, roots: &Roots) -> Vec<Record> {
     fs::read_dir(registry)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|entry| entry.path().file_stem().is_some_and(|stem| stem != mine))
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
-        .filter_map(|entry| serde_json::from_slice(&fs::read(entry.path()).ok()?).ok())
+        .filter_map(|entry| owners::other(&fs::read(entry.path()).ok()?, roots, registry))
         .collect()
 }
 
@@ -278,6 +271,8 @@ pub fn records(registry: &Path, mine: &str) -> Vec<Record> {
 pub fn set_record(registry: &Path, mine: &str, record: Option<&Record>) {
     let path = registry.join(format!("{mine}.json"));
     let done = match record {
+        // A newer build of this instance wrote it, so it keeps the hook already: what it says stays.
+        Some(_) if fs::read(&path).is_ok_and(|bytes| owners::newer(&bytes)) => Ok(()),
         Some(record) => {
             fs::create_dir_all(registry).and_then(|()| write(&path, &serde_json::to_string(record).unwrap_or_default()))
         }
@@ -293,7 +288,7 @@ pub fn set_record(registry: &Path, mine: &str, record: Option<&Record>) {
 
 /// The harnesses an opt-out of the instance `mine` (its `roots`) leaves alone: those another live instance keeps.
 pub fn shared(registry: &Path, mine: &str, roots: &Roots) -> Vec<Harness> {
-    owners::shared(roots, &records(registry, mine), &|home| home.exists())
+    owners::shared(roots, &records(registry, mine, roots), &|home| home.exists())
 }
 
 /// A harness variable from the login environment `probe` reports (waiting for it), else from this process's own.

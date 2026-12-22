@@ -57,7 +57,7 @@ use crate::ui::{
     text_input, theme,
     window::AppConfig,
 };
-use crate::vm::close::{ExitOutcome, QuitProgress, QuitStop, StopResult, on_exit};
+use crate::vm::close::{QuitProgress, QuitStop, StopResult};
 use crate::vm::conn_state::{Banner, Phase, ViewInput, view_for};
 use crate::vm::env_chooser::{Chooser, StartPrompt};
 use crate::vm::jump::GoToProject;
@@ -283,8 +283,6 @@ struct Session {
     activations: u64,
     /// A running "Quit and stop all terminals": no reconnects; the app exits once every core answered.
     quit: Option<QuitStop>,
-    /// Exited tabs already sent `terminal.close` (exit 0 closes the tab, AC-STATE-16).
-    closing: Vec<String>,
     /// Per environment: whether the app connects its core ([`env_chooser::connects`]); a stopped distro only
     /// after its confirmed start.
     linked: Vec<bool>,
@@ -352,33 +350,23 @@ fn discovered(id: &str, cx: &gpui::App) -> EnvState {
 /// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
 fn record_stop(s: &mut Session, env: usize, result: StopResult, cx: &mut Context<RootView>) {
     let id = s.envs[env].spec.id.clone();
-    match s.quit.as_mut().map(|q| q.record(&id, result)) {
-        Some(QuitProgress::Exit) => cx.quit(),
-        Some(QuitProgress::Failed(failed)) => {
+    if let Some(progress) = s.quit.as_mut().map(|q| q.record(&id, result)) {
+        settle_quit(s, progress, cx);
+    }
+}
+
+/// Acts on where the quit-and-stop stands: exits, or ends it and stays open when a core did not stop.
+fn settle_quit(s: &mut Session, progress: QuitProgress, cx: &mut Context<RootView>) {
+    match progress {
+        QuitProgress::Exit => cx.quit(),
+        QuitProgress::Failed(failed) => {
             s.quit = None;
             for (env, why) in failed {
                 eprintln!("zookeepr-app: ERROR {env} did not stop: {why}");
             }
         }
-        Some(QuitProgress::Waiting) | None => {}
+        QuitProgress::Waiting => {}
     }
-}
-
-/// Exit 0 closes the tab (AC-STATE-16): `terminal.close` once per exited terminal of `env`.
-fn close_exited(s: &mut Session, env: usize) {
-    let exited: Vec<String> = s.envs[env]
-        .terminals
-        .iter()
-        .filter(|t| !t.running && !s.closing.iter().any(|c| c == t.id.as_str()))
-        .filter(|t| on_exit(t.exit_code) == ExitOutcome::CloseTab)
-        .map(|t| t.id.as_str().to_owned())
-        .collect();
-    for id in exited {
-        s.envs[env].close_terminal(&id);
-        s.closing.push(id);
-    }
-    let listed = &s.envs[env].terminals;
-    s.closing.retain(|c| listed.iter().any(|t| t.id.as_str() == c));
 }
 
 /// Registers the text inputs' key bindings (Backspace, word jumps, clipboard) once per app, with the first root.

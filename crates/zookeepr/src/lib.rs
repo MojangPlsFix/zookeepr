@@ -12,6 +12,7 @@ pub mod log;
 pub mod model;
 pub mod pty;
 pub mod resume;
+pub mod serving;
 pub mod skill;
 pub mod status;
 pub mod store;

@@ -209,6 +209,20 @@ fn aces(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// `path`'s security descriptor in SDDL, as `icacls /save` writes it (UTF-16) into `out`.
+fn sddl(path: &Path, out: &Path) -> String {
+    let saved = Command::new("icacls").arg(path).arg("/save").arg(out).output().unwrap();
+    assert!(saved.status.success(), "{}", String::from_utf8_lossy(&saved.stdout));
+    let bytes = std::fs::read(out).unwrap();
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| u16::from_le_bytes(b))
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
 #[test]
 fn core_serve_status_and_a_terminal_over_the_socket() {
     let home = Home::new();
@@ -220,6 +234,10 @@ fn core_serve_status_and_a_terminal_over_the_socket() {
     let dir = aces(run);
     assert_eq!(dir.len(), 1, "{dir:?}");
     assert!(dir[0].contains(&user) && dir[0].contains("(OI)(CI)(F)"), "{dir:?}");
+    // AC-WSL-17: the run dir's ACE is its own and nothing from above can add one; the socket's may come from the dir.
+    assert!(!dir[0].contains("(I)"), "{dir:?}");
+    let descriptor = sddl(run, &home.root.join("run-acl.txt"));
+    assert!(descriptor.contains("D:P"), "the DACL is protected: {descriptor}");
     let sock = aces(&home.layout.socket);
     assert_eq!(sock.len(), 1, "{sock:?}");
     assert!(sock[0].contains(&user) && sock[0].ends_with("(F)"), "{sock:?}");
@@ -400,4 +418,63 @@ fn the_job_hook_puts_the_daemon_in_the_named_job() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("zk-test-job-missing"));
+}
+
+/// `icacls <path> <args>`, which must succeed.
+fn icacls(path: &Path, args: &[&str]) {
+    let out = Command::new("icacls").arg(path).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "icacls {args:?}: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn a_run_dir_other_users_may_read_is_refused() {
+    // AC-SEC-04: a pre-created run dir with an extra `Users:(RX)` ACE.
+    let home = Home::new();
+    let run = home.layout.socket.parent().unwrap();
+    std::fs::create_dir_all(run).unwrap();
+    let user = format!(
+        "{}\\{}",
+        std::env::var("USERDOMAIN").unwrap(),
+        std::env::var("USERNAME").unwrap()
+    );
+    // This user's alone first (an elevated shell would own it as Administrators): the control a core serves on.
+    icacls(run, &["/setowner", &user]);
+    icacls(run, &["/inheritance:r", "/grant:r", &format!("{user}:(OI)(CI)F")]);
+    let mut daemon = home.serve();
+    let (stopped, code) = home.cli(&["core", "stop"]);
+    assert_eq!(code, 0, "{stopped}");
+    wait_exit(&mut daemon);
+
+    // The one difference: `BUILTIN\Users` may list it.
+    icacls(run, &["/grant", "*S-1-5-32-545:(RX)"]);
+    let found = aces(run);
+    assert_eq!(found.len(), 2, "{found:?}");
+    // Started as the launcher starts it: `ZOOKEEPR_SOCKET` named, stderr appended to the core's log.
+    let log_file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(home.layout.core_log())
+        .unwrap();
+    let mut serve = home
+        .command(&["core", "serve"])
+        .env("ZOOKEEPR_SOCKET", &home.layout.socket)
+        .stdout(Stdio::null())
+        .stderr(log_file)
+        .spawn()
+        .unwrap();
+    wait_exit(&mut serve);
+    assert_eq!(serve.wait().unwrap().code(), Some(1));
+    let log = std::fs::read_to_string(home.layout.core_log()).unwrap();
+    let reason = format!("run dir {} is not private to this user", run.display());
+    assert!(log.contains(&reason), "{log}");
+    assert!(Client::try_connect(&home).is_none(), "nothing is bound");
+
+    let (status, code) = home.cli(&["core", "status"]);
+    assert_eq!((code, &status["error"]["code"]), (3, &json!("unavailable")), "{status}");
+    let message = status["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&reason), "{message}");
+    assert_eq!(aces(run), found, "the DACL is left as found");
 }

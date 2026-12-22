@@ -9,13 +9,15 @@ use zookeepr_app::{
     ui::{
         actions,
         close_confirm::ConfirmView,
+        edit_modal::EditModal,
         palette::PaletteView,
         rail::Rail,
         tabs::Tabs,
-        text_input::{TextInput, TextInputStyle},
+        theme::{CURATED_ICONS, SWATCHES},
     },
     vm::{
         close::quit_stop_dialog,
+        edit::Edit,
         keymap::Keymap,
         metrics::ZoomStep,
         palette::{Mode, Palette},
@@ -24,7 +26,20 @@ use zookeepr_app::{
     },
 };
 
-use crate::harness::a11y::A11yTree;
+use std::collections::BTreeSet;
+
+use zookeepr_proto::model::ProjectView;
+
+use crate::{
+    harness::{
+        Scenario,
+        a11y::A11yTree,
+        fake_core::{real_id, settle},
+        render::Driver,
+        render::Shot,
+    },
+    splitter::{move_to, press, release},
+};
 
 struct NoDaemon;
 
@@ -38,7 +53,7 @@ struct Host {
     rail: Entity<Rail>,
     tabs: Entity<Tabs>,
     palette: Entity<PaletteView>,
-    name: Entity<TextInput>,
+    modal: Entity<EditModal>,
     dialog: Entity<ConfirmView>,
 }
 
@@ -49,9 +64,21 @@ impl Render for Host {
             .child(self.rail.clone())
             .child(self.tabs.clone())
             .child(self.palette.clone())
-            .child(self.name.clone())
+            .child(self.modal.clone())
             .child(self.dialog.clone())
     }
+}
+
+/// Edit project with a custom colour and the glyph search open: every field the modal has.
+fn edit_project(cx: &mut Context<EditModal>) -> EditModal {
+    let project: ProjectView = serde_json::from_value(serde_json::json!({
+        "env": "native", "id": "p_00000001", "name": "zookeepr", "color": "#7fb4ca",
+        "root": "/src/zookeepr", "kind": "git", "order": 0
+    }))
+    .expect("project view");
+    let mut edit = Edit::project(&project, "~/src/zookeepr".into(), &CURATED_ICONS, &SWATCHES);
+    edit.click_icon(edit.custom_cell());
+    EditModal::new(edit, cx)
 }
 
 fn tab(id: &str, name: &str) -> TabInput {
@@ -83,13 +110,13 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
             rail: cx.new(|cx| Rail::new(rail, cx)),
             tabs: cx.new(|cx| Tabs::new(strip, Box::new(NoDaemon), cx)),
             palette: cx.new(|cx| PaletteView::new(Palette::open(Mode::Settings, items), cx)),
-            name: cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Name")),
+            modal: cx.new(edit_project),
             dialog: cx.new(|cx| ConfirmView::new(quit_stop_dialog(), cx)),
         }
     });
     cx.simulate_accessibility_activation();
-    let dialog = cx.read(|cx| host.read(cx).dialog.clone());
-    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(dialog.read(cx), cx), cx));
+    let modal = cx.read(|cx| host.read(cx).modal.clone());
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(modal.read(cx), cx), cx));
     cx.run_until_parked();
     let json = cx.update(|window, cx| {
         window.refresh();
@@ -112,65 +139,272 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
     assert_eq!(role("New tab"), Some("Button"));
     assert_eq!(role("Minimize"), Some("Button"));
     assert_eq!(role("Open config"), Some("ListBoxOption"));
-    assert_eq!(role("Name"), Some("TextInput"));
+    for field in ["Name", "Glyph name or codepoint", "Hex colour"] {
+        assert_eq!(role(field), Some("TextInput"), "{field}");
+    }
     let d = quit_stop_dialog();
     assert_eq!(role(&d.title), Some("AlertDialog"));
     assert_eq!(role(&d.confirm), Some("Button"));
     assert!(json_has(&tree, &d.body), "the dialog body is its description");
+    let focused = tree.focus.as_ref().and_then(|key| tree.nodes[key].label.as_deref());
+    assert_eq!(focused, Some("Name"), "the focused field is reported");
 }
 
 fn json_has(tree: &A11yTree, text: &str) -> bool {
     tree.nodes.values().any(|n| n.description.as_deref() == Some(text))
 }
 
-/// The keyboard path of a control the pointer reaches without a focus stop of its own.
-enum Path {
-    /// A registered action: palette row and, where it has one, its chord.
-    Action(&'static str),
-    /// A key on the focused overlay (`Escape` cancels it as a click on its scrim does).
-    Key(&'static str),
+/// The mockup scenarios AC-A11Y-06 names.
+const SCENES: [&str; 3] = ["c3-main", "c3-edit-project", "f3-palette"];
+
+/// What running a keyboard path must do, so a path that no longer reaches its control fails.
+enum Effect {
+    /// This text is painted only after the keys.
+    Shows(&'static str),
+    /// This element is gone after the keys.
+    Closes(&'static str),
+    /// The keys undo a pointer drag of the handle `grab`: its left or top edge returns to where it was.
+    Resets { grab: &'static str, dx: f32, dy: f32 },
 }
 
-/// Pointer-only controls of c3-main, f3-palette and c3-edit-project (everything else clickable is a focus stop the
-/// keyboard walk visits, `walk.rs`).
-const POINTER_ONLY: &[(&str, Path)] = &[
-    ("tabs.tab.close", Path::Action("tab.close")),
-    ("panel.tree.row.actions.add", Path::Action("worktree.create")),
+/// The keyboard path of a control the pointer reaches without a focus stop of its own.
+struct Path {
+    /// The element's id before its key.
+    id: &'static str,
+    scene: &'static str,
+    /// Chords, then text typed, then chords.
+    keys: (&'static str, &'static str, &'static str),
+    effect: Effect,
+}
+
+const POINTER_ONLY: &[Path] = &[
+    Path {
+        id: "tabs.tab.close",
+        scene: "c3-main",
+        keys: ("ctrl-shift-w", "", ""),
+        effect: Effect::Shows("Close a blocked agent?"),
+    },
+    Path {
+        id: "panel.tree.header.add",
+        scene: "c3-main",
+        keys: ("ctrl-shift-p", "add project", "enter"),
+        effect: Effect::Shows("Add project ›"),
+    },
+    Path {
+        id: "panel.tree.row.actions.add.hit",
+        scene: "c3-main",
+        keys: ("ctrl-shift-e ctrl-shift-p", "new worktree", "enter"),
+        effect: Effect::Shows("New worktree ›"),
+    },
     // `⋯` opens the palette on the row's actions; the palette lists them for the tree cursor.
-    ("panel.tree.row.actions.more", Path::Action("palette.open")),
-    ("panel.tree.header.add", Path::Action("project.add")),
-    ("panel.attention.more", Path::Action("session.goto")),
-    ("panel.resize", Path::Action("panel.reset_width")),
-    ("panel.split", Path::Action("panel.reset_sections")),
-    ("palette.row", Path::Key("down")),
-    ("palette.scrim", Path::Key("escape")),
-    ("modal.scrim", Path::Key("escape")),
-    ("dialog.scrim", Path::Key("escape")),
+    Path {
+        id: "panel.tree.row.actions.more.hit",
+        scene: "c3-main",
+        keys: ("ctrl-shift-e ctrl-shift-p", "", ""),
+        effect: Effect::Shows("Remove worktree…"),
+    },
+    Path {
+        id: "palette.row",
+        scene: "f3-palette",
+        keys: ("down enter", "", ""),
+        effect: Effect::Closes("palette.query.input"),
+    },
+    Path {
+        id: "palette.scrim",
+        scene: "f3-palette",
+        keys: ("escape", "", ""),
+        effect: Effect::Closes("palette.query.input"),
+    },
+    // The icon grid's last cell: the grid's arrows reach it.
+    Path {
+        id: "modal.icon.custom",
+        scene: "c3-edit-project",
+        keys: (
+            "tab down down down down down down down down right right right right right right right space",
+            "",
+            "",
+        ),
+        effect: Effect::Shows("Choose image…"),
+    },
+    Path {
+        id: "modal.scrim",
+        scene: "c3-edit-project",
+        keys: ("escape", "", ""),
+        effect: Effect::Closes("modal.name"),
+    },
+    Path {
+        id: "panel.resize",
+        scene: "c3-main",
+        keys: ("ctrl-shift-p", "reset panel width", "enter"),
+        effect: Effect::Resets {
+            grab: "panel.resize",
+            dx: 60.0,
+            dy: 0.0,
+        },
+    },
+    Path {
+        id: "panel.split",
+        scene: "c3-main",
+        keys: ("ctrl-shift-p", "reset panel sections", "enter"),
+        effect: Effect::Resets {
+            grab: "panel.split:agents",
+            dx: 0.0,
+            dy: 60.0,
+        },
+    },
 ];
 
-/// AC-A11Y-06: every pointer-only control has a keyboard path, an action of the registry or a key.
+fn part(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(part, _)| part)
+}
+
+/// The elements of `shot` with a click listener, by the id before the key.
+fn clickable(shot: &Shot, found: &mut BTreeSet<String>) {
+    found.extend(
+        shot.ids
+            .iter()
+            .filter(|b| b.visible && b.click)
+            .map(|b| part(&b.id).to_owned()),
+    );
+}
+
+fn run(path: &Path) {
+    let mut d = Scenario::new(path.scene).open();
+    let shot = d.capture();
+    let present = shot.ids.iter().any(|b| b.visible && part(&b.id) == path.id);
+    // Row actions show on the hovered row only; `clickable` saw them there.
+    assert!(
+        present || path.id.starts_with("panel.tree.row.actions"),
+        "{}: not in {}",
+        path.id,
+        path.scene
+    );
+    let (first, typed, last) = path.keys;
+    let keys = |d: &mut Driver| {
+        d.keys(first);
+        d.type_text(typed);
+        d.keys(last);
+        // Some paths ask the core first (closing a tab waits for its `terminal.list`).
+        settle(d);
+    };
+    match path.effect {
+        Effect::Shows(text) => {
+            assert!(!d.text_dump().has(text), "{}: {text:?} before the keys", path.id);
+            keys(&mut d);
+            let dump = d.text_dump();
+            assert!(
+                dump.has(text),
+                "{}: no {text:?} after the keys: {:?}",
+                path.id,
+                dump.strings()
+            );
+        }
+        Effect::Closes(id) => {
+            assert!(d.capture().has_id(id), "{}: no {id} before the keys", path.id);
+            keys(&mut d);
+            assert!(!d.capture().has_id(id), "{}: {id} still there after the keys", path.id);
+        }
+        Effect::Resets { grab, dx, dy } => {
+            let edge = |d: &mut Driver| {
+                let at = d.bounds_now(grab);
+                (at.x, at.y)
+            };
+            let before = edge(&mut d);
+            let (x, y) = d.bounds_now(grab).center();
+            press(&mut d, (x, y));
+            move_to(&mut d, (x + dx, y + dy), true);
+            release(&mut d, (x + dx, y + dy));
+            assert_ne!(edge(&mut d), before, "{}: the drag moved nothing", path.id);
+            keys(&mut d);
+            assert_eq!(edge(&mut d), before, "{}: the keys did not reset it", path.id);
+        }
+    }
+}
+
+/// AC-A11Y-06: every element of the mockup scenarios that takes a click is a focus stop the keyboard walk visits
+/// (`walk.rs`) or has a keyboard path in `POINTER_ONLY` that is run here. The drag handles and the modal's scrim
+/// take the pointer without a click listener, so the table alone names them.
 #[test]
 fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
     crate::harness::case(
         "ac_a11y_06_every_pointer_only_control_has_a_keyboard_path",
         Some("AC-A11Y-06"),
         "c3-main, c3-edit-project, f3-palette",
-        "unit",
+        "interact",
         || {
-            for (id, path) in POINTER_ONLY {
-                match path {
-                    Path::Action(action) => assert!(
-                        actions::find(action).is_some() || *action == actions::PALETTE_OPEN,
-                        "{id}: {action} is not a registered action"
-                    ),
-                    Path::Key(key) => assert!(
-                        zookeepr_app::vm::keymap::Chord::parse(key).is_some(),
-                        "{id}: {key} is not a key"
-                    ),
-                }
+            let mut found = BTreeSet::new();
+            for scene in SCENES {
+                clickable(&Scenario::new(scene).render(), &mut found);
+            }
+            let mut hovered = Scenario::new("c3-main").open();
+            hovered.hover(&format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty")));
+            clickable(&hovered.capture(), &mut found);
+            // A FakeCore takes one root at a time.
+            drop(hovered);
+            // The detection sees controls of every kind.
+            for known in [
+                "rail.config",
+                "tabs.tab.close",
+                "panel.tree.row.actions.more.hit",
+                "modal.btn",
+            ] {
+                assert!(found.contains(known), "{known} not seen as clickable: {found:?}");
+            }
+
+            let stops: BTreeSet<&str> = super::walk::FOCUS_IDS.iter().map(|id| part(id)).collect();
+            let unreachable: Vec<&String> = found
+                .iter()
+                .filter(|id| !stops.contains(id.as_str()) && !POINTER_ONLY.iter().any(|p| p.id == id.as_str()))
+                .collect();
+            assert!(
+                unreachable.is_empty(),
+                "clickable without a keyboard path: {unreachable:?}"
+            );
+        },
+    );
+}
+
+/// Runs the `POINTER_ONLY` paths `pick` selects (split over cases to fit the per-case time budget).
+fn run_paths(name: &str, pick: impl Fn(&Path) -> bool) {
+    crate::harness::case(
+        name,
+        Some("AC-A11Y-06"),
+        "c3-main, c3-edit-project, f3-palette",
+        "interact",
+        || {
+            for path in POINTER_ONLY.iter().filter(|p| pick(p)) {
+                run(path);
             }
         },
     );
+}
+
+#[test]
+fn ac_a11y_06_b_the_paths_of_c3_main_reach_their_controls() {
+    run_paths("ac_a11y_06_b_the_paths_of_c3_main_reach_their_controls", |p| {
+        p.scene == "c3-main" && !matches!(p.effect, Effect::Resets { .. })
+    });
+}
+
+#[test]
+fn ac_a11y_06_c_the_paths_of_the_palette_reach_their_controls() {
+    run_paths("ac_a11y_06_c_the_paths_of_the_palette_reach_their_controls", |p| {
+        p.scene == "f3-palette"
+    });
+}
+
+#[test]
+fn ac_a11y_06_d_the_paths_of_the_edit_modal_reach_their_controls() {
+    run_paths("ac_a11y_06_d_the_paths_of_the_edit_modal_reach_their_controls", |p| {
+        p.scene == "c3-edit-project"
+    });
+}
+
+#[test]
+fn ac_a11y_06_e_the_drag_handles_reset_from_the_keyboard() {
+    run_paths("ac_a11y_06_e_the_drag_handles_reset_from_the_keyboard", |p| {
+        matches!(p.effect, Effect::Resets { .. })
+    });
 }
 
 /// The strip alone, for the zoom label.

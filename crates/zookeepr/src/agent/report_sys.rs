@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zookeepr_proto::agent::AGENT_REPORT_SESSION;
 use zookeepr_proto::ids::TerminalId;
 
+use super::harness::Harness;
 use super::report;
 
 /// The most of a hook's stdin that is read.
@@ -61,8 +62,10 @@ pub fn run(args: &[String]) -> i32 {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |at| u64::try_from(at.as_nanos()).unwrap_or(u64::MAX));
     let sent = if args.reads_stdin() {
-        let thread = std::env::var("CODEX_THREAD_ID").ok();
-        report::from_hook(&args, &read_stdin(), terminal, seq, thread.as_deref())
+        let parent = Harness::from_key(&args.harness)
+            .and_then(|harness| harness.spec().parent_session_env)
+            .and_then(|name| std::env::var(name).ok());
+        report::from_hook(&args, &read_stdin(), terminal, seq, parent.as_deref())
     } else {
         Some(report::from_args(&args, terminal, seq))
     };

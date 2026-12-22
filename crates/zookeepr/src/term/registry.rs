@@ -27,7 +27,7 @@ use super::attach::Key;
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use super::{Facts, Host, Records, Watch};
-use crate::agent::harness::Harness;
+use crate::agent::harness::{Harness, captures_session};
 use crate::core::dispatch::TerminalUpdate;
 use crate::core::settings;
 use crate::env::shell_integration;
@@ -203,10 +203,10 @@ impl Terminals {
 
     /// Starts the program `params.argv` (a shell when empty) under the record `rec` of an earlier run (or of an
     /// earlier program of this run, whose ended tab it replaces): the record keeps its id, tab and history and is
-    /// `running` again (durably, with `rec`'s retry state and ambiguity label) before the program starts; `note`
-    /// is shown first. Refused with `conflict` while the terminal is live, and when its record is no longer in the
-    /// state `rec` was read in (a stop or close came first); `terminal_not_found` once it is forgotten. On a failed
-    /// start the record keeps the state it had.
+    /// `running` again (durably, [`Taken::take`]) before the program starts; `note` is shown first. Refused with
+    /// `conflict` while the terminal is live, and when its record is no longer in the state `rec` was read in (a
+    /// stop or close came first); `terminal_not_found` once it is forgotten. A failed start is undone
+    /// ([`Taken::undo`]).
     pub fn respawn(
         &self,
         rec: TerminalRec,
@@ -339,9 +339,9 @@ impl Terminals {
             integrated,
         };
         let typed = typed::start(&self.facts, &origin, agent.as_ref(), program, shell, (&id, &cwd));
-        let codex = matches!(&agent, Some(TermKind::Agent { harness, .. }) if harness == Harness::Codex.key());
+        let captures = matches!(&agent, Some(TermKind::Agent { harness, .. }) if captures_session(harness));
         let reported = matches!(&origin, Origin::Resume { run, .. } if run.reported);
-        let resume_watch = program::arm(&self.facts, &id, codex, reported, &mut env);
+        let resume_watch = program::arm(&self.facts, &id, captures, reported, &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
         let resolved = spawn::resolve(Os::HOST, &command, &env, &crate::pty::executable)
             .ok_or_else(|| spawn_failed(format!("{}: command not found", command.to_string_lossy())))?;
@@ -368,8 +368,8 @@ impl Terminals {
         if *closed {
             return Err(ErrorBody::new(ErrorCode::Busy, "the daemon is shutting down"));
         }
-        // What the record held before a resume took it, restored when the program does not start.
-        let mut before = None;
+        // A resume's transition of its record, undone when the program does not start.
+        let mut taken = None;
         // A resume's status: an agent's harness reports again; a fresh shell's program starts with none.
         let mut status = AgentStatus::default();
         let now = self.host.wall_ms();
@@ -384,6 +384,7 @@ impl Terminals {
                         (None, TerminalKind::Command) => TermKind::Command {
                             argv: params.argv.clone(),
                         },
+                        (None, TerminalKind::Unknown) => TermKind::Unknown,
                     },
                     argv: launched,
                     start_cwd,
@@ -405,34 +406,15 @@ impl Terminals {
                     return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
                 }
                 self.records.update(&id, &mut |stored| {
-                    if stored.state != rec.state {
-                        return;
-                    }
-                    before = Some((
-                        stored.state.clone(),
-                        stored.retry.clone(),
-                        stored.session_ambiguous,
-                        stored.kind.clone(),
-                    ));
-                    stored.kind.clone_from(&rec.kind);
-                    stored.argv.clone_from(&launched);
-                    stored.size = (cols, rows);
-                    stored.state = TermState::Running;
-                    stored.pid_start = None;
-                    stored.retry.clone_from(&rec.retry);
-                    stored.session_ambiguous = rec.session_ambiguous;
-                    stored.typed_agent.clone_from(&rec.typed_agent);
-                    if agent.is_none() {
-                        status::lost(&mut stored.status, now);
-                    }
-                    status.clone_from(&stored.status);
+                    taken = Taken::take(stored, &rec, &launched, (cols, rows), agent.is_some(), now);
                 })?;
-                if before.is_none() {
+                let Some(taken) = &taken else {
                     return Err(ErrorBody::new(
                         ErrorCode::Conflict,
                         format!("terminal {id} was stopped while it was being resumed"),
                     ));
-                }
+                };
+                status.clone_from(&taken.after.status);
                 (rec.worktree, note)
             }
         };
@@ -498,32 +480,28 @@ impl Terminals {
             self.running.fetch_sub(1, Ordering::AcqRel);
             // Another terminal's change may have recorded the count with this one in it.
             self.host.set_live(&self.running);
-            let undone = match &before {
+            let undone = match &taken {
                 None => self.records.remove(&id),
-                Some((state, retry, ambiguous, kind)) => self.records.update(&id, &mut |stored| {
-                    stored.state = state.clone();
-                    stored.retry.clone_from(retry);
-                    stored.session_ambiguous = *ambiguous;
-                    stored.kind.clone_from(kind);
-                }),
+                Some(taken) => self.records.update(&id, &mut |stored| taken.undo(stored)),
             };
             if let Err(undo) = undone {
                 tracing::error!(terminal = %id, error = %undo.message, "cannot undo the record of a terminal that never started");
             }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
-        if let Some(watch) = &resume_watch {
-            watch.started(session.pid());
-        }
-        self.host.set_live(&self.running);
-        // The duplicate guard's identity of the direct child (Unix), durable before anyone can crash on it.
-        if let Some(pid_start) = crate::pty::sys_pid_start(session.pid())
+        // This run's identity (the duplicate guard's, and whose OSC 7577 records resume): durable before anyone can
+        // crash on it, and before those records are saved under it.
+        if let Some(pid_start) = program::run(session.pid())
             && let Err(err) = self
                 .records
                 .update(&id, &mut |stored| stored.pid_start = Some(pid_start))
         {
             tracing::warn!(terminal = %id, error = %err.message, "cannot record the process identity");
         }
+        if let Some(watch) = &resume_watch {
+            watch.started(session.pid());
+        }
+        self.host.set_live(&self.running);
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
         {
@@ -712,6 +690,10 @@ fn flush_due(entry: &Entry, now: Option<Instant>) {
 }
 
 /// The wire records: live, dormant, and their `upsert` event.
+#[path = "registry_resume.rs"]
+mod resume;
+use resume::Taken;
+
 #[path = "registry_records.rs"]
 mod records;
 use records::{dormant, record, upsert};

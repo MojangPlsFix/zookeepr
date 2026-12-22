@@ -9,6 +9,7 @@ use zookeepr_proto::mgmt::{CoreStatus, StartClass};
 use zookeepr_proto::msg::CoreEvent;
 
 use super::keeper;
+use crate::agent::harness;
 
 /// The libghostty-vt version the daemon's terminals use (D16).
 pub const GHOSTTY_VERSION: &str = "1.1.0";
@@ -29,9 +30,16 @@ pub fn build_override(hook: Option<&str>) -> Option<String> {
     hook.map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned)
 }
 
-/// The protocol for a hook value: a valid number, else [`PROTO`].
+/// The protocol for a hook value `<n>` or `<n>@<build>`: a valid number, else [`PROTO`]. With a build, only the binary
+/// of that build takes it: a terminal keeps its core's environment, and only the old binary run there is old.
 pub fn proto_override(hook: Option<&str>) -> u32 {
-    hook.and_then(|value| value.trim().parse().ok()).unwrap_or(PROTO)
+    hook.map(str::trim)
+        .and_then(|value| match value.split_once('@') {
+            Some((proto, build)) => (build == crate::ipc::launch::own_build()).then_some(proto),
+            None => Some(value),
+        })
+        .and_then(|proto| proto.parse().ok())
+        .unwrap_or(PROTO)
 }
 
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: closing the job's last handle ends every process in it.
@@ -151,6 +159,7 @@ impl DaemonInfo {
             persistence: self.persistence(live),
             warnings: self.warnings.clone(),
             harnesses: Vec::new(),
+            harness_descriptors: harness::descriptors(),
         }
     }
 
@@ -181,6 +190,7 @@ impl DaemonInfo {
             warnings: self.warnings.clone(),
             paths: self.paths.clone(),
             harnesses: Vec::new(),
+            harness_descriptors: harness::descriptors(),
         }
     }
 
@@ -222,7 +232,7 @@ pub fn env_info(platform: Platform, distro: Option<&str>, home: &str, shell: Opt
 pub fn wsl_distro(env: &EnvInfo) -> Option<&str> {
     match env.kind {
         EnvKind::Wsl => env.id.strip_prefix("wsl:"),
-        EnvKind::Native => None,
+        EnvKind::Native | EnvKind::Unknown => None,
     }
 }
 
@@ -283,6 +293,9 @@ mod tests {
         assert_eq!(proto_override(Some("7")), 7);
         assert_eq!(proto_override(Some(" 8\n")), 8);
         assert_eq!(proto_override(Some("x")), PROTO);
+        let own = crate::ipc::launch::own_build();
+        assert_eq!(proto_override(Some(&format!("7@{own}"))), 7);
+        assert_eq!(proto_override(Some("7@0.0.0+0ld0ld00")), PROTO);
     }
 
     #[test]

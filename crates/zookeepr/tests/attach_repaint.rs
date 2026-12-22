@@ -373,6 +373,9 @@ fn close_reasons() {
     let gone = app.attach(&shared, 80, 24, false);
     app.until_painted(gone);
     app.detach(gone);
+    // The daemon reads one connection's frames in order: its reply means it has read the CLOSE, which the other
+    // connection's input could otherwise overtake.
+    app.ok("terminal.list", json!({}));
     second.input(fresh, b"echo after\n");
     second.until_live(fresh, b"after\r\n".len());
     app.ok("terminal.list", json!({}));
@@ -420,12 +423,16 @@ fn close_reasons() {
     session.attach(key, frames.clone(), true, Size { cols: 80, rows: 24 }, (0, 0));
     frames.written();
     session.send(b"\n".to_vec()).expect("input");
-    eventually("the lost terminal's exit", || sink.0.lock().unwrap().is_some());
     let mut viewer = Viewer::new(1);
     let mut decoder = Decoder::new(Origin::Daemon);
-    decoder.feed(&frames.bytes.lock().unwrap());
-    while let Some(frame) = decoder.next_frame().unwrap() {
-        viewer.apply(&frame);
-    }
+    eventually("CLOSE lost", || {
+        decoder.feed(&std::mem::take(&mut *frames.bytes.lock().unwrap()));
+        while let Some(frame) = decoder.next_frame().unwrap() {
+            viewer.apply(&frame);
+        }
+        viewer.closed.is_some()
+    });
     assert_eq!(viewer.closed, Some(Some(CloseReason::Lost)));
+    // The sink hears the exit before the streams close, never after.
+    assert!(sink.0.lock().unwrap().is_some());
 }

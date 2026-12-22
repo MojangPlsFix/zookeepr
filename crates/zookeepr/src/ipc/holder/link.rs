@@ -1,5 +1,5 @@
 //! The core's side of the PTY holders: one [`Link`] per holder it controls, the [`Remote`] that stands in for a
-//! `Pty` in a session whose program a holder runs, the [`Held`] terminals a starting core adopts, and the planned
+//! `Pty` in a session whose program a holder runs (`remote`), the [`Held`] terminals a starting core adopts, and the planned
 //! restart's handover.
 //!
 //! Each link has one reader thread. It hands every terminal's output and end to that terminal's channel, which the
@@ -14,9 +14,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,12 +26,14 @@ use zookeepr_proto::layout::Layout;
 use super::super::platform::{self, Stream};
 use crate::core::holder::{self as rules, Handover, Replay, Step, Use};
 use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
-use crate::pty::{self, Exit, Size, Spawn};
+use crate::pty::{Exit, Size};
+
+mod remote;
+
+pub use remote::Remote;
 
 /// Chunks queued for one terminal's delivery thread before its holder's reader waits.
 const CHANNEL: usize = 256;
-/// How long a spawn waits for the holder's answer.
-const SPAWN_WAIT: Duration = Duration::from_secs(15);
 /// How long a new holder may take to listen.
 const START_WAIT: Duration = Duration::from_secs(10);
 /// How long each handover step may take per holder.
@@ -65,8 +68,9 @@ struct Slot {
     tx: SyncSender<Msg>,
     /// A starting core has not adopted it yet.
     unclaimed: bool,
-    /// Unclaimed, and its end is queued already: a holder that dies after that did not lose it.
-    ended: bool,
+    /// How its program ended, once the holder said so (shared with its [`Held`]): a holder that dies after that
+    /// did not lose it.
+    end: Arc<OnceLock<Exit>>,
 }
 
 /// The core's connection to one holder.
@@ -171,7 +175,7 @@ pub struct Held {
     pub name: String,
     pub pid: u32,
     pub size: Size,
-    pub exit: Option<Exit>,
+    end: Arc<OnceLock<Exit>>,
     pub tail: Vec<u8>,
     pub raw_offset: u64,
     pub saved_offset: u64,
@@ -193,6 +197,12 @@ impl Held {
         )
     }
 
+    /// How its program ended, as far as the holder has said: empty while it runs, filled by an end reported later.
+    /// An end that only a holder's death implies is never put there.
+    pub fn end(&self) -> Arc<OnceLock<Exit>> {
+        Arc::clone(&self.end)
+    }
+
     /// Kills and forgets it.
     pub fn discard(self) {
         self.link.discard(self.id);
@@ -207,6 +217,8 @@ fn exit_of(msg: ExitMsg) -> Exit {
 }
 
 fn spawn_thread(name: String, run: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    #[cfg(test)]
+    tests::thread_start(&name)?;
     thread::Builder::new()
         .name(name)
         .stack_size(THREAD_STACK)
@@ -234,9 +246,26 @@ impl Holders {
     /// At the start: takes over every holder still running and returns what they hold. A holder of another build
     /// (or a second one of this build) drains, as does one of another wire version, which only names its
     /// terminals; a record whose holder is gone is forgotten.
-    pub fn connect_all(&self) -> Found {
+    ///
+    /// Fails when a holder that lives cannot be taken over: its programs run on, and a start that went ahead would
+    /// mark their records lost and run them a second time. So does a holder still running under `previous`, the run
+    /// dir the last core used, when this one uses another (`XDG_RUNTIME_DIR` differs).
+    pub fn connect_all(&self, previous: Option<&Path>) -> io::Result<Found> {
+        if let Some(run) = previous.filter(|run| *run != self.layout.run) {
+            let mut there = self.layout.clone();
+            there.run = run.to_owned();
+            if super::any_live(&there) {
+                return Err(io::Error::other(format!(
+                    "a PTY holder of the last core still runs terminals under {}, and this start uses {}; start \
+                     zookeepr with the same XDG_RUNTIME_DIR, or delete {} to end them",
+                    run.display(),
+                    self.layout.run.display(),
+                    run.join("h-*.json").display()
+                )));
+            }
+        }
         let mut found = Found::default();
-        for key in super::keys(&self.layout) {
+        for key in super::keys(&self.layout)? {
             match self.connect(&key) {
                 Ok(Reached::Taken(held)) => found.held.extend(held),
                 Ok(Reached::Old(old)) => {
@@ -249,14 +278,21 @@ impl Holders {
                     );
                     found.old.extend(old.terminals);
                 }
-                Err(err) if matches!(err.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
-                    tracing::info!(holder = %key, "holder gone; forgetting its record");
-                    super::forget(&self.layout, &key);
+                Err(err) if super::live(&self.layout, &key) => {
+                    return Err(io::Error::new(
+                        err.kind(),
+                        format!(
+                            "cannot take over the PTY holder {key} ({err}); its terminals run on, so the core does \
+                             not start rather than run their programs a second time. Try again; to end them, delete \
+                             {}",
+                            super::record_path(&self.layout, &key).display()
+                        ),
+                    ));
                 }
-                Err(err) => tracing::warn!(holder = %key, %err, "cannot take over a holder"),
+                Err(err) => tracing::info!(holder = %key, %err, "holder gone; forgetting its record"),
             }
         }
-        found
+        Ok(found)
     }
 
     fn connect(&self, key: &str) -> io::Result<Reached> {
@@ -327,8 +363,9 @@ impl Holders {
             let mut slots = lock(&link.slots);
             for t in welcome.terminals {
                 let (tx, rx) = mpsc::sync_channel(CHANNEL);
-                let exit = t.exit.map(exit_of);
-                if let Some(exit) = exit {
+                let end = Arc::new(OnceLock::new());
+                if let Some(exit) = t.exit.map(exit_of) {
+                    let _ = end.set(exit);
                     // Delivered after the adoption's replay.
                     let _ = tx.try_send(Msg::Exited(exit, None));
                 }
@@ -338,7 +375,7 @@ impl Holders {
                         name: t.name.clone(),
                         tx,
                         unclaimed: true,
-                        ended: exit.is_some(),
+                        end: Arc::clone(&end),
                     },
                 );
                 held.push(Held {
@@ -350,7 +387,7 @@ impl Holders {
                         cols: t.cols,
                         rows: t.rows,
                     },
-                    exit,
+                    end,
                     tail: tails.remove(&t.id).unwrap_or_default(),
                     raw_offset: t.raw_offset,
                     saved_offset: t.saved_offset,
@@ -368,11 +405,12 @@ impl Holders {
             terminals = held.len(),
             "took over a holder"
         );
-        links.push(Arc::clone(&link));
-        drop(links);
         let events = Arc::clone(&self.events);
         let reading = Arc::clone(&link);
         spawn_thread(format!("zk-hold-{key}"), move || read(&reading, reader, &events))?;
+        // Listed only once its reader runs: an unread link never answers a spawn.
+        links.push(link);
+        drop(links);
         Ok(Reached::Taken(held))
     }
 
@@ -433,7 +471,7 @@ impl Holders {
     /// pending input, `screens` gives each terminal's exact screen, which the holder keeps for the next core
     /// (`done` → `stored`). Returns the terminals whose holder still runs them: their records stay running.
     pub fn hand_over(&self, flush: &dyn Fn(), screens: &dyn Fn(&str) -> Option<Screen>) -> HashSet<String> {
-        self.leaving.store(true, Ordering::Release);
+        self.leave();
         let links: Vec<Arc<Link>> = lock(&self.links).clone();
         for link in &links {
             link.step(Step::Goodbye);
@@ -475,9 +513,14 @@ impl Holders {
             .collect()
     }
 
+    /// The core is leaving: from now on a dropped session does not end its program, which stays with its holder.
+    pub fn leave(&self) {
+        self.leaving.store(true, Ordering::Release);
+    }
+
     /// `core stop`: every holder ends its programs and exits.
     pub fn shutdown(&self) {
-        self.leaving.store(true, Ordering::Release);
+        self.leave();
         let links: Vec<Arc<Link>> = lock(&self.links).clone();
         for link in &links {
             link.step(Step::Goodbye);
@@ -514,7 +557,7 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
     // Unclaimed ones too, unless their end is queued already: a starting core that has not adopted them yet finds
     // their records lost, and an adoption that comes after this finds no slot ([`Remote::adopt`]); neither records
     // an ordinary end.
-    let slots: Vec<Slot> = slots.into_iter().filter(|slot| !slot.ended).collect();
+    let slots: Vec<Slot> = slots.into_iter().filter(|slot| slot.end.get().is_none()).collect();
     let names: Vec<String> = slots.iter().map(|slot| slot.name.clone()).collect();
     if let Some(events) = events {
         events.lost(&names);
@@ -548,19 +591,20 @@ fn on_frame(link: &Link, frame: Frame) {
         }
         proto::EXITED => {
             // An unclaimed one stays until its adoption (or discard) takes it, its end queued.
+            let exit = frame.parse::<ExitMsg>().map(exit_of);
             let tx = {
                 let mut slots = lock(&link.slots);
-                match slots.get_mut(&frame.id) {
-                    Some(slot) if slot.unclaimed => {
-                        slot.ended = true;
-                        Some(slot.tx.clone())
-                    }
+                if let (Some(slot), Ok(exit)) = (slots.get(&frame.id), &exit) {
+                    let _ = slot.end.set(*exit);
+                }
+                match slots.get(&frame.id) {
+                    Some(slot) if slot.unclaimed => Some(slot.tx.clone()),
                     Some(_) => slots.remove(&frame.id).map(|slot| slot.tx),
                     None => None,
                 }
             };
-            if let (Some(tx), Ok(exit)) = (tx, frame.parse::<ExitMsg>()) {
-                let _ = tx.send(Msg::Exited(exit_of(exit), None));
+            if let (Some(tx), Ok(exit)) = (tx, exit) {
+                let _ = tx.send(Msg::Exited(exit, None));
             }
         }
         proto::SPAWNED | proto::SPAWN_FAILED => {
@@ -600,194 +644,6 @@ fn on_frame(link: &Link, frame: Frame) {
     }
 }
 
-/// The stand-in for a `Pty` in a session whose program a holder runs.
-pub struct Remote {
-    link: Arc<Link>,
-    id: u32,
-    pid: u32,
-    ended: Arc<AtomicBool>,
-}
-
-impl Remote {
-    /// Starts `spec` as terminal `name` in the current holder (a new one when there is none); like `Pty::spawn`.
-    pub fn spawn<O, E, I>(
-        holders: &Holders,
-        name: &str,
-        spec: &Spawn,
-        output: O,
-        exited: E,
-        input: I,
-    ) -> io::Result<Remote>
-    where
-        O: FnMut(&[u8]) + Send + 'static,
-        E: FnOnce(Exit) + Send + 'static,
-        I: IntoIterator<Item = Vec<u8>> + Send + 'static,
-    {
-        let link = holders.current()?;
-        let id = link.next.fetch_add(1, Ordering::AcqRel);
-        let (tx, rx) = mpsc::sync_channel(CHANNEL);
-        let (answer, answered) = mpsc::channel();
-        lock(&link.slots).insert(
-            id,
-            Slot {
-                name: name.to_owned(),
-                tx,
-                unclaimed: false,
-                ended: false,
-            },
-        );
-        lock(&link.waiting).insert(id, answer);
-        let msg = proto::Spawn {
-            name: name.to_owned(),
-            argv: spec.argv.iter().map(|arg| pty::os_bytes(arg)).collect(),
-            cwd: pty::os_bytes(spec.cwd.as_os_str()),
-            env: spec
-                .env
-                .iter()
-                .map(|(k, v)| (pty::os_bytes(k), pty::os_bytes(v)))
-                .collect(),
-            cols: spec.size.cols,
-            rows: spec.size.rows,
-        };
-        let sent = link.send(&proto::json(proto::SPAWN, id, &msg));
-        let pid = match sent.map(|()| answered.recv_timeout(SPAWN_WAIT)) {
-            Ok(Ok(Ok(pid))) => pid,
-            failed => {
-                lock(&link.waiting).remove(&id);
-                let err = match failed {
-                    Ok(Ok(Err(err))) => io::Error::other(err),
-                    Ok(Err(RecvTimeoutError::Timeout)) => {
-                        link.discard(id);
-                        io::Error::new(io::ErrorKind::TimedOut, "the PTY holder did not answer")
-                    }
-                    Ok(Err(RecvTimeoutError::Disconnected)) => io::Error::other("the PTY holder is gone"),
-                    Err(err) => err,
-                    Ok(Ok(Ok(_))) => io::Error::other("unreachable"),
-                };
-                lock(&link.slots).remove(&id);
-                return Err(err);
-            }
-        };
-        Remote::start(link, id, pid, rx, output, exited, input)
-    }
-
-    /// Takes over `held` (its replay is the caller's): its output and end from now on, input from `input`. Fails
-    /// with [`io::ErrorKind::NotConnected`] when its holder died before: the terminal was lost.
-    pub fn adopt<O, E, I>(held: Held, output: O, exited: E, input: I) -> io::Result<Remote>
-    where
-        O: FnMut(&[u8]) + Send + 'static,
-        E: FnOnce(Exit) + Send + 'static,
-        I: IntoIterator<Item = Vec<u8>> + Send + 'static,
-    {
-        {
-            let mut slots = lock(&held.link.slots);
-            match slots.get_mut(&held.id) {
-                // Its end is queued: nothing more comes for it.
-                Some(slot) if slot.ended => drop(slots.remove(&held.id)),
-                Some(slot) => slot.unclaimed = false,
-                None => return Err(io::Error::new(io::ErrorKind::NotConnected, "the PTY holder is gone")),
-            }
-        }
-        Remote::start(held.link, held.id, held.pid, held.rx, output, exited, input)
-    }
-
-    fn start<O, E, I>(
-        link: Arc<Link>,
-        id: u32,
-        pid: u32,
-        rx: Receiver<Msg>,
-        mut output: O,
-        exited: E,
-        input: I,
-    ) -> io::Result<Remote>
-    where
-        O: FnMut(&[u8]) + Send + 'static,
-        E: FnOnce(Exit) + Send + 'static,
-        I: IntoIterator<Item = Vec<u8>> + Send + 'static,
-    {
-        let ended = Arc::new(AtomicBool::new(false));
-        let (ack, acked) = mpsc::channel();
-        lock(&link.acks).insert(id, ack);
-        let (delivering, done) = (Arc::clone(&link), Arc::clone(&ended));
-        spawn_thread(format!("pty-r-{pid}"), move || {
-            for msg in rx {
-                match msg {
-                    Msg::Output(bytes) => output(&bytes),
-                    Msg::Barrier(ack) => {
-                        let _ = ack.send(());
-                    }
-                    Msg::Exited(exit, lost) => {
-                        done.store(true, Ordering::Release);
-                        lock(&delivering.acks).remove(&id);
-                        exited(exit);
-                        if lost.is_none() && !delivering.leaving() {
-                            let _ = delivering.send(&proto::frame(proto::RELEASE, id, &[]));
-                        }
-                        return;
-                    }
-                }
-            }
-        })?;
-        let writing = Arc::clone(&link);
-        spawn_thread(format!("pty-w-{pid}"), move || {
-            // One item in flight: the next is taken from the queue once the holder wrote this one whole, so the
-            // queue's budget and a send's Enter delay count as with a local PTY.
-            for item in input {
-                if writing.send(&proto::frame(proto::INPUT, id, &item)).is_err() || acked.recv().is_err() {
-                    break;
-                }
-            }
-        })?;
-        Ok(Remote { link, id, pid, ended })
-    }
-
-    pub fn pid(&self) -> u32 {
-        self.pid
-    }
-
-    pub fn resize(&self, size: Size) -> io::Result<()> {
-        let msg = proto::Size {
-            cols: size.cols,
-            rows: size.rows,
-        };
-        self.link.send(&proto::json(proto::RESIZE, self.id, &msg))
-    }
-
-    /// Hangs the program up now; the holder kills it after the grace.
-    pub fn kill(&self) {
-        let _ = self.link.send(&proto::frame(proto::KILL, self.id, &[]));
-    }
-
-    /// Whether its end was delivered (a weak handle for the program in front).
-    pub fn alive(&self) -> Weak<AtomicBool> {
-        Arc::downgrade(&self.ended)
-    }
-
-    /// Resizes down a row and back, a moment apart, so a full-screen program repaints a screen rebuilt from its
-    /// tail.
-    pub fn nudge(&self, size: Size) {
-        let (link, id) = (Arc::clone(&self.link), self.id);
-        let _ = spawn_thread(format!("zk-nudge-{}", self.pid), move || {
-            let send = |rows: u16| {
-                let msg = proto::Size { cols: size.cols, rows };
-                let _ = link.send(&proto::json(proto::RESIZE, id, &msg));
-            };
-            send(size.rows.saturating_sub(1).max(1));
-            thread::sleep(Duration::from_millis(50));
-            send(size.rows);
-        });
-    }
-}
-
-impl Drop for Remote {
-    /// A dropped session hangs its program up, unless the core is leaving: then the holder keeps it.
-    fn drop(&mut self) {
-        if !self.link.leaving() && !self.ended.load(Ordering::Acquire) {
-            self.kill();
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "link_tests.rs"]
-mod tests;
+pub(crate) mod tests;

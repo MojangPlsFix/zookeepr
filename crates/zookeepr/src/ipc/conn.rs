@@ -16,8 +16,8 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{ProjectView, TermKind, TerminalRec, Worktree};
-use zookeepr_proto::msg::{EventBody, Response, ResumedAll};
+use zookeepr_proto::model::ProjectView;
+use zookeepr_proto::msg::{EventBody, Response, ResumedAll, TERMINAL_LIST};
 
 use super::agent_ops;
 use super::agent_verbs;
@@ -28,10 +28,11 @@ use super::server::{CLOSE_WAIT, Shared};
 use super::term_ops;
 use crate::core::app;
 use crate::core::dispatch::{
-    Action, Conn, Ctx, Outbound, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply, clock_reply, decode,
-    done, notify_reply, on_msg, prefs_reply, result, snapshot,
+    Action, Conn, Ctx, Outbound, PROJECT_LIST, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply, aged,
+    aged_one, clock_reply, decode, done, notify_reply, on_msg, prefs_reply, result, snapshot,
 };
 use crate::core::fs_complete;
+use crate::core::list_order::{List, RecordReply};
 use crate::core::queue::{OutQueue, Pop, Push};
 use crate::git::resolve;
 use crate::model::{Choices, Outcome};
@@ -84,7 +85,7 @@ pub(crate) struct ClientQueue {
 }
 
 impl ClientQueue {
-    fn new(cap: usize, sock: Stream) -> Self {
+    pub(crate) fn new(cap: usize, sock: Stream) -> Self {
         Self {
             queue: Mutex::new(OutQueue::new(cap)),
             ready: Condvar::new(),
@@ -125,7 +126,7 @@ impl ClientQueue {
     }
 
     /// The next item to write; blocks while the queue is open and empty when `block` is set.
-    fn next(&self, block: bool) -> Pop<Out> {
+    pub(crate) fn next(&self, block: bool) -> Pop<Out> {
         let mut queue = self.lock();
         loop {
             match queue.pop() {
@@ -302,9 +303,16 @@ fn reply(queue: &ClientQueue, response: Response) -> bool {
     encode(&Outbound::Response(response)).is_some_and(|frame| queue.push(frame))
 }
 
-/// Answers request `request` with what `run` returns, on a worker thread: git and filesystem waits never hold
-/// up the reader, so the link's attach streams keep flowing (M2.G5). The reply goes through the client's queue;
-/// the admitted `work` stays pending until just before it.
+/// Queues `response` for client `id`, one with a `record` in the order of the events.
+fn answer(shared: &Shared, id: ClientId, queue: &ClientQueue, record: Option<RecordReply>, response: Response) -> bool {
+    match record {
+        Some(record) => shared.reply_record(id, record, response, None),
+        None => reply(queue, response),
+    }
+}
+
+/// Answers request `request` with what `run` returns, on a [`worker`] thread. The reply goes through the client's
+/// queue; the admitted `work` stays pending until just before it.
 fn offload(
     (id, request): (ClientId, u64),
     queue: &Arc<ClientQueue>,
@@ -312,15 +320,26 @@ fn offload(
     work: Option<Work>,
     run: impl FnOnce(&Shared) -> Response + Send + 'static,
 ) -> bool {
+    worker((id, request), queue, shared, move |server, theirs| {
+        let response = run(server);
+        drop(work);
+        reply(theirs, response);
+    })
+}
+
+/// Runs `job`, which answers request `request`, on a worker thread: git and filesystem waits never hold up the
+/// reader, so the link's attach streams keep flowing (M2.G5).
+fn worker(
+    (id, request): (ClientId, u64),
+    queue: &Arc<ClientQueue>,
+    shared: &Arc<Shared>,
+    job: impl FnOnce(&Shared, &ClientQueue) + Send + 'static,
+) -> bool {
     let (theirs, server) = (Arc::clone(queue), Arc::clone(shared));
     let spawned = thread::Builder::new()
         .name(format!("zk-client-{id}-work"))
         .stack_size(CLIENT_STACK)
-        .spawn(move || {
-            let response = run(&server);
-            drop(work);
-            reply(&theirs, response);
-        });
+        .spawn(move || job(&server, &theirs));
     match spawned {
         Ok(_) => true,
         Err(err) => reply(
@@ -347,13 +366,39 @@ fn perform(
 ) -> bool {
     match action {
         Action::Terminal { id: request, op } => terminal((id, request), role, op, work, queue, shared),
+        Action::Project {
+            id: request,
+            op: ProjectOp::List,
+        } => shared.hub.reply_list(id, List::Projects, || {
+            let listed = project(request, ProjectOp::List, shared);
+            shared.holds.listed(PROJECT_LIST);
+            listed
+        }),
+        // Git lists first, once; only the model is read again.
+        Action::Project {
+            id: request,
+            op: ProjectOp::WorktreeList(params),
+        } => worker((id, request), queue, shared, move |shared, _| {
+            shared
+                .git
+                .before_list(shared, params.project.as_deref(), params.refresh);
+            shared.hub.reply_list(id, List::Worktrees, || {
+                project(request, ProjectOp::WorktreeList(params.clone()), shared)
+            });
+        }),
         Action::Project { id: request, op } if op.blocks() => {
-            offload((id, request), queue, shared, work, move |shared| {
-                project(request, op, shared)
+            worker((id, request), queue, shared, move |shared, queue| {
+                let record = RecordReply::of(&op);
+                let response = project(request, op, shared);
+                drop(work);
+                answer(shared, id, queue, record, response);
             })
         }
-        Action::Project { id: request, op } => reply(queue, project(request, op, shared)),
-        Action::Long { id: request, op } => shared.git.start_long(request, op, work, queue),
+        Action::Project { id: request, op } => {
+            let record = RecordReply::of(&op);
+            answer(shared, id, queue, record, project(request, op, shared))
+        }
+        Action::Long { id: request, op } => shared.git.start_long((id, request), op, work, queue),
         Action::OpResult { id: request, op } => {
             let poll = shared
                 .ops
@@ -362,6 +407,9 @@ fn perform(
                 .poll(&op, shared.clock.wall_ms());
             reply(queue, result(request, poll))
         }
+        // A `core.status` here was read under the lock already released: a `core` event published since reaches the
+        // client first, so a subscriber takes what those events carry from them, never from this reply. Queuing under
+        // that lock would send `welcome` before its role is recorded.
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
         Action::View { id: request, view } => {
@@ -419,7 +467,7 @@ fn perform(
             true
         }
         Action::Stop { reply: response, kind } => {
-            let sent = reply(queue, response);
+            let sent = reply(queue, shared.before_stop(kind, response));
             shared.request_stop(kind);
             sent
         }
@@ -443,7 +491,7 @@ fn perform(
         Action::Skill { id: request, op } => offload((id, request), queue, shared, work, move |_| {
             result(request, crate::skill::sys::perform(op))
         }),
-        Action::Usage { id: request, op } => shared.usage_op(request, op, queue),
+        Action::Usage { id: request, op } => shared.usage_op((id, request), op, queue),
         Action::SessionReport { id: request, report } => reply(
             queue,
             result(
@@ -489,63 +537,22 @@ fn added(
     result(request, value)
 }
 
-/// A `worktree.current` answer: as one row of [`aged`].
-fn aged_one(worktree: &Worktree, terminals: &[TerminalRec], now_ms: u64) -> Value {
-    let mut rows = aged(std::slice::from_ref(worktree), terminals, now_ms);
-    rows.as_array_mut().and_then(Vec::pop).unwrap_or(Value::Null)
-}
-
-/// `{id, kind, harness?}` of a terminal in a worktree row.
-fn terminal_row(t: &TerminalRec) -> Value {
-    match &t.kind {
-        TermKind::Shell => serde_json::json!({"id": t.id, "kind": "shell"}),
-        TermKind::Command { .. } => serde_json::json!({"id": t.id, "kind": "command"}),
-        TermKind::Agent { harness, .. } => serde_json::json!({"id": t.id, "kind": "agent", "harness": harness}),
-    }
-}
-
-/// A `worktree.list` answer: each status also carries its `age_ms` at `now_ms`, and each row the `terminals` of
-/// that worktree (PLAN §Command table).
-fn aged(list: &[Worktree], terminals: &[TerminalRec], now_ms: u64) -> Value {
-    let mut value = serde_json::to_value(list).unwrap_or(Value::Null);
-    if let Some(rows) = value.as_array_mut() {
-        for (row, worktree) in rows.iter_mut().zip(list) {
-            if let Some(status) = &worktree.status {
-                row["status"]["age_ms"] = now_ms.saturating_sub(status.checked_at_ms).into();
-            }
-            let inside: Vec<Value> = terminals
-                .iter()
-                .filter(|t| t.worktree == worktree.path)
-                .map(terminal_row)
-                .collect();
-            row["terminals"] = Value::Array(inside);
-        }
-    }
-    value
-}
-
 /// Performs a `project.*` request on the workspace model; its events are published before the reply, so a
 /// subscriber sees the change no later than the caller.
 fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
     // Git runs with no model lock held (M2.G2, G3); a WSL UNC path is refused on every daemon (R6).
-    match &op {
-        ProjectOp::Add(params) => {
-            if let Some(refused) = resolve::refuse_wsl_unc(&params.path) {
-                return result::<Value>(request, Err(refused));
-            }
-            if !params.folder {
-                return added(
-                    request,
-                    params,
-                    shared.git.add(shared, &params.path, params.name.as_deref()),
-                    shared,
-                );
-            }
+    if let ProjectOp::Add(params) = &op {
+        if let Some(refused) = resolve::refuse_wsl_unc(&params.path) {
+            return result::<Value>(request, Err(refused));
         }
-        ProjectOp::WorktreeList(params) => shared
-            .git
-            .before_list(shared, params.project.as_deref(), params.refresh),
-        _ => {}
+        if !params.folder {
+            return added(
+                request,
+                params,
+                shared.git.add(shared, &params.path, params.name.as_deref()),
+                shared,
+            );
+        }
     }
     // A removed project's terminals end once its removal is durable (M2.P7).
     let mut ended: Option<(String, Vec<TerminalId>)> = None;
@@ -741,12 +748,18 @@ fn terminal(
                 value["focused"] = Value::Bool(focused);
                 Ok(value)
             });
-            reply(queue, result(request, created))
+            shared.reply_record(id, RecordReply::NewTerminal, result(request, created), None)
         }
-        TermOp::List(scope, caller) => reply(queue, result(request, term_ops::listed(shared, &scope, &caller))),
+        TermOp::List(scope, caller) => shared.hub.reply_list(id, List::Terminals, || {
+            let listed = result(request, term_ops::listed(shared, &scope, &caller));
+            shared.holds.listed(TERMINAL_LIST);
+            listed
+        }),
         // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
-        TermOp::Spawn { params, by, caller } => offload((id, request), queue, shared, work, move |shared| {
-            result(request, agent_ops::spawn(shared, params, by, &caller))
+        TermOp::Spawn { params, by, caller } => worker((id, request), queue, shared, move |shared, _| {
+            let spawned = result(request, agent_ops::spawn(shared, params, by, &caller));
+            drop(work);
+            shared.reply_record(id, RecordReply::SpawnedAgent, spawned, None);
         }),
         TermOp::Send(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, term_ops::send(shared, &params))
@@ -756,7 +769,9 @@ fn terminal(
             result(request, shared.terminals.put_file(&params))
         }),
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
-        TermOp::AgentList(params, caller) => reply(queue, result(request, agent_verbs::list(shared, &params, &caller))),
+        TermOp::AgentList(params, caller) => shared.hub.reply_list(id, List::Agents, || {
+            result(request, agent_verbs::list(shared, &params, &caller))
+        }),
         TermOp::AgentSend(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_verbs::send(shared, &params))
         }),

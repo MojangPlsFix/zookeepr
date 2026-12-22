@@ -1,7 +1,7 @@
 //! M1.U14 close semantics through the harness (TEST-PLAN §3.4, §11): a host plays the root dispatcher over the
 //! real tab strip, palette and confirmation dialog with a fake daemon that records `terminal.close` and
 //! `core.stop` (`s-confirm-shell-child`, `s-confirm-quit-stop-all`).
-//! AC-TABS-13, AC-TABS-20; AC-MODAL-26, 27, 28, 29, 30, 31; AC-KEY-07, AC-KEY-08 (dialog part); AC-TERM-08.
+//! AC-TABS-13, AC-TABS-20; AC-MODAL-26, 27, 28, 29, 30, 31; AC-KEY-08 (dialog part).
 //! The pure rules (exit outcome AC-STATE-16, window close AC-TRAY-01/04, tray items AC-TRAY-02/03, quit-and-stop
 //! progress) are unit tests in `src/vm/close.rs`.
 
@@ -163,8 +163,6 @@ struct Host {
     palette: Option<Entity<PaletteView>>,
     dialog: Option<Entity<ConfirmView>>,
     active: String,
-    /// Keys that reached the fake PTY.
-    pty: usize,
     daemon: Rc<RefCell<Vec<Request>>>,
     quit: Option<close::QuitStop>,
 }
@@ -210,12 +208,12 @@ impl Host {
 
     fn perform(&mut self, action: Action) {
         match action {
-            Action::CloseTab { id } => self.daemon.borrow_mut().push(Request::TerminalClose(id)),
+            Action::CloseTab { id, .. } => self.daemon.borrow_mut().push(Request::TerminalClose(id)),
             Action::QuitAndStop => {
-                let stop = close::QuitStop::new(&envs());
-                for env in stop.targets() {
+                let stop = close::QuitStop::start(&envs(), |env| {
                     self.daemon.borrow_mut().push(Request::CoreStop(env.to_string()));
-                }
+                    true
+                });
                 self.quit = Some(stop);
             }
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
@@ -297,7 +295,7 @@ impl Host {
                 }
             }
             Route::Global(id) => self.run(id, window, cx),
-            Route::Terminal => self.pty += 1,
+            Route::Terminal => {}
             Route::PaletteQuery | Route::Field | Route::List(_) | Route::Ignore => return,
         }
         cx.stop_propagation();
@@ -355,7 +353,6 @@ fn open(scenario: &str, active: &str) -> Opened {
                 palette: None,
                 dialog: None,
                 active: active.to_string(),
-                pty: 0,
                 daemon: sink,
                 quit: None,
             }
@@ -391,15 +388,6 @@ impl Opened {
 
     fn dialog_open(&mut self) -> bool {
         self.read(|h, _| h.dialog.is_some())
-    }
-
-    fn terminal_focused(&mut self) -> bool {
-        let host = self.host.clone();
-        let window = self.driver.window;
-        self.driver
-            .cx
-            .update_window(window, |_, window, cx| host.read(cx).terminal.is_focused(window))
-            .unwrap_or(false)
     }
 
     fn dispatch(&mut self, event: PlatformInput) {

@@ -216,7 +216,7 @@ fn ac_panel_24_stable_order_across_environments() {
     assert_eq!((home.harness, home.agent, home.status), (Harness::Shell, false, None));
 }
 
-/// The harness comes from the record, else from the 7501 `app`; a record without either still makes an agent.
+/// The harness comes from the record, else from the status; a record without either still makes an agent.
 #[test]
 fn harness_and_status_of_a_session() {
     let ub = ubuntu();
@@ -229,7 +229,7 @@ fn harness_and_status_of_a_session() {
     // `t_herdr` has no harness on its record and no `app`: a status record alone makes it an agent.
     assert_eq!((by("t_herdr").harness, by("t_herdr").agent), (Harness::Shell, true));
     let mut info = tab(UB, "t_x", "/src/herdr-app", "x", None, Some(("working", 1, "")));
-    info.status.as_mut().unwrap().status.app = Some("oh-my-pi".into());
+    info.status.as_mut().unwrap().status.harness = Some("omp".into());
     let lists = Env {
         terminals: vec![info],
         ..ubuntu()
@@ -267,7 +267,7 @@ fn a_shell_whose_agent_is_gone_lists_as_a_shell() {
         (Harness::Shell, false, None)
     );
     assert_eq!((shell.since_ms, shell.msg), (Some(NOW - MIN), None));
-    let app = gone(|s| s.app = Some("claude-code".into()));
+    let app = gone(|s| (s.app, s.harness) = (Some("claude-code".into()), Some("claude".into())));
     assert_eq!((app.harness, app.agent), (Harness::Claude, true));
     assert!(gone(|s| s.word = Some(zookeepr_proto::model::Word::Idle)).agent);
     assert!(gone(|s| s.msg = Some("left".into())).agent);

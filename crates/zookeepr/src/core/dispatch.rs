@@ -60,6 +60,7 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 pub const TEST_CLOCK: &str = "test.clock";
 
 mod admission;
+mod known;
 mod replies;
 mod report;
 mod term_update;
@@ -703,7 +704,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             },
             Err(err) => send(req.id, Err(err)),
         },
-        Method::AgentList => match req.params::<AgentList>() {
+        Method::AgentList => match req.params::<AgentList>().and_then(known::agent_list) {
             Ok(params) => Action::Terminal {
                 id: req.id,
                 op: TermOp::AgentList(params, caller(conn)),
@@ -712,7 +713,13 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::AgentSend => terminal(req, TermOp::AgentSend),
         Method::AgentOutput => terminal(req, TermOp::AgentOutput),
-        Method::AgentWait => terminal(req, TermOp::AgentWait),
+        Method::AgentWait => match req.params::<AgentWait>().and_then(known::agent_wait) {
+            Ok(params) => Action::Terminal {
+                id: req.id,
+                op: TermOp::AgentWait(params),
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
         Method::TerminalRead => terminal(req, TermOp::Read),
         Method::TerminalKill => terminal(req, TermOp::Kill),
         Method::TerminalClose => terminal(req, TermOp::Close),
@@ -789,7 +796,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
 
 /// A `skill.install|remove` request: its target, or both when omitted; any other target is a `bad_request`.
 fn skill(req: &Request, op: fn(Option<SkillTarget>) -> SkillOp) -> Action {
-    match req.params::<SkillParams>() {
+    match req.params::<SkillParams>().and_then(known::skill) {
         Ok(params) => Action::Skill {
             id: req.id,
             op: op(params.target),

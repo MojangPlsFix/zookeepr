@@ -38,19 +38,6 @@ fn every_harness_gets_the_path_when_the_core_takes_files() {
 }
 
 #[test]
-fn the_harness_comes_from_the_tab_then_its_status_app() {
-    assert_eq!(harness_of(Some("codex"), Some("claude-code")), Some(Harness::Codex));
-    assert_eq!(harness_of(None, Some("claude-code")), Some(Harness::Claude));
-    assert_eq!(harness_of(None, Some("codex")), Some(Harness::Codex));
-    assert_eq!(harness_of(None, Some("omp")), Some(Harness::Omp));
-    assert_eq!(harness_of(None, Some("oh-my-pi")), Some(Harness::Omp));
-    assert_eq!(harness_of(None, Some("pi")), Some(Harness::Pi));
-    assert_eq!(harness_of(Some("shell"), Some("pi")), Some(Harness::Pi));
-    assert_eq!(harness_of(Some("vim"), Some("aider")), None);
-    assert_eq!(harness_of(None, None), None);
-}
-
-#[test]
 fn the_target_follows_environment_and_shell() {
     let wsl = wsl_target();
     assert_eq!(wsl.shell, ShellKind::Posix);

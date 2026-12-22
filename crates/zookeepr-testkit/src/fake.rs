@@ -15,9 +15,11 @@ use crate::fake_harness::{npm_entry, npm_shim};
 use crate::instance::TestHome;
 use crate::{Must, PATIENCE, wait_for};
 
-/// JSON lines of `text`; malformed lines fail.
+/// JSON lines of `text`; malformed lines fail. A last line without its newline is still being written: not there yet.
 pub fn json_lines(text: &str) -> Vec<Value> {
-    text.lines()
+    let written = text.rfind('\n').map_or(0, |end| end + 1);
+    text[..written]
+        .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).must(format!("JSON line {l:?}")))
         .collect()
@@ -198,6 +200,11 @@ mod tests {
     fn json_lines_skip_blanks() {
         assert_eq!(json_lines("{\"a\":1}\n\n{\"b\":2}\n").len(), 2);
         assert!(json_lines("").is_empty());
-        assert!(std::panic::catch_unwind(|| json_lines("{bad")).is_err());
+        assert!(std::panic::catch_unwind(|| json_lines("{bad\n")).is_err());
+        assert_eq!(
+            json_lines("{\"a\":1}\n{\"b\"").len(),
+            1,
+            "the last line is being written"
+        );
     }
 }

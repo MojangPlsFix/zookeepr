@@ -29,6 +29,7 @@ use crate::harness::{
     scenario::Fixture,
 };
 use crate::panel::state_dir;
+use crate::root_wiring::through_root::silent;
 use crate::tree::{has_ink, part, row};
 
 const WINDOW: (f32, f32) = (1280.0, 800.0);
@@ -219,6 +220,38 @@ fn ac_state_25_stopped_core_paints_the_cached_tree_dimmed() {
     );
 }
 
+/// `New worktree` without a connection cannot ask for the branches: a Create says why instead of waiting for them.
+#[test]
+fn ac_state_25_new_worktree_without_a_connection_does_not_wait() {
+    case(
+        "ac_state_25_new_worktree_without_a_connection_does_not_wait",
+        Some("AC-STATE-25"),
+        "s-wsl-stopped",
+        "interact",
+        || {
+            let dir = state_dir("env-snapshot-new-worktree");
+            let (w, t) = (["w_000000c1", "w_000000c2"], ["t_00000021", "t_00000022", "t_00000023"]);
+            seed(&dir, native_key(), lists("native", "p_0000000c", w, t));
+            let (mut driver, root) = open(Backend::selected(), &dir, None);
+            connect(
+                &mut driver,
+                &root,
+                vec![spec("native", "native", Some(stopped_core(&dir)))],
+            );
+            driver.capture();
+            driver.keys("ctrl-shift-n");
+            driver.type_text("solo-fix").keys("enter");
+            let (pending, error) = driver.cx.update(|cx| {
+                let view = root.read(cx).palette().expect("palette open");
+                let palette = view.read(cx).palette();
+                (palette.branches_pending(), palette.error().map(str::to_owned))
+            });
+            assert!(!pending);
+            assert_eq!(error.as_deref(), Some("native is not connected"));
+        },
+    );
+}
+
 /// A stopped distro's panel: its notice over its cached tree (`pkgbuilds › main`) in `muted` without git
 /// counters; selecting it starts nothing.
 #[test]
@@ -243,10 +276,9 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
                 guid: Some(ARCH_GUID.to_lowercase()),
             }];
             let (mut driver, root) = open(Backend::selected(), &dir, Some(config(distros)));
-            let arch_launch = Launch {
-                label: "Arch".into(),
-                ..stopped_core(&dir)
-            };
+            // A launch that would succeed and leave a mark, so a start attempt cannot pass unseen.
+            let marker = dir.join("arch-started");
+            let arch_launch = silent("Arch", Some(&marker));
             connect(
                 &mut driver,
                 &root,
@@ -272,6 +304,7 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
                 bridges.iter().all(|(env, _)| env != "wsl:Arch"),
                 "Arch never started: {bridges:?}"
             );
+            assert!(!marker.exists(), "Arch's program never ran");
             if shot.backend.has_pixels() {
                 let spec = Spec::get();
                 let name = shot.bounds_of(&part("name", "p_0000000b"));

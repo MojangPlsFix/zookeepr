@@ -4,10 +4,15 @@
 //! the matrix).
 
 use proptest::prelude::*;
+use std::time::Duration;
+
+use zookeepr::exec::ExecOutput;
+use zookeepr::exec::cap::Capped;
 use zookeepr::git::porcelain::{
-    EntryKind, RefRow, Status, Upstream, Worktree, parse_batch, parse_for_each_ref, parse_status_v2,
+    EntryKind, ParseError, RefRow, Status, Upstream, Worktree, parse_batch, parse_for_each_ref, parse_status_v2,
     parse_worktree_list, parse_worktree_list_z, split_batch, unquote_c,
 };
+use zookeepr::git::script::list_result;
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/git/");
 
@@ -220,6 +225,58 @@ fn batch_from_refresh_script() {
         b.status[2].1, None,
         "failed status (pruned worktree) keeps the previous value"
     );
+}
+
+/// git's output as the core keeps it when it may keep only `cap` bytes.
+fn capped(bytes: &[u8], cap: usize) -> ExecOutput {
+    let mut kept = Capped::new(cap);
+    kept.push(bytes);
+    ExecOutput {
+        code: Some(0),
+        stdout: kept.text(),
+        stderr: String::new(),
+        stdout_truncated: kept.truncated(),
+        stderr_truncated: false,
+        elapsed: Duration::ZERO,
+    }
+}
+
+/// Whether `bytes[..cut]` ends where git ends a record: nothing in the bytes themselves says more was to come.
+fn at_record_end(bytes: &[u8], cut: usize, end: &[u8]) -> bool {
+    cut == 0 || bytes[..cut].ends_with(end)
+}
+
+#[test]
+fn a_cut_off_worktree_listing_fails_instead_of_applying_a_part() {
+    // AC-GIT-07: a killed git stops anywhere, the output cap keeps any prefix and marks it.
+    let newline = fixture("worktree-list.txt");
+    let z = z_form().then(|| fixture("worktree-list-z.bin"));
+    type Parse = fn(&[u8]) -> Result<Vec<Worktree>, ParseError>;
+    let mut forms: Vec<(&[u8], &[u8], Parse)> = vec![(&newline, b"\n\n", parse_worktree_list)];
+    if let Some(z) = &z {
+        forms.push((z, b"\0\0", parse_worktree_list_z));
+    }
+    for (bytes, end, parse) in forms {
+        assert_eq!(parse(bytes).unwrap().len(), 7);
+        for cut in 0..bytes.len() {
+            if !at_record_end(bytes, cut, end) {
+                assert!(parse(&bytes[..cut]).is_err(), "cut at {cut} was accepted");
+            }
+        }
+    }
+    assert!(list_result(&capped(&newline, newline.len())).is_some());
+    let batch = fixture("batch.bin");
+    let l_end = 1 + batch[1..].iter().position(|&c| c == 0x1e).unwrap();
+    for cap in 0..newline.len() {
+        assert_eq!(list_result(&capped(&newline, cap)), None, "capped at {cap}");
+    }
+    for cap in 0..l_end {
+        let out = capped(&batch, cap);
+        assert_eq!(parse_batch(out.stdout.as_bytes()).worktrees, None, "capped at {cap}");
+    }
+    // The cap only reached a later section: the listing is whole.
+    let out = capped(&batch, l_end + 3);
+    assert_eq!(parse_batch(out.stdout.as_bytes()).worktrees.map(|l| l.len()), Some(7));
 }
 
 const PIECES: &[&[u8]] = &[

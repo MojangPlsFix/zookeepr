@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::wsl_id::DEFAULT_AUTOMOUNT_ROOT;
 use std::cell::{Cell, RefCell};
 
 fn utf16(text: &str, bom: bool) -> Vec<u8> {
@@ -208,18 +209,6 @@ fn config_hidden_envs() {
     // Non-wsl ids and a bare name hide nothing; an id matches case-insensitively like `wsl -d`.
     assert_eq!(ids(&discover(&host, &strs(&["native", "Debian", "wsl:"]))).len(), 3);
     assert_eq!(ids(&discover(&host, &strs(&["wsl:debian"]))).len(), 2);
-}
-
-#[test]
-fn docker_desktop_filter_is_a_prefix_match_on_the_name() {
-    assert!(is_docker_desktop("docker-desktop"));
-    assert!(is_docker_desktop("docker-desktop-data"));
-    assert!(is_docker_desktop("Docker-Desktop"));
-    assert!(!is_docker_desktop("my-docker-desktop"));
-    assert!(!is_docker_desktop("docker-deskto"));
-    assert!(!is_docker_desktop("docker"));
-    assert!(!is_docker_desktop(""));
-    assert!(!is_docker_desktop("dockér-desktop"));
 }
 
 #[test]
@@ -441,15 +430,6 @@ fn refresh_running_failure_makes_states_unknown() {
     d[1].state = DistroState::Stopped;
     assert_eq!(refresh_running(&host, &mut d), Err("timed out".to_owned()));
     assert!(d.iter().all(|x| x.state == DistroState::Unknown));
-}
-
-#[test]
-fn env_id_round_trip() {
-    assert_eq!(env_id("Ubuntu"), "wsl:Ubuntu");
-    assert_eq!(distro_of_env_id("wsl:Ubuntu"), Some("Ubuntu"));
-    assert_eq!(distro_of_env_id("wsl:"), None);
-    assert_eq!(distro_of_env_id("native"), None);
-    assert_eq!(distro_of_env_id("xwsl:Ubuntu"), None);
 }
 
 // ------------------------------------------------------------------ paths

@@ -104,6 +104,7 @@ impl UsageProvider for Offline {
             Provider::Claude => Source::ClaudeOauth,
             Provider::Codex => Source::CodexHttp,
             Provider::Copilot => Source::CopilotGh,
+            Provider::Unknown => Source::Unknown,
         };
         let mut err = FetchError::new(Failure::Unavailable, source);
         err.message = Some(OFFLINE.into());

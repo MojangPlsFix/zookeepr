@@ -13,6 +13,11 @@
 //!   a manual reload lands while an automatic fetch is in flight (E2E-10, AC-USE-33).
 //! - `serve.signals` blocks `core serve` once it serves, before its stop takes SIGTERM, so a TERM lands in the
 //!   window between the socket answering and the drain being reachable (AC-CORE-19).
+//! - `serve.drain` blocks `core serve` once a stop is accepted, before it drains, so a kill or a second start lands
+//!   while the old core still holds `core.lock` (AC-PERSIST-14, AC-UPG-13).
+//! - `terminal.list`, `project.list`, `terminal.new`, `agent.spawn`, `project.add`, `worktree.hide` (a method's
+//!   name), `op.done` (a `worktree.create`'s result) hold that reply once it is made, before it is queued, so a
+//!   change published meanwhile has to reach the client's copy of the list or record (AC-PROTO-47).
 //!
 //! [`Holds`] itself names no point: the names, the variable and the wire method exist only with the feature, so
 //! none reaches a release binary (`just no-test-hooks`); there every hold is off.
@@ -38,6 +43,8 @@ pub const RESUME_SPAWN: &str = "resume.spawn";
 pub const AGENT_WAIT: &str = "agent.wait";
 #[cfg(feature = "test-hooks")]
 pub const SERVE_SIGNALS: &str = "serve.signals";
+#[cfg(feature = "test-hooks")]
+pub const SERVE_DRAIN: &str = "serve.drain";
 
 /// `test.release` params (the method itself is routed in `test-hooks` builds only).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -127,10 +134,24 @@ impl Holds {
         self.wait(AGENT_WAIT);
     }
 
+    /// A list or record reply named `method` waits here once it is made, before it is queued.
+    pub fn listed(&self, method: &str) {
+        #[cfg(feature = "test-hooks")]
+        self.wait(method);
+        #[cfg(not(feature = "test-hooks"))]
+        let _ = method;
+    }
+
     /// `core serve` waits here once it serves, before its stop takes SIGTERM.
     pub fn before_signals(&self) {
         #[cfg(feature = "test-hooks")]
         self.wait(SERVE_SIGNALS);
+    }
+
+    /// `core serve` waits here once a stop is accepted, before it drains.
+    pub fn before_drain(&self) {
+        #[cfg(feature = "test-hooks")]
+        self.wait(SERVE_DRAIN);
     }
 
     /// Whether a removal's exit wait counts the terminals as running (`worktree.remove.wait_exit`).

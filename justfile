@@ -172,7 +172,7 @@ test-unit crate="":
         # features, a superset of the plain build); nothing is compiled.
         mark=$(ci/holder-audit.sh mark)
         trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+        ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
             --profile default --no-tests=pass -E "$expr"
     else
         scope=(--workspace)
@@ -180,7 +180,7 @@ test-unit crate="":
         cargo build --locked -q -p zookeepr-testkit --bin zk-holder-audit
         mark=$(ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh mark)
         trap 'rc=$?; ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
+        ci/skips.sh cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
     fi
 
 # Re-records the INT-06 git porcelain fixtures with the git on PATH (testing/E2E.md §4.1); `dir` defaults to the
@@ -208,37 +208,18 @@ git-fixtures-check:
     fi
 
 # Integration suites against real PTYs, sockets and git (INT-nn / area / nextest filter; --seed S, --partition P).
-# Areas: core, pty, cli, git, agent, usage, wsl, app (testing/E2E.md §4, §6). No argument: every int suite.
+# Areas: core, pty, cli, git, agent, usage, wsl, app (ci/test-areas.txt). No argument: every int suite.
 [group('test')]
 test-int *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    declare -A suites=(
-        [INT-01]='proto_fuzz_live|fast_codec_props'
-        [INT-02]='reconnect_storm|int_storms'
-        [INT-03]='attach_repaint|input_admission|input_queue|bridge_eof|resize_owner|backpressure'
-        [INT-04]='concurrent_cli|upgrade'
-        [INT-05]='persist_faults|persistence|fast_store'
-        [INT-06]='fast_git_porcelain|git_status|worktree_create|worktree_remove'
-        [INT-07]='shell_integration|terminal_env'
-        [INT-08]='daemon_lifecycle|lifecycle_daemon|pty_holder|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
-        [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
-        [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|resume_program|notify_timeline|resume_fresh|agent_quit'
-        [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|security_socket'
-        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
-        [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
-        [INT-14]='usage_reporter|usage_http|security_network|usage_e2e'
-        [INT-15]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
-        [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke|worktree_matrix'
-        [core]='lifecycle_daemon|daemon_lifecycle|pty_holder|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
-        [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
-        [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|concurrent_cli|security_socket'
-        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
-        [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|resume_program|notify_timeline|resume_fresh|agent_quit'
-        [usage]='usage_reporter|usage_http|security_network|usage_e2e'
-        [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
-        [app]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
-    )
+    # ci/test-areas.txt: a name, then target patterns.
+    declare -A suites=()
+    while read -r name patterns; do
+        [[ -z $name || $name == \#* ]] && continue
+        patterns=${patterns// /|}
+        suites[$name]=${patterns//\*/.*}
+    done < ci/test-areas.txt
     filters=() extra=()
     set -- {{ args }}
     while (($#)); do
@@ -269,18 +250,31 @@ test-int *args:
         # CI (ci/run-archived.sh): the test binaries and target/e2e/bin/ come from the build job's archive, nothing is built.
         mark=$(ci/holder-audit.sh mark)
         trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
+        ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
     else
         just e2e-build
         [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
         mark=$(ci/holder-audit.sh mark)
         trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
+        ci/skips.sh cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=pass -E "$expr" "${extra[@]}"
     fi
 
+# The tests that need the `root` capability (testing/E2E.md §2.7), alone: AC-SEC-03's other-uid connection. Run as
+# root, as CI's root step does, with ZOOKEEPR_TEST_CAPS=root so that a skip fails; a renamed test fails it too.
+[group('test')]
+test-root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    select=(--no-tests=fail -E 'binary(=security_socket) & test(=other_uid_refused_by_peercred)')
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . "${select[@]}"
+    else
+        ci/skips.sh cargo nextest run --locked -p zookeepr --features test-hooks --test security_socket "${select[@]}"
+    fi
+
 # The test policy of CI's test-policy job (ci/test-policy.py: no retries, no testkit in fast_*, root-safe unit tests,
-# no sleep over 100 ms), its selftest first.
+# no sleep over 100 ms, every integration target in a test-int area), its selftest first.
 [group('test')]
 test-policy:
     {{ python }} ci/test-policy.py --selftest
@@ -345,7 +339,7 @@ e2e *args:
     trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
     for ((run = 1; run <= repeat; run++)); do
         for batch in "${batches[@]}"; do
-            "${nextest[@]}" --no-tests="$no_tests" -E "$batch" "${extra[@]}" \
+            ci/skips.sh "${nextest[@]}" --no-tests="$no_tests" -E "$batch" "${extra[@]}" \
                 || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
         done
     done
@@ -466,6 +460,30 @@ no-test-hooks *bins:
     ((status == 0)) && echo "no-test-hooks: ok (${#names[@]} names, ${bins[*]})"
     exit "$status"
 
+# What a release build ignores (AC-CORE-48, AC-SEC-11): the tests of `release_build` against the binary `just
+# no-test-hooks` checked (default: the release build of this tree). Linux.
+[group('test')]
+release-allowlist bin="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bin='{{ bin }}'
+    args=(--run-ignored all -E 'binary(release_build)')
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        [[ -n $bin ]] || { echo "release-allowlist: name the release binary" >&2; exit 2; }
+        args+=(--archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap .)
+    else
+        if [[ -z $bin ]]; then
+            cargo build --release --locked -p zookeepr
+            bin=${CARGO_TARGET_DIR:-target}/release/zookeepr
+        fi
+        just e2e-build
+        [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
+        args+=(--locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests)
+    fi
+    mark=$(ci/holder-audit.sh mark)
+    trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
+    ZOOKEEPR_TEST_RELEASE_BIN=$(realpath "$bin") cargo nextest run "${args[@]}"
+
 # Traceability lint (testing/E2E.md §6, §7): §7 ids exist, every e2e/integration/windows/wsl criterion is assigned,
 # every due journey has `e2e_<nn>_*` tests whose AC tags match its §7.2 row. In the milestone in progress a journey
 # is due once the ROADMAP tasks naming it are ticked (all tasks if none does). `--milestone M3` lints as if M3 were in progress.
@@ -528,11 +546,11 @@ e2e-wsl *args:
     [[ -z ${ZOOKEEPR_TEST_FILTER:-} ]] || expr="($expr) & ($ZOOKEEPR_TEST_FILTER)"
     export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
-        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+        ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
             --no-tests=fail -E "$expr"
     else
         just e2e-build
-        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
+        ci/skips.sh cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=fail -E "$expr"
     fi
 
@@ -587,7 +605,7 @@ ui-test *args:
     status=0
     for ((run = 1; run <= repeat; run++)); do
         start=$(date +%s)
-        "${run_ui[@]}" --test-threads 4 "${filters[@]}" || status=$?
+        ci/skips.sh "${run_ui[@]}" --test-threads 4 "${filters[@]}" || status=$?
         elapsed=$(( $(date +%s) - start ))
         ((status == 0)) || break
     done
@@ -759,17 +777,18 @@ ui-soft-vk *args:
     [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
     VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_BACKEND=gpu-headless ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)' just ui-test {{ args }}
 
-# Without a system libEGL, EGL_DIR=<dir with usr/lib64 + usr/share/glvnd> points at an extracted copy (b-gpui.md §4.5).
+# Without a system libEGL, ci/fetch-egl.sh extracts a copy into target/egl (b-gpui.md §4.5); EGL_DIR=<dir with
+# usr/lib64 + usr/share/glvnd> points at another one.
 # Local UI run forced onto llvmpipe GL through headless EGL (no display, no Vulkan), asserting that adapter.
 [group('ui')]
 ui-soft-gl *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if ! ldconfig -p 2>/dev/null | grep -q 'libEGL\.so\.1'; then
-        egl=${EGL_DIR:-spikes/s3-gpui/.egl}
-        [[ -e $egl/usr/lib64/libEGL.so.1 ]] || { echo "libEGL.so.1 missing: install libegl1 libegl-mesa0 (or mesa-libEGL libglvnd-egl), or set EGL_DIR" >&2; exit 1; }
-        export LD_LIBRARY_PATH=$PWD/$egl/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-        export __EGL_VENDOR_LIBRARY_DIRS=$PWD/$egl/usr/share/glvnd/egl_vendor.d
+        egl=$(realpath -m "${EGL_DIR:-target/egl}")
+        [[ -e $egl/usr/lib64/libEGL.so.1 ]] || { echo "libEGL.so.1 missing: install libegl1 libegl-mesa0 (or mesa-libEGL libglvnd-egl), run ci/fetch-egl.sh (Fedora, no sudo) or set EGL_DIR" >&2; exit 1; }
+        export LD_LIBRARY_PATH=$egl/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+        export __EGL_VENDOR_LIBRARY_DIRS=$egl/usr/share/glvnd/egl_vendor.d
     fi
     env -u WAYLAND_DISPLAY -u DISPLAY VK_LOADER_DRIVERS_DISABLE='*' LIBGL_ALWAYS_SOFTWARE=1 \
         ZOOKEEPR_TEST_UI_BACKEND=gpu-headless ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(gl)' just ui-test {{ args }}
@@ -788,7 +807,7 @@ fmt:
     cargo fmt --all
 
 # The pre-push hook (docs/RULES.md): every CI check that needs no test run, cheapest first. fmt, file sizes, AC ids,
-# workflow shape (actionlint and shellcheck required), test policy, traceability, licences, crate boundaries, mutation
+# workflow shape (actionlint and shellcheck required), test policy, traceability, licences, crate and view-model boundaries, mutation
 # scope, notices, clippy (Linux, all features) and Windows clippy (cargo-xwin). About a minute once warm.
 [group('check')]
 [unix]
@@ -813,6 +832,7 @@ precheck:
     step just licenses-check
     # The rules only: their 30 s selftest proves the checker itself (`just boundary-check`, CI).
     step ci/boundary-check.sh
+    step just vm-boundary
     step just mutants-scope-check
     step just notices-check
     step cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -843,7 +863,7 @@ win-check:
     #!/usr/bin/env bash
     set -euo pipefail
     command -v cargo-xwin >/dev/null || { echo "cargo-xwin is missing: just install-tools" >&2; exit 1; }
-    cargo xwin clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+    cargo xwin clippy --locked --workspace --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
 
 # ---- bindings, notices, release ---------------------------------------------------------------------------------
 
@@ -1066,6 +1086,12 @@ mutants-canary: _mutants-tools
 boundary-check:
     ci/boundary-check.sh
     ci/boundary-check.sh --selftest
+
+# `zookeepr-app`'s view models (`src/vm/`), its client engine (`src/conn/`) and everything they import stay free of GPUI
+# and `ui/`: without the `gui` feature neither exists, so the compiler rejects any path to them (ui/TEST-PLAN.md §2.1).
+[group('check')]
+vm-boundary:
+    cargo clippy --locked -p zookeepr-app --no-default-features --lib --profile test -- -D warnings
 
 # Regenerate assets/icons/ from docs/mockups/logo/*.svg (M5.B5; stdlib Python, no rasterizer needed).
 [group('release')]

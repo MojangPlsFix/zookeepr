@@ -441,8 +441,7 @@ fn unwritable_root_fails_only_that_target() {
         fs::create_dir(&blocked).unwrap();
         fs::set_permissions(&blocked, fs::Permissions::from_mode(0o500)).unwrap();
         if fs::create_dir(blocked.join("probe")).is_ok() {
-            eprintln!("running as root: chmod does not block writes; skipped");
-            return;
+            return zookeepr_testkit::skip_without("unprivileged", "root writes into a 0500 dir");
         }
     }
     #[cfg(windows)]

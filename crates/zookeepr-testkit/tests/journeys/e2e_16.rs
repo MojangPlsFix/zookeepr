@@ -70,6 +70,17 @@ fn second_launch(inst: &Instance) -> (Option<i32>, String) {
     (status.code(), out)
 }
 
+/// The clients that connected in `log`, a tail of `core.log`, and have not left.
+fn clients(log: &str) -> usize {
+    let ids = |what: &str| -> std::collections::BTreeSet<String> {
+        let id = |line: &str| Some(line.split_once(what)?.1.split_whitespace().next()?.to_owned());
+        log.lines().filter_map(id).collect()
+    };
+    ids("client connected client=")
+        .difference(&ids("client disconnected client="))
+        .count()
+}
+
 /// Waits up to 2 s for the app to exit and checks it exited 0 through the tray lifecycle.
 fn assert_quits(app: &mut AppDriver) {
     let status = app.wait_exit(TWO_SECONDS).expect("the app exits within 2 s");
@@ -83,7 +94,12 @@ fn assert_quits(app: &mut AppDriver) {
 zk_journey! {
     id = "E2E-16", milestone = "M2", platforms = "linux,windows", tier = "fast",
     fn e2e_16_lifecycle_quit(j) {
-        let inst = j.instance(|b| b.virtual_clock().fake_harnesses(&["claude"]));
+        // The connection records say when the core has noticed that a client left.
+        let inst = j.instance(|b| {
+            b.virtual_clock()
+                .fake_harnesses(&["claude"])
+                .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::conn=debug")
+        });
         inst.fake().plan("[default]\nscript = \"ctl.zkfake\"\n");
         inst.fake().script("ctl.zkfake", "wait ctl\n");
         #[cfg(target_os = "linux")]
@@ -256,6 +272,7 @@ zk_journey! {
             || {
                 let clock = inst.clock();
                 let mut core = inst.daemon();
+                let before = inst.core_log().len();
                 let mut wire = TestApp::connect_as(&inst, "cli");
                 let emit = inst.helper("zk-emit");
                 let exited = wire.terminal(&[emit.to_str().expect("UTF-8"), "--lines", "1"], None);
@@ -273,6 +290,10 @@ zk_journey! {
                 assert!(procs::kill9(pid, start));
                 eventually("the killed CLI is gone", Duration::from_secs(1), || !procs::alive(pid, start));
                 drop(cli);
+                // The 60 s count from when the core sees the last CLI client leave, not from when it left.
+                eventually("only the keeper and the reporter are connected", PATIENCE, || {
+                    clients(&inst.core_log()[before..]) == 2
+                });
                 clock.advance(Duration::from_millis(59_999));
                 assert!(core.is_alive(), "still running at 59 999 ms");
                 clock.advance(Duration::from_millis(1));

@@ -15,7 +15,7 @@ pub mod terminal;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use serde_json::Value;
@@ -23,7 +23,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
 use crate::ipc::client;
 use args::{Cli, Plan};
-use outcome::{EXIT_OK, EXIT_USAGE};
+use outcome::{EXIT_OK, EXIT_TRANSPORT, EXIT_USAGE};
 
 /// Writes the envelope of `outcome` to stdout and returns its exit code.
 fn print(outcome: &Result<Value, ErrorBody>) -> i32 {
@@ -55,6 +55,25 @@ fn usage(err: &clap::Error) -> i32 {
         .trim_start_matches("error: ");
     print(&Err(ErrorBody::bad_request(first)));
     EXIT_USAGE
+}
+
+/// Whether the public command `args` (with the program name) answers with a JSON envelope: all but help, the version
+/// and the guide, so also a command this build does not know (a newer build's, or a usage error).
+fn answers_json(args: &[OsString]) -> bool {
+    match Cli::try_parse_from(args) {
+        Ok(cli) => args::plan(cli.noun, Path::new("")) != Plan::Guide,
+        Err(err) => err.exit_code() != EXIT_OK,
+    }
+}
+
+/// The terminals' copy cannot run the serving build (`why`), so nothing runs the command `args`: the diagnostic goes
+/// to stderr, and a JSON command answers `unavailable` as whenever the core cannot be reached (D43).
+pub fn unforwarded(args: Vec<OsString>, why: &str) -> i32 {
+    let _ = writeln!(std::io::stderr(), "zookeepr: {why}");
+    if answers_json(&args) {
+        return print(&Err(ErrorBody::new(ErrorCode::Unavailable, why)));
+    }
+    EXIT_TRANSPORT
 }
 
 /// Runs the CLI on `args` (including the program name); returns the exit code.
@@ -100,8 +119,9 @@ where
                 return print(&Err(err));
             }
             let caller = outcome::caller(terminal.as_deref(), cwd.as_deref());
-            let outcome = std::env::current_exe()
-                .map_err(|err| ErrorBody::new(ErrorCode::Unavailable, format!("cannot locate zookeepr: {err}")))
+            let argv0 = std::env::args_os().next();
+            let outcome = crate::serving::own_exe(std::env::current_exe(), argv0.as_ref(), None)
+                .ok_or_else(|| ErrorBody::new(ErrorCode::Unavailable, "cannot locate zookeepr's executable"))
                 .and_then(|exe| session::call(&layout, &call, caller, &exe));
             print(&outcome)
         }
@@ -121,6 +141,32 @@ mod tests {
 
     fn call(method: &'static str, params: Value) -> Call {
         Call { method, params }
+    }
+
+    #[test]
+    fn every_command_but_help_the_version_and_the_guide_answers_json() {
+        let json = |args: &[&str]| answers_json(&args.iter().map(OsString::from).collect::<Vec<_>>());
+        for args in [
+            &["zookeepr", "status"][..],
+            &["zookeepr", "core", "restart"],
+            &["zookeepr", "agent", "a-newer-builds-verb"],
+            &["zookeepr"],
+        ] {
+            assert!(json(args), "{args:?}");
+        }
+        for args in [
+            &["zookeepr", "--version"][..],
+            &["zookeepr", "--help"],
+            &["zookeepr", "agent", "--help"],
+            &["zookeepr", "skill"],
+        ] {
+            assert!(!json(args), "{args:?}");
+        }
+        // Either way the call ends as one that never reached the core.
+        for verb in ["status", "--version"] {
+            let args = vec!["zookeepr".into(), verb.into()];
+            assert_eq!(unforwarded(args, "no such program"), EXIT_TRANSPORT, "{verb}");
+        }
     }
 
     #[test]

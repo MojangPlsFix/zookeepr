@@ -347,6 +347,11 @@ impl Pty {
     }
 }
 
+/// This machine's name as shells put it in OSC 7; empty when unset.
+pub fn hostname() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
 /// [`Pty::foreground`] of the program `pid` a PTY holder runs.
 pub fn foreground_of(pid: u32, _proc: &Path) -> io::Result<Foreground> {
     read_process(win_plan::in_front(pid, &family(pid)))

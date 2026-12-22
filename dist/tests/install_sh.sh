@@ -117,7 +117,7 @@ case_layout_desktop_entry_no_outside_writes() {
     [[ $(outside) == "$before" ]] || bad "files outside the data dir changed"
     [[ ! -e $home/.local/bin ]] || bad "created ~/.local/bin without --global"
     [[ ! -e $home/sudo.log ]] || bad "sudo was invoked"
-    [[ ! -e $work/zookeepr-install.* ]] || bad "temp dir left behind"
+    if compgen -G "$work/zookeepr-install.*" >/dev/null; then bad "temp dir left behind"; fi
 }
 
 case_default_install_not_on_path() {
@@ -260,29 +260,179 @@ case_purge_and_autostart() {
     [[ -f $home/.config/autostart/zookeepr.desktop ]] || bad "purge removed the user's own autostart file"
 }
 
-# Dogfooding (DECISIONS, Agent decisions 2026-12-20): --purge inside a terminal of this install would end that terminal
-# with the core, so it needs --force there; its `core stop` always targets this install, never the terminal's own core.
-case_purge_inside_its_own_terminal() {
+# A core that logs its calls, and the instance variables it was called with, to $home/stop.log.
+stub_core() {
+    printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | grep -v ^ZOOKEEPR_RELEASE_URL= | sort; } >>"%s/stop.log"\n' "$home" >"$home/$share/zookeepr/bin/zookeepr"
+}
+stopped_and_unhooked=$'core stop\nagent hooks remove'
+
+# With and without --purge, the uninstall stops this install's core and removes its session hooks, as on Windows.
+case_uninstall_stops_the_core_and_removes_the_hooks() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name purge
+    for purge in '' --purge; do
+        rm -f "$home/stop.log"
+        run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+        stub_core
+        # shellcheck disable=SC2086
+        run "$rel/install.sh" --uninstall $purge >/dev/null 2>&1 || bad "uninstall $purge failed"
+        [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] ||
+            bad "uninstall $purge: $(cat "$home/stop.log" 2>/dev/null)"
+        [[ ! -e $home/$share/zookeepr/bin ]] || bad "uninstall $purge left the binaries"
+    done
+    # A core that `core stop` did not reach still holds core.lock: nothing is removed under it.
+    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "install failed"; return; }
+    stub_core
+    local lock=$home/.local/state/zookeepr/core.lock holder _ said
+    mkdir -p "${lock%/*}"; echo kept >"${lock%/*}/workspace.json"
+    ( exec 9>>"$lock"; flock 9; exec sleep 30 ) &
+    holder=$!
+    for _ in $(seq 100); do flock -n "$lock" true 2>/dev/null || break; sleep 0.05; done
+    for purge in '' --purge; do
+        # shellcheck disable=SC2086
+        said=$(run "$rel/install.sh" --uninstall $purge 2>&1) && bad "uninstall $purge under a running core went on"
+        grep -q 'core still runs' <<<"$said" || bad "uninstall $purge does not say a core runs: $said"
+        [[ -e $home/$share/zookeepr/bin/zookeepr && -L $home/.local/bin/zookeepr && -e ${lock%/*}/workspace.json ]] ||
+            bad "uninstall $purge removed something under a running core"
+    done
+    kill "$holder" 2>/dev/null || true
+    wait "$holder" 2>/dev/null || true
+    said=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall after the core ended failed: $said"
+    # A config that could not be changed is reported, and the uninstall still finishes.
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    printf '#!/bin/sh\nexit 1\n' >"$home/$share/zookeepr/bin/zookeepr"
+    local out
+    out=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall with a failing hooks removal failed"
+    grep -q 'session hooks may be left behind' <<<"$out" || bad "no warning about the hooks: $out"
+    grep -q 'core stop failed' <<<"$out" || bad "no warning about the core: $out"
+    [[ ! -e $home/$share/zookeepr/bin ]] || bad "a failing hooks removal stopped the uninstall"
+    # No core to stop is no failure.
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    printf '#!/bin/sh\n[ "$1" = core ] || exit 0\necho "no core is running (refused)"\nexit 3\n' >"$home/$share/zookeepr/bin/zookeepr"
+    out=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall with no core failed"
+    grep -q 'core stop failed' <<<"$out" && bad "no core is reported as a failure: $out"
+    true
+}
+
+# The app starts a core again as soon as it loses one, which puts the hooks back: the uninstall is refused while it
+# runs, and --force quits it first.
+case_uninstall_with_the_app_running() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name dest=$home/$share/zookeepr out app fifo=$home/app.fifo purge
+    mkfifo "$fifo"
+    start_app() { # runs the installed "app": a copy of bash that waits, so its executable is the installed one
+        cp "$(command -v bash)" "$dest/bin/zookeepr-app"
+        "$dest/bin/zookeepr-app" -c 'read -r -t 30 <>"$0"' "$fifo" &
+        app=$!
+        local _
+        for _ in $(seq 100); do [[ /proc/$app/exe -ef $dest/bin/zookeepr-app ]] && return; sleep 0.05; done
+        bad "the app did not start"
+    }
+    refused_for_app() { # WHAT args…
+        local what=$1; shift
+        out=$(run "$rel/install.sh" "$@" 2>&1) && bad "$what was not refused"
+        grep -q 'quit it from its tray icon' <<<"$out" || bad "$what: the refusal does not say to quit: $out"
+        [[ -e $dest/bin/zookeepr-app && ! -e $home/stop.log ]] || bad "$what changed something"
+    }
+    for purge in '' --purge; do
+        rm -f "$home/stop.log"
+        run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+        stub_core
+        start_app
+        # shellcheck disable=SC2086
+        refused_for_app "uninstall $purge with the app running" --uninstall $purge
+        # An upgrade replaced its executable since it started.
+        cp "$(command -v bash)" "$dest/bin/new" && mv -f "$dest/bin/new" "$dest/bin/zookeepr-app"
+        # shellcheck disable=SC2086
+        refused_for_app "uninstall $purge with a replaced app running" --uninstall $purge
+        # shellcheck disable=SC2086
+        out=$(run "$rel/install.sh" --uninstall $purge --force 2>&1) || bad "uninstall $purge --force failed: $out"
+        kill -0 "$app" 2>/dev/null && { bad "uninstall $purge --force left the app running"; kill "$app"; }
+        wait "$app" 2>/dev/null || true
+        [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] ||
+            bad "uninstall $purge --force: $(cat "$home/stop.log" 2>/dev/null)"
+        [[ ! -e $dest/bin ]] || bad "uninstall $purge --force left the binaries"
+    done
+    # Another build's app using this install's state dir holds its app.lock: it cannot be quit from here.
+    rm -f "$home/stop.log"
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    stub_core
+    local lock=$home/.local/state/zookeepr/app.lock holder _
+    mkdir -p "${lock%/*}"
+    ( exec 9>>"$lock"; flock 9; exec sleep 30 ) &
+    holder=$!
+    for _ in $(seq 100); do flock -n "$lock" true 2>/dev/null || break; sleep 0.05; done
+    refused_for_app "uninstall with app.lock held" --uninstall
+    out=$(run "$rel/install.sh" --uninstall --force 2>&1) && bad "uninstall --force with app.lock still held went on"
+    [[ -e $dest/bin/zookeepr && ! -e $home/stop.log ]] || bad "uninstall --force with app.lock held changed something"
+    kill "$holder" 2>/dev/null || true
+    wait "$holder" 2>/dev/null || true
+    out=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall after the app quit failed: $out"
+}
+
+# Dogfooding (DECISIONS, Agent decisions 2026-12-20): uninstalling inside a terminal of this install would end that
+# terminal with the core, so it needs --force there; its `core stop` always targets this install, never the terminal's
+# own core.
+case_uninstall_inside_its_own_terminal() {
     new_home; make_release "$work/rel-$case_name"
     local rel=$work/rel-$case_name dest out
     dest=$home/$share/zookeepr
+    # Another instance (a dev build's): its home, which its terminals name in their variables.
+    local dev=$home/dev/.dev-home dev_vars
+    mkdir -p "$dev/state" "$dev/config"
+    echo kept >"$dev/state/workspace.json"; echo kept >"$dev/config/config.toml"
+    dev_vars=(ZOOKEEPR_HOME="$dev" ZOOKEEPR_STATE_DIR="$dev/state")
+    dev_kept() { [[ $(cat "$dev/state/workspace.json" "$dev/config/config.toml" 2>/dev/null) == $'kept\nkept' ]] || bad "$1 touched the other instance"; }
+    local xdg=()   # extra variables of one in_terminal call
     in_terminal() { # BIN_DIR args…: install.sh in a zookeepr terminal whose core runs from BIN_DIR
         local bin=$1; shift
         env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" ZOOKEEPR_TERMINAL_ID=t_1 ZOOKEEPR_ENV=native \
-            ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$bin" bash "$rel/install.sh" "$@"
+            ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$bin" "${dev_vars[@]}" "${xdg[@]}" bash "$rel/install.sh" "$@"
     }
-    stub_core() { printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | sort; } >>"%s/stop.log"\n' "$home" >"$dest/bin/zookeepr"; }
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
-    mkdir -p "$home/.local/state/zookeepr" "$dest/core/0.0.1-abcd1234"
+    local terminal_bin=$home/.local/state/zookeepr/terminal-bin versioned=$dest/core/0.0.1-abcd1234
+    mkdir -p "$terminal_bin" "$versioned"
+    ln -s "$home/.local/state" "$home/state-link"
+    ln -s "$home/$share" "$home/share-link"
     stub_core
-    out=$(in_terminal "$dest/core/0.0.1-abcd1234" --uninstall --purge 2>&1) && bad "purge inside its own terminal was not refused"
-    grep -q -- "--force" <<<"$out" || bad "the refusal does not name --force: $out"
-    [[ -x $dest/bin/zookeepr && -d $home/.local/state/zookeepr && ! -e $home/stop.log ]] || bad "the refused purge changed something"
+    refused() { # WHAT BIN_DIR args…
+        local what=$1; shift
+        out=$(in_terminal "$@" 2>&1) && bad "$what was not refused"
+        grep -q -- "--force" <<<"$out" || bad "$what: the refusal does not name --force: $out"
+    }
+    local purge
+    for purge in '' --purge; do
+        # shellcheck disable=SC2086
+        {
+            refused "uninstall $purge in a terminal of an older core" "$versioned" --uninstall $purge
+            refused "uninstall $purge in its own terminal" "$terminal_bin" --uninstall $purge
+            xdg=(XDG_STATE_HOME="$home/.local/state/" XDG_DATA_HOME="$home/$share/")
+            refused "uninstall $purge with trailing slashes" "$terminal_bin" --uninstall $purge
+            refused "uninstall $purge with trailing slashes, older core" "$versioned" --uninstall $purge
+            xdg=(XDG_STATE_HOME="$home/state-link" XDG_DATA_HOME="$home/share-link")
+            refused "uninstall $purge through a link" "$terminal_bin" --uninstall $purge
+            refused "uninstall $purge through a link, older core" "$versioned" --uninstall $purge
+            xdg=()
+        }
+    done
+    # With a state dir of its own, a terminal of this install still names the socket `core stop` reaches: in the runtime
+    # dir, or without one in the default state dir.
+    local socket
+    mkdir -p "$home/rt/zookeepr" "$home/.local/state/zookeepr/run" "$home/custom/terminal-bin"
+    : >"$home/rt/zookeepr/core.sock"; : >"$home/.local/state/zookeepr/run/core.sock"
+    ln -s "$home/rt" "$home/rt-link"
+    for socket in rt/zookeepr/core.sock rt-link/zookeepr/core.sock .local/state/zookeepr/run/core.sock; do
+        xdg=(XDG_RUNTIME_DIR="$home/rt" ZOOKEEPR_STATE_DIR="$home/custom" ZOOKEEPR_SOCKET="$home/$socket")
+        refused "uninstall in a terminal of $socket with a state dir of its own" "$home/custom/terminal-bin" --uninstall
+    done
+    xdg=()
+    rm -rf "$home/rt" "$home/rt-link" "$home/custom" "$home/.local/state/zookeepr/run"
+    [[ -x $dest/bin/zookeepr && -d $terminal_bin && ! -e $home/stop.log ]] || bad "a refused uninstall changed something"
     # With --force, in a real terminal (a python pty.fork holds the pty, as the PTY holder does): the stub core stop hangs that
     # terminal up as stopping the real core does, by ending its holder (SIGKILL, so the pty closes); the purge, detached
     # first, still finishes.
-    printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | sort; } >>"%s/stop.log"\n' "$home" >"$dest/bin/zookeepr"
-    printf 'for i in $(seq 100); do [ -s "%s/pty.pid" ] && break; sleep 0.05; done\nkill -KILL "$(cat "%s/pty.pid")" 2>/dev/null\n' \
+    stub_core
+    printf '[ "$1" = core ] || exit 0\nfor i in $(seq 100); do [ -s "%s/pty.pid" ] && break; sleep 0.05; done\nkill -KILL "$(cat "%s/pty.pid")" 2>/dev/null\n' \
         "$home" "$home" >>"$dest/bin/zookeepr"
     local holder='import os, pty, sys
 pid, fd = pty.fork()
@@ -298,15 +448,15 @@ while True:
     os.write(1, b)
 os.waitpid(pid, 0)'
     python3 -c "$holder" env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" ZOOKEEPR_TERMINAL_ID=t_1 \
-        ZOOKEEPR_ENV=native ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" \
+        ZOOKEEPR_ENV=native ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" "${dev_vars[@]}" \
         bash "$rel/install.sh" --uninstall --purge --force </dev/null >"$home/pty.out" 2>&1 &
     echo $! >"$home/pty.pid"
     purged() { local _; for _ in $(seq 100); do [[ -e $dest ]] || return 0; sleep 0.05; done; return 1; }
     purged || bad "purge --force in its own terminal left $dest: $(cat "$home/pty.out")"
     wait "$(cat "$home/pty.pid")" || true
     [[ ! -e $home/.local/state/zookeepr ]] || bad "purge --force left the state"
-    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop ran with the terminal's variables: $(cat "$home/stop.log" 2>/dev/null)"
-    grep -q 'purge finishes on its own (log: ' "$home/pty.out" || bad "no word of the detached purge: $(cat "$home/pty.out")"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] || bad "core stop ran with the terminal's variables: $(cat "$home/stop.log" 2>/dev/null)"
+    grep -q 'uninstall finishes on its own (log: ' "$home/pty.out" || bad "no word of the detached uninstall: $(cat "$home/pty.out")"
     # Where systemd runs the cores, the detached purge is a unit of its own (out of the holder's control group).
     rm -f "$home/stop.log" "$home/pty.pid"
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
@@ -317,20 +467,47 @@ os.waitpid(pid, 0)'
         "$home" >"$home/bin-stub/systemd-run"
     chmod +x "$home/bin-stub/systemd-run"
     env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" XDG_RUNTIME_DIR="$home/rt" ZOOKEEPR_TERMINAL_ID=t_1 \
-        ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" \
+        ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" "${dev_vars[@]}" \
         bash "$rel/install.sh" --uninstall --purge --force >/dev/null 2>&1 || bad "purge --force under systemd failed"
     purged || bad "purge --force under systemd left $dest"
     [[ $(cat "$home/systemd-run.log" 2>/dev/null) == "--user --collect --quiet --setenv=HOME=$home --setenv=PATH=$home/bin-stub:/usr/bin:/bin --setenv=XDG_RUNTIME_DIR=$home/rt" ]] ||
         bad "systemd-run: $(cat "$home/systemd-run.log" 2>/dev/null)"
-    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop under systemd: $(cat "$home/stop.log" 2>/dev/null)"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] || bad "core stop under systemd: $(cat "$home/stop.log" 2>/dev/null)"
     rm -rf "$home/rt" "$home/bin-stub/systemd-run"
+    # A plain uninstall with --force detaches too, and keeps the data; nothing goes while a core still runs.
+    rm -f "$home/stop.log"
+    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "reinstall failed"; return; }
+    mkdir -p "$terminal_bin" "$versioned"
+    stub_core
+    local lock=$home/.local/state/zookeepr/core.lock core log _
+    ( exec 9>>"$lock"; flock 9; exec sleep 30 ) &
+    core=$!
+    for _ in $(seq 100); do flock -n "$lock" true 2>/dev/null || break; sleep 0.05; done
+    out=$(in_terminal "$versioned" --uninstall --force 2>&1) || bad "uninstall --force under a running core did not detach: $out"
+    log=$(sed -n 's/.*(log: \(.*\)).*/\1/p' <<<"$out")
+    for _ in $(seq 100); do grep -q 'core still runs' "$log" 2>/dev/null && break; sleep 0.05; done
+    grep -q 'core still runs' "$log" || bad "the detached uninstall does not say a core runs: $(cat "$log")"
+    kill "$core" 2>/dev/null || true
+    wait "$core" 2>/dev/null || true
+    [[ -e $dest/bin/zookeepr && -L $home/.local/bin/zookeepr ]] || bad "the detached uninstall removed something under a running core"
+    rm -f "$home/stop.log"
+    out=$(in_terminal "$versioned" --uninstall --force 2>&1) || bad "uninstall --force in its own terminal failed: $out"
+    grep -q 'uninstall finishes on its own' <<<"$out" || bad "uninstall --force did not detach: $out"
+    unhooked() { local _; for _ in $(seq 100); do [[ -e $dest/bin ]] || return 0; sleep 0.05; done; return 1; }
+    unhooked || bad "uninstall --force left the binaries"
+    [[ ! -L $home/.local/bin/zookeepr ]] || bad "uninstall --force left the links"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] || bad "detached plain uninstall: $(cat "$home/stop.log" 2>/dev/null)"
+    [[ -d $terminal_bin && -d $versioned ]] || bad "a plain uninstall removed data"
     # A terminal of another instance (a dev build's) is not ended: no --force needed, and its core is left alone.
     rm -f "$home/stop.log"
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
     stub_core
-    in_terminal "$home/dev/.dev-home/core/0.0.1-abcd1234" --uninstall --purge >/dev/null 2>&1 || bad "purge from another instance's terminal failed"
-    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop reached the terminal's core: $(cat "$home/stop.log" 2>/dev/null)"
-    run "$rel/install.sh" --uninstall --force >/dev/null 2>&1 && bad "--force without --purge was accepted"
+    mkdir -p "$home/dev/.dev-home/state/terminal-bin"
+    in_terminal "$home/dev/.dev-home/state/terminal-bin" --uninstall --purge >/dev/null 2>&1 || bad "purge from another instance's terminal failed"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] || bad "core stop reached the terminal's core: $(cat "$home/stop.log" 2>/dev/null)"
+    [[ ! -e $dest && ! -e $home/.local/state/zookeepr ]] || bad "purge from another instance's terminal left this install"
+    dev_kept "uninstall and purge"
+    run "$rel/install.sh" --force >/dev/null 2>&1 && bad "--force without --uninstall was accepted"
 }
 
 cases=("$@")

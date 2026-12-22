@@ -111,15 +111,9 @@ impl GoToProject {
     }
 }
 
-/// The quick-launch action of `harness` (`tab.new_shell` … `tab.new_pi`).
+/// The quick-launch action of `harness` ([`Harness::action`]).
 pub const fn quick_launch(harness: Harness) -> &'static str {
-    match harness {
-        Harness::Shell => "tab.new_shell",
-        Harness::Claude => "tab.new_claude",
-        Harness::Codex => "tab.new_codex",
-        Harness::Omp => "tab.new_omp",
-        Harness::Pi => "tab.new_pi",
-    }
+    harness.action()
 }
 
 /// The program whose quick-launch action is `id` (`tab.new_claude` → Claude Code).
@@ -130,9 +124,15 @@ pub fn launch_harness(id: &str) -> Option<Harness> {
 /// The new-tab chooser rows: the entries on PATH in chooser order, each with its harness icon and its
 /// quick-launch chord from `keymap`.
 pub fn harness_items(entries: &[ChooserEntry], keymap: &Keymap) -> Vec<PaletteItem> {
-    Harness::ALL
+    let built_in = Harness::ALL
         .into_iter()
-        .filter(|h| entries.iter().any(|e| e.harness == *h && e.on_path))
+        .filter(|h| entries.iter().any(|e| e.harness == *h && e.on_path));
+    let others = entries
+        .iter()
+        .filter(|e| e.on_path && matches!(e.harness, Harness::Other(_)))
+        .map(|e| e.harness);
+    built_in
+        .chain(others)
         .map(|h| {
             PaletteItem::new(format!("{HARNESS}{}", h.id()), h.name())
                 .group(Group::Choices)

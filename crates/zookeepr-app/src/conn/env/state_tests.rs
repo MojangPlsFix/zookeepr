@@ -53,6 +53,7 @@ fn welcome(env: &str, kind: EnvKind, persistence: Persistence, warnings: &[&str]
         ghostty: "1.1.0".into(),
         features: Vec::new(),
         harnesses: Vec::new(),
+        harness_descriptors: Vec::new(),
         safe_mode: false,
         live_terminals: 0,
         persistence,
@@ -213,4 +214,18 @@ fn ac_state_18_outer_kill_job_reads_the_launcher_copy() {
         assert!(!text.contains("Can't start a persistent core"), "{text}");
         assert!(!text.contains("WSL"), "not the distro text: {text}");
     }
+}
+
+/// A distro hidden by a reload is disconnected as if its link was lost, then has nothing to connect.
+#[test]
+fn set_launch_none_ends_the_link_and_leaves_nothing_to_deploy() {
+    let (mut c, link, _sent) = conn("wsl:Arch", "Arch");
+    c.on_item(link, welcome("wsl:Arch", EnvKind::Wsl, Persistence::Durable, &[]), 1);
+    assert_eq!(
+        c.set_launch(None, 2),
+        [Update::Lost { freed: Vec::new() }, Update::Phase]
+    );
+    assert_eq!(c.state.phase(), Phase::NotDeployed);
+    assert!(c.wire().is_none());
+    assert_eq!(c.set_launch(None, 3), []);
 }

@@ -15,10 +15,23 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    (docs/RULES.md `root-assumption`, wave20's files_tests.rs)
   no-long-sleep    no test source (crates/*/tests, `*_tests.rs`/`tests.rs` under src, the testkit, inline `#[cfg(test)]`
                    modules and `#[test]` functions) sleeps a literal over 100 ms (AGENTS.md: use an injected clock)
-  Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`.
+  test-areas       ci/test-areas.txt (the suites of `just test-int`) matches the targets: every integration target that
+                   is not `fast_*`, an `e2e_*` journey or `ui` is in an area (a line not named `INT-nn`), every pattern
+                   matches a target, and every area ci/affected.sh picks is declared
+  harness-names    no production Rust source names a harness of the core's table (`Harness::Claude`, or its key or
+                   OSC 7501 app id compared or matched as a string) outside the core's `agent/` and the app's icon
+                   table (HARNESS_OWNERS): other code asks the harness's `Spec` for the fact it needs
+  silent-skip      a skip is not a pass (testing/E2E.md §2.7): no bare `return` in a test (`#[test]`, `zk_journey!`),
+                   closures included, and no hand-printed "skipped" message: a test that lacks a capability ends
+                   with `return zookeepr_testkit::skip_without(cap, why)`
+  defaulted-assert no test asserts over a value `unwrap_or_default()` may have emptied: fed to `.all(` or to a negated
+                   `contains`, a missing value passes
+  Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
+  `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
+import fnmatch
 import json
 import re
 import subprocess
@@ -40,6 +53,27 @@ DURATION = r"(?:std::time::)?Duration::from_(secs|millis)\(\s*([\d_]+)\s*\)"
 LONG_SLEEP = re.compile(rf"sleep\(\s*{DURATION}")
 DURATION_CONST = re.compile(rf"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*(?:std::time::)?Duration\s*=\s*{DURATION}")
 SLEEP_NAMED = re.compile(r"sleep\(\s*([A-Z][A-Z0-9_]*)\s*\)")
+AFFECTED_AREA = re.compile(r"\bint\[([\w-]+)\]=1")
+HARNESS_TABLE = Path("crates/zookeepr/src/agent/harness.rs")
+HARNESS_ROW = re.compile(r"^\s*(\w+) = \w+::SPEC,", re.M)
+HARNESS_IDS = re.compile(r'\bkey:\s*"([^"]+)"|\bapp_ids:\s*&\[([^\]]*)\]')
+# The core's harness module, and where the app says how each looks (its tabs' icon table, its skill rows' icons).
+HARNESS_OWNERS = (
+    "crates/zookeepr/src/agent/",
+    "crates/zookeepr-app/src/vm/tabs.rs",
+    "crates/zookeepr-app/src/vm/tabs/harness.rs",
+    "crates/zookeepr-app/src/vm/skills.rs",
+)
+
+
+# A test body, from its opening brace: a `#[test]` function (in a macro too) or a journey macro.
+TEST_BODY = re.compile(
+    r'#\[\s*test\s*\](?:\s|#\[[^\]]*\])*(?:pub(?:\([^)]*\))?\s+)?fn\s+\$?\w+\s*\([^)]*\)[^{;]*\{'
+    r'|\bzk_journey!\s*\{'
+)
+BARE_RETURN = re.compile(r"\breturn\b\s*(?:;|,|\}|\(\s*\)|Ok\(\(\)\))")
+HAND_SKIP = re.compile(r'\b(?:e?println!\(|writeln!\([^,"]+,)\s*"[^"\n]*\bskipp?(?:ed|ing)?\b', re.I)
+DEFAULTED = "unwrap_or_default()"
 
 
 def millis(unit: str, num: str) -> int:
@@ -102,6 +136,132 @@ def inline_test_ranges(text: str) -> list[tuple[int, int]]:
     return [(m.start(), block_end(masked, m.end() - 1)) for m in INLINE_TEST.finditer(masked)]
 
 
+def is_test_file(rel: Path) -> bool:
+    return "tests" in rel.parts or rel.parts[1] == "zookeepr-testkit" or \
+        rel.name == "tests.rs" or rel.name.endswith("_tests.rs")
+
+
+def harness_name_patterns(root: Path) -> list[re.Pattern]:
+    """What names a harness, read from the core's table, so that a new harness is covered."""
+    table = root / HARNESS_TABLE
+    variants = HARNESS_ROW.findall(table.read_text(encoding="utf-8"))
+    ids = set()
+    for spec in sorted(table.with_suffix("").glob("*.rs")):
+        for key, apps in HARNESS_IDS.findall(spec.read_text(encoding="utf-8")):
+            ids.update([key] if key else re.findall(r'"([^"]+)"', apps))
+    if not variants or not ids:
+        return []
+    name = rf'"(?:{"|".join(map(re.escape, sorted(ids)))})"'
+    return [
+        re.compile(rf"\bHarness::(?:{'|'.join(variants)})\b"),
+        # Compared: `== "x"`, `!= Some("x")`, `"x" ==`.
+        re.compile(rf"[=!]=\s*(?:Some\()?&?{name}|{name}\)?\s*[=!]="),
+        # Matched: `"x" =>`, `Some("x") | …`, `… | "x"`, `matches!(…, "x")`.
+        re.compile(rf"{name}\)*\s*(?:=>|\|(?!\|))|(?<!\|)\|\s*(?:Some\()?{name}|\bmatches!\([^;]*?{name}"),
+        re.compile(rf"\b(?:eq|eq_ignore_ascii_case|starts_with|ends_with|contains)\(\s*&?{name}\s*\)"),
+    ]
+
+
+def check_harness_names(root: Path, files: list[Path]) -> list[str]:
+    patterns = harness_name_patterns(root)
+    if not patterns:
+        return [f"harness-names: {HARNESS_TABLE}: no harness found in the table: update this rule with it"]
+    problems = []
+    for path in files:
+        rel = path.relative_to(root)
+        if is_test_file(rel) or rel.as_posix().startswith(HARNESS_OWNERS):
+            continue
+        text = path.read_text(encoding="utf-8")
+        # Comments may name harnesses; strings stay, offsets too.
+        code = RUST_NONCODE.sub(
+            lambda m: re.sub(r"[^\n]", " ", m.group()) if m.group().startswith(("//", "/*")) else m.group(), text)
+        tests = inline_test_ranges(text)
+        lines = text.splitlines()
+        found = {code.count("\n", 0, m.start()) for pattern in patterns for m in pattern.finditer(code)
+                 if not any(start <= m.start() < end for start, end in tests)}
+        problems += [
+            f"harness-names: {rel.as_posix()}:{i + 1}: names a harness: ask its `agent::harness::Spec` for the fact "
+            "(add it there if it is missing); the app shows harnesses through `vm::tabs::Harness` (skill "
+            "zk-add-harness)"
+            for i in sorted(found) if not exempt(lines, i, "harness-name")
+        ]
+    return problems
+
+
+def test_code(root: Path, path: Path) -> tuple[str, str, list[tuple[int, int]]]:
+    """(source without comments, that with strings blanked too, the ranges that are test code). Offsets are kept."""
+    text = path.read_text(encoding="utf-8")
+    blank = lambda m: re.sub(r"[^\n]", " ", m.group())  # noqa: E731
+    code = RUST_NONCODE.sub(lambda m: blank(m) if m.group().startswith(("//", "/*")) else m.group(), text)
+    ranges = [(0, len(text))] if is_test_file(path.relative_to(root)) else inline_test_ranges(text)
+    return code, RUST_NONCODE.sub(blank, text), ranges
+
+
+def check_silent_skip(root: Path, files: list[Path]) -> list[str]:
+    problems = []
+    for path in files:
+        code, masked, ranges = test_code(root, path)
+        if not ranges:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        found = {}
+        for body in TEST_BODY.finditer(masked):
+            start = body.end() - 1
+            for m in BARE_RETURN.finditer(masked, start, block_end(masked, start)):
+                found[m.start()] = "returns early and passes"
+        for m in HAND_SKIP.finditer(code):
+            found[m.start()] = "prints its own skip and passes"
+        for pos, what in sorted(found.items()):
+            i = masked.count("\n", 0, pos)
+            if any(start <= pos < end for start, end in ranges) and not exempt(lines, i, "not-a-skip"):
+                problems.append(
+                    f"silent-skip: {path.relative_to(root).as_posix()}:{i + 1}: a test {what}: for a missing "
+                    "capability end with `return zookeepr_testkit::skip_without(cap, why)`; else state why it is "
+                    "none in `// not-a-skip: <reason>`")
+    return problems
+
+
+def scope_end(masked: str, pos: int) -> int:
+    """The end of the block that encloses `pos`."""
+    depth = 0
+    for i in range(pos, len(masked)):
+        if masked[i] == "{":
+            depth += 1
+        elif masked[i] == "}":
+            if depth == 0:
+                return i
+            depth -= 1
+    return len(masked)
+
+
+def check_defaulted_assert(root: Path, files: list[Path]) -> list[str]:
+    problems = []
+    for path in files:
+        _, masked, ranges = test_code(root, path)
+        if not ranges or DEFAULTED not in masked:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        found = set()
+        # In one expression: `x.unwrap_or_default().iter().all(…)`, `!x.unwrap_or_default().contains(…)`.
+        for m in re.finditer(r"unwrap_or_default\(\)[^;{}]*?\.all\(", masked):
+            found.add(m.start())
+        for m in re.finditer(r"!\s*(?:[\w.\[\]\s]|\([^()]*\))*unwrap_or_default\(\)\s*\.\s*contains\(", masked):
+            found.add(m.start())
+        # Through a binding, within its block.
+        for let in re.finditer(r"\blet\s+(?:mut\s+)?(\w+)\b[^;]*?unwrap_or_default\(\)[^;]*;", masked):
+            name, calls = let.group(1), r"(?:\s*\.\s*\w+\([^()]*\))*\s*\."
+            use = re.compile(rf"(?<![.\w]){name}\b{calls}all\(|!\s*{name}\b{calls}contains\(")
+            found.update(m.start() for m in use.finditer(masked, let.end(), scope_end(masked, let.end())))
+        for pos in sorted(found):
+            i = masked.count("\n", 0, pos)
+            if any(start <= pos < end for start, end in ranges) and not exempt(lines, i, "defaulted"):
+                problems.append(
+                    f"defaulted-assert: {path.relative_to(root).as_posix()}:{i + 1}: asserts over a value "
+                    "`unwrap_or_default()` may have emptied, so a missing one passes: `expect` it (and check it is "
+                    "not empty)")
+    return problems
+
+
 def check_no_long_sleep(root: Path, files: list[Path]) -> list[str]:
     problems = []
     for path in files:
@@ -109,8 +269,7 @@ def check_no_long_sleep(root: Path, files: list[Path]) -> list[str]:
         consts = {name: millis(unit, num) for name, unit, num in DURATION_CONST.findall(text)}
         lines = text.splitlines(keepends=True)
         rel = path.relative_to(root)
-        full_test = "tests" in rel.parts or rel.parts[1] == "zookeepr-testkit" or \
-            path.name == "tests.rs" or path.name.endswith("_tests.rs")
+        full_test = is_test_file(rel)
         ranges = [] if full_test else inline_test_ranges(text)
         offset = 0
         for i, line in enumerate(lines):
@@ -166,6 +325,36 @@ def check_fast_no_testkit(metadata: dict) -> list[str]:
         for f in files:
             if f.is_file() and "zookeepr_testkit" in f.read_text():
                 problems.append(f"fast-no-testkit: `{name}` ({f}) imports zookeepr_testkit; a fast_* target is a mutation-suite target and must not spawn processes")
+    return problems
+
+
+def check_test_areas(root: Path, metadata: dict) -> list[str]:
+    targets = {t["name"] for pkg in metadata["packages"] for t in pkg["targets"] if "test" in t["kind"]}
+    problems, declared, in_area = [], set(), set()
+    for i, line in enumerate((root / "ci/test-areas.txt").read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, *patterns = line.split()
+        where = f"test-areas: ci/test-areas.txt:{i}: `{name}`"
+        if name in declared:
+            problems.append(f"{where} is declared twice (the justfile keeps the last line): merge the lines")
+        declared.add(name)
+        if not patterns:
+            problems.append(f"{where} names no target: add one or delete the line")
+        for pattern in patterns:
+            # The justfile turns a pattern into a regex by replacing `*` alone.
+            found = fnmatch.filter(targets, pattern) if re.fullmatch(r"[a-z0-9_*]+", pattern) else []
+            if not found:
+                problems.append(f"{where}: `{pattern}` matches no test target: fix the name or delete it")
+            if not name.startswith("INT-"):
+                in_area.update(found)
+    for target in sorted(targets - in_area):
+        if not target.startswith(("fast_", "e2e_")) and target != "ui":
+            problems.append(
+                f"test-areas: test target `{target}` is in no area of ci/test-areas.txt, so `just test-affected` never "
+                "picks it: add it to one")
+    for name in sorted(set(AFFECTED_AREA.findall((root / "ci/affected.sh").read_text(encoding="utf-8"))) - declared - {"all"}):
+        problems.append(f"test-areas: ci/affected.sh picks `{name}`, which ci/test-areas.txt does not declare")
     return problems
 
 
@@ -265,6 +454,107 @@ def selftest() -> int:
                 "crates/a/tests/int_wait.rs:4", "crates/a/tests/int_wait.rs:9"]
         if where != want:
             failures.append(f"no-long-sleep flagged {where}, expected {want}")
+
+        areas = root / "ci/test-areas.txt"
+        (root / "ci/affected.sh").write_text("int[core]=1; int[INT-07]=1\n")
+        meta = {"packages": [{"targets": [target("cli_a"), target("cli_b"), target("lonely"), target("fast_x"),
+                                          target("e2e_x"), target("ui"), target("not_a_test", "lib")]}]}
+        areas.write_text("# comment\ncore cli_* lonely\nINT-07 fast_x\n")
+        if got := check_test_areas(root, meta):
+            failures.append(f"a complete area map reported {got}")
+        # A target in no area: a named suite does not count.
+        areas.write_text("core cli_*\nINT-07 lonely\n")
+        got = check_test_areas(root, meta)
+        if len(got) != 1 or "`lonely` is in no area" not in got[0]:
+            failures.append(f"a target in no area: got {got}")
+        # A name that resolves to no target, in an area, a suite and ci/affected.sh.
+        areas.write_text("core cli_* lonely gone\nINT-09 old_*\n")
+        got = check_test_areas(root, meta)
+        want = ["`gone` matches no test target", "`old_*` matches no test target", "picks `INT-07`"]
+        if len(got) != len(want) or not all(w in p for w, p in zip(want, got)):
+            failures.append(f"unresolved names: got {got}")
+        table = root / HARNESS_TABLE
+        table.with_suffix("").mkdir(parents=True)
+        table.write_text("table! {\n    Claude = claude::SPEC,\n    Omp = omp::SPEC,\n}\n")
+        (table.with_suffix("") / "claude.rs").write_text('key: "claude",\napp_ids: &["claude-code"],\n')
+        (table.with_suffix("") / "omp.rs").write_text('key: "omp",\napp_ids: &["omp", "oh-my-pi"],\n')
+        seeded = root / "crates/zookeepr/src/ipc/seeded.rs"
+        seeded.parent.mkdir(parents=True)
+        seeded.write_text(
+            'fn a(h: Harness) { if h == Harness::Claude {} }\n'
+            'fn b(k: &str) { if k != "omp" {} }\n'
+            'fn c(k: Option<&str>) { if k == Some("claude") {} }\n'
+            'fn d(a: &str) -> u8 { match a { "claude-code" => 1, _ => 0 } }\n'
+            'fn e(a: &str) -> bool { matches!(a, "x" | "oh-my-pi") }\n'
+            'fn f(a: &str) -> bool { a.starts_with("claude") }\n'
+            '// Claude: Harness::Claude, "omp" == x\n'
+            '/* "claude" => */ fn g() -> (&\'static str, Provider) { ("claude", Provider::Claude) }\n'
+            'fn h(t: Target) -> &\'static str { match t { Target::Claude => "claude", _ => "omp" } }\n'
+            '// harness-name: a usage provider, not a harness\n'
+            'fn i(p: &str) -> bool { p == "claude" }\n'
+            '#[cfg(test)]\nmod tests {\n    fn t() { let h = Harness::Omp; }\n}\n'
+            'fn j(s: Harness) { let _ = (s, Harness::Omp); }\n'
+        )
+        (root / "crates/zookeepr/src/ipc/seeded_tests.rs").write_text("fn t() { let h = Harness::Claude; }\n")
+        (table.with_suffix("") / "claude_launch.rs").write_text("fn f() { let h = Harness::Claude; }\n")
+        app = root / "crates/zookeepr-app/src/vm"
+        (app / "tabs").mkdir(parents=True)
+        (app / "tabs.rs").write_text("fn t() { let h = Harness::Claude; }\n")
+        (app / "tabs/harness.rs").write_text("fn t() { let h = Harness::Omp; }\n")
+        (app / "jump.rs").write_text("fn t() { let h = Harness::Omp; }\n")
+        got = check_harness_names(root, test_sources(root))
+        where = sorted(re.search(r"(\S+:\d+):", p).group(1) for p in got)
+        want = ["crates/zookeepr-app/src/vm/jump.rs:1"]
+        want += [f"crates/zookeepr/src/ipc/seeded.rs:{n}" for n in (1, 16, 2, 3, 4, 5, 6)]
+        if where != want:
+            failures.append(f"harness-names flagged {where}, expected {want}")
+        table.write_text("pub enum Harness {}\n")
+        got = check_harness_names(root, test_sources(root))
+        if len(got) != 1 or "no harness found" not in got[0]:
+            failures.append(f"harness-names with an unreadable table: got {got}")
+
+        skips = root / "crates/s/tests/skips.rs"
+        skips.parent.mkdir(parents=True)
+        skips.write_text(
+            '#[test]\nfn silent() {\n    let Some(x) = tool() else { return };\n}\n'
+            '#[test]\n#[cfg(unix)]\nfn statement() {\n    if is_root() {\n        return;\n    }\n}\n'
+            '#[test]\nfn in_closure() {\n    case(|| match tool() { None => return, Some(_) => {} });\n}\n'
+            'zk_journey! {\n    fn j(j) {\n        if absent() { return }\n    }\n}\n'
+            'fn printed() {\n    eprintln!("skipped: no dbus-daemon");\n}\n'
+            '#[test]\nfn helper_skip() {\n    return zookeepr_testkit::skip_without("dbus", "none");\n}\n'
+            '#[test]\nfn child() {\n    // not-a-skip: the child half\n    let Ok(_) = var() else { return };\n'
+            '    println!("{n} tests skipped_count");\n    let s = "return;"; // return;\n}\n'
+            'fn not_a_test() {\n    return;\n}\n'
+        )
+        inline = root / "crates/s/src/lib.rs"
+        inline.parent.mkdir(parents=True)
+        inline.write_text("fn product() { return; }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n"
+                          "        return;\n    }\n}\n")
+        got = check_silent_skip(root, [skips, inline])
+        where = [re.search(r"(\S+:\d+):", p).group(1) for p in got]
+        want = [f"crates/s/tests/skips.rs:{n}" for n in (3, 9, 14, 18, 22)] + ["crates/s/src/lib.rs:6"]
+        if where != want:
+            failures.append(f"silent-skip flagged {where}, expected {want}")
+
+        defaulted = root / "crates/s/tests/defaulted.rs"
+        defaulted.write_text(
+            'fn a(list: Value) {\n    let rows = list["rows"].as_array().cloned().unwrap_or_default();\n'
+            '    assert!(rows.iter().all(|r| r.is_null()));\n}\n'
+            'fn b() {\n    let runs = fs::read_to_string(&p).unwrap_or_default();\n'
+            '    assert!(!runs.contains("claude"));\n}\n'
+            'fn c(n: Value) {\n    assert!(!n.as_str().unwrap_or_default().contains("x"));\n}\n'
+            'fn d(n: Option<Vec<u8>>) {\n    assert!(n.unwrap_or_default().iter().all(|b| *b == 0));\n}\n'
+            'fn ok(n: Value) {\n    let text = n.as_str().unwrap_or_default();\n    assert!(text.contains("x"));\n'
+            '    let kept = n.as_str().expect("set");\n    assert!(!kept.contains("y"));\n}\n'
+            'fn other_scope(text: &str) {\n    assert!(!text.contains("y"));\n}\n'
+            'fn exempted(x: Option<String>) {\n    let allowed = x.unwrap_or_default();\n'
+            '    // defaulted: an empty set is the strict side\n    assert!(!allowed.contains("y"));\n}\n'
+        )
+        got = check_defaulted_assert(root, [defaulted])
+        where = [re.search(r"(\S+:\d+):", p).group(1) for p in got]
+        want = [f"crates/s/tests/defaulted.rs:{n}" for n in (3, 7, 10, 13)]
+        if where != want:
+            failures.append(f"defaulted-assert flagged {where}, expected {want}")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -280,6 +570,10 @@ def main() -> int:
     problems = check_no_retries(ROOT) + check_fast_no_testkit(metadata)
     problems += check_unit_root_safe(ROOT, unit_tier_files(ROOT, metadata))
     problems += check_no_long_sleep(ROOT, test_sources(ROOT))
+    problems += check_test_areas(ROOT, metadata)
+    problems += check_harness_names(ROOT, test_sources(ROOT))
+    problems += check_silent_skip(ROOT, test_sources(ROOT))
+    problems += check_defaulted_assert(ROOT, test_sources(ROOT))
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:

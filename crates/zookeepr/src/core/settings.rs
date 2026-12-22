@@ -51,7 +51,9 @@ impl Prefs {
         }
     }
 
-    /// Writes the pushed values into `core.json`'s keys; keys never pushed are left as they are.
+    /// Writes the pushed values into `core.json`'s keys; keys never pushed are left as they are. A newer build's
+    /// additions stay: only what differs from how this build reads the stored value is replaced, at any depth, so
+    /// neither a key it does not know nor a word it reads as something else (`auto` for a switch) is lost.
     pub fn store(&self, rest: &mut Map<String, Value>) -> Result<(), String> {
         write(rest, SETTINGS_KEY, self.settings.as_ref())?;
         write(rest, DISPLAY_KEY, self.display.as_ref())
@@ -78,11 +80,43 @@ fn read<T: serde::de::DeserializeOwned>(rest: &Map<String, Value>, key: &str, wa
         .ok()
 }
 
-fn write<T: serde::Serialize>(rest: &mut Map<String, Value>, key: &str, value: Option<&T>) -> Result<(), String> {
+fn write<T: serde::Serialize + serde::de::DeserializeOwned>(
+    rest: &mut Map<String, Value>,
+    key: &str,
+    value: Option<&T>,
+) -> Result<(), String> {
     let Some(value) = value else { return Ok(()) };
-    let value = serde_json::to_value(value).map_err(|err| format!("core.json {key}: {err}"))?;
-    rest.insert(key.to_owned(), value);
+    let json = |value: &T| serde_json::to_value(value).map_err(|err| format!("core.json {key}: {err}"));
+    let new = json(value)?;
+    let Some(stored) = rest.get_mut(key) else {
+        rest.insert(key.to_owned(), new);
+        return Ok(());
+    };
+    let seen = T::deserialize(&*stored).ok().map(|seen| json(&seen)).transpose()?;
+    merge(stored, seen.as_ref(), new);
     Ok(())
+}
+
+/// Puts `new` into `stored`, object by object, keeping the keys `new` lacks and every value this build already reads
+/// as the new one (`seen`: the stored document as this build reads it, `None` when it cannot).
+fn merge(stored: &mut Value, seen: Option<&Value>, new: Value) {
+    match (stored, new) {
+        (Value::Object(stored), Value::Object(new)) => {
+            for (key, new) in new {
+                match stored.get_mut(&key) {
+                    Some(stored) => merge(stored, seen.and_then(|seen| seen.get(&key)), new),
+                    None => {
+                        stored.insert(key, new);
+                    }
+                }
+            }
+        }
+        (stored, new) => {
+            if seen != Some(&new) {
+                *stored = new;
+            }
+        }
+    }
 }
 
 /// The `[shell]` value meaning "the default shell" (D24).

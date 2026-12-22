@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # ci-lint rules `e2e-nightly-shape` and `test-weekly-shape` (ROADMAP M2.B1): they pass on the real workflows and name each
-# deliberate break of them (a scratch copy of ci/, .github/ and the justfile is linted, never the real tree).
+# deliberate break of them (a scratch copy of ci/, .github/ and the justfile is linted, never the real tree). Also rule
+# `test-caps` (testing/E2E.md §2.7) over the same workflows and a test file that needs `pwsh`, and rule
+# `test-hooks-kept` over macos-spike.yml.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -12,6 +14,8 @@ scratch=$work/tree
 mkdir -p "$scratch"
 cp -r "$root/ci" "$root/.github" "$root/justfile" "$scratch/"
 [[ -d $root/.config ]] && cp -r "$root/.config" "$scratch/"
+mkdir -p "$scratch/crates/x/tests"
+printf '#[test]\nfn t() {\n    return zookeepr_testkit::skip_without("pwsh", "none");\n}\n' >"$scratch/crates/x/tests/pwsh.rs"
 lint() { (cd "$scratch" && python3 ci/ci-lint.py 2>&1) || true; }
 
 # break_it FILE RULE NAME PATTERN PYTHON_REWRITE: rewrites FILE's text `s`, expects `<RULE>: …PATTERN` in the output
@@ -33,7 +37,7 @@ P
 }
 
 out=$(lint)
-grep -qE 'e2e-nightly-shape|test-weekly-shape' <<<"$out" && check "the real workflows fail: $out"
+grep -qE 'e2e-nightly-shape|test-weekly-shape|test-caps' <<<"$out" && check "the real workflows fail: $out"
 
 wf=.github/workflows/e2e-nightly.yml
 rule=e2e-nightly-shape
@@ -61,6 +65,16 @@ wf=.github/workflows/test-weekly.yml
 rule=test-weekly-shape
 break_it $wf $rule "no flake-review" 'flake-review. is missing' 's = s.replace("  flake-review:", "  review:")'
 break_it $wf $rule "report retention" 'flake-report' 's = s.replace("retention-days: 90", "retention-days: 5")'
+
+wf=.github/workflows/e2e-nightly.yml
+rule=test-caps
+break_it $wf $rule "job declares nothing" 'job .int-linux-full. runs tests without' 's = s.replace("      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston\n      ZOOKEEPR_TEST_SCALE", "      ZOOKEEPR_TEST_SCALE", 1)'
+break_it $wf $rule "a typo" 'unknown capability .fihs.' 's = s.replace("caps: unprivileged,zsh,fish\n", "caps: unprivileged,zsh,fihs\n", 1)'
+break_it $wf $rule "a test that runs nowhere" 'no CI job declares .pwsh.' 's = s.replace("zsh,fish,pwsh\n", "zsh,fish\n", 1)'
+break_it crates/x/tests/pwsh.rs $rule "wrong OS" 'no CI job on windows declares .pwsh.' 's = "#![cfg(windows)]\n" + s'
+break_it crates/x/tests/pwsh.rs $rule "unchecked name" 'as a string literal' 's = s.replace("\"pwsh\"", "NAME")'
+
+break_it .github/workflows/macos-spike.yml test-hooks-kept "a test run without the hooks" 'pty_smoke' 's = s.replace("--features test-hooks --test pty_smoke", "--test pty_smoke", 1)'
 
 rm "$scratch/.github/workflows/e2e-nightly.yml"
 grep -q 'e2e-nightly-shape: .github/workflows/e2e-nightly.yml does not exist' <<<"$(lint)" || check "a missing workflow passes"

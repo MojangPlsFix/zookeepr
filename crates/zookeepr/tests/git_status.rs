@@ -10,7 +10,7 @@ use std::fs;
 
 use git_fixture::{Repo, git, s, subcommand};
 use serde_json::{Value, json};
-use zookeepr_testkit::Instance;
+use zookeepr_testkit::{Instance, TestApp};
 
 fn instance() -> Instance {
     git_fixture::serve(Instance::builder().git_shim())
@@ -176,4 +176,38 @@ fn worktree_list_follows_plain_git() {
     assert!(wc["prunable"].is_string(), "{wc}");
     assert_eq!(wc["status"], json!(null));
     assert!(find(&list, &d)["status"].is_object());
+}
+
+#[test]
+fn a_cut_off_listing_changes_nothing() {
+    // AC-GIT-07: git's listing passes the output cap inside its second record.
+    let inst = git_fixture::serve(Instance::builder().git_shim().bootstrap_env("SHIM_BLOAT", "bloat"));
+    let repo = Repo::new(&inst.path("t"));
+    let linked = repo.root.parent().unwrap().join("app.worktrees").join("a");
+    repo.linked(&linked, "feat/a");
+    ok(&inst, &["project", "add", &s(&repo.root)]);
+    let before = refresh(&inst);
+    assert_eq!(before.len(), 2);
+    let mut app = TestApp::connect(&inst);
+    let term = app.terminal(&[&s(&inst.helper("zk-test-block"))], Some(&linked));
+
+    fs::write(inst.path("bloat"), "list\n").unwrap();
+    let during = refresh(&inst);
+    assert_eq!(during.len(), 2, "no worktree appears or goes: {during:?}");
+    assert_eq!(find(&during, &linked)["id"], find(&before, &linked)["id"]);
+    let terminals = app.ok("terminal.list", json!({})).to_string();
+    assert!(terminals.contains(&term), "its terminal stays: {terminals}");
+    assert!(
+        inst.core_log().contains("git worktree list failed"),
+        "{}",
+        inst.core_log()
+    );
+
+    fs::remove_file(inst.path("bloat")).unwrap();
+    repo.git(&repo.root, &["worktree", "lock", "--reason", "back", &s(&linked)]);
+    assert_eq!(
+        find(&refresh(&inst), &linked)["locked"],
+        "back",
+        "whole listings apply again"
+    );
 }

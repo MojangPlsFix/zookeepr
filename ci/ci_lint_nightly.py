@@ -10,7 +10,7 @@ ci/ci-lint.py with itself as `lint` (its err/steps_of/runs_on/job_runs/job_artif
                      -Version 1`), runs `ci/nightly-run.sh <label> e2e-wsl` (never `--wsl2`), and build-linux builds its
                      `test-bins-wsl` (`just e2e-build-wsl`); flake-hunt: `seed: [1..5]`, `e2e --tier fast --seed <seed>`;
                      systemd-linux: ubuntu-24.04 without a container, `loginctl enable-linger`,
-                     ZOOKEEPR_REQUIRE_SYSTEMD=1; offline-guard runs ci/offline-run.sh; git-build builds exactly the
+                     ZOOKEEPR_TEST_CAPS with `systemd-user`; offline-guard runs ci/offline-run.sh; git-build builds exactly the
                      pins of ci/images/git/Dockerfile and git-matrix runs them plus `distro` with `just
                      git-fixtures-check` and the real-git suites; shell-matrix: `set: [linux-distro, linux-latest,
                      windows]` running INT-07, linux-latest from ci/images/linux/Dockerfile.latest; every job that runs
@@ -119,8 +119,9 @@ def check_e2e_nightly(lint, root: Path, rel: str, doc, pins: dict) -> None:
     sysd = jobs.get("systemd-linux", {})
     if lint.runs_on(sysd) != "ubuntu-24.04" or "container" in sysd:
         err("systemd-linux must run on the ubuntu-24.04 VM without a container")
-    if "loginctl enable-linger" not in lint.job_runs(sysd) or (sysd.get("env") or {}).get("ZOOKEEPR_REQUIRE_SYSTEMD") != "1":
-        err("systemd-linux must `loginctl enable-linger` and set ZOOKEEPR_REQUIRE_SYSTEMD=1 (a skip is a failure)")
+    declared = str((sysd.get("env") or {}).get("ZOOKEEPR_TEST_CAPS", "")).split(",")
+    if "loginctl enable-linger" not in lint.job_runs(sysd) or "systemd-user" not in declared:
+        err("systemd-linux must `loginctl enable-linger` and declare `systemd-user` in ZOOKEEPR_TEST_CAPS (a skip is a failure)")
     if "ci/offline-run.sh" not in lint.job_runs(jobs.get("offline-guard", {})):
         err("offline-guard must run the suites through ci/offline-run.sh")
 

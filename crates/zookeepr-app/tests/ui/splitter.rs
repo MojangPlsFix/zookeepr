@@ -21,7 +21,7 @@ fn at(x: f32, y: f32) -> Point<gpui::Pixels> {
     Point { x: px(x), y: px(y) }
 }
 
-fn move_to(d: &mut Driver, (x, y): (f32, f32), held: bool) {
+pub(crate) fn move_to(d: &mut Driver, (x, y): (f32, f32), held: bool) {
     dispatch(
         d,
         PlatformInput::MouseMove(MouseMoveEvent {
@@ -32,7 +32,7 @@ fn move_to(d: &mut Driver, (x, y): (f32, f32), held: bool) {
     );
 }
 
-fn press(d: &mut Driver, (x, y): (f32, f32)) {
+pub(crate) fn press(d: &mut Driver, (x, y): (f32, f32)) {
     move_to(d, (x, y), false);
     dispatch(
         d,
@@ -45,7 +45,7 @@ fn press(d: &mut Driver, (x, y): (f32, f32)) {
     );
 }
 
-fn release(d: &mut Driver, (x, y): (f32, f32)) {
+pub(crate) fn release(d: &mut Driver, (x, y): (f32, f32)) {
     dispatch(
         d,
         PlatformInput::MouseUp(MouseUpEvent {

@@ -1,0 +1,156 @@
+//! A resume's start that does not spawn its program, local or held: the record is again what it was, but for what
+//! a stop or a close that landed meanwhile wrote.
+
+use std::os::unix::fs::PermissionsExt;
+
+use zookeepr_proto::layout::{Env, Inputs, Platform, resolve};
+use zookeepr_proto::model::{Retry, TypedAgent, Word};
+
+use super::*;
+
+/// An executable whose interpreter is missing: it resolves, then its spawn fails.
+struct Broken(PathBuf);
+
+impl Broken {
+    fn new(name: &str) -> Broken {
+        let path = std::env::temp_dir().join(format!("zk-broken-{}-{name}", std::process::id()));
+        std::fs::write(&path, "#!/nonexistent/interpreter\n").expect("written");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("executable");
+        Broken(path)
+    }
+}
+
+impl Drop for Broken {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A lost shell with every field a start overwrites set to something a start would not write.
+fn lost_shell() -> TerminalRec {
+    let mut rec = earlier(1, TermKind::Shell, &["/bin/old", "-l"], TermState::Pending);
+    rec.size = (101, 33);
+    rec.pid_start = Some((u32::MAX, 7));
+    rec.retry = Some(Retry {
+        failures: 2,
+        next_at_ms: 5,
+        eligible: true,
+    });
+    rec.status = AgentStatus {
+        word: Some(Word::Done),
+        app: Some("codex".to_owned()),
+        completion_gen: 1,
+        seq: 3,
+        ..AgentStatus::default()
+    };
+    rec.typed_agent = Some(TypedAgent {
+        harness: "codex".to_owned(),
+        session_id: "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c".to_owned(),
+        path: None,
+        seq: 1,
+        resumed: false,
+    });
+    rec
+}
+
+/// Resumes `stored` as the resume engine does (its hand-typed agent marked as just relaunched), running `program`.
+fn fail_to_resume(f: &Fixture, stored: &TerminalRec, program: &Path) -> ErrorBody {
+    let mut decided = stored.clone();
+    decided.retry = None;
+    decided.session_ambiguous = true;
+    if let Some(typed) = &mut decided.typed_agent {
+        typed.resumed = true;
+    }
+    let params = TerminalNew {
+        cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+        argv: vec![program.to_string_lossy().into_owned()],
+        cols: Some(80),
+        rows: Some(24),
+        ..TerminalNew::default()
+    };
+    f.terms
+        .respawn(
+            decided,
+            params,
+            None,
+            super::Resumed::default(),
+            &Settings::default(),
+            None,
+        )
+        .expect_err("the program cannot start")
+}
+
+/// Holders whose run directory is missing: no holder starts, so a held spawn fails.
+fn no_holder() -> Arc<Holders> {
+    let mut env = Env::new();
+    env.insert("ZOOKEEPR_HOME", "/nonexistent/zk-resume-tests");
+    let layout = resolve(&Inputs {
+        platform: Platform::Linux,
+        env: &env,
+        cwd: "/",
+        facts: &crate::layout::RealFacts::new(),
+    })
+    .expect("layout");
+    Holders::new(layout, "test".to_owned())
+}
+
+#[test]
+fn a_failed_resume_leaves_the_record_as_it_was() {
+    let broken = Broken::new("as-it-was");
+    for held in [false, true] {
+        let before = lost_shell();
+        let f = fixture(vec![before.clone()], None);
+        if held {
+            f.terms.set_holders(no_holder());
+        }
+        assert_eq!(fail_to_resume(&f, &before, &broken.0).code, ErrorCode::SpawnFailed);
+        assert_eq!(f.recs(), [before], "held: {held}");
+        assert!(!f.terms.is_live(&TerminalId::from_u32(1)));
+        assert_eq!(f.terms.running.load(Ordering::Acquire), 0);
+    }
+}
+
+/// Runs `change` on the records after the resume's write and before its undo.
+fn meanwhile(f: &Fixture, change: fn(&mut Vec<TerminalRec>)) {
+    let book = Arc::clone(&f.book);
+    *lock(&f.book.before_update) = Some(Box::new(move || {
+        let later = Arc::clone(&book);
+        *lock(&book.before_update) = Some(Box::new(move || change(&mut lock(&later.recs))));
+    }));
+}
+
+#[test]
+fn a_stop_or_close_during_a_failing_resume_wins() {
+    let broken = Broken::new("stop-or-close");
+    let before = lost_shell();
+    let f = fixture(vec![before.clone()], None);
+    meanwhile(&f, |recs| {
+        recs[0].state = TermState::Exited { code: None };
+        recs[0].retry = None;
+    });
+    fail_to_resume(&f, &before, &broken.0);
+    let stopped = TerminalRec {
+        state: TermState::Exited { code: None },
+        retry: None,
+        ..before.clone()
+    };
+    assert_eq!(f.recs(), [stopped], "the stop stays; the rest is restored");
+
+    let f = fixture(vec![before.clone()], None);
+    meanwhile(&f, Vec::clear);
+    fail_to_resume(&f, &before, &broken.0);
+    assert!(f.recs().is_empty(), "the close stays");
+}
+
+/// A start writes what its program begins with: a shell drops the status its last run's program reported; an
+/// agent, which reports again, keeps its turn.
+#[test]
+fn a_start_drops_a_shells_status_and_keeps_an_agents() {
+    let rec = lost_shell();
+    for (agent, word) in [(false, None), (true, Some(Word::Done))] {
+        let mut stored = rec.clone();
+        let taken = Taken::take(&mut stored, &rec, &["sh".to_owned()], (80, 24), agent, 9).expect("taken");
+        assert_eq!(stored.status.word, word, "agent: {agent}");
+        assert_eq!(taken.after, stored);
+    }
+}

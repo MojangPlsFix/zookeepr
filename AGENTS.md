@@ -6,7 +6,9 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 | Before you… | Read |
 |---|---|
 | test a change, call a task done, run native Windows checks, or fix a missed mutant | `.agents/skills/zk-verify/SKILL.md` |
+| write, review, evaluate or prune tests | `.agents/skills/zk-test-audit/SKILL.md` |
 | add or change a rule, check, skill or this file, or hit the same mistake or CI failure twice | `.agents/skills/zk-rules/SKILL.md` |
+| add or change a coding-agent harness | `.agents/skills/zk-add-harness/SKILL.md` |
 | start subagents, use worktree slots, merge their work, run the review council, or free disk | `.agents/skills/zk-parallel-agents/SKILL.md` |
 | prepare, tag or repair a release | `.agents/skills/zk-release/SKILL.md` |
 
@@ -37,7 +39,7 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
   depends on `ghostty-vt-sys`, `zookeepr-vt` or `ureq`.
 - `zookeepr`: CLI and core daemon.
 - `zookeepr-app`: GUI. Never depends on the `zookeepr` crate; reaches every environment through
-  `zookeepr core connect`. `src/vm/` imports no `gpui`; `src/ui/` is rendering only.
+  `zookeepr core connect`. `src/vm/` and `src/conn/` import no `gpui`; `src/ui/` is rendering only.
 - `zookeepr-testkit`: test-only (`publish = false`). Only ever a `[dev-dependencies]` entry; drives the binaries,
   never their crates.
 - `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/pty/windows/**`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`, `src/motion_sys.rs`) and the test-only Windows console probe and process/pipe module in `zookeepr-testkit` (`src/probe/windows.rs`, `src/sys_windows.rs`, `src/sys_windows/**`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.

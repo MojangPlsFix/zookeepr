@@ -20,9 +20,8 @@ use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::Wire;
 use zookeepr_app::conn::env::EnvSpec;
 use zookeepr_app::conn::instance::{self, Instance};
-use zookeepr_app::conn::mirror::{MirrorFeed, StreamPort, StreamSink};
+use zookeepr_app::conn::mirror::{ByteSource as _, InputSink as _, MirrorFeed, StreamPort, StreamSink};
 use zookeepr_app::ui::root::RootView;
-use zookeepr_app::ui::terminal_view::{ByteSource as _, InputSink as _};
 use zookeepr_app::vm::conn_state::{Banner, Phase};
 use zookeepr_app::vm::keymap::Keymap;
 use zookeepr_app::vm::ui_state::UiState;
@@ -188,7 +187,7 @@ pub(crate) struct Home {
 /// Real cores running at a time: the scenarios share the machine with the pixel suite's timing budgets, but they
 /// mostly wait on process start-up and shell output, so one at a time would leave the suite's threads idle behind
 /// them.
-const CORE_TURNS: usize = 2;
+const CORE_TURNS: usize = 4;
 
 /// Turns taken, and the wake-up of a case waiting for one.
 static TURNS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());

@@ -58,6 +58,8 @@ pub struct IdBox {
     pub visible: bool,
     /// The element holds keyboard focus (recorded by `ui_focus_id`).
     pub focused: bool,
+    /// The element has a click listener.
+    pub click: bool,
 }
 
 /// Grammar check: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII before the first `:`; the key is free.
@@ -102,6 +104,7 @@ impl IdBox {
                 order: r.order,
                 visible: r.visible,
                 focused: r.focused,
+                click: r.click,
             })
             .collect()
     }
@@ -291,6 +294,7 @@ mod tests {
             order: 0,
             visible: true,
             focused: false,
+            click: false,
         };
         IdBox::from_records("t", vec![record.clone(), record]);
     }

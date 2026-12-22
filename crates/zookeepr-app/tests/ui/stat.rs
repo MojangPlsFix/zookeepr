@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use gpui::{TimedTransformation, Transformation, radians};
 use zookeepr_app::ui::{
+    fonts::ui_font,
     status::{Spinner, spin},
     window::AppConfig,
 };
@@ -25,6 +26,7 @@ use crate::harness::{
     Scenario, Spec, case,
     fake_core::real_id,
     ids::Rect,
+    probe::{TextRun, calibrate_text},
     render::{Driver, Shot},
     spec::Rgb,
 };
@@ -237,10 +239,8 @@ fn ac_tree_21_collapsed_project_shows_its_blocked_count() {
             let mut d = Scenario::new("s-all-statuses").open();
             // Attention and Agents take their share of the panel: dotfiles, the last project, is scrolled to.
             d.wheel("panel.tree", -10_000.0);
-            let text = d.text_dump();
             let shot = d.capture();
             let count = format!("panel.tree.row.count:{}", real_id(base, "p_dotfiles"));
-            assert!(text.has("1"), "the count reads 1");
             assert_ink(&shot, &count, token("bg"), status("blocked"));
             let row = shot.bounds_of(&format!("panel.tree.row:{}", real_id(base, "p_dotfiles")));
             let at = shot.bounds_of(&count);
@@ -248,6 +248,23 @@ fn ac_tree_21_collapsed_project_shows_its_blocked_count() {
                 row.right() - at.right() <= 12.0 + shot.layout_tolerance(),
                 "right-aligned: {at:?} in {row:?}"
             );
+            // It reads 1: the ink after its padding is that glyph's (another `1` elsewhere in the window would prove
+            // nothing).
+            let padding = crate::layout::metric("tree", "counters_padding");
+            let text = Rect {
+                x: at.x + padding,
+                w: at.w - padding,
+                ..at
+            };
+            let size = Spec::get().raw["type"]["roles"]["section_count"]["size"].as_integer();
+            let run = TextRun {
+                text: "1".into(),
+                font: ui_font(500),
+                size: size.expect("type.roles.section_count.size") as f32,
+                origin: (text.x, text.y),
+            };
+            let one = calibrate_text(&shot, &run, status("blocked"), token("bg"));
+            shot.probe_glyph(text, &one, token("bg"), status("blocked"));
             // No plate: only the row background and the digit's blend with it.
             shot.scan_region(Some(at), &[token("bg"), status("blocked")], &[]);
             // Unfolded projects and a dotfiles without a blocked agent (c3-main: idle) show no count.

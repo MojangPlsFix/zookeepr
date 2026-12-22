@@ -48,10 +48,13 @@ fn spawn(inst: &Instance, cwd: &Path) -> Vec<String> {
     serde_json::from_value(launch["argv"].clone()).unwrap()
 }
 
-/// The daemon's own executable: the path a statusline command must name.
-fn daemon_exe(inst: &Instance) -> String {
-    let exe = inst.daemon().exe().expect("the daemon's executable");
-    fs::canonicalize(exe).unwrap().to_string_lossy().into_owned()
+/// The path a statusline command must name: the `zookeepr` of whichever core serves (a harness outlives upgrades).
+fn serving_exe(inst: &Instance) -> String {
+    inst.layout()
+        .state
+        .join("terminal-bin/zookeepr")
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn settings_arg(argv: &[String]) -> &str {
@@ -78,7 +81,7 @@ fn spawn_passes_settings_argv() {
         settings_arg(&argv),
         format!(
             r#"{{"statusLine":{{"type":"command","command":"{} usage report-claude"}}}}"#,
-            daemon_exe(&inst)
+            serving_exe(&inst)
         )
     );
     assert!(!argv.iter().any(|a| a.contains("--chain")));

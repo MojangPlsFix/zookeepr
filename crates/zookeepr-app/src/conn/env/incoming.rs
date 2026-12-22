@@ -13,12 +13,16 @@ use zookeepr_proto::msg::{
 use zookeepr_proto::terminal::TerminalFilePut;
 use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
 
-use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST, project_view};
+use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST};
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
 use crate::vm::status_pace::Offer;
+use crate::vm::tabs::Harness;
 use crate::vm::upgrade::{Upgrade, Welcomed};
+
+/// Why a request has no answer: its link is gone.
+const LINK_ENDED: &str = "the connection ended";
 
 impl EnvConn {
     /// Whether the link is subscribed and the core's first lists arrived: only then does the app get the core's
@@ -46,6 +50,10 @@ impl EnvConn {
         }
         match item {
             Item::Msg(msg) => self.on_msg(msg, now),
+            Item::BadEvent { ev, why } => {
+                self.skipped.note(&format!("`{ev}` event"), &why);
+                Vec::new()
+            }
             Item::Stream { stream, frame } => {
                 let Some(terminal) = self.streams.get(&stream).cloned() else {
                     return Vec::new();
@@ -70,15 +78,20 @@ impl EnvConn {
     }
 
     /// The current link is over: every stream and request with it.
-    fn end_link(&mut self, now: u64) -> Vec<Update> {
+    pub(super) fn end_link(&mut self, now: u64) -> Vec<Update> {
         let stopping = self.pending.values().any(|p| *p == Pending::Stop);
-        let puts: Vec<Update> = self
+        let unanswered: Vec<Update> = self
             .pending
             .values()
             .filter_map(|p| match p {
                 Pending::PutFile { terminal } => Some(Update::FilePut {
                     terminal: terminal.clone(),
-                    result: Err("the connection ended".to_owned()),
+                    result: Err(LINK_ENDED.to_owned()),
+                }),
+                // The new-worktree step holds a Create until this answer.
+                Pending::Branches { project } => Some(Update::BranchesFailed {
+                    project: project.clone(),
+                    message: LINK_ENDED.to_owned(),
                 }),
                 _ => None,
             })
@@ -103,7 +116,7 @@ impl EnvConn {
         if stopping {
             updates.push(Update::Stopped(StopResult::Unreachable));
         }
-        updates.extend(puts);
+        updates.extend(unanswered);
         updates
     }
 
@@ -122,12 +135,13 @@ impl EnvConn {
             DaemonMsg::Welcome(welcome) => {
                 self.watchdog = None;
                 self.answered = true;
-                self.state.welcomed(welcome.persistence == Persistence::Degraded);
+                self.state.welcomed(welcome.persistence != Persistence::Durable);
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
                 self.state.set_features(&welcome.features);
                 let (upgrade, next) = Upgrade::welcome(&welcome.build, self.link_build.as_deref());
                 self.upgrade = upgrade;
+                Harness::describe(&welcome.harness_descriptors);
                 self.welcome = Some(*welcome);
                 match next {
                     Welcomed::Connect => self.connect_sequence(),
@@ -192,6 +206,10 @@ impl EnvConn {
             Reply::Err(err) => {
                 return match pending {
                     Pending::RestartIfIdle => self.guarded_answer(Err(&err)),
+                    // The guard's refusal names the way past it; a core that is stopping is `busy` without one.
+                    Pending::Close { terminal } if err.code == ErrorCode::Busy && err.hint.is_some() => {
+                        vec![Update::CloseRefused(terminal)]
+                    }
                     Pending::ProjectAdd { path, folder: false }
                         if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
                     {
@@ -269,13 +287,13 @@ impl EnvConn {
                     // The list that follows is the first one: nothing to read again.
                     self.apply_core(&core, false);
                 } else if let Some(degraded) = value.pointer("/core/persistence").and_then(Value::as_str) {
-                    self.state.set_degraded(degraded == "degraded");
+                    self.state.set_degraded(degraded != "durable");
                 }
                 self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
                 self.request(PROJECT_LIST, json!({}), Pending::ProjectList);
                 let mut updates = vec![Update::Subscribed, Update::Phase];
                 // The cached readings (AC-USE-21): absent from an older core, which has none to show.
-                if value.get("usage").is_some_and(|usage| self.usage.set(usage)) {
+                if value.get("usage").is_some_and(|usage| self.set_usage(usage.clone())) {
                     updates.push(Update::Usage);
                 }
                 updates
@@ -290,8 +308,9 @@ impl EnvConn {
                 if let (Ok(status), Some(welcome)) =
                     (serde_json::from_value::<CoreStatus>(value), self.welcome.as_mut())
                 {
+                    Harness::describe(&status.harness_descriptors);
+                    // Not its `safe_mode`: a `core` event newer than this reply may have come first.
                     welcome.harnesses = status.harnesses;
-                    self.state.set_safe_mode(status.safe_mode);
                 }
                 vec![Update::Harnesses, Update::Phase]
             }
@@ -333,19 +352,22 @@ impl EnvConn {
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {
-                self.projects = serde_json::from_value(value).unwrap_or_default();
-                self.projects.sort_by_key(|p| p.project.order);
+                if let Some(projects) = self.skipped.rows("project", value) {
+                    self.projects = projects;
+                    self.projects.sort_by_key(|p| p.project.order);
+                }
                 self.request(WORKTREE_LIST, json!({}), Pending::WorktreeList { project: None });
                 Vec::new()
             }
             Pending::WorktreeList { project } => {
-                let listed: Vec<Worktree> = serde_json::from_value(value).unwrap_or_default();
-                match project {
-                    Some(id) => {
-                        self.worktrees.retain(|w| w.project.as_str() != id);
-                        self.worktrees.extend(listed);
+                if let Some(listed) = self.skipped.rows::<Worktree>("worktree", value) {
+                    match project {
+                        Some(id) => {
+                            self.worktrees.retain(|w| w.project.as_str() != id);
+                            self.worktrees.extend(listed);
+                        }
+                        None => self.worktrees = listed,
                     }
-                    None => self.worktrees = listed,
                 }
                 self.sort_worktrees();
                 vec![Update::Projects]
@@ -391,7 +413,7 @@ impl EnvConn {
             }
             Pending::ProjectAdd { .. } => {
                 let mut updates = vec![Update::Projects];
-                if let Some(view) = project_view(value) {
+                if let Some(view) = self.skipped.row::<ProjectView>("project", value) {
                     let id = view.project.id.as_str().to_owned();
                     self.request(
                         WORKTREE_LIST,
@@ -447,7 +469,7 @@ impl EnvConn {
                 call,
                 result: serde_json::from_value(value).map_err(|e| format!("skill reply: {e}")),
             }],
-            Pending::ProjectRemove { .. } | Pending::Fire => Vec::new(),
+            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::Fire => Vec::new(),
         }
     }
 
@@ -485,9 +507,18 @@ impl EnvConn {
     }
 
     /// The terminals as the core listed them: nothing held for the old list applies any more.
-    fn set_terminals(&mut self, list: Value) {
+    pub(super) fn set_terminals(&mut self, list: Value) {
         self.pace.clear();
-        self.terminals = serde_json::from_value(list).unwrap_or_default();
+        if let Some(terminals) = self.skipped.rows("terminal", list) {
+            self.terminals = terminals;
+        }
+    }
+
+    /// The readable rows of a readings list; true when they changed.
+    fn set_usage(&mut self, readings: Value) -> bool {
+        self.skipped
+            .rows("usage reading", readings)
+            .is_some_and(|readings| self.usage.set(readings))
     }
 
     /// The held statuses whose window ended by `now` (after an [`Update::StatusDue`]): the terminals' glyphs change.
@@ -559,8 +590,8 @@ impl EnvConn {
             EventBody::Upsert {
                 kind: RecordKind::Terminal,
                 value,
-            } => match serde_json::from_value::<TerminalInfo>(value) {
-                Ok(info) => {
+            } => match self.skipped.row::<TerminalInfo>("terminal", value) {
+                Some(info) => {
                     let id = info.id.as_str().to_owned();
                     let mut updates = vec![Update::Terminals];
                     if self.upsert_terminal(info) {
@@ -568,7 +599,7 @@ impl EnvConn {
                     }
                     updates
                 }
-                Err(_) => Vec::new(),
+                None => Vec::new(),
             },
             EventBody::Remove {
                 kind: RecordKind::Terminal,
@@ -585,7 +616,7 @@ impl EnvConn {
             EventBody::Upsert {
                 kind: RecordKind::Project,
                 value,
-            } => match project_view(value) {
+            } => match self.skipped.row::<ProjectView>("project", value) {
                 Some(view) => {
                     self.upsert_project(view);
                     vec![Update::Projects]
@@ -603,12 +634,12 @@ impl EnvConn {
             EventBody::Upsert {
                 kind: RecordKind::Worktree,
                 value,
-            } => match serde_json::from_value::<Worktree>(value) {
-                Ok(worktree) => {
+            } => match self.skipped.row::<Worktree>("worktree", value) {
+                Some(worktree) => {
                     self.upsert_worktree(worktree);
                     vec![Update::Projects]
                 }
-                Err(_) => Vec::new(),
+                None => Vec::new(),
             },
             EventBody::Remove {
                 kind: RecordKind::Worktree,
@@ -618,11 +649,9 @@ impl EnvConn {
                 vec![Update::Projects]
             }
             EventBody::Status { terminal, status } => {
-                match (
-                    self.terminals.iter_mut().find(|t| t.id == terminal),
-                    serde_json::from_value(status),
-                ) {
-                    (Some(info), Ok(view)) => match self.pace.offer(terminal.as_str(), now, view) {
+                let view = self.skipped.row("status", status);
+                match (self.terminals.iter_mut().find(|t| t.id == terminal), view) {
+                    (Some(info), Some(view)) => match self.pace.offer(terminal.as_str(), now, view) {
                         Offer::Apply(view) => {
                             info.status = Some(view);
                             vec![Update::Terminals]
@@ -645,7 +674,7 @@ impl EnvConn {
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
             EventBody::OpDone(done) => self.on_op_done(done),
-            EventBody::UsageChanged { readings, .. } if self.usage.set(&readings) => vec![Update::Usage],
+            EventBody::UsageChanged { readings, .. } if self.set_usage(readings.clone()) => vec![Update::Usage],
             _ => Vec::new(),
         }
     }
@@ -654,7 +683,7 @@ impl EnvConn {
     /// set moves, the records are read again (`relist`) (a terminal that left it is running, exited or `stopped`); true
     /// when the cached ones were marked resuming meanwhile.
     fn apply_core(&mut self, core: &CoreEvent, relist: bool) -> bool {
-        self.state.set_degraded(core.persistence == Persistence::Degraded);
+        self.state.set_degraded(core.persistence != Persistence::Durable);
         self.state.set_warnings(&core.warnings);
         self.state.set_safe_mode(core.safe_mode);
         if self.resuming == core.resuming {

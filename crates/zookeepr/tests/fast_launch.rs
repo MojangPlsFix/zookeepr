@@ -5,6 +5,8 @@
 //! (AC-UPG-04 on a real directory). Part of the mutation suite.
 #![cfg(unix)]
 
+#[path = "../../zookeepr-testkit/src/caps.rs"]
+mod caps;
 mod launch_home;
 
 use std::fs;
@@ -49,9 +51,9 @@ fn managed_stale_socket_is_sandbox_denied() {
 
 #[test]
 fn managed_unreadable_socket_is_sandbox_denied() {
-    // AC-CLI-05 EACCES: a live socket file with mode 000 (root bypasses the mode, so the case is skipped).
+    // AC-CLI-05 EACCES: a live socket file with mode 000.
     if is_root() {
-        return;
+        return caps::skip_without("unprivileged", "root ignores the socket's mode");
     }
     let home = Home::new(Some("core.sock"));
     let _listener = UnixListener::bind(&home.layout.socket).unwrap();
@@ -148,7 +150,7 @@ fn versioned_copy_takes_sidecars_and_fails_cleanly() {
 
     // AC-CLI-04 precondition: an unwritable core dir fails the ensure and leaves no temp dir.
     if is_root() {
-        return;
+        return caps::skip_without("unprivileged", "root writes into a 0500 core dir");
     }
     let other = source_file(&home.root, b"exe 2");
     fs::set_permissions(&home.layout.core, fs::Permissions::from_mode(0o500)).unwrap();

@@ -35,7 +35,14 @@ impl RootView {
         self.open_palette(Palette::text(Step::NewWorktree(source), ""), window, cx);
         // The local and `origin` branches (M2.P9) replace the worktrees' branches when they arrive.
         if let Some(s) = self.session.as_mut() {
-            s.envs[s.selected].worktree_branches(id);
+            let conn = &mut s.envs[s.selected];
+            // Unsent, no answer comes: a Create would be held for ever.
+            if !conn.worktree_branches(id)
+                && let Some(view) = &self.palette
+            {
+                let message = not_connected(&conn.spec.name);
+                view.update(cx, |view, cx| view.branches_failed(id, &message, cx));
+            }
         }
     }
 

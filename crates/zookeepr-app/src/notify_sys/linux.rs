@@ -147,6 +147,7 @@ mod tests {
     use std::time::Duration;
 
     use zookeepr_testkit::bus::FakeSessionBus;
+    use zookeepr_testkit::skip_without;
     use zookeepr_testkit::{PATIENCE, wait_for};
 
     use super::*;
@@ -157,9 +158,9 @@ mod tests {
     /// reports that toast, any other action or id nothing.
     #[test]
     fn notify_and_action_invoked() {
-        let Some(bus) = FakeSessionBus::start() else {
-            eprintln!("skipped: no dbus-daemon");
-            return;
+        let bus = match FakeSessionBus::start() {
+            Ok(bus) => bus,
+            Err(why) => return skip_without("dbus", &why),
         };
         let (clicked, clicks_rx) = mpsc::channel();
         let clicks: Clicks = Arc::new(move |id| {
@@ -224,9 +225,9 @@ mod tests {
     /// escaped, and capabilities are asked once. A server without it gets the text as is.
     #[test]
     fn body_markup_servers_get_escaped_bodies() {
-        let Some(bus) = FakeSessionBus::start() else {
-            eprintln!("skipped: no dbus-daemon");
-            return;
+        let bus = match FakeSessionBus::start() {
+            Ok(bus) => bus,
+            Err(why) => return skip_without("dbus", &why),
         };
         bus.set_capabilities(&["actions", "body", "body-markup"]);
         let (clicks, _rx) = clicks_channel();
@@ -256,9 +257,9 @@ mod tests {
     /// still reports the toast.
     #[test]
     fn a_click_before_the_notify_reply_is_kept() {
-        let Some(bus) = FakeSessionBus::start() else {
-            eprintln!("skipped: no dbus-daemon");
-            return;
+        let bus = match FakeSessionBus::start() {
+            Ok(bus) => bus,
+            Err(why) => return skip_without("dbus", &why),
         };
         bus.click_before_reply();
         let (clicks, clicks_rx) = clicks_channel();

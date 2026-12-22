@@ -9,19 +9,24 @@ Both gates judge the nightly run of the tagged commit SHA (`gh`, GH_TOKEN and GH
   - a completed `e2e-nightly.yml` / `mutants-nightly.yml` run of SHA that qualifies is used (newest first); otherwise a
     run still in progress is watched until it ends; with no run at all the workflow is dispatched on REF (once) and
     its run watched. Only `schedule` and `workflow_dispatch` runs count.
-  - e2e: a run qualifies when every group of REQUIRED_E2E has jobs and all of them succeeded (a matrix group is its
-    jobs `<group> (<shard>)`). A group with no job, or only skipped or cancelled jobs, has no verdict and fails the
-    gate by name; no group is ever waived (`e2e-wsl` is the WSL1 job on GitHub's runner, DECISIONS 2026-12-17). The
+  - e2e: a run qualifies when every group of REQUIRED_E2E has every job the nightly workflow declares for it (a
+    matrix group is one job `<group> (<values>)` per leg; needs `yq`) and all of them succeeded: the e2e journeys and, since DECISIONS 2026-12-22, the nightly's int, systemd, offline,
+    git and shell jobs (not `flake-hunt` or `report`). A group with a leg missing, skipped or cancelled has no
+    verdict and fails the gate by name; no group is ever waived (`e2e-wsl` is the WSL1 job on GitHub's runner,
+    DECISIONS 2026-12-17). The
     WSL2-only tests run on the user's PC (`just win-e2e-wsl2`), whose result is the git note WSL2_NOTES of SHA
     (fetched from origin): a stable tag needs a `pass` record of SHA, a pre-release without one passes with a warning
     in its release notes, and a `fail` record (or one of another commit) fails every tag. Writes DIR/e2e-report.md
     (the gate result over the nightly's report) and DIR/notes-e2e.md (its "Test report" section of the release body,
     within GitHub's body limit).
-  - mutants: a run qualifies when its artifacts hold every `mutants-shard-k` (the shard count is read from the
-    nightly workflow). They are downloaded to DIR/shards; ci/mutants-report.sh, the one place the 90 % threshold
-    lives, judges them in the next step of the job.
+  - mutants: a run qualifies when every shard job `shard (k)` succeeded (a shard with missed mutants succeeds: the
+    ratio judges them) and its artifacts hold every `mutants-shard-k` (the shard count is read from the nightly
+    workflow). They are downloaded to DIR/shards; ci/mutants-report.sh `--full-tree`, the one place the 90 %
+    threshold lives, judges them in the next step of the job and fails a shard without a readable result or a
+    successful baseline, and a run that judged no mutant.
 Exit codes: 0 gate passed, 1 gate failed, 64 usage.
 """
+import itertools
 import json
 import os
 import re
@@ -33,7 +38,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 E2E_WORKFLOW = "e2e-nightly.yml"
 MUTANTS_WORKFLOW = "mutants-nightly.yml"
-REQUIRED_E2E = ("e2e-linux-full", "e2e-windows-full", "e2e-wsl")
+REQUIRED_E2E = ("e2e-linux-full", "e2e-windows-full", "e2e-wsl", "int-linux-full", "int-windows-full",
+                "systemd-linux", "offline-guard", "git-matrix", "shell-matrix")
 # The local WSL2 run's record (ci/win.sh wsl2-record): JSON with `commit` and `result` (`pass` | `fail`).
 WSL2_NOTES = "refs/notes/e2e-wsl2"
 EVENTS = ("schedule", "workflow_dispatch")
@@ -49,8 +55,30 @@ class GateError(Exception):
 
 # ---- pure decisions ----------------------------------------------------------------------------------------------
 
-def group_state(jobs: list, group: str) -> tuple[str, str]:
-    """(state, detail) of a job group: red, pending, none (no job, or only skipped/cancelled ones) or green."""
+def matrix_legs(workflow: dict, groups: tuple) -> dict:
+    """{group: [job name]}: the job names a run of `workflow` (parsed YAML) has for each group, one per matrix leg."""
+    legs = {}
+    for group in groups:
+        job = (workflow.get("jobs") or {}).get(group)
+        if job is None:
+            raise GateError(f"{E2E_WORKFLOW}: no job `{group}`")
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if matrix is None:
+            legs[group] = [group]
+            continue
+        axes = {k: v for k, v in matrix.items() if k != "include"} if isinstance(matrix, dict) else {}
+        # `include` may only add properties to legs the lists already make; anything else would be a leg unknown here.
+        readable = bool(axes) and "exclude" not in axes and all(isinstance(v, list) for v in axes.values()) and all(
+            all(k in entry and entry[k] in v for k, v in axes.items()) for entry in matrix.get("include") or [])
+        if not readable:
+            raise GateError(f"{E2E_WORKFLOW}: cannot read the matrix of `{group}`")
+        legs[group] = [f"{group} ({', '.join(map(str, leg))})" for leg in itertools.product(*axes.values())]
+    return legs
+
+
+def group_state(jobs: list, group: str, expected: list) -> tuple[str, str]:
+    """(state, detail) of a job group: red, pending, none (a job of `expected` missing, skipped or cancelled) or
+    green."""
     mine = [j for j in jobs if j.get("name") == group or str(j.get("name", "")).startswith(group + " (")]
     if not mine:
         return "none", "no job in the run, so no verdict"
@@ -60,17 +88,20 @@ def group_state(jobs: list, group: str) -> tuple[str, str]:
     pending = [j["name"] for j in mine if j.get("status") != "completed"]
     if pending:
         return "pending", "not finished: " + ", ".join(sorted(pending))
+    missing = [name for name in expected if name not in {j["name"] for j in mine}]
+    if missing:
+        return "none", "no verdict, no job in the run for: " + ", ".join(missing)
     unverified = [f'{j["name"]} ({j.get("conclusion")})' for j in mine if j.get("conclusion") != "success"]
     if unverified:
         return "none", "no verdict, not run to the end: " + ", ".join(sorted(unverified))
     return "green", f"{len(mine)} job(s) succeeded"
 
 
-def judge_e2e(jobs: list) -> dict:
+def judge_e2e(jobs: list, legs: dict) -> dict:
     """{"ok", "groups": {name: (state, detail)}, "problems": [str]} for one nightly run's jobs."""
     groups, problems = {}, []
     for group in REQUIRED_E2E:
-        state, detail = group_state(jobs, group)
+        state, detail = group_state(jobs, group, legs[group])
         groups[group] = (state, detail)
         if state != "green":
             problems.append(f"{group}: {detail}")
@@ -163,8 +194,17 @@ def shard_count(workflow_text: str) -> int:
     return int(counts.pop())
 
 
-def complete_shards(artifact_names: list, shards: int) -> bool:
-    return {f"mutants-shard-{k}" for k in range(shards)} <= set(artifact_names)
+def judge_mutants(jobs: list, artifact_names: list, shards: int) -> dict:
+    """{"ok", "problems": [str]} for one nightly mutation run: every shard job succeeded and uploaded its results."""
+    problems = []
+    for k in range(shards):
+        state, detail = group_state(jobs, f"shard ({k})", [f"shard ({k})"])
+        if state != "green":
+            problems.append(f"shard ({k}): {detail}")
+    missing = [f"mutants-shard-{k}" for k in range(shards) if f"mutants-shard-{k}" not in artifact_names]
+    if missing:
+        problems.append("no artifact: " + ", ".join(missing))
+    return {"ok": not problems, "problems": problems}
 
 
 # ---- gh ------------------------------------------------------------------------------------------------------------
@@ -183,6 +223,15 @@ def list_runs(workflow: str, sha: str) -> list:
 
 def run_jobs(run_id: int) -> list:
     return json.loads(gh("run", "view", str(run_id), "--json", "jobs"))["jobs"]
+
+
+def load_workflow(name: str) -> dict:
+    """The parsed workflow of the checked-out (tagged) commit."""
+    path = ROOT / ".github/workflows" / name
+    done = subprocess.run(["yq", "-o=json", ".", str(path)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise GateError(f"yq {name}: {done.stderr.strip()}")
+    return json.loads(done.stdout)
 
 
 def run_artifacts(run_id: int) -> list:
@@ -233,11 +282,13 @@ def wsl2_record(sha: str) -> str | None:
 
 
 def gate_e2e(sha: str, ref: str, prerelease: bool, out: Path, evidence_url: str) -> int:
-    def judge(run):
-        return judge_e2e(run_jobs(run["databaseId"]))
-
     wsl2 = judge_wsl2(wsl2_record(sha), sha, prerelease)
     try:
+        legs = matrix_legs(load_workflow(E2E_WORKFLOW), REQUIRED_E2E)
+
+        def judge(run):
+            return judge_e2e(run_jobs(run["databaseId"]), legs)
+
         run, verdict = acquire(E2E_WORKFLOW, sha, ref, judge)
         out.mkdir(parents=True, exist_ok=True)
         gh("run", "download", str(run["databaseId"]), "--name", "e2e-report", "--dir", str(out / "nightly"))
@@ -261,9 +312,7 @@ def gate_mutants(sha: str, ref: str, out: Path) -> int:
     shards = shard_count((ROOT / ".github/workflows" / MUTANTS_WORKFLOW).read_text())
 
     def judge(run):
-        have = run_artifacts(run["databaseId"])
-        ok = complete_shards(have, shards)
-        return {"ok": ok, "problems": [] if ok else [f"artifacts {sorted(have)} lack some of the {shards} mutants-shard-k"]}
+        return judge_mutants(run_jobs(run["databaseId"]), run_artifacts(run["databaseId"]), shards)
 
     try:
         run, _ = acquire(MUTANTS_WORKFLOW, sha, ref, judge)
@@ -287,23 +336,36 @@ def selftest() -> int:
     def job(name, conclusion="success", status="completed"):
         return {"name": name, "status": status, "conclusion": conclusion}
 
-    full = [job("e2e-linux-full (1)"), job("e2e-linux-full (2)"), job("e2e-windows-full"), job("e2e-wsl")]
-    check(judge_e2e(full)["ok"], "all green passes")
-    # a shard failing, or any shard not finishing, is red/pending for the group
-    red = [job("e2e-linux-full (1)"), job("e2e-linux-full (2)", "failure"), job("e2e-windows-full"), job("e2e-wsl")]
-    v = judge_e2e(red)
-    check(not v["ok"] and v["problems"] == ["e2e-linux-full: failed: e2e-linux-full (2)"], f"red shard: {v}")
-    check(group_state([job("e2e-linux-full (1)", None, "in_progress")], "e2e-linux-full")[0] == "pending", "pending")
-    check(group_state([job("e2e-linux-fullish")], "e2e-linux-full")[0] == "none", "a group is not a name prefix")
-    check(group_state([job("e2e-linux-full (1)", "skipped")], "e2e-linux-full")[0] == "none", "skipped has no verdict")
-    # every group is required on every tag: the WSL1 job too
-    no_wsl = full[:3]
-    v = judge_e2e(no_wsl)
-    check(not v["ok"] and v["problems"] == ["e2e-wsl: no job in the run, so no verdict"], f"no wsl: {v}")
-    for conclusion in ("skipped", "cancelled", "failure", "timed_out"):
-        check(not judge_e2e(full[:3] + [job("e2e-wsl", conclusion)])["ok"], f"wsl {conclusion}")
-    check(not judge_e2e(full[:2] + [job("e2e-wsl")])["ok"], "windows absent fails")
-    check(not judge_e2e([job("e2e-windows-full"), job("e2e-wsl")])["ok"], "linux absent fails")
+    # the legs are what the nightly workflow declares; `include` only adds properties to them
+    legs = matrix_legs(load_workflow(E2E_WORKFLOW), REQUIRED_E2E)
+    check(legs["e2e-wsl"] == ["e2e-wsl"] and len(legs["int-linux-full"]) > 1, f"legs: {legs}")
+    two = {"matrix": {"a": [1, 2], "b": ["x"], "include": [{"a": 1, "b": "x", "extra": "e"}]}}
+    check(matrix_legs({"jobs": {"g": {"strategy": two}}}, ("g",)) == {"g": ["g (1, x)", "g (2, x)"]}, "two axes")
+    for matrix in ({"include": [{"a": 1}]}, {"a": [1], "include": [{"a": 2}]}, {"a": [1], "exclude": []},
+                   "${{ fromJSON(needs.plan.outputs.matrix) }}"):
+        try:
+            matrix_legs({"jobs": {"g": {"strategy": {"matrix": matrix}}}}, ("g",))
+            check(False, f"an unreadable matrix must fail: {matrix}")
+        except GateError:
+            pass
+    full = [job(name) for names in legs.values() for name in names]
+    check(judge_e2e(full, legs)["ok"], "all green passes")
+    # every leg of every group is required, and green; flake-hunt and report are not
+    for group, names in legs.items():
+        for name in names:
+            rest = [j for j in full if j["name"] != name]
+            v = judge_e2e(rest, legs)
+            want = (f"{group}: no job in the run, so no verdict" if len(names) == 1
+                    else f"{group}: no verdict, no job in the run for: {name}")
+            check(v["problems"] == [want], f"{name} absent: {v}")
+            v = judge_e2e(rest + [job(name, "failure")], legs)
+            check(v["problems"] == [f"{group}: failed: {name}"], f"{name} red: {v}")
+            for conclusion in ("skipped", "cancelled", "timed_out"):
+                check(not judge_e2e(rest + [job(name, conclusion)], legs)["ok"], f"{name} {conclusion}")
+    check(judge_e2e(full + [job("flake-hunt (1)", "failure"), job("report", "failure")], legs)["ok"], "flake, report")
+    one = ["g (1)"]
+    check(group_state([job("g (1)", None, "in_progress")], "g", one)[0] == "pending", "pending")
+    check(group_state([job("gish")], "g", ["g"])[0] == "none", "a group is not a name prefix")
     # the local WSL2 record: needed by a stable tag, waived on a pre-release, a failure or another commit fails both
     passed = json.dumps({"commit": "s1", "result": "pass", "finished": "t", "host": "PC"})
     check(judge_wsl2(passed, "s1", False) == {"ok": True, "state": "green", "detail": "passed t on PC"}, "pass record")
@@ -364,12 +426,12 @@ def selftest() -> int:
     check(truncate_report("short\n", 1000, "URL") == "short\n", "short text is kept")
     notes = e2e_notes("## e2e-gate: passed\n", text, "URL")
     check(len(notes) <= NOTES_LIMIT and notes.startswith("### Test report\n\n#### e2e-gate: passed"), "notes shape and limit")
-    head = e2e_header("abc", run(2), judge_e2e(full), judge_wsl2(None, "abc", True), True)
+    head = e2e_header("abc", run(2), judge_e2e(full, legs), judge_wsl2(None, "abc", True), True)
     check("WARNING: the WSL2-only tests were not run" in head and "| waived |" in head, f"waiver text: {head}")
     check(head.startswith("## e2e-gate: passed"), f"a waived record passes an alpha: {head}")
-    green = e2e_header("abc", run(2), judge_e2e(full), judge_wsl2(passed.replace("s1", "abc"), "abc", False), False)
+    green = e2e_header("abc", run(2), judge_e2e(full, legs), judge_wsl2(passed.replace("s1", "abc"), "abc", False), False)
     check("WARNING" not in green and green.startswith("## e2e-gate: passed"), f"no warning with a record: {green}")
-    check(e2e_header("abc", run(2), judge_e2e(full), judge_wsl2(None, "abc", False), False).startswith(
+    check(e2e_header("abc", run(2), judge_e2e(full, legs), judge_wsl2(None, "abc", False), False).startswith(
         "## e2e-gate: FAILED"), "a stable tag without a record fails")
 
     # mutants
@@ -381,10 +443,19 @@ def selftest() -> int:
             check(False, "shard count must be unambiguous")
         except GateError:
             pass
-    names = [f"mutants-shard-{k}" for k in range(8)]
-    check(complete_shards(names + ["mutants-report"], 8), "all shards")
-    check(not complete_shards(names[:7] + ["mutants-report"], 8), "a missing shard")
-    check(not complete_shards(names, 9), "more shards than artifacts")
+    names = [f"mutants-shard-{k}" for k in range(8)] + ["mutants-report"]
+    shards = [job(f"shard ({k})") for k in range(8)]
+    # the report job (red below 90 %) and the canary do not decide whether the run counts: the gate judges the ratio
+    others = [job("report", "failure"), job("mutants-canary", "failure")]
+    check(judge_mutants(shards + others, names, 8)["ok"], "all shards")
+    for conclusion in ("failure", "timed_out", "cancelled", "skipped"):
+        v = judge_mutants(shards[:7] + [job("shard (7)", conclusion)] + others, names, 8)
+        check(not v["ok"] and v["problems"][0].startswith("shard (7): "), f"a shard job {conclusion}: {v}")
+    v = judge_mutants(shards[:7] + others, names, 8)
+    check(v["problems"] == ["shard (7): no job in the run, so no verdict"], f"a missing shard job: {v}")
+    v = judge_mutants(shards + others, names[:3] + names[4:], 8)
+    check(v["problems"] == ["no artifact: mutants-shard-3"], f"a missing shard artifact: {v}")
+    check(not judge_mutants(shards, names, 9)["ok"], "more shards than jobs and artifacts")
 
     for f in failures:
         print(f"release-gate selftest: FAIL: {f}", file=sys.stderr)

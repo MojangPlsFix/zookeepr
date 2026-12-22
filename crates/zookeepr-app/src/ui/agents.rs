@@ -383,7 +383,7 @@ impl AttentionView {
             .font(ui_font(400))
             .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
             .child(line)
-            .children(msg.map(|msg| under_lead(ATT_LEAD, ATT_COLUMN_GAP).child(msg)))
+            .children(msg.map(|msg| under_lead(ATT_LEAD).child(msg)))
             .hover(|d| d.bg(theme::FILL_HOVER))
             .when(focused && window.last_input_was_keyboard(), |d| {
                 d.child(outline(window))
@@ -403,9 +403,13 @@ impl AttentionView {
     }
 }
 
-/// A row whose content starts after an empty `lead` px column and a `gap` (a message under its label).
-fn under_lead(lead: f32, gap: f32) -> gpui::Div {
-    div().flex().gap(px(gap)).min_w_0().child(div().flex_none().w(px(lead)))
+/// A row whose content starts after an empty `lead` px column and its gap (a message under its label).
+fn under_lead(lead: f32) -> gpui::Div {
+    div()
+        .flex()
+        .gap(px(ATT_COLUMN_GAP))
+        .min_w_0()
+        .child(div().flex_none().w(px(lead)))
 }
 
 /// The 1 px inset `muted` keyboard outline (R3).

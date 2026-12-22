@@ -3,7 +3,7 @@
 //! has not passed), then launched by the schedule ([`crate::resume::sched`]) on a launch thread the timer wakes;
 //! exits, output and user ends come back through [`Watch`]. `core.resume_all` leaves safe mode and resumes what it
 //! held back; `terminal.resume` starts one agent now. Every planner and launch round runs under one lock, and a
-//! plan commits only the records still in the state it read them in.
+//! plan commits in one write, only the records still in the version it read them in.
 //!
 //! The terminals waiting to come back are kept in the hub: they are the daemon's pending work (idle exit,
 //! `restart_if_idle`; until the plan, the lost records are) and the `core` banner's `resuming` in every snapshot and
@@ -25,8 +25,9 @@ use zookeepr_proto::terminal::command_note;
 use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
+use crate::agent::harness::{Harness, Unrecorded};
 use crate::agent::launch::Kind;
-use crate::agent::sys::Request;
+use crate::agent::sys::{Request, launch_settings};
 use crate::core::info::DaemonInfo;
 use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
 use crate::resume::program::Proc;
@@ -92,6 +93,7 @@ impl World for Real<'_> {
             return None;
         }
         Some(Reported {
+            root: programs.root?,
             owner: record.owner,
             argv: record.argv.clone(),
             cwd: record.reported_cwd.clone(),
@@ -178,7 +180,8 @@ impl Resumer {
     /// queued (shells first, then agents `[resume] max_parallel_agents` at a time).
     pub(crate) fn start(&self, shared: &Shared, safe_mode: bool) {
         let (settings, _) = shared.prefs_now();
-        *lock(&self.sched) = Sched::new(settings.resume.max_parallel_agents);
+        // Not a new schedule: an adopted agent that had quit cleanly may wait for its shell in this one already.
+        lock(&self.sched).set_max_agents(settings.resume.max_parallel_agents);
         self.hub.set_safe_mode(safe_mode);
         let gate = if safe_mode {
             Gate::SafeMode
@@ -216,21 +219,15 @@ impl Resumer {
         self.begin(shared, Gate::Resume, true)
     }
 
-    /// Plans the records under `gate`, commits every stop and `pending` in one durable write, then queues, arms and
-    /// publishes the banner. At the daemon start a retry whose recorded delay has not passed is `backoff` until
+    /// Plans the records under `gate`, commits every stop, `pending` and forgotten hand-typed agent in one durable
+    /// write ([`plan::Plan::commit`]), then queues, arms and publishes the banner. At the daemon start a retry whose recorded delay has not passed is `backoff` until
     /// then; `by_user` (`core.resume_all`) also takes `stopped{safe_mode}` terminals, starts every one now and,
     /// once the plan is committed, leaves safe mode. A record that changed since it was read (a `terminal.resume`,
-    /// a stop or a close came first) keeps its newer state and is not queued.
+    /// a stop or a close came first) keeps its newer version and is not queued.
     fn begin(&self, shared: &Shared, gate: Gate, by_user: bool) -> Result<Vec<TerminalId>, ErrorBody> {
         let _round = lock(&self.launching);
         let records = shared.projects.terminals();
         let plan = plan::plan(&records, gate, by_user, &Real::of(shared));
-        // Dropped before any of them is launched, so the launch round decides each as a plain shell.
-        for id in &plan.forget {
-            if let Err(err) = shared.projects.update(id, &mut |stored| stored.typed_agent = None) {
-                tracing::error!(terminal = %id, error = %err.message, "cannot drop a hand-typed agent");
-            }
-        }
         // One reading of both clocks: a deferred retry is due at its recorded time, however late it is scheduled.
         let (wall, mono) = (self.clock.wall_ms(), self.clock.mono_ms());
         let wait = |id: &TerminalId| {
@@ -241,12 +238,12 @@ impl Resumer {
                 .filter(|_| !by_user)
         };
         let mut taken = Vec::new();
-        let committed = shared.projects.set_states(|rec| {
-            let next = plan.commit(&records, rec, |id| wait(id).is_some());
-            if matches!(next, Some(TermState::Pending | TermState::Backoff)) {
+        let committed = shared.projects.update_all(|rec| {
+            let committed = plan.commit(&records, rec, |id| wait(id).is_some());
+            if committed && matches!(rec.state, TermState::Pending | TermState::Backoff) {
                 taken.push(rec.id.clone());
             }
-            next
+            committed
         });
         if let Err(err) = committed {
             self.sync(&lock(&self.sched), true);
@@ -455,12 +452,14 @@ impl Resumer {
                 return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {reason}")));
             }
         };
-        let taken = plan::guess_taken(&records, &rec).then(|| {
-            format!(
-                "another Codex terminal in {} already resumes its latest session",
+        let taken = match &rec.kind {
+            TermKind::Agent { harness, .. } if plan::guess_taken(&records, &rec) => Some(format!(
+                "another {} terminal in {} already resumes its latest session",
+                Harness::from_key(harness).map_or(harness.as_str(), |h| h.name()),
                 rec.worktree.as_str()
-            )
-        });
+            )),
+            _ => None,
+        };
         let vet = |respawn: &Respawn| match &taken {
             Some(why) if matches!(respawn, Respawn::Agent { session: None, .. }) => {
                 Err(ErrorBody::new(ErrorCode::Conflict, why.clone()))
@@ -492,23 +491,15 @@ impl Resumer {
             Respawn::Shell { cwd } => (cwd, Vec::new(), None),
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
-                let available = if harness == crate::agent::harness::Harness::Claude {
-                    rec.typed_agent.as_ref().is_some_and(|typed| {
-                        if let Some(path) = &typed.path {
-                            std::path::Path::new(path).is_file()
-                        } else {
-                            shared
-                                .hooks
-                                .claude_dir()
-                                .and_then(|dir| {
-                                    crate::agent::harness::session_file(harness, &dir, &cwd, &typed.session_id)
-                                })
-                                .is_some_and(|file| file.is_file())
-                        }
-                    })
-                } else {
-                    true
-                };
+                // A session whose transcript is gone has nothing to resume: the shell forgets it.
+                let available = !harness.missing_transcript_is_fresh()
+                    || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
+                        Some(path) => std::path::Path::new(path).is_file(),
+                        None => shared
+                            .hooks
+                            .transcript(harness, &cwd, &typed.session_id)
+                            .is_some_and(|file| file.is_file()),
+                    });
                 run.inside = available
                     .then(|| shared.agents.typed_resume(harness, argv))
                     .flatten()
@@ -547,22 +538,19 @@ impl Resumer {
             }
             Respawn::Agent { harness, session, cwd } => {
                 let on_disk = session.as_deref().and_then(|id| {
-                    let dir = shared.hooks.claude_dir()?;
-                    let file = crate::agent::harness::session_file(harness, &dir, &cwd, id)?;
+                    let file = shared.hooks.transcript(harness, &cwd, id)?;
                     match file.metadata() {
                         Ok(metadata) => Some(metadata.is_file()),
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(false),
                         Err(_) => None,
                     }
                 });
-                let kind = if harness == crate::agent::harness::Harness::Claude && session.is_none() {
+                let kind = if harness.unrecorded() == Unrecorded::Fresh && session.is_none() {
                     Kind::New { prompt: None }
                 } else {
                     plan::agent_start(session.as_deref(), on_disk)
                 };
-                let injected = (harness == crate::agent::harness::Harness::Claude)
-                    .then(|| crate::usage::claude_settings(&settings.usage.claude, Some(cwd.as_str())))
-                    .flatten();
+                let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,
@@ -570,7 +558,7 @@ impl Resumer {
                     settings: injected.as_deref(),
                     extra: &[],
                 })?;
-                if session.is_none() && harness == crate::agent::harness::Harness::Codex {
+                if session.is_none() && harness.unrecorded() == Unrecorded::Latest {
                     rec.session_ambiguous = true;
                 }
                 if let (Kind::New { .. }, Some(id)) = (kind, &launch.session_id) {
@@ -651,3 +639,7 @@ impl Watch for Resumer {
         self.change(|sched| sched.queue([id.clone()], []));
     }
 }
+
+#[cfg(test)]
+#[path = "resumer_tests.rs"]
+mod tests;

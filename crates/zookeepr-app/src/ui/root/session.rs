@@ -15,19 +15,19 @@ use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
 use super::{
-    DEFAULT_GRID, RootView, Session, TAB_UPDATE_IDS, TabUpdates, UiZoom, bind_text_keys, close_exited, discovered,
-    record_stop, to_u16,
+    DEFAULT_GRID, RootView, Session, TAB_UPDATE_IDS, TabUpdates, UiZoom, bind_text_keys, discovered, record_stop,
+    to_u16,
 };
-use crate::conn::env::{EnvConn, EnvSpec, Update, display};
+use crate::conn::env::{EnvConn, EnvSpec, Update};
 use crate::conn::{Inbox, Incoming};
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
 use crate::ui::tabs::Tabs;
 use crate::ui::window::AppConfig;
-use crate::ui::{actions, titlebar};
+use crate::ui::{actions, theme, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
-use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
+use crate::vm::rail::{Distro, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
 use crate::vm::session::focus_worktree;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
@@ -215,7 +215,7 @@ impl RootView {
         let conns: Vec<EnvConn> = envs
             .into_iter()
             .enumerate()
-            .map(|(i, spec)| EnvConn::new(i, spec, settings.clone(), display(cell, DEFAULT_GRID)))
+            .map(|(i, spec)| EnvConn::new(i, spec, settings.clone(), theme::display(cell, DEFAULT_GRID)))
             .collect();
         let tab_wire = Rc::new(RefCell::new(None));
         let requests = TabUpdates {
@@ -248,7 +248,6 @@ impl RootView {
             fallback: None,
             activations: 0,
             quit: None,
-            closing: Vec::new(),
             linked,
             pending: PendingTabs::default(),
             snapshots: None,
@@ -295,8 +294,12 @@ impl RootView {
                 name: distro.name.clone(),
                 launch: None,
             };
-            s.envs
-                .push(EnvConn::new(s.envs.len(), spec, settings, display(cell, DEFAULT_GRID)));
+            s.envs.push(EnvConn::new(
+                s.envs.len(),
+                spec,
+                settings,
+                theme::display(cell, DEFAULT_GRID),
+            ));
             s.retry.push(None);
             s.linked.push(env_chooser::connects(distro.state, false));
             s.stale.push(false);
@@ -327,6 +330,7 @@ impl RootView {
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_distro_envs(cx);
         self.open_snapshots(known, cx);
+        self.follow_hidden(cx);
         self.refresh_rail(cx);
         cx.notify();
     }
@@ -372,15 +376,7 @@ impl RootView {
                     this.schedule_retry(env, cx);
                     return;
                 }
-                tracing::info!("{name} stopped; it starts again only when started from the app");
-                if cx.has_global::<AppConfig>() {
-                    cx.global_mut::<AppConfig>().set_distro_state(&name, EnvState::Stopped);
-                }
-                if let Some(s) = this.session.as_mut() {
-                    s.linked[env] = false;
-                }
-                this.refresh_rail(cx);
-                cx.notify();
+                this.distro_stopped(env, &name, cx);
             });
         }));
     }
@@ -459,7 +455,7 @@ impl RootView {
             }
             Update::StatusDue(due) => self.arm_status_release(env, due, cx),
             Update::Terminals => {
-                close_exited(s, env);
+                s.envs[env].close_exited();
                 self.lists_changed(env, false, cx);
                 // Status events arrive as terminal changes: the rail badges and the window title follow
                 // (AC-RAIL-07, AC-TRAY-23).
@@ -580,6 +576,11 @@ impl RootView {
                     self.decide_close(&id, window, cx);
                 }
             }
+            Update::CloseRefused(id) => {
+                if selected {
+                    self.ask_refused_close(&id, window, cx);
+                }
+            }
             Update::Skill { call, result } => self.skills_answer(env, call, result, cx),
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
@@ -668,19 +669,19 @@ impl RootView {
     pub(super) fn refresh_rail(&mut self, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_ref() else { return };
-        let state = |id: &str, discovered: EnvState| {
+        let state = |id: &str| {
             let i = s.envs.iter().position(|e| e.spec.id == id)?;
-            Some(env_chooser::env_state(discovered, s.envs[i].state.phase(), s.linked[i]))
+            Some(env_chooser::env_state(s.envs[i].state.phase(), s.linked[i]))
         };
         let config = cx.try_global::<AppConfig>();
         let input = RailInput {
-            native: state(NATIVE_ID, EnvState::Connected),
+            native: state(NATIVE_ID),
             distros: config.map_or_else(Vec::new, |c| {
                 c.distros()
                     .iter()
                     .map(|d| Distro {
                         name: d.name.clone(),
-                        state: state(&wsl_env_id(&d.name), d.state).unwrap_or(d.state),
+                        state: state(&wsl_env_id(&d.name)).unwrap_or(d.state),
                         guid: d.guid.clone(),
                     })
                     .collect()
