@@ -44,17 +44,17 @@ use crate::{
         rail::Tone,
         status as status_vm,
         tabs::{
-            ADD_BUTTON, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT,
-            COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL, Move, RenamePrompt, Scroll, Span,
-            StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
-            TOOLTIP_SHOW_PANEL, TabRequests, TabStrip, label_width,
+            ADD_BUTTON, CAPTION_NAMES, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT,
+            COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL,
+            Move, RenamePrompt, Scroll, Span, StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE,
+            TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL, TabRequests, TabStrip, label_width,
         },
         zoom_indicator,
     },
 };
 
 pub use crate::vm::tabs::TabsEvent;
-use tooltip::{StripTooltip, tab_tooltip};
+use tooltip::tab_tooltip;
 pub(crate) use tooltip::{note_tooltip, tooltip};
 
 mod tooltip;
@@ -640,21 +640,19 @@ impl Render for Tabs {
         let zoom_label = zoom_text.map(|text| self.zoom_label(&text, height, title_size, window, cx));
         let drag = ui_id(self.caption.region(div().size_full(), chrome), "tabs.drag").into_any_element();
         let caption: Vec<AnyElement> = if chrome.caption_buttons() {
-            let tooltips = TabStrip::caption_tooltips();
             [
                 (Hit::Min, Icon::Minimize),
                 (Hit::Max, Icon::Maximize),
                 (Hit::Close, Icon::WindowClose),
             ]
             .into_iter()
-            .zip(tooltips)
+            .zip(CAPTION_NAMES)
             .zip(self.caption_focus.clone())
-            .map(|(((hit, glyph), tip), handle)| {
+            .map(|(((hit, glyph), name), handle)| {
                 let weak = cx.entity().downgrade();
                 let key = titlebar::caption_key(hit);
                 let id = SharedString::from(format!("tabs.ctl:{key}"));
                 let focused = handle.is_focused(window);
-                let name = tip.title.clone();
                 let button = titlebar::caption_button(hit, glyph, chrome, height, move |_, cx| {
                     let _ = weak.update(cx, |_, cx| cx.emit(TabsEvent::CloseWindow));
                 })
@@ -677,8 +675,7 @@ impl Render for Tabs {
                         Hit::Max => window.zoom_window(),
                         _ => cx.emit(TabsEvent::CloseWindow),
                     }
-                }))
-                .tooltip(move |_, cx| cx.new(|_| StripTooltip(tip.clone(), None)).into());
+                }));
                 ui_focus_id(keep_focus(button), id, focused).into_any_element()
             })
             .collect()

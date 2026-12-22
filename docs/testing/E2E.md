@@ -857,7 +857,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   2. **The list.** A click on the count lists the four and takes the count away. Each report is an address of at most 2000 bytes; no row or address holds a planted word (AC-ERR-04 to AC-ERR-06).
   3. **Again.** The app is killed, the core stopped, the files damaged again: the four now count 2 and the crash of the app is a fifth (AC-ERR-02, AC-ERR-05).
   4. **The CLI.** `zookeepr errors` gives each with its log lines; its text, its JSON and both files hold no planted word (AC-ERR-03, AC-ERR-04).
-  5. **Clear.** `zookeepr errors --clear` empties the list and the one open in the window (AC-ERR-03).
+  5. **Clear.** `zookeepr errors --clear` empties the list and the one open in the window, opened from the settings page (AC-ERR-03, AC-ERR-05).
 - **ACs:** AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06.
 
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)

@@ -56,9 +56,9 @@ pub const TOOLTIP_NEW_TAB: &str = "New tab  Ctrl+Shift+T";
 pub const TOOLTIP_SHOW_PANEL: &str = "Show panel  Ctrl+Shift+B";
 /// `panel.head.hide` (AC-PANEL-02); the panel head shares the strip's toggle glyph.
 pub const TOOLTIP_HIDE_PANEL: &str = "Hide panel  Ctrl+Shift+B";
-pub const TOOLTIP_MINIMIZE: &str = "Minimize";
-pub const TOOLTIP_MAXIMIZE: &str = "Maximize";
-pub const TOOLTIP_CLOSE: &str = "Close";
+/// The caption buttons' accessible names, minimize to close. They have no tooltip: over maximize Windows opens its snap
+/// layouts there.
+pub const CAPTION_NAMES: [&str; 3] = ["Minimize", "Maximize", "Close"];
 /// `copy.palette_rename_tab_path`: the palette step of `tab.rename` (AC-TABS-23).
 pub const RENAME_TAB_PATH: &str = "Rename tab ›";
 
@@ -842,14 +842,6 @@ impl TabStrip {
     /// `+` and `tab.new`: create at once or open the chooser, preselecting the last-used kind.
     pub fn new_tab(&self) -> Option<TabsEvent> {
         Chooser::new(self.chooser.clone(), self.last_used).map(Chooser::open)
-    }
-
-    /// The caption buttons' tooltips, minimize to close.
-    pub fn caption_tooltips() -> [Tooltip; 3] {
-        [TOOLTIP_MINIMIZE, TOOLTIP_MAXIMIZE, TOOLTIP_CLOSE].map(|title| Tooltip {
-            title: title.to_string(),
-            note: None,
-        })
     }
 }
 
