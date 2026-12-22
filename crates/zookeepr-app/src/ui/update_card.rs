@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::ui::theme::Hairlines as _;
-use crate::ui::usage_popover::{LEFT, PADDING, SECTION_GAP, USAGE_WIDTH as WIDTH, WINDOW_GAP as POINT_GAP};
+use crate::ui::usage_popover::{LEFT, PADDING, SECTION_GAP, USAGE_WIDTH as WIDTH, WINDOW_GAP};
 use crate::ui::{
     fonts::{mono_font, ui_font},
     test_ids::{ui_focus_id, ui_id},
@@ -155,7 +155,7 @@ impl UpdateCard {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(POINT_GAP))
+            .gap(px(WINDOW_GAP))
             .text_size(px(TEXT_SIZE))
             .line_height(px(LINE_HEIGHT))
             .children(points)
