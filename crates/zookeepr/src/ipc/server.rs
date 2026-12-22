@@ -604,6 +604,11 @@ impl Server {
         Arc::clone(&self.shared.holds)
     }
 
+    /// Tells the app about newly kept errors from now on.
+    pub fn tell_errors(&self) {
+        crate::errors::tell(Arc::clone(&self.shared.hub));
+    }
+
     /// Registers the usage providers this daemon runs (the credential roots of its layout).
     pub fn register_usage(&self, providers: crate::usage::provider::Providers) {
         self.shared.usage.register(providers);

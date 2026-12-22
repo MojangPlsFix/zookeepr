@@ -15,6 +15,8 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 
+use crate::errors::KeepLayer;
+
 /// The daemon log file inside the state dir.
 pub const LOG_FILE: &str = "core.log";
 /// The single rotated generation.
@@ -165,23 +167,24 @@ impl std::fmt::Display for LogError {
 impl std::error::Error for LogError {}
 
 /// Daemon logging: `<state_dir>/core.log` (rotated), `ZOOKEEPR_LOG` over an `info` default, panic hook.
-pub fn init_daemon(state_dir: &Path) -> Result<(), LogError> {
+/// Its errors go to `keep` too.
+pub fn init_daemon(state_dir: &Path, keep: Option<KeepLayer>) -> Result<(), LogError> {
     let file = RotatingFile::open(state_dir).map_err(LogError::Io)?;
-    init(file, DAEMON_DEFAULT)
+    init(file, DAEMON_DEFAULT, keep)
 }
 
 /// CLI logging: stderr only, `ZOOKEEPR_LOG` over a `warn` default, panic hook. Never opens a file.
 pub fn init_cli() -> Result<(), LogError> {
-    init(io::stderr, CLI_DEFAULT)
+    init(io::stderr, CLI_DEFAULT, None)
 }
 
-fn init<W>(writer: W, default: LevelFilter) -> Result<(), LogError>
+fn init<W>(writer: W, default: LevelFilter, keep: Option<KeepLayer>) -> Result<(), LogError>
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
     let spec = std::env::var(FILTER_VAR).ok();
     let (filter, rejected) = parse_filter(spec.as_deref(), default);
-    tracing::subscriber::set_global_default(subscriber(writer, filter)).map_err(|_| LogError::AlreadySet)?;
+    tracing::subscriber::set_global_default(subscriber(writer, filter).with(keep)).map_err(|_| LogError::AlreadySet)?;
     install_panic_hook();
     if let Some(value) = rejected {
         tracing::warn!("ignoring invalid {FILTER_VAR}={value:?}; using {default}");
@@ -204,6 +207,7 @@ pub fn install_panic_hook() {
             "panicked: {}",
             panic_message(info.payload()),
         );
+        crate::errors::flush();
     }));
 }
 

@@ -408,6 +408,21 @@ fn terminal_methods_decode_their_params_for_the_registry() {
 }
 
 #[test]
+fn error_methods_decode() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let errors = |id, op| Action::Errors { id, op };
+    assert_eq!(h.request(2, "errors.list", json!({})), errors(2, ErrorsOp::List));
+    assert_eq!(h.request(3, "errors.clear", json!({})), errors(3, ErrorsOp::Clear));
+    assert_eq!(
+        h.request(4, "errors.app", json!({"errors": []})),
+        errors(4, ErrorsOp::App(Default::default()))
+    );
+    let e = err(&h.request(5, "errors.app", json!({"errors": 1})), 5);
+    assert_eq!(e.code, ErrorCode::BadRequest);
+}
+
+#[test]
 fn skill_methods_decode_their_target() {
     use zookeepr_proto::skill::SkillTarget::{Agents, Claude};
 

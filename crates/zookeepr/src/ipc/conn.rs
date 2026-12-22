@@ -486,6 +486,9 @@ fn perform(
             result(request, crate::skill::sys::perform(op))
         }),
         Action::Usage { id: request, op } => shared.usage_op((id, request), op, queue),
+        Action::Errors { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
+            result(request, crate::errors::perform(op, &shared.hub))
+        }),
         Action::SessionReport { id: request, report } => reply(
             queue,
             result(

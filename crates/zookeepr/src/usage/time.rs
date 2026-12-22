@@ -25,6 +25,23 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// `ms` as `2025-01-31 12:00 UTC`.
+pub fn fmt_utc(ms: u64) -> String {
+    let minutes = i64::try_from(ms / 60_000).unwrap_or(i64::MAX);
+    let (days, minute) = (minutes / 1440, minutes % 1440);
+    // Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year}-{month:02}-{day:02} {:02}:{:02} UTC", minute / 60, minute % 60)
+}
+
 fn days_in_month(year: i64, month: i64) -> i64 {
     match month {
         2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
@@ -193,6 +210,25 @@ mod tests {
             parse_iso_ms("2024-12-31T23:59:60Z"),
             parse_iso_ms("2025-01-01T00:00:00Z")
         );
+    }
+
+    #[test]
+    fn a_time_is_written_as_it_is_read() {
+        for text in [
+            "1970-01-01 00:00",
+            "1999-12-31 23:59",
+            "2000-02-29 07:05",
+            "2000-03-01 00:00",
+            "2025-01-31 12:00",
+            "2026-12-22 14:03",
+            "2100-02-28 23:59",
+            "2100-03-01 00:00",
+            "2400-12-31 01:00",
+        ] {
+            let ms = u64::try_from(parse_iso_ms(text).unwrap()).unwrap();
+            assert_eq!(fmt_utc(ms), format!("{text} UTC"));
+            assert_eq!(fmt_utc(ms + 59_999), format!("{text} UTC"));
+        }
     }
 
     #[test]

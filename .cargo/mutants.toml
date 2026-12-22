@@ -21,6 +21,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/store/**/*.rs",     # recovery table, migration ladder, debounce, publish sequencing
   "crates/zookeepr/src/env/**/*.rs",       # shell detection, terminal env, shell integration decisions
   "crates/zookeepr/src/exec/**/*.rs",      # subprocess runner: output cap/truncation, permit gate, poll schedule
+  "crates/zookeepr/src/errors/**/*.rs",    # kept errors: their files and the log around them (mod.rs is IO, excluded)
   "crates/zookeepr/src/log.rs",            # log rotation and filter decisions
   "crates/zookeepr/src/serving.rs",        # the terminals' `zookeepr`: publish, pointer, hand-over, what GC keeps
   "crates/zookeepr/src/layout/**/*.rs",    # instance layout, socket path resolution and length rules
@@ -50,6 +51,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/pty/windows/**",   # platform syscalls (ConPTY load, foreground process, user environment)
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
+  "crates/zookeepr/src/errors/mod.rs",     # IO shell: the log layer, the daemon's service; decisions live in zookeepr-proto
   "crates/zookeepr/src/ipc/client.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/term_ops.rs", # IO shell; decisions live in term/control.rs
   "crates/zookeepr/src/ipc/agent_verbs.rs", # IO shell: `agent list|send|output|wait` gather facts and block on the pulse; decisions live in agent/rows.rs and agent/wait.rs

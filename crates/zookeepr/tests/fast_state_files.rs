@@ -9,12 +9,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::Value;
 use zookeepr::agent::hooks::owners;
 use zookeepr::core::startup::{CORE_VERSION, CoreRecord};
+use zookeepr::errors::Files;
 use zookeepr::ipc::holder;
 use zookeepr::model::{OpenError, Service, random_ids};
 use zookeepr::resume::program;
 use zookeepr::store::{Env, LoadError, Parsed, Schema, bak_path, load, parse_unversioned, to_bytes};
 use zookeepr::usage::open_file;
 use zookeepr::usage::store::UsageFile;
+use zookeepr_proto::errors::CORE_FILE;
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::statefile::StateFile;
 
@@ -122,6 +124,12 @@ fn next_write(file: StateFile, old: &[u8]) -> Vec<u8> {
         StateFile::Holder => {
             let record: holder::Record = serde_json::from_slice(old).unwrap();
             serde_json::to_vec(&record).unwrap()
+        }
+        StateFile::Errors => {
+            let files = Files::new(&dir.0);
+            let path = dir.put(CORE_FILE, old);
+            files.change(CORE_FILE, |_| {}).unwrap();
+            fs::read(path).unwrap()
         }
         StateFile::Ui | StateFile::EnvSnapshot => unreachable!("the app's"),
     }

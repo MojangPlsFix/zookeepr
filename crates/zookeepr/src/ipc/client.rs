@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::errors::{ERRORS_CLEAR, ErrorsCleared};
 use zookeepr_proto::frame::{Kind, Origin, ReadError, read_frame, write_frame};
 use zookeepr_proto::handshake::PROTO;
 use zookeepr_proto::layout::{Env, Layout};
@@ -169,6 +170,15 @@ fn unreachable_core(env: &Env, layout: &Layout, cmd: CoreCmd, err: &io::Error) -
         Err(blocked @ LaunchError::SandboxDenied(_)) => print_err(&blocked.body(), EXIT_TRANSPORT),
         _ if cmd == CoreCmd::Status => print_ok(&json!({"running":false})),
         _ => transport(format!("no core is running ({err})")),
+    }
+}
+
+/// Has the running core clear the kept errors; `None` when no core answers it.
+pub fn clear_errors(layout: &Layout) -> Option<ErrorsCleared> {
+    let mut mgmt = Mgmt::connect(&launch::caller_env(), &layout.socket).ok()?;
+    match mgmt.call(ERRORS_CLEAR, json!({})).ok()? {
+        Reply::Ok(done) => serde_json::from_value(done).ok(),
+        Reply::Err(_) | Reply::Op(_) => None,
     }
 }
 

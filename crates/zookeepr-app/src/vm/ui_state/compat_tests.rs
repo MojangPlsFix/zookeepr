@@ -2,6 +2,7 @@
 //! `tests/fixtures/state/`, that loads and is written back with nothing lost; older versions climb their ladder;
 //! what a newer build wrote is left as it is.
 
+use zookeepr_proto::errors::{APP_FILE, ErrorsFile};
 use zookeepr_proto::statefile::{Migration, Schema, StateFile};
 
 use super::tests::{Fs, NOW, PID, dir};
@@ -40,6 +41,7 @@ fn every_app_state_file_is_written_back_whole() {
         let written: fn(&[u8]) -> Vec<u8> = match file {
             StateFile::Ui => |old| next_write::<UiState>(FILE_NAME, old),
             StateFile::EnvSnapshot => |old| next_write::<EnvSnapshot>("native.json", old),
+            StateFile::Errors => |old| next_write::<ErrorsFile>(APP_FILE, old),
             // The core's (`zookeepr/tests/fast_state_files.rs`).
             StateFile::Workspace
             | StateFile::Core

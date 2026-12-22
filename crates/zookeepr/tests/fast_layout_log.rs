@@ -37,13 +37,19 @@ fn child_probe() {
     let Ok(mode) = std::env::var("ZKG_CHILD") else { return };
     match mode.as_str() {
         "cli" => init_cli().expect("init_cli"),
-        "daemon" => init_daemon(Path::new("state")).expect("init_daemon"),
+        "daemon" => {
+            let layout = zookeepr::layout::resolve_current().expect("layout");
+            init_daemon(Path::new("state"), Some(zookeepr::errors::start(&layout))).expect("init_daemon");
+        }
         // not-a-skip: no other mode exists
         _ => return,
     }
     tracing::warn!("zk-warn-line");
     tracing::info!("zk-info-line");
     tracing::debug!("zk-debug-line");
+    for name in ["first", "second"] {
+        tracing::error!(err = "/home/mira/acme: gone", detail = "acme", name, "zk-error-line");
+    }
     let caught = std::panic::catch_unwind(|| panic!("zk-panic-sentinel"));
     assert!(caught.is_err());
     assert!(init_cli().is_err(), "a second init is refused");
@@ -54,6 +60,9 @@ fn child(mode: &str, cwd: &Path, filter: Option<&str>) -> Output {
     cmd.args(["--exact", "child_probe", "--nocapture", "--test-threads=1"])
         .env_remove("ZOOKEEPR_LOG")
         .env("ZKG_CHILD", mode)
+        .env("ZOOKEEPR_HOME", cwd)
+        .env("HOME", "/home/mira")
+        .env("USERPROFILE", "/home/mira")
         .current_dir(cwd);
     if let Some(f) = filter {
         cmd.env("ZOOKEEPR_LOG", f);
@@ -151,6 +160,33 @@ fn log_files(dir: &Path) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+/// AC-ERR-01, AC-ERR-02: what the daemon logs as an error, a panic included, is kept before the process goes on.
+#[test]
+fn the_daemon_keeps_its_errors() {
+    let t = TempRoot::new();
+    child("daemon", &t.0, None);
+    let kept = zookeepr::errors::Files::new(&t.0.join("state"))
+        .read("errors.json")
+        .expect("errors.json");
+    let [error, crash] = &kept.errors[..] else {
+        panic!("one error counted twice and a crash: {kept:?}");
+    };
+    assert_eq!((error.message.as_str(), error.count), ("zk-error-line: ~/…: gone", 2));
+    assert!(
+        error.place.starts_with("crates/zookeepr/tests/fast_layout_log.rs:"),
+        "{error:?}"
+    );
+    assert!(
+        error.build.starts_with(env!("CARGO_PKG_VERSION")) && error.system.contains('('),
+        "{error:?}"
+    );
+    assert!(
+        crash.crash && crash.message.ends_with(" panicked: zk-panic-sentinel"),
+        "{crash:?}"
+    );
+    assert!(!error.crash && crash.place.contains("fast_layout_log.rs:"), "{crash:?}");
 }
 
 #[test]

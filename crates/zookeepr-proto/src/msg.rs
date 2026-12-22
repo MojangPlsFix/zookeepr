@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::ErrorBody;
+use crate::errors::ErrorsChanged;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
@@ -134,6 +135,9 @@ pub enum EventBody {
     /// Banner state.
     #[serde(rename = "core")]
     Core(CoreEvent),
+    /// The kept errors changed; app-only. The app reads them with `errors.list`.
+    #[serde(rename = "errors")]
+    Errors(ErrorsChanged),
     /// An event this build does not know (additive within a `proto`); receivers ignore it. Never sent.
     #[serde(other, skip_serializing)]
     Unknown,
