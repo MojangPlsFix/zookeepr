@@ -105,6 +105,7 @@ must_exclude = [
   "crates/zookeepr/src/agent/report_sys.rs",   # IO shell: env, bounded stdin, the reporter connection
   "crates/zookeepr/src/agent/relaunch_sys.rs", # IO shell: launch-file write/claim/sweep and the hand-over
   "crates/zookeepr/src/agent/hooks/sys.rs",    # IO shell: harness config file reads and writes
+  "crates/zookeepr/src/agent/setup/sys.rs",    # IO shell: the record, the hook and skill files of a setup
   "crates/zookeepr/src/agent/scratch.rs",      # test-only scratch directory
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO
   "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls
@@ -116,6 +117,7 @@ must_exclude = [
   "crates/zookeepr/src/usage/fixture_sys.rs", # compiled only with `test-hooks` (the fixture transport of the e2e tests); the mutation suite builds without it
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
+  "crates/zookeepr-app/src/watch_sys.rs",  # inotify and Windows folder notifications; decisions in vm/config/load.rs
   "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "crates/zookeepr/src/lib.rs",            # module declarations only

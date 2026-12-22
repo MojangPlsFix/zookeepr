@@ -106,11 +106,11 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
             active: Some("t_zsh".into()),
             ..StripInput::new(Chrome::LinuxClient)
         };
-        let items = actions::settings_items(&Keymap::defaults(), &|_| true);
+        let items = actions::listed_items(&["config.open", "logs.open"], &Keymap::defaults(), &|_| true);
         Host {
             rail: cx.new(|cx| Rail::new(rail, cx)),
             tabs: cx.new(|cx| Tabs::new(strip, Box::new(NoDaemon), cx)),
-            palette: cx.new(|cx| PaletteView::new(Palette::open(Mode::Settings, items), cx)),
+            palette: cx.new(|cx| PaletteView::new(Palette::open(Mode::Commands, items), cx)),
             modal: cx.new(edit_project),
             dialog: cx.new(|cx| ConfirmView::new(quit_stop_dialog(), cx)),
         }
@@ -340,14 +340,16 @@ fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
         "interact",
         || {
             let mut found = BTreeSet::new();
+            // A FakeCore takes one root at a time: each scene's app is gone before the next opens.
             for scene in SCENES {
-                clickable(&Scenario::new(scene).render(), &mut found);
+                let mut d = Scenario::new(scene).open();
+                clickable(&d.layout(), &mut found);
+                // Row actions show on the hovered row only.
+                if scene == "c3-main" {
+                    d.hover(&format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty")));
+                    clickable(&d.layout(), &mut found);
+                }
             }
-            let mut hovered = Scenario::new("c3-main").open();
-            hovered.hover(&format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty")));
-            clickable(&hovered.capture(), &mut found);
-            // A FakeCore takes one root at a time.
-            drop(hovered);
             // The detection sees controls of every kind.
             for known in [
                 "rail.config",

@@ -242,6 +242,7 @@ fn ac_stat_05_c_the_arc_turns_in_place_inside_its_box() {
                 size: Some([logical.0, logical.1]),
                 scales: vec![2.0],
                 clock: String::new(),
+                config: String::new(),
                 step: Vec::new(),
             };
             let mut d = Driver::from_parts(cx, window, backend, &fixture, 2.0, logical, missing, notifies);

@@ -93,20 +93,16 @@ fn one_instances_opt_out_keeps_the_others_capture() {
     let shared = zookeepr_testkit::instance::unique_base(None);
     let alpha = instance(&shared, U);
     let dev = instance(&shared, V);
-    std::fs::create_dir_all(shared.join("claude")).unwrap();
     let settings = shared.join("claude").join("settings.json");
     let registry = shared.join("state").join("zookeepr").join("hooks");
     alpha.start_daemon_direct();
     dev.start_daemon_direct();
-    wait_for("both instances keep the hook", PATIENCE, || {
-        // The records, not the lock file beside them.
-        let records = std::fs::read_dir(&registry).map_or(0, |dir| {
-            dir.flatten()
-                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
-                .count()
-        });
-        (hooked(&settings) && records == 2).then_some(())
-    });
+    TestApp::connect(&alpha).set_up_agents();
+    TestApp::connect(&dev).set_up_agents();
+    // The records, not the lock file beside them.
+    let records = std::fs::read_dir(&registry).unwrap().flatten();
+    let records = records.filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"));
+    assert!(hooked(&settings) && records.count() == 2);
 
     // The same entry routes each terminal's report to its own instance.
     let (a, _) = typed_agent(&alpha);

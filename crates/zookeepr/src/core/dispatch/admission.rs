@@ -3,7 +3,7 @@
 //! admission until it is done, so `restart_if_idle` never slips into one. The IO shell (`ipc::hub`) applies it under
 //! the registry lock the decision was made in.
 
-use super::{Action, ProjectOp, TermOp};
+use super::{Action, ProjectOp, SetupOp, TermOp};
 use crate::skill::Op as SkillOp;
 
 /// The effect of admitting an [`Action`].
@@ -27,6 +27,10 @@ impl Action {
             Action::Project { op, .. } if op.mutates() => Admission::Work,
             Action::Skill {
                 op: SkillOp::Install(_) | SkillOp::Remove(_),
+                ..
+            }
+            | Action::Setup {
+                op: SetupOp::Install(_) | SetupOp::Remove(_) | SetupOp::Answer(_),
                 ..
             } => Admission::Work,
             _ => Admission::None,

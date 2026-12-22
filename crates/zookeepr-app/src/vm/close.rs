@@ -57,6 +57,8 @@ pub enum Action {
     HideWorktree(crate::vm::remove::HideWorktree),
     /// A multi-line paste into a program without bracketed paste, sent once confirmed (`vm/paste.rs`).
     Paste { terminal: String, text: String },
+    /// The answer to `Set up your agents?`, for every connected environment (`vm/setup.rs`).
+    Agents(crate::vm::setup::Reply),
 }
 
 /// A second destructive action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`).
@@ -77,6 +79,9 @@ pub struct Dialog {
     pub action: Action,
     /// The other action, when the dialog offers one.
     pub alternate: Option<Box<Alternate>>,
+    /// A question rather than a destructive confirmation: its left button says this in place of `Cancel` and runs it, as
+    /// Escape and the scrim do, its confirm button is not red, and the focus starts on the alternate action.
+    pub decline: Option<Box<Alternate>>,
     /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
     pub option: Option<String>,
 }
@@ -85,7 +90,7 @@ impl Dialog {
     /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete).
     pub fn action_for(&self, resolution: Resolution, checked: bool) -> Option<Action> {
         match resolution {
-            Resolution::Cancelled => None,
+            Resolution::Cancelled => self.decline.as_ref().map(|a| a.action.clone()),
             Resolution::Alternate => self.alternate.as_ref().map(|a| a.action.clone()),
             Resolution::Confirmed => Some(match &self.action {
                 Action::RemoveWorktree(r) => Action::RemoveWorktree(crate::vm::remove::RemoveWorktree {
@@ -105,7 +110,7 @@ impl Dialog {
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
-            Action::QuitAndStop => Subject::App,
+            Action::QuitAndStop | Action::Agents(_) => Subject::App,
         }
     }
 }
@@ -116,7 +121,7 @@ pub enum Subject<'a> {
     Tab(&'a str),
     Worktree(&'a str),
     Project(&'a str),
-    /// Every environment (`Quit and stop all terminals`): never gone.
+    /// Every environment (`Quit and stop all terminals`, `Set up your agents?`): never gone.
     App,
 }
 
@@ -176,6 +181,7 @@ fn ask(tab: &TabFacts<'_>, title: &str, body: String) -> Dialog {
         confirm: ACTION_CLOSE_TAB.to_string(),
         action: close_action(tab.id, true),
         alternate: None,
+        decline: None,
         option: None,
     }
 }
@@ -240,6 +246,7 @@ pub fn quit_stop_dialog() -> Dialog {
         confirm: ACTION_QUIT_STOP.to_string(),
         action: Action::QuitAndStop,
         alternate: None,
+        decline: None,
         option: None,
     }
 }
@@ -292,7 +299,7 @@ impl DialogKey {
 /// How a dialog ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resolution {
-    /// Closed without running anything; focus returns to the invoker (AC-KEY-07).
+    /// Closed without running anything but [`Dialog::decline`]; focus returns to the invoker (AC-KEY-07).
     Cancelled,
     /// The red button ran its action.
     Confirmed,
@@ -329,7 +336,11 @@ impl DialogState {
     /// The state of `dialog`: three buttons when it has an alternate action.
     pub fn of(dialog: &Dialog) -> Self {
         DialogState {
-            focus: Button::Cancel,
+            focus: if dialog.decline.is_some() {
+                Button::Alternate
+            } else {
+                Button::Cancel
+            },
             alternate: dialog.alternate.is_some(),
             option: dialog.option.is_some(),
             checked: false,

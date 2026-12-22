@@ -6,11 +6,9 @@ use gpui::{AppContext as _, Context, Window};
 use super::RootView;
 use crate::conn::Launch;
 use crate::conn::env::Update;
-use crate::ui::actions;
 use crate::ui::window::AppConfig;
 use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser::{self, Command, EnvOp};
-use crate::vm::palette::{Mode, Palette};
 use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
 use crate::vm::wsl_id;
 
@@ -23,7 +21,7 @@ impl RootView {
         self.ask_to_start_env(&id, window, cx);
     }
 
-    /// The same confirmation for distro `id` (the Agent skills page's stopped line, M3.U12).
+    /// The same confirmation for distro `id` (the Agents page's stopped line, M3.U12).
     pub(super) fn ask_to_start_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.session else { return };
         let envs = &s.rail.read(cx).model().envs;
@@ -196,6 +194,7 @@ impl RootView {
                 if unregistered(&id, cx) {
                     return;
                 }
+                self.leave_settings(window, cx);
                 self.lists.jump.moved_to(&id);
                 let Some(s) = self.session.as_mut() else { return };
                 if let Some(i) = s.envs.iter().position(|e| e.spec.id == id)
@@ -213,10 +212,7 @@ impl RootView {
                     }
                 }
             }
-            RailAction::OpenSettings => {
-                let items = actions::settings_items(&self.keymap, &|id| self.handles(id, cx));
-                self.open_palette(Palette::open(Mode::Settings, items), window, cx);
-            }
+            RailAction::OpenSettings => self.toggle_settings(window, cx),
             RailAction::Leave => self.focus_terminal(window, cx),
             RailAction::OpenSearch => self.open_search(window, cx),
             RailAction::OpenUsage(provider) => self.toggle_usage(provider, window, cx),
@@ -239,8 +235,12 @@ impl RootView {
         self.feed_tree(i, cx);
     }
 
-    /// Focus back to the visible terminal, else the root.
+    /// Focus back to the work column: the open settings page, else the visible terminal, else the root.
     pub(super) fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(page) = self.settings().cloned() {
+            page.update(cx, |page, cx| page.refocus(window, cx));
+            return;
+        }
         match self.session.as_ref().and_then(|s| s.active.clone()) {
             Some(id) => {
                 if let Some(s) = self.session.as_ref() {

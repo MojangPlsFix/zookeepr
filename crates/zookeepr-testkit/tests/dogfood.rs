@@ -353,36 +353,25 @@ fn dogfood_check() {
     let canary = Instance::builder()
         .test_name("dogfood")
         .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::conn=debug")
+        .fake_harnesses(&["claude", "codex", "omp", "pi"])
         .build();
-    for dir in [
-        "providers/claude",
-        "providers/codex",
-        "providers/omp/agent",
-        "providers/pi/agent",
-    ] {
-        std::fs::create_dir_all(canary.path(dir)).must("create a provider dir");
-    }
     canary.project();
     let (t, terminal) = {
         let mut app = TestApp::connect(&canary);
+        app.set_up_agents();
         let t = app.shell(&shell_prefix(&canary));
         let env = app.terminal_env(&t);
         (t, env)
     };
     let shell_proc = shell(&canary);
     let hooks = canary.path("providers");
-    wait_for("the canary's session hooks", PATIENCE, || {
-        std::fs::read_to_string(hooks.join("claude").join("settings.json"))
-            .ok()
-            .filter(|text| text.contains("report-session"))
-    });
     let holder = wait_for("the canary's PTY holder", PATIENCE, || {
         Some(holders(&canary)).filter(|h| !h.is_empty())
     });
     let core = canary.daemon();
     let core_proc = (core.pid, core.start_time);
     answers(&canary, &t, 0);
-    // Settled: the app left and the hooks are written.
+    // Settled: the app left.
     wait_for("the canary to settle", PATIENCE, || {
         let before = (files(&[canary.state(), &hooks]), connections(&canary));
         std::thread::sleep(Duration::from_millis(100));

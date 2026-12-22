@@ -568,8 +568,8 @@ if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
    && [[ -z ${VK_LOADER_DRIVERS_DISABLE:-}${VK_LOADER_DRIVERS_SELECT:-}${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-} ]]; then
     export VK_LOADER_DRIVERS_DISABLE='*dzn*'
 fi
-# The suite reads back and compares whole frames in its own code, against real cores: unoptimized, that alone is a
-# quarter of its time on a busy machine. Workspace crates only; dependencies are optimized anyway (Cargo.toml).
+# The suite compares whole frames in its own code, against real cores: unoptimized it takes about a quarter longer and
+# twice the CPU time. Workspace crates only; dependencies are optimized anyway (Cargo.toml).
 export CARGO_PROFILE_DEV_OPT_LEVEL=1
 ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
 # The real core (with `test-hooks`: FakeCore seeds its statuses on the virtual clock), the FakeCore tabs' `zk-emit`,
@@ -958,9 +958,10 @@ win: win-preflight
     ci/win.sh launch
 
 # Windows side only (run by `just win` inside C:\dev\zookeepr): fetch, MSVC release build, stage into %LOCALAPPDATA%\zookeepr-dev\.
+# The app gets the test builds' icon (`crates/zookeepr-app/build.rs`).
 [group('windows')]
 [windows]
-build-win:
+build-win $ZOOKEEPR_DEV_ICON="1":
     just fetch
     cargo build --release --locked --target x86_64-pc-windows-msvc -p zookeepr-app -p zookeepr
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/stage-win.ps1

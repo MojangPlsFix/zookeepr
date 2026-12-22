@@ -348,7 +348,7 @@ two_line_gap = 2            # f3:79
 
 [metrics.scrollbar]
 # Accepted default 2026-12-17 (DECISIONS): overlay scrollbars of the scrollable chrome lists (Projects tree, Agents,
-# palette results, Agent skills page; Attention never scrolls; the terminal keeps its own indicator, `colors.scroll_thumb`).
+# palette results, Agents page; Attention never scrolls; the terminal keeps its own indicator, `colors.scroll_thumb`).
 # A thumb shows while the content overflows and stays (no fade-out timer); no track fill, no arrows.
 thumb_width = 4                # thumb width
 inset = 2                      # thumb gap from the viewport's right edge; the track (pointer band) is thumb_width + 2 × inset wide
@@ -644,7 +644,7 @@ env_linux = "f17c"       # c3:300, generic Linux distro
 env_arch = "f303"        # c3:301; f3:161
 search = "ea6d"          # the search (panel row, rail); c3:303; f3:162; custom icon search field c3:440
 filter = "eaf1"          # project filter (Projects header); c3:317 (CONFLICT: f3:177 uses ea6d)
-config = "eb51"          # rail settings button (opens the settings palette, AC-RAIL-15); c3:309
+config = "eb51"          # rail settings button (opens the settings page, AC-RAIL-15); c3:309
 panel_toggle = "ebf3"    # Hide/Show panel; c3:321, c3:395
 chevron_down = "eab4"    # R8; c3:283
 chevron_right = "eab6"   # R8; c3:283
@@ -804,20 +804,31 @@ toast_title_error = "{worktree} hit an error"  # accepted default (scope review;
 toast_title_done = "{worktree} is done"        # accepted default (scope review)
 action_reset_panel_width = "Reset panel width" # PROPOSED: palette action panel.reset_width (AC-PANEL-33)
 action_reset_panel_sections = "Reset panel sections"  # PROPOSED: palette action panel.reset_sections (AC-PANEL-43)
-action_agent_skills = "Manage agent skills"    # D47 palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
+action_agent_skills = "Manage agents"          # user 2026-12-22 (D47): palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
+action_install_all_agents = "Install all agent setups"  # user 2026-12-22: palette action agents.install_all (AC-PANEL-51), no chord
 action_mark_unread = "Mark as unread"          # user 2026-12-22: palette action agent.mark_unread (AC-PANEL-47), no chord
-settings_actions = ["Open config", "Manage agent skills", "Open logs folder"]  # D47: rows of the palette the rail settings button opens, in order (AC-RAIL-15)
+action_open_settings = "Open settings"         # agent, 2026-12-22: palette action settings.open (AC-CONFIG-07)
+settings_title = "Settings"                    # agent, 2026-12-22: heading of the settings page
+settings_links = ["Open config", "Agents", "Open logs folder"]  # user, 2026-12-22: links of the settings page, in order (AC-RAIL-15)
+settings_recording = "Press the keys"          # agent, 2026-12-22: a shortcut's field while it waits for the new chord (AC-CONFIG-12)
 palette_rename_tab_path = "Rename tab ›"       # PROPOSED: palette step path, by symmetry with "New worktree ›" (AC-TABS-23)
 palette_zoom_row = "Zoom: {percent} %"         # user decision 2026-12-14: one row per type.zoom step, sets the terminal zoom (AC-A11Y-09)
 palette_ui_zoom_row = "UI zoom: {percent} %"   # user decision 2026-12-14: one row per type.zoom step, sets the rail, panel and tab strip text zoom
 palette_environment_row = "Environment: {name}"  # palette chooser row per rail environment (M1.U17, D37); a `Label: value` choice row (AC-COPY-03)
-skills_statuses = ["Not installed", "Installed", "Update available", "Modified by you"]  # D47
+skills_statuses = ["Not installed", "Installed", "Update available", "Modified by you", "Failed"]  # D47, user 2026-12-22: one per harness, skill and session hook together; Failed shows its reason
 skills_actions = ["Install", "Update", "Remove"]  # D47; at most one per row (AC-PANEL-35)
-skills_start_env = "Start {distro} to manage skills"  # stopped environment on the Agent skills page (AC-PANEL-38)
-skills_target_claude = "Claude Code"           # D47 target ~/.claude/skills
-skills_target_agents = "Codex, Pi, omp"        # D47 target ~/.agents/skills
-skills_title = "Agent skills"              # D47 page heading (M3.U12)
-skills_about = "Lets agents run zookeepr commands: worktrees, terminals, agents."  # D47 page intro line (skills-page.html)
+skills_start_env = "Start {distro} to set up its agents"  # stopped environment on the Agents page (AC-PANEL-38)
+skills_title = "Agents"                    # user 2026-12-22: page heading (M3.U12, D47)
+skills_about = "Set up, agents come back after a restart and can use zookeepr commands."  # user 2026-12-22: what the setup is for, one line
+skills_hooks_off = "harness_hooks = false in config.toml: agents you type yourself don't come back."  # under an environment's head (AC-PANEL-35)
+skills_older_core = "An older zookeepr core runs here: until it restarts, only the skill is shown."  # an alpha 2 core (AC-PANEL-52)
+skills_none = "No agents found here."          # an environment without a harness (AC-PANEL-35)
+setup_title = "Set up your agents?"            # user 2026-12-22: asked once (AC-PANEL-48)
+setup_body = "Agents then come back after a restart, also those you type into a terminal, and can use zookeepr commands. zookeepr adds a session hook and a skill to each agent's own settings."
+setup_body_no_hooks = "Agents can then use zookeepr commands. zookeepr adds a skill to each agent's own settings."  # with harness_hooks = false everywhere
+setup_answers = ["Install all", "Choose", "Not now"]  # user 2026-12-22: the question's and the bar's (AC-PANEL-48, AC-PANEL-49)
+setup_running = "Setting up your agents…"      # while "Install all" waits for its environments (AC-PANEL-51)
+setup_bar = "Not set up yet: {agents}. Set up, they come back after a restart and can use zookeepr commands."  # user 2026-12-22: what appears after the first answer (AC-PANEL-49)
 fixture_accounts = ["n.okafor@fastmail.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
 realism_forbidden = ["example.com", "alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
 forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 15, 18; R15; R16; R17

@@ -25,7 +25,7 @@ use zookeepr_proto::msg::{
     TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
-use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
+use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
@@ -34,6 +34,7 @@ use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
@@ -63,6 +64,7 @@ mod features;
 mod incoming;
 mod lenient;
 mod projects;
+mod setup;
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,8 +157,8 @@ enum Pending {
     CoreStatus,
     /// `core.resume_all`: its terminals come back as they are listed again.
     ResumeAll,
-    /// `skill.*` of the Agent skills page, answered as [`Update::Skill`].
-    Skill(SkillCall),
+    /// A request about the agents' setup, answered as [`Update::Setup`].
+    Setup(SetupCall),
     /// `usage.refresh {}` (a long operation), answered as [`Update::Usage`].
     UsageRefresh,
     /// `terminal.put_file` of an image pasted into `terminal`, answered as [`Update::FilePut`].
@@ -165,27 +167,6 @@ enum Pending {
     },
     /// The result is not used; an error is reported.
     Fire,
-}
-
-/// A `skill.*` request of the Agent skills page (D47).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SkillCall {
-    /// `skill.status {}`.
-    Status,
-    /// `skill.install {target}`: Install and Update.
-    Install(SkillTarget),
-    /// `skill.remove {target}`.
-    Remove(SkillTarget),
-}
-
-impl SkillCall {
-    /// The target a write names; none for a status read.
-    pub const fn target(self) -> Option<SkillTarget> {
-        match self {
-            SkillCall::Status => None,
-            SkillCall::Install(target) | SkillCall::Remove(target) => Some(target),
-        }
-    }
 }
 
 /// What changed, for the root view.
@@ -302,10 +283,10 @@ pub enum Update {
         code: ErrorCode,
         message: String,
     },
-    /// `skill.*` `call` ended: the targets' states, or why not.
-    Skill {
-        call: SkillCall,
-        result: Result<SkillStatus, String>,
+    /// `call` ended: what is set up, or why not; also when the link ended before the answer.
+    Setup {
+        call: SetupCall,
+        result: Result<SetupStatus, String>,
     },
     /// The image pasted into `terminal` was written on its machine (the path), or not (why); also when the link
     /// ended before the answer.
@@ -315,10 +296,6 @@ pub enum Update {
     },
     /// A request failed; shown in the log only.
     Failed(String),
-}
-
-fn skill_params(target: SkillTarget) -> Value {
-    serde_json::to_value(SkillParams { target: Some(target) }).unwrap_or(Value::Null)
 }
 
 /// One environment's connection.
@@ -363,14 +340,18 @@ pub struct EnvConn {
     closing: Vec<String>,
     /// What this core sent that could not be read.
     skipped: lenient::Skipped,
-    pub settings: Settings,
+    /// The `core.settings` pushed on every connect; `None` while there are none of the user's (an unusable
+    /// `config.toml` since the app's start), when the core keeps its last ones (AC-CONFIG-03).
+    pub settings: Option<Settings>,
     pub display: Display,
     /// The core's usage readings (M4.U2).
     pub usage: UsageStore,
+    /// What the core told of its agents' setup on this connection.
+    setup: Option<SetupStatus>,
 }
 
 impl EnvConn {
-    pub fn new(index: usize, spec: EnvSpec, settings: Settings, display: Display) -> EnvConn {
+    pub fn new(index: usize, spec: EnvSpec, settings: impl Into<Option<Settings>>, display: Display) -> EnvConn {
         let state = ConnState::new(spec.launch.is_some());
         EnvConn {
             index,
@@ -396,9 +377,10 @@ impl EnvConn {
             resuming: Vec::new(),
             closing: Vec::new(),
             skipped: Default::default(),
-            settings,
+            settings: settings.into(),
             display,
             usage: UsageStore::default(),
+            setup: None,
         }
     }
 
@@ -662,17 +644,6 @@ impl EnvConn {
             .then_some(request)
     }
 
-    /// `skill.status {}`, `skill.install {target}` or `skill.remove {target}`; the answer comes as
-    /// [`Update::Skill`]. False (nothing sent) without a live connection.
-    pub fn skill(&mut self, call: SkillCall) -> bool {
-        let (method, params) = match call {
-            SkillCall::Status => (SKILL_STATUS, json!({})),
-            SkillCall::Install(target) => (SKILL_INSTALL, skill_params(target)),
-            SkillCall::Remove(target) => (SKILL_REMOVE, skill_params(target)),
-        };
-        self.live_request(method, params, Pending::Skill(call))
-    }
-
     /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.
     pub fn usage_refresh(&mut self) -> bool {
         self.live_request(USAGE_REFRESH, json!({}), Pending::UsageRefresh)
@@ -694,11 +665,17 @@ impl EnvConn {
         self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire)
     }
 
-    /// `core.settings` with `settings` (on connect and after a config reload).
+    /// `core.settings` with `settings` after a config reload; a core that is not connected gets them when it is.
     pub fn push_settings(&mut self, settings: Settings) {
-        self.settings = settings;
+        self.settings = Some(settings);
         if self.state.accepts_input() {
-            let params = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+            self.send_settings();
+        }
+    }
+
+    fn send_settings(&mut self) {
+        if let Some(settings) = &self.settings {
+            let params = serde_json::to_value(settings).unwrap_or(Value::Null);
             self.request(CORE_SETTINGS, params, Pending::Fire);
         }
     }
@@ -815,8 +792,6 @@ pub(crate) fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
 mod request_tests;
 #[cfg(test)]
 mod resume_tests;
-#[cfg(test)]
-mod skill_tests;
 #[cfg(test)]
 mod skip_tests;
 #[cfg(test)]

@@ -291,6 +291,7 @@ fn glyph_scene() -> Driver {
         size: Some([SCENE.0, SCENE.1]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     Driver::from_parts(cx, window, Backend::selected(), &fixture, 1.0, SCENE, missing, notifies)

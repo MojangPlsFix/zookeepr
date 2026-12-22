@@ -23,6 +23,8 @@ pub mod tray_sys;
 #[cfg(feature = "gui")]
 pub mod ui;
 pub mod vm;
+#[cfg(feature = "gui")]
+pub mod watch_sys;
 #[cfg(windows)]
 pub mod win_job;
 pub mod wsl;

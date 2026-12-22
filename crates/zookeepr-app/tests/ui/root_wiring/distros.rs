@@ -18,7 +18,7 @@ fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
         || {
             let dir = crate::harness::test_home(true);
             let marker = |name: &str| dir.join(format!("{name}-started"));
-            let fs = MemFs::default();
+            let fs = MemConfig::default();
             fs.put("[environments]\nhidden = [\"wsl:Hidden\"]\n");
             let ubuntu = Distro {
                 name: "Ubuntu".into(),

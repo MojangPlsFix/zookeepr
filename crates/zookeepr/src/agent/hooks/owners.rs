@@ -1,6 +1,6 @@
 //! Who keeps the shared session hook (DECISIONS, Agent decisions 2026-12-20: dogfooding). Every instance that uses
-//! the real home (the daily-driver install, a dev build run with `ZOOKEEPR_ALLOW_REAL_HOME=1`) keeps the same entry
-//! in the same harness config files, and the entry reaches the instance of the terminal it runs in through that
+//! the real home (the daily-driver install, a dev build run with `ZOOKEEPR_ALLOW_REAL_HOME=1`) and in which the user
+//! set the agent up keeps the same entry in the same harness config files, and the entry reaches the instance of the terminal it runs in through that
 //! terminal's variables. So an instance that opts out (`[resume] harness_hooks = false`) removes it only from the
 //! config dirs no other instance still keeps it in. Each keeping instance has a record in the machine's (in WSL, the
 //! distro's) default state dir, `<state>/hooks/<instance8>.json`: its home, whose removal makes the record stale, and

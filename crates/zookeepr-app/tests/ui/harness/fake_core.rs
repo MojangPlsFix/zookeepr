@@ -48,10 +48,12 @@ mod envs;
 mod extra;
 mod quiet;
 mod seed;
+mod setup;
 mod start;
 
 pub use client::Client;
 pub use envs::{config, config_with, prepare};
+pub use setup::rows as setup_rows;
 
 /// Deadline for core start-up, each seeding request and the app's first paint: generous, it only bounds a failure
 /// (a Windows `git worktree list` under the suite's load takes seconds).
@@ -207,6 +209,8 @@ struct Env {
 
 /// A real core holding one environment's state.
 struct EnvCore {
+    /// Its `ZOOKEEPR_HOME`, which is its `HOME` too.
+    home: PathBuf,
     launch: Launch,
     expect: Expect,
     /// The fixture's selection in the environment (`[app] selected`): project, worktree and tab, as the core's ids.
@@ -329,6 +333,9 @@ pub fn connect(driver: &mut Driver, base: &str) {
     // Seeded and started once per process for every case of the base; then queued behind the app connected to it.
     let core = super::report::untimed(|| FakeCore::get(base));
     let turn = super::report::untimed(|| AppTurn::take(base));
+    if let (_, Some(scenario)) = split_key(base) {
+        super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
+    }
     let specs = core.specs();
     let root = driver
         .cx
@@ -485,7 +492,7 @@ pub fn settle(driver: &mut Driver) {
             // A `tab.close` step is decided once its `terminal.list` read answered (slower on Windows).
             let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending()) || r.close_checking();
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
-            // An open Agent skills page has its answers: no section reading, no action in flight.
+            // An open Agents page has its answers: no section reading, no action in flight.
             let skills = r.skills_page(cx).is_none_or(|page| {
                 page.sections().iter().all(|s| match &s.body {
                     Body::Loading => false,

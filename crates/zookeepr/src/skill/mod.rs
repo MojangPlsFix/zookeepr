@@ -1,4 +1,4 @@
-//! The agent skill stub (M3.A14; D47, PLAN §Skill installation): what `skill.status`, `skill.install` and
+//! The agent skill stub (M3.A14; D47, PLAN §Agent setup): what `skill.status`, `skill.install` and
 //! `skill.remove` find and do in each target of the daemon's own environment. Pure decisions; [`sys`] reads,
 //! writes and deletes.
 //!

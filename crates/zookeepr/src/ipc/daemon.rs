@@ -574,6 +574,7 @@ pub fn run() -> i32 {
         .push(zookeepr_proto::terminal::TERMINAL_PUT_FILE.to_owned());
     info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
+    info.features.push(zookeepr_proto::setup::SETUP_STATUS.to_owned());
     if wsl_distro(&info.env).is_some() {
         info.env.automount_root = Some(probe.automount_root.clone());
     }

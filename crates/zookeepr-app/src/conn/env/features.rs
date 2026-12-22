@@ -17,7 +17,7 @@ impl EnvConn {
         self.has_feature(AGENT_MARK_UNREAD)
     }
 
-    fn has_feature(&self, name: &str) -> bool {
+    pub(super) fn has_feature(&self, name: &str) -> bool {
         self.welcome
             .as_ref()
             .is_some_and(|w| w.features.iter().any(|f| f == name))

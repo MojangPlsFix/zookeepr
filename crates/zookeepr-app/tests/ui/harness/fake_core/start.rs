@@ -11,9 +11,11 @@ use super::{
     client::{Client, reap_at_exit},
     screen_lines, screen_path,
     seed::{Base, FixtureWorktree, Project, Seed, Tab},
-    split_key,
+    setup, split_key,
 };
-use crate::harness::{core_env, git_fixture::Git, test_bin, test_home, usage_fixture::unix_ms, zookeepr_bin};
+use crate::harness::{
+    core_env, fake_harnesses, git_fixture::Git, test_bin, test_home, usage_fixture::unix_ms, with_fakebin, zookeepr_bin,
+};
 
 impl FakeCore {
     pub(super) fn start(key: &str) -> FakeCore {
@@ -30,6 +32,7 @@ impl FakeCore {
             .try_into()
             .unwrap_or_else(|e| panic!("{key}: {e}"));
         let seeding = Seeding {
+            setup: scenario.map(setup::rows).unwrap_or_default(),
             base_id,
             base: &base,
             now_ms: unix_ms(&base.clock.now),
@@ -97,6 +100,8 @@ impl FakeCore {
 struct Seeding<'a> {
     base_id: &'a str,
     base: &'a Base,
+    /// The harnesses the scenario gives its environments.
+    setup: Vec<setup::Row>,
     /// `[clock] now` in Unix ms.
     now_ms: i64,
 }
@@ -117,7 +122,7 @@ impl Seeding<'_> {
         let (base_id, base) = (self.base_id, self.base);
         // One home per environment, pruned by the next run if this process dies before its reaper cleans up.
         let home = test_home(true);
-        // The fake `HOME` is the `ZOOKEEPR_HOME` itself, so the isolated core's skill stubs (`<ZOOKEEPR_HOME>/skills/…`)
+        // The fake `HOME` is the `ZOOKEEPR_HOME` itself, so the isolated core's setup files (`<ZOOKEEPR_HOME>/skills/…`)
         // read `~/skills/…` on every machine instead of this checkout's temp path (the s4-skills frames).
         let user_home = home.clone();
         // `~/…`, or the fixture user's Windows profile (`C:\Users\nokafor\…`), under the fake `HOME`.
@@ -136,6 +141,18 @@ impl Seeding<'_> {
         };
         let mut launch = Launch::native(zookeepr_bin());
         launch.env = core_env(&home, &user_home);
+        let harnesses: Vec<&str> = self
+            .setup
+            .iter()
+            .filter(|r| r.env == env)
+            .map(|r| r.harness.as_str())
+            .collect();
+        if !harnesses.is_empty() {
+            // In a home of their own: an isolated core runs nothing of its `HOME`, which is its own home here.
+            let fakes = test_home(true);
+            fake_harnesses(&fakes, &user_home, &harnesses);
+            launch.env = with_fakebin(launch.env, &fakes);
+        }
         launch.clear_env = true;
 
         let selected = base.app.selected.get(env);
@@ -304,6 +321,7 @@ impl Seeding<'_> {
         };
         Seeded {
             core: EnvCore {
+                home,
                 launch,
                 expect,
                 selection,
