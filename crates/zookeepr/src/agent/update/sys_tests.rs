@@ -1,9 +1,4 @@
-use zookeepr_proto::statefile::StateFile;
-
 use super::*;
-use crate::agent::scratch::Scratch;
-use crate::agent::update::store::DAY_MS;
-use crate::usage::http::{Fixture, Response, TransportError};
 
 fn place(home: &Path) -> Place {
     let env = [
@@ -36,7 +31,12 @@ fn variables_named_like_secrets_are_hidden() {
 mod unix {
     use std::os::unix::fs::PermissionsExt;
 
+    use zookeepr_proto::statefile::StateFile;
+
     use super::*;
+    use crate::agent::scratch::Scratch;
+    use crate::agent::update::store::DAY_MS;
+    use crate::usage::http::{Fixture, Response, TransportError};
 
     /// A harness that is the shell script `body`, in a scratch home.
     fn installed(home: &Path, body: &str) -> Located {
