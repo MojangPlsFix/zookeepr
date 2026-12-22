@@ -567,7 +567,7 @@ fn an_unconfirmed_close_is_unforced_and_a_busy_answer_comes_back() {
     c.on_item(link, ok(3, json!({"seq": 0})), 2);
     c.on_item(link, ok(4, json!([info("t_1")])), 2);
     sent(&rx);
-    let close = |c: &mut EnvConn, code| {
+    let close = |c: &mut EnvConn, err: ErrorBody| {
         assert!(c.try_close("t_1"));
         let request = sent(&rx)
             .iter()
@@ -579,12 +579,16 @@ fn an_unconfirmed_close_is_unforced_and_a_busy_answer_comes_back() {
         assert_eq!(request.p, json!({"id": "t_1", "force": false}));
         let reply = Item::Msg(DaemonMsg::Response(Response {
             id: request.id,
-            reply: Reply::Err(ErrorBody::new(code, "no")),
+            reply: Reply::Err(err),
         }));
         c.on_item(link, reply, 3)
     };
-    assert_eq!(close(&mut c, ErrorCode::Busy), [Update::CloseRefused("t_1".into())]);
-    assert_eq!(close(&mut c, ErrorCode::Internal), [Update::Failed("no".into())]);
+    let guard = ErrorBody::new(ErrorCode::Busy, "no").with_hint("pass --force to close it anyway");
+    assert_eq!(close(&mut c, guard), [Update::CloseRefused("t_1".into())]);
+    // A core that is stopping is `busy` too: nothing works in the tab because of it.
+    for code in [ErrorCode::Busy, ErrorCode::Internal] {
+        assert_eq!(close(&mut c, ErrorBody::new(code, "no")), [Update::Failed("no".into())]);
+    }
 }
 
 /// The user confirmed (or the program ended): the close is forced past the daemon's busy-agent guard.

@@ -120,7 +120,8 @@ pub struct DirFacts {
     pub mode: u32,
 }
 
-/// Filesystem facts the resolver needs. Paths are absolute, in the platform's syntax. Windows layouts never ask.
+/// Filesystem facts the resolver needs. Paths are absolute, in the platform's syntax. A Windows layout asks only
+/// about its run dir.
 pub trait Facts {
     /// The caller's effective uid.
     fn uid(&self) -> u32;

@@ -198,7 +198,10 @@ impl EnvConn {
             Reply::Err(err) => {
                 return match pending {
                     Pending::RestartIfIdle => self.guarded_answer(Err(&err)),
-                    Pending::Close { terminal } if err.code == ErrorCode::Busy => vec![Update::CloseRefused(terminal)],
+                    // The guard's refusal names the way past it; a core that is stopping is `busy` without one.
+                    Pending::Close { terminal } if err.code == ErrorCode::Busy && err.hint.is_some() => {
+                        vec![Update::CloseRefused(terminal)]
+                    }
                     Pending::ProjectAdd { path, folder: false }
                         if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
                     {
