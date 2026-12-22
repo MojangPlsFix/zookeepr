@@ -18,8 +18,8 @@ use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemov
 
 use super::refusal::{log_refusal, refused, unreadable};
 use super::{
-    EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TERMINAL_UPDATE, Update, WORKTREE_HIDE,
-    WORKTREE_LIST,
+    EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update,
+    WORKTREE_HIDE, WORKTREE_LIST,
 };
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::Phase;
@@ -180,8 +180,7 @@ impl EnvConn {
                     self.ops.retain(|_, id| *id != response.id);
                     self.on_reply(pending, reply)
                 }
-                // The strip's own requests (`terminal.update`) are not awaited, only heard of when they fail.
-                (None, Reply::Err(err)) => {
+                (None, Reply::Err(err)) if response.id >= TAB_UPDATE_IDS => {
                     log_refusal(&Pending::Fire(TERMINAL_UPDATE), &err);
                     refused(TERMINAL_UPDATE, &err)
                 }

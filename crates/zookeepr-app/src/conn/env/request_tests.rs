@@ -6,6 +6,7 @@ use zookeepr_proto::worktree::{BranchInfo, WORKTREE_BRANCHES, WORKTREE_REMOVE, W
 use super::tests::{conn, last_request, live, ok, sent, welcome};
 use super::*;
 use crate::vm::conn_state::Banner;
+use crate::vm::remove::NoticeKind;
 use zookeepr_proto::handshake::Persistence;
 
 fn worktree(id: &str) -> Worktree {
@@ -121,7 +122,7 @@ fn a_removed_worktree_leaves_the_list_and_the_others_stay() {
 }
 
 #[test]
-fn a_final_reply_ends_only_its_own_long_operation() {
+fn a_long_operation_fails_once_and_a_refused_tab_change_says_so() {
     let (mut c, rx, link) = live();
     let started = |c: &mut EnvConn, branch: &str, op: u32| {
         assert!(c.create_worktree("p_1", branch, None, false));
@@ -132,7 +133,7 @@ fn a_final_reply_ends_only_its_own_long_operation() {
         id
     };
     let first = started(&mut c, "a", 1);
-    started(&mut c, "b", 2);
+    let second = started(&mut c, "b", 2);
     let failed = |id| {
         let reply = Reply::Err(zookeepr_proto::error::ErrorBody::new(ErrorCode::PathExists, "taken"));
         Item::Msg(DaemonMsg::Response(Response { id, reply }))
@@ -156,6 +157,10 @@ fn a_final_reply_ends_only_its_own_long_operation() {
             message: "also taken".into()
         }]
     );
+    // The final reply repeats what `op.done` told.
+    assert_eq!(c.on_item(link, failed(second), 5), []);
+    let refused = Notice::new(NoticeKind::Error, "Could not change the tab: taken".into());
+    assert_eq!(c.on_item(link, failed(TAB_UPDATE_IDS), 6), [Update::Refused(refused)]);
 }
 
 #[test]

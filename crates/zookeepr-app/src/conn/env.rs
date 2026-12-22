@@ -60,6 +60,8 @@ pub const PROJECT_REMOVE: &str = "project.remove";
 pub const WORKTREE_HIDE: &str = "worktree.hide";
 /// `terminal.update {id, title?, order?}`: the tab strip's rename and move.
 pub const TERMINAL_UPDATE: &str = "terminal.update";
+/// `terminal.update` ids start here, apart from the connection's own request ids: only a refusal is heard.
+pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod exited;
 mod features;

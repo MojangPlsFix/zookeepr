@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-errors`: the real root over a scripted core whose `errors.list` holds two errors, or that
+# refuses a request; then `click rail.errors`. The scripted core is the test's (tests/ui/errors.rs, AC-ERR-05).
+id = "s-errors"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

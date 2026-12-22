@@ -174,8 +174,6 @@ const CORE_STOP: &str = "core.stop";
 const DEFAULT_GRID: (u16, u16) = (80, 24);
 /// The banner row above the terminal (`metrics.strip.height`).
 const BANNER_HEIGHT: f32 = 32.0;
-/// `terminal.update` ids start here, apart from the connection's own request ids (only a refusal is heard).
-const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 /// The chrome's zoom level (`UI zoom: N %`, `ui.json` `zoom`): the rail, the panel and the tab strip scale their
 /// text and text rows by it, widths and icons stay. The root sets it; unset (views opened on their own) is 100 %,
