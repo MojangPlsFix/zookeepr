@@ -60,14 +60,13 @@ struct Target {
 }
 
 impl Target {
-    /// `None` on Windows without `ZOOKEEPR_TEST_WSL_DISTRO` (the case is skipped).
+    /// `None` on Windows without `ZOOKEEPR_TEST_WSL_DISTRO`.
     fn new(case: &str) -> Option<Target> {
         let scratch = std::env::temp_dir().join(unique(&format!("zk-w2-{case}-")));
         std::fs::create_dir_all(&scratch).expect("scratch dir");
         #[cfg(windows)]
         {
             let Some(distro) = std::env::var("ZOOKEEPR_TEST_WSL_DISTRO").ok().filter(|d| !d.is_empty()) else {
-                eprintln!("skipped: ZOOKEEPR_TEST_WSL_DISTRO names no throwaway distro");
                 let _ = std::fs::remove_dir_all(&scratch);
                 return None;
             };
@@ -176,7 +175,7 @@ macro_rules! target {
     ($case:expr) => {
         match Target::new($case) {
             Some(t) => t,
-            None => return,
+            None => return zookeepr_testkit::skip_without("wsl", "ZOOKEEPR_TEST_WSL_DISTRO names no throwaway distro"),
         }
     };
 }

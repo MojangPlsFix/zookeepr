@@ -117,7 +117,7 @@ case_layout_desktop_entry_no_outside_writes() {
     [[ $(outside) == "$before" ]] || bad "files outside the data dir changed"
     [[ ! -e $home/.local/bin ]] || bad "created ~/.local/bin without --global"
     [[ ! -e $home/sudo.log ]] || bad "sudo was invoked"
-    [[ ! -e $work/zookeepr-install.* ]] || bad "temp dir left behind"
+    if compgen -G "$work/zookeepr-install.*" >/dev/null; then bad "temp dir left behind"; fi
 }
 
 case_default_install_not_on_path() {

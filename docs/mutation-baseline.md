@@ -13,7 +13,7 @@ First full nightly run of `mutants-nightly.yml` (M2.X2) on the logic modules bui
 | unviable (excluded) | 538 |
 | **Caught ratio** | **100.0 %** (threshold 90 %) |
 | Skips (`#[mutants::skip]` / `exclude_re` attributes in `crates/`) | none; the report lists them with `file:line` and reason |
-| Shards | 8 (`--shard k/8 --sharding round-robin --no-shuffle --jobs 2`), every shard has far more than 10 mutants |
+| Shards | 16 since 2026-12-22, 8 before (`--shard k/16 --sharding round-robin --no-shuffle --jobs 2`), every shard has far more than 10 mutants |
 | Shard wall time | about 40–55 min on ubuntu-24.04 (baseline 70–93 s build + 2–4 s test, then 413 mutants at 4–8 s each); `timeout-minutes: 240` |
 | Mutation suite (nextest profile `mutants`, build excluded) | 8–9 s (`just mutants-filter-check`, budget 60 s) |
 | `mutants-canary` job | about 1.5 min with warm caches: red, green and hang cases plus the report on the real outcomes |

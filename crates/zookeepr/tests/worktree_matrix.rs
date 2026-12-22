@@ -190,8 +190,7 @@ fn repo_on_wsl_drvfs() {
         std::env::var("ZOOKEEPR_TEST_MATRIX_DRVFS").unwrap_or_else(|_| "/mnt/c/Users/Public".to_owned()),
     );
     if !zookeepr::layout::RealFacts::new().on_drvfs(&s(&parent.join("zk-missing/x"))) || !parent.is_dir() {
-        eprintln!("repo_on_wsl_drvfs: skipped, {} is not on drvfs", parent.display());
-        return;
+        return zookeepr_testkit::skip_without("drvfs", &format!("{} is not on drvfs", parent.display()));
     }
     let inst = instance();
     let scratch = Scratch(parent.join(format!("zk-matrix {}", std::process::id())));

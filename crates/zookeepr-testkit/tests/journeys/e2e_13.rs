@@ -13,7 +13,7 @@ use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::instance::pwsh;
 use zookeepr_testkit::probe::{DA1_REPLY, field, hex};
 use zookeepr_testkit::sys_windows::{command_line, image_path, modules, processes};
-use zookeepr_testkit::{BlockHandle, Hold, PATIENCE, TestApp, eventually, procs, ps_quote, wait_for, zk_journey};
+use zookeepr_testkit::{BlockHandle, Hold, Must, PATIENCE, TestApp, eventually, procs, ps_quote, wait_for, zk_journey};
 
 const TWO_SECONDS: Duration = Duration::from_secs(2);
 
@@ -434,9 +434,9 @@ zk_journey! {
                 let want = super::app_steps::copy("outer_kill_job");
                 let state = app.wait(json!({"path": "$.banners", "contains": "degraded"}));
                 let native = state["rail"].as_array().and_then(|r| r.iter().find(|e| e["id"] == "native"));
-                let note = native.map(|e| e["tooltip_note"].clone()).unwrap_or_default();
+                let note = native.and_then(|e| e["tooltip_note"].as_str()).must("the native environment's note");
                 assert_eq!(note, want.as_str(), "{state:#}");
-                assert!(!note.as_str().unwrap_or_default().contains("Can't start a persistent core"), "{note}");
+                assert!(!note.contains("Can't start a persistent core"), "{note}");
                 app.tray("quit");
                 assert!(app.wait_exit(PATIENCE).is_some_and(|s| s.success()));
                 inst.cli().args(["core", "stop"]).run().assert_ok();

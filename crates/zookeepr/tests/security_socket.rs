@@ -1,7 +1,7 @@
 //! INT-08/INT-11 · socket security (D45; AC-SEC-03): a peer whose uid differs from the daemon's is closed before
-//! any frame is read and gets no `welcome`; a same-uid peer does. The other-uid case runs only as root (the CI
-//! container): it loosens the run dir to 0711 and the socket to 0666 solely to reach the `SO_PEERCRED` check,
-//! then connects from a re-executed copy of this test binary that has called `setuid(65534)`.
+//! any frame is read and gets no `welcome`; a same-uid peer does. The other-uid case needs the `root` capability
+//! (`just test-root`, CI's root step): it loosens the run dir to 0711 and the socket to 0666 solely to reach the
+//! `SO_PEERCRED` check, then connects from a re-executed copy of this test binary that has called `setuid(65534)`.
 #![cfg(target_os = "linux")]
 
 use std::io::Read;
@@ -91,6 +91,7 @@ fn gets_welcome(sock: &mut UnixStream) -> bool {
 /// The re-executed child: connects as uid 65534 and reports what the daemon did. Does nothing in a normal run.
 #[test]
 fn peercred_child() {
+    // not-a-skip: this is the re-executed child's half
     let Ok(path) = std::env::var(CHILD_ENV) else { return };
     let Ok(mut sock) = UnixStream::connect(Path::new(&path)) else {
         println!("connect-failed");
@@ -131,12 +132,11 @@ fn foreign_peer_uid_refused_on_the_real_socket() {
     }
 }
 
-/// The real other-uid connection; root only, for the root CI jobs (`--user root`).
+/// The real other-uid connection, refused by the real `SO_PEERCRED` call; needs root to take another uid.
 #[test]
 fn other_uid_refused_by_peercred() {
     if rustix::process::geteuid().as_raw() != 0 {
-        eprintln!("skipped: needs root to connect as another uid (runs in the CI container)");
-        return;
+        return zookeepr_testkit::skip_without("root", "connecting as another uid needs root");
     }
     let daemon = Daemon::start("other");
     // Reach the peer check: the 0700 dir and 0600 socket would stop uid 65534 earlier.
@@ -165,11 +165,13 @@ fn other_uid_refused_by_peercred() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(stdout.contains("refused") && !stdout.contains("welcome"), "{stdout}");
+    // The refusal names the uid the kernel reported for the child, so it is `SO_PEERCRED` that refused it.
+    let refusal = format!("OtherUser {{ peer: {NOBODY}, ours: 0 }}");
     let end = Instant::now() + DEADLINE;
-    while !daemon.log().contains("peer_uid_mismatch") {
+    while !daemon.log().contains(&refusal) {
         assert!(
             Instant::now() < end,
-            "core.log never recorded peer_uid_mismatch:\n{}",
+            "core.log never recorded `{refusal}`:\n{}",
             daemon.log()
         );
         std::thread::sleep(Duration::from_millis(20));

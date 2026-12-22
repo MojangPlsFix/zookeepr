@@ -21,8 +21,13 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
   harness-names    no production Rust source names a harness of the core's table (`Harness::Claude`, or its key or
                    OSC 7501 app id compared or matched as a string) outside the core's `agent/` and the app's icon
                    table (HARNESS_OWNERS): other code asks the harness's `Spec` for the fact it needs
+  silent-skip      a skip is not a pass (testing/E2E.md §2.7): no bare `return` in a test (`#[test]`, `zk_journey!`),
+                   closures included, and no hand-printed "skipped" message: a test that lacks a capability ends
+                   with `return zookeepr_testkit::skip_without(cap, why)`
+  defaulted-assert no test asserts over a value `unwrap_or_default()` may have emptied: fed to `.all(` or to a negated
+                   `contains`, a missing value passes
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
-  `// harness-name: <reason>`.
+  `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
 lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
@@ -59,6 +64,16 @@ HARNESS_OWNERS = (
     "crates/zookeepr-app/src/vm/tabs/harness.rs",
     "crates/zookeepr-app/src/vm/skills.rs",
 )
+
+
+# A test body, from its opening brace: a `#[test]` function (in a macro too) or a journey macro.
+TEST_BODY = re.compile(
+    r'#\[\s*test\s*\](?:\s|#\[[^\]]*\])*(?:pub(?:\([^)]*\))?\s+)?fn\s+\$?\w+\s*\([^)]*\)[^{;]*\{'
+    r'|\bzk_journey!\s*\{'
+)
+BARE_RETURN = re.compile(r"\breturn\b\s*(?:;|,|\}|\(\s*\)|Ok\(\(\)\))")
+HAND_SKIP = re.compile(r'\b(?:e?println!\(|writeln!\([^,"]+,)\s*"[^"\n]*\bskipp?(?:ed|ing)?\b', re.I)
+DEFAULTED = "unwrap_or_default()"
 
 
 def millis(unit: str, num: str) -> int:
@@ -170,6 +185,80 @@ def check_harness_names(root: Path, files: list[Path]) -> list[str]:
             "zk-add-harness)"
             for i in sorted(found) if not exempt(lines, i, "harness-name")
         ]
+    return problems
+
+
+def test_code(root: Path, path: Path) -> tuple[str, str, list[tuple[int, int]]]:
+    """(source without comments, that with strings blanked too, the ranges that are test code). Offsets are kept."""
+    text = path.read_text(encoding="utf-8")
+    blank = lambda m: re.sub(r"[^\n]", " ", m.group())  # noqa: E731
+    code = RUST_NONCODE.sub(lambda m: blank(m) if m.group().startswith(("//", "/*")) else m.group(), text)
+    ranges = [(0, len(text))] if is_test_file(path.relative_to(root)) else inline_test_ranges(text)
+    return code, RUST_NONCODE.sub(blank, text), ranges
+
+
+def check_silent_skip(root: Path, files: list[Path]) -> list[str]:
+    problems = []
+    for path in files:
+        code, masked, ranges = test_code(root, path)
+        if not ranges:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        found = {}
+        for body in TEST_BODY.finditer(masked):
+            start = body.end() - 1
+            for m in BARE_RETURN.finditer(masked, start, block_end(masked, start)):
+                found[m.start()] = "returns early and passes"
+        for m in HAND_SKIP.finditer(code):
+            found[m.start()] = "prints its own skip and passes"
+        for pos, what in sorted(found.items()):
+            i = masked.count("\n", 0, pos)
+            if any(start <= pos < end for start, end in ranges) and not exempt(lines, i, "not-a-skip"):
+                problems.append(
+                    f"silent-skip: {path.relative_to(root).as_posix()}:{i + 1}: a test {what}: for a missing "
+                    "capability end with `return zookeepr_testkit::skip_without(cap, why)`; else state why it is "
+                    "none in `// not-a-skip: <reason>`")
+    return problems
+
+
+def scope_end(masked: str, pos: int) -> int:
+    """The end of the block that encloses `pos`."""
+    depth = 0
+    for i in range(pos, len(masked)):
+        if masked[i] == "{":
+            depth += 1
+        elif masked[i] == "}":
+            if depth == 0:
+                return i
+            depth -= 1
+    return len(masked)
+
+
+def check_defaulted_assert(root: Path, files: list[Path]) -> list[str]:
+    problems = []
+    for path in files:
+        _, masked, ranges = test_code(root, path)
+        if not ranges or DEFAULTED not in masked:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        found = set()
+        # In one expression: `x.unwrap_or_default().iter().all(…)`, `!x.unwrap_or_default().contains(…)`.
+        for m in re.finditer(r"unwrap_or_default\(\)[^;{}]*?\.all\(", masked):
+            found.add(m.start())
+        for m in re.finditer(r"!\s*(?:[\w.\[\]\s]|\([^()]*\))*unwrap_or_default\(\)\s*\.\s*contains\(", masked):
+            found.add(m.start())
+        # Through a binding, within its block.
+        for let in re.finditer(r"\blet\s+(?:mut\s+)?(\w+)\b[^;]*?unwrap_or_default\(\)[^;]*;", masked):
+            name, calls = let.group(1), r"(?:\s*\.\s*\w+\([^()]*\))*\s*\."
+            use = re.compile(rf"(?<![.\w]){name}\b{calls}all\(|!\s*{name}\b{calls}contains\(")
+            found.update(m.start() for m in use.finditer(masked, let.end(), scope_end(masked, let.end())))
+        for pos in sorted(found):
+            i = masked.count("\n", 0, pos)
+            if any(start <= pos < end for start, end in ranges) and not exempt(lines, i, "defaulted"):
+                problems.append(
+                    f"defaulted-assert: {path.relative_to(root).as_posix()}:{i + 1}: asserts over a value "
+                    "`unwrap_or_default()` may have emptied, so a missing one passes: `expect` it (and check it is "
+                    "not empty)")
     return problems
 
 
@@ -423,6 +512,49 @@ def selftest() -> int:
         got = check_harness_names(root, test_sources(root))
         if len(got) != 1 or "no harness found" not in got[0]:
             failures.append(f"harness-names with an unreadable table: got {got}")
+
+        skips = root / "crates/s/tests/skips.rs"
+        skips.parent.mkdir(parents=True)
+        skips.write_text(
+            '#[test]\nfn silent() {\n    let Some(x) = tool() else { return };\n}\n'
+            '#[test]\n#[cfg(unix)]\nfn statement() {\n    if is_root() {\n        return;\n    }\n}\n'
+            '#[test]\nfn in_closure() {\n    case(|| match tool() { None => return, Some(_) => {} });\n}\n'
+            'zk_journey! {\n    fn j(j) {\n        if absent() { return }\n    }\n}\n'
+            'fn printed() {\n    eprintln!("skipped: no dbus-daemon");\n}\n'
+            '#[test]\nfn helper_skip() {\n    return zookeepr_testkit::skip_without("dbus", "none");\n}\n'
+            '#[test]\nfn child() {\n    // not-a-skip: the child half\n    let Ok(_) = var() else { return };\n'
+            '    println!("{n} tests skipped_count");\n    let s = "return;"; // return;\n}\n'
+            'fn not_a_test() {\n    return;\n}\n'
+        )
+        inline = root / "crates/s/src/lib.rs"
+        inline.parent.mkdir(parents=True)
+        inline.write_text("fn product() { return; }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n"
+                          "        return;\n    }\n}\n")
+        got = check_silent_skip(root, [skips, inline])
+        where = [re.search(r"(\S+:\d+):", p).group(1) for p in got]
+        want = [f"crates/s/tests/skips.rs:{n}" for n in (3, 9, 14, 18, 22)] + ["crates/s/src/lib.rs:6"]
+        if where != want:
+            failures.append(f"silent-skip flagged {where}, expected {want}")
+
+        defaulted = root / "crates/s/tests/defaulted.rs"
+        defaulted.write_text(
+            'fn a(list: Value) {\n    let rows = list["rows"].as_array().cloned().unwrap_or_default();\n'
+            '    assert!(rows.iter().all(|r| r.is_null()));\n}\n'
+            'fn b() {\n    let runs = fs::read_to_string(&p).unwrap_or_default();\n'
+            '    assert!(!runs.contains("claude"));\n}\n'
+            'fn c(n: Value) {\n    assert!(!n.as_str().unwrap_or_default().contains("x"));\n}\n'
+            'fn d(n: Option<Vec<u8>>) {\n    assert!(n.unwrap_or_default().iter().all(|b| *b == 0));\n}\n'
+            'fn ok(n: Value) {\n    let text = n.as_str().unwrap_or_default();\n    assert!(text.contains("x"));\n'
+            '    let kept = n.as_str().expect("set");\n    assert!(!kept.contains("y"));\n}\n'
+            'fn other_scope(text: &str) {\n    assert!(!text.contains("y"));\n}\n'
+            'fn exempted(x: Option<String>) {\n    let allowed = x.unwrap_or_default();\n'
+            '    // defaulted: an empty set is the strict side\n    assert!(!allowed.contains("y"));\n}\n'
+        )
+        got = check_defaulted_assert(root, [defaulted])
+        where = [re.search(r"(\S+:\d+):", p).group(1) for p in got]
+        want = [f"crates/s/tests/defaulted.rs:{n}" for n in (3, 7, 10, 13)]
+        if where != want:
+            failures.append(f"defaulted-assert flagged {where}, expected {want}")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -440,6 +572,8 @@ def main() -> int:
     problems += check_no_long_sleep(ROOT, test_sources(ROOT))
     problems += check_test_areas(ROOT, metadata)
     problems += check_harness_names(ROOT, test_sources(ROOT))
+    problems += check_silent_skip(ROOT, test_sources(ROOT))
+    problems += check_defaulted_assert(ROOT, test_sources(ROOT))
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:

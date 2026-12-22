@@ -451,10 +451,11 @@ fn durable_only_after_keeper() {
     assert_eq!(home.terminal_new(), "durable");
     assert_eq!(Client::connect(&home, "reporter").welcome["persistence"], "durable");
     let (list, _) = home.cli(&["terminal", "list"]);
-    let terminals = list["result"]["terminals"].as_array().cloned().unwrap_or_default();
+    let terminals = list["result"].as_array().expect("`terminal list` returns the records");
+    assert_eq!(terminals.len(), 2, "both terminals are listed: {list}");
     assert!(
         terminals.iter().all(|t| t["persistence"] == "durable"),
-        "every record follows: {list}"
+        "every record follows, the one created while degraded too: {list}"
     );
     home.stop();
 }

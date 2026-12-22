@@ -1,0 +1,335 @@
+//! What a connection sends for each request, what it does with the reply, and the state the root view reads.
+
+use zookeepr_proto::msg::{DaemonMsg, Event, EventBody, FocusRequested, Reply, Response};
+use zookeepr_proto::worktree::{BranchInfo, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
+
+use super::tests::{conn, last_request, live, ok, sent, welcome};
+use super::*;
+use crate::vm::conn_state::Banner;
+use zookeepr_proto::handshake::Persistence;
+
+fn worktree(id: &str) -> Worktree {
+    serde_json::from_value(json!({"id": id, "project": "p_00000001", "env": "native", "name": id,
+                                  "path": "/src/z", "main": false, "order": 1, "branch": id}))
+    .expect("worktree")
+}
+
+/// The methods and params of the requests sent since the last call.
+fn requests(rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<(String, Value)> {
+    sent(rx)
+        .iter()
+        .filter_map(|f| match zookeepr_proto::msg::decode_client_msg(f.payload()) {
+            Ok(zookeepr_proto::msg::ClientMsg::Request(r)) => Some((r.m, r.p)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn project_and_worktree_requests_go_out_only_over_a_live_connection() {
+    type Call = fn(&mut EnvConn) -> bool;
+    let calls: [(Call, &str, Value); 5] = [
+        (
+            |c| c.update_project_order("p_1", 2),
+            PROJECT_UPDATE,
+            json!({"id": "p_1", "order": 2}),
+        ),
+        (
+            |c| c.update_worktree_order("w_1", 3),
+            WORKTREE_UPDATE,
+            json!({"id": "w_1", "order": 3}),
+        ),
+        (
+            |c| c.edit("group.create", json!({"name": "g"})),
+            "group.create",
+            json!({"name": "g"}),
+        ),
+        (
+            |c| c.worktree_branches("p_1"),
+            WORKTREE_BRANCHES,
+            json!({"project": "p_1"}),
+        ),
+        (|c| c.fs_complete("~/s", "/s"), FS_COMPLETE, json!({"prefix": "/s"})),
+    ];
+    let (mut waiting, waiting_rx, _) = conn();
+    sent(&waiting_rx);
+    let (mut c, rx, _) = live();
+    for (call, method, params) in calls {
+        assert!(!call(&mut waiting), "{method} before the welcome");
+        assert_eq!(requests(&waiting_rx), [], "{method} before the welcome");
+        assert!(call(&mut c), "{method}");
+        assert_eq!(requests(&rx), [(method.to_owned(), params)]);
+    }
+}
+
+#[test]
+fn branches_completions_and_stop_answer_the_palette() {
+    let (mut c, rx, link) = live();
+    assert!(c.worktree_branches("p_1"));
+    let id = last_request(&rx).id;
+    let branches = Branches {
+        base: "origin/main".into(),
+        branches: Vec::<BranchInfo>::new(),
+    };
+    assert_eq!(
+        c.on_item(link, ok(id, serde_json::to_value(&branches).unwrap()), 2),
+        [Update::Branches {
+            project: "p_1".into(),
+            branches
+        }]
+    );
+    // A routed prefix is answered in the typed spelling.
+    assert!(c.fs_complete(r"\\wsl$\Ubuntu\src\zo", "/src/zo"));
+    let id = last_request(&rx).id;
+    assert_eq!(
+        c.on_item(link, ok(id, json!(["/src/zookeepr"])), 2),
+        [Update::Completed {
+            prefix: r"\\wsl$\Ubuntu\src\zo".into(),
+            paths: vec![r"\\wsl$\Ubuntu\src\zookeepr".into()]
+        }]
+    );
+    assert!(c.stop_core());
+    let id = last_request(&rx).id;
+    assert_eq!(
+        c.on_item(link, ok(id, json!({})), 2),
+        [Update::Stopped(StopResult::Stopped)]
+    );
+}
+
+#[test]
+fn a_removed_worktree_leaves_the_list_and_the_others_stay() {
+    let (mut c, rx, link) = live();
+    c.seed(Vec::new(), vec![worktree("w_1"), worktree("w_2")], Vec::new());
+    let request = RemoveWorktree {
+        id: "w_1".into(),
+        ..RemoveWorktree::default()
+    };
+    assert!(c.remove_worktree(&request));
+    let sent = last_request(&rx);
+    assert_eq!(sent.m, WORKTREE_REMOVE);
+    let result = WorktreeRemoved {
+        removed: true,
+        terminals_closed: Vec::new(),
+        branch: None,
+        branch_deleted: false,
+        branch_kept_reason: None,
+        warnings: Vec::new(),
+        leftover_path: None,
+    };
+    c.on_item(link, ok(sent.id, serde_json::to_value(&result).unwrap()), 2);
+    assert_eq!(c.worktrees(), [worktree("w_2")]);
+}
+
+#[test]
+fn a_final_reply_ends_only_its_own_long_operation() {
+    let (mut c, rx, link) = live();
+    let started = |c: &mut EnvConn, branch: &str, op: u32| {
+        assert!(c.create_worktree("p_1", branch, None, false));
+        let id = last_request(&rx).id;
+        let reply = Reply::Op(zookeepr_proto::ids::OpId::from_u32(op));
+        let item = Item::Msg(DaemonMsg::Response(Response { id, reply }));
+        assert_eq!(c.on_item(link, item, 2), []);
+        id
+    };
+    let first = started(&mut c, "a", 1);
+    started(&mut c, "b", 2);
+    let failed = |id| {
+        let reply = Reply::Err(zookeepr_proto::error::ErrorBody::new(ErrorCode::PathExists, "taken"));
+        Item::Msg(DaemonMsg::Response(Response { id, reply }))
+    };
+    c.on_item(link, failed(first), 3);
+    let done = zookeepr_proto::msg::OpDone {
+        op: zookeepr_proto::ids::OpId::from_u32(2),
+        outcome: zookeepr_proto::msg::OpOutcome::Err(zookeepr_proto::error::ErrorBody::new(
+            ErrorCode::PathExists,
+            "also taken",
+        )),
+    };
+    let done = Item::Msg(DaemonMsg::Event(Event {
+        seq: 1,
+        body: EventBody::OpDone(done),
+    }));
+    assert_eq!(
+        c.on_item(link, done, 4),
+        [Update::WorktreeCreateFailed {
+            branch: "b".into(),
+            message: "also taken".into()
+        }]
+    );
+}
+
+#[test]
+fn lists_count_as_arrived_once_every_first_list_is_answered() {
+    let (mut c, _rx, link) = conn();
+    assert!(!c.listed(), "before the welcome");
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    assert!(!c.listed(), "subscribe unanswered");
+    c.on_item(link, ok(3, json!({"seq": 0})), 1);
+    assert!(!c.listed(), "terminal and project lists unanswered");
+    c.on_item(link, ok(5, json!([])), 1);
+    assert!(!c.listed(), "terminal and worktree lists unanswered");
+    c.on_item(link, ok(4, json!([])), 1);
+    assert!(!c.listed(), "worktree list unanswered");
+    c.on_item(link, ok(6, json!([])), 1);
+    assert!(c.listed());
+    c.on_item(link, Item::Ended("eof".into()), 2);
+    assert!(!c.listed(), "the link is gone");
+
+    let (mut c, _rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 1);
+    c.on_item(link, ok(4, json!([])), 1);
+    assert!(!c.listed(), "project list unanswered");
+}
+
+#[test]
+fn a_subscribe_reply_of_an_older_core_still_reports_degraded_persistence() {
+    for (persistence, degraded) in [("degraded", true), ("durable", false)] {
+        let (mut c, _rx, link) = conn();
+        c.on_item(link, welcome(Persistence::Durable), 1);
+        c.on_item(link, ok(3, json!({"core": {"persistence": persistence}})), 1);
+        let shown = matches!(c.state.banner(1, "Linux"), Some(Banner::Degraded { .. }));
+        assert_eq!(shown, degraded, "{persistence}");
+    }
+}
+
+#[test]
+fn focus_requests_reach_the_view() {
+    let (mut c, _rx, link) = live();
+    let target = FocusRequested {
+        env: "native".into(),
+        project: None,
+        worktree: None,
+        terminal: Some("t_1".parse().unwrap()),
+    };
+    let item = Item::Msg(DaemonMsg::Event(Event {
+        seq: 1,
+        body: EventBody::FocusRequested(target.clone()),
+    }));
+    assert_eq!(c.on_item(link, item, 2), [Update::FocusRequested(target)]);
+}
+
+#[test]
+fn the_view_reads_the_seeded_lists_and_the_pending_close_check() {
+    let terminal: TerminalInfo = serde_json::from_value(json!({"id": "t_1", "title": "sh", "env": "native",
+        "cwd": "/", "kind": "shell", "running": true, "persistence": "durable"}))
+    .expect("terminal");
+    let (mut c, rx, link) = live();
+    c.seed(Vec::new(), vec![worktree("w_1")], vec![terminal.clone()]);
+    assert_eq!(c.terminals, [terminal]);
+    assert_eq!(c.worktrees(), [worktree("w_1")]);
+    assert!(!c.close_checking());
+    assert!(c.check_close("t_1"));
+    assert!(c.close_checking());
+    c.on_item(link, ok(last_request(&rx).id, json!([])), 2);
+    assert!(!c.close_checking());
+}
+
+#[test]
+fn changed_settings_are_pushed_to_a_live_core() {
+    let (mut c, rx, _) = live();
+    let settings = Settings {
+        shell: "/bin/zsh".into(),
+        ..Settings::default()
+    };
+    c.push_settings(settings.clone());
+    let request = last_request(&rx);
+    assert_eq!(request.m, CORE_SETTINGS);
+    assert_eq!(request.p["shell"], "/bin/zsh");
+    assert_eq!(c.settings, settings);
+}
+
+#[test]
+fn a_skill_write_names_its_target() {
+    assert_eq!(SkillCall::Status.target(), None);
+    for target in [SkillTarget::Claude, SkillTarget::Agents] {
+        assert_eq!(SkillCall::Install(target).target(), Some(target));
+        assert_eq!(SkillCall::Remove(target).target(), Some(target));
+    }
+}
+
+#[test]
+fn every_link_gets_the_next_number() {
+    let (mut c, _rx, first) = conn();
+    let (tx, _second_rx) = mpsc::channel();
+    let second = c.adopt(Wire::new(tx), 1);
+    assert_eq!((first, second), (1, 2));
+    assert_eq!(c.bridge_pid(), None, "an adopted wire has no bridge");
+}
+
+/// `connect` spawns the bridge, numbers its link and drops the items of older ones.
+#[cfg(target_os = "linux")]
+#[test]
+fn connect_spawns_the_bridge_as_the_next_link() {
+    let mut launch = Launch::native("/bin/sh".into());
+    launch.args = vec!["-c".into(), "exec cat >/dev/null".into()];
+    launch.zookeepr = None;
+    let spec = EnvSpec {
+        id: "native".into(),
+        name: "Linux".into(),
+        launch: Some(launch),
+    };
+    let mut c = EnvConn::new(0, spec, Settings::default(), display((8, 17), (80, 24)));
+    let inbox = Inbox::default();
+    for link in 1..=2 {
+        assert_eq!(c.connect(&inbox, 0), Ok(()));
+        let pid = c.bridge_pid().expect("a running bridge");
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("the bridge runs");
+        let parent = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(1));
+        assert_eq!(parent, Some(std::process::id().to_string().as_str()));
+        assert_eq!(
+            c.on_item(link - 1, welcome(Persistence::Durable), 1),
+            [],
+            "an older link"
+        );
+        assert_eq!(
+            c.on_item(link, welcome(Persistence::Durable), 1),
+            [Update::Phase],
+            "link {link}"
+        );
+    }
+}
+
+#[test]
+fn connect_refuses_an_environment_without_a_core() {
+    let spec = EnvSpec {
+        id: "wsl:Arch".into(),
+        name: "Arch".into(),
+        launch: None,
+    };
+    let mut c = EnvConn::new(0, spec, Settings::default(), display((8, 17), (80, 24)));
+    assert_eq!(
+        c.connect(&Inbox::default(), 0),
+        Err("wsl:Arch is not deployed".to_owned())
+    );
+}
+
+#[test]
+fn a_refusal_of_branches_completion_or_stop_reaches_its_asker() {
+    let (mut c, rx, link) = live();
+    let refused = |c: &mut EnvConn| {
+        let id = last_request(&rx).id;
+        let reply = Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("no"));
+        c.on_item(link, Item::Msg(DaemonMsg::Response(Response { id, reply })), 2)
+    };
+    assert!(c.worktree_branches("p_1"));
+    assert_eq!(
+        refused(&mut c),
+        [Update::BranchesFailed {
+            project: "p_1".into(),
+            message: "no".into()
+        }]
+    );
+    assert!(c.fs_complete("~/s", "/s"));
+    assert_eq!(
+        refused(&mut c),
+        [Update::Completed {
+            prefix: "~/s".into(),
+            paths: Vec::new()
+        }]
+    );
+    assert!(c.stop_core());
+    assert_eq!(refused(&mut c), [Update::Stopped(StopResult::Failed("no".into()))]);
+}

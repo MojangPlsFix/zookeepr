@@ -38,6 +38,7 @@ use zookeepr_vt::{
 };
 
 use crate::{
+    conn::mirror::{ByteSource, InputSink},
     ui::{
         actions,
         grid_paint::{GridMetrics, GridPainter},
@@ -65,20 +66,6 @@ mod paint;
 mod paste;
 
 pub use paste::{ClipImage, TargetFn};
-
-/// Where the mirror's output comes from: the attach stream's DATA (M1.U12), or bytes a test feeds.
-pub trait ByteSource: 'static {
-    /// The next waiting chunk of output, without blocking; `None` once nothing is waiting.
-    fn next_chunk(&mut self) -> Option<Vec<u8>>;
-}
-
-/// Where the terminal's input goes: the attach stream's app→daemon DATA (M1.U12), or a test's capture.
-pub trait InputSink: 'static {
-    /// One logical input (PLAN §Protocol): a key, mouse or focus encoding, an IME commit, or a whole paste.
-    fn send(&mut self, bytes: &[u8]);
-    /// The grid the view now fits, in cells; the mirror has already been resized to it.
-    fn resize(&mut self, cols: u16, rows: u16);
-}
 
 /// What the view tells its host.
 #[derive(Clone, Debug, PartialEq, Eq)]

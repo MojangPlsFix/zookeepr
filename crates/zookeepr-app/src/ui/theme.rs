@@ -5,6 +5,7 @@
 //! `docs/mockups/shared/tokens.css`; the unit tests parse the spec and compare.
 
 use gpui::{Background, Div, Fill, Hsla, ParentElement, Pixels, Rgba, Styled, Window, div, px};
+use zookeepr_proto::msg::{Display, Rgb};
 
 use crate::icons::Icon;
 
@@ -431,6 +432,19 @@ pub const ZOOKEEPR_OLED: TerminalPalette = TerminalPalette {
     cursor: FG,
     cursor_text: BG,
 };
+
+/// The colours, cell and grid the app paints with (`display.set`), for query replies while no app is attached.
+pub fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
+    let rgb = |c: Color| Rgb(c.rgb());
+    Display {
+        fg: rgb(ZOOKEEPR_OLED.fg),
+        bg: rgb(ZOOKEEPR_OLED.bg),
+        cursor: rgb(ZOOKEEPR_OLED.cursor),
+        palette: ZOOKEEPR_OLED.ansi.iter().map(|&c| rgb(c)).collect(),
+        cell: [cell.0, cell.1],
+        grid: [grid.0, grid.1],
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -66,14 +66,13 @@ impl Drop for Serving {
 
 /// AC-WSL-06: a runtime dir that is a symlink resolving under `/mnt/wslg` is not used, even owned and mode 0700: the
 /// daemon creates the state fallback run dir with mode 0700 and binds there. `/mnt` is a tmpfs of a private mount
-/// namespace, so the machine's own `/mnt/wslg` is neither needed nor touched; skips where an unprivileged user
-/// namespace is not allowed.
+/// namespace, so the machine's own `/mnt/wslg` is neither needed nor touched. Needs the `userns`
+/// capability (testing/E2E.md §2.7).
 #[test]
 fn a_runtime_dir_resolving_under_wslg_is_rejected_by_the_daemon() {
     let namespaces = Command::new("unshare").args(["-Urm", "true"]).status();
     if !namespaces.is_ok_and(|s| s.success()) {
-        eprintln!("skipped: needs an unprivileged user namespace");
-        return;
+        return zookeepr_testkit::skip_without("userns", "unshare -Urm is refused");
     }
     // The control differs only in where the link points.
     for (target, rejected) in [("/mnt/wslg/runtime-dir", true), ("/mnt/other/runtime-dir", false)] {

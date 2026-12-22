@@ -366,7 +366,7 @@ fn text_input_placeholder_shows_only_when_empty() {
             let mut t = open(300.0, 1.0);
             let empty = t.driver.capture();
             if !empty.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let field = empty.bounds_of("test.input");
             let ink = |shot: &crate::harness::render::Shot| -> usize {

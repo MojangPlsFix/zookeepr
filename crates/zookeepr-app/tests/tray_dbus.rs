@@ -30,24 +30,18 @@ struct Bus {
 }
 
 impl Bus {
-    fn start() -> Option<Bus> {
-        let mut child = match Command::new("dbus-daemon")
+    fn start() -> Result<Bus, String> {
+        let mut child = Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-        {
-            Ok(child) => child,
-            Err(e) => {
-                eprintln!("skipped: no dbus-daemon ({e})");
-                return None;
-            }
-        };
+            .map_err(|e| format!("dbus-daemon cannot start: {e}"))?;
         let stdout = child.stdout.take().expect("stdout");
         let mut line = String::new();
         BufReader::new(stdout).read_line(&mut line).expect("bus address");
-        Some(Bus {
+        Ok(Bus {
             child,
             address: line.trim().to_owned(),
         })
@@ -142,7 +136,10 @@ fn get(client: &Connection, dest: &str, path: &str, iface: &str, name: &str) -> 
 /// nothing is registered.
 #[test]
 fn no_sni_host_registers_nothing() {
-    let Some(bus) = Bus::start() else { return };
+    let bus = match Bus::start() {
+        Ok(bus) => bus,
+        Err(why) => return zookeepr_testkit::skip_without("dbus", &why),
+    };
     let (sink, events) = sink();
     let tray = linux::start(Some(&bus.address), icon(), sink).expect("bus");
     assert!(tray.is_none());
@@ -162,7 +159,10 @@ fn no_sni_host_registers_nothing() {
 /// When the watcher goes, the host is gone; a new watcher gets the item registered again.
 #[test]
 fn sni_item_registers_serves_the_menu_and_follows_the_host() {
-    let Some(bus) = Bus::start() else { return };
+    let bus = match Bus::start() {
+        Ok(bus) => bus,
+        Err(why) => return zookeepr_testkit::skip_without("dbus", &why),
+    };
     let (watcher_conn, items) = watcher(&bus);
     let (sink, events) = sink();
     let tray = linux::start(Some(&bus.address), icon(), sink)

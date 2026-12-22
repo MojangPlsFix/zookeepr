@@ -21,7 +21,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Rgb, Settings,
+    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Settings,
     TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
@@ -308,20 +308,6 @@ pub enum Update {
     },
     /// A request failed; shown in the log only.
     Failed(String),
-}
-
-/// The colours, cell and grid the app paints with (`display.set`), for query replies while no app is attached.
-pub fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
-    use crate::ui::theme::{Color, ZOOKEEPR_OLED as P};
-    let rgb = |c: Color| Rgb(c.rgb());
-    Display {
-        fg: rgb(P.fg),
-        bg: rgb(P.bg),
-        cursor: rgb(P.cursor),
-        palette: P.ansi.iter().map(|&c| rgb(c)).collect(),
-        cell: [cell.0, cell.1],
-        grid: [grid.0, grid.1],
-    }
 }
 
 fn skill_params(target: SkillTarget) -> Value {
@@ -784,6 +770,22 @@ impl EnvConn {
     }
 }
 
+/// A stand-in for the theme's `display.set` values: the engine takes them from its caller.
+#[cfg(test)]
+pub(crate) fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
+    use zookeepr_proto::msg::Rgb;
+    Display {
+        fg: Rgb([0xd0; 3]),
+        bg: Rgb([0; 3]),
+        cursor: Rgb([0xf0; 3]),
+        palette: Vec::new(),
+        cell: [cell.0, cell.1],
+        grid: [grid.0, grid.1],
+    }
+}
+
+#[cfg(test)]
+mod request_tests;
 #[cfg(test)]
 mod resume_tests;
 #[cfg(test)]

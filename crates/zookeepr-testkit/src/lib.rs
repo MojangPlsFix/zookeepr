@@ -13,6 +13,7 @@
 //! generators, the fake-harness script language, the `Mirror`, journeys) build everywhere.
 
 pub mod app_invariants;
+pub mod caps;
 pub mod emit;
 pub mod journey;
 pub mod mirror;
@@ -61,6 +62,7 @@ use std::fmt::{Debug, Display};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+pub use caps::skip_without;
 pub use journey::{Journey, Meta};
 pub use mirror::{Mirror, Screen};
 
@@ -311,6 +313,28 @@ pub fn ps_quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skip_is_a_failure_where_the_capability_is_declared_or_ci_declares_nothing() {
+        use caps::refusal;
+        // A developer machine declares nothing: the skip is allowed.
+        assert_eq!(refusal("fish", None, false), None);
+        // A CI job must say what it has; an empty list says it has nothing.
+        assert!(
+            refusal("fish", None, true)
+                .unwrap()
+                .contains("declares no ZOOKEEPR_TEST_CAPS")
+        );
+        assert_eq!(refusal("fish", Some(""), true), None);
+        assert_eq!(refusal("fish", Some("zsh,fisher"), true), None);
+        for ci in [false, true] {
+            assert!(
+                refusal("fish", Some("zsh, fish"), ci)
+                    .unwrap()
+                    .contains("declares `fish`")
+            );
+        }
+    }
 
     #[test]
     fn scale_values_and_counts() {

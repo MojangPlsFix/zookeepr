@@ -31,7 +31,9 @@ fn bridge_stderr_lines_reach_app_log_with_their_env() {
 
     let inbox = Inbox::default();
     let link = Link::spawn(&fake_bridge(), &inbox, 0, 1).expect("spawn the fake bridge");
-    let batch = gpui::block_on(inbox.next());
+    let batch = zookeepr_testkit::wait_for("the bridge's end", Duration::from_secs(10), || {
+        Some(inbox.drain()).filter(|batch| !batch.is_empty())
+    });
     assert!(
         matches!(&batch[..], [item] if matches!(item.item, Item::Ended(_))),
         "{batch:?}"

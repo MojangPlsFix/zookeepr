@@ -64,8 +64,8 @@ zk_journey! {
             });
             let state = app.query();
             let section = state["skills"].as_array().must("skills").iter().find(|sec| sec["env"] == id.as_str()).cloned();
-            let rows = section.as_ref().and_then(|s| s["rows"].as_array().cloned()).unwrap_or_default();
-            assert!(rows.iter().all(|r| r["action"].is_null()), "no install for a stopped distro: {section:?}");
+            let section = section.must("the distro's skills section");
+            assert_eq!(section["rows"], json!([]), "a stopped distro has no target row to install from: {section}");
             observe(&mut app, "the page boots nothing", Duration::from_secs(5), || !distro.is_running());
             app.keys("escape");
         });

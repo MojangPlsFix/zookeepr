@@ -99,7 +99,7 @@ pub(crate) fn overlays(driver: &mut Driver) -> (bool, bool, bool) {
 /// The cursor outline of the tree (AC-TREE-13): `muted` on all four edges of row `key`.
 pub(crate) fn assert_outline(shot: &Shot, key: &str) {
     if !shot.backend.has_pixels() {
-        return;
+        return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
     }
     let muted = Spec::get().color("muted");
     let r = shot.bounds_of(&row(key));
