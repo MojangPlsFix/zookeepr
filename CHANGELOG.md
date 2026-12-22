@@ -165,6 +165,8 @@ measurements from the development machine, not certification on the target hardw
 
 ### Fixed
 
+- Add project: a folder picked with the arrow keys stays picked when the list of matching folders is refreshed a moment
+  later, so Enter opens it instead of trying the half-typed path.
 - An agent that quit while zookeepr's core was restarting gets its login shell in the same tab, instead of the tab
   waiting for it forever.
 - A newer core can be checked, stopped and restarted by this version even when it sends values this version does not

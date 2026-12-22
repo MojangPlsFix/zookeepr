@@ -355,7 +355,8 @@ impl Palette {
         matches!(self.mode, Mode::Text(Step::AddProject)).then_some(self.query.as_str())
     }
 
-    /// `fs.complete`'s answer for `prefix` becomes the rows, unless the text moved on since it was asked.
+    /// `fs.complete`'s answer for `prefix` becomes the rows, unless the text moved on since it was asked. The row the
+    /// user selected stays selected while it is still there: the one before showed it for the text so far.
     pub fn complete(&mut self, prefix: &str, paths: &[String]) {
         if self.completion_prefix() != Some(prefix) {
             return;
@@ -364,11 +365,11 @@ impl Palette {
             .iter()
             .map(|p| PaletteItem::new(format!("path:{p}"), p.clone()).group(Group::Choices))
             .collect::<Vec<PaletteItem>>();
-        // The same answer again (a repeated request for the same text) keeps the user's selection.
-        if items == self.items {
-            return;
-        }
+        let selected = self.selected().map(|item| item.id.clone());
         self.set_items(items);
+        if let Some(id) = selected {
+            self.select(&id);
+        }
     }
 
     /// Selects the row with key `id` when it is visible (the new-tab chooser's last-used kind).
@@ -683,7 +684,9 @@ mod tests {
         assert_eq!(p.selected_index(), Some(1));
         p.complete("/home/u/s", &["/home/u/src".into(), "/home/u/snap".into()]);
         assert_eq!(p.selected_index(), Some(1));
-        // A different answer replaces the rows and clears the selection.
+        // A different answer keeps it too while it lists that row, and clears it when the row is gone.
+        p.complete("/home/u/s", &["/home/u/snap".into()]);
+        assert_eq!(p.selected().map(|i| &*i.id), Some("path:/home/u/snap"));
         p.complete("/home/u/s", &["/home/u/src".into()]);
         assert_eq!(keys(&p), ["path:/home/u/src"]);
         assert_eq!(p.selected_index(), None);
