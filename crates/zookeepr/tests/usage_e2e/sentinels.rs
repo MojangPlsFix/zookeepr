@@ -198,6 +198,10 @@ fn no_sentinel_reaches_a_file_or_a_reply() {
     inst.project();
 
     // Usage: 200, 429, 500, an echo of the request headers, 401 and, on new credentials, 403.
+    // The session hooks go into the providers' config dirs at the start, on a thread of their own: they are done first.
+    wait_for("the session hooks", PATIENCE, || {
+        inst.core_log().contains("session hooks synced").then_some(())
+    });
     let untouched = outside_state_and_run(&inst);
     let mut credentials = [facts(&claude_file), facts(&codex_file)];
     for step in 0..6 {
