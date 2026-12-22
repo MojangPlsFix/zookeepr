@@ -429,7 +429,7 @@ jobs:
     outputs:
       warm: ${{ steps.cache.outputs.cache-hit }}
     env:
-      ZOOKEEPR_TEST_CAPS: taskbar
+      ZOOKEEPR_TEST_CAPS: taskbar,node
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
@@ -688,7 +688,7 @@ jobs:
     permissions:
       contents: read
     env:
-      ZOOKEEPR_TEST_CAPS: taskbar
+      ZOOKEEPR_TEST_CAPS: taskbar,node
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -1051,7 +1051,7 @@ jobs:
       matrix:
         k: ${{ fromJSON(needs.mutants-pr-plan.outputs.matrix) }}
     env:
-      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,node
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

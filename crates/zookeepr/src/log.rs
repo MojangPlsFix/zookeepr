@@ -286,7 +286,7 @@ mod tests {
         let dir = TempDir::new("rotate");
         let file = RotatingFile::open(&dir.0).expect("open");
         assert_eq!(file.path(), dir.0.join(LOG_FILE));
-        let line = [b'x'; 1023].iter().copied().chain(*b"\n").collect::<Vec<u8>>();
+        let line = [b'x'; 16 * 1024 - 1].iter().copied().chain(*b"\n").collect::<Vec<u8>>();
         let mut written = 0u64;
         while written <= 12 * 1024 * 1024 + 1 {
             file.append(&line).expect("append");
@@ -297,7 +297,7 @@ mod tests {
         assert!(current <= 5_242_880, "core.log is {current} bytes");
         assert!(current > 0);
         assert!(
-            rotated <= 5_242_880 && rotated > 5_242_880 - 1024,
+            rotated <= 5_242_880 && rotated > 5_242_880 - 16 * 1024,
             "core.log.1 is {rotated} bytes"
         );
         assert!(current + rotated <= 10_485_760);

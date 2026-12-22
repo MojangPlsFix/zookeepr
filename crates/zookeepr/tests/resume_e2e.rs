@@ -485,21 +485,21 @@ fn resume_disabled_stops_all() {
 #[test]
 fn backoff_count_survives_crash() {
     // AC-RESUME-19
-    let inst = instance();
-    let cwd = project_dir(&inst);
-    let r = ok(&inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
-    let t = r["terminal"]["id"].as_str().unwrap().to_owned();
-    wait_for("the agent", PATIENCE, || (launches(&inst, &t).len() == 1).then_some(()));
+    let inst = failing_resumes(0);
+    let (t, _) = spawn_claude(&inst);
     kill9(&inst);
     // The harness is gone: every resume launch fails.
     fs::remove_file(inst.fake().exe("claude")).unwrap();
     inst.start_daemon_direct();
     let failures = || record(&inst, &t)["retry"]["failures"].as_u64();
+    wait_for("the first failure", PATIENCE, || (failures() == Some(1)).then_some(()));
+    inst.clock().advance(Duration::from_millis(1_500));
     wait_for("two failures", PATIENCE, || (failures() == Some(2)).then_some(()));
     assert_eq!(state(&inst, &t), json!({"type":"backoff"}));
     kill9(&inst);
     assert_eq!(failures(), Some(2));
     inst.start_daemon_direct();
+    inst.clock().advance(Duration::from_millis(3_000));
     wait_for("the third failure", PATIENCE, || (failures() == Some(3)).then_some(()));
 }
 

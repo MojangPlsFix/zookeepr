@@ -1,11 +1,12 @@
 //! The shipped extension, run by a real JavaScript runtime with a fake `pi` object, as omp and Pi run it. The fake
-//! `zookeepr` in `ZOOKEEPR_BIN_DIR` records its arguments. Skips without `node` or `bun`.
+//! `zookeepr` in `ZOOKEEPR_BIN_DIR` records its arguments. Needs `node` or `bun`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
+use zookeepr_testkit::skip_without;
 
 use super::super::super::harness::Harness;
 use super::text;
@@ -103,8 +104,7 @@ impl Drop for Rig {
 #[test]
 fn the_extension_reports_the_session_the_user_runs() {
     let Some(runtime) = runtime() else {
-        eprintln!("skipped: neither node nor bun is installed");
-        return;
+        return skip_without("node", "neither node nor bun is installed");
     };
     let rig = Rig::new(runtime);
     let file = if cfg!(windows) { "C:\\s\\a.jsonl" } else { "/s/a.jsonl" };
