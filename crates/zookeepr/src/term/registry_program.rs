@@ -7,7 +7,9 @@
 //! daemon otherwise: never logged, never in `workspace.json`, never on the wire. A spawned Codex agent's session id
 //! comes from its record (`codex resume <uuid>`, D40). Records are checked against their owners when the prompt
 //! returns and once more after the exit grace; the file goes when the terminal exits normally or is closed. A file
-//! never outgrows what is read back ([`program::MAX_BYTES`]): the records least likely to resume go first.
+//! never outgrows what is read back ([`program::MAX_BYTES`]): the records least likely to resume go first. Records
+//! resume only the run they were taken in: their `root` must be the terminal record's `pid_start`
+//! ([`crate::resume::plan`]), so a newer build's file this build leaves as it is goes stale with the next run.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -94,6 +96,15 @@ pub(super) fn arm(
     // newer build's file stays as it is: this run's records are kept in memory only.
     let file = path(facts, id).filter(|file| !newer(file));
     Some(Watch::new(Programs::new(token, user, rearmed), file, captures))
+}
+
+/// The identity of the run whose first process is `pid`, as its terminal record keeps it (`pid_start`, on Windows
+/// too): a records file's `root` is that run's.
+pub(super) fn run(pid: u32) -> Option<(u32, u64)> {
+    match crate::pty::sys_process(pid) {
+        Proc::Alive { identity, .. } => Some((identity.pid, identity.start)),
+        Proc::Gone | Proc::Unknown => None,
+    }
 }
 
 /// Checks `watch`'s owners now and, while one seen gone is in its grace, arms terminal `key`'s timer for the next

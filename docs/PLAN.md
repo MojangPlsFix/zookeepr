@@ -341,7 +341,10 @@ Retry rules (D41): only **spawn failures** and **unsuccessful early resume exits
 terminal whose program left an authenticated 7577 record (`<state>/resume/programs/<terminal>.json`) runs the
 reported argv before the rules below: a shell or command tab as its login shell running it from the launch file, an
 agent terminal as its program through the login-shell wrapper; in the reported cwd (gone: no 7577 resume, the rules
-below apply), else the owner's cwd, else the kind's cwd chain. A 7577 record wins over `typed_agent`.
+below apply), else the owner's cwd, else the kind's cwd chain. A 7577 record wins over `typed_agent`. A record belongs
+to one run of its terminal: it resumes only while its `root` is the `pid_start` of the terminal record. A core that
+cannot replace the file (a newer build wrote it) leaves it as it is and records its own run's `pid_start`, so neither
+it nor a newer core later resumes the earlier run's command.
 
 | Kind | Respawned as | cwd |
 |---|---|---|
@@ -706,7 +709,7 @@ pub struct TerminalRec {
     pub title_user: Option<String>, pub size: (u16, u16),
     pub state: TermState,                                  // Pending | Running | Backoff | Exited{code} | Lost | Stopped{reason}
     pub status: AgentStatus, pub created_by: Creator,      // App | Cli{caller: Option<TermId>}
-    pub pid_start: Option<(u32, u64)>,                     // direct child pid + start time, for duplicate checks before resume
+    pub pid_start: Option<(u32, u64)>,                     // the run's direct child pid + start time: duplicate check (Unix), and whose 7577 record resumes
     pub retry: Option<Retry>,                              // { failures, next_at_ms, eligible } (D41), persisted synchronously
 }
 ```

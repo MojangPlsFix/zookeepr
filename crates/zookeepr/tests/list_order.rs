@@ -253,6 +253,12 @@ fn a_rename_before_the_worktree_create_reply_is_not_lost() {
     let kind = RecordKind::Worktree;
     let record = record_after(&inst, &mut app, "op.done", request, "/worktree", kind, rename_feat_x);
     assert_eq!(record.unwrap()["alias"], "after");
+    // What a client that lost the reply reads back later is the same value.
+    let status = app.ok("status", json!({}));
+    let op = &status["ops"][0];
+    assert_eq!(op["result"]["ok"]["worktree"]["alias"], "after", "{status}");
+    let polled = app.ok("op.result", json!({"op": op["op"]}));
+    assert_eq!(polled["result"]["ok"]["worktree"]["alias"], "after", "{polled}");
 }
 
 #[test]

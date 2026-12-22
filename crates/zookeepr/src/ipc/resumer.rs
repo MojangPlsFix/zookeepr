@@ -93,6 +93,7 @@ impl World for Real<'_> {
             return None;
         }
         Some(Reported {
+            root: programs.root?,
             owner: record.owner,
             argv: record.argv.clone(),
             cwd: record.reported_cwd.clone(),
@@ -179,7 +180,8 @@ impl Resumer {
     /// queued (shells first, then agents `[resume] max_parallel_agents` at a time).
     pub(crate) fn start(&self, shared: &Shared, safe_mode: bool) {
         let (settings, _) = shared.prefs_now();
-        *lock(&self.sched) = Sched::new(settings.resume.max_parallel_agents);
+        // Not a new schedule: an adopted agent that had quit cleanly may wait for its shell in this one already.
+        lock(&self.sched).set_max_agents(settings.resume.max_parallel_agents);
         self.hub.set_safe_mode(safe_mode);
         let gate = if safe_mode {
             Gate::SafeMode

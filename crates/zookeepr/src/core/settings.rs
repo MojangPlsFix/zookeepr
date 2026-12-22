@@ -17,6 +17,11 @@ pub const SETTINGS_KEY: &str = "settings";
 /// The `core.json` key of the last `display.set` push.
 pub const DISPLAY_KEY: &str = "display";
 
+/// Where the settings hold their one `"auto"`, `true` or `false` switch.
+const CODEX_NO_DAEMON: &str = "/agents/codex_no_daemon";
+/// Its `"auto"`.
+const AUTO_WORD: &str = "auto";
+
 /// One push from the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Push {
@@ -51,9 +56,24 @@ impl Prefs {
         }
     }
 
-    /// Writes the pushed values into `core.json`'s keys; keys never pushed are left as they are.
+    /// Writes the pushed values into `core.json`'s keys; keys never pushed are left as they are. So is a word of
+    /// `[agents] codex_no_daemon` this build does not know (a newer build's, which the wire reads as `auto`): only
+    /// `true` or `false` replaces it.
     pub fn store(&self, rest: &mut Map<String, Value>) -> Result<(), String> {
+        let unknown = rest
+            .get(SETTINGS_KEY)
+            .and_then(|settings| settings.pointer(CODEX_NO_DAEMON))
+            .filter(|word| word.is_string() && **word != AUTO_WORD)
+            .cloned();
         write(rest, SETTINGS_KEY, self.settings.as_ref())?;
+        if let Some(word) = unknown
+            && let Some(written) = rest
+                .get_mut(SETTINGS_KEY)
+                .and_then(|settings| settings.pointer_mut(CODEX_NO_DAEMON))
+            && *written == AUTO_WORD
+        {
+            *written = word;
+        }
         write(rest, DISPLAY_KEY, self.display.as_ref())
     }
 

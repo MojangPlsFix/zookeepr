@@ -90,6 +90,8 @@ pub fn agent_start(session: Option<&str>, on_disk: Option<bool>) -> Kind<'_> {
 /// longer running and its user this daemon's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reported {
+    /// The first process of the run of the terminal the record was taken in.
+    pub root: Identity,
     /// The process that reported it.
     pub owner: Identity,
     pub argv: Vec<String>,
@@ -99,10 +101,16 @@ pub struct Reported {
     pub owner_cwd: Option<String>,
 }
 
-/// The [`Respawn::Reported`] of `rec`, if its program reported one: in the reported cwd (none when it is gone),
-/// else the owner's, else the first of `fallback` that is a dir, else home.
+/// The [`Respawn::Reported`] of `rec`, if its program reported one in the terminal's last run: in the reported cwd
+/// (none when it is gone), else the owner's, else the first of `fallback` that is a dir, else home.
+///
+/// A record belongs to the run whose first process `rec.pid_start` names. A later run that could not replace the
+/// records file (a newer build's, left as it is) has another, so no build resumes an earlier run's command.
 fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_shell: bool) -> Option<Respawn> {
     let reported = world.reported(rec)?;
+    if rec.pid_start != Some((reported.root.pid, reported.root.start)) {
+        return None;
+    }
     let cwd = match &reported.cwd {
         Some(cwd) if world.is_dir(cwd) => cwd.clone(),
         Some(_) => return None,

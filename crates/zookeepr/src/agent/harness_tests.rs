@@ -40,6 +40,19 @@ fn keys_name_the_programs_in_chooser_order() {
     assert_eq!(Harness::from_key("claude-code"), None);
 }
 
+/// The app offers and names harnesses from these: every one of the table, in chooser order.
+#[test]
+fn descriptors_list_every_harness_with_its_name() {
+    let listed: Vec<(String, String)> = descriptors().into_iter().map(|d| (d.key, d.name)).collect();
+    let names = ["Claude Code", "Codex", "omp", "Pi"];
+    let table: Vec<(String, String)> = ALL
+        .iter()
+        .zip(names)
+        .map(|(h, name)| (h.key().to_owned(), name.to_owned()))
+        .collect();
+    assert_eq!(listed, table);
+}
+
 #[test]
 fn minimum_versions_and_session_id_ownership() {
     assert_eq!(Harness::Claude.min_version(), Version(2, 1, 295));

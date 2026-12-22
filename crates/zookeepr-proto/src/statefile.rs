@@ -3,8 +3,8 @@
 //! the recovery table and the names beside a file. Each side does its own IO.
 //!
 //! What a newer build wrote is never overwritten, quarantined or replaced with defaults. It is recognised by a higher
-//! `version` and, for a file at this build's version, by an enum value this build does not have or by anything that
-//! reading the file and writing it back would drop.
+//! `version`, by an enum value this build does not have or by anything that reading the file (migrated first, when
+//! older) and writing it back would drop.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -179,8 +179,7 @@ fn classify<T: DeserializeOwned + Serialize>(doc: Value, schema: &Schema) -> Par
     let Some(from) = version_of(&doc) else {
         return Parsed::Unusable("missing or invalid `version`".to_owned());
     };
-    let older = from < schema.current;
-    let (doc, migrated) = if older {
+    let (doc, migrated) = if from < schema.current {
         match migrate(doc, from, schema) {
             Ok(doc) => match to_bytes(&doc) {
                 Ok(out) => (doc, Some(out)),
@@ -192,8 +191,9 @@ fn classify<T: DeserializeOwned + Serialize>(doc: Value, schema: &Schema) -> Par
         (doc, None)
     };
     match T::deserialize(&doc) {
-        // An older file's extra keys are the ladder's to reshape; at this version only a newer build adds them.
-        Ok(value) if older || keeps(&value, &doc) => Parsed::Ok { value, from, migrated },
+        // What a rung drops on purpose it removes itself: anything else, in a migrated document too, is a key only
+        // another build knows.
+        Ok(value) if keeps(&value, &doc) => Parsed::Ok { value, from, migrated },
         Ok(_) => Parsed::TooNew(from),
         // serde's wording for an enum value this build does not have: a newer build's, not a damaged file.
         Err(e) if e.to_string().starts_with("unknown variant") => Parsed::TooNew(from),

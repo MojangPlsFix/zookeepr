@@ -65,7 +65,7 @@ fn rec(n: u32, kind: TermKind) -> TerminalRec {
         state: TermState::Lost,
         status: AgentStatus::default(),
         created_by: Creator::App,
-        pid_start: None,
+        pid_start: Some((ROOT.pid, ROOT.start)),
         retry: None,
         session_ambiguous: false,
         typed_agent: None,
@@ -651,12 +651,14 @@ fn hand_typed_agent_that_exited_is_not_resumed() {
     assert_eq!(plan(&[exited], Gate::Resume, false, &world), Plan::default());
 }
 
-/// The process every test record comes from.
+/// The first process of every test terminal's last run, and the process its test record comes from.
+const ROOT: Identity = Identity { pid: 30, start: 3 };
 const OWNER: Identity = Identity { pid: 40, start: 4 };
 
 /// An OSC 7577 record of `argv` with the reported `cwd` and the owner's `owner_cwd`.
 fn reported(argv: &[&str], cwd: Option<&str>, owner_cwd: Option<&str>) -> Reported {
     Reported {
+        root: ROOT,
         owner: OWNER,
         argv: typed_argv(argv),
         cwd: cwd.map(str::to_owned),
@@ -758,6 +760,24 @@ fn an_agent_resumes_its_reported_command_as_its_program() {
     assert!(matches!(
         decide(&codex, &with_record(Fake::new(&["/w"]), 1, gone)),
         Decision::Respawn(Respawn::Agent { .. })
+    ));
+}
+
+/// A record resumes only the run of the terminal it was taken in: after a later run that left the file as it was
+/// (a newer build's, which an older core cannot replace), nothing of it comes back.
+#[test]
+fn a_record_of_an_earlier_run_is_not_resumed() {
+    let fake = with_record(Fake::new(&["/w"]), 1, reported(&["nvim"], None, None));
+    let shell = Decision::Respawn(Respawn::Shell { cwd: "/w".into() });
+    // Another pid, the same pid started again, and a run whose identity was never recorded.
+    for run in [Some((31, 3)), Some((30, 4)), None] {
+        let mut later = rec(1, TermKind::Shell);
+        later.pid_start = run;
+        assert_eq!(decide(&later, &fake), shell, "{run:?}");
+    }
+    assert!(matches!(
+        decide(&rec(1, TermKind::Shell), &fake),
+        Decision::Respawn(Respawn::Reported { .. })
     ));
 }
 

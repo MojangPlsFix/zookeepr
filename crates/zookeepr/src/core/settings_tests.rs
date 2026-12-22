@@ -3,7 +3,7 @@
 //! AC-PERSIST-23 decision parts).
 
 use serde_json::json;
-use zookeepr_proto::msg::{Rgb, Scrollback};
+use zookeepr_proto::msg::{AutoBool, Rgb, Scrollback};
 
 use super::*;
 
@@ -70,6 +70,39 @@ fn store_writes_only_pushed_keys_and_reads_back() {
 
     let (back, warnings) = Prefs::from_record(&rest);
     assert_eq!((back, warnings), (prefs, Vec::new()));
+}
+
+/// A newer build's word for a switch reads as `auto` and stays on disk through this build's writes, until a push
+/// sets the switch to something this build can say.
+#[test]
+fn a_newer_builds_switch_word_is_written_back_as_it_is() {
+    let mut rest = Map::new();
+    rest.insert(
+        SETTINGS_KEY.to_owned(),
+        json!({"agents":{"codex_no_daemon":"sometimes"}}),
+    );
+    let (mut prefs, warnings) = Prefs::from_record(&rest);
+    assert_eq!(
+        (prefs.effective_settings(), warnings),
+        (Settings::default(), Vec::new())
+    );
+    let stored = |prefs: &Prefs, rest: &mut Map<String, Value>| {
+        prefs.store(rest).expect("store");
+        rest[SETTINGS_KEY]["agents"]["codex_no_daemon"].clone()
+    };
+
+    prefs.apply(Push::Display(Box::new(display([0, 0, 0]))));
+    assert_eq!(stored(&prefs, &mut rest), "sometimes", "a display push");
+    prefs.apply(Push::Settings(Box::new(settings(1000))));
+    assert_eq!(stored(&prefs, &mut rest), "sometimes", "settings that say auto");
+    assert_eq!(rest[SETTINGS_KEY]["scrollback"]["lines"], 1000);
+
+    let mut off = settings(1000);
+    off.agents.codex_no_daemon = AutoBool::Fixed(false);
+    prefs.apply(Push::Settings(Box::new(off)));
+    assert_eq!(stored(&prefs, &mut rest), false);
+    prefs.apply(Push::Settings(Box::new(settings(1000))));
+    assert_eq!(stored(&prefs, &mut rest), "auto", "a known value goes back to auto");
 }
 
 #[test]

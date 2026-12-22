@@ -413,7 +413,6 @@ impl Git {
 /// A created worktree: the requester's reply and then `op.done`, both with the worktree as it is when they are
 /// queued ([`Shared::reply_record`]).
 fn created(shared: &Shared, (id, request): (ClientId, u64), op: &OpId, value: Value) {
-    lock(&shared.ops).finish(op, OpOutcome::Ok(value.clone()), shared.clock.wall_ms());
     let response = Response {
         id: request,
         reply: Reply::Ok(value),

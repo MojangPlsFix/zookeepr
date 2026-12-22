@@ -383,20 +383,25 @@ mod lists {
         let (hub, _rx) = hub();
         let (id, queue, _sock) = client(&hub, true);
         let mut builds = 0;
-        assert!(hub.reply_ordered(id, List::Terminals, || {
-            builds += 1;
-            remove(&hub, "t_other");
-            Answer {
-                response: done(builds),
-                announce: Some(EventBody::Activity {
-                    terminal: TerminalId::from_u32(9),
-                }),
-                gone: Some(EventBody::Remove {
-                    kind: RecordKind::Terminal,
-                    id: "t_gone".into(),
-                }),
-            }
-        }));
+        assert!(hub.reply_ordered(
+            id,
+            List::Terminals,
+            || {
+                builds += 1;
+                remove(&hub, "t_other");
+                Answer {
+                    response: done(builds),
+                    announce: Some(EventBody::Activity {
+                        terminal: TerminalId::from_u32(9),
+                    }),
+                    gone: Some(EventBody::Remove {
+                        kind: RecordKind::Terminal,
+                        id: "t_gone".into(),
+                    }),
+                }
+            },
+            |_| {}
+        ));
         let n = u64::from(LIST_BUILDS);
         let tail = &got(&queue)[usize::try_from(n).unwrap()..];
         assert_eq!(
@@ -426,11 +431,11 @@ mod lists {
             }),
         };
         // Without events of its own the requester gets the reply alone; the others get what is broadcast.
-        assert!(hub.reply_ordered(id, List::Terminals, answer));
+        assert!(hub.reply_ordered(id, List::Terminals, answer, |_| {}));
         assert_eq!(got(&queue), [Got::Reply(1)]);
         assert_eq!(got(&watching), [Got::Activity(1)]);
         hub.remove(id);
-        assert!(!hub.reply_ordered(id, List::Terminals, answer));
+        assert!(!hub.reply_ordered(id, List::Terminals, answer, |_| {}));
         assert_eq!(got(&watching), [Got::Activity(2)]);
         hub.remove(watcher);
     }

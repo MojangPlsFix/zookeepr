@@ -555,6 +555,8 @@ pub struct TerminalRec {
     #[serde(default)]
     pub status: AgentStatus,
     pub created_by: Creator,
+    /// The pid and start time (Linux clock ticks after boot, Windows FILETIME ticks) of the first process of the
+    /// terminal's last run: the Unix duplicate guard, and the run whose OSC 7577 record may resume.
     #[serde(default)]
     pub pid_start: Option<(u32, u64)>,
     #[serde(default)]

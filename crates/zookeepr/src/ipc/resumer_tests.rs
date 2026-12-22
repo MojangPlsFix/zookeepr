@@ -79,6 +79,16 @@ fn daemon(fs: &Arc<MemFs>, terminals: Vec<TerminalRec>) -> Shared {
     shared
 }
 
+/// An adopted agent that had quit cleanly asks for its shell before the start's plan is made: the plan keeps it.
+#[test]
+fn a_shell_requested_before_the_start_still_comes() {
+    let shared = daemon(&MemFs::new(), Vec::new());
+    let id = TerminalId::from_u32(1);
+    shared.resumer.requeue(&id);
+    shared.resumer.start(&shared, false);
+    assert_eq!(lock(&shared.resumer.sched).resuming(), [id]);
+}
+
 #[test]
 fn a_failed_plan_write_changes_nothing_and_one_session_resumes_once() {
     let dir = std::env::temp_dir();

@@ -21,3 +21,15 @@ impl<'de> Deserialize<'de> for Unrecognized {
         IgnoredAny::deserialize(deserializer).map(|_| Unrecognized)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The payload of an unknown case is read past whole: what follows it in the message still reads.
+    #[test]
+    fn an_unknown_payload_is_consumed() {
+        let read: (Unrecognized, u32) = serde_json::from_str(r#"[{"new":[1,"x"]},7]"#).expect("read past");
+        assert_eq!(read, (Unrecognized, 7));
+    }
+}

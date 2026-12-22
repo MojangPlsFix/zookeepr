@@ -70,10 +70,14 @@ fn drop_id(list: &mut Vec<(TerminalId, u64)>, id: &TerminalId) -> Option<u64> {
 impl Sched {
     /// A schedule that starts `max_parallel_agents` agents at a time (0 counts as 1).
     pub fn new(max_parallel_agents: u32) -> Sched {
-        Sched {
-            max_agents: usize::try_from(max_parallel_agents.max(1)).unwrap_or(usize::MAX),
-            ..Sched::default()
-        }
+        let mut sched = Sched::default();
+        sched.set_max_agents(max_parallel_agents);
+        sched
+    }
+
+    /// [`Sched::new`]'s limit, on a schedule that may hold queued terminals already.
+    pub fn set_max_agents(&mut self, max_parallel_agents: u32) {
+        self.max_agents = usize::try_from(max_parallel_agents.max(1)).unwrap_or(usize::MAX);
     }
 
     /// Queues shells and agents behind the ones already queued.

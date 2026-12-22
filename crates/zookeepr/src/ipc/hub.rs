@@ -482,11 +482,19 @@ impl Hub {
     /// runs without the registry lock and runs again while events touch the list, bounded (`core::list_order`).
     /// `false` when the client is gone or the reply cannot be encoded.
     pub(crate) fn reply_list(&self, id: ClientId, list: List, mut build: impl FnMut() -> Response) -> bool {
-        self.reply_ordered(id, list, || build().into())
+        self.reply_ordered(id, list, || build().into(), |_| {})
     }
 
     /// [`Hub::reply_list`] for an [`Answer`]: what goes with its reply is queued with it, under the same lock.
-    pub(crate) fn reply_ordered(&self, id: ClientId, list: List, mut build: impl FnMut() -> Answer) -> bool {
+    /// `announced` gets the announcement of the answer that goes out (not of one built again), under that lock and
+    /// before anyone can see it.
+    pub(crate) fn reply_ordered(
+        &self,
+        id: ClientId,
+        list: List,
+        mut build: impl FnMut() -> Answer,
+        announced: impl FnOnce(&EventBody),
+    ) -> bool {
         let watch = Arc::new(Watch::new(list));
         {
             let mut reg = self.lock();
@@ -506,6 +514,7 @@ impl Hub {
             let Some(entry) = reg.clients.get(&id) else {
                 // The requester left; what everyone is told is told all the same.
                 if let Some(body) = &announce {
+                    announced(body);
                     reg.broadcast(body);
                 }
                 return false;
@@ -514,6 +523,9 @@ impl Hub {
             let Some(replay) = watch.settle(built, subscribed) else {
                 continue;
             };
+            if let Some(body) = &announce {
+                announced(body);
+            }
             let queued = frame.is_some_and(|frame| entry.queue.push(frame));
             if let Some(body) = &announce {
                 reg.broadcast(body);

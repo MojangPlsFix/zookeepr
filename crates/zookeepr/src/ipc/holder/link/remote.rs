@@ -67,7 +67,7 @@ impl Remote {
                 name: name.to_owned(),
                 tx,
                 unclaimed: false,
-                ended: false,
+                end: Arc::default(),
             },
         );
         lock(&link.waiting).insert(id, answer);
@@ -117,7 +117,7 @@ impl Remote {
             let mut slots = lock(&held.link.slots);
             match slots.get_mut(&held.id) {
                 // Its end is queued: nothing more comes for it.
-                Some(slot) if slot.ended => drop(slots.remove(&held.id)),
+                Some(slot) if slot.end.get().is_some() => drop(slots.remove(&held.id)),
                 Some(slot) => slot.unclaimed = false,
                 None => return Err(io::Error::new(io::ErrorKind::NotConnected, "the PTY holder is gone")),
             }

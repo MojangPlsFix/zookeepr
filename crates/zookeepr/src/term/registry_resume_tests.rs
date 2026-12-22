@@ -141,3 +141,16 @@ fn a_stop_or_close_during_a_failing_resume_wins() {
     fail_to_resume(&f, &before, &broken.0);
     assert!(f.recs().is_empty(), "the close stays");
 }
+
+/// A start writes what its program begins with: a shell drops the status its last run's program reported; an
+/// agent, which reports again, keeps its turn.
+#[test]
+fn a_start_drops_a_shells_status_and_keeps_an_agents() {
+    let rec = lost_shell();
+    for (agent, word) in [(false, None), (true, Some(Word::Done))] {
+        let mut stored = rec.clone();
+        let taken = Taken::take(&mut stored, &rec, &["sh".to_owned()], (80, 24), agent, 9).expect("taken");
+        assert_eq!(stored.status.word, word, "agent: {agent}");
+        assert_eq!(taken.after, stored);
+    }
+}

@@ -2,6 +2,8 @@
 //! when the reply is queued, in the order of the events, so it is never older than an event the client got before
 //! it. A record gone meanwhile is followed by its `remove`.
 
+use std::sync::PoisonError;
+
 use serde_json::Value;
 use zookeepr_proto::ids::OpId;
 use zookeepr_proto::msg::{EventBody, OpDone, OpOutcome, RecordKind, Reply, Response};
@@ -12,9 +14,10 @@ use crate::ipc::hub::{Answer, ClientId};
 
 impl Shared {
     /// Answers client `id` with `response`, whose `ok` value holds the record of `reply`; with `op`, `op.done`
-    /// repeats it right behind. `false` when the client is gone.
+    /// repeats it right behind and `op.result` and `status.ops` keep that same value. `false` when the client is
+    /// gone.
     pub(crate) fn reply_record(&self, id: ClientId, reply: RecordReply, response: Response, op: Option<&OpId>) -> bool {
-        self.hub.reply_ordered(id, reply.watched(), || {
+        let build = || {
             let mut response = response.clone();
             let gone = match &mut response.reply {
                 Reply::Ok(value) => self.read_again(reply, value),
@@ -32,6 +35,13 @@ impl Shared {
                 response,
                 announce,
                 gone,
+            }
+        };
+        self.hub.reply_ordered(id, reply.watched(), build, |announce| {
+            if let EventBody::OpDone(done) = announce {
+                let now = self.clock.wall_ms();
+                let mut ops = self.ops.lock().unwrap_or_else(PoisonError::into_inner);
+                ops.finish(&done.op, done.outcome.clone(), now);
             }
         })
     }

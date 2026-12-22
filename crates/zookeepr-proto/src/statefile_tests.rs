@@ -84,6 +84,17 @@ fn an_older_file_is_migrated_and_a_current_one_read_as_it_is() {
     assert_eq!((from, migrated), (2, None));
 }
 
+/// An older file's key the ladder leaves and this build cannot write back is never published away.
+#[test]
+fn a_migration_that_would_drop_a_key_is_refused() {
+    for old in [
+        json!({"version": 1, "things": [dot()], "pins": ["t_1"]}),
+        json!({"version": 1, "things": [{"shape": {"type": "dot"}, "pinned": true}]}),
+    ] {
+        assert_eq!(kind(&old), Kind::TooNew(1), "{old}");
+    }
+}
+
 #[test]
 fn a_higher_version_is_newer_however_large() {
     assert_eq!(kind(&json!({"version": 3})), Kind::TooNew(3));

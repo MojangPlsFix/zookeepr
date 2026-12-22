@@ -33,6 +33,60 @@ pub(crate) fn held_terminal(name: &str) -> (Held, Pair) {
     (held, pair)
 }
 
+/// Terminal `name` as a starting core takes it over from a holder whose welcome says it runs, or ended with `exit`.
+pub(crate) fn welcomed_terminal(name: &str, exit: Option<i32>) -> (Held, Pair) {
+    let pair = Pair::new();
+    let holders = holders(&Arc::new(link(&pair.core)));
+    lock(&holders.links).clear();
+    let welcome = proto::Welcome {
+        version: proto::VERSION,
+        build: "test".to_owned(),
+        pid: 1,
+        instance: "i".to_owned(),
+        previous: Previous::Crash,
+        draining: false,
+        terminals: vec![proto::Held {
+            id: 1,
+            name: name.to_owned(),
+            pid: 101,
+            cols: 80,
+            rows: 24,
+            exit: exit.map(|code| ExitMsg {
+                code: Some(code),
+                signal: None,
+            }),
+            raw_offset: 0,
+            saved_offset: 0,
+            screen: false,
+        }],
+        next_id: 2,
+    };
+    let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
+    let welcoming = thread::spawn(move || {
+        let hello = proto::read(&mut holder).expect("a frame").expect("not closed");
+        assert_eq!(hello.kind, proto::HELLO);
+        let mut bytes = proto::json(proto::WELCOME, 0, &welcome);
+        bytes.extend(proto::frame(proto::TAIL, 1, &[]));
+        holder.write_all(&bytes).expect("welcome");
+    });
+    let core = platform::sys_try_clone(&pair.core).expect("clone");
+    let taken = holders.take_over("abc123", core, "token").expect("taken over");
+    welcoming.join().expect("holder");
+    let Reached::Taken(mut held) = taken else {
+        panic!("another wire version");
+    };
+    (held.remove(0), pair)
+}
+
+/// The holder's `exited` frame for `held`, ended with `code`.
+pub(crate) fn report_exit(held: &Held, code: i32) {
+    let exit = ExitMsg {
+        code: Some(code),
+        signal: None,
+    };
+    on_frame(&held.link, parse_frame(&proto::json(proto::EXITED, held.id, &exit)));
+}
+
 /// Stands in for the OS refusing thread `name`.
 pub(super) fn thread_start(name: &str) -> io::Result<()> {
     match FAIL_START.get() {
@@ -118,13 +172,20 @@ impl Events for Names {
 
 fn unclaimed(link: &Arc<Link>, id: u32, name: &str, ended: bool) -> Held {
     let (tx, rx) = mpsc::sync_channel(CHANNEL);
+    let end = Arc::new(OnceLock::new());
+    if ended {
+        let _ = end.set(Exit {
+            code: Some(0),
+            signal: None,
+        });
+    }
     lock(&link.slots).insert(
         id,
         Slot {
             name: name.to_owned(),
             tx,
             unclaimed: true,
-            ended,
+            end: Arc::clone(&end),
         },
     );
     Held {
@@ -133,7 +194,7 @@ fn unclaimed(link: &Arc<Link>, id: u32, name: &str, ended: bool) -> Held {
         name: name.to_owned(),
         pid: 100 + id,
         size: Size { cols: 80, rows: 24 },
-        exit: None,
+        end,
         tail: Vec::new(),
         raw_offset: 0,
         saved_offset: 0,
@@ -177,7 +238,7 @@ fn an_end_that_came_before_the_adoption_is_delivered_once_adopted() {
     };
     on_frame(&link, parse_frame(&proto::json(proto::EXITED, 3, &exit)));
     assert!(
-        lock(&link.slots).get(&3).is_some_and(|slot| slot.ended),
+        lock(&link.slots).get(&3).is_some_and(|slot| slot.end.get().is_some()),
         "kept until adopted"
     );
     let (ended, got) = mpsc::channel();
@@ -211,7 +272,7 @@ fn a_lost_holders_sessions_end_before_the_resume_plans_them() {
             name: "t".to_owned(),
             tx,
             unclaimed: false,
-            ended: false,
+            end: Arc::default(),
         },
     );
     let recorder = Recorder::default();

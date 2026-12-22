@@ -67,8 +67,9 @@ struct Slot {
     tx: SyncSender<Msg>,
     /// A starting core has not adopted it yet.
     unclaimed: bool,
-    /// Unclaimed, and its end is queued already: a holder that dies after that did not lose it.
-    ended: bool,
+    /// How its program ended, once the holder said so (shared with its [`Held`]): a holder that dies after that
+    /// did not lose it.
+    end: Arc<OnceLock<Exit>>,
 }
 
 /// The core's connection to one holder.
@@ -173,7 +174,7 @@ pub struct Held {
     pub name: String,
     pub pid: u32,
     pub size: Size,
-    pub exit: Option<Exit>,
+    end: Arc<OnceLock<Exit>>,
     pub tail: Vec<u8>,
     pub raw_offset: u64,
     pub saved_offset: u64,
@@ -193,6 +194,12 @@ impl Held {
             self.tail.len(),
             safe_mode,
         )
+    }
+
+    /// How its program ended, as far as the holder has said: empty while it runs, filled by an end reported later.
+    /// An end that only a holder's death implies is never put there.
+    pub fn end(&self) -> Arc<OnceLock<Exit>> {
+        Arc::clone(&self.end)
     }
 
     /// Kills and forgets it.
@@ -331,8 +338,9 @@ impl Holders {
             let mut slots = lock(&link.slots);
             for t in welcome.terminals {
                 let (tx, rx) = mpsc::sync_channel(CHANNEL);
-                let exit = t.exit.map(exit_of);
-                if let Some(exit) = exit {
+                let end = Arc::new(OnceLock::new());
+                if let Some(exit) = t.exit.map(exit_of) {
+                    let _ = end.set(exit);
                     // Delivered after the adoption's replay.
                     let _ = tx.try_send(Msg::Exited(exit, None));
                 }
@@ -342,7 +350,7 @@ impl Holders {
                         name: t.name.clone(),
                         tx,
                         unclaimed: true,
-                        ended: exit.is_some(),
+                        end: Arc::clone(&end),
                     },
                 );
                 held.push(Held {
@@ -354,7 +362,7 @@ impl Holders {
                         cols: t.cols,
                         rows: t.rows,
                     },
-                    exit,
+                    end,
                     tail: tails.remove(&t.id).unwrap_or_default(),
                     raw_offset: t.raw_offset,
                     saved_offset: t.saved_offset,
@@ -519,7 +527,7 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
     // Unclaimed ones too, unless their end is queued already: a starting core that has not adopted them yet finds
     // their records lost, and an adoption that comes after this finds no slot ([`Remote::adopt`]); neither records
     // an ordinary end.
-    let slots: Vec<Slot> = slots.into_iter().filter(|slot| !slot.ended).collect();
+    let slots: Vec<Slot> = slots.into_iter().filter(|slot| slot.end.get().is_none()).collect();
     let names: Vec<String> = slots.iter().map(|slot| slot.name.clone()).collect();
     if let Some(events) = events {
         events.lost(&names);
@@ -553,19 +561,20 @@ fn on_frame(link: &Link, frame: Frame) {
         }
         proto::EXITED => {
             // An unclaimed one stays until its adoption (or discard) takes it, its end queued.
+            let exit = frame.parse::<ExitMsg>().map(exit_of);
             let tx = {
                 let mut slots = lock(&link.slots);
-                match slots.get_mut(&frame.id) {
-                    Some(slot) if slot.unclaimed => {
-                        slot.ended = true;
-                        Some(slot.tx.clone())
-                    }
+                if let (Some(slot), Ok(exit)) = (slots.get(&frame.id), &exit) {
+                    let _ = slot.end.set(*exit);
+                }
+                match slots.get(&frame.id) {
+                    Some(slot) if slot.unclaimed => Some(slot.tx.clone()),
                     Some(_) => slots.remove(&frame.id).map(|slot| slot.tx),
                     None => None,
                 }
             };
-            if let (Some(tx), Ok(exit)) = (tx, frame.parse::<ExitMsg>()) {
-                let _ = tx.send(Msg::Exited(exit_of(exit), None));
+            if let (Some(tx), Ok(exit)) = (tx, exit) {
+                let _ = tx.send(Msg::Exited(exit, None));
             }
         }
         proto::SPAWNED | proto::SPAWN_FAILED => {

@@ -489,18 +489,19 @@ impl Terminals {
             }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
-        if let Some(watch) = &resume_watch {
-            watch.started(session.pid());
-        }
-        self.host.set_live(&self.running);
-        // The duplicate guard's identity of the direct child (Unix), durable before anyone can crash on it.
-        if let Some(pid_start) = crate::pty::sys_pid_start(session.pid())
+        // This run's identity (the duplicate guard's, and whose OSC 7577 records resume): durable before anyone can
+        // crash on it, and before those records are saved under it.
+        if let Some(pid_start) = program::run(session.pid())
             && let Err(err) = self
                 .records
                 .update(&id, &mut |stored| stored.pid_start = Some(pid_start))
         {
             tracing::warn!(terminal = %id, error = %err.message, "cannot record the process identity");
         }
+        if let Some(watch) = &resume_watch {
+            watch.started(session.pid());
+        }
+        self.host.set_live(&self.running);
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
         {

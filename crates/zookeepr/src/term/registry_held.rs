@@ -26,8 +26,9 @@ const INPUT_DRAIN: Duration = Duration::from_secs(2);
 impl Terminals {
     /// Adopts `held` at the daemon start when its record is running (it shows again with the program it runs, its
     /// screen rebuilt as [`Held::replay`] says; `safe_mode` replays no tail); otherwise it is killed and released.
-    /// A resume launch it came from has recovered ([`rules::settle_adopted`]); an adoption that fails (its holder
-    /// died, or its session cannot start: the program ends) leaves it lost, for the start's auto-resume to plan.
+    /// A resume launch it came from has recovered ([`rules::settle_adopted`]). An adoption that fails (its holder
+    /// died, or its session cannot start: the program ends) applies the end the holder reported, if it did, by the
+    /// ordinary exit rules; else it leaves the terminal lost, for the start's auto-resume to plan.
     pub fn adopt(&self, held: Held, settings: &Settings, display: Option<&Display>, safe_mode: bool) {
         let rec = held.name.parse::<TerminalId>().ok().and_then(|id| self.persisted(&id));
         let Some(mut rec) = rec.filter(|rec| rules::adopt(Some(&rec.state)) == Adopt::Adopt) else {
@@ -118,14 +119,20 @@ impl Terminals {
             None => hooks,
         };
         let as_sink = Arc::clone(&sink) as Arc<dyn Sink>;
+        let end = held.end();
         let session = match Session::adopt(id.clone(), held, settings.scrollback, hooks, as_sink, quiet, safe_mode) {
             Ok(session) => session,
             Err(err) => {
-                self.running.fetch_sub(1, Ordering::AcqRel);
-                // Another terminal's change may have recorded the count with this one in it.
-                self.host.set_live(&self.running);
                 tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
-                self.mark_lost(&[id.as_str().to_owned()]);
+                if let Some(exit) = end.get() {
+                    // It ended on its own: that end counts as any other does, the live count with it.
+                    sink.exited(&id, *exit);
+                } else {
+                    self.running.fetch_sub(1, Ordering::AcqRel);
+                    // Another terminal's change may have recorded the count with this one in it.
+                    self.host.set_live(&self.running);
+                    self.mark_lost(&[id.as_str().to_owned()]);
+                }
                 return;
             }
         };

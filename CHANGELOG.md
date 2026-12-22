@@ -165,6 +165,8 @@ measurements from the development machine, not certification on the target hardw
 
 ### Fixed
 
+- An agent that quit while zookeepr's core was restarting gets its login shell in the same tab, instead of the tab
+  waiting for it forever.
 - A newer core can be checked, stopped and restarted by this version even when it sends values this version does not
   know, and the app then skips only the row or event it cannot read instead of reconnecting or emptying a list.
 - Tab titles drop the same invisible characters as status messages (soft hyphen, Arabic letter mark, word joiner
