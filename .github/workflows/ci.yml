@@ -122,6 +122,7 @@ jobs:
     outputs:
       warm: ${{ steps.cache.outputs.cache-hit }}
     env:
+      ZOOKEEPR_TEST_CAPS: root,dbus
       # The test archive is uploaded between jobs: without debug info it is ~120 MB instead of ~2 GB.
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
@@ -428,6 +429,7 @@ jobs:
     outputs:
       warm: ${{ steps.cache.outputs.cache-hit }}
     env:
+      ZOOKEEPR_TEST_CAPS: taskbar
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
@@ -501,7 +503,9 @@ jobs:
           ZK_INSTALL_TEST_REAL_START_MENU: "1"
         run: just installers-check
 
-  # The int suites and the fast e2e tier from linux's bundle, as user `zk`. Both run even when the other fails.
+  # The int suites, the fast e2e tier and the unit tier from linux's bundle, as user `zk`, and the root-only tests as
+  # root. Each step runs even when an earlier one fails. Every test job declares what it has in ZOOKEEPR_TEST_CAPS
+  # (testing/E2E.md §2.7; `just ci-lint` rule `test-caps`).
   int-e2e-linux:
     needs: [changes, linux]
     if: needs.changes.outputs.code == 'true'
@@ -518,6 +522,8 @@ jobs:
       contents: read
       actions: read
       packages: read
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `cargo nextest` is a cargo subcommand: the toolchain is only there to dispatch it, nothing is compiled.
@@ -534,6 +540,16 @@ jobs:
       - name: e2e
         if: ${{ !cancelled() }}
         run: ci/as-user.sh zk ci/run-archived.sh test-bins e2e --tier fast
+      # The unit tier again, unprivileged: `linux` runs it as root, which ignores the permissions some tests rely on.
+      - name: unit (unprivileged)
+        if: ${{ !cancelled() }}
+        run: ci/as-user.sh zk ci/run-archived.sh test-bins test-unit
+      # AC-SEC-03: a peer of another uid, refused by SO_PEERCRED; only root can connect as one.
+      - name: other-uid refusal (root)
+        if: ${{ !cancelled() }}
+        env:
+          ZOOKEEPR_TEST_CAPS: root
+        run: ci/run-archived.sh test-bins test-root
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -555,6 +571,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      ZOOKEEPR_TEST_CAPS: taskbar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -602,6 +620,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -631,6 +651,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      ZOOKEEPR_TEST_CAPS: taskbar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -663,6 +685,8 @@ jobs:
     if: needs.changes.outputs.wsl == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
+    env:
+      ZOOKEEPR_TEST_CAPS: wsl,taskbar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -721,6 +745,7 @@ jobs:
       actions: read
       packages: read
     env:
+      ZOOKEEPR_TEST_CAPS: pixels
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
@@ -771,6 +796,7 @@ jobs:
       contents: read
       actions: read
     env:
+      ZOOKEEPR_TEST_CAPS: ""
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
@@ -922,6 +948,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -986,6 +1014,8 @@ jobs:
       fail-fast: false
       matrix:
         k: ${{ fromJSON(needs.mutants-pr-plan.outputs.matrix) }}
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

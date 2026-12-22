@@ -62,7 +62,8 @@ pub(crate) fn hook(name: &str) -> Option<String> {
     }
 }
 
-/// Test hook: `1` / `0` stands in for the token elevation, so the refusal runs without an elevated shell.
+/// Test hook: `1` / `0` stands in for the token elevation, so the refusal runs without an elevated shell and the OSC
+/// 7577 user check (`pty::sys_resume_user`, Windows) runs on an elevated one.
 pub const ELEVATED_HOOK: &str = "ZOOKEEPR_TEST_ELEVATED";
 
 /// The elevation rule (D45, risk 15c): an elevated daemon would hand an elevated shell to every process of the
@@ -83,7 +84,7 @@ pub(crate) fn elevation_check(elevated: io::Result<bool>, allow: Option<&str>) -
     ))
 }
 
-fn elevation() -> io::Result<bool> {
+pub(crate) fn elevation() -> io::Result<bool> {
     match hook(ELEVATED_HOOK) {
         Some(v) => Ok(v == "1"),
         None => platform::sys_is_elevated(),

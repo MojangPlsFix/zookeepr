@@ -41,6 +41,7 @@ fn zookeepr_bin() -> PathBuf {
 /// The app half: runs only when re-executed with `ZK_JOB_APP=<home>`.
 #[test]
 fn app_probe() {
+    // not-a-skip: this is the re-executed app's half
     let Some(home) = std::env::var_os(APP_VAR) else { return };
     let mut launch = Launch::native(zookeepr_bin());
     launch.env = vec![("ZOOKEEPR_HOME".into(), home)];
@@ -93,6 +94,7 @@ fn daemon_pid(zookeepr: &Path, home: &Path) -> Option<u64> {
 #[test]
 fn bridge_job_flags_and_daemon_survival() {
     if std::env::var_os(APP_VAR).is_some() {
+        // not-a-skip: the app half is `app_probe`; the outer assertions ran in the parent
         return;
     }
     let zookeepr = zookeepr_bin();

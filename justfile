@@ -172,7 +172,7 @@ test-unit crate="":
         # features, a superset of the plain build); nothing is compiled.
         mark=$(ci/holder-audit.sh mark)
         trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+        ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
             --profile default --no-tests=pass -E "$expr"
     else
         scope=(--workspace)
@@ -180,7 +180,7 @@ test-unit crate="":
         cargo build --locked -q -p zookeepr-testkit --bin zk-holder-audit
         mark=$(ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh mark)
         trap 'rc=$?; ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
+        ci/skips.sh cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
     fi
 
 # Re-records the INT-06 git porcelain fixtures with the git on PATH (testing/E2E.md §4.1); `dir` defaults to the
@@ -250,14 +250,27 @@ test-int *args:
         # CI (ci/run-archived.sh): the test binaries and target/e2e/bin/ come from the build job's archive, nothing is built.
         mark=$(ci/holder-audit.sh mark)
         trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
+        ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
     else
         just e2e-build
         [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
         mark=$(ci/holder-audit.sh mark)
         trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
+        ci/skips.sh cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=pass -E "$expr" "${extra[@]}"
+    fi
+
+# The tests that need the `root` capability (testing/E2E.md §2.7), alone: AC-SEC-03's other-uid connection. Run as
+# root, as CI's root step does, with ZOOKEEPR_TEST_CAPS=root so that a skip fails; a renamed test fails it too.
+[group('test')]
+test-root:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    select=(--no-tests=fail -E 'binary(=security_socket) & test(=other_uid_refused_by_peercred)')
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . "${select[@]}"
+    else
+        ci/skips.sh cargo nextest run --locked -p zookeepr --features test-hooks --test security_socket "${select[@]}"
     fi
 
 # The test policy of CI's test-policy job (ci/test-policy.py: no retries, no testkit in fast_*, root-safe unit tests,
@@ -326,7 +339,7 @@ e2e *args:
     trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
     for ((run = 1; run <= repeat; run++)); do
         for batch in "${batches[@]}"; do
-            "${nextest[@]}" --no-tests="$no_tests" -E "$batch" "${extra[@]}" \
+            ci/skips.sh "${nextest[@]}" --no-tests="$no_tests" -E "$batch" "${extra[@]}" \
                 || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
         done
     done
@@ -509,11 +522,11 @@ e2e-wsl *args:
     [[ -z ${ZOOKEEPR_TEST_FILTER:-} ]] || expr="($expr) & ($ZOOKEEPR_TEST_FILTER)"
     export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
-        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+        ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
             --no-tests=fail -E "$expr"
     else
         just e2e-build
-        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
+        ci/skips.sh cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=fail -E "$expr"
     fi
 
@@ -568,7 +581,7 @@ ui-test *args:
     status=0
     for ((run = 1; run <= repeat; run++)); do
         start=$(date +%s)
-        "${run_ui[@]}" --test-threads 4 "${filters[@]}" || status=$?
+        ci/skips.sh "${run_ui[@]}" --test-threads 4 "${filters[@]}" || status=$?
         elapsed=$(( $(date +%s) - start ))
         ((status == 0)) || break
     done

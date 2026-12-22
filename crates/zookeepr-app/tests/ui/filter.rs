@@ -97,7 +97,7 @@ fn ac_panel_07_08_09_log_leaves_matches_with_muted_ancestors_and_bright_matches(
                 "AC-PANEL-11: the header keeps its count"
             );
             if !shot.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let spec = Spec::get();
             let (muted, fg, strong) = (spec.color("muted"), spec.color("fg"), spec.color("fg_strong"));
@@ -200,7 +200,7 @@ fn ac_panel_03_04_05_the_field_has_a_hairline_and_a_steady_caret() {
             app.driver.advance(Duration::from_millis(600));
             let later = app.driver.capture();
             if !focused.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let (cx, by) = (field.center().0 as u32, (field.bottom() - 0.5) as u32);
             assert_eq!(focused.pixel(cx, by), spec.color("fg"), "focused hairline");

@@ -97,7 +97,7 @@ fn ac_pal_17_session_second_lines_are_muted_without_hue() {
             let p = palette(&mut driver).expect("palette open");
             let shot = driver.capture();
             if !shot.backend.has_pixels() {
-                return;
+                return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
             }
             let spec = Spec::get();
             let (muted, strong) = (spec.color("muted"), spec.color("fg_strong"));

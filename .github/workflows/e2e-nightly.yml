@@ -160,6 +160,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
       ZOOKEEPR_TEST_SCALE: nightly
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
@@ -183,6 +184,12 @@ jobs:
           path: test-bins
       - name: int shard ${{ matrix.shard }}/4 (nightly scale)
         run: ci/as-user.sh zk ci/nightly-run.sh int-linux-full-${{ matrix.shard }} test-int --partition "hash:${{ matrix.shard }}/4"
+      # AC-SEC-03: a peer of another uid, refused by SO_PEERCRED; only root can connect as one.
+      - name: other-uid refusal (root)
+        if: ${{ matrix.shard == 1 && !cancelled() }}
+        env:
+          ZOOKEEPR_TEST_CAPS: root
+        run: ci/nightly-run.sh int-linux-full-root test-root
       - name: quarantined (non-gating)
         if: always()
         run: ci/as-user.sh zk ci/nightly-run.sh --quarantined int-linux-full-${{ matrix.shard }} test-int --partition "hash:${{ matrix.shard }}/4"
@@ -213,6 +220,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
       ZOOKEEPR_TEST_SCALE: nightly
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
@@ -268,6 +276,7 @@ jobs:
       matrix:
         seed: [1, 2, 3, 4, 5]
     env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
       - name: bootstrap
@@ -311,14 +320,14 @@ jobs:
           if-no-files-found: ignore
 
   # A real user systemd manager (linger for the runner user), no container: AC-CORE-25 (`launch_systemd`) must run, not
-  # skip (ZOOKEEPR_REQUIRE_SYSTEMD=1). The bundle was built in the container at /__w/<repo>/<repo>; the test binaries'
+  # skip (the `systemd-user` capability). The bundle was built in the container at /__w/<repo>/<repo>; the test binaries'
   # baked CARGO_BIN_EXE paths point there, so that path is linked to this checkout.
   systemd-linux:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      ZOOKEEPR_REQUIRE_SYSTEMD: "1"
+      ZOOKEEPR_TEST_CAPS: unprivileged,systemd-user
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -381,6 +390,7 @@ jobs:
       options: --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined
     timeout-minutes: 60
     env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
       - name: bootstrap
@@ -466,6 +476,7 @@ jobs:
       matrix:
         git: [2.31.8, 2.36.6, distro, latest]
     env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
       GIT_SUITES: binary(/^(git_status|git_refresh|git_refresh_e2e|worktree_create|worktree_remove|worktree_matrix|cli_worktree|projects_git|projects_folder|project_metadata|project_order|no_fs_watchers|repo_inertness)$/)
     steps:
@@ -577,18 +588,22 @@ jobs:
         set: [linux-distro, linux-latest, windows]
         include:
           - set: linux-distro
+            caps: unprivileged,zsh,fish
             os: ubuntu-24.04
             container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
             bins: test-bins-linux
           - set: linux-latest
+            caps: unprivileged,zsh,fish,pwsh
             os: ubuntu-24.04
             container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
             bins: test-bins-linux
           - set: windows
+            caps: ""
             os: windows-2025
             container: ""
             bins: test-bins-windows
     env:
+      ZOOKEEPR_TEST_CAPS: ${{ matrix.caps }}
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
       - name: bootstrap
@@ -660,6 +675,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
+      ZOOKEEPR_TEST_CAPS: taskbar
       ZOOKEEPR_TEST_SCALE: nightly
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
@@ -703,6 +719,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
+      ZOOKEEPR_TEST_CAPS: taskbar
       ZOOKEEPR_TEST_SCALE: nightly
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
@@ -753,6 +770,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 90
     env:
+      ZOOKEEPR_TEST_CAPS: wsl,taskbar
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

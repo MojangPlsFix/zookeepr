@@ -182,7 +182,7 @@ fn ac_state_24_add_project_relative_and_home_paths() {
     app.wait("the refusal", |a| palette_of(a).is_some_and(|p| p.error().is_some()));
     let message = palette_of(&mut app)
         .and_then(|p| p.error().map(str::to_owned))
-        .unwrap_or_default();
+        .expect("the refusal's message");
     assert!(message.contains(&missing), "{message}");
     assert!(!message.contains("absolute"), "{message}");
     assert_eq!(added(&mut app), 2);

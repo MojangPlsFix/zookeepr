@@ -22,11 +22,12 @@ const REPORT: &str = "zk-detach ";
 #[test]
 fn launcher_probe() {
     let Some(zookeepr) = std::env::var_os(LAUNCHER) else {
+        // not-a-skip: this is the re-executed launcher's half
         return;
     };
     let job = app_job().expect("the job");
     assign_current(&job).expect("join the job");
-    let bridge = Command::new(&zookeepr)
+    let mut bridge = Command::new(&zookeepr)
         .args(["core", "connect"])
         .stdin(Stdio::inherit())
         .stdout(Stdio::null())
@@ -45,6 +46,8 @@ fn launcher_probe() {
         member(bridge.id()),
         member(core)
     );
+    // Only the job ends the bridge.
+    let _ = bridge.wait();
     loop {
         thread::park();
     }

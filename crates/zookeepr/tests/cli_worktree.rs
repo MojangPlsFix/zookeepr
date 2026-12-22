@@ -93,7 +93,7 @@ fn hinted_op(error: &Value) -> String {
         .strip_prefix("op ")
         .and_then(|rest| rest.strip_suffix(": zookeepr status shows the result"))
         .unwrap_or_else(|| panic!("hint {hint:?}"));
-    let digits = op.strip_prefix("op_").unwrap_or_default();
+    let digits = op.strip_prefix("op_").unwrap_or_else(|| panic!("op {op:?}"));
     assert!(
         !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase()),
         "{op}"

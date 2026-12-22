@@ -3,7 +3,7 @@
 //! weston (Wayland) the `xdg_toplevel` app_id is that id. Each half runs `zookeepr-app --smoke` (one frame of the
 //! main window) from the binaries under test; weston runs nested in the Xvfb, since its headless backend offers no
 //! `wl_seat`, which GPUI requires. X11 is read with a client that watches the root window, Wayland from the app's
-//! own `WAYLAND_DEBUG` trace. Linux only; skipped with a note where Xvfb or weston is not installed.
+//! own `WAYLAND_DEBUG` trace. Linux only; the `xvfb` and `weston` capabilities (testing/E2E.md §2.7).
 #![cfg(target_os = "linux")]
 
 use std::io::Read as _;
@@ -93,21 +93,15 @@ fn finished(child: Child) -> Output {
     out
 }
 
-/// Xvfb on a free display (it prints the number on its stdout, `-displayfd 1`); `None` when not installed.
-fn xvfb() -> Option<(Server, String)> {
-    let mut child = match Command::new("Xvfb")
+/// Xvfb on a free display (it prints the number on its stdout, `-displayfd 1`); `Err` when it cannot start.
+fn xvfb() -> Result<(Server, String), String> {
+    let mut child = Command::new("Xvfb")
         .args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-    {
-        Ok(child) => child,
-        Err(e) => {
-            eprintln!("skipped: no Xvfb ({e})");
-            return None;
-        }
-    };
+        .map_err(|e| format!("Xvfb cannot start: {e}"))?;
     let mut stdout = child.stdout.take().expect("piped");
     let server = Server(child);
     let mut number = String::new();
@@ -116,7 +110,7 @@ fn xvfb() -> Option<(Server, String)> {
         number.push(char::from(byte[0]));
     }
     assert!(!number.is_empty(), "Xvfb exited without a display number");
-    Some((server, format!(":{number}")))
+    Ok((server, format!(":{number}")))
 }
 
 /// The `WM_CLASS` of `window`, empty when it has none (yet) or is gone.
@@ -176,8 +170,8 @@ fn x11_classes(scratch: &Scratch, display: &str) -> Vec<Vec<u8>> {
     classes
 }
 
-/// weston nested in the Xvfb on a private socket under `scratch`; `None` when not installed.
-fn weston(scratch: &Scratch, display: &str) -> Option<Server> {
+/// weston nested in the Xvfb on a private socket under `scratch`; `Err` when it cannot start.
+fn weston(scratch: &Scratch, display: &str) -> Result<Server, String> {
     let spawned = Command::new("weston")
         .args([
             "--backend=x11-backend.so",
@@ -192,13 +186,7 @@ fn weston(scratch: &Scratch, display: &str) -> Option<Server> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
-    let mut server = match spawned {
-        Ok(child) => Server(child),
-        Err(e) => {
-            eprintln!("skipped (Wayland): no weston ({e})");
-            return None;
-        }
-    };
+    let mut server = Server(spawned.map_err(|e| format!("weston cannot start: {e}"))?);
     let socket = scratch.run().join("zk-identity");
     let started = Instant::now();
     while !socket.exists() {
@@ -212,7 +200,7 @@ fn weston(scratch: &Scratch, display: &str) -> Option<Server> {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    Some(server)
+    Ok(server)
 }
 
 /// Every app_id the app set on an `xdg_toplevel` (from its `WAYLAND_DEBUG=client` trace on stderr).
@@ -236,7 +224,10 @@ fn wayland_app_ids(scratch: &Scratch) -> Vec<String> {
 fn wm_class_and_app_id_match_desktop_id() {
     let id = desktop_id();
     let scratch = Scratch::new();
-    let Some((_xvfb, display)) = xvfb() else { return };
+    let (_xvfb, display) = match xvfb() {
+        Ok(xvfb) => xvfb,
+        Err(why) => return zookeepr_testkit::skip_without("xvfb", &why),
+    };
 
     let classes = x11_classes(&scratch, &display);
     let want = format!("{id}\0{id}\0").into_bytes();
@@ -252,8 +243,10 @@ fn wm_class_and_app_id_match_desktop_id() {
         );
     }
 
-    let Some(_weston) = weston(&scratch, &display) else {
-        return;
+    let _weston = match weston(&scratch, &display) {
+        Ok(weston) => weston,
+        // The X11 half above has run.
+        Err(why) => return zookeepr_testkit::skip_without("weston", &why),
     };
     let ids = wayland_app_ids(&scratch);
     assert!(!ids.is_empty(), "zookeepr-app --smoke set no xdg_toplevel app_id");

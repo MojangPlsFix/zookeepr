@@ -225,6 +225,7 @@ zk_journey! {
             if cfg!(windows) {
                 // A Windows host's pseudo distro is a native core: it has no Linux folder to add. The routing
                 // itself is pinned by unc_routing.rs and E2E-20's real WSL.
+                // not-a-skip: a Windows pseudo distro has no Linux folder to add; E2E-20 covers it
                 return;
             }
             let unc = format!(r"\\wsl$\{}{}", &FAKE["wsl:".len()..], s(&wsl_dir).replace('/', "\\"));

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# AC-BUILD-25: ci/mutants-report.sh on canned outcomes: the ratio, the 90 % rule, the merge of shards, the outputs.
+# AC-BUILD-25: ci/mutants-report.sh on canned outcomes: the ratio, the 90 % rule, the merge of shards, the outputs, and
+# the refusals of `--full-tree` (the release and nightly judge).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 fx=$root/ci/mutants-fixtures/outcomes
@@ -83,6 +84,38 @@ jq -e 'length == 9' "$work/out$n/report-outcomes.json" >/dev/null || check "merg
 # An artifact layout: a directory that contains mutants.out; nothing to read is an error.
 mkdir -p "$work/empty"
 if REPORT_DIR=$work/outx "$root/ci/mutants-report.sh" "$work/empty" >/dev/null 2>&1; then check "a directory without outcomes.json passed"; fi
+
+# --full-tree: the release path. "Nothing" is not a pass there.
+# refused NAME REASON ARGS...: exit 1, REASON on stderr and in report.md.
+refused() {
+    local name=$1 reason=$2 rc
+    shift 2
+    n=$((n + 1))
+    set +e
+    REPORT_DIR=$work/out$n "$root/ci/mutants-report.sh" "$@" >"$work/log$n" 2>&1
+    rc=$?
+    set -e
+    [[ $rc -eq 1 ]] || check "$name: exit $rc, expected 1 ($(cat "$work/log$n"))"
+    grep -q -- "$reason" "$work/log$n" || check "$name: output lacks '$reason': $(cat "$work/log$n")"
+    grep -q -- "FAIL.*$reason" "$work/out$n/report.md" || check "$name: report.md lacks the refusal"
+}
+judge "full tree, two shards" 0 "93.3 %" --full-tree 2 "$work/g1" "$work/a"
+judge "full tree, one shard without mutants" 0 "90.0 %" --full-tree 2 "$work/a" "$work/h"
+judge "full tree, missed mutants below the threshold" 1 "89.0 %" --full-tree 2 "$work/g1" "$work/g2"
+refused "a shard missing" "1 of 2 shard results" --full-tree 2 "$work/a"
+mkdir -p "$work/noresult"
+refused "a shard without a result" "holds no outcomes.json" --full-tree 2 "$work/a" "$work/noresult"
+mkdir -p "$work/garbage" "$work/nooutcomes"
+printf '{"outcomes": [' >"$work/garbage/outcomes.json"
+printf '{}' >"$work/nooutcomes/outcomes.json"
+refused "a truncated result" "is unreadable" --full-tree 2 "$work/a" "$work/garbage"
+refused "a result without outcomes" "is unreadable" --full-tree 2 "$work/a" "$work/nooutcomes"
+mkdir -p "$work/badbase" "$work/nobase"
+printf '{"outcomes":[{"scenario":"Baseline","summary":"Failure"}]}' >"$work/badbase/outcomes.json"
+printf '{"outcomes":[]}' >"$work/nobase/outcomes.json"
+refused "a failed baseline" "no successful baseline" --full-tree 2 "$work/a" "$work/badbase"
+refused "no baseline" "no successful baseline" --full-tree 2 "$work/a" "$work/nobase"
+refused "nothing judged" "no mutant was judged" --full-tree 2 "$work/h" "$work/i"
 
 [[ $fail -eq 0 ]] && echo "mutants_report: ok"
 exit "$fail"

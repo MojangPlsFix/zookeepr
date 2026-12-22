@@ -1059,3 +1059,10 @@ None.
 - **AC-WSL-17: `<h>/run` has a protected DACL with explicit ACEs for the current user only, and `core.sock` grants the
   current user only, explicitly or inherited from `<h>/run`** (agent). The socket's only ACE is inherited from the
   protected run directory, which gives the same protection as an explicit one (docs/spikes/e-uds.md).
+
+## User decision (2026-12-22): every nightly test job gates a tag
+
+**[user]** (tightens the `e2e-gate` of 2026-12-17): besides `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl`, a tag
+needs the nightly run's `int-linux-full`, `int-windows-full`, `systemd-linux`, `offline-guard`, `git-matrix` and
+`shell-matrix` jobs green for the tagged commit, not `flake-hunt` or `report`. A red int, systemd, offline, git or shell
+job blocks the release.

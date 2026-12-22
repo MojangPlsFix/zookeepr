@@ -33,10 +33,12 @@ impl Drop for TempRoot {
 /// Child half: runs only when re-executed with `ZKG_CHILD` set.
 #[test]
 fn child_probe() {
+    // not-a-skip: this is the re-executed child's half
     let Ok(mode) = std::env::var("ZKG_CHILD") else { return };
     match mode.as_str() {
         "cli" => init_cli().expect("init_cli"),
         "daemon" => init_daemon(Path::new("state")).expect("init_daemon"),
+        // not-a-skip: no other mode exists
         _ => return,
     }
     tracing::warn!("zk-warn-line");

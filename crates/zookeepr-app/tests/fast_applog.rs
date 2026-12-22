@@ -34,6 +34,7 @@ impl Drop for TempRoot {
 #[test]
 fn child_probe() {
     if std::env::var_os("ZK_APPLOG_CHILD").is_none() {
+        // not-a-skip: this is the re-executed child's half
         return;
     }
     init(Path::new("state")).expect("init");

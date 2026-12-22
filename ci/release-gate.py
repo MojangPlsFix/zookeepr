@@ -10,16 +10,20 @@ Both gates judge the nightly run of the tagged commit SHA (`gh`, GH_TOKEN and GH
     run still in progress is watched until it ends; with no run at all the workflow is dispatched on REF (once) and
     its run watched. Only `schedule` and `workflow_dispatch` runs count.
   - e2e: a run qualifies when every group of REQUIRED_E2E has jobs and all of them succeeded (a matrix group is its
-    jobs `<group> (<shard>)`). A group with no job, or only skipped or cancelled jobs, has no verdict and fails the
-    gate by name; no group is ever waived (`e2e-wsl` is the WSL1 job on GitHub's runner, DECISIONS 2026-12-17). The
+    jobs `<group> (<shard>)`): the e2e journeys and, since DECISIONS 2026-12-22, the nightly's int, systemd, offline,
+    git and shell jobs (not `flake-hunt` or `report`). A group with no job, or only skipped or cancelled jobs, has no
+    verdict and fails the gate by name; no group is ever waived (`e2e-wsl` is the WSL1 job on GitHub's runner,
+    DECISIONS 2026-12-17). The
     WSL2-only tests run on the user's PC (`just win-e2e-wsl2`), whose result is the git note WSL2_NOTES of SHA
     (fetched from origin): a stable tag needs a `pass` record of SHA, a pre-release without one passes with a warning
     in its release notes, and a `fail` record (or one of another commit) fails every tag. Writes DIR/e2e-report.md
     (the gate result over the nightly's report) and DIR/notes-e2e.md (its "Test report" section of the release body,
     within GitHub's body limit).
-  - mutants: a run qualifies when its artifacts hold every `mutants-shard-k` (the shard count is read from the
-    nightly workflow). They are downloaded to DIR/shards; ci/mutants-report.sh, the one place the 90 % threshold
-    lives, judges them in the next step of the job.
+  - mutants: a run qualifies when every shard job `shard (k)` succeeded (a shard with missed mutants succeeds: the
+    ratio judges them) and its artifacts hold every `mutants-shard-k` (the shard count is read from the nightly
+    workflow). They are downloaded to DIR/shards; ci/mutants-report.sh `--full-tree`, the one place the 90 %
+    threshold lives, judges them in the next step of the job and fails a shard without a readable result or a
+    successful baseline, and a run that judged no mutant.
 Exit codes: 0 gate passed, 1 gate failed, 64 usage.
 """
 import json
@@ -33,7 +37,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 E2E_WORKFLOW = "e2e-nightly.yml"
 MUTANTS_WORKFLOW = "mutants-nightly.yml"
-REQUIRED_E2E = ("e2e-linux-full", "e2e-windows-full", "e2e-wsl")
+REQUIRED_E2E = ("e2e-linux-full", "e2e-windows-full", "e2e-wsl", "int-linux-full", "int-windows-full",
+                "systemd-linux", "offline-guard", "git-matrix", "shell-matrix")
 # The local WSL2 run's record (ci/win.sh wsl2-record): JSON with `commit` and `result` (`pass` | `fail`).
 WSL2_NOTES = "refs/notes/e2e-wsl2"
 EVENTS = ("schedule", "workflow_dispatch")
@@ -163,8 +168,17 @@ def shard_count(workflow_text: str) -> int:
     return int(counts.pop())
 
 
-def complete_shards(artifact_names: list, shards: int) -> bool:
-    return {f"mutants-shard-{k}" for k in range(shards)} <= set(artifact_names)
+def judge_mutants(jobs: list, artifact_names: list, shards: int) -> dict:
+    """{"ok", "problems": [str]} for one nightly mutation run: every shard job succeeded and uploaded its results."""
+    problems = []
+    for k in range(shards):
+        state, detail = group_state(jobs, f"shard ({k})")
+        if state != "green":
+            problems.append(f"shard ({k}): {detail}")
+    missing = [f"mutants-shard-{k}" for k in range(shards) if f"mutants-shard-{k}" not in artifact_names]
+    if missing:
+        problems.append("no artifact: " + ", ".join(missing))
+    return {"ok": not problems, "problems": problems}
 
 
 # ---- gh ------------------------------------------------------------------------------------------------------------
@@ -261,9 +275,7 @@ def gate_mutants(sha: str, ref: str, out: Path) -> int:
     shards = shard_count((ROOT / ".github/workflows" / MUTANTS_WORKFLOW).read_text())
 
     def judge(run):
-        have = run_artifacts(run["databaseId"])
-        ok = complete_shards(have, shards)
-        return {"ok": ok, "problems": [] if ok else [f"artifacts {sorted(have)} lack some of the {shards} mutants-shard-k"]}
+        return judge_mutants(run_jobs(run["databaseId"]), run_artifacts(run["databaseId"]), shards)
 
     try:
         run, _ = acquire(MUTANTS_WORKFLOW, sha, ref, judge)
@@ -287,23 +299,35 @@ def selftest() -> int:
     def job(name, conclusion="success", status="completed"):
         return {"name": name, "status": status, "conclusion": conclusion}
 
-    full = [job("e2e-linux-full (1)"), job("e2e-linux-full (2)"), job("e2e-windows-full"), job("e2e-wsl")]
+    wsl = [job("e2e-wsl")]
+    others = [job("int-linux-full (1)"), job("int-windows-full"), job("systemd-linux"), job("offline-guard"),
+              job("git-matrix (distro)"), job("shell-matrix (windows)")]
+    full = [job("e2e-linux-full (1)"), job("e2e-linux-full (2)"), job("e2e-windows-full"), *wsl, *others]
     check(judge_e2e(full)["ok"], "all green passes")
+    # every other nightly group is required too; flake-hunt and report are not
+    for i, gone in enumerate(others):
+        group = gone["name"].split(" (")[0]
+        rest = full[:4] + others[:i] + others[i + 1:]
+        v = judge_e2e(rest)
+        check(v["problems"] == [f"{group}: no job in the run, so no verdict"], f"{group} absent: {v}")
+        v = judge_e2e(rest + [job(gone["name"], "failure")])
+        check(v["problems"] == [f"{group}: failed: {gone['name']}"], f"{group} red: {v}")
+    check(judge_e2e(full + [job("flake-hunt (1)", "failure"), job("report", "failure")])["ok"], "flake-hunt, report")
     # a shard failing, or any shard not finishing, is red/pending for the group
-    red = [job("e2e-linux-full (1)"), job("e2e-linux-full (2)", "failure"), job("e2e-windows-full"), job("e2e-wsl")]
+    red = [job("e2e-linux-full (1)"), job("e2e-linux-full (2)", "failure"), job("e2e-windows-full"), *wsl, *others]
     v = judge_e2e(red)
     check(not v["ok"] and v["problems"] == ["e2e-linux-full: failed: e2e-linux-full (2)"], f"red shard: {v}")
     check(group_state([job("e2e-linux-full (1)", None, "in_progress")], "e2e-linux-full")[0] == "pending", "pending")
     check(group_state([job("e2e-linux-fullish")], "e2e-linux-full")[0] == "none", "a group is not a name prefix")
     check(group_state([job("e2e-linux-full (1)", "skipped")], "e2e-linux-full")[0] == "none", "skipped has no verdict")
     # every group is required on every tag: the WSL1 job too
-    no_wsl = full[:3]
+    no_wsl = full[:3] + others
     v = judge_e2e(no_wsl)
     check(not v["ok"] and v["problems"] == ["e2e-wsl: no job in the run, so no verdict"], f"no wsl: {v}")
     for conclusion in ("skipped", "cancelled", "failure", "timed_out"):
-        check(not judge_e2e(full[:3] + [job("e2e-wsl", conclusion)])["ok"], f"wsl {conclusion}")
-    check(not judge_e2e(full[:2] + [job("e2e-wsl")])["ok"], "windows absent fails")
-    check(not judge_e2e([job("e2e-windows-full"), job("e2e-wsl")])["ok"], "linux absent fails")
+        check(not judge_e2e(no_wsl + [job("e2e-wsl", conclusion)])["ok"], f"wsl {conclusion}")
+    check(not judge_e2e(full[:2] + wsl + others)["ok"], "windows absent fails")
+    check(not judge_e2e([job("e2e-windows-full"), *wsl, *others])["ok"], "linux absent fails")
     # the local WSL2 record: needed by a stable tag, waived on a pre-release, a failure or another commit fails both
     passed = json.dumps({"commit": "s1", "result": "pass", "finished": "t", "host": "PC"})
     check(judge_wsl2(passed, "s1", False) == {"ok": True, "state": "green", "detail": "passed t on PC"}, "pass record")
@@ -381,10 +405,19 @@ def selftest() -> int:
             check(False, "shard count must be unambiguous")
         except GateError:
             pass
-    names = [f"mutants-shard-{k}" for k in range(8)]
-    check(complete_shards(names + ["mutants-report"], 8), "all shards")
-    check(not complete_shards(names[:7] + ["mutants-report"], 8), "a missing shard")
-    check(not complete_shards(names, 9), "more shards than artifacts")
+    names = [f"mutants-shard-{k}" for k in range(8)] + ["mutants-report"]
+    shards = [job(f"shard ({k})") for k in range(8)]
+    # the report job (red below 90 %) and the canary do not decide whether the run counts: the gate judges the ratio
+    others = [job("report", "failure"), job("mutants-canary", "failure")]
+    check(judge_mutants(shards + others, names, 8)["ok"], "all shards")
+    for conclusion in ("failure", "timed_out", "cancelled", "skipped"):
+        v = judge_mutants(shards[:7] + [job("shard (7)", conclusion)] + others, names, 8)
+        check(not v["ok"] and v["problems"][0].startswith("shard (7): "), f"a shard job {conclusion}: {v}")
+    v = judge_mutants(shards[:7] + others, names, 8)
+    check(v["problems"] == ["shard (7): no job in the run, so no verdict"], f"a missing shard job: {v}")
+    v = judge_mutants(shards + others, names[:3] + names[4:], 8)
+    check(v["problems"] == ["no artifact: mutants-shard-3"], f"a missing shard artifact: {v}")
+    check(not judge_mutants(shards, names, 9)["ok"], "more shards than jobs and artifacts")
 
     for f in failures:
         print(f"release-gate selftest: FAIL: {f}", file=sys.stderr)

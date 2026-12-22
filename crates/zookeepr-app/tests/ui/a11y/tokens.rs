@@ -123,7 +123,7 @@ fn ac_a11y_03_measured_text_contrast() {
             ] {
                 let shot = Scenario::new(scenario).render();
                 if !shot.backend.has_pixels() {
-                    return;
+                    return zookeepr_testkit::skip_without("pixels", "the backend draws no pixels");
                 }
                 let mut measured = 0;
                 let mut bad = Vec::new();

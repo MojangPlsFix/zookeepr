@@ -326,6 +326,7 @@ fn windows_home_is_the_user_profile() {
             .expect("rerun");
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success() && stdout.contains("1 passed"), "{out:?}");
+        // not-a-skip: the re-executed copy ran the assertions and passed
         return;
     }
     let expected = std::env::var_os("USERPROFILE")

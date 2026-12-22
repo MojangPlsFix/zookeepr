@@ -39,6 +39,8 @@ jobs:
       fail-fast: false
       matrix:
         k: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-linux-deps
@@ -102,7 +104,7 @@ jobs:
             echo "**FAIL**: ${#dirs[@]} of 8 shard artifacts, the ratio would not cover the whole tree." >report/report.md
             exit 1
           fi
-          ci/mutants-report.sh "${dirs[@]}"
+          ci/mutants-report.sh --full-tree 8 "${dirs[@]}"
       - name: job summary
         if: always()
         run: |
@@ -128,6 +130,8 @@ jobs:
   mutants-canary:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-linux-deps
