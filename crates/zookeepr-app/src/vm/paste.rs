@@ -188,6 +188,7 @@ pub fn confirm_dialog(terminal: &str, text: String) -> Dialog {
             text,
         },
         alternate: None,
+        decline: None,
         option: None,
     }
 }

@@ -4,6 +4,7 @@
 use zookeepr_proto::agent::{AgentList, AgentWait, Until};
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::model::Shown;
+use zookeepr_proto::setup::{Answer, SetupAnswer};
 use zookeepr_proto::skill::{SkillParams, SkillTarget};
 use zookeepr_proto::usage::{Provider, UsageRefresh};
 
@@ -28,6 +29,11 @@ pub fn agent_wait(params: AgentWait) -> Result<AgentWait, ErrorBody> {
 pub fn skill(params: SkillParams) -> Result<SkillParams, ErrorBody> {
     let unknown = params.target == Some(SkillTarget::Unknown);
     check(params, unknown, "skill target")
+}
+
+pub fn setup_answer(params: SetupAnswer) -> Result<SetupAnswer, ErrorBody> {
+    let unknown = params.answer == Answer::Unknown;
+    check(params, unknown, "setup answer")
 }
 
 pub fn usage_refresh(params: UsageRefresh) -> Result<UsageRefresh, ErrorBody> {
@@ -58,6 +64,8 @@ mod tests {
         assert_eq!(decide(agent_wait, json!({"ids": [], "until": "turn-end"})), Ok(()));
         assert_eq!(decide(skill, json!({"target": "zz_future"})), bad);
         assert_eq!(decide(skill, json!({"target": "agents"})), Ok(()));
+        assert_eq!(decide(setup_answer, json!({"answer": "zz_future"})), bad);
+        assert_eq!(decide(setup_answer, json!({"answer": "not_now"})), Ok(()));
         assert_eq!(decide(usage_refresh, json!({"provider": "zz_future"})), bad);
         assert_eq!(decide(usage_refresh, json!({"provider": "codex"})), Ok(()));
     }

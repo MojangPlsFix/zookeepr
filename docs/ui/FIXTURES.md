@@ -1124,7 +1124,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-new-tab-chooser` | c3-main + `action tab.new`, `capture "first"`; delta: `harnesses_on_path` of wsl:Ubuntu = `["claude", "codex", "omp"]` (pi missing) | FakeCore receives one `core.status`. Rows exactly Shell, Claude Code, Codex, omp, each with its chord (`Ctrl+Shift+1` … `Ctrl+Shift+4`); no Pi row; Claude Code preselected (last used). Then `keys "down"`, `keys "enter"` creates a Codex tab (FakeCore receives a create request for a `codex` tab) and `last_harness` becomes `codex`; a second `action tab.new` preselects Codex (AC-TABS-21) |
 | `s-quick-launch` | c3-main; delta: `harnesses_on_path` of wsl:Ubuntu = `["claude", "codex", "omp"]` (pi missing); steps: `action tab.new_claude` (Ctrl+Shift+2), `type "hi"`, `capture "claude"`; `action tab.new_pi` (Ctrl+Shift+5), `capture "pi"`, `keys "escape"`; rewrite `config.toml` with `[keys] "tab.new_claude" = "none"`, `dispatch config.reload`, `keys "ctrl-shift-2"` | First: FakeCore receives one create request for a `claude` tab in `w_ui_mockups`; the new tab is last, active and focused, and `hi` goes to it. Second: the new-tab chooser opens (no Pi row) and nothing is created. Third: no create request; the key reaches the focused terminal (AC-TABS-25) |
 | `s-rename-tab` | c3-main + `dispatch tab.rename target t_zsh`, `type "build"`, `keys "enter"`; then `dispatch tab.rename target t_zsh`, `type "x"`, `keys "escape"` | First: palette step path `Rename tab ›` with the query `zsh` selected; Enter sends exactly one `terminal.update {id = "t_zsh", title = "build"}` and `tabs.tab.title:t_zsh` reads `build`. Second: Escape sends nothing; the tab never becomes an editable field (AC-TABS-23) |
-| `s-rail-settings` | c3-main + `click rail.config`, `capture "rows"`; `keys "enter"` (Open config), reopen, `keys "down"`, `keys "enter"` (Manage agent skills), `keys "escape"`, reopen, `keys "down"` ×2, `keys "enter"` (Open logs folder) | Palette with exactly the rows `Open config`, `Manage agent skills`, `Open logs folder`, no query text and no group headings. FakePlatform opener receives the config path, then the logs path; the skills page opens in between; `Escape` returns focus to `rail.config` (AC-RAIL-15) |
+| `s-rail-settings` | c3-main + `click rail.config`, `capture "rows"`; `keys "enter"` (Open config), reopen, `keys "down"`, `keys "enter"` (Manage agents), `keys "escape"`, reopen, `keys "down"` ×2, `keys "enter"` (Open logs folder) | Palette with exactly the rows `Open config`, `Manage agents`, `Open logs folder`, no query text and no group headings. FakePlatform opener receives the config path, then the logs path; the Agents page opens in between; `Escape` returns focus to `rail.config` (AC-RAIL-15) |
 | `s-go-to-session-message` | c3-main + `action session.goto`, `type "token refresh"` | Exactly one row: `t_login_codex` (title `codex`), the second line carrying `Updating the token refresh path` with the matched characters bright (AC-PAL-26) |
 | `s-hidden-distro` | c3-main + `config.toml` `[environments] hidden = ["wsl:Arch"]`; FakePlatform WSL discovery reports `Ubuntu`, `Arch`, `docker-desktop`, `docker-desktop-data` | The rail shows `native` and `wsl:Ubuntu` only; Agents and the search list nothing from Arch (its cached tree and `t_a*` agents are never loaded); `platform_log` holds no `wsl.exe` call for `Arch` and no entry for either docker-desktop distro (AC-RAIL-22) |
 | `s-config-reload` | c3-main + steps: 1. rewrite `config.toml` with `[keys] "tab.new" = "Ctrl+Shift+Y"` and `[environments] hidden = ["wsl:Arch"]`; 2. `platform window_focus focused = true`; 3. `keys "ctrl-shift-y"`; 4. `platform window_focus focused = true` with the file unchanged; 5. rewrite `config.toml` with `hidden = []`; 6. `dispatch config.reload` | After 2: the rail has no Arch button and `Ctrl+Shift+Y` opens the new-tab chooser (3). After 4: no reload (one config read recorded in total up to here). After 6: Arch is back and the palette chord label is `Ctrl+Shift+Y` (AC-STATE-26) |
@@ -1355,66 +1355,73 @@ toasts = 5
 The variant `s-notify-no-toasts` (§7.4) replays the same timeline with `[app] os_toasts = false`.
 
 
-### 7.12 Agent skills page (`s4-skills`, `s4-skills-installed`)
+### 7.12 Agents page (`s4-skills`, `s4-skills-installed`)
 
-Stub fixtures for the D47 page, `available = "M3"`. The mockup `docs/mockups/skills-page.html` (PNGs `s4-skills`, `s4-skills-installed`) is in progress: element ids (TEST-PLAN §2.6) and layout are provisional, goldens stay advisory, and this data is what the page shows once the mockup is final.
+Fixtures for the D47 page as the user changed it on 2026-12-22 (one setup per agent), `available = "M3"`. The mockup `docs/mockups/skills-page.html` (PNGs `s4-skills`, `s4-skills-installed`) still draws the skill alone and is not redrawn; element ids (TEST-PLAN §2.6) keep their names and the goldens stay advisory.
 
-Implemented in M3.U12: the `[[skill]]` rows are the data of the fake daemons in `tests/ui/skills.rs` (FakeCore holds only the native environment, so `wsl:Ubuntu` and the stopped `wsl:Arch` exist as rail entries of a host over the real page view). On the real root the two scenarios show the native environment of FakeCore's core, which starts with nothing installed.
+The `[[setup]]` rows are the harnesses of the page's environments and the state of each one's setup. FakeCore puts them as fake harnesses on the `PATH` of each connected environment's real core and brings their setup into that state before every run (`update_available`: the skill is missing; `modified`: the skill is edited), so the real root shows them; `tests/ui/skills.rs` also plays the page over a host with fake daemons that answer from the same rows.
 
-- Base `base-c3`. Open the page with `action palette.open`, `type "manage agent skills"`, `keys "enter"`, from `term` focus (the invoker).
+- Base `base-c3`. Open the page with `action palette.open`, `type "manage agents"`, `keys "enter"`, from `term` focus (the invoker).
 - Environments in rail order: `native` and `wsl:Ubuntu` connected, `wsl:Arch` stopped.
-- FakeCore answers `skill.status` per connected environment (sent once when the page opens), and answers `skill.install {target}` and `skill.remove {target}` with the new status of the targets; it never writes into a "Modified by you" target (`conflict`).
 
-| Environment | Target | Path | Status in `s4-skills` | Action | Status in `s4-skills-installed` |
-|---|---|---|---|---|---|
-| `native` | `claude` (Claude Code) | `~/.claude/skills/zookeepr/` | Installed | Remove | Installed |
-| `native` | `agents` (Codex, Pi, omp) | `~/.agents/skills/zookeepr/` | Not installed | Install | Installed |
-| `wsl:Ubuntu` | `claude` (Claude Code) | `~/.claude/skills/zookeepr/` | Update available | Update | Installed |
-| `wsl:Ubuntu` | `agents` (Codex, Pi, omp) | `~/.agents/skills/zookeepr/` | Modified by you | none | Modified by you |
-| `wsl:Arch` | — | — | section shows only "Start Arch to manage skills" | opens the palette start confirmation | unchanged |
+| Environment | Harness | Status in `s4-skills` | Action | Status in `s4-skills-installed` |
+|---|---|---|---|---|
+| `native` | `claude` | Installed | Remove | Installed |
+| `native` | `codex` | Not installed | Install | Installed |
+| `wsl:Ubuntu` | `claude` | Update available | Update | Installed |
+| `wsl:Ubuntu` | `codex` | Modified by you | Remove (the session hook) | Modified by you |
+| `wsl:Arch` | — | section shows only "Start Arch to set up its agents" | opens the palette start confirmation | unchanged |
 
-Keyboard walk on `s4-skills` (AC-PANEL-39): focus starts on `skills.row.action:native:claude`; `keys "down"` ×4 gives `skills.row.action:native:agents`, `skills.row.action:wsl:Ubuntu:claude`, `skills.row:wsl:Ubuntu:agents` (no action, so the row is the stop), `skills.notice:wsl:Arch`; one more `keys "down"` wraps to `skills.row.action:native:claude`; `Tab` visits the same stops in the same order; `keys "escape"` returns focus to `term`. `expect.focus_ids` is those five ids.
+Keyboard walk on `s4-skills` (AC-PANEL-39): focus starts on `skills.row.action:native:claude`; `keys "down"` ×5 gives `skills.row.action:native:codex`, `skills.row.action:wsl:Ubuntu:claude`, `skills.row.action:wsl:Ubuntu:codex`, `skills.notice:wsl:Arch`, `skills.install_all`; one more `keys "down"` wraps to `skills.row.action:native:claude`; `Tab` visits the same stops in the same order; `keys "escape"` returns focus to `term`. `expect.focus_ids` is those six ids.
 
-`s4-skills-installed` = `s4-skills` + `keys "down"`, `keys "enter"` (Install on `native`/`agents`), `keys "down"`, `keys "enter"` (Update on `wsl:Ubuntu`/`claude`). FakeCore records exactly two write requests: `{ env = "native", method = "skill.install", target = "agents" }` and `{ env = "wsl:Ubuntu", method = "skill.install", target = "claude" }`; none for `wsl:Ubuntu`/`agents` and none to `wsl:Arch`; and exactly one `skill.status` each to `native` and `wsl:Ubuntu` on opening; FakePlatform records no `wsl.exe`.
+`s4-skills-installed` = `s4-skills` + `keys "down"`, `keys "enter"` (Install on `native`/`codex`), `keys "down"`, `keys "enter"` (Update on `wsl:Ubuntu`/`claude`): exactly two write requests, `setup.install {harnesses:["codex"]}` to `native` and `setup.install {harnesses:["claude"]}` to `wsl:Ubuntu`; none to `wsl:Arch`; one read each of `native` and `wsl:Ubuntu` on opening; FakePlatform records no `wsl.exe`.
 
 ```toml
 id = "s4-skills"
-base = "base-c3"
-mockup = "docs/mockups/png/s4-skills.png"
 available = "M3"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
 
-[[skill]]
+# Installing writes into the core's homes: a delta that changes nothing gives this scenario a core of its own
+# (`Fixture::core_key`), so no other scenario sees its harnesses.
+[[delta]]
+op = "set"
+id = "p_zookeepr"
+fields = { name = "zookeepr" }
+
+[[setup]]
 env = "native"
-target = "claude"
+harness = "claude"
 status = "installed"
 
-[[skill]]
+[[setup]]
 env = "native"
-target = "agents"
+harness = "codex"
 status = "not_installed"
 
-[[skill]]
+[[setup]]
 env = "wsl:Ubuntu"
-target = "claude"
+harness = "claude"
 status = "update_available"
 
-[[skill]]
+[[setup]]
 env = "wsl:Ubuntu"
-target = "agents"
+harness = "codex"
 status = "modified"
 
 [[step]]
 action = "palette.open"
 
 [[step]]
-type = "manage agent skills"
+type = "manage agents"
 
 [[step]]
 keys = "enter"
-expect_focus = "skills.row.action:native:claude"
 
 [expect]
 focus = "skills.row.action:native:claude"
 overlay = "none"
-focus_ids = ["skills.row.action:native:claude", "skills.row.action:native:agents", "skills.row.action:wsl:Ubuntu:claude", "skills.row:wsl:Ubuntu:agents", "skills.notice:wsl:Arch"]
+focus_ids = ["skills.row.action:native:claude", "skills.row.action:native:codex", "skills.row.action:wsl:Ubuntu:claude", "skills.row.action:wsl:Ubuntu:codex", "skills.notice:wsl:Arch", "skills.install_all"]
 ```

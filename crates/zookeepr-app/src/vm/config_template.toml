@@ -35,8 +35,8 @@
 # Resume agents after a core restart.
 #enabled = true
 #max_parallel_agents = 2
-# Session hooks in Claude Code, Codex, omp and Pi, so agents started by hand in a terminal resume in the same
-# conversation; false removes them.
+# The session hooks of the agents you set up, so agents started by hand in a terminal resume in the same
+# conversation; false removes them and allows none.
 #harness_hooks = true
 
 [agents]

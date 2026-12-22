@@ -87,7 +87,9 @@ mod paste;
 mod render;
 mod search;
 mod session;
-/// The Agent skills page (M3.U12).
+/// The agents' setup: the question, the bar and "Install all" (User decisions 2026-12-22).
+mod setup;
+/// The Agents page (M3.U12).
 mod skills;
 /// The environment snapshots (`envs/*.json`, M2.D2).
 mod snapshots;
@@ -166,6 +168,7 @@ const CONFIG_OPEN: &str = "config.open";
 const CONFIG_RELOAD: &str = "config.reload";
 const LOGS_OPEN: &str = "logs.open";
 const SKILLS_OPEN: &str = "skills.open";
+const AGENTS_INSTALL_ALL: &str = "agents.install_all";
 const CORE_STOP: &str = "core.stop";
 /// The grid an attach asks for before the terminal area was laid out.
 const DEFAULT_GRID: (u16, u16) = (80, 24);
@@ -409,8 +412,10 @@ pub struct RootView {
     palette: Option<Entity<PaletteView>>,
     /// The open destructive confirmation (close a busy tab, quit and stop).
     dialog: Option<Entity<ConfirmView>>,
-    /// The open Agent skills page (M3.U12).
+    /// The open Agents page (M3.U12).
     skills: Option<Entity<SkillsView>>,
+    /// The "Install all" that waits for its environments.
+    setup_run: Option<crate::vm::setup::Run>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
     /// Where the rows of the open search go.

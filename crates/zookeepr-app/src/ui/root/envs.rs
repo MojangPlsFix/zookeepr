@@ -23,7 +23,7 @@ impl RootView {
         self.ask_to_start_env(&id, window, cx);
     }
 
-    /// The same confirmation for distro `id` (the Agent skills page's stopped line, M3.U12).
+    /// The same confirmation for distro `id` (the Agents page's stopped line, M3.U12).
     pub(super) fn ask_to_start_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.session else { return };
         let envs = &s.rail.read(cx).model().envs;

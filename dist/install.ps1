@@ -24,8 +24,8 @@
     Downloads come from -BaseUrl, else $env:ZOOKEEPR_RELEASE_URL, else the GitHub release; a local directory works too.
 
     PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall is refused in a terminal of the installed
-    instance, which it would end; it stops zookeepr-app.exe (asking first when interactive), the cores and PTY holders (`zookeepr core stop`) and removes zookeepr's session hooks (`zookeepr agent
-    hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
+    instance, which it would end; it stops zookeepr-app.exe (asking first when interactive), the cores and PTY holders (`zookeepr core stop`) and removes zookeepr's setup of the
+    agents, session hooks and skills (`zookeepr agent hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
     the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
     "Also delete settings and history?" (No by default; never with -Quiet or without a console): Yes, or -Purge, deletes
     %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr (an isolated ZOOKEEPR_HOME instead) and the zookeepr state in those

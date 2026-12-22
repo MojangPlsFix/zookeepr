@@ -333,7 +333,7 @@ fn ac_rail_15_settings_rows() {
                 .palette()
                 .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
                 .unwrap_or_default();
-            assert_eq!(titles, ["Open config", "Manage agent skills", "Open logs folder"]);
+            assert_eq!(titles, ["Open config", "Manage agents", "Open logs folder"]);
             t.driver.keys("down down enter");
             assert_eq!(t.read(|h, _| h.ran.clone()), ["logs.open"]);
         },

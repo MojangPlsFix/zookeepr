@@ -1,24 +1,27 @@
-//! The Agent skills page (M3.U12, D47): opening it from the palette or the rail settings button, sending its
-//! `skill.status` / `skill.install` / `skill.remove` requests to each environment's own daemon, merging the
-//! answers, following the rail's environments, and its keys.
+//! The Agents page (M3.U12, D47): opening it from the palette, the rail settings button or the question's `Choose`,
+//! sending its requests to each environment's own daemon, merging the answers, following the rail's environments, and
+//! its keys. Opening it settles what was offered: the user decides here.
 
 use gpui::{AppContext as _, Context, Focusable as _, KeyDownEvent, Window};
-use zookeepr_proto::skill::SkillStatus;
+use zookeepr_proto::setup::SetupStatus;
 
 use super::{RootView, not_connected};
-use crate::conn::env::SkillCall;
 use crate::ui::actions;
 use crate::ui::skills::{SkillsEvent, SkillsView};
 use crate::vm::rail::env_label;
-use crate::vm::skills::{Action, Command, EnvInfo, Page, PageKey};
+use crate::vm::setup::{Plan, SetupCall};
+use crate::vm::skills::{Command, EnvInfo, Page, PageKey};
 
 impl RootView {
-    /// `skills.open`: the page over every rail environment, one `skill.status` to each connected one.
+    /// `skills.open`: the page over every rail environment, one read of each connected one.
     pub(super) fn open_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.skills.is_some() {
             return;
         }
-        let page = Page::open(&self.skills_envs(cx));
+        let mut page = Page::open(&self.skills_envs(cx));
+        if self.setup_runs() {
+            page.ran(None);
+        }
         let read = page.connected();
         let view = cx.new(|cx| {
             let mut view = SkillsView::new(page, cx);
@@ -35,7 +38,7 @@ impl RootView {
         self.replace_leaving();
         self.skills = Some(view);
         for env in read {
-            self.skills_send(&env, SkillCall::Status, cx);
+            self.read_page(&env, cx);
         }
         cx.notify();
     }
@@ -71,65 +74,73 @@ impl RootView {
             .collect()
     }
 
+    /// Reads `env` for the open page: the answer that the user decides here carries the status. An older core only
+    /// has the status.
+    fn read_page(&mut self, env: &str, cx: &mut Context<Self>) {
+        let sets_up = self
+            .session
+            .as_ref()
+            .and_then(|s| s.envs.iter().find(|conn| conn.spec.id == env))
+            .is_some_and(|conn| conn.sets_up());
+        let call = if sets_up {
+            SetupCall::Answer { choose: true }
+        } else {
+            SetupCall::Status
+        };
+        self.send_page(env, call, cx);
+    }
+
     /// Sends `call` to `env`'s daemon; the page shows the failure when no live connection takes it.
-    fn skills_send(&mut self, env: &str, call: SkillCall, cx: &mut Context<Self>) {
-        let Some(s) = self.session.as_mut() else { return };
-        let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) else {
+    fn send_page(&mut self, env: &str, call: SetupCall, cx: &mut Context<Self>) {
+        let Some(name) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.envs.iter().find(|conn| conn.spec.id == env))
+            .map(|conn| conn.spec.name.clone())
+        else {
             return;
         };
-        if conn.skill(call) {
+        if self.send_setup(env, call.clone()) {
             return;
         }
-        let message = not_connected(&conn.spec.name);
         if let Some(view) = self.skills.clone() {
             view.update(cx, |view, cx| {
-                view.update_page(cx, |page| page.failed(env, call.target(), &message))
+                view.update_page(cx, |page| page.failed(env, &call, &not_connected(&name)))
             });
         }
     }
 
-    /// What the page asked for: a request to one environment, or the start confirmation of a stopped distro.
+    /// What the page asked for: a request to one environment, an "Install all", or the start confirmation of a stopped
+    /// distro.
     fn skills_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
-            Command::Send { env, target, action } => {
-                let call = match action {
-                    Action::Install | Action::Update => SkillCall::Install(target),
-                    Action::Remove => SkillCall::Remove(target),
-                };
-                self.skills_send(&env, call, cx);
-            }
+            Command::Send { env, key, action } => self.send_page(&env, action.call(&key), cx),
             Command::Start(env) => self.ask_to_start_env(&env, window, cx),
+            Command::InstallAll => self.run_setup(Plan::All, cx),
         }
     }
 
-    /// `skill.*` `call` of environment `env` ended.
-    pub(super) fn skills_answer(
+    /// `call` of environment `env` ended: the open page shows it.
+    pub(super) fn page_answered(
         &mut self,
         env: usize,
-        call: SkillCall,
-        result: Result<SkillStatus, String>,
+        call: &SetupCall,
+        result: &Result<SetupStatus, String>,
         cx: &mut Context<Self>,
     ) {
         let (Some(view), Some(s)) = (self.skills.clone(), self.session.as_ref()) else {
             return;
         };
-        let Some(id) = s.envs.get(env).map(|e| e.spec.id.clone()) else {
-            return;
-        };
-        match result {
-            Ok(status) => view.update(cx, |view, cx| {
-                view.update_page(cx, |page| page.answered(&id, &status, call.target()))
-            }),
-            Err(message) => {
-                view.update(cx, |view, cx| {
-                    view.update_page(cx, |page| page.failed(&id, call.target(), &message))
-                });
-                // The row may have changed under the page (a target modified since): read it again. A failed read
-                // is not retried.
-                if call != SkillCall::Status {
-                    self.skills_send(&id, SkillCall::Status, cx);
-                }
-            }
+        let (id, sets_up) = (s.envs[env].spec.id.clone(), s.envs[env].sets_up());
+        view.update(cx, |view, cx| {
+            view.update_page(cx, |page| match result {
+                Ok(status) => page.answered(&id, status, !sets_up, call),
+                Err(message) => page.failed(&id, call, message),
+            })
+        });
+        // What is there may have changed under the page: it is read again. A failed read is not retried.
+        if result.is_err() && *call != SetupCall::Status && self.send_setup(&id, SetupCall::Status) {
+            cx.notify();
         }
     }
 
@@ -139,7 +150,7 @@ impl RootView {
         let envs = self.skills_envs(cx);
         let read = view.update(cx, |view, cx| view.update_page(cx, |page| page.sync(&envs)));
         for env in read {
-            self.skills_send(&env, SkillCall::Status, cx);
+            self.read_page(&env, cx);
         }
     }
 
@@ -155,7 +166,7 @@ impl RootView {
         true
     }
 
-    /// The open Agent skills page's model, for tests.
+    /// The open Agents page's model, for tests.
     pub fn skills_page(&self, cx: &gpui::App) -> Option<Page> {
         self.skills.as_ref().map(|view| view.read(cx).page().clone())
     }

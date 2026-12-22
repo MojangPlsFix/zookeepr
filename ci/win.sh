@@ -264,8 +264,8 @@ wsl2_record() {
     echo "win: recorded $(tr -d '\r' <"$file" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"])') for ${sha:0:12} in refs/notes/e2e-wsl2; push it: git push origin refs/notes/e2e-wsl2"
 }
 
-# The dev app is the real test install of the user: its cores find the real harnesses and install their session hooks
-# into the real harness config dirs (Windows and WSL), User decisions 2026-12-19. The script travels as source, so the
+# The dev app is the real test install of the user: its cores find the real harnesses, and what the user sets up on
+# its Agents page goes into the real harness config dirs (Windows and WSL), User decisions 2026-12-22. The script travels as source, so the
 # Windows clone need not be synced.
 launch() {
     ps "& { $(<ci/dev-launch.ps1) }"

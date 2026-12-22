@@ -1,5 +1,5 @@
 //! Overlay scrollbars of the chrome's scrollable lists (accepted default 2026-12-17, ui-spec `[metrics.scrollbar]`):
-//! the Projects tree, the Agents list, the palette's results and the Agent skills page. A thumb shows whenever the
+//! the Projects tree, the Agents list, the palette's results and the Agents page. A thumb shows whenever the
 //! content overflows its viewport and stays while it does (no fade-out timer): `thumb_width` wide, `inset` from the
 //! right edge, at least `min_thumb` long. Dragging it scrolls, a press on the track beside it jumps a page, the wheel
 //! is unchanged. The terminal has its own scroll indicator and is out of scope.

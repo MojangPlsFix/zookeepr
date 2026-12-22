@@ -46,6 +46,7 @@ fn every_app_state_file_is_written_back_whole() {
             | StateFile::Usage
             | StateFile::Programs
             | StateFile::Hooks
+            | StateFile::Setup
             | StateFile::Holder => continue,
         };
         // Neither file has had a second version: an older one would need a rung and its own expectation here.

@@ -5,6 +5,8 @@
 
 use std::path::Path;
 
+use zookeepr_proto::skill::SkillTarget;
+
 use super::{Hook, Spec, Unrecorded, Version, session_id_launch, words};
 use crate::agent::hooks::Roots;
 
@@ -21,6 +23,7 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Invalid,
     transcript: None,
     hook: Some((Hook::Extension, hook_dir)),
+    skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,
     shared_daemon: false,

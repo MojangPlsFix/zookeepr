@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use zookeepr_proto::skill::SkillTarget;
+
 use super::{Hook, Options, Spec, Start, Unrecorded, Version, words};
 use crate::agent::hooks::Roots;
 
@@ -20,6 +22,7 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Latest,
     transcript: None,
     hook: Some((Hook::TrustedHooksJson, hook_dir)),
+    skill: SkillTarget::Agents,
     // A Codex started from another Codex's shell carries its parent's, and must not report over it.
     parent_session_env: Some("CODEX_THREAD_ID"),
     statusline: false,

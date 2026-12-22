@@ -105,6 +105,7 @@ must_exclude = [
   "crates/zookeepr/src/agent/report_sys.rs",   # IO shell: env, bounded stdin, the reporter connection
   "crates/zookeepr/src/agent/relaunch_sys.rs", # IO shell: launch-file write/claim/sweep and the hand-over
   "crates/zookeepr/src/agent/hooks/sys.rs",    # IO shell: harness config file reads and writes
+  "crates/zookeepr/src/agent/setup/sys.rs",    # IO shell: the record, the hook and skill files of a setup
   "crates/zookeepr/src/agent/scratch.rs",      # test-only scratch directory
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO
   "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls
