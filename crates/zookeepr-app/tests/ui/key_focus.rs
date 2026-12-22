@@ -147,13 +147,17 @@ fn busy_tab(app: &mut App, home: &Home) -> String {
         })
     });
     let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("tab");
-    let busy = if cfg!(windows) {
-        "ping -n 600 127.0.0.1"
+    let (program, busy) = if cfg!(windows) {
+        ("ping", "ping -n 600 127.0.0.1")
     } else {
-        "sleep 600"
+        ("sleep", "sleep 600")
     };
     app.driver.type_text(busy).keys("enter");
-    app.wait("the foreground child", |_| foreground(home, &tab).is_some());
+    // That program, not any: a login shell's start-up files run programs of their own, and a close asked between
+    // two of them finds the shell idle and closes without the dialog.
+    app.wait(&format!("{program} in the foreground"), |_| {
+        foreground(home, &tab).is_some_and(|name| name.to_ascii_lowercase().starts_with(program))
+    });
     tab
 }
 
