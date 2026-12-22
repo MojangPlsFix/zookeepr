@@ -102,6 +102,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/update_sys.rs",  # IO shell: `zookeepr update` calls, the installer process, the restart; decisions live in vm/update.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
+  "crates/zookeepr-app/src/watch_sys.rs",  # inotify and Windows folder notifications; decisions in vm/config/load.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules

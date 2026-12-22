@@ -236,7 +236,7 @@ fn changed_settings_are_pushed_to_a_live_core() {
     let request = last_request(&rx);
     assert_eq!(request.m, CORE_SETTINGS);
     assert_eq!(request.p["shell"], "/bin/zsh");
-    assert_eq!(c.settings, settings);
+    assert_eq!(c.settings, Some(settings));
 }
 
 #[test]
@@ -253,7 +253,8 @@ fn every_link_gets_the_next_number() {
 #[test]
 fn connect_spawns_the_bridge_as_the_next_link() {
     let mut launch = Launch::native("/bin/sh".into());
-    launch.args = vec!["-c".into(), "exec cat >/dev/null".into()];
+    // The bridge's stdout stays open (fd 3): once it closes, the link has ended and the bridge is reaped.
+    launch.args = vec!["-c".into(), "exec cat 3>&1 >/dev/null".into()];
     launch.zookeepr = None;
     let spec = EnvSpec {
         id: "native".into(),

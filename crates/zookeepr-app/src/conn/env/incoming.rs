@@ -8,7 +8,7 @@ use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
 use zookeepr_proto::model::{ProjectView, StatusView, TermState, Worktree};
 use zookeepr_proto::msg::{
-    CORE_SETTINGS, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
+    CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
 };
 use zookeepr_proto::terminal::TerminalFilePut;
 use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
@@ -184,9 +184,8 @@ impl EnvConn {
 
     /// After `welcome` (or a refused silent restart): `core.settings`, `display.set`, then `events.subscribe`.
     fn connect_sequence(&mut self) {
-        let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+        self.send_settings();
         let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-        self.request(CORE_SETTINGS, settings, Pending::Fire);
         self.request(DISPLAY_SET, display, Pending::Fire);
         self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
     }

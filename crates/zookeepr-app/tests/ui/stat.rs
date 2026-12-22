@@ -316,22 +316,6 @@ fn ac_stat_05_the_working_glyph_turns_smoothly_in_place() {
     );
 }
 
-/// `config.toml` with `[ui] reduce_motion` (`s-reduced-motion`), never changing.
-#[derive(Clone)]
-struct ReduceMotionConfig;
-
-impl zookeepr_app::vm::config::ConfigFs for ReduceMotionConfig {
-    fn mtime(&self, _: &std::path::Path) -> std::io::Result<zookeepr_app::vm::config::Stamp> {
-        Ok(Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1)))
-    }
-    fn read(&self, _: &std::path::Path) -> std::io::Result<Option<String>> {
-        Ok(Some("[ui]\nreduce_motion = true\n".to_owned()))
-    }
-    fn create_new(&self, _: &std::path::Path, _: &str) -> std::io::Result<()> {
-        Err(std::io::ErrorKind::AlreadyExists.into())
-    }
-}
-
 /// Redraws the root, as a config reload or the OS setting's `set_reduce_motion` does.
 fn redraw(d: &mut Driver) {
     d.cx.update(|cx| cx.refresh_windows());
@@ -362,7 +346,7 @@ fn ac_stat_07_a_config_reduce_motion_holds_the_glyph() {
             let mut d = Scenario::new("s-reduced-motion").open();
             let dir = crate::panel::state_dir("ac-stat-07-config");
             let config = AppConfig::new(
-                Box::new(ReduceMotionConfig),
+                Box::new(crate::harness::config::MemConfig::new("[ui]\nreduce_motion = true\n")),
                 ConfigPaths::new(&dir.join("cfg"), &dir.join("state")),
                 Vec::new(),
             );

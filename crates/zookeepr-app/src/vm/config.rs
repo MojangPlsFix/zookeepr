@@ -1,13 +1,11 @@
-//! `config.toml`: schema with serde defaults, template, unknown-key warnings, reload decisions (M1.U20, D52).
+//! `config.toml`: schema with serde defaults and template (M1.U20, D52); every key with the values it takes
+//! ([`keys`]), reading the file key by key ([`check()`]), reload decisions ([`ConfigLoader`]) and the banner about its
+//! problems ([`Notice`]).
 //!
-//! The file is edited by the user and only read here. It is written exactly once, from [`TEMPLATE`], when it does
-//! not exist. Everything that touches the disk goes through [`ConfigFs`]; the rest is pure.
+//! The file is the user's. It is written from [`TEMPLATE`] when it does not exist, and after that one key at a time, for
+//! the settings page ([`ConfigLoader::change`], [`change()`]).
 
 use std::collections::BTreeMap;
-use std::fmt;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +14,19 @@ use crate::vm::wsl_id;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
 };
+
+mod check;
+mod edit;
+pub mod keys;
+mod load;
+mod notice;
+
+pub use check::{Checked, Problem, Unparsable, check, keys_path};
+pub use edit::{EditError, Key, change};
+pub use load::{
+    ConfigFs, ConfigLoader, ConfigPaths, FileStamp, Reload, Stamp, StdFs, Trigger, should_reload, watched_dirs,
+};
+pub use notice::Notice;
 
 /// File name inside the config directory (PLAN §Paths).
 pub const FILE_NAME: &str = "config.toml";
@@ -393,6 +404,13 @@ pub struct ConfigDiff {
 }
 
 impl ConfigDiff {
+    /// Every section: settings nothing has followed yet.
+    pub fn all() -> ConfigDiff {
+        ConfigDiff {
+            changed: Section::ALL.to_vec(),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.changed.is_empty()
     }
@@ -482,307 +500,5 @@ impl Config {
             })
             .collect();
         ConfigDiff { changed }
-    }
-}
-
-/// A problem that does not stop the file from being used.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Warning {
-    /// A key or table the app does not know, as a dotted path (`usage.claude.bogus`).
-    UnknownKey(String),
-    /// The first-run template could not be written; defaults are in force.
-    TemplateNotWritten(String),
-}
-
-impl fmt::Display for Warning {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Warning::UnknownKey(path) => write!(f, "config.toml: unknown key `{path}` ignored"),
-            Warning::TemplateNotWritten(why) => write!(f, "config.toml: could not write the default template: {why}"),
-        }
-    }
-}
-
-/// A problem that keeps the previous settings in force.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfigError {
-    /// The file is not valid TOML or a value has the wrong type.
-    Parse(String),
-    /// The file could not be read.
-    Io(String),
-}
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ConfigError::Parse(why) => write!(f, "config.toml: {why}"),
-            ConfigError::Io(why) => write!(f, "config.toml: {why}"),
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {}
-
-/// Parses file contents. Unknown keys are collected as warnings and ignored; a syntax or type error is an error.
-pub fn parse(text: &str) -> Result<(Config, Vec<Warning>), ConfigError> {
-    let table: toml::Table = text
-        .parse()
-        .map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string()))?;
-    let known = toml::Table::try_from(Config::default()).unwrap_or_default();
-    let mut warnings = Vec::new();
-    unknown_keys(&table, &known, "", &mut warnings);
-    let config = table
-        .try_into::<Config>()
-        .map_err(|e| ConfigError::Parse(e.to_string()))?;
-    Ok((config, warnings))
-}
-
-/// Walks `table` against the serialised defaults. `[keys]` holds free-form action ids and is never descended.
-fn unknown_keys(table: &toml::Table, known: &toml::Table, prefix: &str, out: &mut Vec<Warning>) {
-    for (key, value) in table {
-        let path = if prefix.is_empty() {
-            key.clone()
-        } else {
-            format!("{prefix}.{key}")
-        };
-        match known.get(key) {
-            None => out.push(Warning::UnknownKey(path)),
-            Some(_) if path == Section::Keys.name() => {}
-            Some(toml::Value::Table(known_inner)) => {
-                if let toml::Value::Table(inner) = value {
-                    unknown_keys(inner, known_inner, &path, out);
-                }
-            }
-            Some(_) => {}
-        }
-    }
-}
-
-/// Modification time of the file, the only change signal (D52). `None`: the file does not exist.
-pub type Stamp = Option<SystemTime>;
-
-/// The disk, as the config loader needs it.
-pub trait ConfigFs {
-    /// Modification time; `Ok(None)` when the file does not exist.
-    fn mtime(&self, path: &Path) -> io::Result<Stamp>;
-    /// Contents; `Ok(None)` when the file does not exist.
-    fn read(&self, path: &Path) -> io::Result<Option<String>>;
-    /// Creates parent directories and the file, failing with `AlreadyExists` when it exists.
-    fn create_new(&self, path: &Path, contents: &str) -> io::Result<()>;
-}
-
-/// A boxed file system, so the app can keep one loader type whatever disk it reads (the real one or a test's).
-impl<T: ConfigFs + ?Sized> ConfigFs for Box<T> {
-    fn mtime(&self, path: &Path) -> io::Result<Stamp> {
-        (**self).mtime(path)
-    }
-
-    fn read(&self, path: &Path) -> io::Result<Option<String>> {
-        (**self).read(path)
-    }
-
-    fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
-        (**self).create_new(path, contents)
-    }
-}
-
-/// [`ConfigFs`] over `std::fs`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct StdFs;
-
-impl ConfigFs for StdFs {
-    fn mtime(&self, path: &Path) -> io::Result<Stamp> {
-        match std::fs::metadata(path) {
-            Ok(meta) => meta.modified().map(Some),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn read(&self, path: &Path) -> io::Result<Option<String>> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Ok(Some(text)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
-        use std::io::Write;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-        file.write_all(contents.as_bytes())
-    }
-}
-
-/// Where the config file and the logs live, resolved from the instance layout's directories (D52).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConfigPaths {
-    file: PathBuf,
-    logs: PathBuf,
-}
-
-impl ConfigPaths {
-    /// `config_dir` and `state_dir` are the layout's `config` and `state` (`app.log` and `core.log` live in the
-    /// state directory).
-    pub fn new(config_dir: &Path, state_dir: &Path) -> Self {
-        Self {
-            file: config_dir.join(FILE_NAME),
-            logs: state_dir.to_path_buf(),
-        }
-    }
-
-    /// `config.toml`.
-    pub fn file(&self) -> &Path {
-        &self.file
-    }
-
-    /// The folder "Open logs folder" shows.
-    pub fn logs_dir(&self) -> &Path {
-        &self.logs
-    }
-}
-
-/// What triggered a reload check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trigger {
-    /// The window gained focus: reload only when the file changed since the last load.
-    Focus,
-    /// The "Reload config" action (`config.reload`): reload regardless.
-    Action,
-}
-
-/// The reload decision (AC-PROTO-46, AC-STATE-26): `last` is the stamp of the last load, `now` the current one.
-pub fn should_reload(trigger: Trigger, last: Stamp, now: Stamp) -> bool {
-    match trigger {
-        Trigger::Action => true,
-        Trigger::Focus => last != now,
-    }
-}
-
-/// A successful (re)load.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Applied {
-    /// Sections that differ from the config that was in force.
-    pub diff: ConfigDiff,
-    /// Unknown keys and other non-fatal problems.
-    pub warnings: Vec<Warning>,
-}
-
-/// The outcome of a reload check. `Applied` and `Failed` are both reported to the user; only `Applied` is pushed
-/// to the cores with `core.settings` (once per reload, whether or not the contents changed).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reload {
-    /// Nothing was read: a focus gain with an unchanged mtime.
-    Skipped,
-    /// The new settings are in force.
-    Applied(Applied),
-    /// The file could not be used; the previous settings stay in force.
-    Failed(ConfigError),
-}
-
-/// Owns the settings in force and the stamp of the file they were read from.
-pub struct ConfigLoader<F> {
-    fs: F,
-    paths: ConfigPaths,
-    config: Config,
-    stamp: Stamp,
-}
-
-impl<F: ConfigFs> ConfigLoader<F> {
-    /// Startup: writes the template when the file does not exist, then loads. An unusable file leaves the
-    /// defaults in force and is reported as `Failed`.
-    pub fn start(fs: F, paths: ConfigPaths) -> (Self, Reload) {
-        let mut loader = Self {
-            fs,
-            paths,
-            config: Config::default(),
-            stamp: None,
-        };
-        let template_error = loader.ensure_template().err();
-        let mut result = loader.load();
-        if let (Some(why), Reload::Applied(applied)) = (template_error, &mut result) {
-            applied.warnings.push(Warning::TemplateNotWritten(why));
-        }
-        (loader, result)
-    }
-
-    /// The settings in force.
-    pub fn config(&self) -> &Config {
-        &self.config
-    }
-
-    pub fn paths(&self) -> &ConfigPaths {
-        &self.paths
-    }
-
-    /// The window gained focus: reloads when the file's mtime differs from the last load.
-    pub fn on_focus(&mut self) -> Reload {
-        self.check(Trigger::Focus)
-    }
-
-    /// The "Reload config" action: reloads regardless of the mtime.
-    pub fn reload(&mut self) -> Reload {
-        self.check(Trigger::Action)
-    }
-
-    /// "Open config": the path to hand to the opener. A deleted file is recreated from the template first.
-    pub fn open_config_path(&self) -> Result<PathBuf, ConfigError> {
-        self.ensure_template().map_err(ConfigError::Io)?;
-        Ok(self.paths.file().to_path_buf())
-    }
-
-    /// "Open logs folder": the folder to hand to the opener.
-    pub fn logs_dir(&self) -> &Path {
-        self.paths.logs_dir()
-    }
-
-    fn check(&mut self, trigger: Trigger) -> Reload {
-        if trigger == Trigger::Focus {
-            match self.fs.mtime(self.paths.file()) {
-                Ok(now) if !should_reload(trigger, self.stamp, now) => return Reload::Skipped,
-                Ok(_) => {}
-                Err(e) => return Reload::Failed(ConfigError::Io(e.to_string())),
-            }
-        }
-        self.load()
-    }
-
-    /// Reads the file and, when usable, makes it the config in force. The stamp is taken before the read so that
-    /// a write racing with the read is picked up by the next focus.
-    fn load(&mut self) -> Reload {
-        let stamp = match self.fs.mtime(self.paths.file()) {
-            Ok(stamp) => stamp,
-            Err(e) => return Reload::Failed(ConfigError::Io(e.to_string())),
-        };
-        let text = match self.fs.read(self.paths.file()) {
-            Ok(text) => text,
-            Err(e) => return Reload::Failed(ConfigError::Io(e.to_string())),
-        };
-        // A missing file means defaults; a broken one is not retried until it changes again.
-        self.stamp = stamp;
-        let parsed = match text {
-            Some(text) => parse(&text),
-            None => Ok((Config::default(), Vec::new())),
-        };
-        match parsed {
-            Ok((config, warnings)) => {
-                let diff = self.config.diff(&config);
-                self.config = config;
-                Reload::Applied(Applied { diff, warnings })
-            }
-            Err(e) => Reload::Failed(e),
-        }
-    }
-
-    /// Writes the template unless the file exists. The existing file is never touched.
-    fn ensure_template(&self) -> Result<(), String> {
-        match self.fs.create_new(self.paths.file(), TEMPLATE) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
     }
 }

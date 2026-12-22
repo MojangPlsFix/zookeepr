@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use zookeepr_app::applog::{LOG_FILE, init};
+use zookeepr_app::applog::{LOG_FILE, init, set_level};
 
 struct TempRoot(PathBuf);
 
@@ -41,6 +41,12 @@ fn child_probe() {
     tracing::warn!("zk-warn-line");
     tracing::info!("zk-info-line");
     tracing::debug!("zk-debug-line");
+    // `[log] level` as `config.toml` and a reload of it give it.
+    set_level("debug");
+    tracing::debug!("zk-debug-by-config");
+    set_level("error");
+    tracing::warn!("zk-warn-by-config");
+    set_level("info");
     let caught = std::panic::catch_unwind(|| panic!("zk-panic-sentinel"));
     assert!(caught.is_err());
     assert!(init(Path::new("state")).is_err(), "a second init is refused");
@@ -69,6 +75,8 @@ fn init_logs_to_app_log_with_filter_and_panic_hook() {
     let (log, err) = child(&t.0, None);
     assert!(log.contains("zk-warn-line") && log.contains("zk-info-line"), "{log}");
     assert!(!log.contains("zk-debug-line"), "the default is info: {log}");
+    assert!(log.contains("zk-debug-by-config"), "the config raises it: {log}");
+    assert!(!log.contains("zk-warn-by-config"), "a reload lowers it: {log}");
     assert!(
         log.contains("panicked: zk-panic-sentinel") && log.contains(" panic: "),
         "{log}"
@@ -81,6 +89,7 @@ fn init_logs_to_app_log_with_filter_and_panic_hook() {
     let t = TempRoot::new();
     let (log, _) = child(&t.0, Some("debug"));
     assert!(log.contains("zk-debug-line"), "{log}");
+    assert!(log.contains("zk-warn-by-config"), "the variable wins: {log}");
 
     let t = TempRoot::new();
     let (log, _) = child(&t.0, Some("app=loud"));
@@ -89,4 +98,8 @@ fn init_logs_to_app_log_with_filter_and_panic_hook() {
         "{log}"
     );
     assert!(!log.contains("zk-debug-line"), "{log}");
+    assert!(
+        log.contains("zk-debug-by-config") && !log.contains("zk-warn-by-config"),
+        "an invalid variable leaves it to the config: {log}"
+    );
 }

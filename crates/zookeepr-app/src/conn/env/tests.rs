@@ -187,6 +187,19 @@ fn connect_sequence() {
     assert_eq!(names, ["hello", CORE_SETTINGS, DISPLAY_SET, EVENTS_SUBSCRIBE]);
 }
 
+/// AC-CONFIG-03: without the user's settings (an unusable `config.toml` since the app's start) no connect sends any;
+/// they go out once they are there, and with every connect from then on.
+#[test]
+fn a_core_keeps_its_settings_while_the_app_has_none() {
+    let (mut c, rx, link) = conn();
+    c.settings = None;
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    let names = || -> Vec<String> { methods(&sent(&rx)).into_iter().map(|(_, m)| m).collect() };
+    assert_eq!(names(), ["hello", DISPLAY_SET, EVENTS_SUBSCRIBE]);
+    c.push_settings(Settings::default());
+    assert_eq!(names(), [CORE_SETTINGS]);
+}
+
 /// AC-AGENT-34 (app part): the grid the app attaches at is what `display.set` reports: a changed grid is sent
 /// before the attach that uses it, an unchanged one is not sent again, and a new connection reports it.
 #[test]

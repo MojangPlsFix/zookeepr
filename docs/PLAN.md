@@ -41,7 +41,7 @@ zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, 
 
 ### Non-goals (D2)
 
-Chat view, ACP, remoting (SSH, mobile, cloud, bots), MCP server, split panes, mods/plugins, in-app diff/review, $-cost estimates, automatic worktree cleanup. Also out of v1: settings UI (D29), arm64 (D3), signing and package managers (D55), and everything in [Deferred past v1](#deferred-past-v1).
+Chat view, ACP, remoting (SSH, mobile, cloud, bots), MCP server, split panes, mods/plugins, in-app diff/review, $-cost estimates, automatic worktree cleanup. Also out of v1: arm64 (D3), signing and package managers (D55), and everything in [Deferred past v1](#deferred-past-v1).
 
 ### Priorities (D5)
 
@@ -103,7 +103,7 @@ flowchart LR
 | Single-instance lock | app | `app.lock` | D9 |
 | Cached per-env snapshot (projects, agent rows, live-agent flag) for stopped distros | app | `envs/native.json`, `envs/wsl-<hash8>.json` | lazy connect, D42 boot rule (D9) |
 | Mirror VTs, render state, fonts | app | — | visible tab + LRU 2 (D8) |
-| `config.toml` | user (app reads) | `config.toml` | D29, D52 |
+| `config.toml` | user; the app's settings page changes one key at a time | `config.toml` | D29, D52 |
 
 ### Tray and login lifecycle (D12, D42)
 
@@ -567,7 +567,7 @@ Scrollback 10,000 lines / 8 MiB per terminal in the daemon; kitty graphics off; 
 
 ### Layout
 
-Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal; on Windows the tab strip doubles as titlebar. No splits or right panel. Panel width and visibility are persisted; the rail remains when the panel collapses.
+Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal, or the settings page in its place (AC-CONFIG-07); on Windows the tab strip doubles as titlebar. No splits or right panel. Panel width and visibility are persisted; the rail remains when the panel collapses.
 
 ### Panel and rail (D26, D30b, D31)
 
@@ -589,7 +589,7 @@ Logo (D28a, chosen): **"On the terminal"** (`mockups/logo/zookeepr-mark.svg` wit
 
 ### Palette and action registry (D29)
 
-`Ctrl+Shift+P`, 560 px, top-centred, with a black modal scrim: actions (with key hints), jump (`env › project › worktree › tab`, agents, attention items), prompts (new worktree source and name, add project with path completion via `fs.complete`, rename tab, confirmations, start stopped distro), new-tab chooser, usage details, reorder project/worktree, `Open config`, `Reload config`, `Open logs folder`, `Quit and stop all terminals`. Registry: `struct ActionDef { id: &'static str, title, keys: &'static [&'static str], ctx: Global|Terminal|List|Palette }`; ids equal CLI method names where a CLI verb exists (`worktree.create`, `agent.wait`, `usage.refresh`); keys rebindable or `"none"` in `[keys]`. Dispatch: palette → global → focused list → terminal; one root `on_key_down` matcher (avoid GPUI keymap pitfalls, Herdr G11).
+`Ctrl+Shift+P`, 560 px, top-centred, with a black modal scrim: actions (with key hints), jump (`env › project › worktree › tab`, agents, attention items), prompts (new worktree source and name, add project with path completion via `fs.complete`, rename tab, confirmations, start stopped distro), new-tab chooser, usage details, reorder project/worktree, `Open settings`, `Open config`, `Reload config`, `Open logs folder`, `Quit and stop all terminals`. Registry: `struct ActionDef { id: &'static str, title, keys: &'static [&'static str], ctx: Global|Terminal|List|Palette }`; ids equal CLI method names where a CLI verb exists (`worktree.create`, `agent.wait`, `usage.refresh`); keys rebindable or `"none"` in `[keys]`. Dispatch: palette → global → focused list → terminal; one root `on_key_down` matcher (avoid GPUI keymap pitfalls, Herdr G11).
 
 **Search (D30b):** one palette mode over all environments the rail shows. Nothing typed: the open tabs by recency. A query matches tabs by title, harness, worktree or agent status message, projects by name or alias, and worktrees by name, alias or branch; rows it names come before tabs found only by place or message, and tabs before projects and worktrees. `Ctrl+Shift+O` opens it; `Ctrl+Shift+F` opens the project filter. The palette and new-worktree flow expose new, local and remote branch sources and reuse existing checkouts.
 
@@ -1030,7 +1030,8 @@ Sockets never on drvfs. The socket path must be **at most 106 encoded bytes plus
 ### `config.toml` (all keys, defaults shown)
 
 ```toml
-# Read by zookeepr-app; reloaded on window focus when mtime changes and via "Reload config".
+# Read by zookeepr-app; a save applies at once while a window is open (its folders are watched), else on the
+# next window focus, and via "Reload config".
 # Daemon-relevant keys are pushed to every core with core.settings (D9).
 
 [terminal]
@@ -1082,10 +1083,10 @@ reduce_motion = false              # D27: also honour OS reduced-motion setting
                                    # Pi on Linux: rebind "palette.open" and "session.goto" as needed
 
 [log]
-level = "info"                     # overridden by ZOOKEEPR_LOG
+level = "info"                     # app.log only; overridden by ZOOKEEPR_LOG
 ```
 
-Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a commented template once on first run and never rewrites the file.
+A wrong value falls back alone, to the one in force before; it and an unknown key show in a banner (AC-CONFIG-01, 02). Missing keys default (`#[serde(default)]`). A file that is unusable at the app's start sends nothing to the cores (AC-CONFIG-03). The app writes a commented template once on first run. After that only the settings page writes to the file, one key at a time, everything else in it kept to the byte (AC-CONFIG-08, 09).
 
 ### State shapes
 
@@ -1158,7 +1159,7 @@ Other files zookeepr writes and reads back carry no state across builds, so they
 | skill stubs (`SKILL.md`: `v1` marker and digest) | an unedited stub of another build reads as outdated; the start of a core whose user set it up, or an install, replaces it with the running build's; an edited one is never touched |
 | harness hook entries and `zookeepr-session.ts` | each build writes its own form at start where the agent is set up; only our entry is replaced, the rest of the user's file is kept |
 | `zookeepr-toast.png`, `zookeepr.desktop` / `zookeepr.run`, `HKCU` `Run` and `AppUserModelId` values | rewritten to the running build's |
-| `config.toml` | the user's; the app writes the template once and never rewrites it; unknown keys warn |
+| `config.toml` | the user's; the app writes the template once, then only the key changed on its settings page; unknown keys show in a banner |
 
 Logs and `files/` copies are written and never read back by zookeepr.
 

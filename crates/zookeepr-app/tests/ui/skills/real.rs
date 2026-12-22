@@ -1,5 +1,5 @@
-//! The Agents page on the real root, over FakeCore's environments: the opening from the palette and the rail
-//! settings button, `setup.*` to a real core, focus back to the invoker, the goldens, and the generic audits of the two scenarios (AC-COPY-01…11).
+//! The Agents page on the real root, over FakeCore's environments: the opening from the palette and the settings
+//! page, `setup.*` to a real core, focus back to the invoker, the goldens, and the generic audits of the two scenarios (AC-COPY-01…11).
 
 use std::time::Duration;
 
@@ -90,31 +90,23 @@ fn ac_panel_34_36_real_root_palette_status_install_and_remove() {
 }
 
 #[test]
-fn ac_panel_34_real_root_from_the_rail_settings_button() {
+fn ac_panel_34_real_root_from_the_settings_page() {
     case(
-        "ac_panel_34_real_root_from_the_rail_settings_button",
+        "ac_panel_34_real_root_from_the_settings_page",
         Some("AC-PANEL-34"),
         "s-rail-settings",
         "interact",
         || {
             let mut d = Scenario::new("s-rail-settings").open();
             assert!(page_of(&mut d).is_none());
-            // `Manage agents` is the settings palette's second row (`Open config` joins it with a config).
-            let rows: Vec<String> = crate::pal::palette(&mut d)
-                .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
-                .unwrap_or_default();
-            let at = rows.iter().position(|t| t == "Manage agents");
-            let at = at.unwrap_or_else(|| panic!("settings rows {rows:?}"));
-            d.keys(&"down ".repeat(at));
-            d.keys("enter");
+            d.click("settings.link:skills.open");
             let page = settled_page(&mut d);
             assert_eq!(page.sections()[0].env, "native");
             assert!(d.capture().has_id("skills.page"));
-            assert!(crate::pal::palette(&mut d).is_none());
             d.keys("escape");
             assert!(page_of(&mut d).is_none());
-            // The invoker of the chain (AC-TERM-08): the settings button the palette was opened from.
-            assert_eq!(d.capture().focus(), Some("rail.config"));
+            // The invoker (AC-TERM-08): the link on the settings page, which is still open.
+            assert_eq!(d.capture().focus(), Some("settings.link:skills.open"));
         },
     );
 }

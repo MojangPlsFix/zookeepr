@@ -2,6 +2,7 @@
 //! probe/scan/layout/golden/a11y/perf/report methods of §3.
 
 pub mod a11y;
+pub mod config;
 pub mod contrast;
 pub mod fake_core;
 pub mod fixture_data;

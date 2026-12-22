@@ -82,6 +82,7 @@ impl RootView {
             || self.palette.is_some()
             || self.dialog.is_some()
             || self.skills.is_some()
+            || self.settings.is_some()
             || self.edit_modal().is_some()
             || self.usage.is_some()
             || self.update_card().is_some()

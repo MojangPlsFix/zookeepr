@@ -62,8 +62,6 @@ pub enum Step {
 pub enum Mode {
     /// `Ctrl+Shift+P`: every action, then the current environment's worktrees.
     Commands,
-    /// The rail settings button: Open config, Manage agents, Open logs folder (AC-RAIL-15).
-    Settings,
     /// A yes/no step (start a stopped distro, quit and stop all terminals): the accept row runs `action`.
     Confirm {
         prompt: Cow<'static, str>,
@@ -93,7 +91,7 @@ impl Mode {
     /// The query field's placeholder.
     pub fn placeholder(&self) -> Cow<'static, str> {
         match self {
-            Mode::Commands | Mode::Settings => Cow::Borrowed(COMMAND_PLACEHOLDER),
+            Mode::Commands => Cow::Borrowed(COMMAND_PLACEHOLDER),
             Mode::Confirm { prompt, .. } => prompt.clone(),
             Mode::Search => Cow::Borrowed(SEARCH_PLACEHOLDER),
             Mode::NewTab => Cow::Borrowed(NEW_TAB_PLACEHOLDER),
@@ -785,7 +783,6 @@ mod tests {
     #[test]
     fn placeholders_and_paths() {
         assert_eq!(Mode::Commands.placeholder(), COMMAND_PLACEHOLDER);
-        assert_eq!(Mode::Settings.placeholder(), COMMAND_PLACEHOLDER);
         assert_eq!(Mode::Search.placeholder(), "Search everything");
         assert_eq!(Mode::MoveToGroup.placeholder(), MOVE_GROUP_PLACEHOLDER);
         assert_eq!(Mode::Text(Step::RenameTab("t".into())).placeholder(), "");
