@@ -1,12 +1,15 @@
-//! What a reply already promises is on disk (AC-PERSIST-14, AC-PERSIST-17): the core is killed as soon as the
-//! result of `terminal.new`, `terminal.close` or `core.stop` arrived, and a title set right before `core stop` is
-//! kept. The daemon runs on a virtual clock, so no debounced write can happen by itself.
+//! What survives the end of a process: the core is killed as soon as the result of `terminal.new`, `terminal.close`
+//! or `core.stop` arrived (AC-PERSIST-14), a title set right before `core stop` is kept (AC-PERSIST-17), both on a
+//! virtual clock, so no debounced write can happen by itself; and `core restart` starts the next core only once the
+//! old process is gone (AC-UPG-13). A program and its history outlive the client that started it (AC-CORE-01).
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
-use std::time::Duration;
+use std::fs;
+use std::process::Stdio;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use zookeepr_testkit::{DaemonHandle, Instance, InstanceBuilder, PATIENCE, TestApp};
+use zookeepr_testkit::{DaemonHandle, Instance, InstanceBuilder, PATIENCE, TestApp, procs, wait_for};
 
 /// Past the crash-loop window (D41), so a kill of this test never puts the next core in safe mode.
 const APART: Duration = Duration::from_secs(6 * 60);
@@ -121,4 +124,100 @@ fn a_title_set_right_before_core_stop_is_kept() {
     inst.cli().args(["core", "stop"]).run().assert_ok();
     daemon.wait_exit(PATIENCE);
     assert_eq!(record(&inst, &id).unwrap()["title_user"], "x");
+}
+
+fn wall_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock");
+    u64::try_from(since.as_millis()).expect("ms")
+}
+
+/// How often the core said it serves.
+fn cores_served(inst: &Instance) -> usize {
+    inst.core_log().matches("core serve started").count()
+}
+
+#[test]
+fn core_restart_starts_the_next_core_only_once_the_old_process_is_gone() {
+    // AC-UPG-13, with a live terminal. The old core is held after its drain, before its process ends: its socket
+    // is closed by then, so only `core.lock` tells a successor to wait.
+    let inst = Instance::builder().build();
+    let (mut old, mut app) = start(&inst);
+    let id = app.terminal(&[&blocker(&inst)], None);
+    let gate = inst.layout().state.join("test.exit_gate");
+    fs::write(&gate, "").unwrap();
+    let restart = inst
+        .command(inst.zookeepr())
+        .args(["core", "restart"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("core restart");
+    wait_for("the old core at its exit gate", PATIENCE, || {
+        inst.core_log().contains("test hold: the exit gate").then_some(())
+    });
+    assert!(old.is_alive());
+    assert!(inst.daemon_lock_held(), "the draining core keeps core.lock");
+    let second = inst
+        .command(inst.zookeepr())
+        .args(["core", "serve"])
+        .output()
+        .expect("a second core serve");
+    assert_eq!(second.status.code(), Some(0), "{second:?}");
+    assert_eq!(cores_served(&inst), 1, "{}", inst.core_log());
+
+    fs::remove_file(&gate).unwrap();
+    let mut last_alive = 0;
+    wait_for("the old core's exit", PATIENCE, || {
+        let now = wall_ms();
+        if procs::alive(old.pid, old.start_time) {
+            last_alive = now;
+            return None;
+        }
+        Some(())
+    });
+    old.wait_exit(PATIENCE);
+    let out = restart.wait_with_output().expect("core restart");
+    assert!(out.status.success(), "{out:?}");
+    let status = inst.cli().args(["core", "status"]).run().assert_ok().clone();
+    assert_ne!(status["pid"], old.pid, "{status}");
+    assert!(
+        status["started_ms"].as_u64().unwrap() >= last_alive,
+        "{status}, old alive at {last_alive}"
+    );
+    assert_eq!(status["live_terminals"], 1, "{status}");
+    assert_eq!(state(&inst, &id).as_deref(), Some("running"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_and_its_history_outlive_the_client() {
+    // AC-CORE-01.
+    let inst = Instance::builder().build();
+    let (_daemon, mut app) = start(&inst);
+    let id = app.terminal(&["sh", "-c", "seq 1 500; exec cat"], None);
+    let cat = wait_for("cat after 500 lines", PATIENCE, || {
+        let text = app.read(&id, 100)["text"].as_str().unwrap().to_owned();
+        text.lines().any(|l| l == "500").then_some(())?;
+        procs::scan(inst.base(), false).into_iter().find(|p| p.cmdline == "cat")
+    });
+    assert_eq!(
+        app.close(Duration::from_secs(1)),
+        Some(0),
+        "the bridge ends with its client"
+    );
+    assert!(procs::alive(cat.pid, cat.stat.start), "the program runs on");
+    let status = inst.cli().args(["core", "status"]).run().assert_ok().clone();
+    assert_eq!(
+        (&status["running"], &status["live_terminals"]),
+        (&json!(true), &json!(1))
+    );
+
+    let mut app = TestApp::connect(&inst);
+    let stream = app.attach(&id, 80, 24, true);
+    app.until_painted(stream);
+    let mirror = app.mirror(stream);
+    assert!(mirror.paints[0].history_lines >= 476, "{:?}", mirror.paints[0]);
+    let text = mirror.text();
+    let numbers: Vec<u32> = text.lines().filter_map(|l| l.trim_end().parse().ok()).collect();
+    assert_eq!(numbers, (1..=500).collect::<Vec<_>>());
 }

@@ -45,6 +45,10 @@ type Ids = Box<dyn FnMut() -> u32 + Send>;
 /// slow to take its `CTRL_CLOSE_EVENT` (a loaded machine) is ended by the job well within it, not at its edge.
 const CHILD_GRACE: Duration = Duration::from_secs(1);
 
+/// `test-hooks`: while this file exists in `<state>`, a drained `core serve` does not exit (AC-UPG-13).
+#[cfg(feature = "test-hooks")]
+const EXIT_GATE: &str = "test.exit_gate";
+
 /// Windows test hook (E2E.md §2.13): the named Job Object `core serve` joins first, so the testkit's cleanup can
 /// kill the daemon's whole tree.
 pub const JOB_HOOK: &str = "ZOOKEEPR_TEST_JOB";
@@ -633,7 +637,7 @@ pub fn run() -> i32 {
         handed: HashSet::new(),
     };
     let errors = lifecycle::drain(&mut drain, kind);
-    server.shutdown();
+    server.shutdown_for_exit();
     // The hung-up terminals' programs and console hosts, and any exec child, end before the daemon does; what is
     // still running at the budget is killed with the job when the daemon exits.
     if let Some(job) = &own_job {
@@ -644,6 +648,13 @@ pub fn run() -> i32 {
     }
     for error in &errors {
         tracing::error!(%error, "unclean drain; the next start is classified unclean");
+    }
+    #[cfg(feature = "test-hooks")]
+    if layout.state.join(EXIT_GATE).exists() {
+        tracing::info!("test hold: the exit gate");
+        while layout.state.join(EXIT_GATE).exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     tracing::info!(?kind, "core serve exiting");
     i32::from(!errors.is_empty())
