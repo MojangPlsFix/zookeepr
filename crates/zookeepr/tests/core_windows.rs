@@ -453,11 +453,16 @@ fn a_run_dir_other_users_may_read_is_refused() {
     icacls(run, &["/grant", "*S-1-5-32-545:(RX)"]);
     let found = aces(run);
     assert_eq!(found.len(), 2, "{found:?}");
-    // Started as the launcher starts it (`ZOOKEEPR_SOCKET` named), so it gets as far as its log.
+    // Started as the launcher starts it: `ZOOKEEPR_SOCKET` named, stderr appended to the core's log.
+    let log_file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(home.layout.core_log())
+        .unwrap();
     let mut serve = home
         .command(&["core", "serve"])
         .env("ZOOKEEPR_SOCKET", &home.layout.socket)
         .stdout(Stdio::null())
+        .stderr(log_file)
         .spawn()
         .unwrap();
     wait_exit(&mut serve);

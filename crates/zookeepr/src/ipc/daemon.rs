@@ -531,9 +531,6 @@ pub fn run() -> i32 {
     if let Err(msg) = elevation_check(elevation(), std::env::var("ZOOKEEPR_ALLOW_ELEVATED").ok().as_deref()) {
         tracing::error!("{msg}");
         eprintln!("zookeepr core serve: {msg}");
-        // Closing the daemon's kill-on-close job ends this process with exit code 0 (Windows), hiding the refusal:
-        // the handle stays open until the process is gone.
-        std::mem::forget(own_job);
         return 1;
     }
     let own_job = own_job

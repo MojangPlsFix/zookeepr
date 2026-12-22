@@ -452,6 +452,9 @@ Then one review of the merged result, the release checks on the new commit, and 
   back the older row in the client. Fix it in the core (`ipc/hub.rs`, `ipc/conn.rs`), once for every client.
 - [x] **`just test-affected` knows every test target** (Fable review 6): a check that each integration target is in a suite
   and each suite name exists.
+- [ ] **Clean up the tests** (after the first alpha; audit of 2026-12-22, `docs/testing/audit-2026-12-22/`). Every test was
+  read: 95 % stay. Merge or delete the ones marked C and D, one area per PR, by the `zk-test-audit` skill, with the
+  product code only tests call and the second base64 codec. Delete the audit folder with the last PR.
 - [ ] **The client engine runs without the GUI** (Fable review 5). `zookeepr-app/src/conn/` builds and tests without
   `gpui`, and its decisions are in the mutation scope. A second client's shared part is extracted only when it exists.
 - [x] **One rule for hidden characters** in titles, statuses and notifications (Fable review 8), in `zookeepr-proto`.
