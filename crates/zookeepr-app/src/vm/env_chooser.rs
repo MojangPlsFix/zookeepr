@@ -289,6 +289,7 @@ mod tests {
             usage: Vec::new(),
             search: None,
             update: None,
+            errors: 0,
         })
         .envs
     }

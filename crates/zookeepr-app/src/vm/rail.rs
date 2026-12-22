@@ -25,6 +25,7 @@ use zookeepr_proto::usage::Provider;
 
 use crate::icons::Icon;
 
+use super::errors::count_tooltip;
 use super::palette::SEARCH_PLACEHOLDER;
 use super::usage::{fits, provider_id, shown_percent};
 use super::wsl_id;
@@ -374,9 +375,11 @@ pub struct RailInput {
     pub search: Option<String>,
     /// A newer zookeepr, or the news of the running one (AC-RAIL-24).
     pub update: Option<UpdateButton>,
+    /// Errors the user has not seen (AC-ERR-05).
+    pub errors: usize,
 }
 
-/// The update button, above the settings.
+/// The update button, above the count of new errors and the settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateButton {
     /// The card's title.
@@ -392,6 +395,8 @@ pub enum Stop {
     Env(String),
     Usage(Provider),
     Update,
+    /// The count of new errors, above the gear.
+    Errors,
     Config,
 }
 
@@ -403,6 +408,7 @@ impl Stop {
             Stop::Search => "rail.search".to_string(),
             Stop::Usage(provider) => format!("rail.usage:{}", provider_id(*provider)),
             Stop::Update => "rail.update".to_string(),
+            Stop::Errors => "rail.errors".to_string(),
             Stop::Config => "rail.config".to_string(),
         }
     }
@@ -414,6 +420,7 @@ impl Stop {
             Stop::Search => RailAction::OpenSearch,
             Stop::Usage(provider) => RailAction::OpenUsage(*provider),
             Stop::Update => RailAction::OpenUpdate,
+            Stop::Errors => RailAction::OpenErrors,
             Stop::Config => RailAction::OpenSettings,
         }
     }
@@ -428,6 +435,8 @@ pub enum RailAction {
     OpenUsage(Provider),
     /// The update card (AC-STATE-27).
     OpenUpdate,
+    /// The list of kept errors.
+    OpenErrors,
     /// The settings page, or away from it (AC-RAIL-15).
     OpenSettings,
     /// Escape: focus goes back to the terminal.
@@ -479,7 +488,7 @@ pub enum Nav {
 }
 
 /// The rail as drawn, top to bottom: the search while it has one, environments, usage, the update while there is one,
-/// settings.
+/// the count of new errors while there are any, settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RailModel {
     /// The settings page is open: its button is filled. The root sets it.
@@ -489,6 +498,8 @@ pub struct RailModel {
     pub envs: Vec<EnvButton>,
     pub usage: Vec<UsageButton>,
     pub update: Option<UpdateButton>,
+    /// The number on the error button; 0: no button.
+    pub errors: usize,
 }
 
 impl RailModel {
@@ -504,6 +515,7 @@ impl RailModel {
             envs: env_buttons(input),
             usage,
             update: input.update.clone(),
+            errors: input.errors,
         }
     }
 
@@ -522,22 +534,29 @@ impl RailModel {
                 .find(|u| u.provider == *provider)
                 .map_or_else(|| Tooltip::plain(provider_id(*provider)), |u| u.tooltip.clone()),
             Stop::Update => Tooltip::plain(self.update.as_ref().map_or("", |u| &u.tooltip)),
+            Stop::Errors => Tooltip::plain(&count_tooltip(self.errors)),
             Stop::Config => Tooltip::plain(SETTINGS_TOOLTIP),
         }
     }
 
     /// Distance from the window's bottom edge to the bottom of `provider`'s usage button, whose buttons are
     /// `button_height` tall (taller at UI zoom): the usage popover's bottom aligns with it (AC-USAGE-01). Below
-    /// it come the later usage buttons, the group spacing, the update and settings buttons and the bottom padding.
+    /// it come the later usage buttons, the group spacing, the update button while there is one, what is below that
+    /// ([`RailModel::update_bottom_inset`]).
     pub fn usage_bottom_inset(&self, provider: Provider, button_height: f32) -> Option<f32> {
         let at = self.usage.iter().position(|u| u.provider == provider)?;
         let below = (self.usage.len() - 1 - at) as f32;
         let update = if self.update.is_some() { BUTTON + GAP } else { 0.0 };
-        Some(PADDING_BOTTOM + BUTTON + update + GROUP_SPACING + below * (button_height + GAP))
+        let base = self.update_bottom_inset(button_height) - GAP + update;
+        Some(base + GROUP_SPACING + below * (button_height + GAP))
     }
 
-    /// The same for the update button, where its card's bottom goes.
-    pub const UPDATE_BOTTOM_INSET: f32 = PADDING_BOTTOM + BUTTON + GAP;
+    /// The same for the update button, where its card's bottom goes: below it come the error button (as tall as a usage
+    /// button) while there is one, the settings button and the bottom padding.
+    pub fn update_bottom_inset(&self, button_height: f32) -> f32 {
+        let errors = if self.errors > 0 { button_height + GAP } else { 0.0 };
+        PADDING_BOTTOM + BUTTON + GAP + errors
+    }
 
     /// Every button in visual (and Tab) order.
     pub fn stops(&self) -> Vec<Stop> {
@@ -547,6 +566,7 @@ impl RailModel {
             .chain(self.envs.iter().map(|env| Stop::Env(env.id.clone())))
             .chain(self.usage.iter().map(|u| Stop::Usage(u.provider)))
             .chain(self.update.iter().map(|_| Stop::Update))
+            .chain((self.errors > 0).then_some(Stop::Errors))
             .chain([Stop::Config])
             .collect()
     }

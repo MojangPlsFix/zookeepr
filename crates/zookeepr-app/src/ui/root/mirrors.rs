@@ -48,7 +48,10 @@ impl Mirrors {
         }
         let vt = match Vt::new() {
             Ok(vt) => vt,
-            Err(e) => return eprintln!("zookeepr-app: ERROR terminal mirror: {e}"),
+            Err(error) => {
+                tracing::error!(%error, "a terminal has no mirror to draw from");
+                return;
+            }
         };
         let port = StreamPort::new();
         let (source, sink) = (MirrorFeed(port.clone()), StreamSink(port.clone()));
@@ -129,7 +132,7 @@ impl Mirrors {
                 m.port.borrow_mut().paint_begin();
                 let begun = m.view.update(cx, |v, cx| v.begin_paint(paint.cols, paint.rows, cx));
                 if let Err(e) = begun {
-                    eprintln!("zookeepr-app: ERROR terminal mirror: {e}");
+                    tracing::error!(error = %e, "a terminal's paint did not start");
                 }
             }
             StreamFrame::Data(bytes) => {

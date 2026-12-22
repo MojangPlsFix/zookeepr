@@ -1,5 +1,5 @@
 //! The update notice on the app root (D55; AC-RAIL-24, AC-STATE-27): the rail's button and the card, over jobs the test
-//! answers (the real ones are `E2E-35`'s).
+//! answers (the real ones are `E2E-36`'s).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,7 +21,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What the jobs answer, and how often the check ran.
 #[derive(Clone)]
-struct Script {
+pub(crate) struct Script {
     answer: Arc<Mutex<Result<Answer, String>>>,
     fetch: Arc<Mutex<Result<(), String>>>,
     checks: Arc<AtomicUsize>,
@@ -34,9 +34,15 @@ fn release(version: &str) -> Release {
     }
 }
 
-/// The root of `s-update` as a version-[`RUNNING`] app whose check answers `answer`, once it did.
+/// The root of `s-update` with [`watch`].
 fn notice(answer: Answer, seen: Option<&str>, replaceable: bool) -> (Driver, Script) {
     let mut d = Scenario::new("s-update").open();
+    let script = watch(&mut d, answer, seen, replaceable);
+    (d, script)
+}
+
+/// Makes `d`'s root a version-[`RUNNING`] app whose check answers `answer`, and waits until it did.
+pub(crate) fn watch(d: &mut Driver, answer: Answer, seen: Option<&str>, replaceable: bool) -> Script {
     let script = Script {
         answer: Arc::new(Mutex::new(Ok(answer))),
         fetch: Arc::new(Mutex::new(Err("no space left".into()))),
@@ -52,7 +58,7 @@ fn notice(answer: Answer, seen: Option<&str>, replaceable: bool) -> (Driver, Scr
         fetch: Arc::new(move |_| fetch.fetch.lock().expect("fetch").clone()),
         install: Arc::new(|()| Err("not in this test".into())),
     };
-    let root = root_of(&mut d);
+    let root = root_of(d);
     d.cx.update(|cx| {
         root.update(cx, |root, cx| {
             if let Some(seen) = seen {
@@ -61,11 +67,11 @@ fn notice(answer: Answer, seen: Option<&str>, replaceable: bool) -> (Driver, Scr
             root.start_updates(Version::parse(RUNNING).expect("a version"), replaceable, None, jobs, cx);
         })
     });
-    until(&mut d, "the first check", |_| script.checks.load(Ordering::SeqCst) == 1);
-    (d, script)
+    until(d, "the first check", |_| script.checks.load(Ordering::SeqCst) == 1);
+    script
 }
 
-fn offer() -> Answer {
+pub(crate) fn offer() -> Answer {
     Answer {
         newer: Some(release(NEWER)),
         running: None,

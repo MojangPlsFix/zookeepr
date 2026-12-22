@@ -9,6 +9,7 @@
 
 pub mod args;
 pub mod deadline;
+mod errors;
 pub mod outcome;
 mod session;
 pub mod terminal;
@@ -57,11 +58,14 @@ fn usage(err: &clap::Error) -> i32 {
     EXIT_USAGE
 }
 
-/// Whether the public command `args` (with the program name) answers with a JSON envelope: all but help, the version
-/// and the guide, so also a command this build does not know (a newer build's, or a usage error).
+/// Whether the public command `args` (with the program name) answers with a JSON envelope: all but help, the version,
+/// the guide and the errors as text, so also a command this build does not know (a newer build's, or a usage error).
 fn answers_json(args: &[OsString]) -> bool {
     match Cli::try_parse_from(args) {
-        Ok(cli) => args::plan(cli.noun, Path::new("")) != Plan::Guide,
+        Ok(cli) => !matches!(
+            args::plan(cli.noun, Path::new("")),
+            Plan::Guide | Plan::Errors { json: false, .. }
+        ),
         Err(err) => err.exit_code() != EXIT_OK,
     }
 }
@@ -112,6 +116,15 @@ where
             tracing::debug!(socket = %layout.socket.display(), "core stop");
             client::run(&layout, client::CoreCmd::Stop)
         }
+        Plan::Errors { json, clear } => match errors::run(&layout, json, clear) {
+            Ok(errors::Printed::Json(result)) => print(&Ok(result)),
+            Ok(errors::Printed::Text(text)) => {
+                // A closed stdout leaves only the exit code to report with.
+                let _ = std::io::stdout().lock().write_all(text.as_bytes());
+                EXIT_OK
+            }
+            Err(err) => print(&Err(err)),
+        },
         Plan::Wire(mut call) => {
             tracing::debug!(method = call.method, socket = %layout.socket.display(), "request");
             let terminal = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();
@@ -150,6 +163,7 @@ mod tests {
             &["zookeepr", "status"][..],
             &["zookeepr", "core", "restart"],
             &["zookeepr", "agent", "a-newer-builds-verb"],
+            &["zookeepr", "errors", "--json"],
             &["zookeepr"],
         ] {
             assert!(json(args), "{args:?}");
@@ -159,6 +173,7 @@ mod tests {
             &["zookeepr", "--help"],
             &["zookeepr", "agent", "--help"],
             &["zookeepr", "skill"],
+            &["zookeepr", "errors"],
         ] {
             assert!(!json(args), "{args:?}");
         }

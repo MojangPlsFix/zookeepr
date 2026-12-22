@@ -81,7 +81,7 @@ impl RootView {
         self.window.is_none()
             || self.palette.is_some()
             || self.dialog.is_some()
-            || self.skills.is_some()
+            || self.page_open()
             || self.settings.is_some()
             || self.edit_modal().is_some()
             || self.usage.is_some()

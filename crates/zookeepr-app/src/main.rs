@@ -6,6 +6,7 @@
 //! (`--version`, `--smoke`, usage errors) goes to inherited handles or the parent's console ([`console`]).
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![warn(clippy::print_stderr, clippy::print_stdout)]
 
 /// Before the first console output: on Windows, the parent's console when no handle was inherited.
 fn console() {
@@ -13,6 +14,11 @@ fn console() {
     zookeepr_app::tray_sys::windows::attach_parent_console();
 }
 
+#[expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "`--version` and the usage are a command's output"
+)]
 fn main() {
     // First statement, before any thread exists (D25a).
     zookeepr_app::dozen::reexec_without_dozen();
@@ -74,9 +80,12 @@ fn main() {
 }
 
 /// `app.log` in the app state dir (M1.D2); without it the app still runs and says so on stderr.
+#[expect(clippy::print_stderr, reason = "there is no log to write to")]
 fn start_log() {
-    let started = zookeepr_app::ui::window::state_dir()
-        .and_then(|dir| zookeepr_app::applog::init(&dir).map_err(|e| e.to_string()));
+    let started = zookeepr_app::ui::window::state_dir().and_then(|dir| {
+        let keep = zookeepr_app::ui::window::keep_errors(&dir);
+        zookeepr_app::applog::init(&dir, Some(keep)).map_err(|e| e.to_string())
+    });
     match started {
         Ok(()) => tracing::info!("zookeepr-app {} started", env!("CARGO_PKG_VERSION")),
         Err(e) => eprintln!("zookeepr-app: ERROR no {}: {e}", zookeepr_app::applog::LOG_FILE),

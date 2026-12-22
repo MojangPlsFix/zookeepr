@@ -67,6 +67,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-os-reduced-motion` | `c3-main` | M3 | Fake platform reports OS reduced motion; `ui.reduce_motion = false`; at +2 s the OS setting turns off. |
 | `s-spinner-steps` | `c3-main` | M3 | The focused window's turning working glyph: its animated sprite and captures at +125, +333, +500 and +1000 ms. |
 | `s-unfocused` | `c3-main` | M1 | Window visible but unfocused. |
+| `s-errors` | `c3-main` | M5 | Fake daemon keeps errors (`errors.list`) or refuses a request; click `rail.errors`. |
 | `s-minimized` | `c3-main` | M1 | Window minimized. |
 | `s-tray-only` | `c3-main` | M1 | Window closed to tray (zero windows); fake daemons keep emitting events. |
 | `s-no-tray-host` | `c3-main` | M1 | Linux with no StatusNotifierItem host; then the window is closed. |
@@ -221,7 +222,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-RAIL-12 | While `usage.popover` is open its trigger `rail.usage:claude` has a `colors.fill_selected` interior and no outline (edge pixels equal the fill). | `c3-usage` | probe | R11 | M4 |
 | AC-RAIL-13 | Hover tooltips read exactly `Windows`, `WSL · Ubuntu`, `WSL · Arch (stopped)` and `copy.tooltip_settings`. (Search tooltip: AC-RAIL-20; usage tooltip: AC-RAIL-18.) | `c3-main` | interact | R15, c3:299-309 | M1 |
 | AC-RAIL-14 | Clicking an environment button selects that environment and the panel switches to it; `[`/`]` in a focused list do the same. (Restoring the selection after restart: AC-RAIL-19.) | `c3-main` | interact | D26, PLAN §Keybindings | M1 |
-| AC-RAIL-15 | `rail.config` (tooltip `copy.tooltip_settings`) opens the settings page in the work column (AC-CONFIG-07) and is filled like a selected environment while it is open; again, it closes the page. `Escape` on the page returns focus to `rail.config`. The page leads to the config file, the Agents page and the logs folder (`copy.settings_links`). (`rail.search`: AC-RAIL-20.) | `s-rail-settings` | interact | D26, User decisions 2026-12-22 | M1 |
+| AC-RAIL-15 | `rail.config` (tooltip `copy.tooltip_settings`) opens the settings page in the work column (AC-CONFIG-07) and is filled like a selected environment while it is open; again, it closes the page. `Escape` on the page returns focus to `rail.config`. The page leads to the config file, the Agents page, the list of errors and the logs folder (`copy.settings_links`). (`rail.search`: AC-RAIL-20.) | `s-rail-settings` | interact | D26, User decisions 2026-12-22 | M1 |
 | AC-RAIL-16 | With the panel collapsed the rail keeps identical bounds and environment and config buttons, except that the environments stand one button and 12 px lower, under `rail.search` (AC-RAIL-20). (Usage icons: AC-RAIL-21.) | `c3-collapsed` | layout | D26, M1.U4, user 2026-12-22 | M1 |
 | AC-RAIL-17 | Environment icons follow kind: native Windows `icons.env_windows`, Ubuntu `icons.env_ubuntu`, Arch `icons.env_arch`, any other distro `icons.env_linux`. They are the SVG assets (D28 as amended 2026-12-17), anti-aliased at 125 % and 150 % scale: at least a third of each icon's outline pixels blend part-way into the fill. | `c3-main`, `s-env-native` | unit, probe | c3:299-301, f3:159-161 (see Conflicts) | M1 |
 | AC-RAIL-18 | The Claude usage button's tooltip reads exactly `Claude: 5-hour 42% · weekly 18%`. Split from AC-RAIL-13. | `c3-main` | interact | R15, D51, c3:299-309 | M4 |
@@ -230,7 +231,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-RAIL-21 | With the panel collapsed the rail keeps the same `rail.usage:*` buttons with identical bounds and values. Split from AC-RAIL-16. | `c3-collapsed` | layout | D26, D51, M4.U4 | M4 |
 | AC-RAIL-22 | Hiding distros: an environment id listed in `config.toml` `[environments] hidden` (here `wsl:Arch`) has no `rail.env:*` button, no Agents page section, and no rows in the Agents list, Attention or the search, and adds nothing to a badge or to the window-title count; no connection or distro start is attempted for it. A reload that shows a distro again asks whether it runs at that moment (one `wsl.exe -l --running -q`) and connects it only on a positive answer; a failed or empty answer leaves it stopped, whatever was found at app start. `docker-desktop` and `docker-desktop-data` are never listed even when `hidden` is empty. | `s-hidden-distro` | unit, layout | D37, PLAN §config [environments] | M1 |
 | AC-RAIL-23 | Distros while the app runs: a distro registered then gets a `rail.env:*` button without a restart and connects only if it runs (one `wsl.exe -l --running -q`); a stopped one stays stopped and is never booted, a hidden one and `docker-desktop*` as in AC-RAIL-22, and one in its first-run setup is asked only once that ends. An unregistered one loses its button, lists and Agents, Attention and search rows; if selected, the native environment is shown; its link ends and nothing reconnects. A name registered again with another GUID is a new distro with no cached lists. All of this also with the window closed to the tray. | `s-wsl-stopped` | interact, unit | D37, DECISIONS 2026-12-22 (distros while the app runs) | M5 |
-| AC-RAIL-24 | While a newer zookeepr is known, or the running one's "In short" waits, `rail.update` (`icons.update`, `colors.fg`) stands between the usage group and `rail.config`, `metrics.rail.button` square, `metrics.rail.gap` above it; the usage group moves up by both. Its tooltip is the card's title. Otherwise the rail has no such button. The app asks at its start and 24 h after the last answer, with no timer in between (a window that gains focus catches up on a failed check, AC-PKG-30); a failed check changes nothing. | `s-update` | layout, probe, interact, unit | D55, user 2026-12-22 | M5 |
+| AC-RAIL-24 | While a newer zookeepr is known, or the running one's "In short" waits, `rail.update` (`icons.update`, `colors.fg`) stands between the usage group and `rail.config`, above `rail.errors` (AC-ERR-05) while there is one, `metrics.rail.button` square, `metrics.rail.gap` above it; the usage group moves up by both. Its tooltip is the card's title. Otherwise the rail has no such button. The app asks at its start and 24 h after the last answer, with no timer in between (a window that gains focus catches up on a failed check, AC-PKG-30); a failed check changes nothing. | `s-update` | layout, probe, interact, unit | D55, user 2026-12-22 | M5 |
 
 ### PANEL · Panel: head, filter, sections, attention, agents, width; Agents page
 
@@ -624,6 +625,13 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-CONFIG-13 | `Tab` visits every control of the page in reading order; ↑/↓ move by row, ←/→ within one, `Home`/`End` to the first and last; the focused row scrolls into view, in the smallest window too, where the controls go below the names. A control that goes away (a pressed `Reset`) leaves the focus on its row. Every control has a role and a name of its own. | `s-settings-small` | interact, a11y | User decisions 2026-12-22, D30a | M5 |
 | AC-CONFIG-14 | Goldens: s-settings, s-settings-small, s-settings-broken, s-settings-record match their approved baselines. | `s-settings`, `s-settings-small`, `s-settings-broken`, `s-settings-record` | golden | AC-CONFIG-07 | M5 |
 
+### ERR · Errors
+
+| ID | Statement | Scenario | Verify | Source | Milestone |
+|---|---|---|---|---|---|
+| AC-ERR-05 | An action that fails says so in the notice line of the tab area, what could not be done and why. An error in the background, and a last run of the app that crashed or was ended, raise a count: `rail.errors` (a `colors.error` icon and the number, `copy.rail_badge_overflow` above 9) directly above `rail.config`, tooltip `copy.tooltip_errors`. A click, the palette's `Show errors` or `Errors` on the settings page opens the list; the count goes, also at the next start, until something new happens. | `s-errors` | interact, unit | ROADMAP Alpha 3 | M5 |
+| AC-ERR-06 | `errors.page` lists the app's errors and those of every connected environment, the latest first: `errors.row:<n>` with what happened, whose it is (app, or core and environment), how often, when, the build and the system. `copy.errors_report` opens a new GitHub issue in the browser filled in with exactly that, at most 2000 bytes long, and sends nothing itself. `copy.errors_clear` empties the list, which then shows `copy.errors_none`. Every button works with the keyboard; `Escape` closes. | `s-errors` | interact, unit | ROADMAP Alpha 3 | M5 |
+
 ### PERF · UI idle and animation cost
 
 | ID | Statement | Scenario | Verify | Source | Milestone |
@@ -868,14 +876,15 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | KEY | 7 | 4 | 3 | 0 | 0 | 14 | 1 |
 | A11Y | 3 | 0 | 1 | 0 | 7 | 11 | 0 |
 | STATE | 17 | 2 | 4 | 0 | 2 | 25 | 1 |
+| ERR | 0 | 0 | 0 | 0 | 2 | 2 | 0 |
 | CONFIG | 0 | 0 | 0 | 0 | 14 | 14 | 0 |
 | PERF | 6 | 1 | 3 | 0 | 2 | 12 | 0 |
 | COPY | 9 | 2 | 2 | 1 | 0 | 14 | 0 |
-| **All** | 135 | 98 | 78 | 27 | 37 | 375 | 9 |
+| **All** | 135 | 98 | 78 | 27 | 39 | 377 | 9 |
 
 New in the 2026-12-14 fix-up (appended; no existing ID renumbered): AC-TYPE-15, AC-RAIL-18–21, AC-PANEL-32–41, AC-TABS-20–21, AC-STAT-15, AC-PAL-24–25, AC-MODAL-38, AC-TRAY-26, AC-KEY-15, AC-STATE-22–25, AC-COPY-13–14. Each "Split from" note names the criterion whose later-milestone part it carries.
 
-Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 384 (375 active, 9 withdrawn).
+Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 386 (377 active, 9 withdrawn).
 
 Scope review (2026-12-14), no ID renumbered. Withdrawn: AC-TOK-13, AC-TABS-11, AC-STAT-11, AC-USAGE-12, AC-PAL-20, AC-TRAY-22, AC-KEY-09, AC-STATE-19. New, appended: AC-RAIL-22, AC-TREE-24, AC-TABS-22, AC-TABS-23, AC-TABS-24, AC-STAT-16, AC-PAL-26, AC-STATE-26.
 

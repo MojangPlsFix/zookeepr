@@ -445,6 +445,23 @@ fn ac_usage_01_popover_bottom_follows_its_trigger() {
         Some(base + h + 3.0 + GAP)
     );
     assert_eq!(model.usage_bottom_inset(Provider::Copilot, h), None);
+    // The count of new errors stands between the usage and the gear.
+    let errors = RailModel { errors: 3, ..model };
+    assert_eq!(errors.usage_bottom_inset(Provider::Codex, h), Some(base + h + GAP));
+    assert_eq!(
+        errors.usage_bottom_inset(Provider::Claude, h),
+        Some(base + 2.0 * (h + GAP))
+    );
+}
+
+/// AC-ERR-05: the count is a stop above the gear, and only while there is one.
+#[test]
+fn the_error_count_stands_above_the_gear() {
+    let model = with_usage();
+    assert!(!model.stops().contains(&Stop::Errors));
+    let errors = RailModel { errors: 1, ..model };
+    assert!(errors.stops().ends_with(&[Stop::Errors, Stop::Config]));
+    assert_eq!(Stop::Errors.action(), RailAction::OpenErrors);
 }
 
 /// AC-RAIL-24: a button of its own above the settings while there is an update, which moves the usage buttons up.
@@ -459,7 +476,19 @@ fn ac_rail_24_the_update_button_stands_above_the_settings() {
         open: false,
     });
     assert_eq!(model.usage_bottom_inset(codex, h), Some(below + BUTTON + GAP));
-    assert_eq!(RailModel::UPDATE_BOTTOM_INSET, PADDING_BOTTOM + BUTTON + GAP);
+    let at = PADDING_BOTTOM + BUTTON + GAP;
+    assert_eq!(model.update_bottom_inset(h), at);
+    // The count of new errors stands between it and the settings.
+    let errors = RailModel {
+        errors: 2,
+        ..model.clone()
+    };
+    assert_eq!(errors.update_bottom_inset(h), at + h + GAP);
+    assert_eq!(
+        errors.usage_bottom_inset(codex, h),
+        Some(below + BUTTON + h + 2.0 * GAP)
+    );
+    assert!(errors.stops().ends_with(&[Stop::Update, Stop::Errors, Stop::Config]));
     assert_eq!(model.tooltip(&Stop::Update).title, "zookeepr 0.2.0 is available");
     let go = |from: Stop, key| model.navigate(&from, key);
     assert_eq!(go(Stop::Usage(codex), NavKey::Down), Nav::Focus(Stop::Update));

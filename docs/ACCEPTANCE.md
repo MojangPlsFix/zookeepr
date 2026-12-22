@@ -6,13 +6,13 @@ This is how the implementation agent checks its own work. Each criterion (`AC-<A
 
 | File | Areas | Scope |
 |---|---|---|
-| [`acceptance/core.md`](acceptance/core.md) | CORE, PROTO, PERSIST, UPG, ENV | Daemon lifecycle, tray-only app, protocol and repaint, persistence and atomic writes, upgrades, paths and isolation |
+| [`acceptance/core.md`](acceptance/core.md) | CORE, PROTO, PERSIST, UPG, ENV, ERR | Daemon lifecycle, tray-only app, protocol and repaint, persistence and atomic writes, upgrades, paths and isolation, kept errors |
 | [`acceptance/terminal-wsl.md`](acceptance/terminal-wsl.md) | PTY, VT, WSL, SHELL | PTYs and ConPTY, libghostty-vt, WSL deploy/bridge/keepalive, shell integration, the M0 spike gates S1/S2/S4/S5/S6 |
 | [`acceptance/projects-git.md`](acceptance/projects-git.md) | PROJ, GIT, WTREE | Projects, groups, aliases, icons/colours (data), git status and refresh, worktree create/reuse/remove |
 | [`acceptance/agents-cli.md`](acceptance/agents-cli.md) | AGENT, RESUME, CLI, SKILL, NOTIF | OSC 7501 status, harness launch/resume, auto-resume and safe mode, every CLI verb, skill stub, notification logic |
 | [`acceptance/usage-build.md`](acceptance/usage-build.md) | USE, BUILD, PKG, LIC, SEC, BUD | Usage providers and polling, toolchain/CI (including the D18a mutation gate, BUILD-21 to 26), packaging/autostart/icons, licensing, security, performance budgets |
 | [`testing/E2E.md`](testing/E2E.md) | — | End-to-end and complex integration test plan (D18b): tiers (unit, int, e2e, manual), the test-only `zookeepr-testkit` harness, journeys E2E-01 … E2E-23 and suites INT-01 … INT-16 with their acceptance-criteria mapping (§7), CI jobs, flake and quarantine policy, the self-validation loop. Criteria keep their own statements; this file says which journey or suite exercises them |
-| [`ui/ACCEPTANCE.md`](ui/ACCEPTANCE.md) | TOK, TYPE, RAIL, PANEL, TREE, TABS, TERM, STAT, USAGE, PAL, WT, MODAL, TRAY, KEY, A11Y, STATE, PERF, COPY | Every UI rule (DESIGN-NOTES R0–R18), every frame of the current mockups, states, keyboard, accessibility, copy |
+| [`ui/ACCEPTANCE.md`](ui/ACCEPTANCE.md) | TOK, TYPE, RAIL, PANEL, TREE, TABS, TERM, STAT, USAGE, PAL, WT, MODAL, TRAY, KEY, A11Y, STATE, ERR, PERF, COPY | Every UI rule (DESIGN-NOTES R0–R18), every frame of the current mockups, states, keyboard, accessibility, copy |
 | [`ui/ui-spec.toml`](ui/ui-spec.toml) | — | Every UI value (colours, metrics, type, motion, keys, limits, icons, copy). Tests load values from here and never hard-code them |
 | [`ui/TEST-PLAN.md`](ui/TEST-PLAN.md) | — | UI test harness (GPUI `test-support`, pixel readback, element IDs, golden lifecycle, CI, `just ui-*`; the harness and the `ui-*` recipes are built by M1.U0, not by the S3 spike), manual checklists |
 | [`ui/FIXTURES.md`](ui/FIXTURES.md) | — | Deterministic fixtures for every scenario (the mockup sample data plus `s-*` scenarios) |

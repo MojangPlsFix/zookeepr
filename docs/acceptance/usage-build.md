@@ -1324,8 +1324,8 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-32 — Update now keeps the terminals
 - **Statement:** With a shell terminal open, `Update now` ends with the new version's app running from the same install dir and connected, the core's pid unchanged, and the same shell process answering in its tab. A failed download before it changed nothing and left the app running.
-- **Verify:** integration (E2E-35, Linux); manual (native Windows)
-- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_35_update.rs::e2e_35_update_with_an_open_terminal`
+- **Verify:** integration (E2E-36, Linux); manual (native Windows)
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_36_update.rs::e2e_36_update_with_an_open_terminal`
 - **Source:** D55, D8, User decisions 2026-12-22 (update notice)
 - **Milestone:** M5
 

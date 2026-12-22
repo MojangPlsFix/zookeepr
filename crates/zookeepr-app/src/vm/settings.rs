@@ -19,9 +19,10 @@ use catalog::{Entry, SECTIONS, SHORTCUTS, SHORTCUTS_ABOUT};
 /// `copy.settings_title`.
 pub const TITLE: &str = "Settings";
 /// `copy.settings_links`: action ids and what the page calls them.
-pub const LINKS: [(&str, &str); 3] = [
+pub const LINKS: [(&str, &str); 4] = [
     ("config.open", "Open config"),
     ("skills.open", "Agents"),
+    ("errors.open", "Errors"),
     ("logs.open", "Open logs folder"),
 ];
 pub const CLOSE_ID: &str = "settings.close";

@@ -86,6 +86,7 @@ fn rail(selected: &str, arch: EnvState) -> Vec<EnvButton> {
         usage: Vec::new(),
         search: None,
         update: None,
+        errors: 0,
     })
     .envs
 }

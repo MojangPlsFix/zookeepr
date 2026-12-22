@@ -13,7 +13,7 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
   (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+O` search, `Ctrl+Shift+F` project filter, `Ctrl+Shift+P`
   palette).
 - The settings page is part of the walk: `Tab` goes through its controls, ↑/↓ by row, ←/→ within one (AC-CONFIG-13).
-- The palette, the Edit modal, confirmation dialogs and the Agents page walk their own stops.
+- The palette, the Edit modal, confirmation dialogs, the Agents page and the list of errors walk their own stops.
 - Cancelling an overlay returns focus to the control that opened it, the first one of a chain (palette → Edit
   modal), else to the terminal (AC-TERM-08, AC-KEY-07).
 - The Projects header's filter glyph and `+` are focusable but no `Tab` stops (the cycle goes Attention → tree); the

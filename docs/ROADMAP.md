@@ -548,7 +548,7 @@ criteria and mockup with it.
   - a saved change applies while the window has focus too. Today the file is checked only when the window gains focus, so
     an edit in a zookeepr terminal waits for the next switch or "Reload config";
   - `[log] level` works. It is read, but `applog.rs` only follows `ZOOKEEPR_LOG`.
-- [ ] **Errors are seen and can be worked through** (user; amends D44 and `docs/security.md`). Nothing is sent by itself.
+- [x] **Errors are seen and can be worked through** (user; amends D44 and `docs/security.md`). Nothing is sent by itself.
   - **Every error reaches the log.** About 19 app errors are only printed (`eprintln!` in `ui/window.rs`, `ui/root/**`,
     `conn/env.rs`), which a Windows app started from the Start menu loses. They go through `tracing`, and
     `ci/test-policy.py` or a lint keeps it that way.

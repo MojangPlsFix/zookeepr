@@ -196,6 +196,7 @@ pub fn restart(args: &[&str]) {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     if let Err(e) = cmd.spawn() {
-        eprintln!("zookeepr-app: ERROR cannot start {}: {e}", app.display());
+        tracing::error!(error = %e, "the updated zookeepr-app does not start");
+        crate::errors::flush();
     }
 }

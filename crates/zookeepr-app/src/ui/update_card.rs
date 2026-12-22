@@ -18,7 +18,6 @@ use crate::ui::{
     theme,
 };
 use crate::vm::a11y::activates;
-use crate::vm::rail::RailModel;
 use crate::vm::update::{Action, Card};
 
 /// `type.roles`: `popover_title` 13/500, `secondary` 12.
@@ -45,15 +44,18 @@ pub enum CardEvent {
 
 pub struct UpdateCard {
     card: Card,
+    /// Distance of its bottom from the window's, `RailModel::update_bottom_inset`.
+    bottom: f32,
     button: FocusHandle,
 }
 
 impl EventEmitter<CardEvent> for UpdateCard {}
 
 impl UpdateCard {
-    pub fn new(card: Card, cx: &mut Context<Self>) -> UpdateCard {
+    pub fn new(card: Card, bottom: f32, cx: &mut Context<Self>) -> UpdateCard {
         UpdateCard {
             card,
+            bottom,
             button: cx.focus_handle().tab_stop(true),
         }
     }
@@ -62,9 +64,17 @@ impl UpdateCard {
         &self.card
     }
 
-    pub fn update(&mut self, card: Card, cx: &mut Context<Self>) {
+    pub fn update(&mut self, card: Card, bottom: f32, cx: &mut Context<Self>) {
         if self.card != card {
             self.card = card;
+            cx.notify();
+        }
+        self.place(bottom, cx);
+    }
+
+    pub fn place(&mut self, bottom: f32, cx: &mut Context<Self>) {
+        if self.bottom != bottom {
+            self.bottom = bottom;
             cx.notify();
         }
     }
@@ -166,7 +176,7 @@ impl UpdateCard {
 
 impl Render for UpdateCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bottom = RailModel::UPDATE_BOTTOM_INSET;
+        let bottom = self.bottom;
         let room = f32::from(window.viewport_size().height) - bottom - TOP_MARGIN;
         let button = self
             .card

@@ -4,12 +4,17 @@
 //! gpui-free client engine (both in the mutation scope); `ui/` holds rendering only. `ui/` and the OS integrations
 //! sit behind the default `gui` feature, so the rest builds, tests and mutation-tests without GPUI
 //! (`--no-default-features`).
+//!
+//! Nothing here prints: an app started from the Start menu has no output to read, so every problem goes to the log
+//! (`tracing`), from where an error is also kept and listed (AC-ERR-01). An exception says why with `#[expect]`.
+#![warn(clippy::print_stderr, clippy::print_stdout)]
 
 pub mod applog;
 pub mod conn;
 pub mod dozen;
 #[cfg(feature = "test-hooks")]
 pub mod e2e_control;
+pub mod errors;
 pub mod font_files;
 pub mod icons;
 #[cfg(feature = "gui")]
@@ -18,6 +23,9 @@ pub mod motion_sys;
 pub mod notify_sys;
 pub mod open_path;
 pub mod reveal_plan;
+#[cfg(feature = "gui")]
+pub mod run_sys;
+pub mod signal;
 #[cfg(feature = "gui")]
 pub mod tray_sys;
 #[cfg(feature = "gui")]

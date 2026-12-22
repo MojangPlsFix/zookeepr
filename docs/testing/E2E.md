@@ -429,7 +429,8 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-31 | Overlays by mouse under the app invariants: the close dialog of a running program (Cancel, scrim, Escape, Close tab), Remove worktree from a row's `⋯`, Remove from list while a program runs, an overlay across a window close and a daemon kill, palette scrim and row clicks, the Edit project modal | APP BR D CLI FH GIT | L, W | fast | M3 |
 | E2E-33 | Paths and projects: the Add project… path forms (`~`, `~/repo`, `repo`, a trailing `/`, dot segments; on Windows `c:/…`) each added in its environment with one normalized absolute path, refusals that keep the step open, a WSL UNC path routed to its distro, and the CLI half of no terminal without a project (`not_in_project`; project removal and hiding a worktree close its terminals) | APP BR D CLI GIT | L, W | fast | M3 |
 | E2E-34 | A German keyboard (`ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`): AltGr characters and an unbound `Ctrl+Shift+<digit>` reach the program, `Ctrl++`, `Ctrl+=` and `Ctrl+-` zoom, `Ctrl+Shift+]` and the quick-launch digits work by position | APP BR D | L, W | fast | M3 |
-| E2E-35 | Update now: an installed app finds a release on a stand-in for GitHub, survives a broken download, then replaces itself while a terminal runs; "In short" once | APP BR D CLI | L | fast | M5 |
+| E2E-35 | Errors: a core and an app that meet damaged state files, and an app that is killed: logged, counted at the gear, listed, repeated ones counted, printed by `zookeepr errors`, cleared; planted words nowhere | APP D CLI | L, W | fast | M5 |
+| E2E-36 | Update now: an installed app finds a release on a stand-in for GitHub, survives a broken download, then replaces itself while a terminal runs; "In short" once | APP BR D CLI | L | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -849,10 +850,21 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   5. **The `Ü` key.** `Ctrl+Shift+[` selects the previous worktree (Windows delivers `Ctrl+Ü`, Linux `Ctrl+{` typing `Ü`; AC-KEY-10).
 - **ACs:** AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25.
 
-#### E2E-35 · Update now
+#### E2E-35 · Errors are seen and can be worked through
+
+- **Setup:** one instance whose home's name is a planted project name. `workspace.json`, `ui.json` and their `.bak` hold valid JSON of the wrong shape with a project name, a prompt, a token and an account in it. The §2.14 invariants run after the steps. One test:
+- **Steps** (`e2e_35_errors_seen_and_cleared`):
+  1. **Logged and counted.** Core and app each log their two damaged files as errors; `rail.errors` shows 4 (AC-ERR-01, AC-ERR-05).
+  2. **The list.** A click on the count lists the four and takes the count away. Each report is an address of at most 2000 bytes; no row or address holds a planted word (AC-ERR-04 to AC-ERR-06).
+  3. **Again.** The app is killed, the core stopped, the files damaged again: the four now count 2 and the crash of the app is a fifth (AC-ERR-02, AC-ERR-05).
+  4. **The CLI.** `zookeepr errors` gives each with its log lines; its text, its JSON and both files hold no planted word (AC-ERR-03, AC-ERR-04).
+  5. **Clear.** `zookeepr errors --clear` empties the list and the one open in the window, opened from the settings page (AC-ERR-03, AC-ERR-05).
+- **ACs:** AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06.
+
+#### E2E-36 · Update now
 
 - **Setup:** Linux. The binaries under test are installed by `dist/install.sh` into `<h>/test/share`; `ReleaseServer` (testkit) stands in for GitHub through `ZOOKEEPR_UPDATE_URL`. The newer release holds the same binaries with the last character of their version raised in place, so the app that starts is a real one of another version and build. One test:
-- **Steps** (`e2e_35_update_with_an_open_terminal`):
+- **Steps** (`e2e_36_update_with_an_open_terminal`):
   1. **Told once.** The first check finds the release: one notification, the rail's button, no card (AC-PKG-30, AC-RAIL-24).
   2. **A broken download.** The archive's connection ends half way: the card says so, the installed version stays, the download is gone (AC-PKG-31, AC-STATE-27).
   3. **Update now.** With a shell open the app replaces itself: the new files, the same core and shell process, input and output in the same tab (AC-PKG-31, AC-PKG-32). The driver follows the new app on the same control channel (`AppDriver::wait_replaced`).
@@ -1075,7 +1087,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | INT-08 | Daemon lifecycle, autostart, detach (systemd, setsid), bootstrap channel, versioned copy, layout and socket rules | `daemon_lifecycle.rs`, `autostart.rs`, `detach_linux.rs`, `bootstrap.rs`, `upgrade.rs`, `isolation.rs`, `protocol.rs`, `app_routing.rs`, `layout_fs.rs`, `security_socket.rs`, `idle_timers.rs` | L (systemd cases in `systemd-linux`) | L |
 | INT-09 | PTY and VT against real PTYs | `pty_unix.rs`, `probe_replies.rs`, `vt_events.rs`, `attach_e2e.rs`, `pty_probe.rs` | L | L |
 | INT-10 | Agent launch, status pipeline, Codex identity, resume rules with fake harnesses, notification delivery | `agent_launch.rs`, `fast_status_replay.rs`, `agent_status_e2e.rs`, `codex_session.rs`, `resume_e2e.rs`, `resume_typed.rs`, `resume_program.rs`, `zookeepr-app/src/notify_sys/linux.rs` | L | L |
-| INT-11 | CLI contract: envelopes, exit codes, selectors, `terminal`/`agent` verbs, `status`/`notify`, `skill` text | `cli_contract.rs`, `cli_terminal.rs`, `cli_agent.rs`, `cli_status.rs`, `cli_skill.rs`, `security_socket.rs` | L, W | L, W |
+| INT-11 | CLI contract: envelopes, exit codes, selectors, `terminal`/`agent` verbs, `status`/`notify`, `skill` text, `errors` | `cli_contract.rs`, `cli_terminal.rs`, `cli_agent.rs`, `cli_status.rs`, `cli_skill.rs`, `cli_errors.rs`, `security_socket.rs` | L, W | L, W |
 | INT-12 | Projects, metadata, order, git refresh, worktree flows not in a journey | `projects_folder.rs`, `projects_git.rs`, `project_metadata.rs`, `project_order.rs`, `git_status.rs`, `git_refresh_e2e.rs`, `no_fs_watchers.rs`, `worktree_create.rs`, `worktree_remove.rs`, `worktree_cli_e2e.rs`, `repo_inertness.rs`, `worktree_matrix.rs` | L | L + git matrix |
 | INT-13 | WSL deploy, bridge and keeper logic, simulated on Linux (deploy script under `sh` in a temp HOME; fake interop launcher). Real-WSL legs run in E2E-20/21 | `zookeepr-app/tests/wsl_deploy.rs`, `bridge.rs`, `wsl_keepalive.rs`, `env_probe.rs`, `wsl_paths_state.rs` | L | L + WSL |
 | INT-14 | Usage reporter, HTTP client parameters, isolated-mode network, credential routing | `usage_reporter.rs`, `usage_http.rs`, `security_network.rs`, `usage_e2e.rs` | L | L, W |
@@ -1274,8 +1286,8 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 534 |
-| … exercised by at least one E2E journey (§7.2) | 222 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 538 |
+| … exercised by at least one E2E journey (§7.2) | 226 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
 | … in neither, assigned below (§7.3) | 244 |
 
@@ -1308,7 +1320,8 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-31 | AC-TABS-13, AC-TABS-20, AC-TABS-21, AC-MODAL-01, AC-MODAL-09, AC-MODAL-12, AC-MODAL-26, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TREE-12, AC-TRAY-01, AC-STATE-08, AC-TERM-08, AC-PAL-11, AC-PAL-14, AC-PAL-15, AC-PAL-18, AC-PAL-24 |
 | E2E-33 | AC-STATE-01, AC-STATE-02, AC-STATE-24, AC-PROJ-04, AC-PROJ-06, AC-PROJ-09, AC-PROJ-32, AC-CLI-21, AC-MODAL-38 |
 | E2E-34 | AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25 |
-| E2E-35 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
+| E2E-35 | AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06 |
+| E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

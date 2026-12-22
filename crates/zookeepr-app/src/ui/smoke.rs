@@ -5,6 +5,11 @@
 //! `app.lock`, starts no tray icon and connects to no core, so it runs on a clean machine without side effects.
 //! No display server (Linux), a window that cannot open, embedded fonts that do not load, or no frame within
 //! [`TIMEOUT`] exit 1. The success line names the display server GPUI connected to (X11 or Wayland on Linux).
+#![expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "a command: its output is its result"
+)]
 
 use std::cell::Cell;
 use std::rc::Rc;

@@ -154,6 +154,7 @@ fn envs() -> Vec<EnvButton> {
         usage: Vec::new(),
         search: None,
         update: None,
+        errors: 0,
     })
     .envs
 }

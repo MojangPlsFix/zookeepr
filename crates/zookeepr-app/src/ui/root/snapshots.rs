@@ -39,7 +39,7 @@ impl RootView {
             };
             let opened = snapshots.open(store, key, secs);
             for problem in &opened.problems {
-                eprintln!("zookeepr-app: ERROR {problem}");
+                tracing::error!(problem, "the project list kept for the next start was not loaded whole");
             }
             if let (Some(cached), Ok(env)) = (opened.cached, EnvId::from_str(&conn.spec.id)) {
                 let (projects, worktrees) = env_snapshot::tree(&cached, &env);
@@ -48,7 +48,7 @@ impl RootView {
             }
         }
         for problem in snapshots.flush(now_ms) {
-            eprintln!("zookeepr-app: ERROR {problem}");
+            tracing::error!(problem, "the project list was not kept for the next start");
         }
     }
 
@@ -82,7 +82,7 @@ impl RootView {
         s.snapshot_task = None;
         let Some(snapshots) = s.snapshots.as_mut() else { return };
         for problem in snapshots.flush(now_ms) {
-            eprintln!("zookeepr-app: ERROR {problem}");
+            tracing::error!(problem, "the project list was not kept for the next start");
         }
     }
 }

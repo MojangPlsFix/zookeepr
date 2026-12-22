@@ -1,4 +1,4 @@
-//! E2E-35 · Update now (D55): the app as `install.sh` installed it finds a release on a stand-in for GitHub, refuses a
+//! E2E-36 · Update now (D55): the app as `install.sh` installed it finds a release on a stand-in for GitHub, refuses a
 //! damaged download, then replaces itself while a terminal runs. The release holds the binaries under test with their
 //! version raised in place, so what starts is a real app of another version and build.
 
@@ -121,8 +121,8 @@ fn update_toasts(state: &Value) -> usize {
 }
 
 zk_journey! {
-    id = "E2E-35", milestone = "M5", platforms = "linux", tier = "fast",
-    fn e2e_35_update_with_an_open_terminal(j) {
+    id = "E2E-36", milestone = "M5", platforms = "linux", tier = "fast",
+    fn e2e_36_update_with_an_open_terminal(j) {
         let inst = j.instance(|b| b);
         let old = version_of(&inst, &inst.zookeepr());
         let new = raised(&old);

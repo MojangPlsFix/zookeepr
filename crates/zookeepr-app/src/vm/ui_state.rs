@@ -23,6 +23,7 @@ use std::rc::Rc;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::errors::ErrorsFile;
 use zookeepr_proto::statefile::{self, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
@@ -286,6 +287,15 @@ pub trait Document: Clone + Default + Serialize + DeserializeOwned {
 
 impl Document for UiState {
     const SCHEMA: Schema = Schema::new(VERSION);
+
+    fn version_mut(&mut self) -> &mut u32 {
+        &mut self.version
+    }
+}
+
+/// `app-errors.json`.
+impl Document for ErrorsFile {
+    const SCHEMA: Schema = zookeepr_proto::errors::SCHEMA;
 
     fn version_mut(&mut self) -> &mut u32 {
         &mut self.version

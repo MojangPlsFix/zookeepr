@@ -1323,3 +1323,34 @@ job blocks the release.
 - **The window buttons have no tooltips** **[user, 2026-12-23]** (amends R15 for `tabs.ctl:*`). Over maximize Windows opens
   its snap layouts, and the tooltip lay on top of them. Minimize and close lose theirs too (agent), on Linux as well: the
   three signs are known. The names stay for screen readers.
+
+## Agent decision (2026-12-22): how errors are kept, shown and reported
+
+(agent; carries out "Errors are seen and can be worked through" of the Alpha 3 roadmap. Amends D43, D44, D53 and
+`docs/security.md`.)
+
+- **`zookeepr errors` prints text**, like `skill`: it is read, by a user or an agent. `--json` gives the envelope;
+  failures always do. It reads the state files itself, so it also works when the core is what is broken, and starts none.
+  `--clear` goes through a running core, which then tells the app.
+- **Two files, one per writer**: `errors.json` (core) and `app-errors.json` (app). Every change is a read and an atomic
+  write under `errors.lock`, as the CLI and, in a distro, the core change the app's file too. At most 100 errors of 300
+  characters each.
+- **What is kept is a short allowlist**: the event's message and the few fields zookeepr itself fills with a reason
+  (`err`, `error`, `problem`, `step`, `ended`), then cleaned: paths, addresses, quoted values, long tokens and the account
+  name go. Text of git, an agent, another program or the user is logged as `detail`, which is never kept and is cut from
+  the shown log lines. A list of what to remove would miss the next secret; this one has to name what may stay.
+- **Equal** means the same message; numbers of six digits and more (times, process ids) may differ.
+- **A refusal is no error.** A dirty worktree or a busy agent is a warning in the log and a notice in the window. An
+  `internal` answer, or any failure of what the app does on its own, is an error. One already told in a notice is in the
+  list but raises no count.
+- **A crash** is a run whose note is still in `app-errors.json` at the next start, in the same login session and build. A
+  shutdown, a logout or an update that ends the app is therefore none. A panic also says where it was.
+- **The count is its own button above the gear**, there only while something is new, so the gear keeps its one meaning. A
+  look at the list marks its errors seen, and that is stored. Without a new error the settings page and the palette
+  lead to the list.
+- **The WSL side**: the Windows app sends its errors to the core of each connected distro, else an agent in WSL would
+  only ever see half of them. Clearing the list there empties the app's own.
+- **A report is a prefilled URL** of at most 2000 bytes, which Windows can still open; a longer text is cut. It does not
+  name the distro.
+- **`print_stderr` and `print_stdout` of clippy** keep the app from printing instead of logging; a rule of our own in
+  `ci/test-policy.py` would say the same.

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "errors": [
+    {
+      "message": "cannot record the exit: <state>/workspace.json: disk full (os error 28)",
+      "place": "crates/zookeepr/src/term/registry_report.rs:288",
+      "count": 3,
+      "first_ms": 1766412000000,
+      "last_ms": 1766415600000,
+      "build": "0.1.0-alpha.3+ab12cd34",
+      "system": "Linux (x86_64)"
+    },
+    {
+      "message": "crates/zookeepr/src/ipc/hub.rs:10:5 panicked: index out of bounds",
+      "crash": true,
+      "place": "crates/zookeepr/src/ipc/hub.rs:10:5",
+      "count": 1,
+      "first_ms": 1766412000001,
+      "last_ms": 1766412000001,
+      "build": "0.1.0-alpha.3+ab12cd34",
+      "system": "Linux (x86_64)",
+      "shown": true
+    }
+  ],
+  "run": {
+    "since_ms": 1766411000000,
+    "build": "0.1.0-alpha.3",
+    "session": "b7e1"
+  },
+  "seen": {
+    "app": 1766412000001,
+    "native": 1766415600000
+  }
+}

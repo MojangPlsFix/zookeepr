@@ -4,6 +4,7 @@ pub mod agent;
 pub mod cli;
 pub mod core;
 pub mod env;
+pub mod errors;
 pub mod exec;
 pub mod git;
 pub mod ipc;

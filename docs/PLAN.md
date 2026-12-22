@@ -452,6 +452,9 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `setup.install` | `{harnesses?:[key]}` (omitted = every incomplete one) → the `setup.status` shape afterwards, with the `outcome` of each harness it changed or tried; `harness_not_found` for one that is not here, `conflict` while a newer build's record is there | Install, Update, Install all |
 | `setup.remove` | `{harness}` → the `setup.status` shape afterwards | Remove |
 | `setup.answer` | `{answer:"choose"\|"not_now"}` → the `setup.status` shape; records that the user saw the offer | the question, the bar, opening the page |
+| `errors.list` | `{}` → `{errors:[…]}`, the core's kept errors. A core that keeps them lists the method in `welcome.features` | the app's list |
+| `errors.clear` | `{}` → `{cleared}`: empties `errors.json` and `app-errors.json` of the environment; clients get the event `errors {cleared:true}` (`{cleared:false}` after a new error) | the app's list, `zookeepr errors --clear` |
+| `errors.app` | `{errors:[…]}` → ok: the Windows app's errors, stored as `app-errors.json` of a WSL distro | app |
 | `core.resume_all` | → ok, leaves safe mode, resumes every `Lost`/`Stopped{safe_mode}` terminal | app banner, `agent resume --all` |
 | `op.result` | `{op}` → final result or `pending` | CLI after a timeout |
 | `display.set` | `{fg, bg, cursor, palette, cell:[w,h], grid:[cols,rows]}` → ok | app on connect / theme / font change |
@@ -890,6 +893,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `agent wait <t>…` | `--until turn-end` (the only mode) `[--timeout S=110]` (at most 600; a larger value is cut to it) | `{terminal, state, reason?:"done"\|"error"\|"interrupted"\|"blocked"\|"exited", msg?, completion_gen, timed_out}`; conditions per [Status](#status-pipeline-and-lifecycle); first match wins; 110 s stays under Claude's 2-min Bash default; `timed_out` is a check-in, not a failure | `terminal_not_found` |
 | `agent resume <t>` / `agent resume --all` | — | `<t>` → `terminal.resume` → `Terminal`; `--all` → `core.resume_all` → `{resumed:[t]}` (leaves safe mode) | `conflict` (running), `not_an_agent`, `worktree_not_found` |
 | `notify <text>` | `[--title T]` | `{shown:bool}`; app attention row tagged with the caller; no app → false | — |
+| `errors` | `[--json] [--clear]` | plain text (not JSON): the kept errors of the environment's core and of the app, the latest first, each with the log lines around it. `--json` → `{errors:[{program, message, crash?, place?, count, first_ms, last_ms, build, system, log}]}`; `--clear` → `{cleared}`. Reads the state files, never starts a core; `--clear` goes through a running one | `internal` (a file cannot be read or written) |
 | `skill` | — | guide text (not JSON); never contacts the daemon | — |
 | `skill install` | `[--target claude\|agents]` | `skill.install` → `{targets:[{target, path, state}]}` for the caller's environment, the skill alone; both targets when omitted | `conflict` (target `modified`) |
 | `skill remove` | `[--target claude\|agents]` | `skill.remove` → `{targets:[{target, path, state}]}` | `conflict` (target `modified`) |
@@ -1015,8 +1019,8 @@ pub struct Reading {
 | Item | Linux native | WSL distro | Windows | `ZOOKEEPR_HOME=<h>` |
 |---|---|---|---|---|
 | `config.toml` (app) | `$XDG_CONFIG_HOME/zookeepr/` | — | `%APPDATA%\zookeepr\` | `<h>/config/` |
-| `ui.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
-| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `ui.json`, `app-errors.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `core.sock`, reporter stamps `sl-<terminal>` | `$ZOOKEEPR_SOCKET` › `$XDG_RUNTIME_DIR/zookeepr/` (owned by us, 0700, **not under `/mnt/wslg`**) › `$XDG_STATE_HOME/zookeepr/run/` (owner-checked 0700); a running core or PTY holder keeps the instance in the run dir it was started with (`core.json.run_dir`) | same rule; anything under `/mnt/wslg` is rejected even if owner/mode checks pass (D45) | `%LOCALAPPDATA%\zookeepr\run\` | `<h>/run/` |
 | versioned core | `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/` | `~/.local/share/zookeepr/core/<ver>-<hash8>/` + `bin/zookeepr` link (D54) | `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` | `<h>/core/` (WSL: `$HOME/.zookeepr-home/<hash8 of full Windows path>/core/`) |
 | skill stubs (D47) | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | same, distro home | `%USERPROFILE%\.claude\…`, `%USERPROFILE%\.agents\…` | `<h>/skills/{claude,agents}/` |
@@ -1143,6 +1147,8 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `resume/programs/<terminal>.json` | 1 (none: 1) | core → the same core, or one adopting the terminal | not read and not replaced: that run keeps its records in memory; the start sweep removes it once no record names the terminal | ladder |
 | `<default state dir>/hooks/<instance8>.json` | 1 (none: 1) | core → every instance of the user, of any build | counts as keeping every config dir while its `home` exists (every version keeps `home`); the same instance's older build does not write over it; that instance's own opt-out removes it, or keeps in it the dirs it could not change | ladder |
 | `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |
+| `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
+| `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
 | `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 

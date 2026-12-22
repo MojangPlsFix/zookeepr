@@ -176,6 +176,13 @@ impl Driver {
                     .collect();
                 sections
             });
+            let (error_rows, unseen) = r.errors_shown(cx);
+            let error_rows = error_rows.map(|rows| {
+                let row = |row: &crate::vm::errors::Row| {
+                    json!({"message": row.message, "crash": row.crash, "detail": row.detail, "report": row.report})
+                };
+                rows.iter().map(row).collect::<Vec<Value>>()
+            });
             let dialog = r.dialog(cx).map(|d| {
                 json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
                        "alternate": d.alternate.as_ref().map(|a| a.label.clone())})
@@ -252,6 +259,7 @@ impl Driver {
                 "zoom": {"terminal": r.zoom().terminal.step(), "ui": r.zoom().ui.step()},
                 "dialog": dialog,
                 "skills": skills,
+                "errors": {"unseen": unseen, "rows": error_rows},
                 "notice": notice,
                 "usage": usage,
                 "update": update,

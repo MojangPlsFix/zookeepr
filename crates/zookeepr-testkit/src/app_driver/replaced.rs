@@ -1,4 +1,4 @@
-//! An app that starts another in its place on its own control channel and quits: the app's own update (E2E-35).
+//! An app that starts another in its place on its own control channel and quits: the app's own update (E2E-36).
 
 use std::time::Instant;
 

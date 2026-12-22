@@ -2,8 +2,8 @@
 //! button and the card, and "Update now" up to the restart. The decisions are `vm::update`; the check, the download and
 //! the installer run on threads of their own (`update_sys`) and report here.
 //!
-//! Between two checks one timer sleeps for the whole day (D15); a window that gains focus catches up on a failed one. An instance with its own `ZOOKEEPR_HOME` has none of
-//! this unless a test server is configured (`Source::of`).
+//! Between two checks one timer sleeps for the whole day (D15); a window that gains focus catches up on a failed one.
+//! An instance with its own `ZOOKEEPR_HOME` has none of this unless a test server is configured (`Source::of`).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,11 +13,12 @@ use gpui::{App, AppContext as _, BorrowAppContext as _, ClipboardItem, Context, 
 use zookeepr_proto::release::{Answer, Source, Version};
 
 use super::{RootEvent, RootView, Toasts};
+use crate::ui::rail::usage_button_height;
 use crate::ui::tray::Mailbox;
 use crate::ui::update_card::{CardEvent, UpdateCard};
 use crate::ui::window::{AppConfig, native_launch, state_dir};
 use crate::update_sys;
-use crate::vm::rail::{BUTTON, RailModel, Stop, UpdateButton};
+use crate::vm::rail::{BUTTON, Stop, UpdateButton};
 use crate::vm::update::{Action, CHECK_EVERY_MS, COMMAND, TITLE, TOAST_BODY, Updates};
 use crate::vm::usage::on_trigger;
 
@@ -64,7 +65,7 @@ pub fn follow_updates(root: &Entity<RootView>, cx: &mut App) {
     let dir: Arc<Path> = state.join(update_sys::DIR).into();
     let failure = update_sys::take_failure(&dir);
     if let Some(why) = &failure {
-        tracing::error!("the update failed: {why}");
+        tracing::error!(shown = true, detail = why, "the update failed");
     }
     let at = update_sys::installation();
     let replaceable = at.is_some();
@@ -210,7 +211,7 @@ impl RootView {
             }
             Event::Stepped(done) => {
                 if let Err(why) = &done {
-                    tracing::error!("the update failed: {why}");
+                    tracing::error!(shown = true, detail = why, "the update failed");
                 }
                 let installed = *updates.vm.stage() == crate::vm::update::Stage::Installing;
                 if updates.vm.stepped(done) {
@@ -242,10 +243,11 @@ impl RootView {
 
     /// What the rail, the card and `ui.json` show of the state.
     fn updates_changed(&mut self, cx: &mut Context<Self>) {
+        let bottom = self.update_inset(cx);
         let Some(updates) = self.updates.as_mut() else { return };
         match (updates.vm.card(), &updates.card) {
             (Some(card), Some(open)) => {
-                open.view.update(cx, |view, cx| view.update(card, cx));
+                open.view.update(cx, |view, cx| view.update(card, bottom, cx));
                 // Whatever it says is on screen.
                 updates.vm.card_opened();
             }
@@ -258,6 +260,20 @@ impl RootView {
         }
         self.refresh_rail(cx);
         cx.notify();
+    }
+
+    /// The card stands beside its button, which the count of new errors moves up.
+    pub(super) fn place_update_card(&self, cx: &mut Context<Self>) {
+        if let Some(view) = self.update_card() {
+            let bottom = self.update_inset(cx);
+            view.update(cx, |view, cx| view.place(bottom, cx));
+        }
+    }
+
+    fn update_inset(&self, cx: &gpui::App) -> f32 {
+        self.session.as_ref().map_or(0.0, |s| {
+            s.rail.read(cx).model().update_bottom_inset(usage_button_height(cx))
+        })
     }
 
     /// The rail's update button.
@@ -278,12 +294,13 @@ impl RootView {
     }
 
     fn open_update(&mut self, cx: &mut Context<Self>) {
+        let bottom = self.update_inset(cx);
         let (Some(updates), Some(handle)) = (self.updates.as_mut(), self.window) else {
             return;
         };
         let Some(card) = updates.vm.card() else { return };
         updates.vm.card_opened();
-        let view = cx.new(|cx| UpdateCard::new(card, cx));
+        let view = cx.new(|cx| UpdateCard::new(card, bottom, cx));
         let events = cx.subscribe(&view, move |_, _, event: &CardEvent, cx| {
             let (root, event) = (cx.weak_entity(), *event);
             cx.defer(move |cx| {
@@ -325,7 +342,7 @@ impl RootView {
                 // A press on the button closes the card by its own click.
                 let at = (f32::from(at.x), f32::from(at.y));
                 let height = f32::from(window.viewport_size().height);
-                if !on_trigger(at, height, [RailModel::UPDATE_BOTTOM_INSET], BUTTON) {
+                if !on_trigger(at, height, [self.update_inset(cx)], BUTTON) {
                     self.close_update(window, cx);
                 }
             }
