@@ -650,8 +650,10 @@ impl Instance {
 
     /// Graceful stop, then the leftovers: waits for them to exit, kills what remains. Returns what was killed.
     fn cleanup(&self) -> Vec<ProcInfo> {
-        // A PTY holder outlives a killed core: `core stop` starts a core that adopts and stops its terminals.
-        if self.home.daemon_lock_held() || self.home.holder_records() {
+        // Of a core the test killed only its PTY holders are left.
+        if !self.home.daemon_lock_held() {
+            self.home.kill_holders();
+        } else {
             let _ = self.cli().args(["core", "stop"]).deadline(STOP_DEADLINE).try_run();
             let start = Instant::now();
             while self.home.daemon_lock_held() && start.elapsed() < STOP_DEADLINE {
