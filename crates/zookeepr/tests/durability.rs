@@ -13,8 +13,9 @@ use zookeepr_testkit::{DaemonHandle, Instance, InstanceBuilder, PATIENCE, TestAp
 
 /// Past the crash-loop window (D41), so a kill of this test never puts the next core in safe mode.
 const APART: Duration = Duration::from_secs(6 * 60);
-/// `kill -9` rounds (AC-PERSIST-14).
-const ROUNDS: usize = 50;
+/// `kill -9` rounds (AC-PERSIST-14): 50, shared by homes that run side by side.
+const HOMES: usize = 5;
+const ROUNDS: usize = 10;
 
 fn builder() -> InstanceBuilder {
     Instance::builder().virtual_clock()
@@ -45,12 +46,25 @@ fn state(inst: &Instance, id: &str) -> Option<String> {
     record(inst, id).map(|r| r["state"]["type"].as_str().expect("state").to_owned())
 }
 
+/// Runs `rounds` in every home at once.
+fn in_every_home(rounds: fn()) {
+    std::thread::scope(|scope| {
+        for _ in 0..HOMES {
+            scope.spawn(rounds);
+        }
+    });
+}
+
 fn blocker(inst: &Instance) -> String {
     inst.helper("zk-test-block").to_string_lossy().into_owned()
 }
 
 #[test]
 fn a_new_terminal_survives_a_kill_right_after_the_reply() {
+    in_every_home(new_then_kill);
+}
+
+fn new_then_kill() {
     // AC-PERSIST-14. The next core reconciles the running record it finds without a holder to `lost` and queues
     // its resume at once; held before the launch, the record stays `pending`, the state only that queue makes.
     let inst = builder().bootstrap_env("ZOOKEEPR_TEST_HOLD", "resume.spawn").build();
@@ -74,6 +88,10 @@ fn a_new_terminal_survives_a_kill_right_after_the_reply() {
 
 #[test]
 fn a_closed_terminal_stays_gone_after_a_kill_right_after_the_reply() {
+    in_every_home(close_then_kill);
+}
+
+fn close_then_kill() {
     // AC-PERSIST-14.
     let inst = builder().build();
     let block = blocker(&inst);
