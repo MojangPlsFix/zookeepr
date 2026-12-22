@@ -519,6 +519,13 @@ criteria and mockup with it.
 - [ ] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
   The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
   with the same cleaning. The status glyph and the close button keep their own tooltips.
+- [ ] **Scroll the terminal with the keyboard** (user, from the research of 2026-12-22). `Ctrl+Shift+PageUp`/`PageDown` by a
+  page, `Ctrl+Shift+Home`/`End` to the top and bottom; "Previous prompt" and "Next prompt" in the palette. The wrapper has
+  it (`zookeepr-vt` `Scroll`), the app uses only the wheel. The chords can be rebound for programs that read them.
+- [ ] **Mark as unread** (user, same). An action on an agent whose last turn is done or failed: it returns to Attention and
+  stays there until its tab is left and entered again. The daemon keeps it beside "seen" (D39).
+- [ ] **Quiet helpers** (user, same). `zookeepr agent spawn --quiet`: no notification when that agent is done, still one when
+  it is blocked or failed; Attention and Agents show it as before. The skill guide tells agents when to use it.
 - [ ] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
   like Agent skills, with every key of `config.toml` in sections, its default and a reset. It also leads to the
   config file, Agent skills and the logs folder. `config.toml` stays the only store and can still be edited by hand:
@@ -622,6 +629,15 @@ criteria and mockup with it.
   - A setting: ask (default), always update, never.
 - [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
   them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
+
+### Later, after alpha 4 (user, 2026-12-22)
+
+- [ ] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
+  plain URLs, also across wrapped rows, `http` and `https` only. Moves "plain-URL detection" out of "Deferred past v1".
+- [ ] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
+  (libghostty-vt's search, in the bindings but not wrapped yet). Its key is chosen with the search on top.
+
+Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 
 ### Phase 2 after alpha: new features
 
