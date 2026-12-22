@@ -467,7 +467,7 @@ fn perform(
             true
         }
         Action::Stop { reply: response, kind } => {
-            let sent = reply(queue, response);
+            let sent = reply(queue, shared.before_stop(kind, response));
             shared.request_stop(kind);
             sent
         }

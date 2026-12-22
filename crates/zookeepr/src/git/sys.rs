@@ -164,6 +164,10 @@ fn statuses(run: &Runner, worktrees: Vec<String>, untracked: Untracked, batch: &
 fn batched(run: &Runner, root: &str, untracked: Untracked, known: usize) -> Result<(Batch, Vec<Duration>), ExecError> {
     let out = run(script::batch_request(root, untracked, known))?;
     let (mut batch, mut times) = script::parse_batch_output(out.stdout.as_bytes());
+    // A shell that did not finish may have stopped anywhere in the listing, a record's end included.
+    if out.code != Some(0) {
+        batch.worktrees = None;
+    }
     let missed = refresh::reconcile(&mut batch);
     statuses(run, missed, untracked, &mut batch, &mut times);
     Ok((batch, times))

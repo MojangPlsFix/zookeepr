@@ -513,13 +513,9 @@ impl Server {
         self.shared.projects.lock().take()
     }
 
-    /// Closes admission: from now on every request is answered `busy` and no program starts (one under way has
-    /// started when this returns, so the hang-up ends it).
+    /// Closes admission (`Shared::close_admission`).
     pub fn close_admission(&self) {
-        self.shared.hub.close_admission();
-        self.shared.git.stop();
-        self.shared.terminals.close_starts();
-        self.shared.resumer.close();
+        self.shared.close_admission();
     }
 
     /// Updates the live-terminal and pending counts that `core.status`, `restart_if_idle` and idle exit see.

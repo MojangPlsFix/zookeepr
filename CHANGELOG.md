@@ -31,6 +31,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   files as they are: the core does not start on a newer `workspace.json` or `core.json`, the app does not save over a
   newer `ui.json`, and opting out of the session hooks keeps them while a newer build still uses them.
 - State files of an older version are migrated by the app as by the core, instead of being set aside as damaged.
+- A list of worktrees that git did not finish printing (too long, or cut short) is no longer applied: it could drop
+  worktrees that still exist and close their terminals.
+- `core stop` answers only once the terminals are recorded as stopped: a core that died right after the answer could
+  bring them back at the next start.
 
 ## [0.1.0-alpha.2] - 2026-12-21
 

@@ -615,6 +615,8 @@ pub fn run() -> i32 {
     server.holds().before_signals();
     term.arm(server.stop_handle(), |stop| stop.request(StopKind::Signal));
     let kind = server.wait_stop();
+    #[cfg(feature = "test-hooks")]
+    server.holds().before_drain();
     tracing::info!(?kind, "core serve draining");
     // `bind` set it; the committed record is the same either way.
     let core_file = io

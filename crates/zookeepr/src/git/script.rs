@@ -27,10 +27,11 @@ pub const REFS_FORMAT: &str =
 /// The batch, run as `sh -s -- <root> <normal|no>`. Every git reads `/dev/null`, never the script on stdin.
 /// Sections: `L` listing (absent when G3 failed), `R` refs (followed by `F` `R` when G4 failed), then per
 /// listed worktree `S<path>` status and `T<path>` the `/proc/uptime` lines read around it. Only builtins between
-/// the git calls, and the listing's subshell `exec`s git, so every git is a direct child of this one shell.
+/// the git calls, and the listing's subshell `exec`s git, so every git is a direct child of this one shell. `$()`
+/// drops the listing's trailing newlines; `L` gets git's final empty line back.
 pub const BATCH_SCRIPT: &str = r#"root=$1 u=$2
 if l=$(exec git -C "$root" worktree list --porcelain </dev/null); then
-printf '\036L\0%s\n' "$l"
+printf '\036L\0%s\n\n' "$l"
 printf '\036R\0'
 git -C "$root" for-each-ref '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)' refs/heads refs/remotes/origin </dev/null || printf '\036FR\0'
 fi

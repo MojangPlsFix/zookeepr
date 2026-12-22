@@ -12,6 +12,9 @@
 //! - `SHIM_FAIL=<file>` (relative to `$ZOOKEEPR_HOME`): while `<file>` exists, an invocation whose arguments
 //!   contain the file's first line (any invocation when it is empty) prints `fatal: git-shim: forced failure` and
 //!   exits 128 without running git.
+//! - `SHIM_BLOAT=<file>` (relative to `$ZOOKEEPR_HOME`): while `<file>` exists, an invocation whose arguments
+//!   contain the file's first line has a record of [`BLOAT`] bytes put after the first record of its output (the
+//!   main checkout of a worktree listing), so that the output passes the core's cap and is cut inside it.
 //! - `SHIM_GIT_CONFIG=<file>` (relative to `$ZOOKEEPR_HOME`): the real git runs with
 //!   `GIT_CONFIG_GLOBAL=$ZOOKEEPR_HOME/<file>`, the fixture's isolated global config (testing/E2E.md §2.3), which a
 //!   bootstrap entry cannot name before `<h>` exists.
@@ -23,6 +26,9 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
+
+/// Above the core's cap for one git output.
+const BLOAT: usize = 9 * 1024 * 1024;
 
 fn now_ns() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())
@@ -69,6 +75,17 @@ fn forced_failure(args: &[String]) -> bool {
     mode_file("SHIM_FAIL").is_some_and(|lines| picks(lines.first(), args))
 }
 
+/// Runs `git` to completion and writes its output with the `SHIM_BLOAT` record after the first one.
+fn bloated(git: &mut Command) -> std::io::Result<i32> {
+    let out = git.stderr(std::process::Stdio::inherit()).output()?;
+    let first = out.stdout.windows(2).position(|w| w == b"\n\n").map_or(0, |i| i + 2);
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(&out.stdout[..first])?;
+    write!(stdout, "worktree /shim-bloat\nfiller {}\n\n", "x".repeat(BLOAT))?;
+    stdout.write_all(&out.stdout[first..])?;
+    Ok(out.status.code().unwrap_or(128))
+}
+
 /// The pipe `SHIM_GATE` holds this invocation on, if any.
 fn gate(args: &[String]) -> Option<String> {
     let lines = mode_file("SHIM_GATE")?;
@@ -110,8 +127,14 @@ fn run(args: &[OsString], text: &[String]) -> i32 {
     if let (Some(home), Some(file)) = (var("ZOOKEEPR_HOME"), var("SHIM_GIT_CONFIG")) {
         git.env("GIT_CONFIG_GLOBAL", PathBuf::from(home).join(file));
     }
-    match git.args(args).status() {
-        Ok(status) => status.code().unwrap_or(128),
+    git.args(args);
+    let code = if mode_file("SHIM_BLOAT").is_some_and(|lines| picks(lines.first(), text)) {
+        bloated(&mut git)
+    } else {
+        git.status().map(|status| status.code().unwrap_or(128))
+    };
+    match code {
+        Ok(code) => code,
         Err(err) => {
             eprintln!("git-shim: cannot run the real git: {err}");
             127
