@@ -445,6 +445,23 @@ fn ac_usage_01_popover_bottom_follows_its_trigger() {
         Some(base + h + 3.0 + GAP)
     );
     assert_eq!(model.usage_bottom_inset(Provider::Copilot, h), None);
+    // The count of new errors stands between the usage and the gear.
+    let errors = RailModel { errors: 3, ..model };
+    assert_eq!(errors.usage_bottom_inset(Provider::Codex, h), Some(base + h + GAP));
+    assert_eq!(
+        errors.usage_bottom_inset(Provider::Claude, h),
+        Some(base + 2.0 * (h + GAP))
+    );
+}
+
+/// AC-ERR-05: the count is a stop above the gear, and only while there is one.
+#[test]
+fn the_error_count_stands_above_the_gear() {
+    let model = with_usage();
+    assert!(!model.stops().contains(&Stop::Errors));
+    let errors = RailModel { errors: 1, ..model };
+    assert!(errors.stops().ends_with(&[Stop::Errors, Stop::Config]));
+    assert_eq!(Stop::Errors.action(), RailAction::OpenErrors);
 }
 
 #[test]

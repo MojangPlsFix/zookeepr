@@ -26,7 +26,7 @@ fn fake_bridge() -> Launch {
 fn bridge_stderr_lines_reach_app_log_with_their_env() {
     let state = std::env::temp_dir().join(format!("zk-app-log-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&state);
-    applog::init(&state).expect("init app.log");
+    applog::init(&state, None).expect("init app.log");
     tracing::info!("app-log-sentinel");
 
     let inbox = Inbox::default();

@@ -21,6 +21,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/store/**/*.rs",     # recovery table, migration ladder, debounce, publish sequencing
   "crates/zookeepr/src/env/**/*.rs",       # shell detection, terminal env, shell integration decisions
   "crates/zookeepr/src/exec/**/*.rs",      # subprocess runner: output cap/truncation, permit gate, poll schedule
+  "crates/zookeepr/src/errors/**/*.rs",    # kept errors: their files and the log around them (mod.rs is IO, excluded)
   "crates/zookeepr/src/log.rs",            # log rotation and filter decisions
   "crates/zookeepr/src/serving.rs",        # the terminals' `zookeepr`: publish, pointer, hand-over, what GC keeps
   "crates/zookeepr/src/layout/**/*.rs",    # instance layout, socket path resolution and length rules
@@ -38,6 +39,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
+  "crates/zookeepr-app/src/signal.rs",     # a change told from another thread to the UI thread
   "crates/zookeepr-app/src/icons.rs",      # chrome icon assets and font-outline SVG export (pinned by unit tests)
   "crates/zookeepr-app/src/conn/**/*.rs",  # client engine: per-environment protocol state, attach streams, frame decoding, pasted paths (IO shell functions in exclude_re)
 ]
@@ -50,6 +52,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/pty/windows/**",   # platform syscalls (ConPTY load, foreground process, user environment)
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
+  "crates/zookeepr/src/errors/mod.rs",     # IO shell: the log layer, the daemon's service; decisions live in zookeepr-proto
   "crates/zookeepr/src/ipc/client.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/term_ops.rs", # IO shell; decisions live in term/control.rs
   "crates/zookeepr/src/ipc/agent_verbs.rs", # IO shell: `agent list|send|output|wait` gather facts and block on the pulse; decisions live in agent/rows.rs and agent/wait.rs
@@ -107,6 +110,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font data and licence table
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
+  "crates/zookeepr-app/src/errors.rs",     # IO shell: the app's kept errors (log layer, file, run note); decisions in zookeepr-proto and vm/errors.rs
+  "crates/zookeepr-app/src/run_sys.rs",    # platform reads: the login or boot the app runs in
   "crates/zookeepr-app/src/open_path.rs",  # file manager spawn IO shell; decision in reveal_plan.rs
   "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs
   "crates/zookeepr-app/src/e2e_control/**",    # its query snapshot (IO shell over the app state)

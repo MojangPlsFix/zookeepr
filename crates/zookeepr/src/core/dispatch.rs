@@ -22,6 +22,7 @@ use zookeepr_proto::agent::{
     AgentSpawn, AgentWait, SessionReport,
 };
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::mgmt::{
     CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreStatusParams, CoreStopParams, CoreStopResult,
@@ -40,9 +41,7 @@ use zookeepr_proto::terminal::{
     TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
 };
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
-use zookeepr_proto::worktree::{
-    WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
-};
+use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches};
 
 use crate::core::app::{self, AppConn};
 use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
@@ -61,7 +60,9 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 pub const TEST_CLOCK: &str = "test.clock";
 
 mod admission;
+mod errors;
 mod known;
+mod long;
 mod replies;
 mod report;
 mod setup;
@@ -69,6 +70,8 @@ mod term_update;
 mod usage;
 mod workspace;
 pub use admission::Admission;
+pub use errors::ErrorsOp;
+pub use long::LongOp;
 pub use replies::*;
 pub use setup::SetupOp;
 pub use term_update::*;
@@ -193,10 +196,13 @@ pub enum Method {
     UsageRefresh,
     UsageClaudeStatusline,
     AgentReportSession,
+    ErrorsList,
+    ErrorsClear,
+    ErrorsApp,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 57] = [
+pub const METHODS: [(&str, Method); 60] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -254,6 +260,9 @@ pub const METHODS: [(&str, Method); 57] = [
     (USAGE_REFRESH, Method::UsageRefresh),
     (USAGE_CLAUDE_STATUSLINE, Method::UsageClaudeStatusline),
     (AGENT_REPORT_SESSION, Method::AgentReportSession),
+    (ERRORS_LIST, Method::ErrorsList),
+    (ERRORS_CLEAR, Method::ErrorsClear),
+    (ERRORS_APP, Method::ErrorsApp),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -420,32 +429,6 @@ impl ProjectOp {
     }
 }
 
-/// A long operation (PLAN §Requests): answered with an op id at once, its result later on the same request id.
-/// `caller` is the connection's `hello` caller (the default project, `caller_inside`); `by` records the agent
-/// terminal a create starts (M3.A12).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LongOp {
-    WorktreeCreate {
-        params: WorktreeCreate,
-        caller: Caller,
-        by: Creator,
-    },
-    WorktreeRemove {
-        params: WorktreeRemove,
-        caller: Caller,
-    },
-}
-
-impl LongOp {
-    /// The wire method.
-    pub fn method(&self) -> &'static str {
-        match self {
-            LongOp::WorktreeCreate { .. } => WORKTREE_CREATE,
-            LongOp::WorktreeRemove { .. } => WORKTREE_REMOVE,
-        }
-    }
-}
-
 /// What the IO shell does with a decided message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -544,6 +527,11 @@ pub enum Action {
     SessionReport {
         id: u64,
         report: SessionReport,
+    },
+    /// Perform `op` on the kept errors off the connection and answer request `id`.
+    Errors {
+        id: u64,
+        op: ErrorsOp,
     },
     /// A protocol error: close this connection only.
     Close(String),
@@ -774,23 +762,8 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::GroupRename => project(req, |p| ProjectOp::GroupRename(p, caller(conn))),
         Method::GroupRemove => project(req, |p| ProjectOp::GroupRemove(p, caller(conn))),
         Method::WorktreeBranches => project(req, ProjectOp::WorktreeBranches),
-        Method::WorktreeCreate | Method::WorktreeRemove => {
-            let caller = caller(conn);
-            let op = if method == Method::WorktreeCreate {
-                req.params::<WorktreeCreate>().map(|params| LongOp::WorktreeCreate {
-                    params,
-                    caller,
-                    by: conn.creator(),
-                })
-            } else {
-                req.params::<WorktreeRemove>()
-                    .map(|params| LongOp::WorktreeRemove { params, caller })
-            };
-            match op {
-                Ok(op) => Action::Long { id: req.id, op },
-                Err(err) => send(req.id, Err(err)),
-            }
-        }
+        Method::WorktreeCreate | Method::WorktreeRemove => long::on_request(method, conn, req),
+        Method::ErrorsList | Method::ErrorsClear | Method::ErrorsApp => errors::on_request(method, req),
         Method::OpResult => match req.params::<OpResultParams>() {
             Ok(params) => Action::OpResult {
                 id: req.id,

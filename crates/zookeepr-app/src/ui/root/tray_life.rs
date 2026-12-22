@@ -10,7 +10,7 @@ use super::session::Focus;
 
 use super::{
     CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
-    RootView, TabsEvent, Update, ViewInput, record_stop, view_for,
+    RootView, TabsEvent, Update, ViewInput, view_for,
 };
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
@@ -126,6 +126,7 @@ impl RootView {
         self.lists.jump.cancel();
         self.dialog = None;
         self.settings = None;
+        self.errors.close();
         self.drop_edit_modal();
         self.leaving.clear();
         if let Some(s) = self.session.as_mut() {
@@ -201,6 +202,7 @@ impl RootView {
                 let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
                 s.envs[env].resync(grid);
                 self.push_hidden_views();
+                self.send_app_errors(Some(env));
                 self.read_setup(env);
                 self.refresh_rail(cx);
             }
@@ -229,7 +231,7 @@ impl RootView {
                 }
                 self.refresh_rail(cx);
             }
-            Update::Stopped(result) => record_stop(s, env, result, cx),
+            Update::Stopped(result) => self.record_stop(env, result, cx),
             // What it names is shown once the window it asks for is bound.
             Update::Activate(target) => {
                 self.lists.focus_jump = Some(Focus::activate(env, target));
@@ -239,7 +241,8 @@ impl RootView {
                 self.lists.focus_jump = Some(Focus::requested(env, target));
                 cx.emit(RootEvent::ShowWindow);
             }
-            Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            Update::Errors(errors) => self.env_errors(env, errors, cx),
+            Update::ErrorsCleared => self.clear_app_errors(cx),
             // Tray-only nothing is watched: every toast the vm allows is raised (AC-NOTIF-08).
             update @ (Update::Notify(_) | Update::Attention(_)) => self.raise_toast(env, &update, false, cx),
             _ => {}

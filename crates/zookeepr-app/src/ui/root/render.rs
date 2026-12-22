@@ -567,6 +567,7 @@ impl RootView {
         if let Some(skills) = &self.skills {
             row = row.child(skills.clone());
         }
+        row = row.children(self.errors.view().cloned());
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }

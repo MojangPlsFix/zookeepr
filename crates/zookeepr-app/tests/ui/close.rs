@@ -153,6 +153,7 @@ fn envs() -> Vec<EnvButton> {
         notes: Default::default(),
         usage: Vec::new(),
         search: None,
+        errors: 0,
     })
     .envs
 }

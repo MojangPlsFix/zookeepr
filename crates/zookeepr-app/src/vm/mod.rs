@@ -20,6 +20,7 @@ pub mod e2e_control;
 pub mod edit;
 pub mod env_chooser;
 pub mod env_snapshot;
+pub mod errors;
 pub mod filter;
 pub mod frame_rate;
 pub mod grid_ops;

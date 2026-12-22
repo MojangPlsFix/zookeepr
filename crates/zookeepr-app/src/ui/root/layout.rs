@@ -278,7 +278,7 @@ impl RootView {
         let now = self.clock.unix_secs();
         match store.save(&self.ui, now) {
             Ok(()) => self.saved = self.ui.clone(),
-            Err(e) => eprintln!("zookeepr-app: {}: {e}", store.file().display()),
+            Err(error) => tracing::error!(%error, "the window state was not saved"),
         }
     }
 }

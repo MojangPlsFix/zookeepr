@@ -271,6 +271,7 @@ fn a_broken_file_leaves_nothing_to_change() {
             "settings.close",
             "settings.link:config.open",
             "settings.link:skills.open",
+            "settings.link:errors.open",
             "settings.link:logs.open"
         ]
     );
@@ -285,6 +286,7 @@ fn a_broken_file_leaves_nothing_to_change() {
         [
             ("Open config", Some(Act::Run("config.open"))),
             ("Agents", Some(Act::Run("skills.open"))),
+            ("Errors", Some(Act::Run("errors.open"))),
             ("Open logs folder", Some(Act::Run("logs.open"))),
         ]
     );

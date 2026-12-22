@@ -188,7 +188,7 @@ fn hsla(c: zookeepr_vt::Rgb) -> gpui::Hsla {
 
 fn report(result: Result<(), Error>) {
     if let Err(e) = result {
-        eprintln!("zookeepr-app: terminal: {e}");
+        tracing::error!(error = %e, "a terminal's output was not taken");
     }
 }
 

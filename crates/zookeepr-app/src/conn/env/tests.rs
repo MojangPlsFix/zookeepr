@@ -9,7 +9,7 @@ use zookeepr_proto::msg::{
 
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
-use crate::vm::remove::HideWorktree;
+use crate::vm::remove::{HideWorktree, NoticeKind};
 
 pub(super) fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     let spec = EnvSpec {
@@ -600,7 +600,8 @@ fn an_unconfirmed_close_is_unforced_and_a_busy_answer_comes_back() {
     assert_eq!(close(&mut c, guard), [Update::CloseRefused("t_1".into())]);
     // A core that is stopping is `busy` too: nothing works in the tab because of it.
     for code in [ErrorCode::Busy, ErrorCode::Internal] {
-        assert_eq!(close(&mut c, ErrorBody::new(code, "no")), [Update::Failed("no".into())]);
+        let notice = Notice::new(NoticeKind::Error, "Could not close the tab: no".into());
+        assert_eq!(close(&mut c, ErrorBody::new(code, "no")), [Update::Refused(notice)]);
     }
 }
 
@@ -882,8 +883,5 @@ fn hide_checks_programs_then_hides_and_shows_again() {
     );
     assert!(c.hide_worktree("w_00000009", "login-fix", true, true));
     let req = last_request(&rx);
-    assert!(matches!(
-        &c.on_item(link, ok(req.id, json!(null)), 6)[..],
-        [Update::Failed(_)]
-    ));
+    assert_eq!(c.on_item(link, ok(req.id, json!(null)), 6), []);
 }

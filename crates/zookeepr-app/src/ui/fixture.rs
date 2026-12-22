@@ -3,6 +3,7 @@
 //! Opens the app's root view in a 1280×800 window with nothing persisted. `s-first-frame` stays in the
 //! pre-snapshot state (the all-`bg` first frame, AC-TOK-16); every other scenario shows the layout. FakeCore and
 //! the fixture data join it with the app's transport seam.
+#![expect(clippy::print_stderr, reason = "a development command, which keeps no log")]
 
 use gpui::{App, AppContext as _, Bounds, SharedString, WindowBounds, WindowOptions, px, size};
 

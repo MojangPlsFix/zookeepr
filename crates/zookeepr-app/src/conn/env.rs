@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::error::ErrorCode;
+use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Role, Welcome};
 use zookeepr_proto::ids::TerminalId;
@@ -58,12 +59,18 @@ pub const WORKTREE_CREATE: &str = "worktree.create";
 pub const PROJECT_REMOVE: &str = "project.remove";
 /// `worktree.hide`.
 pub const WORKTREE_HIDE: &str = "worktree.hide";
+/// `terminal.update {id, title?, order?}`: the tab strip's rename and move.
+pub const TERMINAL_UPDATE: &str = "terminal.update";
+/// `terminal.update` ids start here, apart from the connection's own request ids: only a refusal is heard.
+pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod exited;
 mod features;
 mod incoming;
+mod kept;
 mod lenient;
 mod projects;
+mod refusal;
 mod setup;
 
 /// What an environment is and how to reach it.
@@ -165,8 +172,10 @@ enum Pending {
     PutFile {
         terminal: String,
     },
-    /// The result is not used; an error is reported.
-    Fire,
+    /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
+    Errors,
+    /// The named method, whose result is not used.
+    Fire(&'static str),
 }
 
 /// What changed, for the root view.
@@ -294,8 +303,12 @@ pub enum Update {
         terminal: String,
         result: Result<String, String>,
     },
-    /// A request failed; shown in the log only.
-    Failed(String),
+    /// What the user asked for was refused or failed; the notice says why.
+    Refused(Notice),
+    /// The core's kept errors.
+    Errors(Vec<KeptError>),
+    /// `zookeepr errors --clear` ran in this environment: the app's own errors go too.
+    ErrorsCleared,
 }
 
 /// One environment's connection.
@@ -455,7 +468,7 @@ impl EnvConn {
     /// harness's barrier).
     #[cfg(feature = "ui-test")]
     pub fn sync(&mut self) -> bool {
-        self.request(WORKTREE_LIST, json!({ "refresh": true }), Pending::Fire)
+        self.request(WORKTREE_LIST, json!({ "refresh": true }), Pending::Fire(WORKTREE_LIST))
     }
 
     /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).
@@ -526,7 +539,7 @@ impl EnvConn {
             });
         match spawned {
             Ok(_) => self.watchdog = Some(tx),
-            Err(err) => eprintln!("zookeepr-app: ERROR no connect deadline for {}: {err}", self.spec.id),
+            Err(err) => tracing::error!(%err, "a connection has no deadline"),
         }
     }
 
@@ -593,7 +606,11 @@ impl EnvConn {
     /// `terminal.close` as the user confirmed it (or for a program that ended): forced past the daemon's
     /// busy-agent guard (D44, AC-CLI-25). Kills the program and removes the tab.
     pub fn close_terminal(&mut self, id: &str) -> bool {
-        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": true }), Pending::Fire)
+        self.live_request(
+            TERMINAL_CLOSE,
+            json!({ "id": id, "force": true }),
+            Pending::Fire(TERMINAL_CLOSE),
+        )
     }
 
     /// An unconfirmed `terminal.close`: the daemon refuses it while the tab's agent is busy.
@@ -622,7 +639,7 @@ impl EnvConn {
 
     /// `terminal.resume {id}`: the terminal's program starts again; its record follows as an upsert.
     pub fn resume_terminal(&mut self, id: &str) -> bool {
-        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire)
+        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire(TERMINAL_RESUME))
     }
 
     /// `agent.spawn` of `harness` in `place` (the core's default without one): a new agent tab the app shows
@@ -662,7 +679,7 @@ impl EnvConn {
             return false;
         }
         self.state.set_update(None);
-        self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire)
+        self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire(CORE_RESTART))
     }
 
     /// `core.settings` with `settings` after a config reload; a core that is not connected gets them when it is.
@@ -676,7 +693,7 @@ impl EnvConn {
     fn send_settings(&mut self) {
         if let Some(settings) = &self.settings {
             let params = serde_json::to_value(settings).unwrap_or(Value::Null);
-            self.request(CORE_SETTINGS, params, Pending::Fire);
+            self.request(CORE_SETTINGS, params, Pending::Fire(CORE_SETTINGS));
         }
     }
 
@@ -695,7 +712,7 @@ impl EnvConn {
                     params[key] = Value::String(value);
                 }
             }
-            self.request(APP_VIEW, params, Pending::Fire);
+            self.request(APP_VIEW, params, Pending::Fire(APP_VIEW));
         }
     }
 
@@ -761,7 +778,7 @@ impl EnvConn {
         }
         self.display.grid = grid;
         let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-        self.live_request(DISPLAY_SET, display, Pending::Fire);
+        self.live_request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
     }
 
     /// A new connection is subscribed: the visible tab is attached again (its paint replaces the frozen mirror).

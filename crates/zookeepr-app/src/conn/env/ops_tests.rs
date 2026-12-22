@@ -5,6 +5,7 @@ use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
 use zookeepr_proto::worktree::WORKTREE_REMOVE;
 
 use super::*;
+use crate::vm::remove::NoticeKind;
 
 #[test]
 fn worktree_create_ends_on_op_done_or_the_final_reply_once() {
@@ -181,7 +182,10 @@ fn usage_follows_the_snapshot_and_events_and_reloads_are_answered() {
     }));
     assert_eq!(
         c.on_item(link, refused, 5),
-        [Update::Usage, Update::Failed("usage.refresh: off".into())]
+        [
+            Update::Usage,
+            Update::Refused(Notice::new(NoticeKind::Error, "Could not reload the usage: off".into()))
+        ]
     );
     assert_eq!((c.usage.answers(), c.usage.throttled().len()), (2, 0));
 }

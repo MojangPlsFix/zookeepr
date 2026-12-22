@@ -16,6 +16,7 @@ mod edit_modal;
 mod env_chooser;
 mod env_snapshot;
 mod env_switch;
+mod errors;
 mod filter;
 mod frames;
 mod grid;

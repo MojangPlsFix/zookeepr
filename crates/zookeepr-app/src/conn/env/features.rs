@@ -25,7 +25,11 @@ impl EnvConn {
 
     /// `agent.mark_unread {id}`; the core's `status` event moves the row. False without a live connection.
     pub fn mark_unread(&mut self, terminal: &str) -> bool {
-        self.live_request(AGENT_MARK_UNREAD, json!({ "id": terminal }), Pending::Fire)
+        self.live_request(
+            AGENT_MARK_UNREAD,
+            json!({ "id": terminal }),
+            Pending::Fire(AGENT_MARK_UNREAD),
+        )
     }
 
     /// `terminal.put_file {id, name, data}` of an image pasted into `terminal` (`data` already base64); the answer

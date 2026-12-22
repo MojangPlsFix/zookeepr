@@ -102,6 +102,15 @@ impl Rail {
         }
     }
 
+    /// Shows the count of new errors above the gear; none at 0.
+    pub fn set_errors(&mut self, errors: usize, cx: &mut Context<Self>) {
+        if self.model.errors != errors {
+            self.model.errors = errors;
+            self.sync_focus_handles(cx);
+            cx.notify();
+        }
+    }
+
     /// Moves keyboard focus to `stop`, e.g. back to `rail.config` when the settings page closes
     /// (AC-RAIL-15). False when the rail has no such button.
     pub fn focus_stop(&self, stop: &Stop, window: &mut Window, cx: &mut App) -> bool {
@@ -316,6 +325,27 @@ impl Rail {
             .collect()
     }
 
+    /// The count of new errors: the error glyph over its number, like a usage button.
+    fn errors_button(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let zoom = UiZoom::get(cx);
+        let line = px(zoom.scaled(NUMBER_LINE));
+        let number = div()
+            .flex_none()
+            .mt(px(USAGE_GAP))
+            .h(line)
+            .line_height(line)
+            .font(tabular_font(500))
+            .text_size(px(zoom.scaled(NUMBER_SIZE)))
+            .text_color(tone_color(Tone::Error))
+            .child(self.model.errors.to_string());
+        let content = vec![
+            Self::icon(Icon::Error, USAGE_ICON, Tone::Error, "rail.errors.icon".to_owned()),
+            ui_id(number, "rail.errors.count").into_any_element(),
+        ];
+        let size = (USAGE_BUTTON_WIDTH, usage_button_height(cx));
+        self.button(Stop::Errors, size, false, content, window, cx)
+    }
+
     fn simple_button(
         &self,
         stop: Stop,
@@ -339,6 +369,7 @@ impl Render for Rail {
             .search
             .is_some()
             .then(|| self.simple_button(Stop::Search, Icon::Search, false, window, cx));
+        let errors = (self.model.errors > 0).then(|| self.errors_button(window, cx));
         let config = self.simple_button(Stop::Config, Icon::Config, self.model.settings_open, window, cx);
 
         let group = || div().flex().flex_col().items_center();
@@ -347,7 +378,8 @@ impl Render for Rail {
             .children(search.map(|search| group().pb(px(GROUP_SPACING)).child(search)))
             .child(group().gap(px(GAP)).children(envs));
         let usage = (!usage.is_empty()).then(|| group().gap(px(GAP)).pb(px(GROUP_SPACING)).children(usage));
-        let bottom = group().children(usage).child(config);
+        let errors = errors.map(|errors| group().pb(px(GAP)).child(errors));
+        let bottom = group().children(usage).children(errors).child(config);
 
         div()
             .relative()

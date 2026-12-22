@@ -24,7 +24,7 @@ pub mod daemon;
 pub mod fs_list;
 pub mod hold;
 pub mod holder;
-mod hub;
+pub(crate) mod hub;
 pub mod keepalive;
 pub mod keeper;
 pub mod launch;

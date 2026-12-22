@@ -2,7 +2,7 @@
 //! completion, worktree create/remove/hide and project removal. The tree follows the core's events.
 
 use serde_json::{Value, json};
-use zookeepr_proto::model::Worktree;
+use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::TERMINAL_LIST;
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_REMOVE};
 
@@ -33,18 +33,26 @@ impl EnvConn {
 
     /// `project.update {id, order}`: moves a project in the user order (AC-TREE-17).
     pub fn update_project_order(&mut self, id: &str, order: u32) -> bool {
-        self.live_request(PROJECT_UPDATE, json!({ "id": id, "order": order }), Pending::Fire)
+        self.live_request(
+            PROJECT_UPDATE,
+            json!({ "id": id, "order": order }),
+            Pending::Fire(PROJECT_UPDATE),
+        )
     }
 
     /// `worktree.update {id, order}`: moves a linked worktree among its project's (AC-TREE-17).
     pub fn update_worktree_order(&mut self, id: &str, order: u32) -> bool {
-        self.live_request(WORKTREE_UPDATE, json!({ "id": id, "order": order }), Pending::Fire)
+        self.live_request(
+            WORKTREE_UPDATE,
+            json!({ "id": id, "order": order }),
+            Pending::Fire(WORKTREE_UPDATE),
+        )
     }
 
     /// An Edit modal's save (M2.U5): `project.rename`, `group.rename`, `group.create` or `worktree.rename` with
     /// the modal's params; the tree follows the core's events.
-    pub fn edit(&mut self, method: &str, params: Value) -> bool {
-        self.live_request(method, params, Pending::Fire)
+    pub fn edit(&mut self, method: &'static str, params: Value) -> bool {
+        self.live_request(method, params, Pending::Fire(method))
     }
 
     /// `worktree.branches {project}`: the answer comes as [`Update::Branches`], a refusal as
@@ -128,5 +136,30 @@ impl EnvConn {
     pub fn remove_project(&mut self, id: &str, name: &str) -> bool {
         let pending = Pending::ProjectRemove { name: name.to_owned() };
         self.live_request(PROJECT_REMOVE, json!({ "id": id }), pending)
+    }
+
+    pub(super) fn upsert_project(&mut self, view: ProjectView) {
+        self.projects.retain(|p| p.project.id != view.project.id);
+        self.projects.push(view);
+        self.projects.sort_by_key(|p| p.project.order);
+        self.sort_worktrees();
+    }
+
+    pub(super) fn upsert_worktree(&mut self, worktree: Worktree) {
+        match self.worktrees.iter_mut().find(|w| w.id == worktree.id) {
+            Some(slot) => *slot = worktree,
+            None => self.worktrees.push(worktree),
+        }
+        self.sort_worktrees();
+    }
+
+    /// Project order, then worktree order; worktrees of an unknown project last.
+    pub(super) fn sort_worktrees(&mut self) {
+        let projects = &self.projects;
+        let rank = |w: &Worktree| {
+            let project = projects.iter().position(|p| p.project.id == w.project);
+            (project.unwrap_or(usize::MAX), w.order)
+        };
+        self.worktrees.sort_by_key(rank);
     }
 }

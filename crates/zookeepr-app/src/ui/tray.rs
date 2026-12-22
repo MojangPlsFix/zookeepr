@@ -405,7 +405,7 @@ impl TrayApp {
                 });
             }
             Err(e) => {
-                eprintln!("zookeepr-app: cannot open the window: {e:#}");
+                tracing::error!(error = %format_args!("{e:#}"), "cannot open the window");
                 cx.update(|cx| cx.quit());
             }
         })
