@@ -258,6 +258,11 @@ mod tests {
             let (reason, command) = unix(file, own, "none").expect(file);
             assert!(reason.contains(file) && command.is_none(), "{file}: {reason}");
         }
+        // The distro's package manager owns none of these, although it is there.
+        for file in ["/usr/local/bin/omp", "/opt/claude/claude", "/srv/tools/pi"] {
+            let (_, command) = unix(file, false, "/usr/bin/pacman").expect(file);
+            assert_eq!(command, None, "{file}");
+        }
         for (file, name) in [
             ("/nix/store/abc-codex/bin/codex", "Nix"),
             ("/home/u/.local/share/mise/installs/codex/0.179.0/codex", "mise"),

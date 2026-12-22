@@ -64,6 +64,21 @@ mod unix {
         assert_eq!(look_at(home.path(), "echo soon").version, None);
     }
 
+    /// The install is judged by the file behind the link on `PATH`.
+    #[test]
+    fn a_link_into_a_package_managers_folder_is_its_install() {
+        let home = Scratch::new("managed");
+        let bin = home.path().join("Cellar/pi/1.0.0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        installed(&bin, "echo 1.0.0");
+        let link = home.path().join("pi");
+        std::os::unix::fs::symlink(bin.join("pi"), &link).unwrap();
+        let located = Located::at(Harness::Pi, &link, "/usr/bin:/bin");
+        let stop = AtomicBool::new(false);
+        let found = look(Harness::Pi, located, None, &place(home.path()), &stop);
+        assert_eq!(found.manual.unwrap().command.as_deref(), Some("brew upgrade pi"));
+    }
+
     #[test]
     fn an_updater_ends_with_its_last_lines() {
         let home = Scratch::new("updater");

@@ -124,13 +124,13 @@ mod tests {
         assert_eq!(file.next_ms("claude", &LATEST, 5), 0, "never asked");
         let release = version::find("2.1.355").unwrap();
         file.record("claude", &LATEST, Some(&release), 1_000);
-        assert_eq!(file.next_ms("claude", &LATEST, 1_000), 1_000 + DAY_MS);
+        assert_eq!(file.next_ms("claude", &LATEST, 1_000), 86_401_000);
         assert_eq!(latest(&file, &LATEST), Some(("2.1.355".to_owned(), 1_000)));
 
         let later = 1_000 + DAY_MS;
         file.record("claude", &LATEST, None, later);
         assert_eq!(latest(&file, &LATEST), Some(("2.1.355".to_owned(), 1_000)));
-        assert_eq!(file.next_ms("claude", &LATEST, later), later + RETRY_MS);
+        assert_eq!(file.next_ms("claude", &LATEST, later), later + 3_600_000);
         assert_eq!(file.next_ms("claude", &LATEST, later - 1), 0, "the clock was set back");
         assert_eq!(file.next_ms("codex", &LATEST, later), 0, "another harness");
     }

@@ -551,3 +551,13 @@ fn a_postponed_agent_frees_its_slot_and_returns() {
     sched.started(&id(1));
     assert!(sched.resuming().is_empty(), "it is not kept twice");
 }
+
+/// Only the postponed one leaves the hand of its launch round.
+#[test]
+fn postponing_one_shell_keeps_the_others_resuming() {
+    let mut sched = Sched::new(1);
+    sched.queue(ids(&[1, 2]), []);
+    assert_eq!(sched.due(0), ids(&[1, 2]));
+    sched.postpone(&id(1), 1_000, Lane::Shell);
+    assert_eq!(sched.resuming(), ids(&[2, 1]));
+}

@@ -219,13 +219,18 @@ mod tests {
         );
         assert_eq!(deadline_for(&call("agent.wait", json!({}))), Duration::from_secs(115));
         // The daemon runs one updater after the other, each at most 10 min.
-        for (params, minutes) in [
-            (json!({"harnesses": ["pi"]}), 10),
-            (json!({"harnesses": ["pi", "omp"]}), 20),
-            (json!({"all": true}), 40),
+        for (params, updates) in [
+            (json!({"harnesses": ["pi"]}), 1),
+            (json!({"harnesses": ["pi", "omp"]}), 2),
+            (
+                json!({"all": true}),
+                u64::try_from(crate::agent::harness::ALL.len()).unwrap(),
+            ),
         ] {
-            let deadline = deadline_for(&call("agent.update", params));
-            assert!(deadline > Duration::from_secs(minutes * 60), "{deadline:?}");
+            assert_eq!(
+                deadline_for(&call("agent.update", params)),
+                Duration::from_secs(45 + updates * 630)
+            );
         }
         assert_eq!(
             deadline_for(&call("agent.versions", json!({}))),

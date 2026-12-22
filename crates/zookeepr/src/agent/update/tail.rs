@@ -232,6 +232,10 @@ mod tests {
         );
         assert_eq!(lines("open /home/ada/.npmrc"), ["open ~/.npmrc"]);
         assert_eq!(lines(""), Vec::<String>::new());
+        // A home of `/` (a container's root) is no prefix to shorten.
+        let mut tail = Tail::default();
+        tail.push(b"open /etc/npmrc");
+        assert_eq!(tail.lines("/", &[]), ["open /etc/npmrc"]);
     }
 
     #[test]
@@ -276,8 +280,13 @@ mod tests {
 
         let mut tail = Tail::default();
         tail.push(&vec![b'q'; 3 * KEPT]);
-        assert_eq!(tail.kept.len(), KEPT);
+        assert_eq!(tail.kept.len(), 8192);
         assert_eq!(tail.lines("", &[]), Vec::<String>::new());
+
+        // What fits is whole, from its first word.
+        let mut tail = Tail::default();
+        tail.push(format!("first\n{}\n", " ".repeat(KEPT - 7)).as_bytes());
+        assert_eq!(tail.lines("", &[]), ["first"]);
 
         let wide = lines(&"word ".repeat(100));
         assert_eq!(wide[0].chars().count(), WIDTH);
