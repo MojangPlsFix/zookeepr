@@ -166,7 +166,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-20 · Bundled ConPTY is loaded by full path from the versioned dir
 - **Statement:** A daemon running from `<ZOOKEEPR_HOME>\core\<ver>-<hash8>\` spawns `cmd /c echo hi`. The loaded `conpty.dll` module path (`GetModuleFileNameW`) is `<versioned>\conpty\conpty.dll`, and the pseudoconsole host process image is `<versioned>\conpty\x64\OpenConsole.exe`. A decoy `conpty.dll` placed in the daemon's cwd and in a directory on `PATH` is not loaded. `core.status` `warnings` does not contain `conpty_inbox`.
 - **Verify:** windows (secondary: security, DLL planting)
-- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_conpty_jobs` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_conpty_jobs`; `crates/zookeepr/tests/conpty_passthrough.rs::conpty_is_loaded_by_full_path_past_decoys_in_the_cwd_and_on_path`
 - **Source:** D20; PLAN §PTY layer
 - **Milestone:** M1
 
