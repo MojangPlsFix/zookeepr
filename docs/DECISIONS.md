@@ -1309,3 +1309,6 @@ job blocks the release.
   - An install of root or a package manager is recognised from the resolved path and gets the command as text; when in
     doubt, text. (agent) That is outcome `manual` and not a failure (exit 0). When one update failed or was refused, the
     envelope is the error with the rows beside it in `result` (exit 1). New error code `update_failed`.
+- **The window buttons have no tooltips** **[user, 2026-12-23]** (amends R15 for `tabs.ctl:*`). Over maximize Windows opens
+  its snap layouts, and the tooltip lay on top of them. Minimize and close lose theirs too (agent), on Linux as well: the
+  three signs are known. The names stay for screen readers.

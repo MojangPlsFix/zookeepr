@@ -785,6 +785,29 @@ fn ac_tabs_19_c3_collapsed_golden() {
 }
 
 #[test]
+fn ac_tabs_07_caption_buttons_show_no_tooltip() {
+    case(
+        "ac_tabs_07_caption_buttons_show_no_tooltip",
+        Some("AC-TABS-07"),
+        "c3-main",
+        "interact",
+        || {
+            let mut opened = open("c3-main", c3_main());
+            let d = &mut opened.driver;
+            let mut tooltip_over = |id: &str| {
+                d.hover(id);
+                d.advance(Duration::from_millis(600));
+                d.capture().has_id("tooltip")
+            };
+            assert!(tooltip_over("tabs.add"), "the strip's own buttons keep theirs");
+            for id in ["tabs.ctl:min", "tabs.ctl:max", "tabs.ctl:close"] {
+                assert!(!tooltip_over(id), "{id}");
+            }
+        },
+    );
+}
+
+#[test]
 fn ac_tabs_28_hover_shows_the_whole_title_and_the_place() {
     case(
         "ac_tabs_28_hover_shows_the_whole_title_and_the_place",
