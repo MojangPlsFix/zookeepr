@@ -98,6 +98,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-go-to-session-message` | `c3-main` | M3 | `Ctrl+Shift+O`, query `token refresh`. |
 | `s-hidden-distro` | `c3-main` | M1 | `config.toml` `[environments] hidden = ["wsl:Arch"]`; fake WSL discovery also reports `docker-desktop` and `docker-desktop-data`. |
 | `s-config-reload` | `c3-main` | M1 | Config file rewritten with `[keys] "tab.new" = "Ctrl+Shift+Y"` and `hidden = ["wsl:Arch"]`; FakePlatform focus event; a second focus event with the file unchanged; file rewritten again and palette `Reload config`. |
+| `s-config-problem` | `c3-main` | M5 | `config.toml` with a wrong `font_size` and an unknown key. |
 | `s-new-worktree-from` | `f3-new-worktree` | M2 | Enter on `Create branch login-fix from…`. |
 | `s-new-worktree-shell` | `f3-new-worktree` | M2 | Enter on `Create branch login-fix from origin/main`; FakeCore answers `worktree.create` with the new worktree `w_login_fix`. |
 | `s-line-height` | `c3-main` | M1 | `config.toml` `[terminal] line_height = 1.2`. |
@@ -579,7 +580,18 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-STATE-23 | The update-pending banner (production pending-upgrade flow) follows the AC-STATE-20 layout. Split from AC-STATE-20. | `s-update-pending` | probe | R10, R17, D11, M5.D1 | M5 |
 | AC-STATE-24 | The add-project path prompt completes paths through `fs.complete`: typing a prefix lists the fake daemon's completions as palette rows. The text goes to the daemon as typed: an empty field, a plain name such as `test` and `~/…` are asked for unchanged (the daemon resolves them at its home, whose folders the empty field lists), and Enter submits the text unchanged. Split from AC-STATE-02. | `f3-empty` | interact | PLAN §Palette, PLAN §Wire methods `fs.complete`, M2.U2 | M2 |
 | AC-STATE-25 | A stopped environment's panel shows its cached tree (`pkgbuilds › main` in `s-wsl-stopped`) in `colors.muted` without git counters. Split from AC-STATE-06. | `s-wsl-stopped` | probe, unit | PLAN §States, D9, D42, M2.D2 | M2 |
-| AC-STATE-26 | Reload config on focus: when the window gains focus and the mtime of `config.toml` differs from the last load, the app reloads it; with an unchanged mtime a focus event reloads nothing; the palette action `Reload config` (id `config.reload`) reloads regardless. A reload applies changed `[keys]` (the new chord reaches its action and the palette chord labels follow, AC-PAL-07) and `[environments] hidden` (AC-RAIL-22) without a restart; an unparsable file keeps the previous settings in force (derived). | `s-config-reload` | interact, unit | PLAN §config, PLAN §Palette (`Reload config`), D29 | M1 |
+| AC-STATE-26 | Reload config on focus: when the window gains focus and the mtime of `config.toml` differs from the last load, the app reloads it; with an unchanged mtime a focus event reloads nothing; the palette action `Reload config` (id `config.reload`) reloads regardless. A reload applies changed `[keys]` (the new chord reaches its action and the palette chord labels follow, AC-PAL-07) and `[environments] hidden` (AC-RAIL-22) without a restart; an unparsable file keeps the previous settings in force (derived). (Saves while the window has focus: AC-CONFIG-04.) | `s-config-reload` | interact, unit | PLAN §config, PLAN §Palette (`Reload config`), D29 | M1 |
+
+### CONFIG · `config.toml` in the app
+
+| ID | Statement | Scenario | Verify | Source | Milestone |
+|---|---|---|---|---|---|
+| AC-CONFIG-01 | A problem in `config.toml` shows as `term.banner:config`, laid out as AC-STATE-20: `config.toml, line 2: font_size must be a number, not "big". Using 13. +1 more` with the actions `Open config` and `Dismiss`. Problems are a file that does not parse or cannot be read, a wrong value, an unknown key or section, and a shortcut that is none, not allowed (D29), of an unknown action or wanted by two actions. The first in file order that was not dismissed is named. The banner goes once the file is right; dismissed, it returns only for a different problem, or for the same one after it was fixed in between. | `s-config-problem` | unit, probe, interact | User decisions 2026-12-22, D52 | M5 |
+| AC-CONFIG-02 | A wrong value falls back alone, to the value in force before (at the app's start: the default), and every other key of the file applies. A key takes the values of `vm::config::keys`; a new key without an entry there fails a test. Only a file that does not parse keeps every setting. | `s-config-problem` | unit | User decisions 2026-12-22 | M5 |
+| AC-CONFIG-03 | A file that cannot be used at the app's start: no connect sends `core.settings` (the cores keep their last ones) and start at login is left as it is; once fixed, all of it applies as if new. | `s-config-problem` | unit, interact | User decisions 2026-12-22, D9 | M5 |
+| AC-CONFIG-04 | While a window is open, a save of `config.toml` applies without a focus change: written in place, in halves, by rename, or behind a symbolic link (also one that is pointed elsewhere). A file that is gone or empty is left for the next focus. No timer runs while the file rests, and tray-only nothing is watched. | `s-config-reload` | unit, interact | User decisions 2026-12-22, D15 | M5 |
+| AC-CONFIG-05 | `[log] level` (`error`, `warn`, `info`, `debug`, `trace`) sets what `app.log` holds, at the start and on every reload; a valid `ZOOKEEPR_LOG` wins over it. `core.log` does not follow it. | `s-config-reload` | unit | User decisions 2026-12-22 | M5 |
+| AC-CONFIG-06 | Golden: s-config-problem matches its approved baseline. | `s-config-problem` | golden | AC-CONFIG-01 | M5 |
 
 ### PERF · UI idle and animation cost
 
@@ -824,13 +836,14 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | KEY | 7 | 4 | 3 | 0 | 0 | 14 | 1 |
 | A11Y | 3 | 0 | 1 | 0 | 7 | 11 | 0 |
 | STATE | 17 | 2 | 4 | 0 | 2 | 25 | 1 |
+| CONFIG | 0 | 0 | 0 | 0 | 6 | 6 | 0 |
 | PERF | 6 | 1 | 3 | 0 | 2 | 12 | 0 |
 | COPY | 9 | 2 | 2 | 1 | 0 | 14 | 0 |
-| **All** | 135 | 98 | 78 | 27 | 23 | 361 | 9 |
+| **All** | 135 | 98 | 78 | 27 | 29 | 367 | 9 |
 
 New in the 2026-12-14 fix-up (appended; no existing ID renumbered): AC-TYPE-15, AC-RAIL-18–21, AC-PANEL-32–41, AC-TABS-20–21, AC-STAT-15, AC-PAL-24–25, AC-MODAL-38, AC-TRAY-26, AC-KEY-15, AC-STATE-22–25, AC-COPY-13–14. Each "Split from" note names the criterion whose later-milestone part it carries.
 
-Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 370 (361 active, 9 withdrawn).
+Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 376 (367 active, 9 withdrawn).
 
 Scope review (2026-12-14), no ID renumbered. Withdrawn: AC-TOK-13, AC-TABS-11, AC-STAT-11, AC-USAGE-12, AC-PAL-20, AC-TRAY-22, AC-KEY-09, AC-STATE-19. New, appended: AC-RAIL-22, AC-TREE-24, AC-TABS-22, AC-TABS-23, AC-TABS-24, AC-STAT-16, AC-PAL-26, AC-STATE-26.
 
@@ -850,6 +863,6 @@ Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in plac
 ### Status class
 
 - **Can be `human-pending`** (manual primary or secondary; needs a recorded MAN-* result before the milestone's release gate): AC-TERM-11 (MAN-IME), AC-TRAY-20 (MAN-TRAY-WIN, MAN-TRAY-LINUX, MAN-TOAST-WIN, MAN-TOAST-LINUX), AC-A11Y-11 (MAN-SR).
-- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-TREE-23, AC-TABS-19, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
+- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-TREE-23, AC-TABS-19, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
 - `bench` parts (AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
 - Every other criterion is `pass`/`fail`.

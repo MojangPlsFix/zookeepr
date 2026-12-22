@@ -1,0 +1,121 @@
+//! A real `config.toml` on disk under the running app (AC-CONFIG-03, AC-CONFIG-04): what a core gets from a file that
+//! is broken at the start, and saves that apply while the window has focus.
+
+use std::path::Path;
+
+use super::*;
+
+/// What the core's `core.json` holds of the last `core.settings`.
+fn lines(home: &Home) -> Option<u64> {
+    home.core_json()["settings"]["scrollback"]["lines"].as_u64()
+}
+
+/// AC-CONFIG-03: a file that cannot be used at the app's start sends the core nothing: it keeps the settings of the
+/// last app. Fixed, the file applies.
+#[test]
+fn ac_config_03_a_broken_file_at_start_leaves_the_core_its_settings() {
+    let mut home = Home::new();
+    let paths = home.config_paths();
+    std::fs::create_dir_all(paths.file().parent().expect("config dir")).expect("config dir");
+    std::fs::write(
+        paths.file(),
+        "[terminal]\nscrollback_lines = 1000\n[resume]\nharness_hooks = false\n",
+    )
+    .expect("write");
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    t.wait("the first app's settings", |_| lines(&home) == Some(1000));
+    t.tray(TrayCommand::Quit);
+    drop(t);
+
+    std::fs::write(paths.file(), "[terminal\nscrollback_lines = 2000\n").expect("break it");
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    // The list comes after the settings would have.
+    t.wait("the first lists", |t| t.read(|r, _| r.listed()));
+    let settings = &home.core_json()["settings"];
+    assert_eq!(settings["scrollback"]["lines"], 1000, "{settings}");
+    assert_eq!(settings["resume"]["harness_hooks"], false, "{settings}");
+
+    std::fs::write(paths.file(), "[terminal]\nscrollback_lines = 3000\n").expect("fix it");
+    t.focus();
+    t.wait("the fixed file's settings", |_| lines(&home) == Some(3000));
+    assert_eq!(home.core_json()["settings"]["resume"]["harness_hooks"], true);
+}
+
+/// Saves as an editor does that writes a new file beside `path` and renames it over.
+fn save_by_rename(path: &Path, text: &str) {
+    let new = path.with_file_name(".config.toml.swp");
+    std::fs::write(&new, text).expect("write beside");
+    std::fs::rename(&new, path).expect("rename over");
+}
+
+/// AC-CONFIG-04: with the window open and no focus change, a save reaches the core: by rename, in two halves (the
+/// first of them no TOML), and behind a link. Closed, the window's watch is gone.
+#[test]
+fn ac_config_04_a_save_applies_without_a_focus_change() {
+    let mut home = Home::new();
+    let paths = home.config_paths();
+    let file = paths.file().to_path_buf();
+    std::fs::create_dir_all(file.parent().expect("config dir")).expect("config dir");
+    std::fs::write(&file, "[terminal]\nscrollback_lines = 1000\n").expect("write");
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    t.tray(TrayCommand::Open);
+    t.wait("the window", |t| t.window().is_some());
+    t.wait("the connect push", |_| lines(&home) == Some(1000));
+    // The clock moves while the test waits, as it does for a user: the folder's rest is over.
+    let applied = |t: &mut Tray, home: &Home, want: u64| {
+        t.wait(&format!("{want} lines"), |t| {
+            t.cx.advance_clock(zookeepr_app::ui::config_watch::SETTLE);
+            lines(home) == Some(want)
+        });
+    };
+
+    save_by_rename(&file, "[terminal]\nscrollback_lines = 2000\n");
+    applied(&mut t, &home, 2000);
+
+    // Half a file: it must not count, whatever it says.
+    std::fs::write(&file, "[terminal]\nscrollback_lines = 9000\n[resu").expect("first half");
+    t.cx.run_until_parked();
+    std::fs::write(&file, "[terminal]\nscrollback_lines = 3000\n[resume]\nenabled = true\n").expect("whole");
+    applied(&mut t, &home, 3000);
+    assert_eq!(t.read(|r, cx| r.config_problem(cx)), None);
+
+    // A broken file shows while the window has focus, and the message goes with the fix.
+    save_by_rename(&file, "[terminal\n");
+    t.wait("the banner", |t| {
+        t.cx.advance_clock(zookeepr_app::ui::config_watch::SETTLE);
+        t.read(|r, cx| r.config_problem(cx))
+            .is_some_and(|p| p.starts_with("config.toml, line 1: "))
+    });
+    save_by_rename(&file, "[terminal]\nscrollback_lines = 4000\n");
+    applied(&mut t, &home, 4000);
+    assert_eq!(t.read(|r, cx| r.config_problem(cx)), None);
+
+    #[cfg(unix)]
+    {
+        // The file becomes a link into another folder, whose saves count from then on.
+        let dotfiles = home.root.join("dotfiles");
+        std::fs::create_dir_all(&dotfiles).expect("folder");
+        let real = dotfiles.join("zk.toml");
+        std::fs::write(&real, "[terminal]\nscrollback_lines = 5000\n").expect("write");
+        std::fs::remove_file(&file).expect("remove");
+        std::os::unix::fs::symlink(&real, &file).expect("link");
+        applied(&mut t, &home, 5000);
+        save_by_rename(&real, "[terminal]\nscrollback_lines = 6000\n");
+        applied(&mut t, &home, 6000);
+    }
+
+    t.close_window();
+    save_by_rename(&file, "[terminal]\nscrollback_lines = 7000\n");
+    for _ in 0..20 {
+        t.cx.advance_clock(zookeepr_app::ui::config_watch::SETTLE);
+        t.cx.run_until_parked();
+        std::thread::sleep(POLL);
+    }
+    assert_ne!(lines(&home), Some(7000), "tray-only nothing is watched");
+    t.tray(TrayCommand::Open);
+    t.wait("the window again", |t| t.window().is_some());
+    applied(&mut t, &home, 7000);
+}

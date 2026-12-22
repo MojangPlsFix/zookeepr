@@ -1,0 +1,154 @@
+//! Every key of `config.toml` and the values it takes. `[keys]` is free-form (action ids) and has no entry here.
+
+use std::fmt::Write as _;
+
+use toml::Value;
+
+use crate::vm::metrics::{LINE_HEIGHT_MAX, LINE_HEIGHT_MIN};
+
+/// One value of a [`Kind::Choice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Word {
+    Text(&'static str),
+    Flag(bool),
+}
+
+impl Word {
+    pub fn value(self) -> Value {
+        match self {
+            Word::Text(text) => Value::String(text.to_owned()),
+            Word::Flag(flag) => Value::Boolean(flag),
+        }
+    }
+}
+
+/// The values a key takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Switch,
+    /// A whole number from `min` to `max`.
+    Whole {
+        min: i64,
+        max: i64,
+    },
+    /// A number the app keeps within `min` and `max` itself, so any finite one is usable.
+    Decimal {
+        min: f64,
+        max: f64,
+    },
+    Choice(&'static [Word]),
+    /// `"auto"` or the path of a shell.
+    Shell,
+    /// Environment ids.
+    Environments,
+}
+
+/// A key of `config.toml`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Setting {
+    /// Dotted path, `usage.claude.poll`.
+    pub path: &'static str,
+    pub kind: Kind,
+}
+
+const fn setting(path: &'static str, kind: Kind) -> Setting {
+    Setting { path, kind }
+}
+
+/// `[log] level`, from quiet to loud.
+pub const LOG_LEVELS: [Word; 5] = [
+    Word::Text("error"),
+    Word::Text("warn"),
+    Word::Text("info"),
+    Word::Text("debug"),
+    Word::Text("trace"),
+];
+
+/// Every key, in file order.
+pub const SETTINGS: [Setting; 22] = [
+    setting("app.start_at_login", Kind::Switch),
+    setting("terminal.font_size", Kind::Whole { min: 6, max: 96 }),
+    setting(
+        "terminal.line_height",
+        Kind::Decimal {
+            min: LINE_HEIGHT_MIN as f64,
+            max: LINE_HEIGHT_MAX as f64,
+        },
+    ),
+    setting(
+        "terminal.scrollback_lines",
+        Kind::Whole {
+            min: 0,
+            max: 10_000_000,
+        },
+    ),
+    setting("terminal.scrollback_max_bytes", Kind::Whole { min: 0, max: 4 << 30 }),
+    setting("shell.windows", Kind::Shell),
+    setting("shell.unix", Kind::Shell),
+    setting("shell_integration.enabled", Kind::Switch),
+    setting("environments.hidden", Kind::Environments),
+    setting("resume.enabled", Kind::Switch),
+    setting("resume.max_parallel_agents", Kind::Whole { min: 1, max: 32 }),
+    setting("resume.harness_hooks", Kind::Switch),
+    setting(
+        "agents.codex_no_daemon",
+        Kind::Choice(&[Word::Text("auto"), Word::Flag(true), Word::Flag(false)]),
+    ),
+    setting("notify.os_toasts", Kind::Switch),
+    setting("usage.show_remaining", Kind::Switch),
+    setting("usage.claude.enabled", Kind::Switch),
+    setting("usage.claude.poll", Kind::Switch),
+    setting("usage.claude.statusline", Kind::Switch),
+    setting("usage.codex.enabled", Kind::Switch),
+    setting("usage.copilot.enabled", Kind::Switch),
+    setting("ui.reduce_motion", Kind::Switch),
+    setting("log.level", Kind::Choice(&LOG_LEVELS)),
+];
+
+/// The entry of the key at `path`.
+pub fn find(path: &str) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|s| s.path == path)
+}
+
+impl Kind {
+    /// What `value` must be instead, in words that follow the key's name; `None` when the key takes it. A `None`
+    /// value is one TOML itself cannot hold (a number out of its range).
+    pub fn wrong(&self, value: Option<&Value>) -> Option<String> {
+        let ok = match (self, value) {
+            (Kind::Switch, Some(Value::Boolean(_))) | (Kind::Shell, Some(Value::String(_))) => true,
+            (Kind::Whole { min, max }, Some(Value::Integer(n))) => (min..=max).contains(&n),
+            (Kind::Decimal { .. }, Some(Value::Integer(_))) => true,
+            (Kind::Decimal { .. }, Some(Value::Float(n))) => n.is_finite(),
+            (Kind::Choice(words), Some(value)) => words.iter().any(|w| w.value() == *value),
+            (Kind::Environments, Some(Value::Array(ids))) => ids.iter().all(Value::is_str),
+            _ => false,
+        };
+        if ok {
+            return None;
+        }
+        Some(match (self, value) {
+            (Kind::Switch, _) => "must be true or false".to_owned(),
+            (Kind::Whole { min, max }, None | Some(Value::Integer(_))) => format!("must be from {min} to {max}"),
+            (Kind::Whole { .. }, Some(Value::Float(_))) => "must be a whole number".to_owned(),
+            (Kind::Whole { .. } | Kind::Decimal { .. }, _) => "must be a number".to_owned(),
+            (Kind::Choice(words), _) => format!("must be {}", one_of(words)),
+            (Kind::Shell, _) => "must be \"auto\" or a path in quotes".to_owned(),
+            (Kind::Environments, _) => "must be a list such as [\"wsl:Arch\"]".to_owned(),
+        })
+    }
+}
+
+/// `"auto", true or false`.
+fn one_of(words: &[Word]) -> String {
+    let mut text = String::new();
+    for (i, word) in words.iter().enumerate() {
+        let gap = match i {
+            0 => "",
+            _ if i + 1 == words.len() => " or ",
+            _ => ", ",
+        };
+        // Writing to a string cannot fail.
+        let _ = write!(text, "{gap}{}", word.value());
+    }
+    text
+}

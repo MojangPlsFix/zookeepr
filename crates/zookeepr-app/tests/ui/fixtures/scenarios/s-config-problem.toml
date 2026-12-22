@@ -1,0 +1,13 @@
+# docs/ui/FIXTURES.md `s-config-problem`: c3-main whose `config.toml` has a wrong value and an unknown key.
+id = "s-config-problem"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+config = """
+[terminal]
+font_size = "big"
+[notify]
+os_toast = false
+"""

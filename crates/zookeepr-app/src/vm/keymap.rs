@@ -237,6 +237,9 @@ pub const GLOBAL_EXCEPTIONS: [Chord; 5] = [
     Chord::ctrl(Key::Char('v')),
 ];
 
+/// What D29 allows, as a reason after "… cannot be a shortcut".
+pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab and the zoom keys can";
+
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
 pub const DEFAULT_KEYS: [(&str, &[&str]); 30] = [

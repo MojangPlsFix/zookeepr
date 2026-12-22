@@ -28,13 +28,14 @@ fn open_root(scenario: &str, config: AppConfig) -> (Driver, Entity<RootView>) {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     let driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
     (driver, root)
 }
 
-pub(super) fn config(fs: &MemFs, distros: Vec<Distro>) -> AppConfig {
+pub(super) fn config(fs: &MemConfig, distros: Vec<Distro>) -> AppConfig {
     AppConfig::new(
         Box::new(fs.clone()),
         ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),
@@ -87,7 +88,7 @@ fn ac_rail_22_a_reload_connects_an_unhidden_distro_and_drops_a_hidden_one() {
             let dir = crate::harness::test_home(true);
             let (ubuntu, arch) = (dir.join("ubuntu-started"), dir.join("arch-started"));
             let hide = "[environments]\nhidden = [\"wsl:ubuntu\", \"wsl:Arch\"]\n";
-            let fs = MemFs::default();
+            let fs = MemConfig::default();
             fs.put(hide);
             let distro = |name: &str, state| Distro {
                 name: name.into(),
@@ -213,7 +214,7 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
         || {
             let dir = crate::harness::test_home(true);
             let marker: PathBuf = dir.join("arch-started");
-            let fs = MemFs::default();
+            let fs = MemConfig::default();
             fs.put("");
             let distros = vec![
                 Distro {
@@ -331,7 +332,7 @@ fn ac_type_10_terminal_font_follows_config_and_reload() {
         "s-line-height",
         "interact",
         || {
-            let fs = MemFs::default();
+            let fs = MemConfig::default();
             fs.put("");
             let (mut driver, root) = open_root("s-line-height", config(&fs, Vec::new()));
             let cell = |driver: &mut Driver| driver.cx.update(|cx| root.read(cx).terminal_cell());
@@ -350,8 +351,8 @@ fn ac_type_10_terminal_font_follows_config_and_reload() {
             assert!(run(&mut driver, &root, "config.reload"));
             assert_eq!(
                 cell(&mut driver),
-                Some((10, 42)),
-                "an invalid file keeps the previous font"
+                Some((8, 34)),
+                "a wrong value alone keeps the one before; the size is the default again"
             );
         },
     );
@@ -367,7 +368,7 @@ fn ac_pal_07_keys_bind_and_reload_through_the_root() {
         "s-palette-empty",
         "interact",
         || {
-            let fs = MemFs::default();
+            let fs = MemConfig::default();
             fs.put("[keys]\n\"sidebar.toggle\" = \"Ctrl+Shift+Y\"\n\"worktree.next\" = \"none\"\n");
             let (mut driver, root) = open_root("s-palette-empty", config(&fs, Vec::new()));
             driver.keys("ctrl-shift-p");

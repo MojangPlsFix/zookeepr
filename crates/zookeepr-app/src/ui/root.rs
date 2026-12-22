@@ -70,6 +70,8 @@ use crate::vm::ui_state::{UiState, UiStore};
 
 mod agents;
 mod commands;
+/// The banner about problems in `config.toml` (AC-CONFIG-01).
+mod config;
 /// The E2E invariant checker's facts (`$.facts`, testing/E2E.md §2.6).
 #[cfg(feature = "test-hooks")]
 mod e2e_facts;
@@ -422,6 +424,8 @@ pub struct RootView {
     invoker: Option<FocusHandle>,
     /// The [`AppConfig::generation`] the keymap and the rail were built from; `None` without the global.
     config_generation: Option<u64>,
+    /// The banner about problems in `config.toml`.
+    config_notice: crate::vm::config::Notice,
     _config: Option<Subscription>,
     /// Follows the keyboard layout (PLAN §Keybindings, layout rule).
     _key_layout: Subscription,

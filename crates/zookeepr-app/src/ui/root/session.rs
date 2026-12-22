@@ -127,6 +127,7 @@ impl RootView {
             tool_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,
+            config_notice: Default::default(),
             _config: observer,
             _key_layout: key_layout,
             font,
@@ -147,17 +148,23 @@ impl RootView {
     }
 
     /// Connects to `envs` (the native environment first) and from then on fills the slots from them. `settings`
-    /// is pushed to every core (`core.settings`).
-    pub fn connect(&mut self, envs: Vec<EnvSpec>, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
+    /// is pushed to every core (`core.settings`); `None` leaves the cores theirs.
+    pub fn connect(
+        &mut self,
+        envs: Vec<EnvSpec>,
+        settings: impl Into<Option<Settings>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let chrome = titlebar::chrome(window, cx);
-        self.start_session(envs, settings, chrome, cx);
+        self.start_session(envs, settings.into(), chrome, cx);
         self.bind_window(window, cx);
         // A cached snapshot's tabs show before the core answers.
         self.refresh_tabs(window, cx);
     }
 
     /// [`RootView::connect`] without a window: the connections run tray-only until a window is attached.
-    pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Settings, cx: &mut Context<Self>) {
+    pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Option<Settings>, cx: &mut Context<Self>) {
         self.start_session(envs, settings, tray_life::DETACHED_CHROME, cx);
     }
 
@@ -205,11 +212,19 @@ impl RootView {
     pub fn push_settings(&mut self, config: &AppConfig) {
         let Some(s) = self.session.as_mut() else { return };
         for conn in &mut s.envs {
-            conn.push_settings(config.settings_for(&conn.spec.id));
+            if let Some(settings) = config.settings_for(&conn.spec.id) {
+                conn.push_settings(settings);
+            }
         }
     }
 
-    fn start_session(&mut self, envs: Vec<EnvSpec>, settings: Settings, chrome: Chrome, cx: &mut Context<Self>) {
+    fn start_session(
+        &mut self,
+        envs: Vec<EnvSpec>,
+        settings: Option<Settings>,
+        chrome: Chrome,
+        cx: &mut Context<Self>,
+    ) {
         let inbox = Inbox::default();
         let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let conns: Vec<EnvConn> = envs
@@ -313,7 +328,10 @@ impl RootView {
             return;
         };
         let generation = config.generation();
+        self.config_notice.read_again(config.problems());
         if self.config_generation == Some(generation) {
+            // The file may have gone wrong, or right again without a new setting.
+            cx.notify();
             return;
         }
         self.config_generation = Some(generation);

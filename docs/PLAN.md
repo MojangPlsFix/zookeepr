@@ -1017,7 +1017,8 @@ Sockets never on drvfs. The socket path must be **at most 106 encoded bytes plus
 ### `config.toml` (all keys, defaults shown)
 
 ```toml
-# Read by zookeepr-app; reloaded on window focus when mtime changes and via "Reload config".
+# Read by zookeepr-app; a save applies at once while a window is open (its folders are watched), else on the
+# next window focus, and via "Reload config".
 # Daemon-relevant keys are pushed to every core with core.settings (D9).
 
 [terminal]
@@ -1068,10 +1069,10 @@ reduce_motion = false              # D27: also honour OS reduced-motion setting
                                    # Pi on Linux: rebind "palette.open" and "session.goto" as needed
 
 [log]
-level = "info"                     # overridden by ZOOKEEPR_LOG
+level = "info"                     # app.log only; overridden by ZOOKEEPR_LOG
 ```
 
-Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a commented template once on first run and never rewrites the file.
+A wrong value falls back alone, to the one in force before; it and an unknown key show in a banner (AC-CONFIG-01, 02). Missing keys default (`#[serde(default)]`). A file that is unusable at the app's start sends nothing to the cores (AC-CONFIG-03). The app writes a commented template once on first run and never rewrites the file.
 
 ### State shapes
 

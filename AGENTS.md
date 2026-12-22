@@ -42,7 +42,7 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
   `zookeepr core connect`. `src/vm/` and `src/conn/` import no `gpui`; `src/ui/` is rendering only.
 - `zookeepr-testkit`: test-only (`publish = false`). Only ever a `[dev-dependencies]` entry; drives the binaries,
   never their crates.
-- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/pty/windows/**`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`, `src/motion_sys.rs`) and the test-only Windows console probe and process/pipe module in `zookeepr-testkit` (`src/probe/windows.rs`, `src/sys_windows.rs`, `src/sys_windows/**`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
+- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/pty/windows/**`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`, `src/motion_sys.rs`, `src/watch_sys.rs`) and the test-only Windows console probe and process/pipe module in `zookeepr-testkit` (`src/probe/windows.rs`, `src/sys_windows.rs`, `src/sys_windows/**`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
 
 ## Code rules
 

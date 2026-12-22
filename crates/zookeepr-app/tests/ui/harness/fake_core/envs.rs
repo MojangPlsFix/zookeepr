@@ -2,46 +2,30 @@
 //! `ZOOKEEPR_HOME`): the distros discovery found, the native environment's OS, the rail's order and each
 //! environment's selection; and the environments its root connects to.
 
-use std::{
-    collections::BTreeMap,
-    io,
-    path::Path,
-    time::{Duration, SystemTime},
-};
+use std::{collections::BTreeMap, path::Path};
 
 use gpui::HeadlessAppContext;
 use zookeepr_app::{
     conn::env::EnvSpec,
     ui::window::AppConfig,
     vm::{
-        config::{ConfigFs, ConfigPaths, Stamp},
+        config::ConfigPaths,
         rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id},
         ui_state::{EnvSelection, UiState},
     },
 };
 
 use super::FakeCore;
+use crate::harness::config::MemConfig;
 
-/// `config.toml` that never changes: empty, so the defaults are in force.
-#[derive(Clone)]
-struct Fixed;
-
-impl ConfigFs for Fixed {
-    fn mtime(&self, _: &Path) -> io::Result<Stamp> {
-        Ok(Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1)))
-    }
-    fn read(&self, _: &Path) -> io::Result<Option<String>> {
-        Ok(Some(String::new()))
-    }
-    fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
-        Err(io::ErrorKind::AlreadyExists.into())
-    }
+/// The app's config over an empty `config.toml`, with `distros` as discovery found them.
+pub fn config(distros: Vec<Distro>) -> AppConfig {
+    config_over(MemConfig::default(), distros)
 }
 
-/// The app's config over an empty `config.toml` that never changes, with `distros` as discovery found them.
-pub fn config(distros: Vec<Distro>) -> AppConfig {
+fn config_over(file: MemConfig, distros: Vec<Distro>) -> AppConfig {
     AppConfig::new(
-        Box::new(Fixed),
+        Box::new(file),
         ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),
         distros,
     )
@@ -49,8 +33,9 @@ pub fn config(distros: Vec<Distro>) -> AppConfig {
 
 /// Sets up the app of the FakeCore scene `key` before its root is built: discovery found the fixture's distros and
 /// the native environment runs the OS it is named after (`Windows`). Returns the root's `ui.json`: the rail's
-/// order, the selected environment, and each seeded environment's project, worktree and tab.
-pub fn prepare(cx: &mut HeadlessAppContext, key: &str) -> UiState {
+/// order, the selected environment, and each seeded environment's project, worktree and tab. `text` is the scene's
+/// `config.toml`, which a test finds as the [`MemConfig`] global.
+pub fn prepare(cx: &mut HeadlessAppContext, key: &str, text: &str) -> UiState {
     let core = super::super::report::untimed(|| FakeCore::get(key));
     let distros = core
         .envs
@@ -75,7 +60,9 @@ pub fn prepare(cx: &mut HeadlessAppContext, key: &str) -> UiState {
             other => panic!("{key}: native environment {other:?} is neither Windows nor Linux"),
         });
     cx.update(|cx| {
-        cx.set_global(config(distros));
+        let file = MemConfig::new(text);
+        cx.set_global(file.clone());
+        cx.set_global(config_over(file, distros));
         if let Some(os) = native {
             zookeepr_app::ui::root::set_test_native_os(cx, os);
         }

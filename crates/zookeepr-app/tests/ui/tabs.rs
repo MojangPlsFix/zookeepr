@@ -182,6 +182,7 @@ fn open_scaled(id: &str, input: StripInput, scale: f32) -> Opened {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![scale],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     let driver = Driver::from_parts(cx, window, backend, &fixture, scale, WINDOW, missing, notifies);

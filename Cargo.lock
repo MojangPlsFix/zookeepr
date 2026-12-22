@@ -7432,6 +7432,7 @@ dependencies = [
  "jiff",
  "log",
  "miniz_oxide 0.8.9",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

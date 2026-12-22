@@ -6,6 +6,7 @@ pub mod actions;
 pub mod agents;
 pub mod clock;
 pub mod close_confirm;
+pub mod config_watch;
 pub mod edit_modal;
 pub mod env_chooser;
 #[cfg(feature = "ui-test")]

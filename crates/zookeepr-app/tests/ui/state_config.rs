@@ -1,49 +1,14 @@
 //! AC-STATE-26 (`s-config-reload`) on the app's `TrayApp`, with an in-memory `config.toml`.
 
-use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::ui_state::UiState;
 
 use crate::conn::Home;
-use crate::harness::{Backend, case, kill_pid, render::new_context, report::untimed};
+use crate::harness::{Backend, case, config::MemConfig, kill_pid, render::new_context, report::untimed};
 use crate::state::{PATIENCE, POLL, WINDOW};
-
-/// `config.toml` in memory: each write bumps its mtime; reads are counted.
-#[derive(Clone, Default)]
-struct MemConfig(Rc<std::cell::RefCell<(u64, String, usize)>>);
-
-impl MemConfig {
-    fn put(&self, text: &str) {
-        let mut file = self.0.borrow_mut();
-        file.0 += 1;
-        file.1 = text.to_owned();
-    }
-
-    fn reads(&self) -> usize {
-        self.0.borrow().2
-    }
-}
-
-impl zookeepr_app::vm::config::ConfigFs for MemConfig {
-    fn mtime(&self, _: &std::path::Path) -> std::io::Result<zookeepr_app::vm::config::Stamp> {
-        Ok(Some(
-            std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(self.0.borrow().0),
-        ))
-    }
-
-    fn read(&self, _: &std::path::Path) -> std::io::Result<Option<String>> {
-        let mut file = self.0.borrow_mut();
-        file.2 += 1;
-        Ok(Some(file.1.clone()))
-    }
-
-    fn create_new(&self, _: &std::path::Path, _: &str) -> std::io::Result<()> {
-        Err(std::io::ErrorKind::AlreadyExists.into())
-    }
-}
 
 fn tray_options(_: &UiState, _: &gpui::App) -> gpui::WindowOptions {
     gpui::WindowOptions {

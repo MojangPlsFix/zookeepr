@@ -1148,3 +1148,16 @@ job blocks the release.
   "collect, store, or intermediate" Claude sign-ins, and `/api/oauth/usage` is undocumented, so this is a grey area; no
   report of a ban for reading usage was found. `[usage.claude] poll = false` stops it, the reload button included. The
   alternative, asking the installed Claude Code (`IDEAS.md`), was tried and not taken.
+- **Problems in `config.toml` show in the window** **[user]** (AC-CONFIG-01 to 06; amends D52): a banner under the tabs in
+  the dress of AC-STATE-20 names the first one with its line, what is wrong and what applies instead, then `+N more`, with
+  `Open config` and `Dismiss`. It goes when the file is right; dismissed, only a different problem brings it back.
+  - A wrong value falls back alone, to the value in force before; only a file that does not parse keeps everything.
+  - A file that is unusable when the app starts sends no `core.settings` and leaves start at login alone. Once fixed, all
+    of it applies.
+  - A saved change applies while the window has focus: the file's folders are watched while a window is open (inotify,
+    `FindFirstChangeNotificationW`), no timer runs while the file rests (D15). Tray-only nothing is watched, as before.
+  - `[log] level` works, for `app.log` and also on a reload; `ZOOKEEPR_LOG` wins over it.
+  - Details (agent): a clash of shortcuts is a problem too, also of an own one with another action's default; numbers have
+    limits (`font_size` 6 to 96), `line_height` stays clamped; the folder rests 100 ms before the file is read; a file that
+    is gone or empty counts only on a focus or `Reload config`, since an editor may be saving; the banner's text wraps
+    instead of being cut; `core.log` does not follow `[log] level`.

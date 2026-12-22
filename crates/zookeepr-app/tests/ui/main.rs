@@ -8,6 +8,7 @@ mod harness;
 mod a11y;
 mod agents;
 mod close;
+mod config;
 mod conn;
 mod copy;
 mod edit_modal;

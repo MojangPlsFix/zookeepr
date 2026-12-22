@@ -533,7 +533,7 @@ criteria and mockup with it.
   - the file is read again before each write, and a symlinked one is written where it points;
   - a file that does not parse is never written: the page names the error and offers to open the file;
   - key bindings are recorded by pressing them, and a clash is shown before it is saved.
-- [ ] **Config problems are visible** (after the user's question; amends D52, AC-STATE-26, AC-PROTO-46). Today they only
+- [x] **Config problems are visible** (after the user's question; amends D52, AC-STATE-26, AC-PROTO-46). Today they only
   go to `app.log`:
   - an unusable file, a wrong value, an unknown key or a bad shortcut shows an error in the app (user): a banner under the
     tabs like the existing ones (AC-STATE-20), with the line, what is wrong, what applies instead and **Open config**.
