@@ -18,6 +18,11 @@ fn ac_copy_11_c3_collapsed() {
 }
 
 #[test]
+fn ac_copy_11_c3_usage() {
+    one_state_per_frame("ac_copy_11_c3_usage", "c3-usage");
+}
+
+#[test]
 fn ac_copy_11_c3_keyboard() {
     one_state_per_frame("ac_copy_11_c3_keyboard", "c3-keyboard");
 }

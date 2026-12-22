@@ -275,17 +275,21 @@ fn status_slot(key: &str, status: Option<TabStatus>, size: f32, cx: &mut Context
 fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<PaletteView>) -> impl IntoElement {
     let key = item.id.as_ref();
     let title_color = if selected { theme::FG_STRONG } else { theme::FG };
-    let mut first = div().flex().items_center().gap(px(ROW_GAP)).overflow_hidden().child(
-        div().flex().flex_none().items_center().children(spans(
-            &item.title,
-            &item.mono,
-            &item.muted,
-            &ranked.ranges,
-            title_color,
-            ROW_SIZE,
-            false,
-        )),
-    );
+    let title = div().flex().flex_none().items_center().children(spans(
+        &item.title,
+        &item.mono,
+        &item.muted,
+        &ranked.ranges,
+        title_color,
+        ROW_SIZE,
+        false,
+    ));
+    let mut first = div()
+        .flex()
+        .items_center()
+        .gap(px(ROW_GAP))
+        .overflow_hidden()
+        .child(ui_id(title, format!("palette.row.title:{key}")));
     if let Some(detail) = &item.detail {
         let all = [0..detail.len()];
         first = first.child(div().flex().flex_none().items_center().children(spans(

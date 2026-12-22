@@ -214,8 +214,11 @@ fn ac_tray_16_os_toasts_off_raises_none() {
     let (blocked, ctl) = agent(&inst, "claude-b");
     report(&inst, &blocked, &ctl, "working");
     report(&inst, &blocked, &ctl, "blocked");
-    // The daemon sent its `attention` event with the status; give it time to land.
-    std::thread::sleep(QUIET);
+    app.wait(json!({"path": "$.attention", "len": 1}));
+    // The daemon sends its events in order: once the app shows a later change, it has handled this one's
+    // `attention` event.
+    report(&inst, &blocked, &ctl, "working");
+    app.wait(json!({"path": "$.attention", "len": 0}));
     let state: Value = app.query();
     assert_eq!(state["toasts"], json!([]), "{state:#}");
     #[cfg(target_os = "linux")]

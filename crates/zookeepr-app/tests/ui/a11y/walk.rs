@@ -136,7 +136,7 @@ const WALK: &[Step] = &[
 ];
 
 /// FIXTURES §7.2.1 `expect.focus_ids`.
-const FOCUS_IDS: &[&str] = &[
+pub(super) const FOCUS_IDS: &[&str] = &[
     "rail.env:native",
     "rail.env:wsl:Ubuntu",
     "rail.env:wsl:Arch",

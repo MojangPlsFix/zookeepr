@@ -29,6 +29,7 @@ use crate::harness::{
     scenario::Fixture,
 };
 use crate::panel::state_dir;
+use crate::root_wiring::through_root::silent;
 use crate::tree::{has_ink, part, row};
 
 const WINDOW: (f32, f32) = (1280.0, 800.0);
@@ -243,10 +244,9 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
                 guid: Some(ARCH_GUID.to_lowercase()),
             }];
             let (mut driver, root) = open(Backend::selected(), &dir, Some(config(distros)));
-            let arch_launch = Launch {
-                label: "Arch".into(),
-                ..stopped_core(&dir)
-            };
+            // A launch that would succeed and leave a mark, so a start attempt cannot pass unseen.
+            let marker = dir.join("arch-started");
+            let arch_launch = silent("Arch", Some(&marker));
             connect(
                 &mut driver,
                 &root,
@@ -272,6 +272,7 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
                 bridges.iter().all(|(env, _)| env != "wsl:Arch"),
                 "Arch never started: {bridges:?}"
             );
+            assert!(!marker.exists(), "Arch's program never ran");
             if shot.backend.has_pixels() {
                 let spec = Spec::get();
                 let name = shot.bounds_of(&part("name", "p_0000000b"));

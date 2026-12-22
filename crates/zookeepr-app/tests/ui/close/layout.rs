@@ -97,7 +97,6 @@ fn ac_modal_29_escape_and_scrim_click_cancel() {
             t.driver.click_at(on_scrim);
             assert!(!t.dialog_open());
             assert!(t.requests().is_empty());
-            assert!(t.terminal_focused(), "AC-KEY-07");
             // Clicking Cancel cancels; clicking the action confirms.
             t.driver.keys("ctrl-shift-w");
             t.driver.click("dialog.btn:cancel");

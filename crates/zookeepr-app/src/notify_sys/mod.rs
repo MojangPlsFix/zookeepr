@@ -86,7 +86,11 @@ mod tests {
         assert_eq!(path, dir.join(ICON_FILE));
         let png = std::fs::read(&path).expect("read");
         assert_eq!(&png[..4], b"\x89PNG");
-        let before = std::fs::metadata(&path).and_then(|m| m.modified()).expect("mtime");
+        // An old time, which a rewrite could not keep (two writes in one test can share a coarse timestamp).
+        let before = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let file = std::fs::File::options().write(true).open(&path).expect("open");
+        file.set_modified(before).expect("set mtime");
+        drop(file);
         std::fs::write(dir.join("marker"), b"").expect("marker");
         assert_eq!(write_icon(&dir).expect("again"), path);
         assert_eq!(

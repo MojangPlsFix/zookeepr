@@ -20,18 +20,39 @@ fn content(attention: usize, agents: usize, folded: usize) -> Content {
 
 #[test]
 fn spec_values() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+    let spec: toml::Table =
+        toml::from_str(&std::fs::read_to_string(path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+    let number = |value: &toml::Value| {
+        value
+            .as_float()
+            .or_else(|| value.as_integer().map(|i| i as f64))
+            .expect("number") as f32
+    };
+    let limit = |key: &str| number(&spec["limits"][key]);
+    let panel = |key: &str| number(&spec["metrics"]["panel"][key]);
     assert_eq!(
         (
-            ATTENTION_MAX_ROWS,
+            ATTENTION_MAX_ROWS as f32,
             AGENTS_MAX_FRACTION,
-            PROJECTS_MIN_ROWS,
-            SECTION_MIN_ROWS
+            PROJECTS_MIN_ROWS as f32,
+            SECTION_MIN_ROWS as f32
         ),
-        (2, 0.40, 3, 1)
+        (
+            limit("attention_max_rows"),
+            limit("agents_max_height_fraction"),
+            limit("projects_min_visible_rows"),
+            limit("section_min_rows")
+        )
     );
     assert_eq!(
         (SECTION_GAP, AGENTS_PADDING_TOP, AGENTS_PADDING_BOTTOM, RESIZE_HIT),
-        (12.0, 4.0, 8.0, 4.0)
+        (
+            panel("section_gap"),
+            panel("agents_padding_top"),
+            panel("agents_padding_bottom"),
+            panel("resize_hit")
+        )
     );
     assert_eq!(projects_min(M), 96.0);
     assert_eq!(

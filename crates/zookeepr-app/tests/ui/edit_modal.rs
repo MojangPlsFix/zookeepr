@@ -387,9 +387,9 @@ fn ac_modal_20_c3_edit_worktree_scenario() {
 }
 
 #[test]
-fn ac_modal_22_c3_rename_scenario_sends_nothing() {
+fn ac_modal_22_c3_rename_scenario_shows_the_error() {
     case(
-        "ac_modal_22_c3_rename_scenario_sends_nothing",
+        "ac_modal_22_c3_rename_scenario_shows_the_error",
         Some("AC-MODAL-22"),
         "c3-rename",
         "interact",

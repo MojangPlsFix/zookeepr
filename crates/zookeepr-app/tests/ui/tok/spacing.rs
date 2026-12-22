@@ -3,8 +3,9 @@
 //!
 //! GPUI keeps no inspectable style tree in a release build, so the audit reads the one place those values come
 //! from: each `.p*/.m*/.gap*(px(…))` call and each rem shorthand (`.p_2()`) in the view code. Arguments resolve
-//! through the `const NAME: f32 = …;` items of `src/ui`; an argument that depends on a tree level (an indent) is
-//! evaluated at every level up to `limits.tree_max_levels`.
+//! through the `const NAME: f32 = …;` items of `src/ui` and `src/vm`; an argument that depends on a tree level (an
+//! indent, one of `LEVELS`) is evaluated at every level up to `limits.tree_max_levels`. Any other name the audit
+//! cannot resolve fails it.
 
 use std::collections::BTreeMap;
 
@@ -14,6 +15,20 @@ use crate::harness::{Spec, case, repo_root};
 const METHODS: [&str; 17] = [
     "p", "px", "py", "pt", "pb", "pl", "pr", "m", "mx", "my", "mt", "mb", "ml", "mr", "gap", "gap_x", "gap_y",
 ];
+
+/// The runtime values a spacing may depend on: tree levels.
+const LEVELS: &[&str] = &["row.level"];
+
+/// Every `const NAME: f32` by name, with the file that defines it.
+type Consts = BTreeMap<String, Vec<(String, String)>>;
+
+/// What one evaluation assumes: the tree level, and which definition of a name defined in several other files (the
+/// audit tries every one).
+#[derive(Clone, Copy)]
+struct Assume {
+    level: f32,
+    definition: usize,
+}
 
 /// Every `.rs` file under `dir`.
 fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -75,7 +90,7 @@ fn definition(file: &str, name: &str) -> Option<String> {
 
 /// The arithmetic expressions `expr` can stand for in `file`: the chrome at UI zoom 100 % (`zoom.scaled(x)` is
 /// `x`), a `self.f()` or `let x` of the file replaced by its body or value, and every arm of an `if`.
-fn candidates(expr: &str, file: &str, consts: &BTreeMap<String, String>) -> Vec<String> {
+fn candidates(expr: &str, file: &str, consts: &Consts) -> Vec<String> {
     let mut e = expr.trim().to_owned();
     while let Some(i) = e.find("zoom.scaled(") {
         let Some((inner, end)) = balanced(&e, i + "zoom.scaled".len()) else {
@@ -106,9 +121,9 @@ fn candidates(expr: &str, file: &str, consts: &BTreeMap<String, String>) -> Vec<
 }
 
 /// `const NAME: f32 = expr;` items, by name.
-fn consts(files: &[(String, String)]) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    for (_, text) in files {
+fn consts(files: &[(String, String)]) -> Consts {
+    let mut out = Consts::new();
+    for (file, text) in files {
         for line in text.lines() {
             let line = line
                 .trim_start()
@@ -124,19 +139,30 @@ fn consts(files: &[(String, String)]) -> BTreeMap<String, String> {
                 continue;
             };
             if ty.trim() == "f32" {
-                out.insert(
-                    name.trim().to_owned(),
-                    expr.trim().trim_end_matches(';').trim().to_owned(),
-                );
+                out.entry(name.trim().to_owned())
+                    .or_default()
+                    .push((file.clone(), expr.trim().trim_end_matches(';').trim().to_owned()));
             }
         }
     }
     out
 }
 
-/// Evaluates `expr` (numbers, consts, `+ - * /`, parentheses, `as f32`); any other identifier is `var`.
-fn eval(expr: &str, consts: &BTreeMap<String, String>, var: f32) -> Result<f32, String> {
-    let expr = expr.replace(" as f32", "").replace("theme::", "");
+/// `expr` without the module paths of its names (`theme::X` is `X`).
+fn unqualified(expr: &str) -> String {
+    let mut out = String::new();
+    let mut rest = expr;
+    while let Some(at) = rest.find("::") {
+        let head = rest[..at].trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+        out.push_str(head);
+        rest = &rest[at + 2..];
+    }
+    out + rest
+}
+
+/// Evaluates `expr` of `file` (numbers, consts, `+ - * /`, parentheses, `as f32`); a name of `LEVELS` is `var`.
+fn eval(expr: &str, file: &str, consts: &Consts, assume: Assume) -> Result<f32, String> {
+    let expr = unqualified(&expr.replace(" as f32", ""));
     let tokens: Vec<String> = {
         let mut tokens = Vec::new();
         let mut cur = String::new();
@@ -158,53 +184,57 @@ fn eval(expr: &str, consts: &BTreeMap<String, String>, var: f32) -> Result<f32, 
         tokens
     };
     let mut pos = 0;
-    let value = sum(&tokens, &mut pos, consts, var)?;
+    let value = sum(&tokens, &mut pos, file, consts, assume)?;
     if pos != tokens.len() {
         return Err(format!("cannot read {expr:?}"));
     }
     Ok(value)
 }
 
-fn sum(t: &[String], pos: &mut usize, c: &BTreeMap<String, String>, var: f32) -> Result<f32, String> {
-    let mut value = product(t, pos, c, var)?;
+fn sum(t: &[String], pos: &mut usize, file: &str, c: &Consts, assume: Assume) -> Result<f32, String> {
+    let mut value = product(t, pos, file, c, assume)?;
     while *pos < t.len() && (t[*pos] == "+" || t[*pos] == "-") {
         let plus = t[*pos] == "+";
         *pos += 1;
-        let rhs = product(t, pos, c, var)?;
+        let rhs = product(t, pos, file, c, assume)?;
         value = if plus { value + rhs } else { value - rhs };
     }
     Ok(value)
 }
 
-fn product(t: &[String], pos: &mut usize, c: &BTreeMap<String, String>, var: f32) -> Result<f32, String> {
-    let mut value = atom(t, pos, c, var)?;
+fn product(t: &[String], pos: &mut usize, file: &str, c: &Consts, assume: Assume) -> Result<f32, String> {
+    let mut value = atom(t, pos, file, c, assume)?;
     while *pos < t.len() && (t[*pos] == "*" || t[*pos] == "/") {
         let times = t[*pos] == "*";
         *pos += 1;
-        let rhs = atom(t, pos, c, var)?;
+        let rhs = atom(t, pos, file, c, assume)?;
         value = if times { value * rhs } else { value / rhs };
     }
     Ok(value)
 }
 
-fn atom(t: &[String], pos: &mut usize, c: &BTreeMap<String, String>, var: f32) -> Result<f32, String> {
+fn atom(t: &[String], pos: &mut usize, file: &str, c: &Consts, assume: Assume) -> Result<f32, String> {
     let token = t.get(*pos).ok_or("unexpected end")?.clone();
     *pos += 1;
     match token.as_str() {
-        "-" => Ok(-atom(t, pos, c, var)?),
+        "-" => Ok(-atom(t, pos, file, c, assume)?),
         "(" => {
-            let value = sum(t, pos, c, var)?;
+            let value = sum(t, pos, file, c, assume)?;
             *pos += 1;
             Ok(value)
         }
         _ => {
             if let Ok(n) = token.trim_end_matches("_f32").parse::<f32>() {
                 Ok(n)
-            } else if let Some(expr) = c.get(&token) {
-                eval(expr, c, var)
+            } else if let Some(defs) = c.get(&token) {
+                // The file's own const, else one of the others of that name.
+                let own = defs.iter().find(|(f, _)| f == file);
+                let (at, expr) = own.unwrap_or_else(|| &defs[assume.definition.min(defs.len() - 1)]);
+                eval(expr, at, c, assume)
+            } else if LEVELS.contains(&token.as_str()) {
+                Ok(assume.level)
             } else {
-                // A runtime value (an indent level): the caller tries every level.
-                Ok(var)
+                Err(format!("unresolved name {token:?}"))
             }
         }
     }
@@ -239,7 +269,9 @@ fn ac_tok_12_paddings_margins_and_gaps_are_spacing_tokens() {
                 .as_integer()
                 .expect("tree_max_levels") as usize;
             let mut paths = Vec::new();
-            sources(&repo_root().join("crates/zookeepr-app/src/ui"), &mut paths);
+            for dir in ["ui", "vm"] {
+                sources(&repo_root().join("crates/zookeepr-app/src").join(dir), &mut paths);
+            }
             paths.sort();
             let files: Vec<(String, String)> = paths
                 .iter()
@@ -252,6 +284,7 @@ fn ac_tok_12_paddings_margins_and_gaps_are_spacing_tokens() {
                 })
                 .collect();
             let consts = consts(&files);
+            let definitions = consts.values().map(Vec::len).max().unwrap_or(1);
             let (mut seen, mut bad) = (0, Vec::new());
             for (file, text) in &files {
                 for (at, _) in text.match_indices('.') {
@@ -287,8 +320,14 @@ fn ac_tok_12_paddings_margins_and_gaps_are_spacing_tokens() {
                     seen += 1;
                     let values: Result<Vec<f32>, String> = candidates(inner, text, &consts)
                         .iter()
-                        .flat_map(|e| (0..levels).map(move |level| (e.clone(), level)))
-                        .map(|(e, level)| eval(&e, &consts, level as f32))
+                        .flat_map(|e| (0..levels * definitions).map(move |i| (e.clone(), i)))
+                        .map(|(e, i)| {
+                            let assume = Assume {
+                                level: (i % levels) as f32,
+                                definition: i / levels,
+                            };
+                            eval(&e, file, &consts, assume)
+                        })
                         .collect();
                     match values {
                         Ok(values) => {

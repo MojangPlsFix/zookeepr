@@ -111,7 +111,19 @@ mod tests {
 
     #[test]
     fn spec_values() {
-        assert_eq!((THUMB_WIDTH, INSET, MIN_THUMB, TRACK_WIDTH), (4.0, 2.0, 20.0, 8.0));
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+        let spec: toml::Table =
+            toml::from_str(&std::fs::read_to_string(path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+        let metric = |key: &str| {
+            spec["metrics"]["scrollbar"][key]
+                .as_integer()
+                .unwrap_or_else(|| panic!("metrics.scrollbar.{key}")) as f32
+        };
+        let (thumb, inset) = (metric("thumb_width"), metric("inset"));
+        assert_eq!(
+            (THUMB_WIDTH, INSET, MIN_THUMB, TRACK_WIDTH),
+            (thumb, inset, metric("min_thumb"), thumb + 2.0 * inset)
+        );
     }
 
     #[test]

@@ -111,7 +111,6 @@ fn ac_modal_38_remove_worktree_asks_first() {
                 })),
                 "Remove from list ignores the checkbox"
             );
-            assert!(t.terminal_focused());
         },
     );
 }

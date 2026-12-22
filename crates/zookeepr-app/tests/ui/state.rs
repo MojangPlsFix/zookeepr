@@ -483,10 +483,8 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
                 1,
                 "icons.disconnected painted in the banner"
             );
-            // Keys typed while disconnected never reach the core: after the reconnect the screen has no `gated`.
+            // Typed while disconnected: it must never reach the shell, not even after the reconnect.
             t.app.driver.type_text("echo gated").keys("enter");
-            let screen = t.app.screen();
-            assert!(!screen.contains("gated"), "{screen:?}");
             if t.lost.backend.has_pixels() {
                 let error = hex_color(&["status", "error", "color"]);
                 assert!(
@@ -502,12 +500,13 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
                 );
                 assert!(dimmed(before, after), "terminal content dimmed: {before} → {after}");
             }
-            // Reconnect so the keys typed above are proven gone, not queued.
             t.bridge.restore();
             t.app.driver.advance(Duration::from_secs(1));
             t.app.wait("the reconnect", |a| a.phase() == Some(Phase::Connected));
+            // Keys reach the shell in order, so once a later command's output shows, a queued one would show above it.
+            t.app.driver.type_text("echo after").keys("enter");
             t.app
-                .wait("the resynced screen", |a| a.screen().lines().any(|l| l.trim() == "one"));
+                .wait("`after` on screen", |a| a.screen().lines().any(|l| l.trim() == "after"));
             let screen = t.app.screen();
             assert!(
                 !screen.contains("gated"),

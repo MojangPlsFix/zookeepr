@@ -44,7 +44,7 @@ pub(super) fn config(fs: &MemFs, distros: Vec<Distro>) -> AppConfig {
 
 /// A `core connect` stand-in that never answers (the attempt stays `Starting`); with `marker`, it creates that
 /// file first, so a test sees whether the app ever started it.
-fn silent(label: &str, marker: Option<&Path>) -> Launch {
+pub(crate) fn silent(label: &str, marker: Option<&Path>) -> Launch {
     #[cfg(unix)]
     let (program, args) = {
         let mut args = vec!["-c".into(), r#"[ -n "$0" ] && touch "$0"; exec cat >/dev/null"#.into()];

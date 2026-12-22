@@ -14,9 +14,15 @@ use zookeepr_app::vm::autostart::{self, BACKGROUND_FLAG, Facts, Location, Os, RU
 use zookeepr_testkit::Instance;
 use zookeepr_testkit::instance::pwsh;
 
-/// The output of `program args`, lower-cased.
+/// The output of `program args`, lower-cased. A query that failed showed nothing, so it fails the test.
 fn query(program: &str, args: &[&str]) -> String {
     let out = Command::new(program).args(args).output().expect(program);
+    assert!(
+        out.status.success(),
+        "{program} {args:?}: {}: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).to_lowercase()
 }
 

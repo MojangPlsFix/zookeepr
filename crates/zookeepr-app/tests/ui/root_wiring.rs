@@ -518,5 +518,5 @@ impl ConfigFs for MemFs {
     }
 }
 
-mod through_root;
+pub(crate) mod through_root;
 use through_root::config;

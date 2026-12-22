@@ -163,13 +163,16 @@ fn ac_panel_41_golden_s4_skills_installed() {
 }
 
 #[test]
-fn ac_copy_01_02_05_06_07_10_s4_skills() {
-    copy_audit("ac_copy_01_02_05_06_07_10_s4_skills", "s4-skills");
+fn ac_copy_01_02_04_05_06_07_10_s4_skills() {
+    copy_audit("ac_copy_01_02_04_05_06_07_10_s4_skills", "s4-skills");
 }
 
 #[test]
-fn ac_copy_01_02_05_06_07_10_s4_skills_installed() {
-    copy_audit("ac_copy_01_02_05_06_07_10_s4_skills_installed", "s4-skills-installed");
+fn ac_copy_01_02_04_05_06_07_10_s4_skills_installed() {
+    copy_audit(
+        "ac_copy_01_02_04_05_06_07_10_s4_skills_installed",
+        "s4-skills-installed",
+    );
 }
 
 #[test]

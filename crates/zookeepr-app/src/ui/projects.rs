@@ -564,14 +564,15 @@ impl ProjectsView {
     /// the menu too.
     fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> AnyElement {
         let shown = state.hovered || state.cursor;
-        let button = |part: &str, c: Icon, more: bool, (left, right): (f32, f32), cx: &mut Context<Self>| {
+        let half = LEAD_MARGIN / 2.0;
+        let button = |part: &str, c: Icon, more: bool, cx: &mut Context<Self>| {
             let key = key.clone();
             let hit = format!("panel.tree.row.actions.{part}.hit:{ui_key}");
             let target = div()
                 .id(SharedString::from(hit.clone()))
                 .h_full()
-                .pl(px(left))
-                .pr(px(right))
+                .pl(px(if more { half } else { LEAD_MARGIN }))
+                .pr(px(if more { PADDING_RIGHT } else { half }))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -595,9 +596,8 @@ impl ProjectsView {
                 target.into_any_element()
             }
         };
-        let half = LEAD_MARGIN / 2.0;
-        let add = button("add", Icon::Add, false, (LEAD_MARGIN, half), cx);
-        let more = button("more", Icon::More, true, (half, PADDING_RIGHT), cx);
+        let add = button("add", Icon::Add, false, cx);
+        let more = button("more", Icon::More, true, cx);
         let strip = div()
             .absolute()
             .top_0()

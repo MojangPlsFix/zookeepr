@@ -12,7 +12,6 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 use zookeepr_app::vm::boot;
-use zookeepr_app::vm::conn_state::ConnState;
 use zookeepr_app::vm::env_snapshot::{EnvKey, Snapshots};
 use zookeepr_app::vm::rail::EnvState;
 use zookeepr_app::vm::ui_state::{FaultPoint, UiFs, UiState, UiStore};
@@ -20,8 +19,6 @@ use zookeepr_app::wsl::{self, Lxss, LxssKey, WslHost};
 use zookeepr_proto::msg::TerminalInfo;
 
 const STATE: &str = "/h/state";
-/// Ten minutes of injected time.
-const TEN_MIN_MS: u64 = 600_000;
 const DISTROS: [(&str, &str); 4] = [
     ("{A0000000-0000-4000-8000-00000000000A}", "Ubuntu"),
     ("{B0000000-0000-4000-8000-00000000000B}", "Debian"),
@@ -179,10 +176,9 @@ fn seed(fs: &Mem, registry: &Registry) {
     snapshots.flush(1);
 }
 
-/// One app start with `ui.json` `selected_env`: the environments it connects, and the `wsl.exe -d <distro>` spawns
-/// its links make over ten minutes of injected time with no user action (each attempt fails at its welcome
-/// deadline and is retried at its backoff, as the session's link loop does).
-fn start(fs: &Mem, registry: &Registry, selected_env: &str) -> (Vec<String>, Vec<String>) {
+/// The environments one app start with `ui.json` `selected_env` connects. Which `wsl.exe` the links then spawn over
+/// time is the session's and is not shown here (the journey E2E-23 runs the real app).
+fn start(fs: &Mem, registry: &Registry, selected_env: &str) -> Vec<String> {
     let envs = environments(registry);
     let mut snapshots = Snapshots::default();
     for (key, _) in &envs {
@@ -193,28 +189,11 @@ fn start(fs: &Mem, registry: &Registry, selected_env: &str) -> (Vec<String>, Vec
         ..UiState::default()
     };
     let selected = ui_state.start_env(envs.iter().map(|(k, _)| k.id.as_str()));
-    let linked: Vec<&EnvKey> = envs
-        .iter()
+    envs.iter()
         .enumerate()
         .filter(|(i, (key, state))| boot::connects_at_start(*state, snapshots.had_live_agents(&key.id), *i == selected))
-        .map(|(_, (key, _))| key)
-        .collect();
-    let mut spawns = Vec::new();
-    for key in &linked {
-        let Some(distro) = key.id.strip_prefix("wsl:") else {
-            continue;
-        };
-        let mut conn = ConnState::new(true);
-        let mut next = Some(0);
-        while let Some(at) = next.filter(|at| *at <= TEN_MIN_MS) {
-            conn.attempt(at);
-            spawns.push(format!("wsl.exe -d {distro} --exec zookeepr core connect"));
-            let ended = conn.welcome_deadline().expect("an attempt waits for its welcome");
-            conn.lost(ended);
-            next = conn.retry_at(ended);
-        }
-    }
-    (linked.iter().map(|k| k.id.clone()).collect(), spawns)
+        .map(|(_, (key, _))| key.id.clone())
+        .collect()
 }
 
 #[test]
@@ -231,19 +210,9 @@ fn boots_live_agent_distros_and_selected_only() {
     let discovery = registry.spawns.get();
     fs.reads.borrow_mut().clear();
 
-    let (arch, arch_spawns) = start(&fs, &registry, "wsl:Arch");
-    assert_eq!(arch, ["native", "wsl:Ubuntu", "wsl:Arch"]);
-    let (native, native_spawns) = start(&fs, &registry, "native");
-    assert_eq!(native, ["native", "wsl:Ubuntu"]);
+    assert_eq!(start(&fs, &registry, "wsl:Arch"), ["native", "wsl:Ubuntu", "wsl:Arch"]);
+    assert_eq!(start(&fs, &registry, "native"), ["native", "wsl:Ubuntu"]);
 
-    for spawns in [&arch_spawns, &native_spawns] {
-        assert!(spawns.iter().any(|s| s.contains("-d Ubuntu")), "{spawns:?}");
-        for quiet in ["-d Debian", "-d Fedora"] {
-            assert!(!spawns.iter().any(|s| s.contains(quiet)), "{quiet}: {spawns:?}");
-        }
-    }
-    assert!(arch_spawns.iter().any(|s| s.contains("-d Arch")));
-    assert!(!native_spawns.iter().any(|s| s.contains("-d Arch")));
     assert_eq!(registry.spawns.get(), discovery, "the start runs no wsl.exe of its own");
     for read in fs.reads.borrow().iter() {
         let text = read.to_string_lossy();
