@@ -1,0 +1,440 @@
+//! CONFIG area on the real root: the settings page over `config.toml` (AC-CONFIG-07 to 14).
+
+use zookeepr_app::ui::root::RootView;
+use zookeepr_app::vm::config::TEMPLATE;
+
+use crate::config::{edit, file};
+use crate::harness::{Backend, Scenario, a11y::A11yTree, case, fake_core::real_id, render::Driver};
+use crate::pal;
+
+const FONT: &str = "settings.control:terminal.font_size";
+const LOGIN: &str = "settings.control:app.start_at_login";
+const GEAR: &str = "rail.config";
+
+fn read<R>(d: &mut Driver, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
+    let root = crate::tree::root_of(d);
+    d.cx.update(|cx| f(root.read(cx), cx))
+}
+
+fn open(d: &mut Driver) -> bool {
+    read(d, |root, _| root.settings().is_some())
+}
+
+/// The text on the control `id`.
+fn label(d: &mut Driver, id: &str) -> String {
+    read(d, |root, cx| {
+        let page = root.settings().expect("the page").read(cx).page();
+        page.cell(id).unwrap_or_else(|| panic!("no control {id}")).label.clone()
+    })
+}
+
+/// No pixels: these tests press many keys and look at ids and the model.
+fn scene(id: &str) -> Driver {
+    Scenario::new(id).backend(Backend::NoGpu).open()
+}
+
+/// Whether the page's control `id` has the focus, asked without drawing.
+fn on(d: &mut Driver, id: &str) -> bool {
+    pal::focus(d, |root, window, cx| {
+        let page = root.settings().map(|page| page.read(cx).focused_stop(window));
+        page.flatten().as_deref() == Some(id)
+    })
+}
+
+fn focus(d: &mut Driver) -> Option<String> {
+    d.capture().focus().map(str::to_owned)
+}
+
+/// The focus on the control `id`, by the keyboard.
+fn go_to(d: &mut Driver, id: &str) {
+    d.keys("home");
+    for _ in 0..200 {
+        if on(d, id) {
+            return;
+        }
+        d.keys("down");
+    }
+    panic!("{id} is not reached with Down");
+}
+
+/// The page over the template, as after a first start.
+fn over_template() -> Driver {
+    let mut d = scene("s-rail-settings");
+    edit(&mut d, TEMPLATE);
+    d
+}
+
+#[test]
+fn ac_config_07_the_gear_opens_the_page_in_the_terminals_place() {
+    case(
+        "ac_config_07_the_gear_opens_the_page_in_the_terminals_place",
+        Some("AC-CONFIG-07"),
+        "s-rail-settings",
+        "layout, interact",
+        || {
+            let mut d = scene("s-rail-settings");
+            let shot = d.capture();
+            shot.assert_inside("settings.page", "term");
+            assert_eq!(shot.focus(), Some(LOGIN));
+            assert!(shot.has_id("tabs"), "the strip stays");
+            assert!(!pal::terminal_focused(&mut d));
+            // Escape: back to the gear, which opens it again with the keyboard and closes it with a click.
+            d.keys("escape");
+            assert!(!open(&mut d));
+            assert_eq!(focus(&mut d).as_deref(), Some(GEAR));
+            d.keys("enter");
+            assert!(open(&mut d));
+            d.click(GEAR);
+            assert!(!open(&mut d));
+
+            // The palette opens it too, over it the palette works, and Escape goes to the terminal it came from.
+            d.keys("escape ctrl-shift-p");
+            d.type_text("open settings");
+            d.keys("enter");
+            assert!(open(&mut d));
+            d.keys("ctrl-shift-p");
+            assert!(pal::palette(&mut d).is_some());
+            d.keys("escape");
+            assert_eq!(focus(&mut d).as_deref(), Some(LOGIN));
+            d.click("settings.close");
+            assert!(pal::terminal_focused(&mut d));
+        },
+    );
+}
+
+/// Whatever shows a terminal takes the page away: a tab, the current one too, a chord, a worktree.
+#[test]
+fn ac_config_07_showing_a_terminal_closes_the_page() {
+    case(
+        "ac_config_07_showing_a_terminal_closes_the_page",
+        Some("AC-CONFIG-07"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = scene("s-rail-settings");
+            let current = format!("tabs.tab:{}", real_id("base-c3", "t_update_ui_plan"));
+            let worktree = format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty"));
+            for (click, keys) in [(current.as_str(), ""), ("settings.title", "ctrl-tab"), (&worktree, "")] {
+                assert!(open(&mut d));
+                d.click(click);
+                if !keys.is_empty() {
+                    d.keys(keys);
+                }
+                assert!(!open(&mut d), "{click} {keys}");
+                assert!(!d.capture().has_id("settings.page"));
+                d.click(GEAR);
+            }
+        },
+    );
+}
+
+#[test]
+fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
+    case(
+        "ac_config_08_a_control_writes_its_key_and_reset_undoes_it",
+        Some("AC-CONFIG-08"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
+            d.click(LOGIN);
+            assert_eq!(label(&mut d, LOGIN), "Off");
+            let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
+            assert_eq!(config.text(), off);
+            // In force at once, for the keymap and the terminals as for the file.
+            let cell = read(&mut d, |root, _| root.terminal_cell());
+            d.click(FONT);
+            d.type_text("26");
+            d.keys("enter");
+            assert_eq!(label(&mut d, FONT), "26 px");
+            assert_eq!(focus(&mut d).as_deref(), Some(FONT));
+            let larger = read(&mut d, |root, _| root.terminal_cell());
+            assert!(larger > cell, "{cell:?} {larger:?}");
+
+            d.keys("right enter");
+            // The pressed Reset is gone; its row keeps the focus.
+            assert_eq!(focus(&mut d).as_deref(), Some(FONT));
+            assert_eq!(config.text(), off);
+            d.click("settings.reset:app.start_at_login");
+            assert_eq!(config.text(), TEMPLATE);
+            assert_eq!(label(&mut d, LOGIN), "On");
+        },
+    );
+}
+
+/// AC-CONFIG-09: nothing pretends to be saved, and an edit from outside shows on the open page.
+#[test]
+fn ac_config_09_a_change_that_is_not_saved_says_why() {
+    case(
+        "ac_config_09_a_change_that_is_not_saved_says_why",
+        Some("AC-CONFIG-09"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
+            config.set_read_only(true);
+            d.click(LOGIN);
+            assert_eq!(label(&mut d, LOGIN), "On");
+            assert_eq!(config.text(), TEMPLATE);
+            let error = "settings.error:app.start_at_login";
+            assert!(d.text_dump().has("Not saved: the file is read-only."));
+            assert!(d.capture().has_id(error));
+            config.set_read_only(false);
+            d.click(LOGIN);
+            assert_eq!(label(&mut d, LOGIN), "Off");
+            assert!(!d.capture().has_id(error));
+
+            config.put("[terminal]\nfont_size = 20\n");
+            d.click("settings.control:notify.os_toasts");
+            assert_eq!(
+                config.text(),
+                "[terminal]\nfont_size = 20\n\n[notify]\nos_toasts = false\n"
+            );
+            assert_eq!(label(&mut d, FONT), "20 px");
+            assert_eq!(label(&mut d, LOGIN), "On");
+        },
+    );
+}
+
+#[test]
+fn ac_config_10_a_broken_file_makes_the_page_read_only() {
+    case(
+        "ac_config_10_a_broken_file_makes_the_page_read_only",
+        Some("AC-CONFIG-10"),
+        "s-settings-broken",
+        "interact",
+        || {
+            let mut d = scene("s-settings-broken");
+            let config = file(&mut d);
+            let shot = d.capture();
+            assert!(shot.has_id("settings.broken") && !shot.has_id("term.banner:config"));
+            assert_eq!(shot.focus(), Some("settings.link:config.open"));
+            d.click(LOGIN);
+            d.click(FONT);
+            assert_eq!(config.text(), "[terminal\n");
+            edit(&mut d, "[terminal]\nfont_size = 20\n");
+            assert!(!d.capture().has_id("settings.broken"));
+            d.click(LOGIN);
+            assert_eq!(label(&mut d, LOGIN), "Off");
+            // Broken while the page is open, before the app saw it.
+            config.put("[terminal\n");
+            d.click(LOGIN);
+            assert_eq!(config.text(), "[terminal\n");
+            assert!(d.capture().has_id("settings.broken"));
+        },
+    );
+}
+
+#[test]
+fn ac_config_11_a_typed_value_is_checked_and_saved_by_enter_or_by_leaving() {
+    case(
+        "ac_config_11_a_typed_value_is_checked_and_saved_by_enter_or_by_leaving",
+        Some("AC-CONFIG-11"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
+            let error = "settings.error:terminal.font_size";
+            go_to(&mut d, FONT);
+            d.keys("enter");
+            d.type_text("200");
+            d.keys("enter");
+            assert!(d.capture().has_id(error));
+            assert_eq!(config.text(), TEMPLATE);
+            // The arrows and Space are the field's; Escape leaves only the field.
+            d.keys("up escape");
+            assert!(open(&mut d) && !d.capture().has_id(error));
+            assert_eq!(focus(&mut d).as_deref(), Some(FONT));
+            assert_eq!(label(&mut d, FONT), "13 px");
+
+            d.keys("space");
+            d.type_text("20");
+            d.click(LOGIN);
+            assert_eq!(label(&mut d, FONT), "20 px");
+            assert_eq!(label(&mut d, LOGIN), "Off");
+            // Left with a wrong text: as it was.
+            d.click(FONT);
+            d.type_text("x");
+            d.click(LOGIN);
+            assert_eq!(label(&mut d, FONT), "20 px");
+
+            let shell = "settings.control:shell.unix";
+            go_to(&mut d, "settings.choice.0:shell.unix");
+            d.keys("right enter");
+            d.type_text("/opt/a/very/long/way/to/bin/fish");
+            d.keys("enter");
+            assert_eq!(label(&mut d, shell), "/opt/a/…ay/to/bin/fish");
+            assert!(
+                config
+                    .text()
+                    .contains("\nunix = \"/opt/a/very/long/way/to/bin/fish\"\n")
+            );
+            d.keys("left enter");
+            assert!(config.text().contains("\nunix = \"auto\"\n"));
+        },
+    );
+}
+
+#[test]
+fn ac_config_12_a_shortcut_is_recorded_without_running_anything() {
+    case(
+        "ac_config_12_a_shortcut_is_recorded_without_running_anything",
+        Some("AC-CONFIG-12"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
+            let palette = "settings.control:keys.palette.open";
+            let error = "settings.error:keys.palette.open";
+            go_to(&mut d, palette);
+            let tabs = read(&mut d, |root, cx| root.tab_ids(cx).len());
+            d.keys("enter");
+            // Another action's chord names it; one no action may have says so. Neither runs nor is saved.
+            for refused in ["ctrl-shift-t", "alt-f", "f5", "tab"] {
+                d.keys(refused);
+                assert!(d.capture().has_id(error), "{refused}");
+                assert!(open(&mut d));
+            }
+            assert_eq!(read(&mut d, |root, cx| root.tab_ids(cx).len()), tabs);
+            assert_eq!(config.text(), TEMPLATE);
+            // Escape cancels the recording alone.
+            d.keys("escape");
+            assert!(open(&mut d) && !d.capture().has_id(error));
+            assert_eq!(label(&mut d, palette), "Ctrl+Shift+P");
+            d.keys("enter ctrl-shift-y");
+            assert_eq!(label(&mut d, palette), "Ctrl+Shift+Y");
+            assert!(pal::palette(&mut d).is_none());
+            assert!(config.text().contains("\n\"palette.open\" = \"Ctrl+Shift+Y\"\n"));
+            d.keys("ctrl-shift-p");
+            assert!(pal::palette(&mut d).is_none(), "the old chord is free");
+            d.keys("ctrl-shift-y");
+            assert!(pal::palette(&mut d).is_some());
+            d.keys("escape");
+
+            d.keys("right enter");
+            assert_eq!(label(&mut d, palette), "None");
+            assert_eq!(focus(&mut d).as_deref(), Some(palette), "the pressed None is gone");
+            d.keys("right enter");
+            assert_eq!(config.text(), TEMPLATE);
+            assert_eq!(label(&mut d, palette), "Ctrl+Shift+P");
+
+            // Moving away ends it: the next chord is the app's again.
+            d.keys("enter");
+            d.click("settings.title");
+            d.click(GEAR);
+            d.keys("ctrl-shift-p");
+            assert!(pal::palette(&mut d).is_some());
+            assert_eq!(config.text(), TEMPLATE);
+        },
+    );
+}
+
+#[test]
+fn ac_config_13_every_control_is_reached_and_named() {
+    case(
+        "ac_config_13_every_control_is_reached_and_named",
+        Some("AC-CONFIG-13"),
+        "s-settings-small",
+        "interact, a11y",
+        || {
+            let mut d = scene("s-settings-small");
+            d.keys("escape");
+            let stops: Vec<String> = read(&mut d, |root, cx| {
+                let page = root.settings().expect("the page").read(cx).page();
+                page.stops().into_iter().map(str::to_owned).collect()
+            });
+            // Tab visits all of them in order, and what has the focus is in view.
+            d.keys("home");
+            for stop in &stops {
+                assert!(on(&mut d, stop), "{stop}");
+                if stop.starts_with("settings.control:") {
+                    d.capture().assert_inside(stop, "settings.body");
+                }
+                d.keys("tab");
+            }
+        },
+    );
+}
+
+#[gpui::test]
+fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext) {
+    use std::collections::BTreeSet;
+    use zookeepr_app::ui::{actions, settings::SettingsView};
+    use zookeepr_app::vm::{config::Config, keymap::Keymap, settings};
+
+    let titles: Vec<_> = actions::ACTIONS.iter().map(|a| (a.id, a.title)).collect();
+    let page = settings::Page::build(&settings::Input {
+        config: &Config::default(),
+        is_set: &|_| false,
+        problems: &[],
+        broken: None,
+        distros: &["wsl:Arch".to_owned()],
+        actions: &titles,
+        keymap: &Keymap::defaults(),
+    });
+    let (_, cx) = cx.add_window_view(|_, cx| SettingsView::new(page, cx));
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let json = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json()
+    });
+    let tree = A11yTree::parse(&json.expect("a tree")).expect("parses");
+    for (name, role) in [
+        ("Start at login", "Switch"),
+        ("Font size: 13 px", "Button"),
+        ("Log detail: Info", "RadioButton"),
+        ("Show Arch", "Switch"),
+        ("New tab: Ctrl+Shift+T", "Button"),
+        ("No shortcut for New tab", "Button"),
+        ("Close settings", "Button"),
+        ("Usage", "Heading"),
+    ] {
+        let node = tree.find_label(name).unwrap_or_else(|| panic!("no node {name}"));
+        assert_eq!(node.role, role, "{name}");
+    }
+    let roles = ["Button", "Switch", "RadioButton"];
+    assert!(tree.unnamed(&roles).is_empty());
+    let names: Vec<_> = tree
+        .walk()
+        .iter()
+        .filter(|n| roles.contains(&n.role.as_str()))
+        .map(|n| n.label.clone())
+        .collect();
+    assert_eq!(
+        names.iter().collect::<BTreeSet<_>>().len(),
+        names.len(),
+        "each name once"
+    );
+}
+
+fn golden(name: &str, scenario: &str) {
+    case(name, Some("AC-CONFIG-14"), scenario, "golden", || {
+        Scenario::new(scenario).render().golden();
+    });
+}
+
+#[test]
+fn ac_config_14_golden_s_settings() {
+    golden("ac_config_14_golden_s_settings", "s-settings");
+}
+
+#[test]
+fn ac_config_14_golden_s_settings_small() {
+    golden("ac_config_14_golden_s_settings_small", "s-settings-small");
+}
+
+#[test]
+fn ac_config_14_golden_s_settings_broken() {
+    golden("ac_config_14_golden_s_settings_broken", "s-settings-broken");
+}
+
+#[test]
+fn ac_config_14_golden_s_settings_record() {
+    golden("ac_config_14_golden_s_settings_record", "s-settings-record");
+}

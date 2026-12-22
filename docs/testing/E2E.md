@@ -692,7 +692,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 - **Setup:** a git repo project (for the inertness check) and the strace fs audit (`FsAudit`). Element ids follow TEST-PLAN §2.6; they are provisional until the skills-page mockup is final.
 - **Steps:**
   1. **Nothing written by default.** Start the daemon, push settings, add the project, create a worktree with an agent: nothing is written under `<h>/skills/`, and the fs audit shows no write there (AC-SKILL-11).
-  2. **Open the page.** Rail settings → palette filtered to settings → "Manage agent skills". Rows `skills.row:native:claude` and `…:agents` read Not installed (AC-SKILL-12, AC-SKILL-18). `skill.status` has the wire shape (AC-SKILL-20).
+  2. **Open the page.** Rail settings → settings page → "Agent skills". Rows `skills.row:native:claude` and `…:agents` read Not installed (AC-SKILL-12, AC-SKILL-18). `skill.status` has the wire shape (AC-SKILL-20).
   3. **Install.** Click Install on `claude`: `SKILL.md` with the marker; status Installed (AC-SKILL-13); the stub contract holds (AC-SKILL-03). A second Install is a no-op.
   4. **Update.** Replace the file with the committed old-version fixture (a valid marker): Update available. Update writes atomically and becomes Installed (AC-SKILL-14).
   5. **Modified by you.** Append a line. The page shows Modified by you. Update and Remove return `conflict`, and the file is byte-identical. `zookeepr skill install` in a terminal exits 1 with `conflict` (AC-SKILL-16, AC-SKILL-17).

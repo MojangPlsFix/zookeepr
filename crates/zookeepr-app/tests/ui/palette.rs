@@ -1,5 +1,5 @@
 //! M1.U19 palette core through the harness (TEST-PLAN §3.4): a host plays the root dispatcher over a fake
-//! terminal (`s-palette-empty`, `s-palette-nomatch` analogues, `s-rail-settings` rows).
+//! terminal (`s-palette-empty`, `s-palette-nomatch` analogues).
 //! AC-PAL-01, 02, 04, 05, 06, 10, 11, 12, 21; AC-KEY-04, 05, 07 (palette part).
 
 use std::collections::BTreeMap;
@@ -305,38 +305,6 @@ fn ac_key_04_rebind_and_none_reach_the_terminal() {
             let shot = t.driver.capture();
             assert!(!shot.has_id("palette.row.chord:tab.new"));
             assert!(shot.has_id("palette.row.chord:tab.close"));
-        },
-    );
-}
-
-#[test]
-fn ac_rail_15_settings_rows() {
-    case(
-        "ac_rail_15_settings_rows",
-        Some("AC-RAIL-15"),
-        "s-rail-settings",
-        "interact",
-        || {
-            let mut t = open(&[]);
-            let items = t.read(|h, _| actions::settings_items(&h.keymap, &|_| true));
-            let host = t.host.clone();
-            let window = t.driver.window;
-            t.driver
-                .cx
-                .update_window(window, |_, window, cx| {
-                    host.update(cx, |h, cx| {
-                        h.open_palette(Palette::open(Mode::Settings, items), window, cx)
-                    })
-                })
-                .unwrap_or_else(|e| panic!("open settings: {e:#}"));
-            t.driver.cx.run_until_parked();
-            let titles: Vec<String> = t
-                .palette()
-                .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
-                .unwrap_or_default();
-            assert_eq!(titles, ["Open config", "Manage agent skills", "Open logs folder"]);
-            t.driver.keys("down down enter");
-            assert_eq!(t.read(|h, _| h.ran.clone()), ["logs.open"]);
         },
     );
 }

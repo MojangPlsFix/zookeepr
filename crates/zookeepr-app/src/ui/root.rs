@@ -85,6 +85,8 @@ mod overlays;
 mod paste;
 mod render;
 mod session;
+/// The settings page (AC-CONFIG-07).
+mod settings;
 /// The Agent skills page (M3.U12).
 mod skills;
 /// The environment snapshots (`envs/*.json`, M2.D2).
@@ -162,6 +164,7 @@ const TAB_MOVE_LEFT: &str = "tab.move_left";
 const TAB_MOVE_RIGHT: &str = "tab.move_right";
 const CONFIG_OPEN: &str = "config.open";
 const CONFIG_RELOAD: &str = "config.reload";
+const SETTINGS_OPEN: &str = "settings.open";
 const LOGS_OPEN: &str = "logs.open";
 const SKILLS_OPEN: &str = "skills.open";
 const CORE_STOP: &str = "core.stop";
@@ -409,6 +412,8 @@ pub struct RootView {
     dialog: Option<Entity<ConfirmView>>,
     /// The open Agent skills page (M3.U12).
     skills: Option<Entity<SkillsView>>,
+    /// The open settings page, in the terminal's place.
+    settings: Option<settings::OpenSettings>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
     /// The rows of the open Go to project palette.
@@ -524,7 +529,7 @@ impl RootView {
             .map_or_else(Vec::new, |s| s.tabs.read(cx).model().tabs().to_vec())
     }
 
-    /// The open palette (commands, settings, a confirmation).
+    /// The open palette (commands, a confirmation).
     pub fn palette(&self) -> Option<&Entity<PaletteView>> {
         self.palette.as_ref()
     }

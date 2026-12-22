@@ -11,6 +11,7 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
   Agents, tab strip) is one stop; the terminal zoom label (shown while the zoom is not 100 %) is a stop between `+` and the caption buttons; arrows, `Home` and `End` move inside it, `Enter` (and `Space` on buttons)
   activates. The terminal keeps `Tab` for the program running in it; chrome focus is entered with a chord
   (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+F` filter, `Ctrl+Shift+P` palette).
+- The settings page is part of the walk: `Tab` goes through its controls, ↑/↓ by row, ←/→ within one (AC-CONFIG-13).
 - The palette, the Edit modal, confirmation dialogs and the Agent skills page walk their own stops.
 - Cancelling an overlay returns focus to the control that opened it, the first one of a chain (palette → Edit
   modal), else to the terminal (AC-TERM-08, AC-KEY-07).
@@ -80,6 +81,7 @@ NVDA), AT-SPI on Linux (Orca). zookeepr gives its controls roles and names:
 | Attention and Agents rows | Button / ListItem | `Open <worktree> · <harness>`; the agent message as description |
 | Palette rows | ListBoxOption (selected) | row title; detail as description; chord as shortcut |
 | Filter, palette query, `Name`, `Hex colour`, `Glyph name or codepoint` | TextInput | its label or placeholder; the text as value |
+| Settings page | Switch, RadioButton (toggled = chosen), Button, Heading | the setting and its whole value; `Reset <setting>` |
 | Icon and colour cells | Button (selected = current) | icon or colour name |
 | Confirmation dialog | AlertDialog | title; body as description; buttons and option named by their text |
 | Edit modal | Dialog | its title |

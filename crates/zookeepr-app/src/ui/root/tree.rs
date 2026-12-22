@@ -55,6 +55,7 @@ impl RootView {
         // Remembered now, not only once the tree's `Selected` event is delivered: a `feed_tree` from a later update
         // of the same batch would otherwise make the previous worktree current again.
         self.remember_worktree(worktree, cx);
+        self.leave_settings(window, cx);
         self.focus_terminal(window, cx);
     }
 
@@ -70,7 +71,11 @@ impl RootView {
                     self.push_views(window, cx);
                 }
             }
-            ProjectsEvent::Opened(_) | ProjectsEvent::Leave => self.focus_terminal(window, cx),
+            ProjectsEvent::Opened(_) => {
+                self.leave_settings(window, cx);
+                self.focus_terminal(window, cx);
+            }
+            ProjectsEvent::Leave => self.focus_terminal(window, cx),
             ProjectsEvent::Remove(key) => {
                 let action = if matches!(key, RowKey::Project(_)) {
                     PROJECT_REMOVE

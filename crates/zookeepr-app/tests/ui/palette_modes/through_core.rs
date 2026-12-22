@@ -89,16 +89,6 @@ fn every_palette_row_runs() {
         );
         dismiss(&mut app);
     }
-    // The settings palette follows the same rule (AC-RAIL-15).
-    let handled: Vec<&str> = actions::SETTINGS
-        .into_iter()
-        .filter(|id| app.read(|r, cx| r.handles(id, cx)))
-        .collect();
-    assert_eq!(
-        handled,
-        ["skills.open", "logs.open"],
-        "without the config global the skills page and the logs folder"
-    );
 }
 
 /// AC-STATE-24 against a real core: the add-project step lists the folders `fs.complete` finds.

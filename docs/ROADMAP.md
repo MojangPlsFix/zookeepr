@@ -526,7 +526,7 @@ criteria and mockup with it.
   stays there until its tab is left and entered again. The daemon keeps it beside "seen" (D39).
 - [ ] **Quiet helpers** (user, same). `zookeepr agent spawn --quiet`: no notification when that agent is done, still one when
   it is blocked or failed; Attention and Agents show it as before. The skill guide tells agents when to use it.
-- [ ] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
+- [x] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
   like Agent skills, with every key of `config.toml` in sections, its default and a reset. It also leads to the
   config file, Agent skills and the logs folder. `config.toml` stays the only store and can still be edited by hand:
   - a change writes only its own key and keeps comments, order and unknown keys (`toml_edit`, already in `Cargo.lock`);

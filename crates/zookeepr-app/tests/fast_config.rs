@@ -19,6 +19,10 @@ use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
 };
 
+#[path = "fast_config/change.rs"]
+mod change;
+#[path = "fast_config/edit.rs"]
+mod edit;
 #[path = "fast_config/problems.rs"]
 mod problems;
 #[path = "fast_config/std_fs.rs"]
@@ -42,6 +46,9 @@ struct FsState {
     mtime_error: bool,
     read_error: bool,
     create_error: bool,
+    /// What others write, one edit each time the app is about to write.
+    others: Vec<String>,
+    refuse_write: bool,
 }
 
 #[derive(Clone, Default)]
@@ -103,6 +110,26 @@ impl ConfigFs for FakeFs {
         }
         st.files.insert(path.to_path_buf(), (at(1), contents.to_owned()));
         Ok(())
+    }
+    fn replace(&self, path: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
+        if self.0.borrow().refuse_write {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
+        }
+        let now = self.stamp(path)?.map_or(0, |s| {
+            s.modified
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .expect("later")
+                .as_secs()
+        });
+        if !self.0.borrow().others.is_empty() {
+            let other = self.0.borrow_mut().others.remove(0);
+            self.put(path, now + 1, &other);
+        }
+        if self.stamp(path)? != *read {
+            return Ok(false);
+        }
+        self.put(path, now + 1, contents);
+        Ok(true)
     }
 }
 

@@ -32,6 +32,12 @@ impl ConfigFs for MemFs {
     fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::AlreadyExists))
     }
+
+    fn replace(&self, _: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
+        let written = read.as_ref().map_or(SystemTime::UNIX_EPOCH, |s| s.modified) + Duration::from_secs(1);
+        *self.0.borrow_mut() = Some((written, contents.to_owned()));
+        Ok(true)
+    }
 }
 
 /// The AC-WSL-20 registry: `Ubuntu` (default), `Debian`, `my-docker-desktop` and Docker Desktop's two.

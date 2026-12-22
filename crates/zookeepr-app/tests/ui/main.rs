@@ -39,6 +39,7 @@ mod resume;
 mod root_wiring;
 mod scale;
 mod scrollbars;
+mod settings;
 mod skills;
 mod smoke;
 mod splitter;

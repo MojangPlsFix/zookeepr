@@ -7,7 +7,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use toml::Value;
+
 use super::check::{Problem, check};
+use super::edit::{EditError, Key, change};
 use super::{Config, ConfigDiff, FILE_NAME, TEMPLATE};
 
 /// What tells one state of the file from another without reading it. The size and the file a link leads to count
@@ -32,6 +35,9 @@ pub trait ConfigFs {
     fn read(&self, path: &Path) -> io::Result<Option<String>>;
     /// Creates parent directories and the file, failing with `AlreadyExists` when it exists.
     fn create_new(&self, path: &Path, contents: &str) -> io::Result<()>;
+    /// Puts `contents` in the place of the file (of the one a link leads to) in one step, with its permissions. False,
+    /// and nothing is written, when its state is no longer `read`. A read-only file is an error.
+    fn replace(&self, path: &Path, read: &Stamp, contents: &str) -> io::Result<bool>;
 }
 
 /// A boxed file system, so the app can keep one loader type whatever disk it reads (the real one or a test's).
@@ -46,6 +52,10 @@ impl<T: ConfigFs + ?Sized> ConfigFs for Box<T> {
 
     fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
         (**self).create_new(path, contents)
+    }
+
+    fn replace(&self, path: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
+        (**self).replace(path, read, contents)
     }
 }
 
@@ -84,6 +94,50 @@ impl ConfigFs for StdFs {
         }
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
         file.write_all(contents.as_bytes())
+    }
+
+    fn replace(&self, path: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
+        let file = std::fs::canonicalize(path)?;
+        let permissions = std::fs::metadata(&file)?.permissions();
+        if permissions.readonly() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
+        }
+        // A rename needs no right to the file itself, so ask for it: another user's file stays as it is.
+        std::fs::OpenOptions::new().write(true).open(&file)?;
+        let mut name = std::ffi::OsString::from(".");
+        name.push(file.file_name().unwrap_or_default());
+        name.push(format!(".{}.tmp", std::process::id()));
+        let temp = file.with_file_name(name);
+        let written = write_beside(&temp, permissions, contents).and_then(|()| {
+            if self.stamp(path)? != *read {
+                return Ok(false);
+            }
+            rename_over(&temp, &file)?;
+            Ok(true)
+        });
+        if !matches!(written, Ok(true)) {
+            // Left over only when it could not be created either.
+            let _ = std::fs::remove_file(&temp);
+        }
+        written
+    }
+}
+
+/// `contents` on the disk in the new file `temp` with `permissions`, which hold before anything is in it.
+fn write_beside(temp: &Path, permissions: std::fs::Permissions, contents: &str) -> io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(temp)?;
+    file.set_permissions(permissions)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()
+}
+
+/// Renames over an existing file; on Windows retried while another program holds it (D53).
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    if cfg!(windows) {
+        zookeepr_proto::atomic::rename_retrying(|| std::fs::rename(from, to), std::thread::sleep)
+    } else {
+        std::fs::rename(from, to)
     }
 }
 
@@ -139,6 +193,9 @@ pub fn watched_dirs(file: &Path, link_target: impl Fn(&Path) -> Option<PathBuf>)
     dirs
 }
 
+/// How often a change is worked into the file anew because someone else wrote it meanwhile.
+const CHANGE_ROUNDS: usize = 5;
+
 /// What triggered a reload check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
@@ -184,6 +241,8 @@ pub struct ConfigLoader<F> {
     stamp: Option<Stamp>,
     /// A load succeeded: the settings are the user's, not the defaults standing in for an unusable file.
     usable: bool,
+    /// The last load failed: `problems` holds only why.
+    broken: bool,
     problems: Vec<Problem>,
     set: BTreeSet<String>,
 }
@@ -199,6 +258,7 @@ impl<F: ConfigFs> ConfigLoader<F> {
             config: Config::default(),
             stamp: None,
             usable: false,
+            broken: false,
             problems: Vec::new(),
             set: BTreeSet::new(),
         };
@@ -225,6 +285,39 @@ impl<F: ConfigFs> ConfigLoader<F> {
     /// What is wrong with the file as last read, in file order.
     pub fn problems(&self) -> &[Problem] {
         &self.problems
+    }
+
+    /// The mistake that makes the whole file unusable, as last read.
+    pub fn broken(&self) -> Option<&Problem> {
+        self.problems.first().filter(|_| self.broken)
+    }
+
+    /// Whether the file, as last usable, sets the key at `path`.
+    pub fn is_set(&self, path: &str) -> bool {
+        self.set.contains(path)
+    }
+
+    /// The settings page's change of the key at `path`: `value`, or its default for `None`. The file is read again
+    /// first and written only when nobody else wrote it since, so an edit from outside is never lost. The settings in
+    /// force follow with the next [`ConfigLoader::check`]. The error says why nothing was written.
+    pub fn change(&self, path: &str, value: Option<&Value>) -> Result<(), String> {
+        let file = self.paths.file();
+        for _ in 0..CHANGE_ROUNDS {
+            self.ensure_template()?;
+            let read = |e: io::Error| format!("{FILE_NAME} cannot be read ({e})");
+            let stamp = self.fs.stamp(file).map_err(read)?;
+            let Some(text) = self.fs.read(file).map_err(read)? else {
+                continue;
+            };
+            let new = change(&text, Key::at(path), value).map_err(|e| match e {
+                EditError::Unparsable(_) => format!("{FILE_NAME} has a mistake. Fix it first"),
+                EditError::ByHand => format!("change it in {FILE_NAME}, which sets it in a form this page does not"),
+            })?;
+            if new == text || self.fs.replace(file, &stamp, &new).map_err(|e| e.to_string())? {
+                return Ok(());
+            }
+        }
+        Err(format!("another program keeps writing {FILE_NAME}"))
     }
 
     /// Checks the file for `trigger` and loads it when due.
@@ -267,6 +360,7 @@ impl<F: ConfigFs> ConfigLoader<F> {
                     ConfigDiff::all()
                 };
                 self.usable = true;
+                self.broken = false;
                 self.config = checked.config;
                 self.problems = checked.problems;
                 self.set = checked.set;
@@ -288,6 +382,7 @@ impl<F: ConfigFs> ConfigLoader<F> {
         } else {
             "This window uses the defaults until it is fixed"
         };
+        self.broken = true;
         self.problems = vec![Problem {
             line,
             key: None,

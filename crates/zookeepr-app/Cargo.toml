@@ -43,6 +43,10 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # vm/config.rs (M1.U20): the config.toml schema and parser; also the UI harness's scenario fixtures and ui-spec.toml (TEST-PLAN §2.1).
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+# vm/config/edit.rs: the settings page changes one key of config.toml and keeps the rest of the file as it is: where a key,
+# its value and its section stand in the text, and how a new one is written. Already in the tree (the core uses this
+# version), so nothing new is vendored.
+toml_edit = "0.25"
 
 # vm/text_edit.rs (M1.U18): grapheme-cluster and word boundaries for the single-line input.
 unicode-segmentation = "1"
@@ -148,6 +152,12 @@ path = "tests/wsl_boot_policy.rs"
 [[test]]
 name = "fast_config"
 path = "tests/fast_config.rs"
+
+# `vm/settings.rs` (alpha 3): the settings page's rows, values, focus moves and shortcuts; hermetic, so it joins the
+# mutation suite.
+[[test]]
+name = "fast_settings"
+path = "tests/fast_settings.rs"
 
 # `vm/text_edit.rs` (M1.U18): graphemes, word jumps, selection and IME edits; hermetic, so it joins the mutation suite.
 [[test]]

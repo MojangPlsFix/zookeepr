@@ -85,7 +85,7 @@ fn table_of(config: &Config) -> toml::Table {
     toml::Table::try_from(config).unwrap_or_default()
 }
 
-fn line_of(text: &str, at: usize) -> usize {
+pub(super) fn line_of(text: &str, at: usize) -> usize {
     1 + text.as_bytes().iter().take(at).filter(|b| **b == b'\n').count()
 }
 

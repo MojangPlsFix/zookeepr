@@ -309,6 +309,20 @@ impl KeyLayout {
             _ => chord,
         }
     }
+
+    /// The chord to write for a key that arrived as `chord`: the inverse of [`KeyLayout::arrival`]. One of
+    /// [`GLOBAL_EXCEPTIONS`] stays itself.
+    pub fn written(&self, chord: Chord) -> Chord {
+        let key = self
+            .arrivals
+            .iter()
+            .find(|(_, arrival)| **arrival == chord)
+            .map(|(key, _)| *key);
+        match key {
+            Some(key) if !GLOBAL_EXCEPTIONS.contains(&chord) => Chord::ctrl_shift(Key::Char(key)),
+            _ => chord,
+        }
+    }
 }
 
 /// A `[keys]` entry that was ignored or changed another binding.

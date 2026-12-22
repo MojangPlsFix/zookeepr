@@ -105,11 +105,11 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
             active: Some("t_zsh".into()),
             ..StripInput::new(Chrome::LinuxClient)
         };
-        let items = actions::settings_items(&Keymap::defaults(), &|_| true);
+        let items = actions::listed_items(&["config.open", "logs.open"], &Keymap::defaults(), &|_| true);
         Host {
             rail: cx.new(|cx| Rail::new(rail, cx)),
             tabs: cx.new(|cx| Tabs::new(strip, Box::new(NoDaemon), cx)),
-            palette: cx.new(|cx| PaletteView::new(Palette::open(Mode::Settings, items), cx)),
+            palette: cx.new(|cx| PaletteView::new(Palette::open(Mode::Commands, items), cx)),
             modal: cx.new(edit_project),
             dialog: cx.new(|cx| ConfirmView::new(quit_stop_dialog(), cx)),
         }

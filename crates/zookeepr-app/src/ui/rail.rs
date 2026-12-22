@@ -4,7 +4,7 @@
 //! Layout follows `docs/mockups/layout-c3.html`; every value comes from `vm::rail` (the `ui-spec` metrics) and
 //! `ui::theme`. This file only paints `RailModel` and forwards input: which buttons exist, their ink, the
 //! badge text and what a key does are decided in `vm/rail.rs`. The view emits [`RailAction`]s; the root view
-//! subscribes (the settings palette, Go to session and the usage popover are wired by their own tasks).
+//! subscribes (the settings page, Go to session and the usage popover are wired by their own tasks).
 //!
 //! The badge and usage numbers and the tooltip text follow the UI zoom ([`UiZoom`]); the usage button grows by
 //! what its number line grew. The rail width and the icons stay.
@@ -93,7 +93,7 @@ impl Rail {
         }
     }
 
-    /// Moves keyboard focus to `stop`, e.g. back to `rail.config` when the settings palette closes
+    /// Moves keyboard focus to `stop`, e.g. back to `rail.config` when the settings page closes
     /// (AC-RAIL-15). False when the rail has no such button.
     pub fn focus_stop(&self, stop: &Stop, window: &mut Window, cx: &mut App) -> bool {
         match self.focus.get(stop) {
@@ -307,9 +307,17 @@ impl Rail {
             .collect()
     }
 
-    fn simple_button(&self, stop: Stop, glyph: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let icon = Self::icon(glyph, ENV_ICON, Tone::Muted, format!("{}.icon", stop.element_id()));
-        self.button(stop, (BUTTON, BUTTON), false, vec![icon], window, cx)
+    fn simple_button(
+        &self,
+        stop: Stop,
+        glyph: Icon,
+        open: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tone = if open { Tone::FgStrong } else { Tone::Muted };
+        let icon = Self::icon(glyph, ENV_ICON, tone, format!("{}.icon", stop.element_id()));
+        self.button(stop, (BUTTON, BUTTON), open, vec![icon], window, cx)
     }
 }
 
@@ -317,8 +325,8 @@ impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let envs = self.env_buttons(window, cx);
         let usage = self.usage_buttons(window, cx);
-        let search = self.simple_button(Stop::Search, Icon::Search, window, cx);
-        let config = self.simple_button(Stop::Config, Icon::Config, window, cx);
+        let search = self.simple_button(Stop::Search, Icon::Search, false, window, cx);
+        let config = self.simple_button(Stop::Config, Icon::Config, self.model.settings_open, window, cx);
 
         // Bottom groups: search, the usage group (absent until a reading exists), settings.
         let mut groups: Vec<AnyElement> = vec![search];

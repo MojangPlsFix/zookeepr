@@ -1,5 +1,5 @@
-//! A real `config.toml` on disk under the running app (AC-CONFIG-03, AC-CONFIG-04): what a core gets from a file that
-//! is broken at the start, and saves that apply while the window has focus.
+//! A real `config.toml` on disk under the running app (AC-CONFIG-03, 04, 08): what a core gets from a file that is
+//! broken at the start, saves that apply while the window has focus, and a change on the settings page.
 
 use std::path::Path;
 
@@ -41,6 +41,34 @@ fn ac_config_03_a_broken_file_at_start_leaves_the_core_its_settings() {
     t.focus();
     t.wait("the fixed file's settings", |_| lines(&home) == Some(3000));
     assert_eq!(home.core_json()["settings"]["resume"]["harness_hooks"], true);
+}
+
+/// AC-CONFIG-08: what the settings page changes is in the file and with the core, like an edit by hand.
+#[test]
+fn ac_config_08_a_change_on_the_page_reaches_the_core() {
+    use zookeepr_app::ui::settings::SettingsEvent;
+    let mut home = Home::new();
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    t.tray(TrayCommand::Open);
+    t.wait("the window", |t| t.window().is_some());
+    t.wait("the connect push", |_| lines(&home) == Some(10_000));
+    t.run_action("settings.open");
+    let page = t.read(|r, _| r.settings().cloned()).expect("the page");
+    t.cx.update(|cx| {
+        page.update(cx, |_, cx| {
+            cx.emit(SettingsEvent::Set {
+                path: "terminal.scrollback_lines".to_owned(),
+                value: Some(2000.into()),
+            })
+        })
+    });
+    t.wait("the page's setting", |_| lines(&home) == Some(2000));
+    let text = std::fs::read_to_string(home.config_paths().file()).expect("read");
+    assert_eq!(
+        text,
+        zookeepr_app::vm::config::TEMPLATE.replace("#scrollback_lines = 10000", "scrollback_lines = 2000")
+    );
 }
 
 /// Saves as an editor does that writes a new file beside `path` and renames it over.

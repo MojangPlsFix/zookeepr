@@ -255,6 +255,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | Dialog | `dialog`, `dialog.scrim`, `dialog.title`, `dialog.body`, `dialog.btn:<cancel\|action>` |
 | Usage | `usage.popover`, `usage.popover.ago`, `usage.popover.refresh`, `usage.provider:<p>`, `usage.line:<p>.<window>` (`five_hour`, `weekly`, `weekly_sonnet`, `premium`) |
 | Panel resize | `panel.resize` (the drag handle over the panel's right hairline; not a focus stop), `panel.split:<attention\|agents>` (the section splitters: the band in the gap above the Projects header and the Agents top hairline; not focus stops) |
+| Settings page | `settings.page`, `settings.title`, `settings.close`, `settings.link:<action>`, `settings.broken`, `settings.body`, `settings.section:<title>`, `settings.row:<path>`, `settings.control:<path>`, `settings.choice.<n>:<path>`, `settings.none:<path>`, `settings.reset:<path>`, `settings.error:<path>`; `<path>` is the key's (`terminal.font_size`, `keys.tab.new`), for a distro `environments.hidden:<env-id>` |
 | Agent skills page | `skills.page`, `skills.env:<env-id>`, `skills.row:<env-id>:<claude\|agents>`, `skills.row.status:<env-id>:<target>`, `skills.row.action:<env-id>:<target>`, `skills.notice:<env-id>` (stopped environment). Provisional until `docs/mockups/skills-page.html` is final |
 
 - Implementation: `fn ui_id<E: IntoElement>(el: E, id: impl Into<SharedString>) -> impl IntoElement` returns `Tracked<E>`, a thin `Element` that delegates `request_layout`/`prepaint`/`paint` to the child.
@@ -604,9 +605,10 @@ Setup for all of them:
 | M1.U16 rail | `rail.rs` | `c3-main`, `s-env-native`, `s-env-starting`, `s-hidden-distro` | Hidden distros (AC-RAIL-22). |
 | M1.U17 env chooser/stopped | `state.rs`, `pal.rs` | `s-wsl-stopped`, `s-env-starting` | Asserts no `wsl.exe` request in `platform_log`. |
 | M1.U18 text input | `panel.rs`, `modal.rs`, `key.rs` | `s-filter-focus-empty`, `c3-edit-worktree` | Caret, selection colour, no box. |
-| M1.U19 palette core | `pal.rs`, `key.rs` | `s-palette-empty`, `s-palette-nomatch`, `f3-palette`, `s-rail-settings` | The rail settings button opens the palette filtered to Open config, Manage agent skills, Open logs folder (AC-RAIL-15). |
+| M1.U19 palette core | `pal.rs`, `key.rs` | `s-palette-empty`, `s-palette-nomatch`, `f3-palette` | |
 | M1.U20 config | `key.rs` (`[keys]`), `stat.rs` (`ui.reduce_motion`), `type_.rs` (`[terminal] line_height`) | `s-reduced-motion`, `s-config-reload`, `s-line-height` | Reload on focus and Reload config (AC-STATE-26); cell metrics follow `[terminal] font_size` and `line_height` (AC-TYPE-10, M1.U8). |
 | Config problems (alpha 3) | `config.rs`, `tray/config.rs`, `tests/fast_config/problems.rs` | `s-config-problem` | The banner, what a broken file at the start leaves alone, saves while the window has focus (AC-CONFIG-01 to 06). |
+| Settings page (alpha 3) | `settings.rs`, `tray/config.rs`, `stat/seen.rs`, `tests/fast_settings.rs`, `tests/fast_config/{edit,change}.rs` | `s-rail-settings`, `s-settings`, `s-settings-small`, `s-settings-broken`, `s-settings-record` | The byte-exact edits, links and permissions are unit tests; the UI tests write to a `config.toml` in memory (AC-RAIL-15, AC-CONFIG-07 to 14). |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
 | M1.U23 tray | `tray.rs` (unit: menu model, close → window, renderer and atlas handles dropped) | `s-tray-only`, `s-tray-dark`, `s-tray-light` | MAN-TRAY-*. Device destruction is the `bench` trace of AC-BUD-05. |

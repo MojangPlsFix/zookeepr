@@ -2,8 +2,8 @@
 //! ([`keys`]), reading the file key by key ([`check()`]), reload decisions ([`ConfigLoader`]) and the banner about its
 //! problems ([`Notice`]).
 //!
-//! The file is edited by the user and only read here. It is written exactly once, from [`TEMPLATE`], when it does
-//! not exist.
+//! The file is the user's. It is written from [`TEMPLATE`] when it does not exist, and after that one key at a time, for
+//! the settings page ([`ConfigLoader::change`], [`change()`]).
 
 use std::collections::BTreeMap;
 
@@ -16,11 +16,13 @@ use zookeepr_proto::msg::{
 };
 
 mod check;
+mod edit;
 pub mod keys;
 mod load;
 mod notice;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
+pub use edit::{EditError, Key, change};
 pub use load::{
     ConfigFs, ConfigLoader, ConfigPaths, FileStamp, Reload, Stamp, StdFs, Trigger, should_reload, watched_dirs,
 };

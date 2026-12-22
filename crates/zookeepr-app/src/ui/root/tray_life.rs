@@ -124,6 +124,7 @@ impl RootView {
         self.go_to = None;
         self.lists.jump.cancel();
         self.dialog = None;
+        self.settings = None;
         self.drop_edit_modal();
         self.leaving.clear();
         if let Some(s) = self.session.as_mut() {

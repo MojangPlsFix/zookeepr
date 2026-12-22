@@ -471,6 +471,25 @@ impl AppConfig {
         cx.global_mut::<AppConfig>().check(trigger)
     }
 
+    /// The settings page's change of the key at `path` ([`ConfigLoader::change`]), in force at once like an edit by
+    /// hand: the caller then pushes `core.settings`. The error says why the file was not written.
+    pub fn change(cx: &mut App, path: &str, value: Option<&toml::Value>) -> Result<(), String> {
+        let config = cx.global_mut::<AppConfig>();
+        let result = config.loader.change(path, value);
+        // Not written: what stopped it may be an edit from outside, which the page then shows.
+        config.check(if result.is_ok() {
+            Trigger::Action
+        } else {
+            Trigger::Focus
+        });
+        result
+    }
+
+    /// The file as last read, for the settings page.
+    pub fn loader(&self) -> &ConfigLoader<Box<dyn ConfigFs>> {
+        &self.loader
+    }
+
     fn check(&mut self, trigger: Trigger) -> bool {
         let reload = self.loader.check(trigger);
         if reload == Reload::Skipped {
@@ -525,6 +544,10 @@ impl ConfigFs for NoConfigDir {
 
     fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
         Err(io::Error::other(format!("no config dir: {}", self.0)))
+    }
+
+    fn replace(&self, path: &Path, _: &Stamp, contents: &str) -> io::Result<bool> {
+        self.create_new(path, contents).map(|()| true)
     }
 }
 

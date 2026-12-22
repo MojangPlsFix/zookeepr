@@ -25,6 +25,10 @@ impl RootView {
     /// `term.banner:config`: the first problem with its line, what applies instead, `Open config` and `Dismiss`. The
     /// text wraps instead of being cut: its end says what applies.
     pub(super) fn config_banner(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // The open settings page says itself why a broken file leaves nothing to change.
+        if self.settings.is_some() && AppConfig::get(cx).loader().broken().is_some() {
+            return None;
+        }
         let text = self.config_problem(cx)?;
         let open = actions::find(CONFIG_OPEN).map_or(CONFIG_OPEN, |a| a.title);
         let row = bar(window)

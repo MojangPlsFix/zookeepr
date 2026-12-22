@@ -64,6 +64,10 @@ pub const LOG_LEVELS: [Word; 5] = [
     Word::Text("trace"),
 ];
 
+/// The limits of the cell metrics as the user writes them: `0.8`, not its nearest `f32`.
+const LINE_HEIGHT: (f64, f64) = (0.8, 2.0);
+const _: () = assert!(LINE_HEIGHT.0 as f32 == LINE_HEIGHT_MIN && LINE_HEIGHT.1 as f32 == LINE_HEIGHT_MAX);
+
 /// Every key, in file order.
 pub const SETTINGS: [Setting; 22] = [
     setting("app.start_at_login", Kind::Switch),
@@ -71,8 +75,8 @@ pub const SETTINGS: [Setting; 22] = [
     setting(
         "terminal.line_height",
         Kind::Decimal {
-            min: LINE_HEIGHT_MIN as f64,
-            max: LINE_HEIGHT_MAX as f64,
+            min: LINE_HEIGHT.0,
+            max: LINE_HEIGHT.1,
         },
     ),
     setting(

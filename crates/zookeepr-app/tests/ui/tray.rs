@@ -95,6 +95,10 @@ impl ConfigFs for CountingFs {
     fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
         StdFs.create_new(path, contents)
     }
+
+    fn replace(&self, path: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
+        StdFs.replace(path, read, contents)
+    }
 }
 
 /// Stands in for the tray icon: set when the app removes it on its way out.

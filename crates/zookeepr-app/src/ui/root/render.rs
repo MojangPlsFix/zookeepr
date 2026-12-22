@@ -103,7 +103,7 @@ impl RootView {
             .active
             .as_deref()
             .and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
-        if let Some(info) = visible
+        if let Some(info) = visible.filter(|_| self.settings.is_none())
             && let Some(tab_bar) = resume::bar(info)
         {
             term = term.child(self.tab_bar(info.id.as_str(), tab_bar, window, cx));
@@ -125,6 +125,10 @@ impl RootView {
             .absolute()
             .size_full(),
         );
+        // The settings page takes the terminal's place; the area stays measured, so a new tab still fits it.
+        if let Some(page) = self.settings() {
+            return ui_id(term.child(body.child(page.clone())), "term");
+        }
         let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),

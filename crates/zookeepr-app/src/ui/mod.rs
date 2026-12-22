@@ -23,6 +23,7 @@ pub mod projects;
 pub mod rail;
 pub mod root;
 pub mod scrollbar;
+pub mod settings;
 pub mod skills;
 pub mod smoke;
 pub mod sprites;

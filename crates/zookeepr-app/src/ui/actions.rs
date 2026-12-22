@@ -110,15 +110,13 @@ pub const ACTIONS: &[ActionDef] = &[
     def("zoom.out", "Zoom out", Ctx::Global),
     def("zoom.reset", "Reset zoom", Ctx::Global),
     def("usage.refresh", "Reload usage", Ctx::Global),
+    def("settings.open", "Open settings", Ctx::Global),
     def("config.open", "Open config", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
     def("skills.open", "Manage agent skills", Ctx::Global),
     def("logs.open", "Open logs folder", Ctx::Global),
     def("core.stop", "Quit and stop all terminals", Ctx::Global),
 ];
-
-/// The rows of the settings palette the rail settings button opens, in order (AC-RAIL-15, D47).
-pub const SETTINGS: [&str; 3] = ["config.open", "skills.open", "logs.open"];
 
 /// The registry entry for `id`.
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -163,16 +161,6 @@ pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> boo
     ACTIONS
         .iter()
         .filter(|a| ids.contains(&a.id) && handles(a.id))
-        .map(|a| item(a, keymap))
-        .collect()
-}
-
-/// The settings palette rows `handles` accepts, in order (AC-RAIL-15: `Manage agent skills` joins with its page).
-pub fn settings_items(keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
-    SETTINGS
-        .iter()
-        .filter(|id| handles(id))
-        .filter_map(|id| find(id))
         .map(|a| item(a, keymap))
         .collect()
 }
@@ -318,17 +306,6 @@ mod tests {
         let all = command_items(&keymap, &|_| true);
         assert_eq!(all.len(), ACTIONS.len() - 1 + 26);
         assert!(command_items(&keymap, &|_| false).is_empty());
-        // The settings palette keeps its order and lists only what is handled.
-        let settings: Vec<String> = settings_items(&keymap, &handles)
-            .iter()
-            .map(|i| i.id.to_string())
-            .collect();
-        assert_eq!(settings, ["logs.open"]);
-        let settings: Vec<String> = settings_items(&keymap, &|_| true)
-            .iter()
-            .map(|i| i.id.to_string())
-            .collect();
-        assert_eq!(settings, ["config.open", "skills.open", "logs.open"]);
     }
 
     #[test]

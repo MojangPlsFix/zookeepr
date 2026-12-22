@@ -1161,3 +1161,17 @@ job blocks the release.
     limits (`font_size` 6 to 96), `line_height` stays clamped; the folder rests 100 ms before the file is read; a file that
     is gone or empty counts only on a focus or `Reload config`, since an editor may be saving; the banner's text wraps
     instead of being cut; `core.log` does not follow `[log] level`.
+- **A settings page** **[user]** (AC-CONFIG-07 to 14, AC-RAIL-15; amends D9, D26, D29, D47, D52 and PLAN's non-goals): the
+  rail's gear opens it in the work column, in the terminal's place, no longer the palette with three actions. Every key of
+  `config.toml` is on it in sections, with what it does, its default and a reset; it links to the config file, Agent skills
+  and the logs folder. `config.toml` stays the only store and can be edited by hand as before.
+  - A change writes its own key and keeps every other byte; the file is read again first; the write is atomic, goes behind a
+    symbolic link and keeps the permissions. A file that does not parse is never written: the page is read-only and says why.
+  - Shortcuts are recorded by pressing them, only those D29 allows; a clash names the other action and saves nothing.
+  - `[usage.claude] poll` says that it asks Anthropic with the saved Claude login; its default stays on.
+  - Details (agent): `toml_edit` says where a key stands and the text is cut there, since printing its document would change
+    line endings; what was written is read again, and refused when more than the one key changed. The page is not modal and
+    goes when a tab, a worktree or an environment is shown; results under it do not count as seen. `Open settings`
+    (`settings.open`) is a palette action without a default chord. `Reset` shows while the value is not the default or is
+    wrong. Memory is in MiB. Leaving a field saves a right value. A clash is refused, not swapped: the other action is set
+    to `None` first. The palette's `Manage agent skills` keeps its name, the page's link is `Agent skills`.

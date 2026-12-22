@@ -120,6 +120,7 @@ impl RootView {
             palette: None,
             dialog: None,
             skills: None,
+            settings: None,
             chooser: None,
             go_to: None,
             start_prompt: None,
@@ -331,6 +332,7 @@ impl RootView {
         self.config_notice.read_again(config.problems());
         if self.config_generation == Some(generation) {
             // The file may have gone wrong, or right again without a new setting.
+            self.sync_settings(cx);
             cx.notify();
             return;
         }
@@ -350,6 +352,7 @@ impl RootView {
         self.open_snapshots(known, cx);
         self.follow_hidden(cx);
         self.refresh_rail(cx);
+        self.sync_settings(cx);
         cx.notify();
     }
 
@@ -460,7 +463,7 @@ impl RootView {
                     .clone()
                     .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a));
                 if lost.is_some() {
-                    self.select_tab(lost, window, cx);
+                    self.show_tab(lost, window, cx);
                 }
                 self.push_views(window, cx);
             }
@@ -492,7 +495,7 @@ impl RootView {
                     && s.active.as_deref() == Some(terminal.as_str())
                     && !s.envs[env].plan.is_attached(&terminal)
                 {
-                    self.select_tab(Some(terminal), window, cx);
+                    self.show_tab(Some(terminal), window, cx);
                 }
             }
             Update::Projects => {
@@ -717,7 +720,8 @@ impl RootView {
             usage: self.usage_inputs(),
             host: super::native_host(cx),
         };
-        let model = RailModel::build(&input);
+        let mut model = RailModel::build(&input);
+        model.settings_open = self.settings.is_some();
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));
         self.refresh_lists(cx);
         self.sync_skills(cx);
