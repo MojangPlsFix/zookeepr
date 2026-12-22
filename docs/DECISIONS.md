@@ -1137,3 +1137,19 @@ job blocks the release.
   desktop shell's help, which is not worth it for one click.
 - **The terminals' `zookeepr` never takes itself for another build** when the OS does not tell it its own path, and on
   Windows runs the serving build without a job when the caller's job allows none inside it.
+
+## User decisions (2026-12-22)
+
+- **The keyboard scrolls the visible terminal** (extends D29). `Ctrl+Shift+PageUp`/`PageDown` by a page,
+  `Ctrl+Shift+Home`/`End` to the top and bottom; `Previous prompt` and `Next prompt` (OSC 133) are palette actions
+  without a chord. On the alternate screen there is no scrollback: the chord does nothing and is **not** sent to the
+  program; rebinding or `"none"` under `[keys]` gives it to the program. (agent) A page is the height less one line,
+  at least one. A program that tracks the mouse gets the wheel but not these chords: they scroll the scrollback and
+  send nothing, the only way to read it there. The selection stays. Prompt marks are not part of a repaint, so the
+  jumps reach the prompts written since the terminal was last attached.
+- **A dev build is recognizable** (amends D30 for such an instance, D52). An app running with its own
+  `ZOOKEEPR_HOME` (`just dev`, `ci/win.sh launch`) puts `DEV · ` before its window title, `zookeepr DEV` in the tray,
+  a mark on the tray icon and `DEV` in the panel head after the environment name. An installed app in its normal home
+  never does. Single instance and notifications are unchanged. (agent) The tray mark is the normal mark cut out of a
+  solid tile, in the same white or black; the label uses the secondary text role. The app's own start decides it,
+  so test harnesses with isolated homes are unmarked.

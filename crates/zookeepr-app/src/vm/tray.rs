@@ -9,9 +9,11 @@
 //!   core; Quit and stop all terminals confirms in the window, then stops every core ([`crate::vm::close`]); with
 //!   no tray host, closing the window quits (AC-TRAY-04).
 //! - [`ICON_16`] is the Huddle tray mark rasterized from its hand-drawn 16 px SVG (AC-TRAY-05), in the white or
-//!   black variant ([`variant_for`], AC-TRAY-10).
+//!   black variant ([`variant_for`], AC-TRAY-10). A dev build's ([`DevMark`]) is the same mark cut out of a solid
+//!   tile ([`icon_grid`]).
 
 use crate::vm::close::{TrayCommand, TrayHost, TrayStep, on_tray, on_window_close};
+use crate::vm::dev_mark::DevMark;
 
 /// `copy.tray_open`.
 pub const OPEN: &str = "Open zookeepr";
@@ -229,6 +231,21 @@ pub fn parse_grid(svg: &str) -> Result<Grid, String> {
     Ok(grid)
 }
 
+/// The tray icon's cells: the hand-drawn mark, or for a dev build its negative, a solid tile (corners cut) with the
+/// mark cut out. The tile's size tells them apart at 16 px in either variant.
+pub fn icon_grid(mark: DevMark) -> Result<Grid, String> {
+    let mut grid = parse_grid(TRAY_16_SVG)?;
+    if mark.0 {
+        for (y, row) in grid.iter_mut().enumerate() {
+            for (x, cell) in row.iter_mut().enumerate() {
+                let corner = (x == 0 || x == ICON_SIZE - 1) && (y == 0 || y == ICON_SIZE - 1);
+                *cell = !*cell && !corner;
+            }
+        }
+    }
+    Ok(grid)
+}
+
 /// The 16 px mark as ARGB32 in network byte order (`A R G B` per pixel), the StatusNotifierItem `IconPixmap`.
 pub fn argb(grid: &Grid, variant: Variant) -> Vec<u8> {
     let c = variant.rgb();
@@ -408,6 +425,20 @@ mod tests {
         // Opaque counts match the grid, per pixel.
         let alpha_on = white.chunks(4).filter(|p| p[0] == 0xff).count();
         assert_eq!(alpha_on, opaque);
+    }
+
+    /// AC-TRAY-27: the dev icon is the mark cut out of a solid tile with cut corners, in either variant.
+    #[test]
+    fn ac_tray_27_dev_icon_is_the_negative_of_the_mark() {
+        let normal = icon_grid(DevMark(false)).expect("icon");
+        assert_eq!(normal, parse_grid(TRAY_16_SVG).expect("tray_16"));
+        let dev = icon_grid(DevMark(true)).expect("icon");
+        for y in 0..16 {
+            for x in 0..16 {
+                let corner = [0, 15].contains(&x) && [0, 15].contains(&y);
+                assert_eq!(dev[y][x], !corner && !normal[y][x], "{x},{y}");
+            }
+        }
     }
 
     #[test]

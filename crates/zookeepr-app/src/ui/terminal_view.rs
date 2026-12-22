@@ -34,7 +34,7 @@ use zookeepr_vt::{
     Error, Hooks, Terminal,
     input::{self, FOCUS_REPORTING, FocusEvent, KeyEncoder, KeyEvent, Mods, MouseEncoder},
     render::RenderState,
-    text::Scroll,
+    text::{Scroll, Scrollbar},
 };
 
 use crate::{
@@ -49,7 +49,7 @@ use crate::{
         input_hold::{HeldInput, InputHold},
         keymap::Keymap,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
-        terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
+        terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, ScrollStep, Stroke},
     },
 };
 
@@ -405,6 +405,17 @@ impl TerminalView {
     /// The selection as a copy puts it on the clipboard.
     pub fn selection_text(&self) -> Result<Option<String>, Error> {
         self.term.selection_format_alloc()
+    }
+
+    /// Scrolls the viewport by keyboard or palette ([`ScrollStep`]); typing follows the output again.
+    pub fn scroll_step(&mut self, step: ScrollStep, cx: &mut Context<Self>) {
+        report(self.term.scroll_viewport(step.viewport(self.grid.1)));
+        cx.notify();
+    }
+
+    /// Where the viewport sits in the scrollback.
+    pub fn scrollbar(&self) -> Result<Scrollbar, Error> {
+        self.term.scrollbar()
     }
 
     /// Feeds waiting output into the mirror for one turn of [`terminal_input::DRAIN_PACING`]; more output waits for

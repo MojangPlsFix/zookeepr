@@ -587,6 +587,47 @@ pub fn viewport_scroll(lines: i32) -> Scroll {
     Scroll::Delta(-(lines as isize))
 }
 
+/// A scroll of the visible terminal by keyboard or palette (`scroll.*` actions). Like the wheel over the scrollback
+/// it moves the mirror's viewport only: nothing is sent to the program, whatever modes it set, and on the alternate
+/// screen, which has no scrollback, nothing moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollStep {
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
+    PreviousPrompt,
+    NextPrompt,
+}
+
+impl ScrollStep {
+    /// The step action `id` stands for.
+    pub fn from_action(id: &str) -> Option<ScrollStep> {
+        Some(match id {
+            "scroll.page_up" => ScrollStep::PageUp,
+            "scroll.page_down" => ScrollStep::PageDown,
+            "scroll.top" => ScrollStep::Top,
+            "scroll.bottom" => ScrollStep::Bottom,
+            "scroll.prompt_prev" => ScrollStep::PreviousPrompt,
+            "scroll.prompt_next" => ScrollStep::NextPrompt,
+            _ => return None,
+        })
+    }
+
+    /// The viewport scroll on a terminal `rows` high. A page keeps one line of the page before in view.
+    pub fn viewport(self, rows: u16) -> Scroll {
+        let page = isize::try_from(rows.saturating_sub(1).max(1)).unwrap_or(isize::MAX);
+        match self {
+            ScrollStep::PageUp => Scroll::Delta(-page),
+            ScrollStep::PageDown => Scroll::Delta(page),
+            ScrollStep::Top => Scroll::Top,
+            ScrollStep::Bottom => Scroll::Bottom,
+            ScrollStep::PreviousPrompt => Scroll::Prompt(-1),
+            ScrollStep::NextPrompt => Scroll::Prompt(1),
+        }
+    }
+}
+
 /// Columns and rows of `cell`-sized cells that fit `size` less `padding` on each side: at least 2×1.
 pub fn grid_size(size: (f32, f32), padding: (f32, f32), cell: (f32, f32)) -> (u16, u16) {
     let fit = |len: f32, pad: f32, cell: f32, min: f32| {

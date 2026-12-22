@@ -221,7 +221,7 @@ impl Driver {
                        "answers": store.answers(), "readings": store.readings()})
             });
             json!({
-                "title": r.title(),
+                "title": r.title(cx),
                 "phase": r.phase().map(phase_name),
                 "core_pid": r.core_pid(),
                 "tabs": tabs,

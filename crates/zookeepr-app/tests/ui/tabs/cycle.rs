@@ -1,6 +1,6 @@
 //! AC-TABS-16 through the app root on c3-main (base-c3's FakeCore): `Ctrl+Tab` / `Ctrl+Shift+Tab` step through the
-//! worktree's tabs positionally and wrap, with no MRU order and no overlay; `Ctrl+Shift+PageUp`/`PageDown` are not
-//! bound; the chords are the `[keys]` defaults of `tab.next` / `tab.prev` and follow a rebinding.
+//! worktree's tabs positionally and wrap, with no MRU order and no overlay; `Ctrl+Shift+PageUp`/`PageDown` switch no
+//! tab (they scroll, AC-KEY-16); the chords are the `[keys]` defaults of `tab.next` / `tab.prev` and follow a rebinding.
 
 use std::collections::BTreeMap;
 
@@ -40,7 +40,8 @@ fn ac_tabs_16_ctrl_tab_cycles_positionally_and_wraps() {
             let defaults = Keymap::defaults();
             for chord in ["Ctrl+Shift+PageUp", "Ctrl+Shift+PageDown"] {
                 let chord = Chord::parse(chord).expect("chord");
-                assert_eq!(defaults.action_for(chord), None, "{chord} is not bound");
+                let action = defaults.action_for(chord).expect("bound");
+                assert!(action.starts_with("scroll."), "{chord} switches no tab: {action}");
             }
 
             let mut driver = Scenario::new("c3-main").backend(Backend::NoGpu).open();

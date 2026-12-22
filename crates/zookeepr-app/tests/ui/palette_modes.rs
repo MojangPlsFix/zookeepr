@@ -271,7 +271,7 @@ fn ac_pal_08_09_jump_rows_and_headings() {
             let mut t = open(Palette::open(Mode::Commands, items), false, no_paths);
             // One kind: no headings (AC-PAL-08).
             t.driver.type_text("previous");
-            assert_eq!(t.rows(), ["tab.prev", "worktree.prev"]);
+            assert_eq!(t.rows(), ["tab.prev", "worktree.prev", "scroll.prompt_prev"]);
             assert!(t.driver.capture().ids_matching("palette.group:").is_empty());
             t.driver
                 .keys("backspace backspace backspace backspace backspace backspace backspace backspace");

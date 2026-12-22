@@ -22,6 +22,7 @@ use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
 use crate::vm::palette::{Mode, Palette};
 use crate::vm::tabs::{self as tabs_vm, Move};
+use crate::vm::terminal_input::ScrollStep;
 
 impl RootView {
     /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
@@ -43,6 +44,15 @@ impl RootView {
         }
         if let Some(pick) = ZoomPick::from_id(id) {
             self.change_zoom(cx, |zoom| zoom.set(pick.target, pick.step));
+            return true;
+        }
+        if let Some(step) = ScrollStep::from_action(id) {
+            // The skills page covers the terminal: there is no visible one to scroll.
+            if self.skills.is_none()
+                && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
+            {
+                view.update(cx, |view, cx| view.scroll_step(step, cx));
+            }
             return true;
         }
         match id {
@@ -121,6 +131,9 @@ impl RootView {
     pub fn handles(&self, id: &str, cx: &gpui::App) -> bool {
         if ZoomAction::from_id(id).is_some() || ZoomPick::from_id(id).is_some() {
             return true;
+        }
+        if ScrollStep::from_action(id).is_some() {
+            return self.session.is_some();
         }
         match id {
             actions::PALETTE_OPEN

@@ -460,7 +460,7 @@ impl RootView {
                 // Status events arrive as terminal changes: the rail badges and the window title follow
                 // (AC-RAIL-07, AC-TRAY-23).
                 self.refresh_rail(cx);
-                self.refresh_title(window);
+                self.refresh_title(window, cx);
                 if selected {
                     self.refresh_tabs(window, cx);
                     self.dismiss_moot_dialog(window, cx);
@@ -649,7 +649,7 @@ impl RootView {
     pub(super) fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         self.refresh_rail(cx);
-        self.refresh_title(window);
+        self.refresh_title(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
         s.mirrors.set_open(conn.state.accepts_input(), cx);

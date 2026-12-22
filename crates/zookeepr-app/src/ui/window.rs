@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Bounds, Global, GraphicalEnvironment, SharedString, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    App, Bounds, Global, GraphicalEnvironment, WindowBackgroundAppearance, WindowBounds, WindowOptions,
     WindowingRequest, point, px, size,
 };
 use zookeepr_proto::layout::{self, ENV_KEYS, Platform};
@@ -48,6 +48,7 @@ use crate::vm::config::{
     Config, ConfigDiff, ConfigError, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Reload, Section, Stamp, StdFs,
     Trigger,
 };
+use crate::vm::dev_mark::DevMark;
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
@@ -507,6 +508,14 @@ impl ConfigFs for NoConfigDir {
     }
 }
 
+impl Global for DevMark {}
+
+/// The app's [`DevMark`]: set by [`run`] from the instance layout; unmarked where nothing set it (tests, the e2e
+/// app), whatever their `ZOOKEEPR_HOME`.
+pub fn dev_mark(cx: &App) -> DevMark {
+    cx.try_global::<DevMark>().copied().unwrap_or_default()
+}
+
 /// Keeps the app's [`TrayApp`] alive for the life of the process.
 struct Main(#[allow(dead_code)] gpui::Entity<TrayApp>);
 
@@ -540,7 +549,9 @@ pub fn window_options(ui: &UiState, cx: &App) -> WindowOptions {
     };
     WindowOptions {
         window_bounds: Some(window_bounds),
-        titlebar: Some(titlebar_options(SharedString::new_static(WINDOW_TITLE))),
+        titlebar: Some(titlebar_options(
+            dev_mark(cx).window_title(WINDOW_TITLE.to_owned()).into(),
+        )),
         window_decorations: Some(REQUESTED_DECORATIONS),
         window_background: WindowBackgroundAppearance::Opaque,
         app_id: Some(APP_ID.to_string()),
@@ -618,7 +629,8 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     }));
     let envs = config.environments(native_launch());
     let mailbox = Mailbox::default();
-    let icon = match tray_sys::start(mailbox.sink()) {
+    let mark = layout_inputs().map_or_else(|_| DevMark::default(), |(_, env, _)| DevMark::of(&env));
+    let icon = match tray_sys::start(mark, mailbox.sink()) {
         Ok(icon) => icon,
         Err(e) => {
             eprintln!("zookeepr-app: ERROR tray icon: {e}; closing the window quits");
@@ -643,6 +655,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         crate::ui::icons::application().with_windowing(windowing)
     });
     application.run(move |cx: &mut App| {
+        cx.set_global(mark);
         if let Err(e) = fonts::register(cx) {
             eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
         }

@@ -196,7 +196,7 @@ fn read_stdin() -> Receiver<String> {
 fn real_tray(mailbox: &Mailbox) -> Option<Result<Option<crate::tray_sys::Handle>, String>> {
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS")
         .filter(|v| !v.is_empty())
-        .map(|_| crate::tray_sys::start(mailbox.sink()))
+        .map(|_| crate::tray_sys::start(crate::vm::dev_mark::DevMark::default(), mailbox.sink()))
 }
 
 #[cfg(not(target_os = "linux"))]
