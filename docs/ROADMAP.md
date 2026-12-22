@@ -635,6 +635,18 @@ criteria and mockup with it.
 - [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
   them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
 
+- [ ] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
+  Open, Quit and Quit and stop all. Top to bottom:
+  - agents that need the user, at most three, longest waiting first, then `+N more`: name, project and worktree; a click
+    opens that tab, as a toast does. Below them one line such as `3 working · 1 done`; nothing when no agent runs;
+  - one line with each provider's tightest limit (`Claude 42 % · Codex 82 %`), from the readings already there: opening the
+    menu asks nobody;
+  - Open zookeepr, Settings, and `Update to <version>` when there is one;
+  - `Quit (terminals keep running)` and `Quit and stop all terminals (N)`, so the difference is in the words.
+  - The tray icon gets a small mark while an agent needs the user, and its tooltip the counts. Agents of every connected
+    environment count, as the rail's badges do. Built when it opens or its content changes, never by a timer; names follow
+    the rule for hidden characters.
+
 ### Later, after alpha 4 (user, 2026-12-22)
 
 - [ ] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
