@@ -3,6 +3,8 @@
 //! status, is listed, takes a pasted image path and resumes. Helpers come from `just e2e-build`.
 #![cfg(feature = "test-hooks")]
 
+use std::path::Path;
+
 use serde_json::{Value, json};
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
@@ -102,5 +104,6 @@ fn a_fifth_harness_launches_reports_is_listed_takes_an_image_and_resumes() {
     inst.start_daemon_direct();
     let resumed = wait_for("the resume", PATIENCE, || launches(&inst, &t).get(1).cloned());
     assert_eq!(argv(&resumed), [KEY, "--session-id", &session]);
-    assert_eq!(resumed["cwd"], cwd);
+    // As paths: Windows spells the separators its own way.
+    assert_eq!(Path::new(resumed["cwd"].as_str().unwrap()), dir);
 }
