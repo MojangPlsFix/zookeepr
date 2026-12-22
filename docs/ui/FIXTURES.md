@@ -470,9 +470,9 @@ windows = [
 - Title `(1) zookeepr` (1 blocked agent).
 - Rail:
   - Windows `muted`; WSL · Ubuntu selected with badge `1` in `blocked`; WSL · Arch `faint`.
-  - Bottom: Go to session, usage Claude `42%` (`muted`), Codex `82%` (`blocked`), Copilot `93%` (`error`), Open config.
-  - Rail tooltips: "Claude: 5-hour 42% · weekly 18%", "Codex: 5-hour 82% · weekly 47%", "Copilot: premium requests 93%", "Go to session  Ctrl+Shift+O", "Open config", "WSL · Arch (stopped)".
-- Panel head "WSL · Ubuntu"; placeholder "Filter projects".
+  - Bottom: usage Claude `42%` (`muted`), Codex `82%` (`blocked`), Copilot `93%` (`error`), Open config.
+  - Rail tooltips: "Claude: 5-hour 42% · weekly 18%", "Codex: 5-hour 82% · weekly 47%", "Copilot: premium requests 93%", "Open config", "WSL · Arch (stopped)".
+- Panel head "WSL · Ubuntu"; the search row "Search everything" (the mockup drew the project filter there).
 - Attention 2 (C5): the blocked row ui-mockups · Claude Code · `2m` · "Allow edit to docs/PLAN.md?", then the done-unseen row zookeepr · Codex · `38m` · "Tests pass, ready for review".
 - Projects tree, in order:
   1. zookeepr (owl, clay)
@@ -975,7 +975,7 @@ WSL · Arch is stopped with the same cached snapshot as `base-c3`.
 
 - Envs as in `base-c3`. WSL · Ubuntu is connected with **no projects, tabs or usage readings**. Windows is connected with no projects.
 - WSL · Arch is stopped with **no** cached snapshot.
-- Rail: no badge and no usage icons. Panel: head "WSL · Ubuntu"; no filter row (per the mockup); header "Projects"; the line "No projects added."; the action "Add project…".
+- Rail: no badge and no usage icons. Panel: head "WSL · Ubuntu"; no search row (nothing to find; the mockup draws none); header "Projects"; the line "No projects added."; the action "Add project…".
 - Tab strip: only the caption buttons. Terminal area: empty `bg`. Title: `zookeepr`.
 
 ---
@@ -985,20 +985,20 @@ WSL · Arch is stopped with the same cached snapshot as `base-c3`.
 | Scenario | Base | Window | Steps (after first frame) | Focus / overlay at capture | Shows |
 |---|---|---|---|---|---|
 | `c3-main` | base-c3 | 1280×800 @1 | none | `term` (t_update_ui_plan); none | Default state (§2 derived values) |
-| `c3-filter` | base-c3 | default | `action panel.search`, `type "log"` | `panel.filter.input`; none | Rows in order: zookeepr (muted ancestor), Login rework (`Log` bright 600; branch `feat/login` with `log` bright), Experiments (muted ancestor), log-replay (`log` bright), herdr-app (muted ancestor), scrollback-log (`log` bright). main, ui-mockups, fix-pty, pty-spike, herdr main and dotfiles are hidden. The caret follows `log`. Attention and Agents are unchanged. |
+| `c3-filter` | base-c3 | default | `action panel.search`, `type "log"` | `panel.filter.input`; none | Rows in order: zookeepr (muted ancestor), Login rework (`Log` bright 600; branch `feat/login` with `log` bright), Experiments (muted ancestor), log-replay (`log` bright), herdr-app (muted ancestor), scrollback-log (`log` bright). main, ui-mockups, fix-pty, pty-spike, herdr main and dotfiles are hidden. The filter line stands under the Projects header, whose filter glyph stays drawn; the caret follows `log`. The search row, Attention and Agents are unchanged. |
 | `c3-edit-project` | base-c3 | default | `dispatch project.edit target p_zookeepr` | `modal.name` (caret after `zookeepr`); modal + scrim | Title "Edit project". The name field shows the owl icon tinted clay and `zookeepr`. Info row: mono `~/src/zookeepr`. Label "Icon": 48-icon grid + "Custom…", owl outlined. Label "Colour": none + 8 swatches + "Custom", clay outlined. Buttons "Cancel" and "Save". |
 | `c3-edit-custom-icon` | c3-edit-project | default | `click modal.icon.custom`, `type "rust"` | `modal.glyph_search` | Label "Custom icon" with a back chevron; search field `rust`. The 5 hits of §2 with mono codepoints at the right, the first filled (`fill_selected`), matched `rust` bright. Then "Choose image…". The colour row is unchanged. |
 | `c3-edit-custom-color` | c3-edit-project | default | `click modal.color:custom`, `type "#7fb4ca"` into the hex field (replacing its content) | `modal.picker.hex` | "Custom" outlined. Name-field icon tinted `#7fb4ca`. SV square (ring at 74.2, 25.0), hue strip (bar at 109.8), hex field with a `#7fb4ca` dot and caret. |
 | `c3-edit-worktree` | base-c3 | default | `dispatch worktree.rename target w_login` | `modal.name` with all text selected | Title "Rename worktree". Value "Login rework" on `input_selection`. Info row: git-branch icon U+EC6F + mono `feat/login`. No icon or colour rows. Buttons "Cancel" / "Save". |
 | `c3-rename` | base-c3 | default | `dispatch group.create target p_zookeepr`, `type "Experiments"`, `keys "enter"` | `modal.name` (caret), invalid | Title "New group in zookeepr". Name field: default folder icon, muted. Error line "Experiments already exists" in `error`, and the field hairline in `error`. Icon row: folder outlined. Colour row: none outlined. Buttons "Cancel" / "Create group". No `group.create` request reaches FakeCore. |
 | `c3-usage` | base-c3 | default | `click rail.usage:claude` | `usage.popover` (focus inside); popover | `rail.usage:claude` filled. Popover bottom edge aligned with the trigger's. Header "Usage", "3m ago", ↻. Claude `n.okafor@fastmail.com`: 5-hour 42% resets in 2h 13m; Weekly 18% resets Thu 09:00; Weekly · Sonnet 31% resets Thu 09:00. Codex `n.okafor@fastmail.com`: 5-hour **82%** (`blocked`) resets in 38m; Weekly 47% resets Mon 14:20. Copilot `mojangplsfix`: Premium requests **93%** (`error`) resets Jan 1. |
-| `c3-collapsed` | base-c3 | **900×700** @1 | `action sidebar.toggle` | `term`; none | No panel. The strip starts with the show-panel tool + muted `ui-mockups`, then the tabs. Rail unchanged, usage icons included. |
+| `c3-collapsed` | base-c3 | **900×700** @1 | `action sidebar.toggle` | `term`; none | No panel. The strip starts with the show-panel tool + muted `ui-mockups`, then the tabs. The rail starts with the search, set apart from the environments below it; its bottom is unchanged, usage icons included. |
 | `c3-keyboard` | base-c3 | default | `action sidebar.focus` (the cursor starts on the current row ui-mockups), `keys "down"` | `panel.tree.row:w_fix_pty` (cursor outline); ui-mockups keeps the fill | Cursor outline on fix-pty, selection fill on ui-mockups |
 | `f3-palette` | base-f3 | default | `action palette.open`, `type "work"` | `palette.query.input`; palette + scrim | Group "Actions":<br>1. `New worktree…` with chord Ctrl+Shift+N (selected)<br>2. `Next worktree` Ctrl+Shift+]<br>3. `Previous worktree` Ctrl+Shift+[<br>4. `Rename worktree…`<br>5. `Move worktree to group…`<br>6. `Remove worktree…`<br>Group "Worktrees":<br>7. [working] `Login rework`, mono muted `feat/login`, end text `zookeepr`<br>`work` bright in every title. The mockup also draws `Prune worktrees`; the app has no such action (worktree prune is cut). |
 | `f3-new-worktree` | base-f3 | default | `action worktree.create`, `type "login-fix"` | palette; path `New worktree ›` | Rows:<br>1. `Create branch login-fix from origin/main`, second line mono `~/src/zookeepr.worktrees/login-fix` (selected)<br>2. `Create branch login-fix from…`<br>Group "Local branches":<br>3. mono `fix/login-firefox` with bright `login-fi` and `x`, second line `~/src/zookeepr.worktrees/login-firefox`, end text "Open worktree"<br>Group "Remote branches":<br>4. mono `origin/hotfix/login-fix` with bright `login-fix`, end text `2d` |
 | `f3-new-worktree-agent` | — | — | — | — | **Superseded** (user, 2026-12-14): no scenario file is built. A new worktree opens a shell tab (`s-new-worktree-shell`); agents start by quick launch (`s-quick-launch`). |
 | `f3-reuse` | base-f3 | default | `action worktree.create`, `type "feat/login"` | palette; path `New worktree ›` | Group "Local branches":<br>1. mono `feat/login` (all bright), second line "Login rework · `~/src/zookeepr-login`", end text "Open worktree" (selected)<br>2. mono `feat/login-sso` (`feat/login` bright), end text `↓3  5d`<br>Group "Remote branches":<br>3. mono `origin/feat/login-magic-link`, end text `1w`<br>No "Create branch" row. Enter → `focus` moves to w_login; no `worktree.create`. |
-| `f3-go-to-session` | base-f3 | default | `action session.goto`, `type "plan"` | palette | Rows:<br>1. [blocked] claude `Update PLAN.md` — "WSL · Ubuntu › zookeepr › ui-mockups · Allow edit to docs/PLAN.md?" — `2m` (selected)<br>2. [working] omp `Plan split-pane layout` — "WSL · Ubuntu › herdr-app › main · Reading src/layout/tree.rs" — `6m`<br>3. [working] claude `Upgrade to 1.21.4` — "Windows › mc-modpack › main · Writing the upgrade plan to NOTES.md" — `25m`<br>4. (no glyph) shell `nvim docs/PLAN.md` — "WSL · Ubuntu › zookeepr › main" — `1d`<br>`plan`/`PLAN`/`Plan` bright. |
+| `f3-go-to-session` | base-f3 | default | `action session.goto`, `type "plan"` | palette | Rows:<br>1. [blocked] claude `Update PLAN.md` — "WSL · Ubuntu › zookeepr › ui-mockups · Allow edit to docs/PLAN.md?" — `2m` (selected)<br>2. [working] omp `Plan split-pane layout` — "WSL · Ubuntu › herdr-app › main · Reading src/layout/tree.rs" — `6m`<br>3. (no glyph) shell `nvim docs/PLAN.md` — "WSL · Ubuntu › zookeepr › main" — `1d`<br>4. [working] claude `Upgrade to 1.21.4` — "Windows › mc-modpack › main · Writing the upgrade plan to NOTES.md" — `25m` (only its message holds the query)<br>`plan`/`PLAN`/`Plan` bright. |
 | `f3-confirm` | base-f3 | default | `click panel.tree.row:w_login` (tab t_login_codex active, terminal focused), `action tab.close` | `dialog.btn:cancel`; dialog + scrim | Title "Close a working agent?". Body "Codex is still working in Login rework. Closing the tab stops it." Buttons "Cancel" (focused, `fg_strong` edge) and "Close tab" (`error` text). Enter → dialog closes, tab kept, no `terminal.close`. |
 | `f3-empty` | base-empty | default | none | none | §5 |
 | `f3-tray-toast` | base-c3 | no app window (`visible = false`, tray-only) | `core wsl:Ubuntu` emits `t_update_ui_plan` working → blocked (msg "Allow edit to docs/PLAN.md?") at +1 s | — | **Not an app render.** The OS draws both. Tested as models + MAN-TRAY/TOAST. Tray menu model: "Open zookeepr" (default), separator, "Quit", "Quit and stop all terminals". Toast model (from the `[copy]` templates `toast_title_blocked`, `toast_body`, `toast_attribution`): app icon = Huddle (`zookeepr-tray-16.svg`), app name "zookeepr", title "ui-mockups needs input", body "Allow edit to docs/PLAN.md?", attribution "Claude Code · zookeepr · WSL · Ubuntu", click target `{env wsl:Ubuntu, worktree w_ui_mockups, tab t_update_ui_plan}`. Icon route (D28a): the fixture's FakePlatform runs twice, with `aumid_icon_uri_verified = true` (route `aumid_icon_uri`, no `appLogoOverride`) and `false` (route `app_logo_override`, image `icons\zookeepr-toast.png`); with `os = "linux"` the route is `fdo_app_icon`. The mockup's taskbar clock (14:32, 13/12/2026) is OS chrome. |
@@ -1029,7 +1029,7 @@ Base `c3-main` means base-c3 with no steps. "+" adds steps or deltas. Each scena
 | `s-hover-project` | c3-main + `hover panel.tree.row:p_herdr_app` | Project row hover + its `+` action |
 | `s-hover-tab` | c3-main + `hover tabs.tab:t_zsh` | `×` shows on the hovered tab |
 | `s-hover-status` | c3-main + `hover tabs.tab.glyph:t_update_ui_plan` | Tooltip: first line `Blocked`, second muted line `Allow edit to docs/PLAN.md?` (AC-STAT-16) |
-| `s-hover-header` | c3-main + `hover panel.tree.header` | The Projects header's `+` action appears; it is absent at rest |
+| `s-hover-header` | c3-main + `hover panel.tree.header` | The Projects header's filter glyph and `+` appear; they are absent at rest |
 | `s-mouse-click-row` | c3-keyboard + `click panel.tree.row:w_fix_pty` | fix-pty becomes current (fill); the cursor outline is hidden after a mouse click (R3); fix-pty has no tabs |
 | `s-panel-resize` | c3-main + steps:<br>1. `drag panel.resize dx = 240`, `capture "max"`<br>2. `drag panel.resize dx = -300`, `capture "min"`<br>3. `restart`, `capture "restored"`<br>4. `action palette.open`, `type "reset panel width"`, `keys "enter"`, `capture "reset"` | Widths 400 (clamped from 460), 180 (clamped from 100), 180 after restart (read from `ui.json`), 220 after Reset panel width (`ui.json` updated). The work column starts at rail + panel width each time. Focus is back on `term` after step 4 |
 | `s-keyboard-walk` | c3-main; the full keyboard walk of §7.2.1 | Focus order, element-ID coverage, a visible ring at each step |
@@ -1039,7 +1039,7 @@ Base `c3-main` means base-c3 with no steps. "+" adds steps or deltas. Each scena
 
 #### 7.2.1 `s-keyboard-walk`
 
-Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the scope review, ACCEPTANCE §Proposed and derived values) is: `rail.env:native` → `rail.env:wsl:Ubuntu` → `rail.env:wsl:Arch` → `rail.search` → `rail.usage:claude` → `rail.usage:codex` → `rail.usage:copilot` → `rail.config` → `panel.head.hide` → `panel.filter.input` → attention list → tree → agents list → tab strip → `tabs.add` → `tabs.ctl:min` → `tabs.ctl:max` → `tabs.ctl:close` → back to the rail. Each list (attention, tree, agents, tab strip) is one Tab stop with roving focus moved by arrows. The terminal is not in the cycle: `Tab` there goes to the PTY, and chrome focus is entered with an action chord.
+Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the scope review, ACCEPTANCE §Proposed and derived values) is: `rail.env:native` → `rail.env:wsl:Ubuntu` → `rail.env:wsl:Arch` → `rail.usage:claude` → `rail.usage:codex` → `rail.usage:copilot` → `rail.config` → `panel.head.hide` → `panel.search` → attention list → `panel.filter.input` (while it is open) → tree → agents list → tab strip → `tabs.add` → `tabs.ctl:min` → `tabs.ctl:max` → `tabs.ctl:close` → back to the rail. Each list (attention, tree, agents, tab strip) is one Tab stop with roving focus moved by arrows. The terminal is not in the cycle: `Tab` there goes to the PTY, and chrome focus is entered with an action chord.
 
 | # | Step | Focus after the step |
 |---|---|---|
@@ -1049,26 +1049,27 @@ Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the sc
 | 4 | `keys "tab"` | `tabs.tab:t_update_ui_plan` |
 | 5 | `keys "right"` ×2 | `tabs.tab:t_zsh`, then `tabs.tab:t_nvim` |
 | 6 | `keys "tab"` ×4 | `tabs.add`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close` |
-| 7 | `keys "tab"` ×10 | `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.search`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.hide`, `panel.filter.input` |
+| 7 | `keys "tab"` ×9 | `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.hide`, `panel.search` |
 | 8 | `keys "tab"` | `panel.attention.row:t_update_ui_plan` |
 | 9 | `keys "down"` | `panel.attention.row:t_zk_codex` |
 | 10 | `keys "tab"` | `panel.tree.row:w_ui_mockups` (cycle closed) |
-| 11 | `keys "shift-tab"` ×7 | back through attention, filter, hide, config, copilot, codex to `rail.usage:claude` |
-| 12 | `keys "enter"` | `usage.popover.refresh` (popover open) |
-| 13 | `keys "escape"` | `rail.usage:claude` (trigger) |
-| 14 | `action palette.open` | `palette.query.input` |
-| 15 | `keys "down"` ×2 | `palette.query.input`; the selection moves to the third row (selected palette rows count as visited) |
-| 16 | `keys "escape"` | `rail.usage:claude` (invoker) |
-| 17 | `action palette.open`, `type "edit project"`, `keys "enter"` | `modal.name` (Edit project on `p_zookeepr`) |
-| 18 | modal walk of §7.2.3, steps 1–8 | as listed there |
-| 19 | `keys "escape"` | `rail.usage:claude` (invoker of the chain); no `project.rename` |
-| 20 | `action sidebar.focus`, `keys "down"` | `panel.tree.row:w_fix_pty` |
-| 21 | `keys "delete"` | `dialog.btn:cancel` |
-| 22 | `keys "tab"` ×2 | `dialog.btn:action`, `dialog.btn:cancel` |
-| 23 | `keys "escape"` | `panel.tree.row:w_fix_pty`; no `worktree.remove` |
-| 24 | `keys "up"`, then the tree walk of §7.2.2 from step 2 | as listed there |
+| 11 | `action panel.search`, `keys "tab"` | `panel.filter.input`, then `panel.tree.row:w_ui_mockups` (left empty, the line closes) |
+| 12 | `keys "shift-tab"` ×7 | back through attention, search, hide, config, copilot, codex to `rail.usage:claude` |
+| 13 | `keys "enter"` | `usage.popover.refresh` (popover open) |
+| 14 | `keys "escape"` | `rail.usage:claude` (trigger) |
+| 15 | `action palette.open` | `palette.query.input` |
+| 16 | `keys "down"` ×2 | `palette.query.input`; the selection moves to the third row (selected palette rows count as visited) |
+| 17 | `keys "escape"` | `rail.usage:claude` (invoker) |
+| 18 | `action palette.open`, `type "edit project"`, `keys "enter"` | `modal.name` (Edit project on `p_zookeepr`) |
+| 19 | modal walk of §7.2.3, steps 1–8 | as listed there |
+| 20 | `keys "escape"` | `rail.usage:claude` (invoker of the chain); no `project.rename` |
+| 21 | `action sidebar.focus`, `keys "down"` | `panel.tree.row:w_fix_pty` |
+| 22 | `keys "delete"` | `dialog.btn:cancel` |
+| 23 | `keys "tab"` ×2 | `dialog.btn:action`, `dialog.btn:cancel` |
+| 24 | `keys "escape"` | `panel.tree.row:w_fix_pty`; no `worktree.remove` |
+| 25 | `keys "up"`, then the tree walk of §7.2.2 from step 2 | as listed there |
 
-`expect.focus_ids` (the set the walk must cover, AC-A11Y-04): `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.search`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.hide`, `panel.filter.input`, `panel.attention.row:t_update_ui_plan`, `panel.attention.row:t_zk_codex`, `panel.tree.row:w_ui_mockups`, `panel.tree.row:w_fix_pty`, `panel.tree.row:w_login`, `panel.tree.row:g_experiments`, `panel.tree.row:p_herdr_app`, `panel.agents.row:t_zk_codex`, `panel.agents.row:t_update_ui_plan`, `tabs.tab:t_update_ui_plan`, `tabs.tab:t_zsh`, `tabs.tab:t_nvim`, `tabs.add`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close`, `usage.popover.refresh`, `palette.query.input`, `modal.name`, `modal.icon:owl`, `modal.icon:horse`, `modal.icon:duck`, `modal.color:clay`, `modal.color:sand`, `modal.btn:cancel`, `modal.btn:primary`, `dialog.btn:cancel`, `dialog.btn:action`.
+`expect.focus_ids` (the set the walk must cover, AC-A11Y-04): `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.hide`, `panel.search`, `panel.filter.input`, `panel.attention.row:t_update_ui_plan`, `panel.attention.row:t_zk_codex`, `panel.tree.row:w_ui_mockups`, `panel.tree.row:w_fix_pty`, `panel.tree.row:w_login`, `panel.tree.row:g_experiments`, `panel.tree.row:p_herdr_app`, `panel.agents.row:t_zk_codex`, `panel.agents.row:t_update_ui_plan`, `tabs.tab:t_update_ui_plan`, `tabs.tab:t_zsh`, `tabs.tab:t_nvim`, `tabs.add`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close`, `usage.popover.refresh`, `palette.query.input`, `modal.name`, `modal.icon:owl`, `modal.icon:horse`, `modal.icon:duck`, `modal.color:clay`, `modal.color:sand`, `modal.btn:cancel`, `modal.btn:primary`, `dialog.btn:cancel`, `dialog.btn:action`.
 
 #### 7.2.2 `s-walk-tree`
 
@@ -1112,12 +1113,12 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 
 | ID | Fixture | Purpose |
 |---|---|---|
-| `s-filter-focus-empty` | c3-main + `action panel.search` | Hairline turns `fg`, caret, placeholder "Filter projects" |
+| `s-filter-focus-empty` | c3-main + `action panel.search` | The filter line opens under the Projects header: hairline `fg`, caret, placeholder "Filter projects" |
 | `s-filter-nomatch` | s-filter-focus-empty + `type "zzz"` | One muted line "No matches" |
 | `s-filter-project` | s-filter-focus-empty + `type "herdr"` | Project-name match: herdr-app with `herdr` bright |
 | `s-palette-empty` | c3-main + `action palette.open` | Placeholder, first row selected, chords right-aligned muted |
 | `s-palette-nomatch` | s-palette-empty + `type "qqq"` | "No matches" |
-| `s-go-to-project` | c3-main + `dispatch project.goto` (palette entry "Go to project…") with an empty query | Projects across envs: Windows › mc-modpack; WSL · Ubuntu › zookeepr, herdr-app, dotfiles; WSL · Arch › pkgbuilds (cached, muted) |
+| `s-search-places` | c3-main + `action session.goto`, `type "log"` | Worktrees the query names, then the tab found by its worktree: Login rework (`feat/login`), log-replay, scrollback-log (each "Worktree"), codex in Login rework (`11m`) |
 | `s-new-worktree-from` | f3-new-worktree + `keys "down"`, `keys "enter"` | Path `New worktree › login-fix › from ›`. Ref list: `origin/main` first (default), then local and remote branches from §4 |
 | `s-new-worktree-shell` | f3-new-worktree + `keys "enter"`; FakeCore answers `worktree.create` with `w_login_fix` (path `~/src/zookeepr.worktrees/login-fix`, branch `login-fix`) and the following `terminal.new` with `t_login_fix_sh` (shell) | The palette closes after one Enter. FakeCore receives exactly `worktree.create {branch = "login-fix", from = "origin/main"}` (no `agent`, no `prompt`), then one `terminal.new` for a shell in `w_login_fix`; `w_login_fix` is current, `t_login_fix_sh` is its only tab, active and focused (AC-WT-05, AC-WT-06) |
 | `s-new-tab-chooser` | c3-main + `action tab.new`, `capture "first"`; delta: `harnesses_on_path` of wsl:Ubuntu = `["claude", "codex", "omp"]` (pi missing) | FakeCore receives one `core.status`. Rows exactly Shell, Claude Code, Codex, omp, each with its chord (`Ctrl+Shift+1` … `Ctrl+Shift+4`); no Pi row; Claude Code preselected (last used). Then `keys "down"`, `keys "enter"` creates a Codex tab (FakeCore receives a create request for a `codex` tab) and `last_harness` becomes `codex`; a second `action tab.new` preselects Codex (AC-TABS-21) |
@@ -1125,7 +1126,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-rename-tab` | c3-main + `dispatch tab.rename target t_zsh`, `type "build"`, `keys "enter"`; then `dispatch tab.rename target t_zsh`, `type "x"`, `keys "escape"` | First: palette step path `Rename tab ›` with the query `zsh` selected; Enter sends exactly one `terminal.update {id = "t_zsh", title = "build"}` and `tabs.tab.title:t_zsh` reads `build`. Second: Escape sends nothing; the tab never becomes an editable field (AC-TABS-23) |
 | `s-rail-settings` | c3-main + `click rail.config`, `capture "rows"`; `keys "enter"` (Open config), reopen, `keys "down"`, `keys "enter"` (Manage agent skills), `keys "escape"`, reopen, `keys "down"` ×2, `keys "enter"` (Open logs folder) | Palette with exactly the rows `Open config`, `Manage agent skills`, `Open logs folder`, no query text and no group headings. FakePlatform opener receives the config path, then the logs path; the skills page opens in between; `Escape` returns focus to `rail.config` (AC-RAIL-15) |
 | `s-go-to-session-message` | c3-main + `action session.goto`, `type "token refresh"` | Exactly one row: `t_login_codex` (title `codex`), the second line carrying `Updating the token refresh path` with the matched characters bright (AC-PAL-26) |
-| `s-hidden-distro` | c3-main + `config.toml` `[environments] hidden = ["wsl:Arch"]`; FakePlatform WSL discovery reports `Ubuntu`, `Arch`, `docker-desktop`, `docker-desktop-data` | The rail shows `native` and `wsl:Ubuntu` only; Agents, Go to project and Go to session list nothing from Arch (its cached tree and `t_a*` agents are never loaded); `platform_log` holds no `wsl.exe` call for `Arch` and no entry for either docker-desktop distro (AC-RAIL-22) |
+| `s-hidden-distro` | c3-main + `config.toml` `[environments] hidden = ["wsl:Arch"]`; FakePlatform WSL discovery reports `Ubuntu`, `Arch`, `docker-desktop`, `docker-desktop-data` | The rail shows `native` and `wsl:Ubuntu` only; Agents and the search list nothing from Arch (its cached tree and `t_a*` agents are never loaded); `platform_log` holds no `wsl.exe` call for `Arch` and no entry for either docker-desktop distro (AC-RAIL-22) |
 | `s-config-reload` | c3-main + steps: 1. rewrite `config.toml` with `[keys] "tab.new" = "Ctrl+Shift+Y"` and `[environments] hidden = ["wsl:Arch"]`; 2. `platform window_focus focused = true`; 3. `keys "ctrl-shift-y"`; 4. `platform window_focus focused = true` with the file unchanged; 5. rewrite `config.toml` with `hidden = []`; 6. `dispatch config.reload` | After 2: the rail has no Arch button and `Ctrl+Shift+Y` opens the new-tab chooser (3). After 4: no reload (one config read recorded in total up to here). After 6: Arch is back and the palette chord label is `Ctrl+Shift+Y` (AC-STATE-26) |
 
 ### 7.4 Statuses, Attention, Agents

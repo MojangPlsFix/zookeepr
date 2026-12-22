@@ -23,9 +23,9 @@ fn events(app: &App) -> Vec<RootEvent> {
     app.events.borrow().clone()
 }
 
-/// Panel body geometry: the head (32 px), then `filter_margin_bottom` of space, then the `Projects` header.
+/// Panel body geometry: the head (32 px), then `search_margin_bottom` of space, then the `Projects` header.
 fn body_top() -> f32 {
-    metric("panel", "head_height") + metric("panel", "filter_margin_bottom")
+    metric("panel", "head_height") + metric("panel", "search_margin_bottom")
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn ac_state_01_empty_list_shows_one_reason_and_one_action() {
             );
             // No count while empty, and none of the later sections.
             shot.assert_absent("panel.tree.header.count");
-            for later in ["panel.filter", "panel.attention", "panel.agents"] {
+            for later in ["panel.search", "panel.filter", "panel.attention", "panel.agents"] {
                 shot.assert_absent(later);
             }
             assert!(shot.ids_matching("panel.tree.row").is_empty());

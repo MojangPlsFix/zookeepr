@@ -70,7 +70,7 @@ const AFTER_TABS: isize = 1;
 /// A press on a strip stop leaves keyboard focus where it was (GPUI would focus a pressed `track_focus` element):
 /// a click on a tab, `+` or a caption button never takes the terminal's keys, and an overlay it opens returns focus
 /// to the terminal when cancelled (AC-TERM-08).
-fn keep_focus<E: gpui::InteractiveElement>(el: E) -> E {
+pub(crate) fn keep_focus<E: gpui::InteractiveElement>(el: E) -> E {
     el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 

@@ -197,7 +197,7 @@ impl RootView {
                 self.open_palette(Palette::open(Mode::Settings, items), window, cx);
             }
             RailAction::Leave => self.focus_terminal(window, cx),
-            RailAction::OpenSearch => self.open_go_to_session(window, cx),
+            RailAction::OpenSearch => self.open_search(window, cx),
             RailAction::OpenUsage(provider) => self.open_usage(provider, window, cx),
         }
     }

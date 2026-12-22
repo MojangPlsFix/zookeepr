@@ -106,6 +106,14 @@ fn c3_main() -> RailInput {
     }
 }
 
+/// The same with the panel hidden: the search on top (AC-RAIL-20).
+fn collapsed() -> RailInput {
+    RailInput {
+        search: Some("Search everything  Ctrl+Shift+O".into()),
+        ..c3_main()
+    }
+}
+
 struct Opened {
     driver: Driver,
     rail: Entity<Rail>,
@@ -319,7 +327,6 @@ fn ac_rail_02_buttons_are_32_square_and_centred() {
                 "rail.env:native",
                 "rail.env:wsl:Ubuntu",
                 "rail.env:wsl:Arch",
-                "rail.search",
                 "rail.config",
             ];
             for id in ids {
@@ -350,11 +357,11 @@ fn ac_rail_03_order_groups_and_bottom_edge() {
         "layout",
         || {
             let shot = open("c3-main", &c3_main()).driver.capture();
+            shot.assert_absent("rail.search");
             shot.assert_vertical_order(&[
                 "rail.env:native",
                 "rail.env:wsl:Ubuntu",
                 "rail.env:wsl:Arch",
-                "rail.search",
                 "rail.usage:claude",
                 "rail.usage:codex",
                 "rail.usage:copilot",
@@ -362,24 +369,22 @@ fn ac_rail_03_order_groups_and_bottom_edge() {
             ]);
             let config = shot.bounds_of("rail.config");
             assert_near(&shot, "settings bottom", config.bottom(), C3.1 - PADDING_BOTTOM);
-            let (search, claude, copilot) = (
-                shot.bounds_of("rail.search"),
+            let (claude, copilot) = (
                 shot.bounds_of("rail.usage:claude"),
                 shot.bounds_of("rail.usage:copilot"),
             );
             // layout-c3: 12 px between the groups (a 4 px spacer inside a 4 px flex gap).
-            assert_near(&shot, "search → usage", claude.y - search.bottom(), GROUP_SPACING);
             assert_near(&shot, "usage → settings", config.y - copilot.bottom(), GROUP_SPACING);
             // The environments are far above: flexible space between the groups.
-            assert!(search.y - shot.bounds_of("rail.env:wsl:Arch").bottom() > 100.0);
+            assert!(claude.y - shot.bounds_of("rail.env:wsl:Arch").bottom() > 100.0);
         },
     );
 }
 
 #[test]
-fn ac_rail_03_without_usage_settings_follows_search() {
+fn ac_rail_03_without_usage_settings_keep_the_bottom() {
     case(
-        "ac_rail_03_without_usage_settings_follows_search",
+        "ac_rail_03_without_usage_settings_keep_the_bottom",
         Some("AC-RAIL-03"),
         "f3-empty",
         "layout",
@@ -388,8 +393,7 @@ fn ac_rail_03_without_usage_settings_follows_search() {
             input.usage.clear();
             let shot = open("f3-empty", &input).driver.capture();
             shot.assert_absent("rail.usage:claude");
-            let (search, config) = (shot.bounds_of("rail.search"), shot.bounds_of("rail.config"));
-            assert_near(&shot, "search → settings", config.y - search.bottom(), GROUP_SPACING);
+            let config = shot.bounds_of("rail.config");
             assert_near(&shot, "settings bottom", config.bottom(), C3.1 - PADDING_BOTTOM);
         },
     );
@@ -448,11 +452,10 @@ fn ac_rail_05_unselected_and_stopped_ink() {
         || {
             let shot = open("c3-main", &c3_main()).driver.capture();
             let bg = token("bg");
-            for id in ["rail.env:native", "rail.env:wsl:Arch", "rail.search", "rail.config"] {
+            for id in ["rail.env:native", "rail.env:wsl:Arch", "rail.config"] {
                 shot.probe_px(fill_point(&shot, id), bg);
             }
             assert_ink(&shot, "rail.env.icon:native", bg, token("muted"));
-            assert_ink(&shot, "rail.search.icon", bg, token("muted"));
             assert_ink(&shot, "rail.config.icon", bg, token("muted"));
             assert_ink(&shot, "rail.env.icon:wsl:Arch", bg, token("faint"));
         },
@@ -654,28 +657,36 @@ fn ac_rail_12_open_usage_trigger_is_a_plain_fill() {
 }
 
 #[test]
-fn ac_rail_16_collapsed_panel_window_keeps_the_rail_bounds() {
+fn ac_rail_16_20_hiding_the_panel_adds_the_search_on_top() {
     case(
-        "ac_rail_16_collapsed_panel_window_keeps_the_rail_bounds",
+        "ac_rail_16_20_hiding_the_panel_adds_the_search_on_top",
         Some("AC-RAIL-16"),
         "c3-collapsed",
         "layout",
         || {
             let main = open("c3-main", &c3_main()).driver.capture();
-            let narrow = open_sized("c3-collapsed", &c3_main(), COLLAPSED, 1.0).driver.capture();
-            let top = [
-                "rail.env:native",
-                "rail.env:wsl:Ubuntu",
-                "rail.env:wsl:Arch",
-                "rail.search",
-                "rail.usage:claude",
-            ];
-            for id in top {
+            let narrow = open_sized("c3-collapsed", &collapsed(), COLLAPSED, 1.0)
+                .driver
+                .capture();
+            // The search takes the first button's place, set apart as the bottom groups are.
+            let search = narrow.bounds_of("rail.search");
+            assert_eq!(search, main.bounds_of("rail.env:native"));
+            assert_ink(&narrow, "rail.search.icon", token("bg"), token("muted"));
+            // Below it the environments moved by its own row only, and the bottom groups not at all.
+            for id in ["rail.env:native", "rail.env:wsl:Ubuntu", "rail.env:wsl:Arch"] {
                 let (a, b) = (main.bounds_of(id), narrow.bounds_of(id));
                 assert_eq!((a.x, a.w, a.h), (b.x, b.w, b.h), "{id}");
+                assert_near(&narrow, id, b.y - a.y, BUTTON + GROUP_SPACING);
             }
-            for id in ["rail.env:native", "rail.env:wsl:Ubuntu", "rail.env:wsl:Arch"] {
-                assert_eq!(main.bounds_of(id).y, narrow.bounds_of(id).y, "{id}");
+            for id in [
+                "rail.usage:claude",
+                "rail.usage:codex",
+                "rail.usage:copilot",
+                "rail.config",
+            ] {
+                let (a, b) = (main.bounds_of(id), narrow.bounds_of(id));
+                let at = |b: Rect, h: f32| (b.x, b.w, b.h, h - b.y);
+                assert_eq!(at(a, C3.1), at(b, COLLAPSED.1), "{id}");
             }
             let (rail, config) = (narrow.bounds_of("rail"), narrow.bounds_of("rail.config"));
             assert_eq!((rail.w, rail.h), (WIDTH, COLLAPSED.1));

@@ -239,7 +239,7 @@ pub const GLOBAL_EXCEPTIONS: [Chord; 5] = [
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 30] = [
+pub const DEFAULT_KEYS: [(&str, &[&str]); 29] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
     // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
@@ -262,7 +262,6 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 30] = [
     ("edit.copy", &["Ctrl+Shift+C"]),
     ("edit.paste", &["Ctrl+Shift+V", "Ctrl+V"]),
     ("project.add", &[]),
-    ("project.goto", &[]),
     ("tab.rename", &[]),
     ("agent.next_blocked", &[]),
     ("tab.move_left", &[]),

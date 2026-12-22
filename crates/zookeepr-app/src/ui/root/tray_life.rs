@@ -121,7 +121,7 @@ impl RootView {
         self.palette = None;
         self.chooser = None;
         self.start_prompt = None;
-        self.go_to = None;
+        self.search = None;
         self.lists.jump.cancel();
         self.dialog = None;
         self.drop_edit_modal();

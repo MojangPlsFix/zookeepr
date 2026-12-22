@@ -40,24 +40,18 @@ fn run(driver: &mut Driver, root: &Entity<RootView>, id: &str) {
     driver.cx.run_until_parked();
 }
 
-/// AC-PAL-13: add project, move to group, the ref picker, Go to project and starting a stopped distro all open
+/// AC-PAL-13: add project, move to group, the ref picker and starting a stopped distro all open
 /// palette steps; no other surface opens for them.
 #[test]
-fn ac_pal_13_a_go_to_add_and_move_are_palette_steps() {
+fn ac_pal_13_a_add_and_move_are_palette_steps() {
     case(
-        "ac_pal_13_a_go_to_add_and_move_are_palette_steps",
+        "ac_pal_13_a_add_and_move_are_palette_steps",
         Some("AC-PAL-13"),
-        "s-go-to-project",
+        "c3-main",
         "interact",
         || {
-            let mut d = Scenario::new("s-go-to-project").open();
+            let mut d = Scenario::new("c3-main").open();
             let root = root_of(&mut d);
-            assert!(matches!(
-                palette(&mut d).map(|p| p.mode().clone()),
-                Some(Mode::GoToProject)
-            ));
-            assert_eq!(overlays(&mut d), (true, false, false), "Go to project");
-            d.keys("escape");
             for (id, what) in [("project.add", "add project"), ("worktree.move", "move to group")] {
                 run(&mut d, &root, id);
                 let p = palette(&mut d).unwrap_or_else(|| panic!("{what}: a palette step"));

@@ -80,6 +80,16 @@ fn seed(dir: &Path, key: EnvKey, (projects, worktrees, tabs): (Vec<ProjectView>,
     assert!(snapshots.flush(1_000).is_empty());
 }
 
+/// The snapshot of the distro `Arch`.
+pub(crate) fn seed_arch(dir: &Path, lists: (Vec<ProjectView>, Vec<Worktree>, Vec<TerminalInfo>)) {
+    let arch = EnvKey {
+        id: "wsl:Arch".into(),
+        name: "Arch".into(),
+        guid: None,
+    };
+    seed(dir, arch, lists);
+}
+
 fn native_key() -> EnvKey {
     EnvKey {
         id: "native".into(),
@@ -89,7 +99,7 @@ fn native_key() -> EnvKey {
 }
 
 /// The app root over the persisted state in `dir` (`ui.json`, `envs/`), with `config` as its [`AppConfig`].
-fn open(backend: Backend, dir: &Path, config: Option<AppConfig>) -> (Driver, Entity<RootView>) {
+pub(crate) fn open(backend: Backend, dir: &Path, config: Option<AppConfig>) -> (Driver, Entity<RootView>) {
     let (mut cx, missing) = new_context(backend);
     let mut store = UiStore::new(Box::new(StdUiFs), dir, std::process::id());
     let loaded = store.load(0);
@@ -123,7 +133,7 @@ fn open(backend: Backend, dir: &Path, config: Option<AppConfig>) -> (Driver, Ent
     (driver, root)
 }
 
-fn connect(driver: &mut Driver, root: &Entity<RootView>, envs: Vec<EnvSpec>) {
+pub(crate) fn connect(driver: &mut Driver, root: &Entity<RootView>, envs: Vec<EnvSpec>) {
     driver
         .cx
         .update_window(driver.window, |_, window, cx| {
@@ -146,7 +156,7 @@ fn stopped_core(dir: &Path) -> Launch {
     }
 }
 
-fn spec(id: &str, name: &str, launch: Option<Launch>) -> EnvSpec {
+pub(crate) fn spec(id: &str, name: &str, launch: Option<Launch>) -> EnvSpec {
     EnvSpec {
         id: id.into(),
         name: name.into(),
@@ -315,7 +325,7 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
     );
 }
 
-/// AC-PAL-18 through the root against a real core: Go to session on a tab of a stopped distro (listed from its
+/// AC-PAL-18 through the root against a real core: the search on a tab of a stopped distro (listed from its
 /// snapshot) selects the distro and asks to start it; confirming starts its core, and once its lists arrive the
 /// jump is made to the chosen tab, not the distro's first one.
 #[test]
@@ -359,14 +369,8 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
         .expect("id")
         .to_owned();
     let dir = state_dir("env-snapshot-goto-stopped");
-    let arch = EnvKey {
-        id: "wsl:Arch".into(),
-        name: "Arch".into(),
-        guid: None,
-    };
-    seed(
+    seed_arch(
         &dir,
-        arch,
         (
             Vec::new(),
             Vec::new(),

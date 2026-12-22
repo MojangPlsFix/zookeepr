@@ -51,7 +51,7 @@ mod seed;
 mod start;
 
 pub use client::Client;
-pub use envs::{config, prepare};
+pub use envs::{config, config_with, prepare};
 
 /// Deadline for core start-up, each seeding request and the app's first paint: generous, it only bounds a failure
 /// (a Windows `git worktree list` under the suite's load takes seconds).

@@ -53,7 +53,7 @@ pub const TAB_NEW_SHELL: &str = "tab.new_shell";
 /// Every action, in palette order (ties of the scorer keep this order).
 ///
 /// The palettes list an entry once its host handles it: tabs, panel, zoom, config and quit (M1), worktrees, groups,
-/// project editing, reordering, filter and Go to project (M2.U1–U5), Go to session, the Agents list, agent tabs and
+/// project editing, reordering and the filter (M2.U1–U5), the search, the Agents list, agent tabs and
 /// the skills page (M3), usage (M4).
 pub const ACTIONS: &[ActionDef] = &[
     def(PALETTE_OPEN, "Command palette", Ctx::Global),
@@ -86,13 +86,12 @@ pub const ACTIONS: &[ActionDef] = &[
         Ctx::List,
     ),
     def("project.add", "Add project…", Ctx::Palette),
-    def("project.goto", "Go to project…", Ctx::Palette),
     def("project.rename", "Edit project…", Ctx::List),
     def("project.remove", "Remove project…", Ctx::List),
     def("group.create", "New group…", Ctx::List),
     def("group.rename", "Edit group…", Ctx::List),
     def("group.remove", "Remove group", Ctx::List),
-    def("session.goto", "Go to session…", Ctx::Palette),
+    def("session.goto", "Search everything…", Ctx::Palette),
     def("agent.next_blocked", "Next blocked agent", Ctx::Global),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
@@ -278,6 +277,7 @@ mod tests {
             done: Default::default(),
             notes: Default::default(),
             usage: Vec::new(),
+            search: None,
         })
         .envs;
         let keymap = Keymap::defaults();

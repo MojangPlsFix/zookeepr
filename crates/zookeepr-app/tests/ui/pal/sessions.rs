@@ -1,4 +1,4 @@
-//! Go to session's two-line rows (AC-PAL-25, AC-PAL-17).
+//! The search's two-line tab rows (AC-PAL-25, AC-PAL-17).
 
 use super::*;
 
@@ -28,7 +28,7 @@ fn ac_pal_25_two_line_session_rows() {
             let mut glyphs = 0;
             for key in &ids {
                 let item = p.items().iter().find(|i| i.id == key.as_str()).expect("row item");
-                let Lead::Agent { status, .. } = item.lead else {
+                let Lead::Found { status, .. } = item.lead else {
                     panic!("{key}: not a session row: {:?}", item.lead)
                 };
                 let id = format!("palette.row:{key}");

@@ -419,7 +419,7 @@ fn toast_click_selects_exact_tab() {
             env: UBUNTU.into(),
             project: Some("p_herdr-app".into()),
             worktree: Some("w_herdr-app".into()),
-            tab: "t_herdromp".into(),
+            tab: Some("t_herdromp".into()),
         })
     );
     // A closed terminal, an unmanaged `notify` and an unknown toast have no tab to open.

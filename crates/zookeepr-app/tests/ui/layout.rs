@@ -258,11 +258,13 @@ fn ac_rail_21_collapsed_panel_keeps_the_usage_buttons() {
                     "{id} moved with the panel collapsed"
                 );
             }
-            // The values and tones are the same pixels: the whole rail column is unchanged.
+            // The values and tones are the same pixels: the rail is unchanged from the usage group down.
             if let (Some(a), Some(b)) = (&open.image, &collapsed.image) {
                 let width = ((metric("rail", "width") + 1.0) * open.scale) as u32;
-                let column =
-                    |image: &image::RgbaImage| image::imageops::crop_imm(image, 0, 0, width, image.height()).to_image();
+                let top = (open.bounds_of("rail.usage:claude").y * open.scale) as u32;
+                let column = |image: &image::RgbaImage| {
+                    image::imageops::crop_imm(image, 0, top, width, image.height() - top).to_image()
+                };
                 assert!(
                     column(a) == column(b),
                     "the rail's pixels changed with the panel collapsed"

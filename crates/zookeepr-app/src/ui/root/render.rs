@@ -10,7 +10,7 @@ use gpui::{
 use super::{
     COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
     PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar, bar_action,
-    dim,
+    dim, search,
 };
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
@@ -18,7 +18,7 @@ use crate::ui::icons::icon;
 use crate::ui::motion::Leaving;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::Hairlines as _;
-use crate::ui::{fonts, panel, tabs, theme, titlebar};
+use crate::ui::{fonts, panel, panel_search, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
 use crate::vm::env_chooser;
@@ -213,22 +213,43 @@ impl RootView {
     }
 
     /// The panel; `env` is the selected environment's label for the head (AC-PANEL-02), `None` before connecting;
-    /// `body` is the project list or the environment's notice.
+    /// `search` says whether the search row is drawn (there is something to find); `body` is the project list or the
+    /// environment's notice.
     fn panel(
         &self,
         env: Option<SharedString>,
+        search: bool,
         body: AnyElement,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let search = search.then(|| self.search_row(window, cx));
         panel::slot(
             self.shown_panel_width(),
             UiZoom::get(cx),
             env,
             self.tool("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
+            search,
             body,
             window,
         )
+    }
+
+    /// The project list, which keeps the search row's gap to the head when there is no `search` row above it.
+    fn project_list(&self, search: bool, cx: &Context<Self>) -> AnyElement {
+        let list = self.projects.clone();
+        if search {
+            return list.into_any_element();
+        }
+        div()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .pt(UiZoom::px(cx, panel_search::MARGIN_BOTTOM))
+            .child(list)
+            .into_any_element()
     }
 
     /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`
@@ -237,6 +258,7 @@ impl RootView {
     fn panel_body(
         &self,
         s: &Session,
+        search: bool,
         layout: crate::vm::sections::Layout,
         window: &Window,
         cx: &mut Context<Self>,
@@ -262,14 +284,14 @@ impl RootView {
                     .children(cached)
                     .into_any_element()
             }
-            None => self.projects.clone().into_any_element(),
+            None => self.project_list(search, cx),
         };
-        // Without projects the panel shows only its empty state (no filter, Attention or Agents).
+        // Without projects the panel shows only its empty state (no Attention or Agents).
         if self.projects.read(cx).tree().count().is_none() {
             return body;
         }
         // The sections never shrink below their minimums: past that the panel scrolls (AC-PANEL-28).
-        let filter = super::agents::filter_block(UiZoom::get(cx));
+        let filter = self.filter_height(window, cx);
         ui_id(
             div().id("panel.body").flex_1().min_h_0().overflow_y_scroll().child(
                 div()
@@ -412,8 +434,9 @@ impl RootView {
         let slide = self.panel_slide_now(cx);
         let mut closing = None;
         if self.panel_shown() || slide.is_some() {
-            let body = self.projects.clone().into_any_element();
-            let slot = self.sliding(self.panel(None, body, window, cx), slide);
+            let search = self.projects.read(cx).tree().count().is_some();
+            let body = self.project_list(search, cx);
+            let slot = self.sliding(self.panel(None, search, body, window, cx), slide);
             if self.panel_shown() {
                 row = row.child(slot);
             } else {
@@ -485,10 +508,12 @@ impl RootView {
         let mut closing = None;
         if self.panel_shown() || slide.is_some() {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
-            let layout = self.layout_sections(f32::from(window.viewport_size().height), cx);
+            let layout = self.layout_sections(window, cx);
+            let search = search::searchable(s, cx);
             let mut slot = div().relative().h_full().flex_none().child(self.panel(
                 Some(env.into()),
-                self.panel_body(s, layout, window, cx),
+                search,
+                self.panel_body(s, search, layout, window, cx),
                 window,
                 cx,
             ));

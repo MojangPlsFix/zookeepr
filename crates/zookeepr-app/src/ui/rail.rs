@@ -1,10 +1,10 @@
-//! The environment rail (M1.U16, D26, R11): a 44 px column of environment buttons with attention badges, then
-//! search, usage and settings at the bottom, and a 1 px hairline on its right edge.
+//! The environment rail (M1.U16, D26, R11): a 44 px column of environment buttons with attention badges, usage and
+//! settings at the bottom, the search on top while the panel is hidden, and a 1 px hairline on its right edge.
 //!
 //! Layout follows `docs/mockups/layout-c3.html`; every value comes from `vm::rail` (the `ui-spec` metrics) and
 //! `ui::theme`. This file only paints `RailModel` and forwards input: which buttons exist, their ink, the
 //! badge text and what a key does are decided in `vm/rail.rs`. The view emits [`RailAction`]s; the root view
-//! subscribes (the settings palette, Go to session and the usage popover are wired by their own tasks).
+//! subscribes (the settings palette, the search and the usage popover are wired by their own tasks).
 //!
 //! The badge and usage numbers and the tooltip text follow the UI zoom ([`UiZoom`]); the usage button grows by
 //! what its number line grew. The rail width and the icons stay.
@@ -88,6 +88,15 @@ impl Rail {
     pub fn set_model(&mut self, model: RailModel, cx: &mut Context<Self>) {
         if self.model != model {
             self.model = model;
+            self.sync_focus_handles(cx);
+            cx.notify();
+        }
+    }
+
+    /// Shows the search button with `tooltip`, or takes it away: the panel was hidden or shown (AC-RAIL-20).
+    pub fn set_search(&mut self, tooltip: Option<String>, cx: &mut Context<Self>) {
+        if self.model.search != tooltip {
+            self.model.search = tooltip;
             self.sync_focus_handles(cx);
             cx.notify();
         }
@@ -317,30 +326,20 @@ impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let envs = self.env_buttons(window, cx);
         let usage = self.usage_buttons(window, cx);
-        let search = self.simple_button(Stop::Search, Icon::Search, window, cx);
+        let search = self
+            .model
+            .search
+            .is_some()
+            .then(|| self.simple_button(Stop::Search, Icon::Search, window, cx));
         let config = self.simple_button(Stop::Config, Icon::Config, window, cx);
 
-        // Bottom groups: search, the usage group (absent until a reading exists), settings.
-        let mut groups: Vec<AnyElement> = vec![search];
-        if !usage.is_empty() {
-            groups.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(GAP))
-                    .children(usage)
-                    .into_any_element(),
-            );
-        }
-        groups.push(config);
-        let mut bottom = div().flex().flex_col().items_center();
-        for (i, group) in groups.into_iter().enumerate() {
-            if i > 0 {
-                bottom = bottom.child(div().h(px(GROUP_SPACING)).flex_none());
-            }
-            bottom = bottom.child(group);
-        }
+        let group = || div().flex().flex_col().items_center();
+        // The search, then the environments; at the bottom the usage group (absent until a reading exists), settings.
+        let top = group()
+            .children(search.map(|search| group().pb(px(GROUP_SPACING)).child(search)))
+            .child(group().gap(px(GAP)).children(envs));
+        let usage = (!usage.is_empty()).then(|| group().gap(px(GAP)).pb(px(GROUP_SPACING)).children(usage));
+        let bottom = group().children(usage).child(config);
 
         div()
             .relative()
@@ -361,7 +360,7 @@ impl Render for Rail {
                     .pt(px(PADDING_TOP))
                     .pb(px(PADDING_BOTTOM))
                     .bg(theme::BG)
-                    .child(div().flex().flex_col().items_center().gap(px(GAP)).children(envs))
+                    .child(top)
                     .child(div().flex_1())
                     .child(bottom),
                 "rail",

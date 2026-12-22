@@ -1,7 +1,7 @@
 //! Palette state: modes, fuzzy ranking, selection and Enter/Escape outcomes (M1.U19, M2.U2, D29; R4, R14).
 //!
 //! Modes: the command list (actions, then the current environment's worktree jump rows), settings, confirmations,
-//! Go to project, the new-tab chooser, and one-line text steps (`Add project ›` with `fs.complete` rows,
+//! the search, the new-tab chooser, and one-line text steps (`Add project ›` with `fs.complete` rows,
 //! `Rename tab ›`, `New worktree ›` and its `from ›` ref step). Rows sort by kind first ([`Group`]); a kind's
 //! heading is drawn only when the visible rows mix kinds (AC-PAL-08).
 //!
@@ -37,10 +37,8 @@ pub const NEW_WORKTREE_PATH: &str = "New worktree ›";
 pub const BRANCH_PLACEHOLDER: &str = "Branch name";
 /// The end text of a Create row held until `worktree.branches` names the base.
 pub const PENDING_END: &str = "Reading branches…";
-/// The Go to project placeholder: the action's title without its ellipsis.
-pub const PROJECT_PLACEHOLDER: &str = "Go to project";
-/// `copy.palette_session_placeholder` (AC-COPY-14).
-pub const SESSION_PLACEHOLDER: &str = "Go to session";
+/// `copy.search_placeholder` (AC-COPY-14): also what the panel's search row reads.
+pub const SEARCH_PLACEHOLDER: &str = "Search everything";
 /// The new-tab chooser placeholder (`copy.tooltip_new_tab` without its chord).
 pub const NEW_TAB_PLACEHOLDER: &str = "New tab";
 /// Accepted default (DECISIONS 2026-12-16): the `Move worktree to group…` step's placeholder (M2.U5).
@@ -71,10 +69,8 @@ pub enum Mode {
         prompt: Cow<'static, str>,
         action: &'static str,
     },
-    /// Go to project: the projects of every environment (AC-PAL-19).
-    GoToProject,
-    /// Go to session: every terminal of every environment, by recency (`vm/session.rs`, AC-PAL-15).
-    GoToSession,
+    /// The search: open tabs, projects and worktrees of every environment (`vm/search.rs`, AC-PAL-15).
+    Search,
     /// The new-tab chooser (AC-TABS-21).
     NewTab,
     /// `Move worktree to group…`: the project's groups and `No group` (`vm/groups.rs`).
@@ -99,8 +95,7 @@ impl Mode {
         match self {
             Mode::Commands | Mode::Settings => Cow::Borrowed(COMMAND_PLACEHOLDER),
             Mode::Confirm { prompt, .. } => prompt.clone(),
-            Mode::GoToProject => Cow::Borrowed(PROJECT_PLACEHOLDER),
-            Mode::GoToSession => Cow::Borrowed(SESSION_PLACEHOLDER),
+            Mode::Search => Cow::Borrowed(SEARCH_PLACEHOLDER),
             Mode::NewTab => Cow::Borrowed(NEW_TAB_PLACEHOLDER),
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
@@ -130,7 +125,7 @@ pub enum Outcome {
     Stay,
     /// Closed without running anything; focus returns to the invoker (AC-PAL-11).
     Close,
-    /// Closed; the chosen row's key (an action id, `wt:<id>`, `project:<id>`, `harness:<kind>`).
+    /// Closed; the chosen row's key (an action id, `wt:<id>`, `harness:<kind>`).
     Run(Cow<'static, str>),
     /// Closed; a text step's trimmed, non-empty text (the path to add, the tab's new name).
     Submit(String),
@@ -261,7 +256,7 @@ impl Palette {
     /// Re-ranks and resets the selection: the first row, or none for a field-first step.
     fn refresh(&mut self) {
         self.results = match self.mode {
-            Mode::GoToSession => crate::vm::session::rank(&self.query, &self.items),
+            Mode::Search => crate::vm::search::rank(&self.query, &self.items),
             _ => rank(&self.query, &self.items),
         };
         self.selected = (!self.mode.field_first() && !self.results.is_empty()).then_some(0);
@@ -791,8 +786,7 @@ mod tests {
     fn placeholders_and_paths() {
         assert_eq!(Mode::Commands.placeholder(), COMMAND_PLACEHOLDER);
         assert_eq!(Mode::Settings.placeholder(), COMMAND_PLACEHOLDER);
-        assert_eq!(Mode::GoToProject.placeholder(), PROJECT_PLACEHOLDER);
-        assert_eq!(Mode::GoToSession.placeholder(), "Go to session");
+        assert_eq!(Mode::Search.placeholder(), "Search everything");
         assert_eq!(Mode::MoveToGroup.placeholder(), MOVE_GROUP_PLACEHOLDER);
         assert_eq!(Mode::Text(Step::RenameTab("t".into())).placeholder(), "");
         assert_eq!(Mode::Commands.path(), None);

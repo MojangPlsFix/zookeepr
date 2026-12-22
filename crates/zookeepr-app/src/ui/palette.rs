@@ -340,8 +340,8 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
         Lead::Glyph(c) => el = el.child(icons::glyph(c, ICON_BOX, theme::MUTED)),
         // In the kind slot, so the title lines up with the worktree rows without an agent (`Lead::Blank`).
         Lead::Status(state) => el = el.child(status_slot(key, Some(state), ICON_BOX, cx)),
-        // The status glyph slot (empty without a status, so titles align; AC-STAT-02), then the harness icon.
-        Lead::Agent { status, icon } => {
+        // The status glyph slot (empty without a status, so titles align; AC-STAT-02), then the icon of what it is.
+        Lead::Found { status, icon } => {
             el = el
                 .child(status_slot(key, status, theme::STATUS_LEAD_SLOT, cx))
                 .child(lead_icon(icon));

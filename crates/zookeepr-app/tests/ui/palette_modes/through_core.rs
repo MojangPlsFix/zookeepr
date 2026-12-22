@@ -1,5 +1,5 @@
 //! The palette modes through the real root and a real core: every palette row runs, `Add project…` completes
-//! through the core, jump/`Go to project…`/`New worktree…` end to end, and the WSL environments' rows.
+//! through the core, jump/search/`New worktree…` end to end, and the WSL environments' rows.
 
 use gpui::{AppContext as _, Context, Window};
 use zookeepr_app::conn::env::EnvSpec;
@@ -68,7 +68,7 @@ fn every_palette_row_runs() {
     app.new_tab_and_run("echo ready", "ready");
     assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
     let rows = listed(&mut app);
-    for id in ["worktree.create", "project.goto", "project.add", "tab.rename"] {
+    for id in ["worktree.create", "session.goto", "project.add", "tab.rename"] {
         assert!(rows.iter().any(|r| r == id), "{id} is handled and listed: {rows:?}");
     }
     assert!(
@@ -188,9 +188,9 @@ fn ac_state_24_add_project_relative_and_home_paths() {
     assert_eq!(added(&mut app), 2);
 }
 
-/// The jump rows and Go to project make a project current; `Ctrl+Shift+N` opens the new-worktree step for it.
+/// The jump rows and the search make a project current; `Ctrl+Shift+N` opens the new-worktree step for it.
 #[test]
-fn m2_u2_jump_go_to_project_and_new_worktree() {
+fn m2_u2_jump_search_and_new_worktree() {
     let mut home = Home::new();
     let fake = home.root.join("fakehome");
     let (alpha, beta) = (fake.join("alpha"), fake.join("beta"));
@@ -215,14 +215,10 @@ fn m2_u2_jump_go_to_project_and_new_worktree() {
     app.driver.keys("enter");
     assert_eq!(current(&mut app).as_deref(), Some("alpha"));
     assert!(palette_of(&mut app).is_none());
-    // Go to project.
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.goto", w, cx)));
-    let titles: Vec<String> = palette_of(&mut app)
-        .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
-        .unwrap_or_default();
-    let native = zookeepr_app::vm::rail::NativeOs::CURRENT.name();
-    assert_eq!(titles, [format!("{native} › alpha"), format!("{native} › beta")]);
-    app.driver.type_text("beta").keys("enter");
+    // The search: a folder project is one row.
+    app.driver.keys("ctrl-shift-o").type_text("beta");
+    assert_eq!(listed(&mut app).len(), 1, "{:?}", listed(&mut app));
+    app.driver.keys("enter");
     assert_eq!(current(&mut app).as_deref(), Some("beta"));
     // AC-WT-01: the chord opens the step for the current project. A folder has no branches, so the core names no
     // base and the Create row names none either.
@@ -363,48 +359,6 @@ fn add_project_to_an_unconnected_environment_says_so() {
     assert_eq!(p.mode(), &Mode::Text(Step::AddProject));
     assert_eq!((p.query(), p.error()), (path.as_str(), Some("Arch is not connected")));
     assert!(app.driver.capture().has_id("palette.error"));
-}
-
-/// M2.U4: Go to project crosses environments: from `native`, the `wsl:Ubuntu` row selects that environment and
-/// makes the project current there (AC-PAL-19, D30b).
-#[test]
-fn m2_u4_go_to_project_switches_environment() {
-    let mut home = Home::new();
-    let dir = home.root.join("fakehome").join("alpha");
-    std::fs::create_dir_all(&dir).expect("alpha");
-    let mut app = open_envs(&home);
-    app.connected(&mut home);
-    add_project(&mut app, &dir);
-    let selected_env = |a: &mut App| a.read(|r, _| r.selected_env().map(str::to_owned));
-    assert_eq!(selected_env(&mut app).as_deref(), Some("native"));
-    // Both links list the project once Ubuntu's is up (the same core).
-    let titles = |a: &mut App| -> Vec<String> {
-        palette_of(a)
-            .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
-            .unwrap_or_default()
-    };
-    app.wait("alpha in both environments", |a| {
-        assert!(with_root(a, |r, w, cx| r.run_action("project.goto", w, cx)));
-        let found = titles(a).iter().filter(|t| t.ends_with("› alpha")).count() == 2;
-        a.driver.keys("escape");
-        found
-    });
-    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.goto", w, cx)));
-    let at = titles(&mut app)
-        .iter()
-        .position(|t| t.starts_with("WSL") && t.ends_with("› alpha"))
-        .expect("the Ubuntu row");
-    for _ in 0..at {
-        app.driver.keys("down");
-    }
-    app.driver.keys("enter");
-    assert!(palette_of(&mut app).is_none());
-    assert_eq!(selected_env(&mut app).as_deref(), Some("wsl:Ubuntu"));
-    app.wait("alpha current in Ubuntu", |a| {
-        a.read(|r, cx| r.projects().read(cx).tree().selected().map(|w| w.name.clone()))
-            .as_deref()
-            == Some("alpha")
-    });
 }
 
 /// Runs `git` in `dir` with a fixed identity; panics on failure.

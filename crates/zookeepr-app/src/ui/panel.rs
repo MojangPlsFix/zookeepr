@@ -30,13 +30,14 @@ const HEAD_TEXT_SIZE: f32 = 13.0;
 const HEAD_TEXT_WEIGHT: u16 = 500;
 
 /// The `panel` slot, `width` px wide including its right hairline: the `panel.head` (the selected environment's
-/// `name` at its left, `tool` at its right end; AC-PANEL-02) over `body`, the head as tall as the tab strip at UI
-/// zoom `zoom`.
+/// `name` at its left, `tool` at its right end; AC-PANEL-02) over the `search` row and `body`, the head as tall as the
+/// tab strip at UI zoom `zoom`.
 pub fn slot(
     width: u32,
     zoom: ZoomStep,
     name: Option<SharedString>,
     tool: impl IntoElement,
+    search: Option<gpui::AnyElement>,
     body: impl IntoElement,
     window: &Window,
 ) -> impl IntoElement {
@@ -77,6 +78,7 @@ pub fn slot(
                     .hairlines(theme::Sides::BOTTOM, theme::LINE, window),
                 "panel.head",
             ))
+            .children(search)
             .child(body)
             .hairlines(theme::Sides::RIGHT, theme::LINE, window),
         "panel",

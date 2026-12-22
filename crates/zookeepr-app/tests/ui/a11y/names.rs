@@ -98,6 +98,7 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
     let (host, cx) = cx.add_window_view(|_, cx| {
         let rail = RailModel::build(&RailInput {
             native: Some(EnvState::Connected),
+            search: Some("Search everything  Ctrl+Shift+O".into()),
             ..RailInput::default()
         });
         let strip = StripInput {
@@ -133,7 +134,7 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
     let role = |label: &str| tree.find_label(label).map(|n| n.role.as_str());
     // Rail: the tooltip without its chord, which goes to the shortcut.
     assert_eq!(role("Settings"), Some("Button"));
-    let search = tree.find_label("Go to session").expect("rail search named");
+    let search = tree.find_label("Search everything").expect("rail search named");
     assert_eq!(search.shortcut.as_deref(), Some("Ctrl+Shift+O"));
     assert_eq!(role("zsh"), Some("Tab"));
     assert_eq!(role("New tab"), Some("Button"));
@@ -189,6 +190,12 @@ const POINTER_ONLY: &[Path] = &[
         scene: "c3-main",
         keys: ("ctrl-shift-p", "add project", "enter"),
         effect: Effect::Shows("Add project ›"),
+    },
+    Path {
+        id: "panel.tree.header.filter",
+        scene: "c3-main",
+        keys: ("ctrl-shift-f", "", ""),
+        effect: Effect::Shows("Filter projects"),
     },
     Path {
         id: "panel.tree.row.actions.add.hit",
@@ -382,8 +389,21 @@ fn run_paths(name: &str, pick: impl Fn(&Path) -> bool) {
 #[test]
 fn ac_a11y_06_b_the_paths_of_c3_main_reach_their_controls() {
     run_paths("ac_a11y_06_b_the_paths_of_c3_main_reach_their_controls", |p| {
-        p.scene == "c3-main" && !matches!(p.effect, Effect::Resets { .. })
+        p.scene == "c3-main" && !matches!(p.effect, Effect::Resets { .. }) && !header(p)
     });
+}
+
+/// The glyphs of the Projects header.
+fn header(p: &Path) -> bool {
+    p.id.starts_with("panel.tree.header")
+}
+
+#[test]
+fn ac_a11y_06_f_the_paths_of_the_projects_header_reach_their_controls() {
+    run_paths(
+        "ac_a11y_06_f_the_paths_of_the_projects_header_reach_their_controls",
+        header,
+    );
 }
 
 #[test]

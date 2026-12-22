@@ -90,7 +90,7 @@ impl RootView {
     }
 
     /// Before each frame: the panel gives way to the work column's minimum, narrowing down to its minimum width,
-    /// then collapsing; the strip's label follows when that changes. A drag under it ends.
+    /// then collapsing; the strip and the rail follow when that changes. A drag under it ends.
     pub(super) fn fit_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
         let work_min = panel_vm::work_min_width(crate::ui::titlebar::chrome(window, cx));
         let room = panel_vm::room(f32::from(window.viewport_size().width), work_min);
@@ -101,11 +101,12 @@ impl RootView {
         self.panel_room = room;
         self.resize.cancel();
         self.cancel_section_drag(cx);
-        self.sync_strip_label(cx);
+        self.panel_changed(cx);
     }
 
-    /// The strip's collapsed-panel label as the panel is now drawn.
-    fn sync_strip_label(&mut self, cx: &mut Context<Self>) {
+    /// The panel came or went: the strip's collapsed-panel label and the rail's search button follow.
+    fn panel_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_rail_search(cx);
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
         if let Some(s) = self.session.as_mut() {
@@ -197,6 +198,8 @@ impl RootView {
         }
         self.projects.update(cx, |p, cx| p.set_keymap(keymap.clone(), cx));
         self.keymap = keymap;
+        self.sync_rail_search(cx);
+        cx.notify();
     }
 
     /// `sidebar.toggle` / `panel.head.hide` / `tabs.show_panel`: collapses or restores the panel; the rail stays.
@@ -210,7 +213,7 @@ impl RootView {
         let opening = self.ui.panel.visible;
         self.panel_slide = Slide::start(PANEL_SLIDE_MS, cx).map(|slide| super::PanelSlide { opening, slide });
         self.changed(cx);
-        self.sync_strip_label(cx);
+        self.panel_changed(cx);
         cx.notify();
     }
 

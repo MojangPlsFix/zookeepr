@@ -60,11 +60,11 @@ use crate::ui::{
 use crate::vm::close::{QuitProgress, QuitStop, StopResult};
 use crate::vm::conn_state::{Banner, Phase, ViewInput, view_for};
 use crate::vm::env_chooser::{Chooser, StartPrompt};
-use crate::vm::jump::GoToProject;
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::{TerminalFont, ZoomStep};
 use crate::vm::panel as panel_vm;
 use crate::vm::rail::{EnvState, NativeOs, RailAction, wsl_env_id};
+use crate::vm::search::Search;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::ui_state::{UiState, UiStore};
 
@@ -82,6 +82,7 @@ mod layout;
 mod overlays;
 mod paste;
 mod render;
+mod search;
 mod session;
 /// The Agent skills page (M3.U12).
 mod skills;
@@ -134,12 +135,11 @@ const SIDEBAR_TOGGLE: &str = "sidebar.toggle";
 /// The palette actions the root runs for the panel (AC-PANEL-33) and the project list (M1.U22).
 const PANEL_RESET_WIDTH: &str = "panel.reset_width";
 const PROJECT_ADD: &str = "project.add";
-/// The palette steps of M2.U2: Go to project and New worktree.
-const PROJECT_GOTO: &str = "project.goto";
+/// The palette's New worktree step (M2.U2).
 const WORKTREE_CREATE: &str = "worktree.create";
 /// The PROJECTS tree's actions (M2.U1, PLAN §Keybindings).
 const SIDEBAR_FOCUS: &str = "sidebar.focus";
-/// The panel filter (M2.U4, `Ctrl+Shift+F`).
+/// The project filter (M2.U4, `Ctrl+Shift+F`).
 const PANEL_SEARCH: &str = "panel.search";
 const WORKTREE_NEXT: &str = "worktree.next";
 const WORKTREE_PREV: &str = "worktree.prev";
@@ -409,14 +409,16 @@ pub struct RootView {
     skills: Option<Entity<SkillsView>>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
-    /// The rows of the open Go to project palette.
-    go_to: Option<GoToProject>,
+    /// Where the rows of the open search go.
+    search: Option<Search>,
     /// The open palette confirmation to start a stopped distro.
     start_prompt: Option<StartPrompt>,
     /// The panel notice's action (`Start Arch`).
     notice_focus: FocusHandle,
     /// The panel toggle of the panel head (`panel.head.hide`) or, while disconnected, of the strip.
     tool_focus: FocusHandle,
+    /// The panel's search row.
+    search_focus: FocusHandle,
     /// The chrome focus stop the open palette or dialog was opened from (the tree, a rail button, …): closing it
     /// returns focus there, the tree with its cursor, instead of the terminal (AC-KEY-07, AC-PAL-11).
     invoker: Option<FocusHandle>,
@@ -445,7 +447,7 @@ pub struct RootView {
     panel_room: Option<u32>,
     /// The timers that show held status changes (AC-STAT-13).
     releases: status::Releases,
-    /// The Attention strip, the Agents list and Go to session (M3.U1, M3.U2, M3.U11, M3.U13).
+    /// The Attention strip and the Agents list, and the jump on its way (M3.U1, M3.U2, M3.U11, M3.U13).
     lists: agents::Lists,
     /// The open usage popover (M4.U6).
     usage: Option<usage::OpenUsage>,

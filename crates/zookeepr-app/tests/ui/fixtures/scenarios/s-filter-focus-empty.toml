@@ -1,4 +1,4 @@
-# docs/ui/FIXTURES.md `s-filter-focus-empty`: c3-main + `action panel.search`. Hairline `fg`, caret,
+# docs/ui/FIXTURES.md `s-filter-focus-empty`: c3-main + `action panel.search`. The filter line, hairline `fg`, caret,
 # placeholder "Filter projects".
 id = "s-filter-focus-empty"
 available = "M2"
