@@ -1,6 +1,6 @@
 //! A running slide (`vm::motion`): its start on the app clock and the timer that repaints its view once per frame
 //! until it ends. Reduced motion (the OS setting or `ui.reduce_motion`) starts none, so the view draws its end
-//! state at once. Overlays (the palette, the dialogs, the Edit modal, the Agent skills page) slide in when they open
+//! state at once. Overlays (the palette, the dialogs, the Edit modal, the Agents page) slide in when they open
 //! and back out when they close ([`OverlaySlide`], [`Leaving`]).
 
 use std::panic::Location;

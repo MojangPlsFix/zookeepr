@@ -1,3 +1,6 @@
+use SetupState::{Failed, Installed, Modified, NotInstalled, UpdateAvailable};
+use serde_json::json;
+
 use super::*;
 
 fn env(id: &str, label: &str, state: EnvState) -> EnvInfo {
@@ -17,31 +20,38 @@ fn rail() -> Vec<EnvInfo> {
     ]
 }
 
-fn row(target: SkillTarget, state: SkillState) -> SkillRow {
-    SkillRow {
-        target,
-        path: format!("~/.{}/skills/zookeepr/SKILL.md", target_key(target)),
-        state,
-    }
+/// A core's answer: `(harness, state, action)` per row.
+fn status(rows: &[(&str, SetupState, Option<SetupAction>)]) -> SetupStatus {
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|(key, state, action)| {
+            json!({"harness": key, "name": key.to_uppercase(), "state": state, "action": action,
+                   "paths": [format!("/home/u/.{key}/hooks.json")]})
+        })
+        .collect();
+    serde_json::from_value(json!({"harnesses": rows, "answered": true})).unwrap()
 }
 
-fn status(rows: &[(SkillTarget, SkillState)]) -> SkillStatus {
-    SkillStatus {
-        targets: rows.iter().map(|(t, s)| row(*t, *s)).collect(),
-    }
+const INSTALL: Option<SetupAction> = Some(SetupAction::Install);
+const UPDATE: Option<SetupAction> = Some(SetupAction::Update);
+const REMOVE: Option<SetupAction> = Some(SetupAction::Remove);
+
+/// The answer to a read.
+fn answered(page: &mut Page, env: &str, status: &SetupStatus) {
+    page.answered(env, status, false, &SetupCall::Status);
 }
 
-/// FIXTURES §7.12 `s4-skills`.
+fn install(key: &str) -> SetupCall {
+    SetupCall::Install(Some(vec![key.to_owned()]))
+}
+
+/// FIXTURES §7.12 `s4-skills`, Codex in Ubuntu without an action.
 fn fixture_page() -> Page {
-    use SkillState::*;
-    use SkillTarget::*;
     let mut page = Page::open(&rail());
-    page.answered("native", &status(&[(Claude, Installed), (Agents, NotInstalled)]), None);
-    page.answered(
-        "wsl:Ubuntu",
-        &status(&[(Claude, UpdateAvailable), (Agents, Modified)]),
-        None,
-    );
+    let native = status(&[("claude", Installed, REMOVE), ("codex", NotInstalled, INSTALL)]);
+    answered(&mut page, "native", &native);
+    let ubuntu = status(&[("claude", UpdateAvailable, UPDATE), ("codex", Modified, None)]);
+    answered(&mut page, "wsl:Ubuntu", &ubuntu);
     page
 }
 
@@ -49,44 +59,50 @@ fn ids(page: &Page) -> Vec<String> {
     page.stops().iter().map(Stop::id).collect()
 }
 
+fn focused(page: &Page) -> Option<String> {
+    page.focused().map(|stop| stop.id())
+}
+
+fn action(env: &str, key: &str) -> Stop {
+    Stop::Action {
+        env: env.into(),
+        key: key.into(),
+    }
+}
+
+fn row(env: &str, key: &str) -> Stop {
+    Stop::Row {
+        env: env.into(),
+        key: key.into(),
+    }
+}
+
 fn rows<'a>(page: &'a Page, env: &str) -> &'a [Row] {
-    match &page.sections().iter().find(|s| s.env == env).unwrap().body {
+    match body(page, env) {
         Body::Rows(rows) => rows,
         other => panic!("{env}: {other:?}"),
     }
 }
 
+fn section<'a>(page: &'a Page, env: &str) -> &'a Section {
+    page.sections().iter().find(|s| s.env == env).unwrap()
+}
+
 fn body<'a>(page: &'a Page, env: &str) -> &'a Body {
-    &page.sections().iter().find(|s| s.env == env).unwrap().body
+    &section(page, env).body
+}
+
+/// `(busy, error)` of each row.
+fn marks<'a>(page: &'a Page, env: &str) -> Vec<(bool, Option<&'a str>)> {
+    rows(page, env).iter().map(|r| (r.busy, r.error.as_deref())).collect()
 }
 
 #[test]
-fn states_actions_and_stopped_env_disabled() {
-    use SkillState::*;
-    assert_eq!(action_for(NotInstalled), Some(Action::Install));
-    assert_eq!(action_for(UpdateAvailable), Some(Action::Update));
-    assert_eq!(action_for(Installed), Some(Action::Remove));
-    assert_eq!(action_for(Modified), None);
-    assert_eq!(
-        [Action::Install, Action::Update, Action::Remove].map(Action::label),
-        ["Install", "Update", "Remove"]
-    );
-    assert_eq!(
-        [NotInstalled, Installed, UpdateAvailable, Modified].map(status_label),
-        ["Not installed", "Installed", "Update available", "Modified by you"]
-    );
-    assert_eq!(
-        SkillTarget::ALL.map(|t| (target_label(t), target_key(t))),
-        [("Claude Code", "claude"), ("Codex, Pi, omp", "agents")]
-    );
-
-    // A stopped environment: the one line, no rows, nothing to read from it.
+fn a_stopped_environment_has_its_line_and_is_not_read() {
     let page = Page::open(&rail());
     assert_eq!(page.connected(), ["native", "wsl:Ubuntu"]);
-    assert_eq!(
-        body(&page, "wsl:Arch"),
-        &Body::Stopped("Start Arch to manage skills".into())
-    );
+    let line = Body::Stopped("Start Arch to set up its agents".into());
+    assert_eq!(body(&page, "wsl:Arch"), &line);
     assert_eq!(body(&page, "native"), &Body::Loading);
     assert_eq!(ids(&page), ["skills.notice:wsl:Arch"]);
     let mut starting = rail();
@@ -98,75 +114,135 @@ fn states_actions_and_stopped_env_disabled() {
 }
 
 #[test]
-fn rows_in_target_order_with_their_paths() {
-    use SkillState::*;
-    use SkillTarget::*;
-    let mut page = Page::open(&rail());
-    page.answered("native", &status(&[(Agents, NotInstalled), (Claude, Installed)]), None);
-    let native = rows(&page, "native");
-    assert_eq!(native.iter().map(|r| r.target).collect::<Vec<_>>(), [Claude, Agents]);
-    assert_eq!(native[0].path, "~/.claude/skills/zookeepr/SKILL.md");
-    assert_eq!(native[1].state, NotInstalled);
-    assert!(native.iter().all(|r| !r.busy));
-    // An answer for a stopped environment's section changes nothing.
-    page.answered("wsl:Arch", &status(&[(Claude, Installed)]), None);
-    assert!(matches!(body(&page, "wsl:Arch"), Body::Stopped(_)));
-    // Nor one for an environment the page does not list.
+fn a_row_shows_what_the_core_decided() {
+    let mut page = fixture_page();
+    let codex = &rows(&page, "native")[1];
+    assert_eq!((codex.key.as_str(), codex.name.as_str()), ("codex", "CODEX"));
+    assert_eq!(
+        (codex.state, codex.action, codex.busy),
+        (NotInstalled, Some(Action::Install), false)
+    );
+    assert_eq!(codex.files("/home/u"), "~/.codex/hooks.json");
+    assert_eq!(codex.icons(), [Harness::Codex]);
+    // An answer names every harness there: one that is gone has no row any more.
+    answered(&mut page, "native", &status(&[("pi", Failed, INSTALL)]));
+    assert_eq!(rows(&page, "native").len(), 1);
+    // An action of a newer core is none here.
+    answered(
+        &mut page,
+        "native",
+        &status(&[("pi", Installed, Some(SetupAction::Unknown))]),
+    );
+    assert_eq!(rows(&page, "native")[0].action, None);
+    // An answer for a stopped environment's section, or one the page does not list, changes nothing.
     let before = page.clone();
-    page.answered("wsl:Nope", &status(&[(Claude, Installed)]), None);
+    answered(&mut page, "wsl:Arch", &status(&[("pi", Installed, REMOVE)]));
+    answered(&mut page, "wsl:Nope", &status(&[("pi", Installed, REMOVE)]));
     assert_eq!(page, before);
 }
 
 #[test]
-fn stops_follow_the_fixture_walk() {
+fn a_section_says_what_limits_it() {
+    let mut page = fixture_page();
+    assert_eq!(section(&page, "native").note, None);
+    let off = SetupStatus {
+        hooks_off: true,
+        ..status(&[("claude", Installed, REMOVE)])
+    };
+    answered(&mut page, "native", &off);
+    assert_eq!(section(&page, "native").note, Some(HOOKS_OFF));
+    // An alpha 2 core: its skill roots, and the note says why; its answer to a write names that root alone.
+    let mut page = Page::open(&rail());
+    let old = |rows: &[_]| status(rows);
+    let both = old(&[("claude", Installed, REMOVE), ("agents", NotInstalled, INSTALL)]);
+    page.answered("native", &both, true, &SetupCall::Status);
+    assert_eq!(section(&page, "native").note, Some(OLDER_CORE));
+    assert_eq!(
+        rows(&page, "native")[1].icons(),
+        [Harness::Codex, Harness::Omp, Harness::Pi]
+    );
+    assert!(!page.offers_all(), "it takes no Install all");
+    assert!(page.activate(&action("native", "agents")).is_some());
+    page.answered(
+        "native",
+        &old(&[("agents", Installed, REMOVE)]),
+        true,
+        &install("agents"),
+    );
+    let states: Vec<_> = rows(&page, "native")
+        .iter()
+        .map(|r| (r.key.as_str(), r.state))
+        .collect();
+    assert_eq!(states, [("claude", Installed), ("agents", Installed)]);
+    assert_eq!(marks(&page, "native"), [(false, None); 2]);
+}
+
+#[test]
+fn stops_follow_the_sections_and_end_with_install_all() {
     let mut page = fixture_page();
     let walk = [
         "skills.row.action:native:claude",
-        "skills.row.action:native:agents",
+        "skills.row.action:native:codex",
         "skills.row.action:wsl:Ubuntu:claude",
-        "skills.row:wsl:Ubuntu:agents",
+        "skills.row:wsl:Ubuntu:codex",
         "skills.notice:wsl:Arch",
+        "skills.install_all",
     ];
     assert_eq!(ids(&page), walk);
     // Focus starts on the first stop and every step visits the next, then wraps.
     for (i, want) in walk.iter().enumerate() {
-        assert_eq!(page.focused().map(|s| s.id()).as_deref(), Some(*want), "stop {i}");
+        assert_eq!(focused(&page).as_deref(), Some(*want), "stop {i}");
         page.step(true);
     }
-    assert_eq!(page.focused().map(|s| s.id()).as_deref(), Some(walk[0]));
+    assert_eq!(focused(&page).as_deref(), Some(walk[0]));
     page.step(false);
-    assert_eq!(page.focused().map(|s| s.id()).as_deref(), Some(walk[4]));
+    assert_eq!(focused(&page).as_deref(), Some(walk[5]));
     page.step(false);
-    assert_eq!(page.focused().map(|s| s.id()).as_deref(), Some(walk[3]));
+    assert_eq!(focused(&page).as_deref(), Some(walk[4]));
+}
+
+#[test]
+fn install_all_is_there_while_something_is_incomplete_and_runs_once() {
+    let mut page = fixture_page();
+    assert_eq!(page.activate(&Stop::InstallAll), Some(Command::InstallAll));
+    page.ran(None);
+    assert!(page.running() && page.offers_all());
+    assert_eq!(page.activate(&Stop::InstallAll), None, "one at a time");
+    let done = status(&[("claude", Installed, REMOVE), ("codex", Installed, REMOVE)]);
+    for env in ["native", "wsl:Ubuntu"] {
+        page.answered(env, &done, false, &SetupCall::Install(None));
+    }
+    assert!(page.offers_all(), "still running");
+    page.ran(Some("Set up 2 agents.".into()));
+    assert_eq!((page.running(), page.summary()), (false, Some("Set up 2 agents.")));
+    assert!(!page.offers_all());
+    assert_eq!(page.activate(&Stop::InstallAll), None);
+    assert_eq!(ids(&page).len(), 5);
+    // An outdated one brings it back; the user's own file does not.
+    answered(&mut page, "native", &status(&[("claude", Modified, REMOVE)]));
+    assert!(!page.offers_all());
+    answered(&mut page, "native", &status(&[("claude", UpdateAvailable, UPDATE)]));
+    assert!(page.offers_all());
 }
 
 #[test]
 fn focus_starts_on_the_first_stop_whichever_answer_comes_first() {
-    use SkillState::*;
-    use SkillTarget::*;
     let mut page = Page::open(&rail());
     // Only the stopped line exists at first.
-    assert_eq!(
-        page.focused().map(|s| s.id()).as_deref(),
-        Some("skills.notice:wsl:Arch")
-    );
-    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed), (Agents, Installed)]), None);
-    assert_eq!(
-        page.focused().map(|s| s.id()).as_deref(),
-        Some("skills.row.action:wsl:Ubuntu:claude")
-    );
-    page.answered("native", &status(&[(Claude, Installed), (Agents, Installed)]), None);
-    assert_eq!(
-        page.focused().map(|s| s.id()).as_deref(),
-        Some("skills.row.action:native:claude")
-    );
+    assert_eq!(focused(&page).as_deref(), Some("skills.notice:wsl:Arch"));
+    let both = status(&[("claude", Installed, REMOVE), ("codex", Installed, REMOVE)]);
+    answered(&mut page, "wsl:Ubuntu", &both);
+    assert_eq!(focused(&page).as_deref(), Some("skills.row.action:wsl:Ubuntu:claude"));
+    answered(&mut page, "native", &both);
+    assert_eq!(focused(&page).as_deref(), Some("skills.row.action:native:claude"));
     // Once the user moved, answers keep the focus where it is.
     page.step(true);
-    page.answered("native", &status(&[(Agents, Modified)]), None);
-    assert_eq!(
-        page.focused().map(|s| s.id()).as_deref(),
-        Some("skills.row:native:agents")
+    answered(
+        &mut page,
+        "native",
+        &status(&[("claude", Installed, REMOVE), ("codex", Modified, None)]),
     );
+    assert_eq!(focused(&page).as_deref(), Some("skills.row:native:codex"));
 }
 
 #[test]
@@ -182,92 +258,55 @@ fn stepping_an_empty_page_stays_put() {
 #[test]
 fn focus_on_a_stop() {
     let mut page = fixture_page();
-    let stop = Stop::Row {
-        env: "wsl:Ubuntu".into(),
-        target: SkillTarget::Agents,
-    };
-    assert!(page.focus_on(&stop));
-    assert_eq!(page.focused(), Some(stop));
-    // The Modified row has no action: it is a plain row stop, and the stop of a row with one is its action.
-    assert!(!page.focus_on(&Stop::Action {
-        env: "wsl:Ubuntu".into(),
-        target: SkillTarget::Agents
-    }));
+    assert!(page.focus_on(&row("wsl:Ubuntu", "codex")));
+    assert_eq!(page.focused(), Some(row("wsl:Ubuntu", "codex")));
+    // The stop of a row with an action is the action; without one it is the row.
+    assert!(!page.focus_on(&action("wsl:Ubuntu", "codex")));
+    assert!(!page.focus_on(&row("native", "codex")));
     assert!(!page.focus_on(&Stop::Notice { env: "native".into() }));
-    assert_eq!(
-        page.focused().map(|s| s.id()).as_deref(),
-        Some("skills.row:wsl:Ubuntu:agents")
-    );
+    assert_eq!(page.focused(), Some(row("wsl:Ubuntu", "codex")));
 }
 
 #[test]
 fn activating_sends_one_request_per_action() {
-    use SkillTarget::*;
     let mut page = fixture_page();
-    let install = Stop::Action {
-        env: "native".into(),
-        target: Agents,
-    };
-    assert_eq!(
-        page.activate(&install),
+    let send = |env: &str, key: &str, action| {
         Some(Command::Send {
-            env: "native".into(),
-            target: Agents,
-            action: Action::Install
+            env: env.into(),
+            key: key.into(),
+            action,
         })
-    );
+    };
+    let stop = action("native", "codex");
+    assert_eq!(page.activate(&stop), send("native", "codex", Action::Install));
     // Busy until the answer: a second Enter sends nothing.
     assert!(rows(&page, "native")[1].busy);
-    assert_eq!(page.activate(&install), None);
+    assert_eq!(page.activate(&stop), None);
     // Update and Remove name their action; each goes to its own environment.
-    assert_eq!(
-        page.activate(&Stop::Action {
-            env: "wsl:Ubuntu".into(),
-            target: Claude
-        }),
-        Some(Command::Send {
-            env: "wsl:Ubuntu".into(),
-            target: Claude,
-            action: Action::Update
-        })
-    );
-    assert_eq!(
-        page.activate(&Stop::Action {
-            env: "native".into(),
-            target: Claude
-        }),
-        Some(Command::Send {
-            env: "native".into(),
-            target: Claude,
-            action: Action::Remove
-        })
-    );
-    // The answer frees the row with its new state.
-    page.answered("native", &status(&[(Agents, SkillState::Installed)]), Some(Agents));
-    let native = rows(&page, "native");
-    assert_eq!((native[1].state, native[1].busy), (SkillState::Installed, false));
-    // The other target of the section kept its busy flag and state.
-    assert_eq!((native[0].state, native[0].busy), (SkillState::Installed, true));
+    let ubuntu = action("wsl:Ubuntu", "claude");
+    assert_eq!(page.activate(&ubuntu), send("wsl:Ubuntu", "claude", Action::Update));
+    let remove = action("native", "claude");
+    assert_eq!(page.activate(&remove), send("native", "claude", Action::Remove));
+    // The answer frees the row it wrote; the other one of the section is still in flight.
+    let now = status(&[("claude", Installed, REMOVE), ("codex", Installed, REMOVE)]);
+    page.answered("native", &now, false, &install("codex"));
+    assert_eq!(marks(&page, "native"), [(true, None), (false, None)]);
+    assert_eq!(rows(&page, "native")[1].state, Installed);
+    // What an action asks the core.
+    assert_eq!(Action::Install.call("pi"), install("pi"));
+    assert_eq!(Action::Update.call("pi"), install("pi"));
+    assert_eq!(Action::Remove.call("pi"), SetupCall::Remove("pi".into()));
 }
 
 #[test]
-fn a_modified_row_never_sends() {
-    use SkillTarget::*;
+fn a_row_without_an_action_never_sends() {
     let mut page = fixture_page();
-    let row_stop = Stop::Row {
-        env: "wsl:Ubuntu".into(),
-        target: Agents,
-    };
-    assert_eq!(page.activate(&row_stop), None);
+    assert_eq!(page.activate(&row("wsl:Ubuntu", "codex")), None);
     // Not even by naming its action: the row offers none.
-    let action = Stop::Action {
-        env: "wsl:Ubuntu".into(),
-        target: Agents,
-    };
-    assert_eq!(page.activate(&action), None);
+    assert_eq!(page.activate(&action("wsl:Ubuntu", "codex")), None);
     assert!(!rows(&page, "wsl:Ubuntu")[1].busy);
     // Focused and activated by keyboard: still nothing.
-    assert!(page.focus_on(&row_stop));
+    assert!(page.focus_on(&row("wsl:Ubuntu", "codex")));
     assert_eq!(page.activate_focused(), None);
 }
 
@@ -281,155 +320,90 @@ fn the_stopped_line_asks_for_the_start_and_nothing_else() {
     // A line that is not a stopped environment's asks nothing.
     assert_eq!(page.activate(&Stop::Notice { env: "native".into() }), None);
     assert_eq!(page.activate(&Stop::Notice { env: "wsl:Nope".into() }), None);
-    assert_eq!(
-        page.activate(&Stop::Action {
-            env: "wsl:Arch".into(),
-            target: SkillTarget::Claude
-        }),
-        None
-    );
-    assert_eq!(
-        page.activate(&Stop::Action {
-            env: "wsl:Nope".into(),
-            target: SkillTarget::Claude
-        }),
-        None
-    );
+    assert_eq!(page.activate(&action("wsl:Arch", "claude")), None);
+    assert_eq!(page.activate(&action("wsl:Nope", "claude")), None);
     // Enter on the focused notice.
     assert!(page.focus_on(&notice));
     assert_eq!(page.activate_focused(), Some(Command::Start("wsl:Arch".into())));
 }
 
 #[test]
-fn installed_fixture_state() {
-    use SkillState::*;
-    use SkillTarget::*;
-    let mut page = fixture_page();
-    page.answered("native", &status(&[(Agents, Installed)]), None);
-    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed)]), None);
-    let states = |env| rows(&page, env).iter().map(|r| r.state).collect::<Vec<_>>();
-    assert_eq!(states("native"), [Installed, Installed]);
-    assert_eq!(states("wsl:Ubuntu"), [Installed, Modified]);
-    assert_eq!(
-        page.stops().iter().map(|s| s.id()).collect::<Vec<_>>(),
-        [
-            "skills.row.action:native:claude",
-            "skills.row.action:native:agents",
-            "skills.row.action:wsl:Ubuntu:claude",
-            "skills.row:wsl:Ubuntu:agents",
-            "skills.notice:wsl:Arch"
-        ]
-    );
-}
-
-#[test]
 fn an_answer_keeps_the_focus_on_its_stop() {
-    use SkillState::*;
-    use SkillTarget::*;
     let mut page = fixture_page();
-    // Focus the Modified row, then Ubuntu's claude row becomes Installed: its stop id is unchanged.
-    assert!(page.focus_on(&Stop::Row {
-        env: "wsl:Ubuntu".into(),
-        target: Agents
-    }));
-    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed)]), None);
-    assert_eq!(
-        page.focused().map(|s| s.id()).as_deref(),
-        Some("skills.row:wsl:Ubuntu:agents")
-    );
+    // Focus Ubuntu's last row, then the one before it changes: the focus stays.
+    assert!(page.focus_on(&row("wsl:Ubuntu", "codex")));
+    let updated = status(&[("claude", Installed, REMOVE), ("codex", Modified, None)]);
+    answered(&mut page, "wsl:Ubuntu", &updated);
+    assert_eq!(page.focused(), Some(row("wsl:Ubuntu", "codex")));
     // A row whose stop changes kind (its action goes away): the focus stays on the same position.
-    assert!(page.focus_on(&Stop::Action {
-        env: "native".into(),
-        target: Agents,
-    }));
-    page.answered("native", &status(&[(Agents, Modified)]), None);
-    assert_eq!(
-        page.focused().map(|s| s.id()).as_deref(),
-        Some("skills.row:native:agents")
-    );
+    assert!(page.focus_on(&action("native", "codex")));
+    answered(&mut page, "native", &updated);
+    assert_eq!(page.focused(), Some(row("native", "codex")));
     // The focused stop vanishes at the end of the list: the last stop is focused.
     assert!(page.focus_on(&Stop::Notice { env: "wsl:Arch".into() }));
     let mut shorter = rail();
     shorter.pop();
     page.sync(&shorter);
-    assert_eq!(
-        page.focused().map(|s| s.id()).as_deref(),
-        Some("skills.row:wsl:Ubuntu:agents")
-    );
+    assert_eq!(page.focused(), Some(row("wsl:Ubuntu", "codex")));
 }
 
 #[test]
 fn failures_keep_rows_and_free_busy_actions() {
-    use SkillTarget::*;
     let mut page = Page::open(&rail());
     // The first read failed: the message stands in for the rows.
-    page.failed("native", None, "skill root unreadable");
-    assert_eq!(body(&page, "native"), &Body::Failed("skill root unreadable".into()));
+    page.failed("native", &SetupCall::Status, "unreadable");
+    assert_eq!(body(&page, "native"), &Body::Failed("unreadable".into()));
     assert_eq!(body(&page, "wsl:Ubuntu"), &Body::Loading);
     // A later answer replaces it.
-    page.answered(
-        "native",
-        &status(&[(Claude, SkillState::Installed), (Agents, SkillState::NotInstalled)]),
-        None,
-    );
-    assert_eq!(rows(&page, "native").len(), 2);
+    let fresh = status(&[("claude", Installed, REMOVE), ("codex", NotInstalled, INSTALL)]);
+    answered(&mut page, "native", &fresh);
     // An action that failed: the rows stay, the busy one is free again.
-    let stop = Stop::Action {
-        env: "native".into(),
-        target: Agents,
-    };
+    let stop = action("native", "codex");
     assert!(page.activate(&stop).is_some());
-    assert!(
-        page.activate(&Stop::Action {
-            env: "native".into(),
-            target: Claude
-        })
-        .is_some()
-    );
-    page.failed("native", Some(Agents), "conflict");
-    let native = rows(&page, "native");
+    assert!(page.activate(&action("native", "claude")).is_some());
+    page.failed("native", &install("codex"), "conflict");
+    let refused = [(true, None), (false, Some("conflict"))];
     assert_eq!(
-        native.iter().map(|r| (r.busy, r.error.as_deref())).collect::<Vec<_>>(),
-        [(true, None), (false, Some("conflict"))],
+        marks(&page, "native"),
+        refused,
         "only the refused row is free and shows why; the other action is still in flight"
     );
     // A status re-read keeps both while nothing changed.
-    page.answered(
-        "native",
-        &status(&[(Claude, SkillState::Installed), (Agents, SkillState::NotInstalled)]),
-        None,
-    );
-    let native = rows(&page, "native");
-    assert_eq!(
-        native.iter().map(|r| (r.busy, r.error.as_deref())).collect::<Vec<_>>(),
-        [(true, None), (false, Some("conflict"))]
-    );
+    answered(&mut page, "native", &fresh);
+    assert_eq!(marks(&page, "native"), refused);
     // Trying again clears the error; a row that changed loses it with its answer.
     assert!(page.activate(&stop).is_some());
     assert_eq!(rows(&page, "native")[1].error, None);
-    page.failed("native", Some(Agents), "again");
-    page.answered("native", &status(&[(Agents, SkillState::Installed)]), None);
+    page.failed("native", &install("codex"), "again");
+    let done = status(&[("claude", Installed, REMOVE), ("codex", Installed, REMOVE)]);
+    answered(&mut page, "native", &done);
     assert_eq!(rows(&page, "native")[1].error, None, "its state changed");
-    page.failed("native", Some(Agents), "again");
-    page.answered("native", &status(&[(Agents, SkillState::Installed)]), Some(Agents));
-    assert_eq!(rows(&page, "native")[1].error, None, "its write was answered");
-    assert!(rows(&page, "native")[0].busy, "the other action is still in flight");
+    page.failed("native", &install("codex"), "again");
+    page.answered("native", &done, false, &install("codex"));
+    assert_eq!(
+        marks(&page, "native"),
+        [(true, None), (false, None)],
+        "its write was answered"
+    );
     // A stopped environment shows no failure; an unknown one is ignored.
-    page.failed("wsl:Arch", None, "nope");
+    page.failed("wsl:Arch", &SetupCall::Status, "nope");
     assert!(matches!(body(&page, "wsl:Arch"), Body::Stopped(_)));
     let before = page.clone();
-    page.failed("wsl:Nope", None, "nope");
+    page.failed("wsl:Nope", &SetupCall::Status, "nope");
     assert_eq!(page, before);
     // A failed read does not wipe rows already shown.
-    page.failed("native", None, "late");
+    page.failed("native", &SetupCall::Status, "late");
     assert!(matches!(body(&page, "native"), Body::Rows(_)));
 }
 
 #[test]
 fn sync_reads_a_newly_connected_environment() {
-    use SkillState::*;
-    use SkillTarget::*;
     let mut page = fixture_page();
+    let off = SetupStatus {
+        hooks_off: true,
+        ..status(&[("claude", Installed, REMOVE)])
+    };
+    answered(&mut page, "wsl:Ubuntu", &off);
     let before = page.clone();
     // Nothing changed: no read, the page is as it was.
     assert!(page.sync(&rail()).is_empty());
@@ -439,82 +413,47 @@ fn sync_reads_a_newly_connected_environment() {
     envs[2].state = EnvState::Starting;
     assert!(page.sync(&envs).is_empty());
     assert_eq!(body(&page, "wsl:Arch"), &Body::Starting("Starting Arch".into()));
-    assert_eq!(ids(&page).len(), 4);
     // Its core welcomed: the section waits for its status, which is the one read.
     envs[2].state = EnvState::Connected;
     assert_eq!(page.sync(&envs), ["wsl:Arch"]);
     assert_eq!(body(&page, "wsl:Arch"), &Body::Loading);
     assert_eq!(rows(&page, "native").len(), 2);
-    page.answered(
-        "wsl:Arch",
-        &status(&[(Claude, NotInstalled), (Agents, NotInstalled)]),
-        None,
-    );
-    assert_eq!(rows(&page, "wsl:Arch").len(), 2);
     // A connection that dropped shows its starting line; when it is back its rows are read again.
     envs[1].state = EnvState::Starting;
     assert!(page.sync(&envs).is_empty());
     assert!(matches!(body(&page, "wsl:Ubuntu"), Body::Starting(_)));
+    assert_eq!(section(&page, "wsl:Ubuntu").note, None);
     envs[1].state = EnvState::Connected;
     assert_eq!(page.sync(&envs), ["wsl:Ubuntu"]);
     // A stopped one shows the start line again.
     envs[2].state = EnvState::Stopped;
     assert!(page.sync(&envs).is_empty());
-    assert_eq!(
-        body(&page, "wsl:Arch"),
-        &Body::Stopped("Start Arch to manage skills".into())
-    );
+    assert!(matches!(body(&page, "wsl:Arch"), Body::Stopped(_)));
     // Environments that left the rail lose their sections; new ones get theirs, in rail order.
     let more = vec![
         env("wsl:Debian", "Debian", EnvState::Connected),
         env("native", "Windows", EnvState::Connected),
     ];
     assert_eq!(page.sync(&more), ["wsl:Debian"]);
-    assert_eq!(
-        page.sections().iter().map(|s| s.env.as_str()).collect::<Vec<_>>(),
-        ["wsl:Debian", "native"]
-    );
+    let sections: Vec<&str> = page.sections().iter().map(|s| s.env.as_str()).collect();
+    assert_eq!(sections, ["wsl:Debian", "native"]);
     assert_eq!(page.sections()[1].label, "Windows");
     assert!(matches!(body(&page, "native"), Body::Rows(_)));
 }
 
 #[test]
-fn paths_show_the_stub_directory_under_home() {
+fn paths_are_shown_under_home() {
     assert_eq!(
-        display_path("/home/u/.claude/skills/zookeepr/SKILL.md", "/home/u"),
-        "~/.claude/skills/zookeepr/"
+        display_path("/home/u/.claude/settings.json", "/home/u/"),
+        "~/.claude/settings.json"
     );
     assert_eq!(
-        display_path("C:\\Users\\u\\.agents\\skills\\zookeepr\\SKILL.md", "C:\\Users\\u"),
-        "~\\.agents\\skills\\zookeepr\\"
+        display_path(r"C:\Users\u\.claude\settings.json", r"C:\Users\u"),
+        r"~\.claude\settings.json"
     );
-    // A trailing separator on home, a root outside home, a file that is not SKILL.md, an unknown home.
-    assert_eq!(display_path("/home/u/x/SKILL.md", "/home/u/"), "~/x/");
-    assert_eq!(
-        display_path("/tmp/h/skills/claude/zookeepr/SKILL.md", "/home/u"),
-        "/tmp/h/skills/claude/zookeepr/"
-    );
-    assert_eq!(display_path("/home/u/x/NOTES.md", "/home/u"), "~/x/NOTES.md");
-    assert_eq!(display_path("/home/u/x/skill.md", "/home/u"), "~/x/");
-    assert_eq!(display_path("/home/u/x/SKILL.md", ""), "/home/u/x/");
-    assert_eq!(display_path("/home/user2/x/SKILL.md", "/home/u"), "/home/user2/x/");
-    assert_eq!(display_path("SKILL.md", ""), "SKILL.md");
-    assert_eq!(display_path("/home/u", "/home/u"), "/home/u");
-}
-
-#[test]
-fn targets_name_their_harnesses() {
-    assert_eq!(target_harnesses(SkillTarget::Claude), [Harness::Claude]);
-    assert_eq!(
-        target_harnesses(SkillTarget::Agents),
-        [Harness::Codex, Harness::Pi, Harness::Omp]
-    );
-}
-
-#[test]
-fn start_line_names_the_distro() {
-    assert_eq!(start_line("wsl:Arch"), "Start Arch to manage skills");
-    assert_eq!(start_line("wsl:Ubuntu-22.04"), "Start Ubuntu-22.04 to manage skills");
+    assert_eq!(display_path("/home/user2/x", "/home/u"), "/home/user2/x");
+    assert_eq!(display_path("/srv/x", ""), "/srv/x");
+    assert_eq!(display_path("/srv/x", "/home/u"), "/srv/x");
 }
 
 fn chord(key: Key, ctrl: bool, shift: bool, alt: bool) -> Chord {
@@ -547,33 +486,34 @@ fn page_keys() {
     }
 }
 
+/// AC-COPY: the words are `docs/ui/ui-spec.toml`'s.
 #[test]
 fn copy_matches_the_ui_spec() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
-    let spec: toml::Table =
-        toml::from_str(&std::fs::read_to_string(&path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+    let spec: toml::Table = include_str!("../../../../docs/ui/ui-spec.toml").parse().unwrap();
     let copy = &spec["copy"];
     let list = |key: &str| -> Vec<String> {
-        copy[key]
-            .as_array()
-            .unwrap_or_else(|| panic!("copy.{key}"))
+        let words = copy[key].as_array().unwrap_or_else(|| panic!("copy.{key}"));
+        words
             .iter()
             .map(|v| v.as_str().unwrap_or_default().to_owned())
             .collect()
     };
-    use SkillState::*;
-    assert_eq!(
-        list("skills_statuses"),
-        [NotInstalled, Installed, UpdateAvailable, Modified].map(status_label)
-    );
-    assert_eq!(
-        list("skills_actions"),
-        [Action::Install, Action::Update, Action::Remove].map(Action::label)
-    );
+    let statuses = [NotInstalled, Installed, UpdateAvailable, Modified, Failed];
+    assert_eq!(list("skills_statuses"), statuses.map(status_label));
+    let actions = [Action::Install, Action::Update, Action::Remove];
+    assert_eq!(list("skills_actions"), actions.map(Action::label));
     let text = |key: &str| copy[key].as_str().unwrap_or_else(|| panic!("copy.{key}")).to_owned();
-    assert_eq!(text("skills_start_env"), "Start {distro} to manage skills");
-    assert_eq!(text("skills_target_claude"), target_label(SkillTarget::Claude));
-    assert_eq!(text("skills_target_agents"), target_label(SkillTarget::Agents));
-    assert_eq!(text("skills_title"), TITLE);
-    assert_eq!(text("skills_about"), ABOUT);
+    assert_eq!(
+        text("skills_start_env").replace("{distro}", "Ubuntu-22.04"),
+        start_line("wsl:Ubuntu-22.04")
+    );
+    for (key, words) in [
+        ("skills_title", TITLE),
+        ("skills_about", ABOUT),
+        ("skills_hooks_off", HOOKS_OFF),
+        ("skills_older_core", OLDER_CORE),
+        ("skills_none", NONE),
+    ] {
+        assert_eq!(text(key), words, "{key}");
+    }
 }

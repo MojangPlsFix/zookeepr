@@ -62,7 +62,7 @@ pub enum Step {
 pub enum Mode {
     /// `Ctrl+Shift+P`: every action, then the current environment's worktrees.
     Commands,
-    /// The rail settings button: Open config, Manage agent skills, Open logs folder (AC-RAIL-15).
+    /// The rail settings button: Open config, Manage agents, Open logs folder (AC-RAIL-15).
     Settings,
     /// A yes/no step (start a stopped distro, quit and stop all terminals): the accept row runs `action`.
     Confirm {

@@ -2,9 +2,9 @@
 #   ci/dev-launch.ps1 [-Dir DIR] [-ZkHome DIR] [-Isolated] [-Network]
 # DIR holds zookeepr-app.exe and its zookeepr.exe (default %LOCALAPPDATA%\zookeepr-dev, where `just build-win` stages
 # them); the home defaults to %LOCALAPPDATA%\zookeepr-dev-home. Without -Isolated the app may use the real home: its
-# cores find the real harnesses and keep their session hooks in the real harness config dirs (User decisions
-# 2026-12-19). -Network lets it read the usage of the real accounts, which an isolated instance never does otherwise.
-# Prints the app's process id last.
+# cores find the real harnesses, and what the user sets up on its Agents page goes into the real harness config dirs
+# (User decisions 2026-12-22). -Network lets it read the usage of the real accounts, which an isolated instance never
+# does otherwise. Prints the app's process id last.
 # Started from a zookeepr terminal (the daily driver), the app gets none of that terminal's variables and not its bin
 # dir on PATH, so it never reaches the core hosting that terminal (DECISIONS, Agent decisions 2026-12-20: dogfooding).
 param(

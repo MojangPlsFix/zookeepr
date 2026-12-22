@@ -1,0 +1,341 @@
+//! The agents' setup through the root against REAL cores with fake harnesses (User decisions 2026-12-22, AC-PANEL-48
+//! to AC-PANEL-51): the question and its three answers, the bar for an environment that comes later, and "Install
+//! all". `native` is one core and a second home's core is the distro `wsl:Fake`; `wsl:Off` is stopped. The rules are
+//! `src/vm/setup_tests.rs`; here they meet the wire, the window and the files.
+//!
+//! Like `conn.rs` these wait on process start-up: plain tests outside the per-case budget.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+use zookeepr_app::conn::env::EnvSpec;
+use zookeepr_app::ui::root::RootView;
+use zookeepr_app::vm::close::Action;
+use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
+use zookeepr_app::vm::setup::Offer;
+use zookeepr_app::vm::skills::Body;
+use zookeepr_proto::setup::{SetupState, SetupStatus};
+
+use crate::conn::{App, Home};
+use crate::harness::fake_core::{Client, config};
+use crate::pal::terminal_focused;
+
+const FAKE: &str = "wsl:Fake";
+const OFF: &str = "wsl:Off";
+/// How the app names the native environment.
+const OS: &str = NativeOs::CURRENT.name();
+
+/// A home whose core finds `harnesses`.
+fn home(harnesses: &[&str]) -> Home {
+    let home = Home::new();
+    home.harnesses(harnesses);
+    home
+}
+
+/// The app over the environments `specs`, `wsl:Off` stopped among them when `distros`.
+fn open(specs: Vec<EnvSpec>) -> App {
+    let running = specs.iter().any(|spec| spec.id == FAKE);
+    let distro = |name: &str, state| Distro {
+        name: name.into(),
+        state,
+        guid: None,
+    };
+    let mut distros = vec![distro("Off", EnvState::Stopped)];
+    if running {
+        distros.insert(0, distro("Fake", EnvState::Connected));
+    }
+    let mut specs = specs;
+    specs.push(EnvSpec {
+        id: OFF.into(),
+        name: "Off".into(),
+        launch: None,
+    });
+    App::open_envs(specs, Some(config(distros)))
+}
+
+/// `native` with Claude Code and `wsl:Fake` with Codex and Pi, both connected.
+fn two_envs() -> (App, Home, Home) {
+    let mut native = home(&["claude"]);
+    let mut fake = Home::beside(&native);
+    fake.harnesses(&["codex", "pi"]);
+    let mut app = open(vec![native.spec(), fake.spec_as(FAKE, "Fake")]);
+    app.connected(&mut native);
+    app.wait("the second environment", |a| {
+        let envs = a.read(|r, cx| r.rail_envs(cx));
+        envs.iter()
+            .any(|env| env.id == FAKE && env.state == EnvState::Connected)
+    });
+    fake.pids.push(client(&fake).pid);
+    (app, native, fake)
+}
+
+/// A link of its own to the core of `home`.
+fn client(home: &Home) -> Client {
+    let launch = home.spec().launch.expect("a launch");
+    Client::open(&launch, home.state().join("core.log"))
+}
+
+/// What the setup wrote into `home`: every file in the harness config dirs and the skill roots.
+fn written(home: &Home) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut open = vec![home.root.join("providers"), home.root.join("skills")];
+    while let Some(dir) = open.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                open.push(path)
+            } else {
+                files.push(path)
+            }
+        }
+    }
+    files
+}
+
+fn asks(app: &mut App) -> bool {
+    app.read(|r, cx| r.dialog(cx).is_some_and(|d| matches!(d.action, Action::Agents(_))))
+}
+
+/// The question is due, asked or not.
+fn wait_due(app: &mut App) {
+    app.wait("what the core knows", |a| {
+        a.read(|r, cx| matches!(r.setup_offer(cx), Some(Offer::Question { hooks: true })))
+    });
+}
+
+fn wait_question(app: &mut App) {
+    app.wait("the question", asks);
+}
+
+/// The state of every row of the open page's section `env`, once nothing is in flight.
+fn page_states(app: &mut App, env: &str) -> Vec<(String, SetupState)> {
+    let mut states = Vec::new();
+    app.wait("the page's rows", |a| {
+        let Some(page) = a.read(|r, cx| r.skills_page(cx)) else {
+            return false;
+        };
+        let section = page.sections().iter().find(|s| s.env == env).expect("a section");
+        let Body::Rows(rows) = &section.body else { return false };
+        states = rows.iter().map(|row| (row.key.clone(), row.state)).collect();
+        !page.running() && rows.iter().all(|row| !row.busy)
+    });
+    states
+}
+
+fn run(app: &mut App, action: &'static str) {
+    let (root, window) = (app.root.clone(), app.driver.window);
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            root.update(cx, |r: &mut RootView, cx| {
+                assert!(r.run_action(action, window, cx), "{action}")
+            })
+        })
+        .expect("window");
+    app.driver.cx.run_until_parked();
+}
+
+fn notice(app: &mut App) -> String {
+    app.read(|r, _| r.notice().map(|n| n.text.clone())).unwrap_or_default()
+}
+
+/// The app is gone and starts again over the same cores.
+fn reopened(app: App, native: &mut Home, fake: Option<&Home>) -> App {
+    drop(app);
+    let mut specs = vec![native.spec()];
+    specs.extend(fake.map(|home| home.spec_as(FAKE, "Fake")));
+    let mut app = open(specs);
+    app.connected(native);
+    app
+}
+
+/// Waits until the cores of `homes` were answered and have nothing more to offer.
+fn settled(homes: &[&Home]) {
+    let start = Instant::now();
+    for home in homes {
+        let mut core = client(home);
+        loop {
+            let status: SetupStatus = serde_json::from_value(core.call("setup.status", json!({}))).expect("a status");
+            if status.answered && status.offered().is_empty() {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "not answered: {status:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Nothing is asked and nothing offered, although the cores of `homes` have told. A core answers in order, so its answer
+/// here means that the app's own, older request is answered too; the frames after it would show the question.
+fn quiet(app: &mut App, homes: &[&Home]) {
+    settled(homes);
+    for _ in 0..10 {
+        app.driver.cx.run_until_parked();
+        app.driver.capture();
+        assert!(!asks(app));
+        assert_eq!(app.read(|r, cx| r.setup_offer(cx)), None);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// AC-PANEL-48: one agreement for all of them, nothing written before it; AC-PANEL-51: then both connected
+/// environments are set up, the stopped one stays stopped, and one line says so.
+#[test]
+fn ac_panel_48_51_install_all_answers_for_every_connected_environment() {
+    let (mut app, mut native, fake) = two_envs();
+    wait_question(&mut app);
+    let dump = app.driver.text_dump();
+    for word in ["Set up your agents?", "Install all", "Choose", "Not now"] {
+        assert!(dump.has(word), "{word}");
+    }
+    assert_eq!(
+        (written(&native), written(&fake)),
+        (vec![], vec![]),
+        "nothing before the answer"
+    );
+    app.driver.click("dialog.btn:action");
+    app.wait("the summary", |a| notice(a).starts_with("Set up "));
+    let text = notice(&mut app);
+    let want = format!("Set up Claude Code in {OS}, Codex in Fake, Pi in Fake. Skipped: Off (stopped).");
+    assert_eq!(text, want);
+    assert!(!written(&native).is_empty() && !written(&fake).is_empty());
+    run(&mut app, "skills.open");
+    assert_eq!(
+        page_states(&mut app, "native"),
+        [("claude".into(), SetupState::Installed)]
+    );
+    let both = [
+        ("codex".into(), SetupState::Installed),
+        ("pi".into(), SetupState::Installed),
+    ];
+    assert_eq!(page_states(&mut app, FAKE), both);
+    let mut app = reopened(app, &mut native, Some(&fake));
+    quiet(&mut app, &[&native, &fake]);
+}
+
+/// AC-PANEL-48: `Not now` writes nothing, in no environment, and is final; the page is still the way to it.
+#[test]
+fn ac_panel_48_not_now_is_final() {
+    let (mut app, mut native, fake) = two_envs();
+    wait_question(&mut app);
+    app.driver.keys("escape");
+    assert!(!asks(&mut app));
+    settled(&[&native, &fake]);
+    let mut app = reopened(app, &mut native, Some(&fake));
+    quiet(&mut app, &[&native, &fake]);
+    native.restart_core();
+    app.wait("the next core", |a| {
+        a.read(|r, _| r.core_pid())
+            .is_some_and(|pid| Some(&pid) != native.pids.last())
+    });
+    app.connected(&mut native);
+    quiet(&mut app, &[&native, &fake]);
+    assert_eq!((written(&native), written(&fake)), (vec![], vec![]));
+    run(&mut app, "agents.install_all");
+    app.wait("the summary", |a| notice(a).starts_with("Set up "));
+    assert!(!written(&native).is_empty() && !written(&fake).is_empty());
+}
+
+/// AC-PANEL-48: `Choose`, which a stray Enter takes too, opens the page and writes nothing; one row is set up there.
+#[test]
+fn ac_panel_48_choose_opens_the_page() {
+    let mut native = home(&["claude", "codex"]);
+    let mut app = open(vec![native.spec()]);
+    app.connected(&mut native);
+    wait_question(&mut app);
+    app.driver.keys("enter");
+    use SetupState::{Installed, NotInstalled};
+    let rows = |claude, codex| [("claude".to_owned(), claude), ("codex".to_owned(), codex)];
+    assert_eq!(page_states(&mut app, "native"), rows(NotInstalled, NotInstalled));
+    assert_eq!(written(&native), Vec::<PathBuf>::new());
+    app.driver.click("skills.row.action:native:codex");
+    assert_eq!(page_states(&mut app, "native"), rows(NotInstalled, Installed));
+    // Closed and opened again, and in the next app: no question about the one that was left out.
+    app.driver.keys("escape");
+    quiet(&mut app, &[&native]);
+    let mut app = reopened(app, &mut native, None);
+    quiet(&mut app, &[&native]);
+    // AC-PANEL-51: from the page, its own line says what was done.
+    run(&mut app, "skills.open");
+    page_states(&mut app, "native");
+    app.driver.click("skills.install_all");
+    assert_eq!(page_states(&mut app, "native"), rows(Installed, Installed));
+    let summary = app.read(|r, cx| r.skills_page(cx).and_then(|page| page.summary().map(str::to_owned)));
+    assert_eq!(
+        summary.as_deref(),
+        Some(format!("Set up Claude Code in {OS}. Skipped: Off (stopped).").as_str())
+    );
+    assert_eq!(notice(&mut app), "");
+}
+
+/// AC-PANEL-48: it waits for what is open, and for a window.
+#[test]
+fn ac_panel_48_the_question_never_covers_an_overlay_and_waits_for_a_window() {
+    let mut native = home(&["claude"]);
+    let mut app = open(vec![native.spec()]);
+    run(&mut app, "palette.open");
+    app.connected(&mut native);
+    wait_due(&mut app);
+    app.driver.capture();
+    assert!(!asks(&mut app));
+    app.driver.keys("escape");
+    wait_question(&mut app);
+    // The app starts in the tray: the core is read, and nothing is asked until a window shows.
+    drop(app);
+    let mut app = open(vec![native.spec()]);
+    let (root, window) = (app.root.clone(), app.driver.window);
+    app.driver.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+    wait_due(&mut app);
+    assert!(!asks(&mut app));
+    assert_eq!(written(&native), Vec::<PathBuf>::new());
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            root.update(cx, |r, cx| r.attach_window(window, cx))
+        })
+        .expect("window");
+    app.driver.cx.run_until_parked();
+    wait_question(&mut app);
+}
+
+/// AC-PANEL-49: an environment that comes after the answer gets a bar, which takes no focus; its `Not now` holds.
+#[test]
+fn ac_panel_49_a_later_environment_gets_a_bar() {
+    let mut native = home(&["claude"]);
+    let mut app = open(vec![native.spec()]);
+    app.connected(&mut native);
+    wait_question(&mut app);
+    app.driver.click("dialog.btn:action");
+    app.wait("the summary", |a| notice(a).starts_with("Set up "));
+    app.new_tab_by_and_run("ctrl-shift-1", "echo first", "first");
+
+    let mut fake = Home::beside(&native);
+    fake.harnesses(&["pi"]);
+    let mut app = reopened(app, &mut native, Some(&fake));
+    fake.pids.push(client(&fake).pid);
+    app.wait("the bar", |a| a.driver.capture().has_id("term.setup"));
+    assert!(!asks(&mut app));
+    let lines = app.driver.text_dump().strings();
+    let offer = lines
+        .iter()
+        .any(|line| line.starts_with("Not set up yet: Pi in Fake. "));
+    assert!(offer, "{lines:?}");
+    assert!(terminal_focused(&mut app.driver));
+    app.driver.click("term.setup.action:Install all");
+    app.wait("the summary", |a| notice(a) == "Set up Pi in Fake.");
+    assert!(!app.driver.capture().has_id("term.setup"));
+    assert!(!written(&fake).is_empty());
+
+    // Another harness appears there later: offered once more, and declined for good.
+    fake.harnesses(&["pi", "omp"]);
+    fake.restart_core();
+    let mut app = reopened(app, &mut native, Some(&fake));
+    fake.pids.push(client(&fake).pid);
+    app.wait("the bar", |a| a.driver.capture().has_id("term.setup"));
+    app.driver.click("term.setup.action:Not now");
+    assert!(!app.driver.capture().has_id("term.setup"));
+    settled(&[&fake]);
+    let mut app = reopened(app, &mut native, Some(&fake));
+    quiet(&mut app, &[&native, &fake]);
+}

@@ -25,8 +25,8 @@
 
 - Builds, `just test-unit`, `just test-int`, `just e2e`, `just ui-test`, `just dev`, `ci/win.sh …`.
 - `zookeepr core restart`: the PTY holder keeps every terminal running while the core is replaced.
-- `[resume] harness_hooks = false` in a dev instance: the shared session hook stays while another zookeepr instance on
-  the machine still keeps it, so the daily driver's terminals keep reporting their agents' sessions.
+- `[resume] harness_hooks = false` in a dev instance: a session hook that the dev instance set up stays while another zookeepr instance
+  on the machine still keeps it, so the daily driver's terminals keep reporting their agents' sessions.
 
 ## Not safe
 

@@ -96,7 +96,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D44 | v1 commands: `status`, `project add\|list\|remove\|rename`, `worktree list\|current\|create\|remove\|rename\|move`, `group create\|rename\|remove`, `terminal new\|list\|send\|read\|close`, `agent spawn\|list\|send\|output\|wait\|resume [<id>\|--all]` (`wait` has one mode: `--until turn-end`, which returns the reason), `notify`, the hidden internal `usage report-claude` (the statusline reporter: reads stdin, forwards to the daemon, prints the chained statusline), `skill`, and `core serve\|connect\|keepalive\|stop\|restart\|status`. CLI-created tabs never steal focus unless `--focus` is given. `worktree create` takes `--branch` (new), `--from <ref>`, `--existing <local|remote branch>`, `--agent` and `--prompt`. It returns at once. If the branch is already checked out somewhere, it returns that worktree (D33a). Cross-process UI requests (`app.activate`, `focus_requested`) go through the native core to the attached app and are dropped if none is attached. **OSC 52 clipboard writes are disabled in v1.** |
 | D45 | Socket: Linux/WSL uses `$ZOOKEEPR_SOCKET`; else `$XDG_RUNTIME_DIR/zookeepr/core.sock`, but only if that dir is owned by us, mode 0700, and **not under `/mnt/wslg`** (WSLg shares it across distros); else an owner-checked 0700 dir under `$XDG_STATE_HOME/zookeepr/run/`. Windows uses AF_UNIX via `uds_windows =1.2.1` (confirmed by S6) at `%LOCALAPPDATA%\zookeepr\run\core.sock`. The longest supported `%LOCALAPPDATA%` is **84 bytes** (83 under the 106-byte path margin). On Windows a missing or stale socket file returns `ConnectionRefused` (10061, never `NotFound`), and binding over an existing file returns `AddrInUse` (10048); M1.D5 must handle both. Trust is same-user only (0700 dir + `SO_PEERCRED` on Unix, user-only ACL on Windows created with the directory and compared by SID), never TCP, no token. See `docs/spikes/e-uds.md`. |
 | D46 | Wire frame `[u32 stream LE][u8 kind][u32 len LE][payload]` (Herdr's), payload ≤ 16 MiB. Stream 0 carries JSON messages and events; attach streams carry DATA with byte credits. Protocol version goes in the handshake. A repaint is a **first-class ordered operation** (`PAINT_BEGIN` … `PAINT_END`). The mirror is replaced fresh, and input is held until `PAINT_END`. A recovery repaint has no history. Only one repaint is outstanding at a time, and it doesn't count toward the live-backlog limit. The daemon enables libghostty-vt **continuation tracking**, captures the repaint and parser continuation at the same byte boundary, and appends the continuation last, so a split escape or UTF-8 sequence is never orphaned. **Only the active GUI attachment sets a terminal's size.** A resize is serialized with VT writes and followed by an ordered size-applied marker before any post-resize DATA. CLI reads never resize. Logical input (paste, `terminal send`) is admitted all-or-nothing up to a size cap, with an explicit rejection event. When either end of a bridge closes, the bridge shuts down both directions. |
-| D47 | Agents learn the commands from a stub `SKILL.md` in `~/.claude/skills/zookeepr/` and `~/.agents/skills/zookeepr/`. **Nothing is written automatically.** **[user]** An **Agent skills page** (Orca-style; opened from the rail's settings button or the palette action "Manage agent skills"; the settings button opens the palette filtered to settings actions: Open config, Manage agent skills, Open logs folder) lists, per environment, each target (Claude Code → `~/.claude/skills`, Codex / Pi / omp → `~/.agents/skills`). For each target it shows a status (Not installed / Installed / Update available / Modified by you) and Install / Update / Remove actions. The selected environment's daemon writes the files (marker-managed), and files it didn't write are never overwritten. CLI: `zookeepr skill install\|remove [--target claude\|agents]` acts on the caller's environment. The stub tells the agent to run `zookeepr skill`, which prints the version-matched guide. Repos are never touched. No MCP. |
+| D47 | Agents learn the commands from a stub `SKILL.md` in `~/.claude/skills/zookeepr/` and `~/.agents/skills/zookeepr/`. **Nothing is written before the user agrees.** **[user, 2026-12-22]** The stub and the session hook (User decisions 2026-12-19) are one setup per agent: the **Agents page** (opened from the rail's settings button or the palette action "Manage agents"; the settings button opens the palette filtered to settings actions: Open config, Manage agents, Open logs folder) lists, per environment, each harness found there with one status (Not installed / Installed / Update available / Modified by you / Failed) and one action, Install, Update or Remove; see "Skill and session hook are one thing" in User decisions 2026-12-22. Each environment's daemon writes its files (marker-managed), and files it didn't write are never overwritten. CLI: `zookeepr skill install\|remove [--target claude\|agents]` acts on the caller's environment. The stub tells the agent to run `zookeepr skill`, which prints the version-matched guide. Repos are never touched. No MCP. |
 
 ## Usage
 
@@ -437,8 +437,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 
 ## User decisions (2026-12-19)
 
-- **Harness session hooks, installed automatically** **[user]** (after sessions typed into shell tabs kept coming back
-  as bare shells: the daemon read Claude Code's `sessions/<pid>.json` in the instance's config dir, which under the
+- **Harness session hooks, installed automatically** **[user]** (installed only after the user's agreement, with the
+  skill, and without the one-time notice since 2026-12-22, "Skill and session hook are one thing"; after sessions typed
+  into shell tabs kept coming back as bare shells: the daemon read Claude Code's `sessions/<pid>.json` in the instance's config dir, which under the
   dev launcher's isolated `ZOOKEEPR_HOME` was never Claude's; amends D38 "no hooks in v1", D41 and the 2026-12-18
   hand-typed decision, whose session source and typed resume line it replaces; like Herdr TUI). Each environment's
   `core serve` keeps one session hook per harness in that environment's config dirs, from the user's login
@@ -1228,3 +1229,32 @@ job blocks the release.
 - **Terminals on Windows do not inherit `PSModulePath`** (agent; amends D22). Started from PowerShell 7, as the one-line
   install does, the app passed that version's module path to every program: Windows PowerShell then found neither
   `Get-FileHash` nor a PSReadLine it can load, so zookeepr's prompt marks failed there too.
+- **Skill and session hook are one thing** **[user]** (amends D47, "Harness session hooks, installed automatically" of
+  2026-12-19 and AC-PANEL-34 to 41). An agent has one setup: the skill, with which it can use zookeepr commands, and the
+  session hook, with which one typed by hand comes back after a restart. The `Agents` page has one row per harness found
+  in each environment, with one status and one action. Install writes both parts, Remove takes both and removed stays
+  removed, a set-up agent follows the running build at the core's start, and an edited skill is never overwritten while
+  its hook is still updated. "Install all" covers every connected environment, starts no distro, and says what it did,
+  skipped and why. Nothing is written before the user agrees, once: `Set up your agents?` with Install all, Choose and
+  Not now names both uses. An install of alpha 2 keeps its hooks and is asked the same once.
+  AC-SKILL-22 to 27, AC-PANEL-48 to 52. Details (agent):
+  - The core keeps the choice in `setup.json` of its state dir: the answer, what was offered, and per harness and per
+    skill root whether it is set up or removed. What it does not list was never chosen, so it is left as it is. A newer
+    build's record is not changed; the page shows the state and refuses a change.
+  - `setup.status`, `setup.install`, `setup.remove` and `setup.answer` are new on the wire, listed as `setup.status` in
+    `welcome.features`. With an alpha 2 core the page shows the two skill folders under a line that says so, nothing is
+    offered for it, and Install all skips it.
+  - The question is asked while no connected environment was ever answered for, only with a window and with nothing else
+    open; it covers every environment connected then. What appears later (an environment, a harness) is offered in a bar
+    above the terminal with the same three answers. `Not now` holds until the page is opened.
+  - Its focus starts on `Choose`, which writes nothing, so a key meant for the terminal agrees to nothing. Escape and a
+    click beside it are `Not now`.
+  - A setup with a part missing reads `Update available` with a line that says what the update adds. A hook that another
+    instance keeps in a shared config folder is not this one's: the row reads `Not installed` and says so.
+  - Install creates the config folder of a harness that is on `PATH` but never ran. A file of a set-up agent that was
+    deleted by hand comes back at the core's next start; Remove is the way to take it away.
+  - `[resume] harness_hooks = false` still means no hooks at all: the setup is then the skill alone, and the page says so.
+  - `zookeepr skill install|remove` act on the skill alone, and that choice holds across restarts.
+    `zookeepr agent hooks remove` (the uninstaller's) takes the whole setup but an edited skill, and the record, so a
+    reinstall asks again.
+  - Without `ZOOKEEPR_HOME` Claude Code's skill folder follows the login shell's `CLAUDE_CONFIG_DIR`, as its hook does.

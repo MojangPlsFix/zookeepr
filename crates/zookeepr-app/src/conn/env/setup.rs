@@ -1,0 +1,130 @@
+//! The requests about the agents' setup (User decisions 2026-12-22): `setup.*`, or `skill.*` to a core that has only
+//! the skill (alpha 2), whose answers take the same form ([`skill_rows`]).
+
+use serde_json::{Value, json};
+use zookeepr_proto::setup::{
+    Answer, SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS, SetupAnswer, SetupInstall, SetupRemove,
+    SetupStatus,
+};
+use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus};
+
+use super::{EnvConn, Pending, Update};
+use crate::vm::setup::{Known, SetupCall, skill_rows, skill_target};
+
+fn params(params: impl serde::Serialize) -> Value {
+    serde_json::to_value(params).unwrap_or(Value::Null)
+}
+
+/// `call` as a core with `setup.*` takes it.
+fn setup_request(call: &SetupCall) -> (&'static str, Value) {
+    match call {
+        SetupCall::Status => (SETUP_STATUS, json!({})),
+        SetupCall::Install(harnesses) => {
+            let harnesses = harnesses.clone();
+            (SETUP_INSTALL, params(SetupInstall { harnesses }))
+        }
+        SetupCall::Remove(harness) => {
+            let harness = harness.clone();
+            (SETUP_REMOVE, params(SetupRemove { harness }))
+        }
+        SetupCall::Answer { choose } => {
+            let answer = if *choose { Answer::Choose } else { Answer::NotNow };
+            (SETUP_ANSWER, params(SetupAnswer { answer }))
+        }
+    }
+}
+
+/// `call` as an alpha 2 core takes it; it has no offers, and installs one skill root at a time.
+fn skill_request(call: &SetupCall) -> Option<(&'static str, Value)> {
+    let on = |key: &str| {
+        let target = Some(skill_target(key)?);
+        Some(params(SkillParams { target }))
+    };
+    match call {
+        SetupCall::Status => Some((SKILL_STATUS, json!({}))),
+        SetupCall::Install(Some(keys)) => match keys.as_slice() {
+            [key] => Some((SKILL_INSTALL, on(key)?)),
+            _ => None,
+        },
+        SetupCall::Remove(key) => Some((SKILL_REMOVE, on(key)?)),
+        SetupCall::Install(None) | SetupCall::Answer { .. } => None,
+    }
+}
+
+/// Whether `call` answers what is offered.
+fn takes_offer(call: &SetupCall) -> bool {
+    !matches!(call, SetupCall::Status | SetupCall::Remove(_))
+}
+
+/// The offer in `status` is taken now, not when the core says so: it is never made twice.
+fn take_offer(status: &mut SetupStatus) {
+    status.answered = true;
+    status.harnesses.iter_mut().for_each(|row| row.offer = false);
+}
+
+impl EnvConn {
+    /// Whether the core has `setup.*`; an older one knows only the skill.
+    pub fn sets_up(&self) -> bool {
+        self.has_feature(SETUP_STATUS)
+    }
+
+    /// What the core told of its agents' setup on this connection.
+    pub fn setup(&self) -> Known<'_> {
+        match &self.setup {
+            _ if self.welcome.is_some() && !self.sets_up() => Known::SkillOnly,
+            Some(status) => Known::Status(status),
+            None => Known::Nothing,
+        }
+    }
+
+    /// Sends `call`; its answer comes as [`Update::Setup`]. False (nothing sent) without a live connection, or when an
+    /// older core has nothing like it.
+    pub fn request_setup(&mut self, call: SetupCall) -> bool {
+        let request = if self.sets_up() {
+            Some(setup_request(&call))
+        } else {
+            skill_request(&call)
+        };
+        let Some((method, params)) = request else { return false };
+        let answers = takes_offer(&call);
+        let sent = self.live_request(method, params, Pending::Setup(call));
+        if sent
+            && answers
+            && let Some(status) = &mut self.setup
+        {
+            take_offer(status);
+        }
+        sent
+    }
+
+    /// `call` was answered with `reply`, or refused.
+    pub(super) fn setup_answered(&mut self, call: SetupCall, reply: Result<Value, String>) -> Vec<Update> {
+        let result = reply.and_then(|value| {
+            if self.sets_up() {
+                serde_json::from_value::<SetupStatus>(value)
+            } else {
+                serde_json::from_value::<SkillStatus>(value).map(|status| skill_rows(&status))
+            }
+            .map_err(|err| format!("the core's answer cannot be read: {err}"))
+        });
+        if let Ok(status) = &result
+            && self.sets_up()
+        {
+            let mut status = status.clone();
+            // An answer still on its way was sent after this was asked: the core did not know it yet.
+            if self
+                .pending
+                .values()
+                .any(|p| matches!(p, Pending::Setup(call) if takes_offer(call)))
+            {
+                take_offer(&mut status);
+            }
+            self.setup = Some(status);
+        }
+        vec![Update::Setup { call, result }]
+    }
+}
+
+#[cfg(test)]
+#[path = "setup_tests.rs"]
+mod tests;

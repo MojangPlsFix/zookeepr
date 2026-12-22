@@ -1,5 +1,5 @@
-//! The Agent skills page (M3.U12, D47; `docs/mockups/skills-page.html`): a modal over the dimmed window with one
-//! section per environment and, for a connected one, a row for each skill target.
+//! The Agents page (M3.U12, D47; `docs/mockups/skills-page.html`): a modal over the dimmed window with one section per
+//! environment and, for a connected one, a row for each harness found there; under them `Install all` and what it did.
 //!
 //! Paints a [`Page`] and decides nothing: which stops exist, what Enter on one asks for and how the answers merge
 //! are in `vm/skills.rs`. The view emits [`SkillsEvent::Run`] for a click or Enter that asks for a request or for
@@ -11,22 +11,16 @@ use gpui::{
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use zookeepr_proto::skill::{SkillState, SkillTarget};
+use zookeepr_proto::setup::SetupState;
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::scrollbar::scrollbar;
+use crate::ui::tabs;
 use crate::ui::theme::Hairlines as _;
-use crate::ui::{
-    fonts::{mono_font, ui_font},
-    icons::icon,
-    test_ids::ui_id,
-    theme,
-};
-use crate::vm::skills::{
-    ABOUT, Body, Command, Page, PageKey, Row, Section, Stop, TITLE, display_path, status_label, target_harnesses,
-    target_key, target_label,
-};
+use crate::ui::{fonts::ui_font, icons::icon, test_ids::ui_id, theme};
+use crate::vm::setup::{INSTALL_ALL, RUNNING};
+use crate::vm::skills::{ABOUT, Body, Command, NONE, Page, PageKey, Row, Section, Stop, TITLE, status_label};
 
 // `skills-page.html`: `.modal.skills` and its children.
 const WIDTH: f32 = 736.0;
@@ -35,14 +29,13 @@ const PADDING: f32 = 16.0;
 const TITLE_SIZE: f32 = 15.0;
 const TITLE_WEIGHT: u16 = 600;
 const BODY_SIZE: f32 = 13.0;
-const PATH_SIZE: f32 = 12.0;
+const NOTE_SIZE: f32 = 12.0;
 const LINE_HEIGHT: f32 = 20.0;
-const PATH_LINE_HEIGHT: f32 = 16.0;
+const NOTE_LINE_HEIGHT: f32 = 16.0;
 const SECTION_GAP: f32 = 16.0;
 const HEADER_HEIGHT: f32 = 24.0;
 const ROW_GAP: f32 = 8.0;
 const COLUMN_GAP: f32 = 8.0;
-const ICONS_WIDTH: f32 = 50.0;
 const STATUS_WIDTH: f32 = 136.0;
 const ACTION_WIDTH: f32 = 76.0;
 const ACTION_HEIGHT: f32 = 28.0;
@@ -54,7 +47,10 @@ const BOTTOM_MARGIN: f32 = 24.0;
 /// The room the title, the intro and the paddings take above the sections.
 const CHROME_HEIGHT: f32 = 2.0 * PADDING + 28.0 + 24.0 + 16.0;
 /// Codicon `close`, `check`, `arrow-circle-up`-like `ebff`, `edit`-like `ea73` (skills-page.html `STATUS`).
-const LOADING: &str = "Reading skills";
+const LOADING: &str = "Reading agents";
+/// The room the footer takes under the sections while it shows.
+const FOOTER_HEIGHT: f32 = 12.0 + ACTION_HEIGHT;
+const INSTALL_ALL_WIDTH: f32 = 92.0;
 
 /// What the page tells its host.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,34 +132,29 @@ impl SkillsView {
                 .flex()
                 .items_center()
                 .font(ui_font(500))
-                .text_size(px(PATH_SIZE))
+                .text_size(px(NOTE_SIZE))
                 .text_color(if stopped { theme::FAINT } else { theme::MUTED })
                 .child(SharedString::from(section.label.clone())),
             format!("skills.env:{}", section.env),
         )
     }
 
-    fn icons(target: SkillTarget) -> impl IntoElement {
-        div()
-            .w(px(ICONS_WIDTH))
-            .flex_none()
-            .flex()
-            .justify_end()
-            .gap(px(ICON_GAP))
-            .children(
-                target_harnesses(target)
-                    .iter()
-                    .map(|harness| icon(harness.icon(), ICON_BOX, theme::MUTED)),
-            )
+    fn icons(row: &Row) -> impl IntoElement {
+        div().flex_none().flex().gap(px(ICON_GAP)).children(
+            row.icons()
+                .iter()
+                .map(|harness| icon(harness.icon(), ICON_BOX, theme::MUTED)),
+        )
     }
 
     fn status(env: &str, row: &Row) -> impl IntoElement {
         let (glyph, ink) = match row.state {
-            SkillState::NotInstalled => (None, theme::MUTED),
-            SkillState::Installed => (Some(Icon::Check), theme::DONE.color),
-            SkillState::UpdateAvailable => (Some(Icon::Update), theme::BLOCKED.color),
-            SkillState::Modified => (Some(Icon::Modified), theme::MUTED),
-            SkillState::Unknown => (None, theme::MUTED),
+            SetupState::NotInstalled => (None, theme::MUTED),
+            SetupState::Installed => (Some(Icon::Check), theme::DONE.color),
+            SetupState::UpdateAvailable => (Some(Icon::Update), theme::BLOCKED.color),
+            SetupState::Modified => (Some(Icon::Modified), theme::MUTED),
+            SetupState::Failed => (Some(Icon::Disconnected), theme::ERROR.color),
+            SetupState::Unknown => (None, theme::MUTED),
         };
         ui_id(
             div()
@@ -175,25 +166,37 @@ impl SkillsView {
                 .text_color(if glyph.is_some() { theme::FG } else { theme::MUTED })
                 .children(glyph.map(|g| icon(g, ICON_BOX, ink)))
                 .child(status_label(row.state)),
-            format!("skills.row.status:{env}:{}", target_key(row.target)),
+            format!("skills.row.status:{env}:{}", row.key),
         )
     }
 
     fn action(&self, env: &str, row: &Row, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let Some(action) = row.action() else {
+        let Some(action) = row.action else {
             return div().w(px(ACTION_WIDTH)).flex_none().into_any_element();
         };
         let stop = Stop::Action {
             env: env.to_owned(),
-            target: row.target,
+            key: row.key.clone(),
         };
+        self.button(stop, action.label(), (ACTION_WIDTH, row.busy), window, cx)
+    }
+
+    /// The button of `stop`; muted while what it asked for runs (`busy`).
+    fn button(
+        &self,
+        stop: Stop,
+        label: &'static str,
+        (width, busy): (f32, bool),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let focused = self.focused(&stop);
         let id = stop.id();
         ui_id(
             div()
                 .id(SharedString::from(id.clone()))
                 .relative()
-                .w(px(ACTION_WIDTH))
+                .w(px(width))
                 .h(px(ACTION_HEIGHT))
                 .flex_none()
                 .flex()
@@ -201,9 +204,9 @@ impl SkillsView {
                 .justify_center()
                 .rounded(px(theme::RADIUS_MAX))
                 .text_color(if focused { theme::FG_STRONG } else { theme::FG })
-                .when(row.busy, |d| d.text_color(theme::MUTED))
+                .when(busy, |d| d.text_color(theme::MUTED))
                 .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(action.label())
+                .child(label)
                 .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.click(&stop, cx))),
             id,
@@ -212,13 +215,13 @@ impl SkillsView {
     }
 
     fn row(&self, env: &str, home: &str, row: &Row, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let key = target_key(row.target);
+        let key = &row.key;
         // A row without an action is itself the stop.
         let stop = Stop::Row {
             env: env.to_owned(),
-            target: row.target,
+            key: row.key.clone(),
         };
-        let cursor = row.action().is_none() && self.focused(&stop);
+        let cursor = row.action.is_none() && self.focused(&stop);
         let names = div()
             .flex_1()
             .min_w_0()
@@ -228,27 +231,25 @@ impl SkillsView {
                 div()
                     .line_height(px(LINE_HEIGHT))
                     .text_color(theme::FG)
-                    .child(target_label(row.target)),
+                    .child(SharedString::from(row.name.clone())),
             )
-            .child(
-                div()
-                    .font(mono_font(false))
-                    .text_size(px(PATH_SIZE))
-                    .line_height(px(PATH_LINE_HEIGHT))
-                    .text_color(theme::MUTED)
-                    .truncate()
-                    .child(SharedString::from(display_path(&row.path, home))),
-            )
-            .children(row.error.as_ref().map(|error| {
+            .children(row.error.as_ref().or(row.note.as_ref()).map(|note| {
+                let (what, ink) = match (&row.error, row.state) {
+                    (Some(_), _) => ("error", theme::BLOCKED.color),
+                    (None, SetupState::Failed) => ("note", theme::BLOCKED.color),
+                    (None, _) => ("note", theme::MUTED),
+                };
                 ui_id(
                     div()
-                        .text_size(px(PATH_SIZE))
-                        .line_height(px(PATH_LINE_HEIGHT))
-                        .text_color(theme::BLOCKED.color)
-                        .child(SharedString::from(error.clone())),
-                    format!("skills.row.error:{env}:{key}"),
+                        .text_size(px(NOTE_SIZE))
+                        .line_height(px(NOTE_LINE_HEIGHT))
+                        .text_color(ink)
+                        .child(SharedString::from(note.clone())),
+                    format!("skills.row.{what}:{env}:{key}"),
                 )
             }));
+        // The files it is made of: there to look up, not to read past.
+        let files = row.files(home);
         ui_id(
             div()
                 .id(SharedString::from(format!("skills.row:{env}:{key}")))
@@ -259,7 +260,7 @@ impl SkillsView {
                 .gap(px(COLUMN_GAP))
                 .py(px(4.0))
                 .text_size(px(BODY_SIZE))
-                .child(Self::icons(row.target))
+                .child(Self::icons(row))
                 .child(names)
                 .child(Self::status(env, row))
                 .child(self.action(env, row, window, cx))
@@ -274,6 +275,7 @@ impl SkillsView {
                             .border_color(theme::MUTED),
                     )
                 })
+                .when(!files.is_empty(), |d| d.tooltip(move |_, cx| tabs::tooltip(&files, cx)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.page.focus_on(&stop);
                     cx.notify();
@@ -340,6 +342,12 @@ impl SkillsView {
 
     fn section(&self, section: &Section, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<gpui::AnyElement> = match &section.body {
+            Body::Rows(rows) if rows.is_empty() => {
+                vec![Self::muted_line(
+                    format!("skills.none:{}", section.env),
+                    NONE.to_owned(),
+                )]
+            }
             Body::Rows(rows) => rows
                 .iter()
                 .map(|row| {
@@ -354,7 +362,43 @@ impl SkillsView {
             .flex_col()
             .gap(px(ROW_GAP))
             .child(self.header(section))
+            .children(section.note.map(|note| {
+                ui_id(
+                    div()
+                        .text_size(px(NOTE_SIZE))
+                        .line_height(px(NOTE_LINE_HEIGHT))
+                        .text_color(theme::MUTED)
+                        .child(note),
+                    format!("skills.env.note:{}", section.env),
+                )
+            }))
             .children(rows)
+    }
+
+    /// Under the sections: what the last "Install all" did, and its button while there is something to do.
+    fn footer(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let running = self.page.running();
+        let summary = if running { Some(RUNNING) } else { self.page.summary() };
+        if summary.is_none() && !self.page.offers_all() {
+            return None;
+        }
+        let line = summary.map(|line| ui_id(div().child(SharedString::from(line.to_owned())), "skills.summary"));
+        let button = self
+            .page
+            .offers_all()
+            .then(|| self.button(Stop::InstallAll, INSTALL_ALL, (INSTALL_ALL_WIDTH, running), window, cx));
+        Some(
+            div()
+                .mt(px(FOOTER_HEIGHT - ACTION_HEIGHT))
+                .min_h(px(ACTION_HEIGHT))
+                .flex()
+                .items_center()
+                .gap(px(COLUMN_GAP))
+                .text_size(px(BODY_SIZE))
+                .line_height(px(LINE_HEIGHT))
+                .child(div().flex_1().min_w_0().children(line))
+                .children(button),
+        )
     }
 }
 
@@ -409,7 +453,9 @@ impl Render for SkillsView {
             .iter()
             .map(|s| self.section(s, window, cx).into_any_element())
             .collect();
-        let room = f32::from(window.viewport_size().height) - TOP - BOTTOM_MARGIN - CHROME_HEIGHT;
+        let footer = self.footer(window, cx);
+        let under = if footer.is_some() { FOOTER_HEIGHT } else { 0.0 };
+        let room = f32::from(window.viewport_size().height) - TOP - BOTTOM_MARGIN - CHROME_HEIGHT - under;
         let body = div()
             .id("skills.body")
             .mt(px(PADDING))
@@ -436,6 +482,7 @@ impl Render for SkillsView {
             .child(close)
             .child(about)
             .child(body)
+            .children(footer)
             .child(scrollbar("skills.scrollbar", &self.scroll))
             .hairline_frame(theme::LINE_STRONG, window);
         let modal = self.slides.place(modal, cx);

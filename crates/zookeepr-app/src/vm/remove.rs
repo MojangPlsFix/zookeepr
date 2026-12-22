@@ -131,6 +131,7 @@ pub fn worktree_dialog(facts: &WorktreeFacts<'_>) -> Dialog {
                 ..HideWorktree::default()
             }),
         })),
+        decline: None,
         option,
     }
 }
@@ -160,6 +161,7 @@ fn stop_dialog(name: &str, tabs: &[RunningTab<'_>], stops: &str, confirm: &str, 
         confirm: confirm.to_owned(),
         action,
         alternate: None,
+        decline: None,
         option: None,
     })
 }
@@ -224,6 +226,7 @@ pub fn project_dialog(id: &str, name: &str, tabs: usize) -> Dialog {
             name: name.to_owned(),
         },
         alternate: None,
+        decline: None,
         option: None,
     }
 }
@@ -317,6 +320,7 @@ pub fn on_remove_error(request: &RemoveWorktree, code: ErrorCode, message: &str)
                 ..request.clone()
             }),
             alternate: None,
+            decline: None,
             option: None,
         }),
         ErrorCode::IsMainWorktree => notice(format!("{name} is the main checkout and stays.")),

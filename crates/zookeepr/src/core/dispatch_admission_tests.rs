@@ -34,6 +34,9 @@ fn launches_and_mutations_are_pending_work() {
         ("worktree.remove", json!({"id":"w_1"})),
         ("skill.install", json!({})),
         ("skill.remove", json!({})),
+        ("setup.install", json!({})),
+        ("setup.remove", json!({"harness":"claude"})),
+        ("setup.answer", json!({"answer":"not_now"})),
     ] {
         assert_eq!(admission(&mut h, m, p), Admission::Work, "{m}");
     }
@@ -56,6 +59,7 @@ fn reads_and_lookups_reserve_nothing() {
         ("worktree.current", json!({})),
         ("worktree.branches", json!({"project":"app"})),
         ("skill.status", json!({})),
+        ("setup.status", json!({})),
         ("op.result", json!({"op":"op_3f1a"})),
         ("events.subscribe", json!({})),
     ] {
