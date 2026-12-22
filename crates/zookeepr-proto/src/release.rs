@@ -179,7 +179,7 @@ mod tests {
         let versions: Vec<Version> = ordered.iter().map(|text| Version::parse(text).unwrap()).collect();
         for (at, a) in versions.iter().enumerate() {
             for (other, b) in versions.iter().enumerate() {
-                assert_eq!(a.cmp(b), at.cmp(&other), "{a} and {b}");
+                assert_eq!(a.partial_cmp(b), Some(at.cmp(&other)), "{a} and {b}");
             }
         }
     }
@@ -214,6 +214,9 @@ mod tests {
             assert_eq!(Version::parse(text), None, "{text:?}");
         }
         assert!(serde_json::from_str::<Version>("\"latest\"").is_err());
+        let json = "\"0.1.0-alpha.3\"";
+        let version: Version = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&version).unwrap(), json);
     }
 
     #[test]

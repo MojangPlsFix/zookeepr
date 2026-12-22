@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::release::{Answer, Release, Version};
 
-/// Between two checks of a running app.
-pub const CHECK_EVERY_MS: u64 = 24 * 60 * 60 * 1000;
-/// After a failed check a window that gains focus asks again, this much later at the earliest: an app started at login is
-/// often there before the network.
-pub const RETRY_MS: u64 = 5 * 60 * 1000;
+/// Between two checks of a running app: a day.
+pub const CHECK_EVERY_MS: u64 = 86_400_000;
+/// After a failed check a window that gains focus asks again, five minutes later at the earliest: an app started at login
+/// is often there before the network.
+pub const RETRY_MS: u64 = 300_000;
 /// What `install.ps1` leaves in the install dir it made (its `$OptionsFile`).
 pub const OPTIONS_FILE: &str = "install-options.json";
 /// What `install.sh` leaves in the install dir it made (its `MANIFEST_NAME`).
@@ -58,12 +58,6 @@ pub struct Memory {
     /// The version that last ran and had its "In short" shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen: Option<Version>,
-}
-
-impl Memory {
-    pub fn is_empty(&self) -> bool {
-        *self == Memory::default()
-    }
 }
 
 /// Where "Update now" stands.
@@ -248,8 +242,8 @@ impl Updates {
     pub fn stepped(&mut self, done: Result<(), String>) -> bool {
         match done {
             Err(why) => self.fail(why),
-            Ok(()) if self.stage == Stage::Downloading => self.stage = Stage::Installing,
-            Ok(()) => {}
+            // The installer's own end leaves it there: the app quits.
+            Ok(()) => self.stage = Stage::Installing,
         }
         self.busy()
     }

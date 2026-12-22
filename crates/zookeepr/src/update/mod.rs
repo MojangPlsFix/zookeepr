@@ -92,14 +92,12 @@ pub fn answer(body: &[u8], running: &Version) -> Result<Answer, String> {
             version,
             in_short: in_short(listed.body.as_deref().unwrap_or_default()),
         };
-        if version == *running {
-            answer.running = Some(release(version));
-            continue;
-        }
         let offered = running.is_pre() || !(version.is_pre() || listed.prerelease);
         let newest = answer.newer.as_ref().map_or(running, |newer| &newer.version);
         if offered && version > *newest {
             answer.newer = Some(release(version));
+        } else if version == *running {
+            answer.running = Some(release(version));
         }
     }
     Ok(answer)

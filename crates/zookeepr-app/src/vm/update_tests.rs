@@ -170,6 +170,7 @@ fn update_now_goes_from_download_to_installer_to_restart() {
     assert_eq!(updates.card().unwrap().note.as_deref(), Some(INSTALLING));
     assert_eq!(updates.start(), None);
     assert!(updates.stepped(Ok(())), "the restart follows");
+    assert_eq!(*updates.stage(), Stage::Installing);
 }
 
 #[test]
@@ -188,7 +189,12 @@ fn a_failed_step_says_why_and_can_be_tried_again() {
             card.note.as_deref(),
             Some("The update failed, nothing was changed: no space left")
         );
-        assert_eq!(card.action, Some(Action::Update));
+        assert_eq!(card.action.map(Action::label), Some("Update now"));
+        assert!(updates.unseen(), "the card opens by itself");
+        updates.card_opened();
+        updates.card_closed();
+        assert!(!updates.unseen(), "but not again once closed");
+        assert_eq!(updates.card(), Some(card));
         assert_eq!(updates.start(), Some(version("0.1.0-alpha.4")));
     }
 }

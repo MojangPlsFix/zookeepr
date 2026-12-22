@@ -70,7 +70,6 @@ pub struct UiState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_new_tab_kind: Option<String>,
     /// The update notice's memory (D55).
-    #[serde(skip_serializing_if = "Memory::is_empty")]
     pub updates: Memory,
 }
 
