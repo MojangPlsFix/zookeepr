@@ -1286,6 +1286,9 @@ job blocks the release.
     `zookeepr agent hooks remove` (the uninstaller's) takes the whole setup but an edited skill, and the record, so a
     reinstall asks again.
   - Without `ZOOKEEPR_HOME` Claude Code's skill folder follows the login shell's `CLAUDE_CONFIG_DIR`, as its hook does.
+- **The window buttons have no tooltips** **[user, 2026-12-23]** (amends R15 for `tabs.ctl:*`). Over maximize Windows opens
+  its snap layouts, and the tooltip lay on top of them. Minimize and close lose theirs too (agent), on Linux as well: the
+  three signs are known. The names stay for screen readers.
 - **The UI suite's time goes down by doing less, not by a larger budget** (agent). The recipes build the workspace crates
   with `opt-level = 1`, FakeCore seeds its environments side by side, element lookups read no pixels, and
   AC-A11Y-06 has one case per keyboard path. `--test-threads` stays 4: with 8, cases exceeded `max_test_ms` on a busy

@@ -72,14 +72,19 @@ fn loader_over_the_real_fs_writes_and_reloads() {
 /// loop of links ends.
 #[test]
 fn the_folders_of_every_link_are_watched() {
-    let link = |path: &std::path::Path| -> Option<PathBuf> {
-        match path.to_str()? {
-            "/home/u/.config/zookeepr/config.toml" => Some("../../dotfiles/zk/config.toml".into()),
-            "/home/u/.config/zookeepr/../../dotfiles/zk/config.toml" => Some("/nix/store/1/config.toml".into()),
-            "/loop/a" => Some("b".into()),
-            "/loop/b" => Some("a".into()),
-            _ => None,
-        }
+    let links = [
+        ("/home/u/.config/zookeepr/config.toml", "../../dotfiles/zk/config.toml"),
+        (
+            "/home/u/.config/zookeepr/../../dotfiles/zk/config.toml",
+            "/nix/store/1/config.toml",
+        ),
+        ("/loop/a", "b"),
+        ("/loop/b", "a"),
+    ];
+    // Compared as paths: Windows joins them with its own separator.
+    let link = |path: &std::path::Path| {
+        let found = links.iter().find(|(from, _)| std::path::Path::new(from) == path);
+        found.map(|(_, to)| PathBuf::from(to))
     };
     let dirs = |file: &str| watched_dirs(file.as_ref(), link);
     assert_eq!(

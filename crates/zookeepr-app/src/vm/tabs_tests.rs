@@ -129,9 +129,9 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("tooltip_new_tab", TOOLTIP_NEW_TAB),
         ("tooltip_show_panel", TOOLTIP_SHOW_PANEL),
         ("tooltip_hide_panel", TOOLTIP_HIDE_PANEL),
-        ("tooltip_minimize", TOOLTIP_MINIMIZE),
-        ("tooltip_maximize", TOOLTIP_MAXIMIZE),
-        ("tooltip_close", TOOLTIP_CLOSE),
+        ("caption_minimize", CAPTION_NAMES[0]),
+        ("caption_maximize", CAPTION_NAMES[1]),
+        ("caption_close", CAPTION_NAMES[2]),
         ("palette_rename_tab_path", RENAME_TAB_PATH),
     ] {
         assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
@@ -631,12 +631,6 @@ fn chooser_preselects_last_used_kind() {
         Some(TabsEvent::Choose(c)) => assert_eq!(c.preselected(), Harness::Omp),
         other => panic!("{other:?}"),
     }
-}
-
-#[test]
-fn caption_tooltips_in_button_order() {
-    let titles = TabStrip::caption_tooltips().map(|t| t.title);
-    assert_eq!(titles, ["Minimize", "Maximize", "Close"]);
 }
 
 #[test]
