@@ -15,7 +15,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{EnvPath, ProjectKind, ProjectView, TermId, worktree_id};
 
 use super::Shared;
-use crate::exec;
+use crate::exec::{self, ExecRequest};
 use crate::git::porcelain::Worktree;
 use crate::git::refresh::{Due, Focus, Outcome, Scope, Triggers};
 use crate::git::{Mode, Refresher, Runner, list, resolve, script};
@@ -55,7 +55,11 @@ pub(crate) struct Git {
 
 impl Git {
     pub(super) fn new() -> Git {
-        let run: Runner = Arc::new(exec::run);
+        // Every git the daemon runs goes through here (AC-GIT-15: none while the app is unfocused).
+        let run: Runner = Arc::new(|req: ExecRequest| {
+            tracing::debug!(argv = ?req.argv, "git run");
+            exec::run(req)
+        });
         Git {
             shared: OnceLock::new(),
             refresher: Refresher::new(Mode::native(), Arc::clone(&run)),

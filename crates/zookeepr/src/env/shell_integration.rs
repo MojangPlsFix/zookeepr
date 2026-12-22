@@ -333,8 +333,11 @@ mod tests {
         assert_eq!(names.len(), 4, "bash, ps1 and the two dirs, no temp files: {names:?}");
 
         std::fs::write(dir.join(BASH.path), "stale").unwrap();
-        std::fs::write(dir.join(ZSH.path), ZSH.content).unwrap();
-        let before = std::fs::metadata(dir.join(ZSH.path)).unwrap().modified().unwrap();
+        // A current copy with an old mtime: a rewrite could not keep it.
+        let before = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let current = std::fs::File::options().write(true).open(dir.join(ZSH.path)).unwrap();
+        current.set_modified(before).unwrap();
+        drop(current);
         ensure(&dir).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join(BASH.path)).unwrap(), BASH.content);
         assert_eq!(
@@ -557,33 +560,10 @@ mod tests {
         assert_eq!(env, vars(&[("A", "1"), ("PROMPT", CMD_PROMPT)]));
     }
 
-    /// The scripts carry what the integration contract needs (the installed shells run them in
-    /// `tests/shell_integration.rs`; fish and pwsh are checked here when they are not installed).
+    /// The bash and zsh scripts are run in `tests/shell_integration.rs`; fish and pwsh are checked here too, for
+    /// where they are not installed.
     #[test]
     fn scripts_carry_the_marks_and_chain_user_hooks() {
-        for needle in [
-            "133;A",
-            "133;B",
-            "133;C",
-            "133;D;",
-            "]7;file://",
-            "PS0",
-            "PROMPT_COMMAND",
-            "ZOOKEEPR_BIN_DIR",
-        ] {
-            assert!(BASH.content.contains(needle), "bash: {needle}");
-        }
-        assert!(BASH.content.contains("--rcfile") || BASH.content.contains("bash_profile"));
-        for needle in [
-            "ZOOKEEPR_USER_ZDOTDIR",
-            "add-zsh-hook precmd",
-            "add-zsh-hook preexec",
-            "add-zsh-hook chpwd",
-            "133;D;",
-            "]7;file://",
-        ] {
-            assert!(ZSH.content.contains(needle), "zsh: {needle}");
-        }
         for needle in [
             "--on-event fish_prompt",
             "--on-event fish_preexec",

@@ -105,6 +105,10 @@ fn an_agent_quit_with_0_drops_to_a_shell_in_its_tab() {
     app.drain_for(Duration::from_millis(50));
     let shown = upserts(&app, &t);
     assert!(
+        shown.iter().any(|u| u["kind"] == "shell"),
+        "the subscriber saw no upsert of the shell: {shown:?}"
+    );
+    assert!(
         !shown.iter().any(|u| u["running"] == false && u["exit_code"] == 0),
         "an exit 0 would close the tab: {shown:?}"
     );

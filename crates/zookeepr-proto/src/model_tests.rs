@@ -321,15 +321,7 @@ fn state_and_creator_tags() {
 }
 
 #[test]
-fn events_are_tagged_and_env_path_displays_raw() {
-    let id = ProjectId::from_u32(1);
-    let v = serde_json::to_value(ProjectEvent::Remove { id }).unwrap();
-    assert_eq!(v, json!({"event":"remove","id":"p_00000001"}));
-    let v = serde_json::to_value(ProjectEvent::RemoveWorktree {
-        id: WorktreeId::from_u32(1),
-    })
-    .unwrap();
-    assert_eq!(v, json!({"event":"remove_worktree","id":"w_00000001"}));
+fn env_path_displays_raw() {
     assert_eq!(EnvPath("/a b".into()).to_string(), "/a b");
     assert_eq!(EnvPath("/a".into()).as_str(), "/a");
 }

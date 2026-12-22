@@ -190,7 +190,7 @@ fn reflow_paint_keeps_soft_wraps_for_the_next_resize() {
         let mut source = term(5, rows);
         source.write(bytes.as_bytes());
         let mut v = term(5, rows);
-        v.write(&source.paint_with_reflow(history, true).unwrap());
+        v.write(&source.repaint(history).unwrap().unwrap().bytes);
         source.resize(10, rows, 8, 16).unwrap();
         v.resize(10, rows, 8, 16).unwrap();
         for t in [&mut source, &mut v] {

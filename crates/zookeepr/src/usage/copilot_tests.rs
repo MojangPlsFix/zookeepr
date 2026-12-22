@@ -351,6 +351,9 @@ fn jsonc_and_logins() {
 #[test]
 fn credential_files_are_the_config_candidates() {
     let r = rig(None, None, Err(GhError::NotFound));
-    assert_eq!(r.provider.credential_files().len(), 2);
+    assert_eq!(
+        r.provider.credential_files(),
+        [PathBuf::from("/h/missing.json"), PathBuf::from("/h/config.json")]
+    );
     assert_eq!(r.provider.provider(), Provider::Copilot);
 }

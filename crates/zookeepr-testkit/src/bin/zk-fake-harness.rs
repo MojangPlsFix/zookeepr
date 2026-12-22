@@ -328,6 +328,9 @@ mod imp {
         fs::create_dir_all(&fake).map_err(err)?;
 
         sys::console();
+        // Raw over the window below: a terminal in canonical mode holds back input until a newline, and text typed
+        // without one must be counted too.
+        let raw = sys::Raw::on();
         let (tx, stdin) = mpsc::channel();
         std::thread::spawn(move || {
             let mut input = std::io::stdin();
@@ -343,6 +346,7 @@ mod imp {
         while let Ok(chunk) = stdin.recv_timeout(Duration::from_millis(50).saturating_sub(early.elapsed())) {
             first.extend(chunk);
         }
+        drop(raw);
 
         let inv = invocation(&name, &argv);
         let info = matches!(inv.mode, Mode::Help | Mode::Version);

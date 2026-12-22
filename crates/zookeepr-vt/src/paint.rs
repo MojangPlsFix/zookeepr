@@ -1,10 +1,10 @@
 //! Repaint of a terminal onto a fresh one (M1.T9, D46, PLAN §Attach): the screen with its history, modes, cursor
-//! and title ([`Terminal::paint_with_reflow`]), then mode 9001 from Ghostty's own mode state, then the parser
-//! continuation captured at the same byte boundary, appended last ([`Terminal::repaint`]).
+//! and title ([`Terminal::repaint`]), then mode 9001 from Ghostty's own mode state, then the parser
+//! continuation captured at the same byte boundary, appended last.
 //!
 //! A paint is meant for a terminal of the source's size, freshly created: the app discards its mirror on
-//! `PAINT_BEGIN` and creates a new one at the painted size. With `reflow`, soft wraps are kept so that the viewer
-//! reflows like the source on its next resize.
+//! `PAINT_BEGIN` and creates a new one at the painted size. Soft wraps are kept so that the viewer reflows like the
+//! source on its next resize.
 //!
 //! Derived from herdr-core crates/ghostty-vt/src/lib.rs (`paint`, `paint_with_reflow`, `continues_wrap`,
 //! `format_with`, `strip`, `alloc_call`) and crates/herdr-core/src/viewers.rs (`first_paint`, `paint_state`),
@@ -45,17 +45,12 @@ const TO_PRIMARY: &[u8] = b"\x18\x1b[?1049l";
 const SCREEN_EXTRAS: GhosttyFormatterExtras = GHOSTTY_FORMATTER_EXTRAS_ALL & !GHOSTTY_FORMATTER_EXTRA_PALETTE;
 
 impl Terminal {
-    /// Bytes that repaint this terminal on a fresh terminal of its size: up to `history` scrollback lines of the
-    /// main screen (none for 0), then the active screen with its modes, cursor and title. While the alternate screen
-    /// is active, the hidden main screen and its history are painted first. `reflow` keeps soft wraps (and paints
-    /// with autowrap on), for a viewer at the source grid.
-    pub fn paint_with_reflow(&self, history: usize, reflow: bool) -> Result<Vec<u8>, Error> {
-        paint(View(self.raw_terminal()), history, reflow).map(|(bytes, _)| bytes)
-    }
-
-    /// The repaint at this byte boundary (with reflow), the continuation appended last; `None` while the
-    /// continuation is unavailable (an unfinished sequence over [`crate::CONTINUATION_MAX_BYTES`]): live bytes
-    /// after this point would reach the viewer as an orphaned suffix, so the caller waits for a later boundary.
+    /// Bytes that repaint this terminal on a fresh terminal of its size, at this byte boundary: up to `history`
+    /// scrollback lines of the main screen (none for 0), then the active screen with its modes, cursor and title,
+    /// soft wraps kept, and the continuation last. While the alternate screen is active, the hidden main screen and
+    /// its history are painted first. `None` while the continuation is unavailable (an unfinished sequence over
+    /// [`crate::CONTINUATION_MAX_BYTES`]): live bytes after this point would reach the viewer as an orphaned
+    /// suffix, so the caller waits for a later boundary.
     pub fn repaint(&self, history: usize) -> Result<Option<Paint>, Error> {
         match self.continuation() {
             Some(continuation) => self.assemble(history, &continuation).map(Some),
@@ -70,7 +65,7 @@ impl Terminal {
     }
 
     fn assemble(&self, history: usize, continuation: &[u8]) -> Result<Paint, Error> {
-        let (mut bytes, history_lines) = paint(View(self.raw_terminal()), history, true)?;
+        let (mut bytes, history_lines) = paint(View(self.raw_terminal()), history)?;
         let win32 = self.mode(Mode::WIN32_INPUT)?;
         bytes.extend_from_slice(if win32 { b"\x1b[?9001h" } else { b"\x1b[?9001l" });
         bytes.extend_from_slice(continuation);
@@ -90,25 +85,23 @@ impl Terminal {
 }
 
 /// The paint of `t` and the number of history rows it includes.
-fn paint(t: View, history: usize, reflow: bool) -> Result<(Vec<u8>, u32), Error> {
+fn paint(t: View, history: usize) -> Result<(Vec<u8>, u32), Error> {
     let (cols, rows) = t.size()?;
     let last = (cols.saturating_sub(1), u32::from(rows.saturating_sub(1)));
     let alt = t.alt_screen()?;
     let mut out = RESET.to_vec();
-    if reflow {
-        out.extend_from_slice(b"\x1b[?7h");
-    }
+    out.extend_from_slice(b"\x1b[?7h");
     let mut history_lines = 0;
     // The formatter only sees the active screen. A snapshot left on its main screen gives the viewer the hidden
     // main screen too, without touching this terminal or its unfinished input.
     if alt && let Some(primary) = t.primary() {
-        (out, history_lines) = paint(primary.view(), history, reflow)?;
+        (out, history_lines) = paint(primary.view(), history)?;
     }
     let available = t.history_rows()?;
     if available > 0 && !alt && history > 0 {
         let history = u32::try_from(history).unwrap_or(u32::MAX);
         let mut from = available.saturating_sub(history);
-        let mut wraps_into_screen = reflow && t.continues_wrap(GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE, 0);
+        let mut wraps_into_screen = t.continues_wrap(GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE, 0);
         if wraps_into_screen {
             // Keep the line entering the visible screen whole, within the history budget or three extra screens.
             // A longer wrap gets a hard break.
@@ -135,7 +128,7 @@ fn paint(t: View, history: usize, reflow: bool) -> Result<(Vec<u8>, u32), Error>
                 end,
                 rectangle: false,
             };
-            out.extend(t.format(&selection, GHOSTTY_FORMATTER_EXTRAS_NONE, reflow)?);
+            out.extend(t.format(&selection, GHOSTTY_FORMATTER_EXTRAS_NONE)?);
             out.extend_from_slice(b"\x1b[0m\r");
             if wraps_into_screen {
                 // The first active cell continued the soft wrap across the boundary: its row stays at the top
@@ -154,9 +147,7 @@ fn paint(t: View, history: usize, reflow: bool) -> Result<(Vec<u8>, u32), Error>
     if alt {
         // The main screen's pen, margins and charsets must not leak into this one.
         out.extend_from_slice(b"\x1b[?1049h\x1b[!p");
-        if reflow {
-            out.extend_from_slice(b"\x1b[?7h");
-        }
+        out.extend_from_slice(b"\x1b[?7h");
     }
     if let Some((start, end)) = t
         .grid_ref(GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE, 0, 0)
@@ -167,23 +158,19 @@ fn paint(t: View, history: usize, reflow: bool) -> Result<(Vec<u8>, u32), Error>
             end,
             rectangle: false,
         };
-        let screen = t.format(&selection, SCREEN_EXTRAS, reflow)?;
+        let screen = t.format(&selection, SCREEN_EXTRAS)?;
         // The screen was chosen above; the formatter's own alternate-screen bits can disagree with it.
         // Synchronized output belongs to the source's viewer and would freeze a new one.
-        let ignored: &[&[u8]] = if reflow {
-            &[
-                b"\x1b[?2026h",
-                b"\x1b[?47h",
-                b"\x1b[?1047h",
-                b"\x1b[?1049h",
-                b"\x1b[?7l",
-            ]
-        } else {
-            &[b"\x1b[?2026h", b"\x1b[?47h", b"\x1b[?1047h", b"\x1b[?1049h"]
-        };
+        let ignored: &[&[u8]] = &[
+            b"\x1b[?2026h",
+            b"\x1b[?47h",
+            b"\x1b[?1047h",
+            b"\x1b[?1049h",
+            b"\x1b[?7l",
+        ];
         out.extend(strip(&screen, ignored));
     }
-    if reflow && !t.dec_mode(7)? {
+    if !t.dec_mode(7)? {
         out.extend_from_slice(b"\x1b[?7l");
     }
     let title = t.title()?;
@@ -311,13 +298,8 @@ impl View {
         }
     }
 
-    /// The VT sequences recreating `selection` (untrimmed), with `extras`; `unwrap` joins soft-wrapped rows.
-    fn format(
-        self,
-        selection: &GhosttySelection,
-        extras: GhosttyFormatterExtras,
-        unwrap: bool,
-    ) -> Result<Vec<u8>, Error> {
+    /// The VT sequences recreating `selection` (untrimmed, soft-wrapped rows joined), with `extras`.
+    fn format(self, selection: &GhosttySelection, extras: GhosttyFormatterExtras) -> Result<Vec<u8>, Error> {
         let mut raw = ptr::null_mut();
         // SAFETY: NULL selects the default allocator, the terminal is live and `raw` is a valid out pointer.
         check("ghostty_formatter_terminal_new", unsafe {
@@ -328,7 +310,7 @@ impl View {
             GhosttyFormatterOption_GHOSTTY_FORMATTER_OPT_EMIT,
             &GhosttyFormatterFormat_GHOSTTY_FORMATTER_FORMAT_VT,
         )?;
-        formatter.set(GhosttyFormatterOption_GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap)?;
+        formatter.set(GhosttyFormatterOption_GHOSTTY_FORMATTER_OPT_UNWRAP, &true)?;
         formatter.set(GhosttyFormatterOption_GHOSTTY_FORMATTER_OPT_TRIM, &false)?;
         formatter.set(GhosttyFormatterOption_GHOSTTY_FORMATTER_OPT_SELECTION, selection)?;
         formatter.set(GhosttyFormatterOption_GHOSTTY_FORMATTER_OPT_EXTRAS, &extras)?;

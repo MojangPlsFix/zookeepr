@@ -142,6 +142,8 @@ impl TestHome {
         {
             env.push(("TZ".to_owned(), "UTC".to_owned()));
             env.push(("SHELL".to_owned(), "/bin/bash".to_owned()));
+            // As `TEMP` on Windows: what a process writes there stays with the instance.
+            env.push(("TMPDIR".to_owned(), root.join("tmp").display().to_string()));
             if let Ok(user) = std::env::var("USER") {
                 env.push(("USER".to_owned(), user));
             }

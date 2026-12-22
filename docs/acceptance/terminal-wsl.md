@@ -472,7 +472,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-28 · Screens and scrollback never reach disk
 - **Statement:** A terminal prints `ZK-SCROLLBACK-SENTINEL-<uuid>` 100 times. After each of `core stop`, `kill -9` of the daemon followed by an autostart, and `core restart`, a byte search over every file under `ZOOKEEPR_HOME` (state, run, core, logs, `.bak`, quarantined files) and over files the daemon created in `$TMPDIR` finds 0 occurrences of the sentinel.
 - **Verify:** security
-- **Test:** `crates/zookeepr/tests/term_session.rs::screens_never_reach_disk`
+- **Test:** `crates/zookeepr/tests/usage_e2e.rs::no_sentinel_reaches_a_file_or_a_reply`
 - **Source:** D23 (memory only, screens never on disk), deferred list (saved screens); PLAN §Security; RS-F18
 - **Milestone:** M1
 
@@ -1175,7 +1175,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr/tests/probe_replies.rs` | AC-VT-12, 13, 14, 18 | M1.X1 |
 | `crates/zookeepr/tests/vt_events.rs` | AC-VT-15, 17 | M1.T8 |
 | `crates/zookeepr/tests/attach_e2e.rs` | AC-VT-20, 21, 22, 27, 29 | M1.T9 / M1.X4 |
-| `crates/zookeepr/tests/scrollback_privacy.rs` | AC-VT-28 | M1.T7 |
+| `crates/zookeepr/tests/usage_e2e.rs` | AC-VT-28 | M1.T7 |
 | `crates/zookeepr-proto/src/layout.rs` (unit tests) | AC-WSL-06, 16, 27, 31 | M1.D1 (S5/S6 prototypes first) |
 | `crates/zookeepr/tests/layout_fs.rs` | AC-WSL-06 | M1.D1 |
 | `crates/zookeepr-app/tests/wsl_deploy.rs` | AC-WSL-01 – 05, 26 – 31 | M0.S5 (script); M1.W2 |

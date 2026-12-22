@@ -176,6 +176,28 @@ fn planned_script_and_session_records() {
     assert_eq!((&log[2]["session"], &log[2]["prompt"]), (&json!("U2"), &Value::Null));
 }
 
+/// The positive control of every "nothing was typed" assertion on `stdin_bytes_first_50ms`: input already waiting in
+/// a terminal is counted, without a newline too. (A Windows console is raw from the start; this needs a PTY.)
+#[cfg(target_os = "linux")]
+#[test]
+fn input_waiting_in_a_terminal_is_counted() {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+
+    let h = Home::new("typed");
+    h.fake.plan("[default]\nscript = \"done.zkfake\"\n");
+    h.fake.script("done.zkfake", "exit 0\n");
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
+    grantpt(&master).unwrap();
+    unlockpt(&master).unwrap();
+    let name = ptsname(&master, Vec::new()).unwrap();
+    let slave = rustix::fs::open(&name, OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty()).unwrap();
+    rustix::io::write(&master, b"x").unwrap();
+    let status = h.command("claude", &[]).stdin(Stdio::from(slave)).status().unwrap();
+    assert!(status.success());
+    assert_eq!(h.fake.launches()[0]["stdin_bytes_first_50ms"], 1);
+}
+
 #[test]
 fn continue_and_open_or_create() {
     let h = Home::new("cont");
@@ -300,6 +322,10 @@ fn blocked_turns_working_on_input() {
     // Partial input does not unblock it.
     stdin.write_all(b"x").unwrap();
     stdin.flush().unwrap();
+    assert!(
+        rx.recv_timeout(Duration::from_millis(100)).is_err(),
+        "`x` alone unblocked it"
+    );
     stdin.write_all(b"y\r").unwrap();
     drop(stdin);
     read_rest(&rx, &mut seen);
