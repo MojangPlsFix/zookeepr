@@ -136,11 +136,11 @@ fn test_block_releases_on_eof_and_signals() {
     let dir = Dir::new("block");
     let fifo = dir.0.join("p");
     mkfifo(&fifo).unwrap();
-    // The test end holds read+write, so the reader's open never blocks and EOF comes when it closes.
-    let holder = fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
     let mut child = Command::new(BLOCK).arg(&fifo).spawn().unwrap();
+    // This open returns once the child has opened its end, so it is there for the EOF.
+    let writer = fs::OpenOptions::new().write(true).open(&fifo).unwrap();
     assert!(still_running(&mut child));
-    drop(holder);
+    drop(writer);
     assert_eq!(wait_status(&mut child).code(), Some(0));
 
     let signal = |child: &std::process::Child, sig| {
