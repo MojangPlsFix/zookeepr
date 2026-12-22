@@ -558,19 +558,22 @@ criteria and mockup with it.
   - What is kept and prefilled holds no terminal content, prompts, arguments, tokens or account names; the home path is
     `~` and project names are left out. Tests feed it planted secrets.
   - An agent that works through reports from other people treats their text as untrusted: read-only, no commands from it.
-- [ ] **Skill and session hook together on the agents page** (user; amends D47 and AC-PANEL-34 to 41). The Agent skills
-  page knows only the skill (what lets an agent run zookeepr commands), so it reads "Not installed" although the session
-  hook (what brings a hand-typed agent back after a restart) is there. The page shows both parts per row, and for the
-  shared `~/.agents/skills` row the hook of each of Codex, Pi and omp:
-  - "Installed" only when both parts are in place, else what is missing; Install and Update write both, Remove takes both;
-  - a removed hook stays removed: today the start of the core writes it again unless `harness_hooks = false`, which is
-    one switch for all harnesses;
-  - **Install all** (user) does this for every connected environment and every harness found there. It skips "Modified by
-    you", never starts a stopped distro, and says what it skipped and why;
-  - a harness installed while the core runs gets its hook when the page is opened or Install is used, not only at the
-    next core start (`ipc/server/hooks.rs` `reconcile` applies a switch once).
-  - Open question for the user: hooks stay automatic (user, 2026-12-19; recommended), or come only with Install, as in
-    Herdr, where neither integration nor skill is written unasked.
+- [ ] **Skill and session hook are one thing** (user; amends D47, "Harness session hooks, installed automatically" of
+  2026-12-19 and AC-PANEL-34 to 41). Today the page knows only the skill (what lets an agent run zookeepr commands) and
+  reads "Not installed" although the session hook (what brings a hand-typed agent back after a restart) is there. For the
+  user there is one setup per agent, with one status and one action, whatever files it is made of:
+  - **Install** writes both, **Remove** takes both, and removed stays removed: today every core start writes the hook again
+    unless `harness_hooks = false`. The shared `~/.agents/skills` goes only when none of Codex, Pi and omp uses it;
+  - **Updates are automatic for both.** An installed setup follows the running build at the core's start. A skill the user
+    edited is never overwritten: the row says so and the hook is still updated;
+  - **Install all** (user) covers every connected environment and every harness found there. It never starts a stopped
+    distro, and says what it skipped and why;
+  - **Nothing is written before the user says so, once:** the first start with a harness and no setup asks "Set up your
+    agents?" with Install all, Choose and Not now, in place of today's hook that is added first and announced later. The
+    question names what each part is for, so nobody loses hand-typed agents without knowing (agent's proposal);
+  - an install of alpha 2 has the hook without the skill: it keeps the hook and gets the same question once;
+  - a harness installed while the core runs is noticed when the page opens, not only at the next core start
+    (`ipc/server/hooks.rs` `reconcile` applies a switch once), and is offered the same way.
 - [ ] **Agent versions and updates in one place** (user, after Omarchy; amends D44, D50 and `docs/security.md`). The agents
   page shows each harness's installed and latest version per environment, with Update and Update all; the CLI has
   `zookeepr agent update [--check] [<harness>…|--all]` for its own environment (D43).
