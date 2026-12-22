@@ -372,6 +372,17 @@ pub struct RailInput {
     /// The search button's tooltip (`copy.tooltip_search`) while the rail has one: the panel, whose search row stands
     /// for it, is hidden (AC-RAIL-20).
     pub search: Option<String>,
+    /// A newer zookeepr, or the news of the running one (AC-RAIL-24).
+    pub update: Option<UpdateButton>,
+}
+
+/// The update button, above the settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateButton {
+    /// The card's title.
+    pub tooltip: String,
+    /// The card is open: filled like a selected environment.
+    pub open: bool,
 }
 
 /// One focusable button of the rail.
@@ -380,6 +391,7 @@ pub enum Stop {
     Search,
     Env(String),
     Usage(Provider),
+    Update,
     Config,
 }
 
@@ -390,6 +402,7 @@ impl Stop {
             Stop::Env(id) => format!("rail.env:{id}"),
             Stop::Search => "rail.search".to_string(),
             Stop::Usage(provider) => format!("rail.usage:{}", provider_id(*provider)),
+            Stop::Update => "rail.update".to_string(),
             Stop::Config => "rail.config".to_string(),
         }
     }
@@ -400,6 +413,7 @@ impl Stop {
             Stop::Env(id) => RailAction::SelectEnv(id.clone()),
             Stop::Search => RailAction::OpenSearch,
             Stop::Usage(provider) => RailAction::OpenUsage(*provider),
+            Stop::Update => RailAction::OpenUpdate,
             Stop::Config => RailAction::OpenSettings,
         }
     }
@@ -412,6 +426,8 @@ pub enum RailAction {
     /// The search (AC-RAIL-20).
     OpenSearch,
     OpenUsage(Provider),
+    /// The update card (AC-STATE-27).
+    OpenUpdate,
     /// The palette filtered to the settings actions (AC-RAIL-15).
     OpenSettings,
     /// Escape: focus goes back to the terminal.
@@ -462,13 +478,15 @@ pub enum Nav {
     Stay,
 }
 
-/// The rail as drawn, top to bottom: the search while it has one, environments, usage, settings.
+/// The rail as drawn, top to bottom: the search while it has one, environments, usage, the update while there is one,
+/// settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RailModel {
     /// The search button's tooltip; `None`: no button.
     pub search: Option<String>,
     pub envs: Vec<EnvButton>,
     pub usage: Vec<UsageButton>,
+    pub update: Option<UpdateButton>,
 }
 
 impl RailModel {
@@ -482,6 +500,7 @@ impl RailModel {
             search: input.search.clone(),
             envs: env_buttons(input),
             usage,
+            update: input.update.clone(),
         }
     }
 
@@ -499,18 +518,23 @@ impl RailModel {
                 .iter()
                 .find(|u| u.provider == *provider)
                 .map_or_else(|| Tooltip::plain(provider_id(*provider)), |u| u.tooltip.clone()),
+            Stop::Update => Tooltip::plain(self.update.as_ref().map_or("", |u| &u.tooltip)),
             Stop::Config => Tooltip::plain(SETTINGS_TOOLTIP),
         }
     }
 
     /// Distance from the window's bottom edge to the bottom of `provider`'s usage button, whose buttons are
     /// `button_height` tall (taller at UI zoom): the usage popover's bottom aligns with it (AC-USAGE-01). Below
-    /// it come the later usage buttons, the group spacing, the settings button and the bottom padding.
+    /// it come the later usage buttons, the group spacing, the update and settings buttons and the bottom padding.
     pub fn usage_bottom_inset(&self, provider: Provider, button_height: f32) -> Option<f32> {
         let at = self.usage.iter().position(|u| u.provider == provider)?;
         let below = (self.usage.len() - 1 - at) as f32;
-        Some(PADDING_BOTTOM + BUTTON + GROUP_SPACING + below * (button_height + GAP))
+        let update = if self.update.is_some() { BUTTON + GAP } else { 0.0 };
+        Some(PADDING_BOTTOM + BUTTON + update + GROUP_SPACING + below * (button_height + GAP))
     }
+
+    /// The same for the update button, where its card's bottom goes.
+    pub const UPDATE_BOTTOM_INSET: f32 = PADDING_BOTTOM + BUTTON + GAP;
 
     /// Every button in visual (and Tab) order.
     pub fn stops(&self) -> Vec<Stop> {
@@ -519,6 +543,7 @@ impl RailModel {
             .map(|_| Stop::Search)
             .chain(self.envs.iter().map(|env| Stop::Env(env.id.clone())))
             .chain(self.usage.iter().map(|u| Stop::Usage(u.provider)))
+            .chain(self.update.iter().map(|_| Stop::Update))
             .chain([Stop::Config])
             .collect()
     }

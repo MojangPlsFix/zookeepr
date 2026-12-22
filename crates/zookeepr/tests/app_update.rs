@@ -1,0 +1,164 @@
+//! `zookeepr update check|fetch` (D55; AC-PKG-30, AC-PKG-31) against a stand-in for GitHub: what it finds, what it
+//! sends, and that a bad download leaves nothing behind.
+#![cfg(any(target_os = "linux", windows))]
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use zookeepr_testkit::Instance;
+use zookeepr_testkit::release_server::{ReleaseServer, URL_VAR};
+
+const RUNNING: &str = env!("CARGO_PKG_VERSION");
+const NEXT: &str = "99.0.0-alpha.1";
+
+/// `zookeepr update <args>` looking at `url`: its exit code, stdout and stderr.
+fn update(inst: &Instance, url: Option<&str>, args: &[&str]) -> (i32, String, String) {
+    let mut cmd = inst.command(inst.zookeepr());
+    cmd.arg("update").args(args);
+    if let Some(url) = url {
+        cmd.env(URL_VAR, url);
+    }
+    let out = cmd.output().expect("zookeepr update runs");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (
+        out.status.code().expect("an exit code"),
+        text(&out.stdout),
+        text(&out.stderr),
+    )
+}
+
+fn check(inst: &Instance, server: &ReleaseServer) -> Value {
+    let (code, out, err) = update(inst, Some(&server.url()), &["check"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    serde_json::from_str(&out).expect("the answer is JSON")
+}
+
+/// AC-PKG-30: newer, same and older releases, and no trace of the user in the request.
+#[test]
+fn the_check_finds_a_newer_release_and_says_nothing_about_the_user() {
+    let inst = Instance::builder().build();
+    let server = ReleaseServer::start();
+    server.list(&json!([
+        {"tag_name": format!("v{NEXT}"), "body": "### In short\n\n- Faster.\n"},
+        {"tag_name": format!("v{RUNNING}"), "body": "### In short\n\n- This one.\n"},
+    ]));
+    let answer = check(&inst, &server);
+    assert_eq!(answer["newer"], json!({"version": NEXT, "in_short": ["Faster."]}));
+    assert_eq!(answer["running"]["in_short"], json!(["This one."]));
+    for tag in [RUNNING, "0.0.1"] {
+        server.list(&json!([{"tag_name": format!("v{tag}")}]));
+        assert_eq!(check(&inst, &server)["newer"], Value::Null, "{tag}");
+    }
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    for request in requests {
+        let mut lines = request.lines().filter(|line| !line.is_empty());
+        assert_eq!(lines.next(), Some("GET /releases?per_page=20 HTTP/1.1"));
+        for line in lines {
+            let (name, value) = line.split_once(':').expect("a header");
+            match name.to_ascii_lowercase().as_str() {
+                "host" | "accept" | "accept-encoding" => {}
+                "user-agent" => assert_eq!(value.trim(), format!("zookeepr/{RUNNING}")),
+                _ => panic!("the check sends {line:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_check_that_fails_says_why_and_prints_no_answer() {
+    let inst = Instance::builder().build();
+    let server = ReleaseServer::start();
+    let gone = {
+        let gone = ReleaseServer::start();
+        gone.url()
+    };
+    let failed = |url: &str, reason: &str| {
+        let (code, out, err) = update(&inst, Some(url), &["check"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains(reason) && err.lines().count() == 1, "{err}");
+    };
+    failed(&server.url(), "404");
+    server.answer("/releases", 200, "<html>not a list</html>");
+    failed(&server.url(), "unreadable");
+    failed(&gone, "cannot reach 127.0.0.1");
+    // An instance with its own home asks nobody without a configured server.
+    let (code, _, err) = update(&inst, None, &["check"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("does not look for updates"), "{err}");
+}
+
+const FILES: [&str; 2] = if cfg!(windows) {
+    ["install.ps1", "zookeepr-99.0.0-alpha.1-windows-x86_64.zip"]
+} else {
+    ["install.sh", "zookeepr-99.0.0-alpha.1-linux-x86_64.tar.gz"]
+};
+
+/// Serves release [`NEXT`] with correct checksums.
+fn publish(server: &ReleaseServer) {
+    let mut sums = String::new();
+    for file in FILES {
+        let body = file.repeat(10_000);
+        let hash: String = Sha256::digest(body.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        sums.push_str(&format!("{hash}  {file}\n"));
+        server.file(NEXT, file, body);
+    }
+    server.file(NEXT, "SHA256SUMS", sums);
+}
+
+/// AC-PKG-31: only a whole release whose files have the listed checksums is left for the installer.
+#[test]
+fn a_download_is_whole_and_checked_or_gone() {
+    let inst = Instance::builder().build();
+    let server = ReleaseServer::start();
+    let dir: PathBuf = inst.path("up/date");
+    let fetch = || {
+        let (code, _, err) = update(
+            &inst,
+            Some(&server.url()),
+            &["fetch", NEXT, dir.to_str().expect("UTF-8")],
+        );
+        (code, err)
+    };
+    publish(&server);
+    assert_eq!(fetch(), (0, String::new()));
+    for file in FILES {
+        assert_eq!(
+            std::fs::read_to_string(dir.join(file)).expect(file),
+            file.repeat(10_000)
+        );
+    }
+    assert!(dir.join("SHA256SUMS").is_file());
+
+    let refused = |reason: &str| {
+        let (code, err) = fetch();
+        assert_eq!(code, 1);
+        assert!(err.contains(reason), "{reason:?}: {err}");
+        assert!(!dir.exists(), "{reason}: something was left");
+    };
+    for file in FILES {
+        publish(&server);
+        server.file(NEXT, file, "something else");
+        refused("damaged");
+        publish(&server);
+        server.cut_short(NEXT, file);
+        refused(&format!("the download of {file} stopped"));
+        publish(&server);
+        server.answer(&format!("/download/v{NEXT}/{file}"), 503, "");
+        refused("503");
+    }
+    publish(&server);
+    server.file(NEXT, "SHA256SUMS", "");
+    refused("no checksum");
+    // A version is part of a path and an address.
+    let (code, _, err) = update(
+        &inst,
+        Some(&server.url()),
+        &["fetch", "../../x", dir.to_str().expect("UTF-8")],
+    );
+    assert!(code == 1 && err.contains("is no version"), "{err}");
+}

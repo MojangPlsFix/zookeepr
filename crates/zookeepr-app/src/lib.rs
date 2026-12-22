@@ -22,6 +22,7 @@ pub mod reveal_plan;
 pub mod tray_sys;
 #[cfg(feature = "gui")]
 pub mod ui;
+pub mod update_sys;
 pub mod vm;
 #[cfg(windows)]
 pub mod win_job;

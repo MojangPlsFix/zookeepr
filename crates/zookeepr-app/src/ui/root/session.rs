@@ -143,6 +143,7 @@ impl RootView {
             releases: Default::default(),
             lists,
             usage: None,
+            updates: None,
             zoom_pill: None,
             image_paste: Default::default(),
         }
@@ -338,6 +339,7 @@ impl RootView {
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.open_snapshots(known..count, cx);
         self.follow_hidden(cx);
+        self.updates_config_changed(cx);
         self.refresh_rail(cx);
         cx.notify();
     }
@@ -706,6 +708,7 @@ impl RootView {
             usage: self.usage_inputs(cx),
             host: super::native_host(cx),
             search: self.rail_search(),
+            update: self.rail_update(),
         };
         let model = RailModel::build(&input);
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));

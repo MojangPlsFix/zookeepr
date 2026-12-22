@@ -557,6 +557,7 @@ impl RootView {
         if let Some(usage) = self.usage_popover() {
             row = row.child(usage.clone());
         }
+        row = row.children(self.update_card().cloned());
         row = row.children(Leaving::drawn(&mut self.leaving, cx));
         if let Some(skills) = &self.skills {
             row = row.child(skills.clone());

@@ -29,23 +29,27 @@ impl UreqTransport {
     }
 
     fn build(roots: RootCerts, timeout: Duration) -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(roots)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .build();
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .max_redirects(MAX_REDIRECTS)
             .https_only(true)
             .http_status_as_error(false)
             .user_agent(user_agent())
-            .tls_config(tls)
+            .tls_config(tls(roots))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),
         }
     }
+}
+
+/// rustls with the ring provider, trusting `roots`: every client of the workspace.
+pub(crate) fn tls(roots: RootCerts) -> TlsConfig {
+    TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .root_certs(roots)
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build()
 }
 
 impl Default for UreqTransport {

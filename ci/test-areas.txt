@@ -11,7 +11,7 @@ git    git_* projects_* project_* worktree_* cli_worktree no_fs_watchers repo_in
 agent  agent_* codex_session resume_* hooks_shared notify_timeline fake_harness
 usage  usage_* security_network
 wsl    int_wsl_deploy bridge* wsl_keepalive env_probe fast_wsl_boot_policy
-app    tray_* notify_* single_instance autostart* smoke_identity fast_env_snapshot unc_routing app_log int_env_close ui_state_windows windows_job kit_app_driver
+app    app_update tray_* notify_* single_instance autostart* smoke_identity fast_env_snapshot unc_routing app_log int_env_close ui_state_windows windows_job kit_app_driver
 
 # Named suites (testing/E2E.md §4) that have a test target.
 INT-01 fast_codec_props

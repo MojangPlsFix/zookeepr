@@ -42,6 +42,12 @@ impl Toasts {
             .ok()
     }
 
+    /// The notification of a newer zookeepr.
+    pub(super) fn raise_update(&mut self, title: String, body: &str, now_ms: u64) {
+        let toast = self.notifier.on_update(title, body, now_ms);
+        (self.show)(&toast);
+    }
+
     /// Installs the started OS notifications.
     pub fn install_platform(cx: &mut App, platform: notify_sys::Handle) {
         Toasts::install(cx, platform.route(), Box::new(move |toast| platform.show(toast)));
@@ -131,6 +137,10 @@ impl RootView {
     /// A click on toast `id` while the window is shown: its environment, worktree and tab open, the terminal
     /// focused.
     pub fn open_toast(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_update_toast(id, cx) {
+            self.open_update_card(cx);
+            return;
+        }
         if let Some(target) = self.toast_target(id, cx) {
             self.open_session(target, window, cx);
         }
@@ -138,11 +148,20 @@ impl RootView {
 
     /// A click on toast `id` while tray-only: its tab opens once the window it asks for is bound.
     pub fn queue_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.lists.toast_update = self.is_update_toast(id, cx);
         self.lists.toast_jump = self.toast_target(id, cx);
     }
 
-    /// The window was bound: a queued toast click opens its tab.
+    fn is_update_toast(&self, id: u64, cx: &App) -> bool {
+        cx.try_global::<Toasts>()
+            .is_some_and(|toasts| toasts.notifier.is_update(id))
+    }
+
+    /// The window was bound: a queued toast click opens its tab, or the update card.
     pub(super) fn finish_toast_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.lists.toast_update) {
+            self.open_update_card(cx);
+        }
         if let Some(target) = self.lists.toast_jump.take() {
             self.open_session(target, window, cx);
         }

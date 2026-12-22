@@ -316,6 +316,13 @@ impl Rail {
             .collect()
     }
 
+    fn update_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.model.update.as_ref()?.open;
+        let tone = if open { Tone::FgStrong } else { Tone::Fg };
+        let icon = Self::icon(Icon::Update, ENV_ICON, tone, "rail.update.icon".to_owned());
+        Some(self.button(Stop::Update, (BUTTON, BUTTON), open, vec![icon], window, cx))
+    }
+
     fn simple_button(&self, stop: Stop, glyph: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let icon = Self::icon(glyph, ENV_ICON, Tone::Muted, format!("{}.icon", stop.element_id()));
         self.button(stop, (BUTTON, BUTTON), false, vec![icon], window, cx)
@@ -331,15 +338,18 @@ impl Render for Rail {
             .search
             .is_some()
             .then(|| self.simple_button(Stop::Search, Icon::Search, window, cx));
+        let update = self.update_button(window, cx);
         let config = self.simple_button(Stop::Config, Icon::Config, window, cx);
 
         let group = || div().flex().flex_col().items_center();
-        // The search, then the environments; at the bottom the usage group (absent until a reading exists), settings.
+        // The search, then the environments; at the bottom the usage group (absent until a reading exists), the update
+        // (only while there is one), settings.
         let top = group()
             .children(search.map(|search| group().pb(px(GROUP_SPACING)).child(search)))
             .child(group().gap(px(GAP)).children(envs));
         let usage = (!usage.is_empty()).then(|| group().gap(px(GAP)).pb(px(GROUP_SPACING)).children(usage));
-        let bottom = group().children(usage).child(config);
+        let update = update.map(|update| group().pb(px(GAP)).child(update));
+        let bottom = group().children(usage).children(update).child(config);
 
         div()
             .relative()

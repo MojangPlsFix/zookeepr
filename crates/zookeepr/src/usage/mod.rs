@@ -20,7 +20,7 @@ mod creds_sys;
 #[cfg(feature = "test-hooks")]
 pub mod fixture_sys;
 pub mod http;
-mod http_sys;
+pub(crate) mod http_sys;
 pub mod inject;
 mod inject_sys;
 pub mod manual;

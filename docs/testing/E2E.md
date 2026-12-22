@@ -429,6 +429,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-31 | Overlays by mouse under the app invariants: the close dialog of a running program (Cancel, scrim, Escape, Close tab), Remove worktree from a row's `⋯`, Remove from list while a program runs, an overlay across a window close and a daemon kill, palette scrim and row clicks, the Edit project modal | APP BR D CLI FH GIT | L, W | fast | M3 |
 | E2E-33 | Paths and projects: the Add project… path forms (`~`, `~/repo`, `repo`, a trailing `/`, dot segments; on Windows `c:/…`) each added in its environment with one normalized absolute path, refusals that keep the step open, a WSL UNC path routed to its distro, and the CLI half of no terminal without a project (`not_in_project`; project removal and hiding a worktree close its terminals) | APP BR D CLI GIT | L, W | fast | M3 |
 | E2E-34 | A German keyboard (`ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`): AltGr characters and an unbound `Ctrl+Shift+<digit>` reach the program, `Ctrl++`, `Ctrl+=` and `Ctrl+-` zoom, `Ctrl+Shift+]` and the quick-launch digits work by position | APP BR D | L, W | fast | M3 |
+| E2E-35 | Update now: an installed app finds a release on a stand-in for GitHub, survives a broken download, then replaces itself while a terminal runs; "In short" once | APP BR D CLI | L | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -846,6 +847,16 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   4. **By position.** `Ctrl+Shift+]` (the German `+` key) selects the next worktree and `Ctrl+Shift+1` opens a shell in it, which the core places in that worktree (AC-KEY-10, AC-TABS-25).
   5. **The `Ü` key.** `Ctrl+Shift+[` selects the previous worktree (Windows delivers `Ctrl+Ü`, Linux `Ctrl+{` typing `Ü`; AC-KEY-10).
 - **ACs:** AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25.
+
+#### E2E-35 · Update now
+
+- **Setup:** Linux. The binaries under test are installed by `dist/install.sh` into `<h>/test/share`; `ReleaseServer` (testkit) stands in for GitHub through `ZOOKEEPR_UPDATE_URL`. The newer release holds the same binaries with the last character of their version raised in place, so the app that starts is a real one of another version and build. One test:
+- **Steps** (`e2e_35_update_with_an_open_terminal`):
+  1. **Told once.** The first check finds the release: one notification, the rail's button, no card (AC-PKG-30, AC-RAIL-24).
+  2. **A broken download.** The archive's connection ends half way: the card says so, the installed version stays, the download is gone (AC-PKG-31, AC-STATE-27).
+  3. **Update now.** With a shell open the app replaces itself: the new files, the same core and shell process, input and output in the same tab (AC-PKG-31, AC-PKG-32). The driver follows the new app on the same control channel (`AppDriver::wait_replaced`).
+  4. **In short once.** The card opens by itself, and not again after the next start (AC-STATE-27).
+- **ACs:** AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27.
 
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
@@ -1296,6 +1307,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-31 | AC-TABS-13, AC-TABS-20, AC-TABS-21, AC-MODAL-01, AC-MODAL-09, AC-MODAL-12, AC-MODAL-26, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TREE-12, AC-TRAY-01, AC-STATE-08, AC-TERM-08, AC-PAL-11, AC-PAL-14, AC-PAL-15, AC-PAL-18, AC-PAL-24 |
 | E2E-33 | AC-STATE-01, AC-STATE-02, AC-STATE-24, AC-PROJ-04, AC-PROJ-06, AC-PROJ-09, AC-PROJ-32, AC-CLI-21, AC-MODAL-38 |
 | E2E-34 | AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25 |
+| E2E-35 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

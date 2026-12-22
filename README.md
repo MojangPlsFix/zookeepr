@@ -162,6 +162,10 @@ A system tray needs a StatusNotifierItem host (KDE, most panels, or the GNOME Ap
 
 The first start writes a commented `config.toml` and opens a window with nothing in it. Use **Add project…** (palette, `Ctrl+Shift+P`) to pick a folder, then `Ctrl+Shift+T` for a tab. `zookeepr-app` starts at login in the background by default (tray only, no window); turn it off with `start_at_login = false` under `[app]`.
 
+### Updates
+
+zookeepr asks GitHub for a newer version when it starts and once a day, and shows it once as a notification and then on the rail, with what is new and **Update now**. That downloads the release, checks it against its `SHA256SUMS`, installs it and restarts the app; your terminals keep running. Nothing is installed without the click. Turn the check off with `check_updates = false` under `[app]`. Running the install command again updates too. What is sent and what the checksum does and does not prove: [Security](docs/security.md#network).
+
 ## Environments
 
 An environment is a place where terminals run, each with its own core process:

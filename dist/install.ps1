@@ -32,6 +32,11 @@
     distros too. The instance is the installed one: the ZOOKEEPR_* variables its Start-menu shortcut gets (the user's
     environment in the registry), never this process's, which in a zookeepr terminal name that terminal's instance.
 
+.PARAMETER Update
+    What the app's "Update now" runs: a folder holding the release's zip and SHA256SUMS. It checks and unpacks the zip
+    while the app is open, creates the file `ready` there, waits until the app has quit, installs as the install in
+    -InstallDir was made (its install-options.json) and starts zookeepr-app.exe again with its own environment. When
+    something fails it writes the reason to `error.txt` there and starts the installed version again.
 .PARAMETER InstallDir
     Default %LOCALAPPDATA%\Programs\zookeepr.
 .PARAMETER StartMenuDir
@@ -60,6 +65,7 @@ param(
     [switch]$Purge,
     [switch]$Quiet,
     [switch]$NoLaunch,
+    [string]$Update,
     [string]$InstallDir,
     [string]$StartMenuDir,
     [string]$RegistryRoot = 'HKCU:',
@@ -78,6 +84,7 @@ $ShortcutName = 'zookeepr.lnk'
 $RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 $AumidKey = 'Software\Classes\AppUserModelId\' + $Aumid   # vm::attention::AUMID_KEY
 $UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr'
+$OptionsFile = 'install-options.json'        # vm::update::OPTIONS_FILE
 if (-not $Wsl) { $Wsl = Join-Path $env:SystemRoot 'System32\wsl.exe' }
 # A zookeepr terminal's variables: they name the core hosting it.
 $TerminalVars = 'ZOOKEEPR_SOCKET', 'ZOOKEEPR_TERMINAL_ID', 'ZOOKEEPR_ENV', 'ZOOKEEPR_BIN_DIR'
@@ -471,6 +478,40 @@ function Stop-Environments($Loc, $Inst) {
     @(foreach ($d in Get-Distros) { if ((Invoke-InDistro $d 'stop' $Inst) -eq 3) { $d } })
 }
 
+# ---- update --------------------------------------------------------------------------------------------------------------
+
+# Where the install in $Dir put its shortcut and registry entries, which an update keeps.
+function Read-Options([string]$Dir) {
+    $file = Join-Path $Dir $OptionsFile
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail "$Dir was not installed by install.ps1 (it has no $OptionsFile)" }
+    Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
+function Save-Options([string]$Dir, $Loc) {
+    $options = @{ StartMenuDir = (Split-Path -Parent $Loc.Shortcut); RegistryRoot = $RegistryRoot } | ConvertTo-Json
+    [IO.File]::WriteAllText((Join-Path $Dir $OptionsFile), $options)
+}
+
+# The new version is checked and unpacked: tells the app to quit, and waits until it and its bridges have.
+function Wait-AppQuit([string]$Dir) {
+    [IO.File]::WriteAllText((Join-Path $Update 'ready'), '')
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (@(Get-Running $Dir).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+}
+
+function Invoke-Update($Loc) {
+    try { Invoke-Install $Loc }
+    catch {
+        Say $_.Exception.Message
+        [IO.File]::WriteAllText((Join-Path $Update 'error.txt'), $_.Exception.Message)
+    }
+    # Whichever version is installed now; one that never quit is left alone.
+    $exe = Join-Path $Loc.Install 'zookeepr-app.exe'
+    if (@(Get-Running $Loc.Install | Where-Object ProcessName -eq 'zookeepr-app').Count -eq 0) {
+        Start-Process -FilePath $exe -WorkingDirectory $Loc.Install | Out-Null
+    }
+}
+
 # ---- release source --------------------------------------------------------------------------------------------------
 
 function Get-Sha256Entry([string]$SumsFile, [string]$Name) {
@@ -531,6 +572,11 @@ function Get-Payload($Loc, [string]$Work) {
     $payload = $null
     $archive = $Archive
     $sums = $Checksums
+    if ($Update) {
+        $zips = @(Get-ChildItem -LiteralPath $Update -Filter 'zookeepr-*-windows-x86_64.zip' -File)
+        if ($zips.Count -ne 1) { Fail "$Update holds $($zips.Count) Windows zips, not one" }
+        $archive = $zips[0].FullName
+    }
     if (-not $archive -and $Version) { $archive = Get-Release $Version $Work; $sums = Join-Path $Work 'SHA256SUMS' }
     if (-not $archive -and $PSScriptRoot) {
         $zips = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'zookeepr-*-windows-x86_64.zip' -File)
@@ -587,13 +633,17 @@ function Get-Payload($Loc, [string]$Work) {
 # ---- install / uninstall ---------------------------------------------------------------------------------------------
 
 function Invoke-Install($Loc) {
-    Assert-NotRunning $Loc.Install
+    if (-not $Update) { Assert-NotRunning $Loc.Install }
     $parent = Split-Path -Parent $Loc.Install
     $work = Join-Path ([IO.Path]::GetTempPath()) ('zookeepr-install-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
         $release = Get-Payload $Loc $work
         $payload = $release.Path
+        if ($Update) {
+            Wait-AppQuit $Loc.Install
+            Assert-NotRunning $Loc.Install
+        }
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
         if (Test-Path -LiteralPath $Loc.Staging) { Remove-Item -LiteralPath $Loc.Staging -Recurse -Force }
         if ($payload -eq $PSScriptRoot) {
@@ -603,6 +653,7 @@ function Invoke-Install($Loc) {
         }
         # The entry's uninstaller is this script: an older zip's install.ps1 knows neither -Quiet nor the entry.
         [IO.File]::WriteAllText((Join-Path $Loc.Staging 'install.ps1'), $SelfText, (New-Object Text.UTF8Encoding $true))
+        Save-Options $Loc.Staging $Loc
         # Swap in: the old tree is renamed aside first, and put back if the new one cannot take its place.
         $hadOld = Test-Path -LiteralPath $Loc.Install
         if ($hadOld) {
@@ -632,6 +683,7 @@ function Invoke-Install($Loc) {
     Say "Start-menu shortcut: $($Loc.Shortcut)"
     Register-Uninstall $Loc $release.Version
 
+    if ($Update) { return }
     if ($AddToPath) { Add-PathEntry $Loc.Install }
     else { Say 'PATH is unchanged (zookeepr is on PATH inside its own terminals); -AddToPath puts it on yours' }
 
@@ -706,11 +758,22 @@ function Invoke-Uninstall($Loc) {
 
 function Invoke-Main {
     if ($Purge -and -not $Uninstall) { Fail '-Purge goes with -Uninstall' }
+    if ($Update) {
+        Invoke-Update (Get-Locations)
+        return
+    }
     $loc = Get-Locations
     if ($Uninstall) { Invoke-Uninstall $loc } else { Invoke-Install $loc }
 }
 
 try {
+    if ($Update) {
+        if ($Uninstall -or -not $InstallDir) { Fail '-Update goes with -InstallDir and not with -Uninstall' }
+        # In this scope, where every function reads them.
+        $options = Read-Options $InstallDir
+        $StartMenuDir = $options.StartMenuDir
+        $RegistryRoot = $options.RegistryRoot
+    }
     Invoke-Main
 } catch {
     if ($Uninstall -and (Test-Interactive)) {

@@ -125,6 +125,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-disconnected` | `c3-main` | M1 | Fake bridge for `wsl:Ubuntu` hits EOF at +0 s; reconnects keep failing; capture at +1 s. |
 | `s-disconnected-30s` | `s-disconnected` | M1 | Capture at +31 s, past `limits.disconnected_fallback_s`. |
 | `s-degraded` | `c3-main` | M1 | `wsl:Ubuntu` reports `persistence: "degraded"`. |
+| `s-update` | `c3-main` | M5 | The app is version `0.1.0-alpha.3`; its release check finds `0.1.0-alpha.4` with a two-point "In short". |
 | `s-update-pending` | `c3-main` | M5 | `wsl:Ubuntu` build differs from the app (same protocol) with 7 live terminals; the guarded `core.restart {if_idle:true}` answers `busy {live_terminals:7, pending:0}`. |
 | `s-update-pending-idle` | `c3-main` | M5 | As `s-update-pending`, with 0 live terminals and nothing pending; the guarded restart answers `ok`. |
 | `s-update-pending-work` | `c3-main` | M5 | As `s-update-pending`, with 0 live terminals and 1 queued resume; the guarded restart answers `busy {live_terminals:0, pending:1}`. |
@@ -224,6 +225,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-RAIL-21 | With the panel collapsed the rail keeps the same `rail.usage:*` buttons with identical bounds and values. Split from AC-RAIL-16. | `c3-collapsed` | layout | D26, D51, M4.U4 | M4 |
 | AC-RAIL-22 | Hiding distros: an environment id listed in `config.toml` `[environments] hidden` (here `wsl:Arch`) has no `rail.env:*` button, no Agent skills section, and no rows in the Agents list, Attention or the search, and adds nothing to a badge or to the window-title count; no connection or distro start is attempted for it. A reload that shows a distro again asks whether it runs at that moment (one `wsl.exe -l --running -q`) and connects it only on a positive answer; a failed or empty answer leaves it stopped, whatever was found at app start. `docker-desktop` and `docker-desktop-data` are never listed even when `hidden` is empty. | `s-hidden-distro` | unit, layout | D37, PLAN §config [environments] | M1 |
 | AC-RAIL-23 | Distros while the app runs: a distro registered then gets a `rail.env:*` button without a restart and connects only if it runs (one `wsl.exe -l --running -q`); a stopped one stays stopped and is never booted, a hidden one and `docker-desktop*` as in AC-RAIL-22, and one in its first-run setup is asked only once that ends. An unregistered one loses its button, lists and Agents, Attention and search rows; if selected, the native environment is shown; its link ends and nothing reconnects. A name registered again with another GUID is a new distro with no cached lists. All of this also with the window closed to the tray. | `s-wsl-stopped` | interact, unit | D37, DECISIONS 2026-12-22 (distros while the app runs) | M5 |
+| AC-RAIL-24 | While a newer zookeepr is known, or the running one's "In short" waits, `rail.update` (`icons.update`, `colors.fg`) stands between the usage group and `rail.config`, `metrics.rail.button` square, `metrics.rail.gap` above it; the usage group moves up by both. Its tooltip is the card's title. Otherwise the rail has no such button. The app asks at its start and 24 h after the last answer, with no timer in between; a failed check changes nothing. | `s-update` | layout, probe, interact, unit | D55, user 2026-12-22 | M5 |
 
 ### PANEL · Panel: head, filter, sections, attention, agents, width; Agent skills page
 
@@ -591,6 +593,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-STATE-24 | The add-project path prompt completes paths through `fs.complete`: typing a prefix lists the fake daemon's completions as palette rows. The text goes to the daemon as typed: an empty field, a plain name such as `test` and `~/…` are asked for unchanged (the daemon resolves them at its home, whose folders the empty field lists), and Enter submits the text unchanged. Split from AC-STATE-02. | `f3-empty` | interact | PLAN §Palette, PLAN §Wire methods `fs.complete`, M2.U2 | M2 |
 | AC-STATE-25 | A stopped environment's panel shows its cached tree (`pkgbuilds › main` in `s-wsl-stopped`) in `colors.muted` without git counters. Split from AC-STATE-06. | `s-wsl-stopped` | probe, unit | PLAN §States, D9, D42, M2.D2 | M2 |
 | AC-STATE-26 | Reload config on focus: when the window gains focus and the mtime of `config.toml` differs from the last load, the app reloads it; with an unchanged mtime a focus event reloads nothing; the palette action `Reload config` (id `config.reload`) reloads regardless. A reload applies changed `[keys]` (the new chord reaches its action and the palette chord labels follow, AC-PAL-07) and `[environments] hidden` (AC-RAIL-22) without a restart; an unparsable file keeps the previous settings in force (derived). | `s-config-reload` | interact, unit | PLAN §config, PLAN §Palette (`Reload config`), D29 | M1 |
+| AC-STATE-27 | `rail.update` opens `update.card` in the dress and width of the usage popover, bottom-aligned to the button: `copy.update_title`, the release's "In short" as points, a note and one button. Offer: `copy.update_keeps_running` and `Update now`; under way: `copy.update_downloading`, then `copy.update_installing`, no button; failed: `copy.update_failed` in `status.error.color` and `Update now` again, and a closed card opens; an installation zookeepr's installer did not make or that cannot be written: `copy.update_by_hand`, the install command and `Copy command`. After an update the card opens by itself once with `copy.update_news_title` and `Close`, without taking the focus. Opened from the rail the button has the focus; `Escape`, a press outside or on `rail.update` close it, and focus it held returns to `rail.update`. | `s-update` | layout, probe, interact, unit | D55, user 2026-12-22 | M5 |
 
 ### PERF · UI idle and animation cost
 
@@ -814,7 +817,7 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | D49 | Usage per environment | AC-RAIL-09 |
 | D50 | Usage polling | AC-USAGE-07, AC-USAGE-08 |
 | D51 | Usage display | AC-TYPE-15, AC-RAIL-08, AC-RAIL-09, AC-RAIL-10, AC-RAIL-11, AC-RAIL-18, AC-RAIL-21, AC-STAT-12, AC-STAT-15, AC-USAGE-01, AC-USAGE-04, AC-USAGE-05, AC-USAGE-06, AC-USAGE-10, AC-USAGE-11, AC-USAGE-13, AC-COPY-13 |
-| D55 | Release packaging | AC-TRAY-26 |
+| D55 | Release packaging | AC-TRAY-26, AC-RAIL-24, AC-STATE-27 |
 
 ### Criteria per area and milestone
 
@@ -867,5 +870,7 @@ Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in plac
 - **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-TREE-23, AC-TABS-19, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
 - `bench` parts (AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
 - Every other criterion is `pass`/`fail`.
+
+Update notice (user, 2026-12-22), no ID renumbered. New, appended: AC-RAIL-24, AC-STATE-27.
 
 User decisions (2026-12-22), no ID renumbered. New, appended: AC-KEY-16, AC-TERM-13, AC-TRAY-27. Amended in place: AC-TABS-16, AC-COPY-03.

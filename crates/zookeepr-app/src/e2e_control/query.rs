@@ -221,6 +221,13 @@ impl Driver {
                 json!({"rail": rail, "popover": popover, "throttled": store.throttled(),
                        "answers": store.answers(), "readings": store.readings()})
             });
+            let update = r.updates().map(|u| {
+                let card = u.card();
+                json!({"title": card.as_ref().map(|c| &c.title), "points": card.as_ref().map(|c| &c.points),
+                       "note": card.as_ref().and_then(|c| c.note.as_ref()),
+                       "action": card.as_ref().and_then(|c| c.action).map(crate::vm::update::Action::label),
+                       "open": r.update_card().is_some()})
+            });
             json!({
                 "title": r.title(cx),
                 "phase": r.phase().map(phase_name),
@@ -247,6 +254,7 @@ impl Driver {
                 "skills": skills,
                 "notice": notice,
                 "usage": usage,
+                "update": update,
                 "facts": r.e2e_facts(cx),
             })
         });

@@ -9,6 +9,11 @@
   separate from the daily driver's.
 - Never install a dev build over the daily driver. Test an installer against a throwaway `HOME` or
   `LOCALAPPDATA` (`just installers-check` does).
+- Updating the daily driver, by hand (the install command again) or with **Update now**, replaces the program files and
+  restarts the app. Cores, PTY holders and terminals keep running; the app then offers `Restart core`, which keeps them too.
+- A dev instance never looks for updates. To try the update itself, install a build into a throwaway folder and start it
+  with its own `ZOOKEEPR_HOME` and `ZOOKEEPR_UPDATE_URL=http://127.0.0.1:<port>`: a server with the release list at
+  `/releases` (GitHub's JSON) and the files at `/download/v<version>/<file>`. `just e2e E2E-35` does this on Linux.
 - Keep Orca (or your previous terminal) installed for the first weeks, so you can recover if an alpha breaks.
 
 ## Isolation rules

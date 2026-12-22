@@ -17,5 +17,6 @@ pub mod skill;
 pub mod status;
 pub mod store;
 pub mod term;
+pub mod update;
 pub mod usage;
 pub mod worktree;

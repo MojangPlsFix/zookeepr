@@ -1051,6 +1051,7 @@ codex_no_daemon = "auto"           # D40: "auto" probes `codex --help`; true | f
 
 [app]
 start_at_login = true              # D12: background tray client at login
+check_updates = true               # D55: ask GitHub for a newer zookeepr at the start and once a day
 
 [notify]
 os_toasts = true                   # D30, M3
@@ -1114,7 +1115,8 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
   "selection": { "wsl:Ubuntu": { "project": "p_9f0c11aa", "worktree": "w_5d1c9a07",
                                  "tab_per_worktree": { "w_5d1c9a07": "t_7a01c3e2" } } },
   "collapsed_projects": ["p_1c2d3e4f"],
-  "zoom": 0, "terminal_zoom": 0, "last_new_tab_kind": "claude" }
+  "zoom": 0, "terminal_zoom": 0, "last_new_tab_kind": "claude",
+  "updates": { "offer": { "version": "0.4.1", "in_short": ["…"] }, "notified": "0.4.1", "seen": "0.4.0" } }
 ```
 
 `envs/wsl-<hash8>.json` (app): `{ "version": 1, "env": "wsl:Ubuntu", "name": "Ubuntu", "guid": "{…}", "saved_ms": …, "had_live_agents": true, "projects": […], "agents": […] }`.

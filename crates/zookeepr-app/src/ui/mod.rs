@@ -34,5 +34,6 @@ pub mod text_input;
 pub mod theme;
 pub mod titlebar;
 pub mod tray;
+pub mod update_card;
 pub mod usage_popover;
 pub mod window;

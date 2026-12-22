@@ -28,6 +28,7 @@ pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
 use crate::vm::metrics::{ZoomState, ZoomStep};
 use crate::vm::tabs::Harness;
+use crate::vm::update::Memory;
 
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";
@@ -68,6 +69,9 @@ pub struct UiState {
     /// open (AC-TABS-21).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_new_tab_kind: Option<String>,
+    /// The update notice's memory (D55).
+    #[serde(skip_serializing_if = "Memory::is_empty")]
+    pub updates: Memory,
 }
 
 impl Default for UiState {
@@ -83,6 +87,7 @@ impl Default for UiState {
             selected_env: None,
             selection: BTreeMap::new(),
             last_new_tab_kind: None,
+            updates: Memory::default(),
         }
     }
 }

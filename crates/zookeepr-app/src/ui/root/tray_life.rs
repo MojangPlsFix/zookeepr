@@ -110,6 +110,7 @@ impl RootView {
         }
         self.push_views(window, cx);
         self.finish_toast_jump(window, cx);
+        self.show_unseen_update(cx);
     }
 
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
@@ -125,6 +126,7 @@ impl RootView {
         self.lists.jump.cancel();
         self.dialog = None;
         self.drop_edit_modal();
+        self.drop_update_card();
         self.leaving.clear();
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();

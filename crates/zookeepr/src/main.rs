@@ -76,6 +76,16 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
         {
             |_| exit(zookeepr::agent::hooks::sys::remove_now())
         }
+        // The app's own update (D55): the release check and the download; hidden, reaches no core.
+        Some([update, verb])
+            if update == zookeepr::update::NOUN
+                && (verb == zookeepr::update::CHECK || verb == zookeepr::update::FETCH) =>
+        {
+            |args| {
+                let words: Vec<String> = args[2..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+                exit(zookeepr::update::sys::run(&words))
+            }
+        }
         // The resumed shell's helper (D41): runs its hand-typed agent's launch file.
         _ if args.len() == 2 && args[1] == zookeepr::agent::relaunch::VERB => {
             |_| exit(zookeepr::agent::relaunch_sys::run())

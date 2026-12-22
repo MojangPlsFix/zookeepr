@@ -8,6 +8,8 @@
 [app]
 # Start a background tray client at login.
 #start_at_login = true
+# Ask GitHub for a newer zookeepr at the start and once a day. Nothing is installed without a click.
+#check_updates = true
 
 [terminal]
 # Font size in px (JetBrains Mono, bundled and fixed).

@@ -447,6 +447,26 @@ fn ac_usage_01_popover_bottom_follows_its_trigger() {
     assert_eq!(model.usage_bottom_inset(Provider::Copilot, h), None);
 }
 
+/// AC-RAIL-24: a button of its own above the settings while there is an update, which moves the usage buttons up.
+#[test]
+fn ac_rail_24_the_update_button_stands_above_the_settings() {
+    let mut model = with_usage();
+    let (h, codex) = (USAGE_BUTTON_HEIGHT, Provider::Codex);
+    let below = model.usage_bottom_inset(codex, h).unwrap();
+    assert!(!model.stops().contains(&Stop::Update));
+    model.update = Some(UpdateButton {
+        tooltip: "zookeepr 0.2.0 is available".into(),
+        open: false,
+    });
+    assert_eq!(model.usage_bottom_inset(codex, h), Some(below + BUTTON + GAP));
+    assert_eq!(RailModel::UPDATE_BOTTOM_INSET, PADDING_BOTTOM + BUTTON + GAP);
+    assert_eq!(model.tooltip(&Stop::Update).title, "zookeepr 0.2.0 is available");
+    let go = |from: Stop, key| model.navigate(&from, key);
+    assert_eq!(go(Stop::Usage(codex), NavKey::Down), Nav::Focus(Stop::Update));
+    assert_eq!(go(Stop::Config, NavKey::Up), Nav::Focus(Stop::Update));
+    assert_eq!(go(Stop::Update, NavKey::Activate), Nav::Act(RailAction::OpenUpdate));
+}
+
 #[test]
 fn nav_key_parse_ignores_modified_chords() {
     let table = [
