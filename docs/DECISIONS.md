@@ -1309,7 +1309,8 @@ job blocks the release.
 - **A crash** is a run whose note is still in `app-errors.json` at the next start, in the same login session and build. A
   shutdown, a logout or an update that ends the app is therefore none. A panic also says where it was.
 - **The count is its own button above the gear**, there only while something is new, so the gear keeps its one meaning. A
-  look at the list marks its errors seen, and that is stored.
+  look at the list marks its errors seen, and that is stored. Without a new error the settings page and the palette
+  lead to the list.
 - **The WSL side**: the Windows app sends its errors to the core of each connected distro, else an agent in WSL would
   only ever see half of them. Clearing the list there empties the app's own.
 - **A report is a prefilled URL** of at most 2000 bytes, which Windows can still open; a longer text is cut. It does not
