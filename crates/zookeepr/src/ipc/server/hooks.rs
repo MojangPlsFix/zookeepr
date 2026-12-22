@@ -138,22 +138,16 @@ impl Hooks {
 fn apply(place: &Place, state: &Mutex<State>, hub: &Hub, on: bool) {
     let roots = sys::login_roots(place.isolated.as_deref(), &place.home, place.probe.as_deref());
     // An isolated instance's hooks are its own; the real harness dirs are shared with every other instance there.
-    let registry = place
+    let real = place
         .isolated
         .is_none()
-        .then(|| sys::login_registry(&place.home, place.probe.as_deref()));
-    let done = sys::sync_instance(
-        &roots,
-        registry.as_deref(),
-        (&place.instance, &place.instance8),
-        Os::HOST,
-        on,
-    );
+        .then(|| sys::real_home(&place.home, place.probe.as_deref()));
+    let done = sys::sync_instance(&roots, real.as_ref(), (&place.instance, &place.instance8), Os::HOST, on);
     tracing::info!(on, ?done, "session hooks synced");
     let installed: Vec<Harness> = done
         .iter()
-        .filter(|(_, done)| matches!(done, sys::Done::Installed | sys::Done::Kept))
-        .map(|(harness, _)| *harness)
+        .filter(|(_, _, done)| matches!(done, sys::Done::Installed | sys::Done::Kept))
+        .map(|(harness, _, _)| *harness)
         .collect();
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
     state.notice_due = on && !installed.is_empty() && !sys::noticed(&place.state);

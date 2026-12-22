@@ -4,12 +4,15 @@
 use gpui::{AppContext as _, Context, Window};
 
 use super::RootView;
+use crate::conn::Launch;
+use crate::conn::env::Update;
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
 use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser::{self, Command, EnvOp};
 use crate::vm::palette::{Mode, Palette};
 use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
+use crate::vm::wsl_id;
 
 impl RootView {
     /// The panel notice's `Start <distro>`: the palette confirmation, never the start itself (AC-STATE-06).
@@ -53,12 +56,14 @@ impl RootView {
         cx.defer(move |cx| {
             // A window closed meanwhile takes the root's session with it or leaves nothing to show.
             let _ = cx.update_window(handle, |_, window, cx| {
-                root.update(cx, |root, cx| root.reconcile_hidden(window, cx))
+                root.update(cx, |root, cx| root.reconcile_hidden(Some(window), cx))
             });
         });
     }
 
-    fn reconcile_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Gives every shown distro without a launch its launch (asking whether it runs, unless it is still being set
+    /// up), and takes the launch of every hidden one.
+    pub(super) fn reconcile_hidden(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(config) = cx.try_global::<AppConfig>() else {
             return;
         };
@@ -73,25 +78,14 @@ impl RootView {
                 let hidden = config.config().environments.is_hidden(&id);
                 (hidden == s.envs[env].spec.launch.is_some()).then(|| {
                     let launch = (!hidden).then(|| config.distro_launch(&d.name));
-                    (env, d.name.clone(), launch)
+                    let ask = (!hidden && !config.setting_up(&d.name)).then(|| d.name.clone());
+                    (env, launch, ask)
                 })
             })
             .collect();
-        for (env, name, launch) in changed {
-            let Some(s) = self.session.as_ref() else { return };
-            if launch.is_none() && env == s.selected {
-                self.rail_action(RailAction::SelectEnv(NATIVE_ID.to_owned()), window, cx);
-            }
-            let now = self.now_ms(cx);
-            let Some(s) = self.session.as_mut() else { return };
-            s.linked[env] = false;
-            s.retry[env] = None;
-            s.stale[env] = true;
-            let shown = launch.is_some();
-            for update in s.envs[env].set_launch(launch, now) {
-                self.apply(env, update, window, cx);
-            }
-            if shown {
+        for (env, launch, ask) in changed {
+            self.relaunch(env, launch, window.as_deref_mut(), cx);
+            if let Some(name) = ask {
                 self.connect_shown(env, name, cx);
             }
         }
@@ -99,9 +93,43 @@ impl RootView {
         cx.notify();
     }
 
+    /// Environment `env` gets `launch`, not yet connected, or none: it leaves the rail, its link ends, and the
+    /// native environment is shown in its place when it was the selected one.
+    pub(super) fn relaunch(
+        &mut self,
+        env: usize,
+        launch: Option<Launch>,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.session.as_ref() else { return };
+        if launch.is_none() && env == s.selected {
+            match window.as_deref_mut() {
+                Some(window) => self.rail_action(RailAction::SelectEnv(NATIVE_ID.to_owned()), window, cx),
+                None => {
+                    if let Some(native) = s.envs.iter().position(|e| e.spec.id == NATIVE_ID) {
+                        self.switch_env(native, cx);
+                    }
+                }
+            }
+        }
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        s.linked[env] = false;
+        s.retry[env] = None;
+        s.stale[env] = true;
+        let updates: Vec<Update> = s.envs[env].set_launch(launch, now);
+        for update in updates {
+            match window.as_deref_mut() {
+                Some(window) => self.apply(env, update, window, cx),
+                None => self.apply_headless(env, update, cx),
+            }
+        }
+    }
+
     /// Asks whether a distro shown again runs (off the UI thread, booting nothing) and connects it only if it does.
     /// Until the answer it is not connected; a confirmed start meanwhile drops the question.
-    fn connect_shown(&mut self, env: usize, name: String, cx: &mut Context<Self>) {
+    pub(super) fn connect_shown(&mut self, env: usize, name: String, cx: &mut Context<Self>) {
         let Some(query) = cx.try_global::<AppConfig>().map(AppConfig::distro_query) else {
             return;
         };
@@ -164,6 +192,10 @@ impl RootView {
     pub(super) fn rail_action(&mut self, action: RailAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             RailAction::SelectEnv(id) => {
+                // An open palette may still name a distro that was unregistered meanwhile.
+                if unregistered(&id, cx) {
+                    return;
+                }
                 self.lists.jump.moved_to(&id);
                 let Some(s) = self.session.as_mut() else { return };
                 if let Some(i) = s.envs.iter().position(|e| e.spec.id == id)
@@ -172,18 +204,7 @@ impl RootView {
                     // What the old environment had open goes with it: dialogs, the Edit modal and the palette
                     // close as Cancel, and its notice is cleared, so nothing confirms against the new one.
                     let dismissed = self.dismiss_overlays(cx);
-                    self.notice = None;
-                    let Some(s) = self.session.as_mut() else { return };
-                    // The old environment's tabs are no longer shown: detached, their mirrors gone (D8). Back on
-                    // it, the visible tab attaches again and its paint brings its screen and scrollback.
-                    let freed = s.envs[s.selected].detach_all();
-                    s.mirrors.drop_ids(&freed);
-                    s.selected = i;
-                    s.active = None;
-                    *s.tab_wire.borrow_mut() = s.envs[i].wire().cloned();
-                    self.ui.selected_env = Some(id);
-                    self.changed(cx);
-                    self.feed_tree(i, cx);
+                    self.switch_env(i, cx);
                     self.refresh_phase(window, cx);
                     self.refresh_tabs(window, cx);
                     self.push_views(window, cx);
@@ -200,6 +221,22 @@ impl RootView {
             RailAction::OpenSearch => self.open_go_to_session(window, cx),
             RailAction::OpenUsage(provider) => self.open_usage(provider, window, cx),
         }
+    }
+
+    /// Makes environment `i` the selected one, window or not; what shows it is refreshed by the caller.
+    fn switch_env(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.notice = None;
+        let Some(s) = self.session.as_mut() else { return };
+        // The old environment's tabs are no longer shown: detached, their mirrors gone (D8). Back on it, the
+        // visible tab attaches again and its paint brings its screen and scrollback.
+        let freed = s.envs[s.selected].detach_all();
+        s.mirrors.drop_ids(&freed);
+        s.selected = i;
+        s.active = None;
+        *s.tab_wire.borrow_mut() = s.envs[i].wire().cloned();
+        self.ui.selected_env = Some(s.envs[i].spec.id.clone());
+        self.changed(cx);
+        self.feed_tree(i, cx);
     }
 
     /// Focus back to the visible terminal, else the root.
@@ -259,4 +296,12 @@ impl RootView {
             Err(e) => eprintln!("zookeepr-app: ERROR no logs folder: {e}"),
         }
     }
+}
+
+/// Whether `id` names a WSL distro that is no longer registered; false without an [`AppConfig`] (fixtures).
+fn unregistered(id: &str, cx: &gpui::App) -> bool {
+    wsl_id::distro_of(id).is_some()
+        && cx
+            .try_global::<AppConfig>()
+            .is_some_and(|c| !c.distros().iter().any(|d| wsl_env_id(&d.name) == id))
 }

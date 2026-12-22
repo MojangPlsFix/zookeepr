@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN, AgentSpawn};
+use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Role, Welcome};
@@ -26,7 +26,6 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
@@ -60,6 +59,7 @@ pub const PROJECT_REMOVE: &str = "project.remove";
 pub const WORKTREE_HIDE: &str = "worktree.hide";
 
 mod exited;
+mod features;
 mod incoming;
 mod lenient;
 mod projects;
@@ -415,6 +415,19 @@ impl EnvConn {
         updates
     }
 
+    /// The environment left (its distro was unregistered): none of its lists or readings stay, so a distro
+    /// registered under the same name starts empty. The link number stays, so what an old link still queued is
+    /// never read as a new one's.
+    pub fn forget(&mut self) {
+        let link_no = self.link_no;
+        let spec = EnvSpec {
+            launch: None,
+            ..self.spec.clone()
+        };
+        *self = EnvConn::new(self.index, spec, self.settings.clone(), self.display.clone());
+        self.link_no = link_no;
+    }
+
     /// The number of the current link: what its items carry, so older links' are dropped.
     #[cfg(feature = "ui-test")]
     pub fn link_no(&self) -> u64 {
@@ -658,37 +671,6 @@ impl EnvConn {
             SkillCall::Remove(target) => (SKILL_REMOVE, skill_params(target)),
         };
         self.live_request(method, params, Pending::Skill(call))
-    }
-
-    /// Whether the core takes `terminal.put_file` (`welcome.features`): only then is a clipboard image put there.
-    pub fn takes_files(&self) -> bool {
-        self.has_feature(TERMINAL_PUT_FILE)
-    }
-
-    /// Whether the core takes `agent.mark_unread`: only then is it offered.
-    pub fn marks_unread(&self) -> bool {
-        self.has_feature(AGENT_MARK_UNREAD)
-    }
-
-    fn has_feature(&self, name: &str) -> bool {
-        self.welcome
-            .as_ref()
-            .is_some_and(|w| w.features.iter().any(|f| f == name))
-    }
-
-    /// `agent.mark_unread {id}`; the core's `status` event moves the row. False without a live connection.
-    pub fn mark_unread(&mut self, terminal: &str) -> bool {
-        self.live_request(AGENT_MARK_UNREAD, json!({ "id": terminal }), Pending::Fire)
-    }
-
-    /// `terminal.put_file {id, name, data}` of an image pasted into `terminal` (`data` already base64); the answer
-    /// comes as [`Update::FilePut`]. False (nothing sent) without a live connection.
-    pub fn put_file(&mut self, terminal: &str, name: &str, data: String) -> bool {
-        let params = json!({ "id": terminal, "name": name, "data": data });
-        let pending = Pending::PutFile {
-            terminal: terminal.to_owned(),
-        };
-        self.live_request(TERMINAL_PUT_FILE, params, pending)
     }
 
     /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.

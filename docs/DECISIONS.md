@@ -1180,3 +1180,18 @@ job blocks the release.
   the agent quits to a shell.
 - (agent) Both are `workspace.json` fields, so the file is version 3: an older core refuses it and leaves it
   untouched (PLAN §State files).
+- **WSL distros installed or unregistered while the app runs appear in or leave the rail** **[user]**, without a
+  restart and without being booted by the check (D37). The app watches the registration
+  (`HKCU\…\Lxss`) with a registry change notification, which costs nothing while idle (D15) (agent). A new distro
+  behaves as one a config reload shows again: asked whether it runs, connected only on a positive answer. A gone one
+  takes its cached tree, tabs and agent rows with it; its `envs/` file stays on disk, unused, and a name registered
+  again has a new GUID and starts empty (agent). Registrations still installing or uninstalling are not listed, also
+  at app start. One whose first-run setup of `wsl --install` has not ended is listed stopped and asked once the setup
+  ends, so its core is never started as root (agent).
+- **Uninstall finds the session hook in the user's own folders** **[user]**: run from a terminal that names another
+  `CODEX_HOME` (Orca does), `zookeepr agent hooks remove` and the uninstall left the hook in the user's real Codex
+  folder and said nothing. An instance's record (`hooks/<instance8>.json`, same version) now keeps every folder it put
+  the hook into, those of earlier starts while the hook is still there; a removal (the opt-out too) covers those, the
+  current ones and the harnesses' default ones, and names each folder it changed, could not change, or left to another
+  instance; a folder it could not change stays on record for the next run (agent). A read-only config file is not
+  rewritten, at install or removal (agent).

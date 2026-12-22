@@ -13,6 +13,7 @@ pub mod config;
 pub mod conn_state;
 pub mod deploy;
 pub mod dev_mark;
+pub mod distro_list;
 pub mod drvfs;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod e2e_control;

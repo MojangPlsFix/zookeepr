@@ -677,11 +677,18 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-WSL-25 · Running state is checked only at start and when the chooser opens
-- **Statement:** Over 10 min of injected time with no user action after app start, the spawn recorder shows exactly 1 `wsl.exe -l --running -q` (at start). Each opening of the environment chooser adds exactly 1.
+- **Statement:** Over 10 min of injected time with no user action after app start and no registration changing, the spawn recorder shows exactly 1 `wsl.exe -l --running -q` (at start). Each opening of the environment chooser adds exactly 1. (A distro registered meanwhile is asked once, AC-RAIL-23.)
 - **Verify:** unit
 - **Test:** `crates/zookeepr-app/src/wsl.rs::tests::running_state_never_polled`
 - **Source:** D37; PLAN §WSL deploy, connect, keepalive
 - **Milestone:** M1
+
+#### AC-WSL-59 · Readings while the app runs list installed distros only
+- **Statement:** The injected `Lxss` has a registration with `State` 3 (installing), one with `State` 4 (uninstalling), `docker-desktop`, `Fresh` with `State` 1 and `RunOOBE` 1, and `Old` without `State`. A reading lists `Fresh` (in its first-run setup) and `Old`, with their GUIDs; app-start discovery lists the same two. The spawn recorder shows 0 processes. An unreadable key gives no reading, never an empty one.
+- **Verify:** unit
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::readings_list_installed_registrations_only`
+- **Source:** D37; DECISIONS 2026-12-22 (distros while the app runs)
+- **Milestone:** M5
 
 ### Deploy in the product (D54)
 
@@ -1138,7 +1145,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 | D22 (terminal env vars, stripped vars) | AC-SHELL-13, 18, 19, 20, 22; AC-PTY-15 | AC-SHELL-21 withdrawn: the worktree path variables are cut. |
 | D23 (scrollback 10,000 lines / 8 MiB in the daemon, kitty graphics off, 64 KiB read buffer, 4 MiB viewer repaint, memory-only scrollback) | AC-VT-06, 22, 23, 24, 27, 28 | Cursor blink and ligatures are fixed off with no config switch; rendering is covered in `docs/ui/`. The 64 KiB read buffer has no observable behaviour of its own; it is covered indirectly by the throughput criteria (AC-VT-06). |
 | D24 (default shells) | AC-SHELL-04, 12, 16, 23, 24, 25 | — |
-| D37, WSL part (all registered user distros except `docker-desktop*`; discovery never boots) | AC-WSL-20, 21, 22, 23, 24, 25 | The plain-folder half of D37 belongs to the projects acceptance file. |
+| D37, WSL part (all registered user distros except `docker-desktop*`; discovery never boots) | AC-WSL-20, 21, 22, 23, 24, 25, 59 | The plain-folder half of D37 belongs to the projects acceptance file. |
 | D42 (boot only distros with live agents plus the selected one; daemons never autostart) | AC-WSL-53, 54, 55, 56 | The known headless limitation (an agent created while the app is closed only counts if the app saw it, PLAN §WSL deploy) is documented behaviour, not a criterion. |
 | D54 (deploy path, lazy deploy over the pipe, mkdir both dirs, length + SHA-256 before publishing, temp cleanup, link always reconciled) | AC-WSL-01, 02, 03, 04, 05, 26, 27, 28, 29, 30, 31, 57; AC-SHELL-11 | — |
 | S1 (libghostty-vt on Linux) | AC-VT-01, 02, 03, 04, 05, 06, 07 | The safe `zookeepr-vt` wrapper check (AC-VT-30) is M1, not an S1 gate. |
@@ -1186,6 +1193,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr/tests/core_windows.rs` | AC-WSL-17 | M0.S6 |
 | `ci/second-user-socket.ps1` (e2e-nightly.yml `e2e-windows-full`) | AC-WSL-18 | M0.S6 |
 | `crates/zookeepr-app/tests/wsl_discovery.rs` | AC-WSL-20 – 25 | M1.W1 |
+| `crates/zookeepr-app/src/wsl_tests.rs` | AC-WSL-59 | alpha 3 |
 | `crates/zookeepr-app/tests/wsl_connect.rs` | AC-WSL-32, 36, 43 | M1.W3, M1.U12 |
 | `crates/zookeepr/tests/bridge.rs` | AC-WSL-33, 34, 35 | M1.W3 / M1.X4 |
 | `crates/zookeepr/tests/wsl_keepalive.rs` | AC-WSL-37 – 42 (AC-WSL-58 with M3.A1) | M1.W4 |

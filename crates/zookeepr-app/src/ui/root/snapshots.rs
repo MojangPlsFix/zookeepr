@@ -3,6 +3,7 @@
 //! cores send are written back debounced, and on close. Nothing here connects or boots an environment; the start's
 //! boot rule reads the live-agent flag they hold (`vm/boot.rs`).
 
+use std::ops::Range;
 use std::str::FromStr as _;
 use std::time::Duration;
 
@@ -15,10 +16,10 @@ use crate::vm::env_snapshot::{self, EnvKey};
 use crate::vm::rail::wsl_env_id;
 
 impl RootView {
-    /// Opens the snapshots of the environments from index `from` on (those added since the last call) and seeds
-    /// their connections from them; a missing or outdated file is written at once (`envs/native.json` after the
-    /// first start, AC-PERSIST-24). Without a store (fixtures, tests) there are no snapshots.
-    pub(super) fn open_snapshots(&mut self, from: usize, cx: &mut Context<Self>) {
+    /// Opens the snapshots of the environments at `envs` (those added or registered anew) and seeds their
+    /// connections from them; a missing or outdated file is written at once (`envs/native.json` after the first
+    /// start, AC-PERSIST-24). Without a store (fixtures, tests) there are no snapshots.
+    pub(super) fn open_snapshots(&mut self, envs: Range<usize>, cx: &mut Context<Self>) {
         let now_ms = self.clock.unix_ms();
         let (Some(store), Some(s)) = (&self.store, self.session.as_mut()) else {
             return;
@@ -26,7 +27,7 @@ impl RootView {
         let distros = cx.try_global::<AppConfig>().map_or(&[][..], AppConfig::distros);
         let snapshots = s.snapshots.get_or_insert_with(Default::default);
         let secs = now_ms / 1000;
-        for (conn, stale) in s.envs.iter_mut().zip(s.stale.iter_mut()).skip(from) {
+        for (conn, stale) in s.envs[envs.clone()].iter_mut().zip(&mut s.stale[envs]) {
             let guid = distros
                 .iter()
                 .find(|d| wsl_env_id(&d.name) == conn.spec.id)

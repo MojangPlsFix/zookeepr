@@ -188,7 +188,7 @@ impl RootView {
     }
 
     /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.
-    fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
+    pub(super) fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let selected = env == s.selected;
         match update {
