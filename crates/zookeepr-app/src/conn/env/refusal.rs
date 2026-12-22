@@ -7,15 +7,17 @@ use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
 };
+use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
 use super::{
-    EVENTS_SUBSCRIBE, FS_COMPLETE, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, Pending, SkillCall,
-    TERMINAL_UPDATE, Update, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_UPDATE,
+    EVENTS_SUBSCRIBE, FS_COMPLETE, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, Pending, TERMINAL_UPDATE,
+    Update, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_UPDATE,
 };
 use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::setup::SetupCall;
 
 /// What the user could not do when `method`, whose answer nothing else waits for, fails; `None` for one the app sends
 /// on its own.
@@ -78,9 +80,10 @@ fn method(pending: &Pending) -> &'static str {
         Pending::Hide { .. } => WORKTREE_HIDE,
         Pending::CoreStatus => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
-        Pending::Skill(SkillCall::Status) => zookeepr_proto::skill::SKILL_STATUS,
-        Pending::Skill(SkillCall::Install(_)) => zookeepr_proto::skill::SKILL_INSTALL,
-        Pending::Skill(SkillCall::Remove(_)) => zookeepr_proto::skill::SKILL_REMOVE,
+        Pending::Setup(SetupCall::Status) => SETUP_STATUS,
+        Pending::Setup(SetupCall::Install(_)) => SETUP_INSTALL,
+        Pending::Setup(SetupCall::Remove(_)) => SETUP_REMOVE,
+        Pending::Setup(SetupCall::Answer { .. }) => SETUP_ANSWER,
         Pending::UsageRefresh => USAGE_REFRESH,
         Pending::PutFile { .. } => TERMINAL_PUT_FILE,
         Pending::Errors => ERRORS_LIST,
@@ -98,6 +101,7 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::CloseCheck { .. }
         | Pending::RemovalCheck(_)
         | Pending::CoreStatus
+        | Pending::Setup(SetupCall::Status | SetupCall::Answer { .. })
         | Pending::Errors => true,
         Pending::Fire(method) => action(method).is_none(),
         _ => false,
@@ -204,6 +208,22 @@ mod tests {
             (Pending::TerminalList, ErrorCode::BadRequest, shown(false)),
             (Pending::TerminalList, ErrorCode::Busy, Some(Weight::Rule)),
             (Pending::Errors, ErrorCode::Internal, shown(false)),
+            (Pending::Setup(SetupCall::Status), ErrorCode::Internal, shown(false)),
+            (
+                Pending::Setup(SetupCall::Answer { choose: false }),
+                ErrorCode::Conflict,
+                shown(false),
+            ),
+            (
+                Pending::Setup(SetupCall::Install(None)),
+                ErrorCode::Conflict,
+                Some(Weight::Rule),
+            ),
+            (
+                Pending::Setup(SetupCall::Remove("pi".into())),
+                ErrorCode::Internal,
+                shown(true),
+            ),
             (Pending::Fire("core.settings"), ErrorCode::BadRequest, shown(false)),
             (
                 Pending::Fire(TERMINAL_RESUME),

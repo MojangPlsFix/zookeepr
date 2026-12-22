@@ -256,7 +256,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | Usage | `usage.popover`, `usage.popover.ago`, `usage.popover.refresh`, `usage.provider:<p>`, `usage.line:<p>.<window>` (`five_hour`, `weekly`, `weekly_sonnet`, `premium`) |
 | Panel resize | `panel.resize` (the drag handle over the panel's right hairline; not a focus stop), `panel.split:<attention\|agents>` (the section splitters: the band in the gap above the Projects header and the Agents top hairline; not focus stops) |
 | Errors | `errors.page`, `errors.row:<n>`, `errors.report:<n>`, `errors.clear`, `errors.logs`, `errors.none` |
-| Agent skills page | `skills.page`, `skills.env:<env-id>`, `skills.row:<env-id>:<claude\|agents>`, `skills.row.status:<env-id>:<target>`, `skills.row.action:<env-id>:<target>`, `skills.notice:<env-id>` (stopped environment). Provisional until `docs/mockups/skills-page.html` is final |
+| Agents page and setup | `skills.page`, `skills.env:<env-id>`, `skills.row:<env-id>:<harness>`, `skills.row.status:<env-id>:<harness>`, `skills.row.action:<env-id>:<harness>`, `skills.notice:<env-id>` (stopped environment), `skills.install_all`, `skills.summary`; the question is `dialog` with `dialog.btn:cancel` (Not now), `dialog.btn:alternate` (Choose), `dialog.btn:action` (Install all); the bar `term.setup`, `term.setup.action:<label>` |
 
 - Implementation: `fn ui_id<E: IntoElement>(el: E, id: impl Into<SharedString>) -> impl IntoElement` returns `Tracked<E>`, a thin `Element` that delegates `request_layout`/`prepaint`/`paint` to the child.
   - In `prepaint` it records `(id, bounds, paint order, content-mask visibility)` into the window-scoped `UiIds` global, cleared at frame start.
@@ -605,7 +605,7 @@ Setup for all of them:
 | M1.U16 rail | `rail.rs` | `c3-main`, `s-env-native`, `s-env-starting`, `s-hidden-distro` | Hidden distros (AC-RAIL-22). |
 | M1.U17 env chooser/stopped | `state.rs`, `pal.rs` | `s-wsl-stopped`, `s-env-starting` | Asserts no `wsl.exe` request in `platform_log`. |
 | M1.U18 text input | `panel.rs`, `modal.rs`, `key.rs` | `s-filter-focus-empty`, `c3-edit-worktree` | Caret, selection colour, no box. |
-| M1.U19 palette core | `pal.rs`, `key.rs` | `s-palette-empty`, `s-palette-nomatch`, `f3-palette`, `s-rail-settings` | The rail settings button opens the palette filtered to Open config, Manage agent skills, Open logs folder (AC-RAIL-15). |
+| M1.U19 palette core | `pal.rs`, `key.rs` | `s-palette-empty`, `s-palette-nomatch`, `f3-palette`, `s-rail-settings` | The rail settings button opens the palette filtered to Open config, Manage agents, Open logs folder (AC-RAIL-15). |
 | M1.U20 config | `key.rs` (`[keys]`), `stat.rs` (`ui.reduce_motion`), `type_.rs` (`[terminal] line_height`) | `s-reduced-motion`, `s-config-reload`, `s-line-height` | Reload on focus and Reload config (AC-STATE-26); cell metrics follow `[terminal] font_size` and `line_height` (AC-TYPE-10, M1.U8). |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
@@ -625,7 +625,7 @@ Setup for all of them:
 | M3.U7 agent actions | `key.rs`, `tabs.rs` | `c3-main`, `s-new-tab-chooser`, `s-quick-launch` | Chooser lists only programs on PATH, with chords (AC-TABS-21); quick-launch chords (AC-TABS-25). |
 | M3.U13 section splitters | `panel.rs` | `s-panel-sections` | Drag, clamps, caps in `ui.json`, reset (AC-PANEL-42, AC-PANEL-43). |
 | M3.U9 notifications | `tray.rs` (unit: triggers, 5 s rate limit, payload templates, platform icon route, click → focus) | `s-notify` and `s-notify-no-toasts` (FIXTURES §7.11), `f3-tray-toast` | MAN-TOAST-*. |
-| M3.A14 skill install (UI: Agent skills page, D47) | `panel.rs` (PANEL-34–41) | `s4-skills`, `s4-skills-installed` | Element ids and goldens are provisional until `docs/mockups/skills-page.html` is final. |
+| M3.A14 skill install (UI: Agents page, D47) | `panel.rs` (PANEL-34–41) | `s4-skills`, `s4-skills-installed` | Element ids and goldens are provisional until `docs/mockups/skills-page.html` is final. |
 | M3.U10 animated status | `stat.rs`, `perf.rs` | `s-spinner-steps`, `s-reduced-motion`, `s-os-reduced-motion`, `s-unfocused`, `s-minimized`, `s-tray-only` | MAN-RM. |
 | M3.U11 search (was Go to session) | `pal.rs` | `f3-go-to-session`, `s-go-to-session-message` | Search matches the agent message (AC-PAL-26). |
 | M4.U1 watched gate | `usage.rs` (interact: `app.view` requests) | `s-unfocused`, `s-env-native` | |

@@ -155,7 +155,7 @@ impl Driver {
                 .map(session_row)
                 .collect();
             let skills = r.skills_page(cx).map(|page| {
-                use crate::vm::skills::{Body, status_label, target_key};
+                use crate::vm::skills::{Body, status_label};
                 let sections: Vec<Value> = page
                     .sections()
                     .iter()
@@ -164,9 +164,9 @@ impl Driver {
                             Body::Rows(rows) => rows
                                 .iter()
                                 .map(|row| {
-                                    json!({"target": target_key(row.target), "path": row.path,
-                                           "status": status_label(row.state),
-                                           "action": row.action().map(|a| a.label()), "error": row.error})
+                                    json!({"harness": row.key, "paths": row.paths,
+                                           "status": status_label(row.state), "note": row.note,
+                                           "action": row.action.map(|a| a.label()), "error": row.error})
                                 })
                                 .collect(),
                             _ => Vec::new(),

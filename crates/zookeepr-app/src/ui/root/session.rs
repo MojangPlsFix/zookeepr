@@ -118,6 +118,7 @@ impl RootView {
             dialog: None,
             skills: None,
             errors: super::errors::Errors::watch(cx),
+            setup_run: None,
             chooser: None,
             search: None,
             start_prompt: None,
@@ -419,6 +420,7 @@ impl RootView {
         }
         self.refresh_paste_targets();
         self.flush_deferred_toasts(window.is_window_active(), cx);
+        self.ask_setup(window, cx);
         cx.notify();
     }
 
@@ -452,6 +454,7 @@ impl RootView {
                     self.select_tab(lost, window, cx);
                 }
                 self.push_views(window, cx);
+                self.read_setup(env);
             }
             Update::Usage => self.usage_changed(env, window, cx),
             Update::Harnesses => {
@@ -587,7 +590,7 @@ impl RootView {
                     self.ask_refused_close(&id, window, cx);
                 }
             }
-            Update::Skill { call, result } => self.skills_answer(env, call, result, cx),
+            Update::Setup { call, result } => self.setup_answered(env, &call, &result, cx),
             Update::Refused(notice) => {
                 if selected {
                     self.notice = Some(notice);

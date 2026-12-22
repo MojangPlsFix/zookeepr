@@ -102,6 +102,10 @@ impl EnvConn {
                     project: project.clone(),
                     message: LINK_ENDED.to_owned(),
                 }),
+                Pending::Setup(call) => Some(Update::Setup {
+                    call: call.clone(),
+                    result: Err(LINK_ENDED.to_owned()),
+                }),
                 _ => None,
             })
             .collect();
@@ -109,6 +113,7 @@ impl EnvConn {
         self.link = None;
         self.answered = false;
         self.welcome = None;
+        self.setup = None;
         self.upgrade = Upgrade::Current;
         self.link_build = None;
         self.pending.clear();
@@ -274,10 +279,7 @@ impl EnvConn {
                         name,
                         message: err.message,
                     }],
-                    Pending::Skill(call) => vec![Update::Skill {
-                        call,
-                        result: Err(err.message),
-                    }],
+                    Pending::Setup(call) => self.setup_answered(call, Err(err.message)),
                     Pending::PutFile { terminal } => vec![Update::FilePut {
                         terminal,
                         result: Err(err.message),
@@ -486,10 +488,7 @@ impl EnvConn {
                     message: e.to_string(),
                 }],
             },
-            Pending::Skill(call) => vec![Update::Skill {
-                call,
-                result: serde_json::from_value(value).map_err(|e| format!("skill reply: {e}")),
-            }],
+            Pending::Setup(call) => self.setup_answered(call, Ok(value)),
             Pending::Errors => {
                 let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
                 vec![Update::Errors(errors)]

@@ -1,6 +1,5 @@
 //! IO of the session hooks ([`super`]): reads and rewrites the harness config files (through a temp file and a
-//! rename, so a harness starting meanwhile never reads half a file), only in config dirs that exist (a harness the
-//! user never ran gets nothing), and keeps the one-time notice's state. A file that is a symlink (a dotfile
+//! rename, so a harness starting meanwhile never reads half a file). A file that is a symlink (a dotfile
 //! manager's) is rewritten where it points, so the link stays, and a rewritten file keeps its permissions (Unix
 //! mode and group, Windows ACL); the temp file is private until then. A read-only file is left as it is. Every
 //! failure is logged and skips that harness; nothing here stops the daemon. Also the records of the instances
@@ -11,30 +10,49 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::super::harness::{self, Harness, Hook};
+use super::super::setup::HookPart;
 use super::owners::{self, Record};
 use super::{Roots, codex, ext, group, install, jsonc, others, ours, uninstall};
 use crate::env::Probe;
 use crate::ipc::platform;
 use crate::term::spawn::Os;
 
-/// What a sync did to one harness.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What an install or removal did to one harness.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Done {
     /// Installed or updated now.
     Installed,
     /// Ours was there already, as it should be.
     Kept,
     Removed,
-    /// Its config dir does not exist, or there was nothing to remove.
+    /// There was nothing to remove.
     Absent,
     /// Left as it is: another instance keeps the hook there ([`owners`]).
     Shared,
-    /// Its file could not be read, parsed or written (logged).
-    Failed,
+    /// Its file could not be read, parsed or written (logged): one plain sentence saying which and why.
+    Failed(String),
 }
 
-/// What a sync did to `harness`'s hook in the config dir `dir`.
+/// What an install or removal did to `harness`'s hook in the config dir `dir`.
 pub type Synced = (Harness, PathBuf, Done);
+
+/// What has to be written so that a harness's hook is there, or gone.
+struct Plan {
+    /// Each file with its new text, `None` where it goes; empty when all is as it should be.
+    files: Vec<(PathBuf, Option<String>)>,
+    /// Our hook is there now, in whatever version.
+    held: bool,
+}
+
+/// `path`'s file and what is wrong with it, as the user reads it.
+fn refused(path: &Path, what: &str) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    format!("{name} {what}")
+}
+
+fn unreadable(path: &Path, err: &io::Error) -> String {
+    refused(path, &format!("cannot be read: {err}"))
+}
 
 fn read(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
@@ -86,33 +104,31 @@ fn read_only(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly())
 }
 
-fn failed(harness: Harness, path: &Path, what: &str) -> Done {
-    tracing::warn!(harness = harness.key(), path = %path.display(), "session hook not changed: {what}");
-    Done::Failed
+/// Whether the hook file text `text` holds a handler of ours.
+fn holds_ours(text: Option<&str>) -> bool {
+    text.is_some_and(|text| jsonc::parse(text).is_ok_and(|root| !ours(&root).is_empty()))
+}
+
+/// The hook file `path` holding `text` with our handler for `harness` (`on`) or without: its new text, if any.
+fn hook_text(harness: Harness, path: &Path, text: Option<&str>, os: Os, on: bool) -> Result<Option<String>, String> {
+    match (on, text) {
+        (true, text) => install(text, &group(harness, os)),
+        (false, Some(text)) => uninstall(text),
+        (false, None) => Ok(None),
+    }
+    .map_err(|jsonc::Malformed| refused(path, "is not a JSON object"))
 }
 
 /// `harness`'s `settings.json` in `dir`.
-fn settings_json(harness: Harness, dir: &Path, os: Os, on: bool) -> Done {
+fn settings_json(harness: Harness, dir: &Path, os: Os, on: bool) -> Result<Plan, String> {
     let path = dir.join("settings.json");
-    let text = match read(&path) {
-        Ok(text) => text,
-        Err(err) => return failed(harness, &path, &err.to_string()),
-    };
-    let changed = match (on, text.as_deref()) {
-        (true, text) => install(text, &group(harness, os)),
-        (false, Some(text)) => uninstall(text),
-        (false, None) => return Done::Absent,
-    };
-    match changed {
-        Ok(Some(new)) => match write(&path, &new) {
-            Ok(()) if on => Done::Installed,
-            Ok(()) => Done::Removed,
-            Err(err) => failed(harness, &path, &err.to_string()),
-        },
-        Ok(None) if on => Done::Kept,
-        Ok(None) => Done::Absent,
-        Err(jsonc::Malformed) => failed(harness, &path, "not a JSON object"),
-    }
+    let text = read(&path).map_err(|err| unreadable(&path, &err))?;
+    let held = holds_ours(text.as_deref());
+    let new = hook_text(harness, &path, text.as_deref(), os, on)?;
+    Ok(Plan {
+        files: new.into_iter().map(|new| (path.clone(), Some(new))).collect(),
+        held,
+    })
 }
 
 /// `path` without the `\\?\` prefix Windows' canonical paths carry, `\\?\UNC\srv` as `\\srv`: Codex keys its trust
@@ -162,29 +178,20 @@ fn canonical(dir: &Path) -> PathBuf {
 
 /// `harness`'s `hooks.json` and the trust in `config.toml` in `dir` ([`codex`]), whose keys name it as `names` do
 /// (one when installing). A `config.toml` the trust cannot be recorded in leaves both files alone.
-fn trusted_hooks(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bool) -> Done {
+fn trusted_hooks(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bool) -> Result<Plan, String> {
     let hooks_path = dir.join("hooks.json");
     let config_path = dir.join("config.toml");
-    let (hooks, config) = match (read(&hooks_path), read(&config_path)) {
-        (Ok(hooks), Ok(config)) => (hooks, config.unwrap_or_default()),
-        (Err(err), _) | (_, Err(err)) => return failed(harness, dir, &err.to_string()),
-    };
+    let hooks = read(&hooks_path).map_err(|err| unreadable(&hooks_path, &err))?;
+    let config = read(&config_path)
+        .map_err(|err| unreadable(&config_path, &err))?
+        .unwrap_or_default();
     let named: Vec<PathBuf> = names.iter().map(|name| name.join("hooks.json")).collect();
     let trust_in =
         |text: &str| -> Vec<(String, String)> { named.iter().flat_map(|path| codex_trust(path, text)).collect() };
     let before = hooks.as_deref().map(trust_in).unwrap_or_default();
-    if codex::trust(&config, &[], &[], &[]).is_err() {
-        return failed(harness, &config_path, "config.toml cannot record the hook's trust");
-    }
-    let changed = match (on, hooks.as_deref()) {
-        (true, text) => install(text, &group(harness, os)),
-        (false, Some(text)) => uninstall(text),
-        (false, None) => return Done::Absent,
-    };
-    let new = match changed {
-        Ok(new) => new,
-        Err(jsonc::Malformed) => return failed(harness, &hooks_path, "not a JSON object"),
-    };
+    let untrustable = || refused(&config_path, "cannot be read as Codex's settings");
+    codex::trust(&config, &[], &[], &[]).map_err(|_| untrustable())?;
+    let new = hook_text(harness, &hooks_path, hooks.as_deref(), os, on)?;
     let now = new.as_deref().or(hooks.as_deref()).unwrap_or_default();
     let (was, is) = (others(hooks.as_deref().unwrap_or_default()), others(now));
     let moved: Vec<(String, String)> = named.iter().flat_map(|path| codex::moves(path, &was, &is)).collect();
@@ -194,59 +201,85 @@ fn trusted_hooks(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bo
         codex::trust(&config, &trusted, &gone, &moved)
     } else {
         codex::untrust(&config, &before, &moved)
-    };
-    let Ok(config) = config else {
-        return failed(harness, &config_path, "config.toml cannot record the hook's trust");
-    };
-    // Checked before `hooks.json` changes: a hook without its trust would not run, one removed would leave it.
-    if config.is_some() && read_only(&config_path) {
-        return failed(harness, &config_path, "the file is read-only");
     }
-    if let Some(new) = &new
-        && let Err(err) = write(&hooks_path, new)
-    {
-        return failed(harness, &hooks_path, &err.to_string());
+    .map_err(|_| untrustable())?;
+    let files = [(hooks_path, new), (config_path, config)];
+    Ok(Plan {
+        files: files
+            .into_iter()
+            .filter_map(|(path, new)| Some((path, Some(new?))))
+            .collect(),
+        held: holds_ours(hooks.as_deref()),
+    })
+}
+
+/// `harness`'s extension in the extension dir `dir`.
+fn extension(harness: Harness, dir: &Path, on: bool) -> Result<Plan, String> {
+    let path = dir.join(ext::FILE);
+    let current = read(&path).map_err(|err| unreadable(&path, &err))?;
+    if current.as_deref().is_some_and(|text| !ext::is_ours(text)) {
+        return Err(refused(&path, "there is not zookeepr's"));
     }
-    if let Some(text) = config
-        && let Err(err) = write(&config_path, &text)
-    {
-        return failed(harness, &config_path, &err.to_string());
-    }
-    match (on, new.is_some()) {
-        (true, true) => Done::Installed,
-        (true, false) => Done::Kept,
-        (false, true) => Done::Removed,
-        (false, false) => Done::Absent,
+    let text = on.then(|| ext::text(harness));
+    Ok(Plan {
+        held: current.is_some(),
+        files: if current == text {
+            Vec::new()
+        } else {
+            vec![(path, text)]
+        },
+    })
+}
+
+/// What `harness`'s hook in `dir`, which Codex's trust names as `names` do, needs to be there (`on`) or gone. Checked
+/// as a whole before anything is written: a hook without its trust would not run, one removed would leave it.
+fn plan(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bool) -> Result<Plan, String> {
+    let plan = match harness.spec().hook {
+        Some((Hook::SettingsJson, _)) => settings_json(harness, dir, os, on),
+        Some((Hook::TrustedHooksJson, _)) => trusted_hooks(harness, dir, names, os, on),
+        Some((Hook::Extension, _)) => extension(harness, dir, on),
+        None => Ok(Plan {
+            files: Vec::new(),
+            held: false,
+        }),
+    }?;
+    match plan.files.iter().find(|(path, new)| new.is_some() && read_only(path)) {
+        Some((path, _)) => Err(refused(path, "is read-only")),
+        None => Ok(plan),
     }
 }
 
-/// `harness`'s extension in the extension dir `dir`, made when the harness's agent dir (its parent) exists.
-fn extension(harness: Harness, dir: &Path, on: bool) -> Done {
-    let path = dir.join(ext::FILE);
-    let current = match read(&path) {
-        Ok(current) => current,
-        Err(err) => return failed(harness, &path, &err.to_string()),
-    };
-    if current.as_deref().is_some_and(|text| !ext::is_ours(text)) {
-        return failed(harness, &path, "a file of that name is not ours");
+/// Writes what `plan` says for `harness`'s hook in `dir`.
+fn carry_out(harness: Harness, dir: &Path, plan: Result<Plan, String>, on: bool) -> Done {
+    let written = plan.and_then(|plan| {
+        for (path, new) in &plan.files {
+            match new {
+                Some(text) => write(path, text),
+                None => fs::remove_file(path),
+            }
+            .map_err(|err| refused(path, &format!("cannot be changed: {err}")))?;
+        }
+        Ok(!plan.files.is_empty())
+    });
+    match (written, on) {
+        (Ok(true), true) => Done::Installed,
+        (Ok(false), true) => Done::Kept,
+        (Ok(true), false) => Done::Removed,
+        (Ok(false), false) => Done::Absent,
+        (Err(why), _) => {
+            tracing::warn!(harness = harness.key(), dir = %dir.display(), "session hook not changed: {why}");
+            Done::Failed(why)
+        }
     }
-    if !on {
-        return match current {
-            Some(_) => match fs::remove_file(&path) {
-                Ok(()) => Done::Removed,
-                Err(err) => failed(harness, &path, &err.to_string()),
-            },
-            None => Done::Absent,
-        };
-    }
-    let text = ext::text(harness);
-    if current.as_deref() == Some(text.as_str()) {
-        return Done::Kept;
-    }
-    match fs::create_dir_all(dir).and_then(|()| write(&path, &text)) {
-        Ok(()) => Done::Installed,
-        Err(err) => failed(harness, &path, &err.to_string()),
-    }
+}
+
+/// The file in the config dir `dir` that a hook installed as `hook` is in.
+fn hook_file(hook: Hook, dir: &Path) -> PathBuf {
+    dir.join(match hook {
+        Hook::SettingsJson => "settings.json",
+        Hook::TrustedHooksJson => "hooks.json",
+        Hook::Extension => ext::FILE,
+    })
 }
 
 /// Whether `harness`'s hook file in `dir` holds our entry: removing it there would change the file, or (an unread
@@ -255,12 +288,7 @@ fn holds(harness: Harness, dir: &Path) -> bool {
     let Some((hook, _)) = harness.spec().hook else {
         return false;
     };
-    let path = dir.join(match hook {
-        Hook::SettingsJson => "settings.json",
-        Hook::TrustedHooksJson => "hooks.json",
-        Hook::Extension => ext::FILE,
-    });
-    match read(&path) {
+    match read(&hook_file(hook, dir)) {
         Ok(None) => false,
         Ok(Some(text)) if hook == Hook::Extension => ext::is_of(&text, harness),
         Ok(Some(text)) => match uninstall(&text) {
@@ -271,54 +299,75 @@ fn holds(harness: Harness, dir: &Path) -> bool {
     }
 }
 
-/// Installs our session hooks in every harness of `roots` on `os` whose config dir exists; returns what happened
-/// to each harness with a hook.
-pub fn install_all(roots: &Roots, os: Os) -> Vec<Synced> {
-    let agent_dir = |dir: &Path| dir.parent().is_some_and(Path::is_dir);
-    owners::dirs(roots)
+/// The name Codex gives its home `dir` of `roots` in the trust of a hook installed there.
+fn codex_name(roots: &Roots, dir: &Path) -> PathBuf {
+    if roots.codex_canonical {
+        canonical(dir)
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+/// `harness`'s hook in `roots` as it is on disk, and its file; writes nothing. `None`: none belongs there.
+pub fn inspect(roots: &Roots, os: Os, harness: Harness) -> Option<(HookPart, PathBuf)> {
+    let (hook, dir) = harness.spec().hook?;
+    let dir = dir(roots)?;
+    let part = match plan(harness, dir, &[codex_name(roots, dir)], os, true) {
+        Ok(plan) if plan.files.is_empty() => HookPart::Current,
+        Ok(plan) if plan.held => HookPart::Outdated,
+        Ok(_) => HookPart::Missing,
+        Err(why) => HookPart::Failed {
+            why,
+            ours: holds(harness, dir),
+        },
+    };
+    Some((part, hook_file(hook, dir)))
+}
+
+/// Installs our session hooks of `harnesses` in `roots` on `os`, making a config dir its harness has not made yet;
+/// returns what happened to each with a hook.
+fn install_all(roots: &Roots, os: Os, harnesses: &[Harness]) -> Vec<Synced> {
+    dirs_of(roots, harnesses)
         .into_iter()
         .map(|(harness, dir)| {
-            let done = match harness.spec().hook {
-                Some((Hook::SettingsJson, _)) if dir.is_dir() => settings_json(harness, &dir, os, true),
-                Some((Hook::TrustedHooksJson, _)) if dir.is_dir() => {
-                    let name = if roots.codex_canonical {
-                        canonical(&dir)
-                    } else {
-                        dir.clone()
-                    };
-                    trusted_hooks(harness, &dir, &[name], os, true)
-                }
-                Some((Hook::Extension, _)) if agent_dir(&dir) => extension(harness, &dir, true),
-                _ => Done::Absent,
-            };
+            // First the dir: Codex's trust names it by its canonical path.
+            let made = fs::create_dir_all(&dir).map_err(|err| refused(&dir, &format!("cannot be made: {err}")));
+            let plan = made.and_then(|()| plan(harness, &dir, &[codex_name(roots, &dir)], os, true));
+            let done = carry_out(harness, &dir, plan, true);
             (harness, dir, done)
         })
         .collect()
 }
 
-/// Removes our session hooks from each of `dirs` that holds one, but leaves those in `kept` ([`owners::kept`]) as
-/// they are; returns what happened to each hook found.
-pub fn remove_all(dirs: &[PathBuf], os: Os, kept: &[PathBuf]) -> Vec<Synced> {
-    let remove = |harness: Harness, dir: &Path| match harness.spec().hook {
-        _ if kept.iter().any(|k| k == dir) => Done::Shared,
-        Some((Hook::SettingsJson, _)) => settings_json(harness, dir, os, false),
-        Some((Hook::TrustedHooksJson, _)) => trusted_hooks(harness, dir, &codex_names(dir), os, false),
-        Some((Hook::Extension, _)) => extension(harness, dir, false),
-        None => Done::Absent,
+/// Removes our session hooks of `harnesses` from each of `dirs` that holds one, but leaves those in `kept`
+/// ([`owners::kept`]) as they are; returns what happened to each hook found.
+fn remove_all(dirs: &[PathBuf], os: Os, kept: &[PathBuf], harnesses: &[Harness]) -> Vec<Synced> {
+    let remove = |harness: Harness, dir: &Path| {
+        if kept.iter().any(|k| k == dir) {
+            return Done::Shared;
+        }
+        carry_out(harness, dir, plan(harness, dir, &codex_names(dir), os, false), false)
     };
     dirs.iter()
         .flat_map(|dir| {
-            harness::ALL
-                .into_iter()
-                .filter(move |harness| holds(*harness, dir))
-                .map(move |harness| (harness, dir.clone(), remove(harness, dir)))
+            harnesses
+                .iter()
+                .filter(move |harness| holds(**harness, dir))
+                .map(move |harness| (*harness, dir.clone(), remove(*harness, dir)))
         })
         .collect()
 }
 
-/// The config dirs of `roots` the hooks go to.
-fn config_dirs(roots: &Roots) -> Vec<PathBuf> {
-    owners::dirs(roots).into_iter().map(|(_, dir)| dir).collect()
+/// The config dir in `roots` of each of `harnesses` with a hook.
+fn dirs_of(roots: &Roots, harnesses: &[Harness]) -> Vec<(Harness, PathBuf)> {
+    let mut dirs = owners::dirs(roots);
+    dirs.retain(|(harness, _)| harnesses.contains(harness));
+    dirs
+}
+
+/// The config dirs of `roots` the hooks of `harnesses` go to.
+fn config_dirs(roots: &Roots, harnesses: &[Harness]) -> Vec<PathBuf> {
+    dirs_of(roots, harnesses).into_iter().map(|(_, dir)| dir).collect()
 }
 
 /// The records of the instances keeping the shared hook in `registry`, but `mine`'s (`<instance8>`), as an instance
@@ -412,100 +461,67 @@ fn lock(registry: &Path) -> Option<fs::File> {
         .ok()
 }
 
-/// Installs (`on`) or removes the hooks of an instance (`instance` its home, `instance8` its hash) whose config
-/// dirs are `roots`. An isolated one (`real` `None`) touches only those. One using the real home records every dir
-/// it keeps the hook in, an earlier start's while the hook is still there, and removes from the recorded, current
-/// and default dirs, leaving what another live instance keeps; a dir it could not change stays recorded for the
-/// next removal. It holds the registry's [`lock`] from its record change through its hook edits, so an opt-out
-/// never removes an entry another instance registered for and kept meanwhile.
-pub fn sync_instance(
+/// Of the config dirs of `roots`, those another live instance than `mine` keeps the shared hook in.
+pub fn kept_elsewhere(roots: &Roots, real: &RealHome, mine: &str) -> Vec<PathBuf> {
+    let dirs = config_dirs(roots, &harness::ALL);
+    owners::kept(&records(&real.registry, mine, &dirs), &|home| home.exists())
+}
+
+/// Installs the hooks of `harnesses` for an instance (`instance` its home, `instance8` its hash) whose config dirs
+/// are `roots`. An isolated one (`real` `None`) records nothing. One using the real home records every dir it keeps
+/// a hook in, an earlier start's while the hook is still there, and holds the registry's [`lock`] from its record
+/// change through its hook edits, so another one's removal never takes an entry this one registered for meanwhile.
+pub fn install_hooks(
     roots: &Roots,
     real: Option<&RealHome>,
     (instance, instance8): (&Path, &str),
     os: Os,
-    on: bool,
+    harnesses: &[Harness],
 ) -> Vec<Synced> {
-    let current = config_dirs(roots);
-    let Some(RealHome { registry, defaults }) = real else {
-        return if on {
-            install_all(roots, os)
-        } else {
-            remove_all(&current, os, &[])
-        };
+    let Some(RealHome { registry, .. }) = real else {
+        return install_all(roots, os, harnesses);
     };
     let _held = lock(registry);
     let mut earlier = recorded(registry, instance8);
-    if on {
-        earlier.retain(|dir| harness::ALL.into_iter().any(|harness| holds(harness, dir)));
-        let dirs = owners::union(&[&current, &earlier]);
-        set_record(registry, instance8, Some(&Record::new(instance, dirs)));
-        return install_all(roots, os);
-    }
-    let dirs = owners::union(&[&current, &earlier, &config_dirs(defaults)]);
+    earlier.retain(|dir| harness::ALL.into_iter().any(|harness| holds(harness, dir)));
+    let dirs = owners::union(&[&config_dirs(roots, harnesses), &earlier]);
+    set_record(registry, instance8, Some(&Record::new(instance, dirs)));
+    install_all(roots, os, harnesses)
+}
+
+/// Removes the hooks of `harnesses` of an instance, as [`install_hooks`] names it. An isolated one touches only its
+/// own dirs. One using the real home removes from the recorded, current and default dirs, leaving what another live
+/// instance keeps; its record keeps the dirs of its other harnesses, and one it could not change for the next removal.
+pub fn remove_hooks(
+    roots: &Roots,
+    real: Option<&RealHome>,
+    (instance, instance8): (&Path, &str),
+    os: Os,
+    harnesses: &[Harness],
+) -> Vec<Synced> {
+    let current = config_dirs(roots, harnesses);
+    let Some(RealHome { registry, defaults }) = real else {
+        return remove_all(&current, os, &[], harnesses);
+    };
+    let _held = lock(registry);
+    let earlier = recorded(registry, instance8);
+    let dirs = owners::union(&[&current, &earlier, &config_dirs(defaults, harnesses)]);
     let kept = owners::kept(&records(registry, instance8, &dirs), &|home| home.exists());
-    let done = remove_all(&dirs, os, &kept);
-    let left: Vec<PathBuf> = done
+    let done = remove_all(&dirs, os, &kept, harnesses);
+    let still_ours = |dir: &PathBuf| {
+        let mut rest = harness::ALL.into_iter().filter(|harness| !harnesses.contains(harness));
+        rest.any(|harness| holds(harness, dir))
+    };
+    let failed: Vec<PathBuf> = done
         .iter()
-        .filter(|(_, _, done)| *done == Done::Failed)
+        .filter(|(_, _, done)| matches!(done, Done::Failed(_)))
         .map(|(_, dir, _)| dir.clone())
         .collect();
-    let record = (!left.is_empty()).then(|| Record::new(instance, owners::union(&[&left])));
+    let others: Vec<PathBuf> = earlier.into_iter().filter(still_ours).collect();
+    let left = owners::union(&[&failed, &others]);
+    let record = (!left.is_empty()).then(|| Record::new(instance, left));
     set_record(registry, instance8, record.as_ref());
     done
-}
-
-/// Runs `zookeepr agent hooks remove` ([`super::REMOVE_ARGV`]): removes the current instance's session hooks
-/// ([`sync_instance`], with its `core serve`'s login environment and isolation), prints what it changed, could not
-/// change or left, and where, and returns the exit code of [`super::removal_report`]. A running core with
-/// `harness_hooks` on puts them back, so the uninstall stops the cores first.
-pub fn remove_now() -> i32 {
-    let layout = match crate::layout::resolve_current() {
-        Ok(layout) => layout,
-        Err(err) => {
-            eprintln!("zookeepr agent hooks remove: {err}");
-            return 1;
-        }
-    };
-    let isolated = layout.home.clone().filter(|_| !layout.real_home);
-    // The daemon's own choice of home (`daemon_info`).
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute());
-    let home = match (home, &isolated) {
-        (Some(home), _) => home,
-        (None, Some(isolated)) => isolated.clone(),
-        (None, None) => {
-            eprintln!("zookeepr agent hooks remove: neither HOME nor USERPROFILE is an absolute path");
-            return 1;
-        }
-    };
-    // An isolated instance's dirs do not depend on the login environment.
-    let probe = isolated.is_none().then(Probe::detect);
-    let real = isolated.is_none().then(|| real_home(&home, probe.as_ref()));
-    let instance = layout.home.clone().unwrap_or_else(|| layout.state.clone());
-    let done = sync_instance(
-        &login_roots(isolated.as_deref(), &home, probe.as_ref()),
-        real.as_ref(),
-        (&instance, &layout.instance8),
-        Os::HOST,
-        false,
-    );
-    let (text, code) = super::removal_report(&done);
-    print!("{text}");
-    code
-}
-
-/// Whether the one-time notice was shown in the instance whose state dir is `state`.
-pub fn noticed(state: &Path) -> bool {
-    state.join("harness-hooks-noticed").exists()
-}
-
-/// Records that the one-time notice was shown.
-pub fn set_noticed(state: &Path) {
-    if let Err(err) = fs::write(state.join("harness-hooks-noticed"), "") {
-        tracing::warn!(%err, "cannot record the session hook notice");
-    }
 }
 
 #[cfg(test)]

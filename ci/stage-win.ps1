@@ -19,8 +19,20 @@ Need (Join-Path $conpty 'conpty.dll') 'run `just fetch`'
 Need (Join-Path $conpty 'x64\OpenConsole.exe') 'run `just fetch`'
 Need $linux 'run `just win` from WSL (it builds and stages the musl zookeepr)'
 
-# A running dev copy locks its exe; stop only processes started from the staging directory.
-Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dest, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force
+# A running dev copy locks its files; stop only processes started from the staging directory (its core runs from the
+# dev home and keeps its terminals).
+Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$dest\", [StringComparison]::OrdinalIgnoreCase) } |
+    Stop-Process -Force -PassThru | Wait-Process -Timeout 30
+# Windows releases an exe a moment after its process is gone.
+foreach ($exe in 'zookeepr-app.exe', 'zookeepr.exe' | ForEach-Object { Join-Path $dest $_ } | Where-Object { Test-Path $_ }) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ($true) {
+        try { [IO.File]::Open($exe, 'Open', 'ReadWrite', 'None').Close(); break } catch {
+            if ([DateTime]::UtcNow -gt $deadline) { throw }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+}
 
 New-Item -ItemType Directory -Force (Join-Path $dest 'conpty\x64'), (Join-Path $dest 'linux') | Out-Null
 Copy-Item -Force (Join-Path $release 'zookeepr-app.exe') $dest

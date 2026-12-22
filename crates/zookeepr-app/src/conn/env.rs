@@ -26,7 +26,7 @@ use zookeepr_proto::msg::{
     TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
-use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
+use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
@@ -35,6 +35,7 @@ use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
@@ -70,6 +71,7 @@ mod kept;
 mod lenient;
 mod projects;
 mod refusal;
+mod setup;
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,8 +164,8 @@ enum Pending {
     CoreStatus,
     /// `core.resume_all`: its terminals come back as they are listed again.
     ResumeAll,
-    /// `skill.*` of the Agent skills page, answered as [`Update::Skill`].
-    Skill(SkillCall),
+    /// A request about the agents' setup, answered as [`Update::Setup`].
+    Setup(SetupCall),
     /// `usage.refresh {}` (a long operation), answered as [`Update::Usage`].
     UsageRefresh,
     /// `terminal.put_file` of an image pasted into `terminal`, answered as [`Update::FilePut`].
@@ -174,27 +176,6 @@ enum Pending {
     Errors,
     /// The named method, whose result is not used.
     Fire(&'static str),
-}
-
-/// A `skill.*` request of the Agent skills page (D47).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SkillCall {
-    /// `skill.status {}`.
-    Status,
-    /// `skill.install {target}`: Install and Update.
-    Install(SkillTarget),
-    /// `skill.remove {target}`.
-    Remove(SkillTarget),
-}
-
-impl SkillCall {
-    /// The target a write names; none for a status read.
-    pub const fn target(self) -> Option<SkillTarget> {
-        match self {
-            SkillCall::Status => None,
-            SkillCall::Install(target) | SkillCall::Remove(target) => Some(target),
-        }
-    }
 }
 
 /// What changed, for the root view.
@@ -311,10 +292,10 @@ pub enum Update {
         code: ErrorCode,
         message: String,
     },
-    /// `skill.*` `call` ended: the targets' states, or why not.
-    Skill {
-        call: SkillCall,
-        result: Result<SkillStatus, String>,
+    /// `call` ended: what is set up, or why not; also when the link ended before the answer.
+    Setup {
+        call: SetupCall,
+        result: Result<SetupStatus, String>,
     },
     /// The image pasted into `terminal` was written on its machine (the path), or not (why); also when the link
     /// ended before the answer.
@@ -328,10 +309,6 @@ pub enum Update {
     Errors(Vec<KeptError>),
     /// `zookeepr errors --clear` ran in this environment: the app's own errors go too.
     ErrorsCleared,
-}
-
-fn skill_params(target: SkillTarget) -> Value {
-    serde_json::to_value(SkillParams { target: Some(target) }).unwrap_or(Value::Null)
 }
 
 /// One environment's connection.
@@ -380,6 +357,8 @@ pub struct EnvConn {
     pub display: Display,
     /// The core's usage readings (M4.U2).
     pub usage: UsageStore,
+    /// What the core told of its agents' setup on this connection.
+    setup: Option<SetupStatus>,
 }
 
 impl EnvConn {
@@ -412,6 +391,7 @@ impl EnvConn {
             settings,
             display,
             usage: UsageStore::default(),
+            setup: None,
         }
     }
 
@@ -679,17 +659,6 @@ impl EnvConn {
             .then_some(request)
     }
 
-    /// `skill.status {}`, `skill.install {target}` or `skill.remove {target}`; the answer comes as
-    /// [`Update::Skill`]. False (nothing sent) without a live connection.
-    pub fn skill(&mut self, call: SkillCall) -> bool {
-        let (method, params) = match call {
-            SkillCall::Status => (SKILL_STATUS, json!({})),
-            SkillCall::Install(target) => (SKILL_INSTALL, skill_params(target)),
-            SkillCall::Remove(target) => (SKILL_REMOVE, skill_params(target)),
-        };
-        self.live_request(method, params, Pending::Skill(call))
-    }
-
     /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.
     pub fn usage_refresh(&mut self) -> bool {
         self.live_request(USAGE_REFRESH, json!({}), Pending::UsageRefresh)
@@ -832,8 +801,6 @@ pub(crate) fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
 mod request_tests;
 #[cfg(test)]
 mod resume_tests;
-#[cfg(test)]
-mod skill_tests;
 #[cfg(test)]
 mod skip_tests;
 #[cfg(test)]

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 use zookeepr::agent::hooks::owners;
+use zookeepr::agent::setup;
 use zookeepr::core::startup::{CORE_VERSION, CoreRecord};
 use zookeepr::errors::Files;
 use zookeepr::ipc::holder;
@@ -120,6 +121,11 @@ fn next_write(file: StateFile, old: &[u8]) -> Vec<u8> {
             let record = owners::other(old, &[], &dir.0).expect("a record");
             assert!(!owners::newer(old), "not read as this build's");
             serde_json::to_vec(&record).unwrap()
+        }
+        StateFile::Setup => {
+            let path = dir.put(setup::FILE, old);
+            let loaded = load::<setup::Record>(&Env::system(), &path, &setup::SCHEMA).unwrap();
+            to_bytes(&loaded.value.expect("what is set up")).unwrap()
         }
         StateFile::Holder => {
             let record: holder::Record = serde_json::from_slice(old).unwrap();

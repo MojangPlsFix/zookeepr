@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Poll, Waker};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
@@ -28,9 +28,9 @@ const BUILD: &str = env!("CARGO_PKG_VERSION");
 const PAUSE: Duration = Duration::from_secs(1);
 /// How long the end of the process, or a panic, waits for a write under way.
 const PATIENCE: Duration = Duration::from_millis(500);
-/// The longest wait for another process's change, which takes milliseconds.
-const LOCK_WAIT: Duration = Duration::from_secs(2);
-const LOCK_POLL: Duration = Duration::from_millis(5);
+/// Tries for `errors.lock`: another process's change takes milliseconds, on a busy disk seconds.
+const LOCK_TRIES: u32 = 1000;
+const LOCK_POLL: Duration = Duration::from_millis(10);
 
 /// `app-errors.json` in one state dir. The app and `zookeepr errors --clear` both change it, so each change is a read
 /// and an atomic write under `errors.lock`.
@@ -55,15 +55,14 @@ impl Files {
             .create(true)
             .truncate(false)
             .open(self.dir.join(LOCK_FILE))?;
-        let start = Instant::now();
-        loop {
+        for _ in 0..LOCK_TRIES {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
-                Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => thread::sleep(LOCK_POLL),
-                Err(TryLockError::WouldBlock) => return Err(io::ErrorKind::TimedOut.into()),
+                Err(TryLockError::WouldBlock) => thread::sleep(LOCK_POLL),
                 Err(TryLockError::Error(err)) => return Err(err),
             }
         }
+        Err(io::ErrorKind::TimedOut.into())
     }
 
     /// What the file holds; empty when it cannot be read or a newer build wrote it.

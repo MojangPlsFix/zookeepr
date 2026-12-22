@@ -99,6 +99,7 @@ impl RootView {
         if let Some(notice) = &self.notice {
             term = term.child(self.notice_row(notice, window, cx));
         }
+        term = term.children(self.setup_bar(s, window, cx));
         let visible = s
             .active
             .as_deref()

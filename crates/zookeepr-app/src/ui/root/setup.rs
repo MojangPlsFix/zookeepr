@@ -1,0 +1,195 @@
+//! The agents' setup on the root (User decisions 2026-12-22): reading it when an environment connects, asking `Set up
+//! your agents?` once nothing else is open, the bar that offers what came later, and "Install all" with its summary.
+//! What is offered and how the summary reads is decided in `vm/setup.rs`.
+
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
+};
+use zookeepr_proto::setup::SetupStatus;
+
+use super::{RootView, Session, bar, bar_action};
+use crate::ui::{tabs, test_ids::ui_id, theme};
+use crate::vm::close;
+use crate::vm::rail::NATIVE_ID;
+use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::setup::{self, Env, Known, Offer, Plan, RUNNING, Reply, Run, SetupCall};
+
+/// The rail's environments with what each core told of its setup.
+fn envs_of<'a>(s: &'a Session, cx: &gpui::App) -> Vec<Env<'a>> {
+    let rail = &s.rail.read(cx).model().envs;
+    rail.iter()
+        .map(|env| Env {
+            id: env.id.clone(),
+            name: env.name.clone(),
+            state: env.state,
+            known: s
+                .envs
+                .iter()
+                .find(|conn| conn.spec.id == env.id)
+                .map_or(Known::Nothing, |conn| conn.setup()),
+        })
+        .collect()
+}
+
+impl RootView {
+    fn setup_envs(&self, cx: &gpui::App) -> Vec<Env<'_>> {
+        self.session.as_ref().map_or_else(Vec::new, |s| envs_of(s, cx))
+    }
+
+    /// Sends `call` to environment `id`; false when its core cannot take it.
+    pub(super) fn send_setup(&mut self, id: &str, call: SetupCall) -> bool {
+        let conn = self
+            .session
+            .as_mut()
+            .and_then(|s| s.envs.iter_mut().find(|conn| conn.spec.id == id));
+        conn.is_some_and(|conn| conn.request_setup(call))
+    }
+
+    /// Environment `env` connected: what is set up there is read, window or not. An older core has nothing to offer.
+    pub(super) fn read_setup(&mut self, env: usize) {
+        if let Some(conn) = self.session.as_mut().map(|s| &mut s.envs[env])
+            && conn.sets_up()
+        {
+            conn.request_setup(SetupCall::Status);
+        }
+    }
+
+    /// `call` of environment `env` ended: the page and a running "Install all" follow.
+    pub(super) fn setup_answered(
+        &mut self,
+        env: usize,
+        call: &SetupCall,
+        result: &Result<SetupStatus, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
+            return;
+        };
+        self.page_answered(env, call, result, cx);
+        let answer = result.as_ref().map_err(String::as_str);
+        if let Some(run) = &mut self.setup_run
+            && run.answered(&id, call, answer)
+        {
+            self.finish_run(cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks the question when it is due: once connected cores have told, with a window, and with nothing else open.
+    pub(super) fn ask_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let busy = self.window.is_none()
+            || self.palette.is_some()
+            || self.dialog.is_some()
+            || self.page_open()
+            || self.edit_modal().is_some()
+            || self.usage.is_some();
+        if busy || self.setup_run.is_some() {
+            return;
+        }
+        if let Some(Offer::Question { hooks }) = setup::offer(&self.setup_envs(cx), NATIVE_ID) {
+            self.open_dialog(setup::question(hooks), window, cx);
+        }
+    }
+
+    /// Whether the open dialog is the question. It belongs to no environment, so showing another one leaves it open.
+    pub(super) fn asks_setup(&self, cx: &gpui::App) -> bool {
+        self.dialog(cx)
+            .is_some_and(|dialog| matches!(dialog.action, close::Action::Agents(_)))
+    }
+
+    /// The user's answer to the question, for every environment connected now ([`Plan::All`]), or to the bar, for what
+    /// it offered.
+    pub(super) fn setup_reply(&mut self, reply: Reply, plan: Plan, window: &mut Window, cx: &mut Context<Self>) {
+        match reply {
+            Reply::InstallAll => self.run_setup(plan, cx),
+            Reply::Choose => self.open_skills(window, cx),
+            Reply::NotNow => {
+                for env in setup::declined(&self.setup_envs(cx), &plan) {
+                    self.send_setup(&env, SetupCall::Answer { choose: false });
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// `agents.install_all`, the page's `Install all` and the question's: one at a time.
+    pub(super) fn run_setup(&mut self, plan: Plan, cx: &mut Context<Self>) {
+        if self.setup_run.is_some() {
+            return;
+        }
+        let (mut run, calls) = Run::start(&self.setup_envs(cx), &plan);
+        for (env, call) in calls {
+            if !self.send_setup(&env, call.clone()) {
+                run.answered(&env, &call, Err("not connected"));
+            }
+        }
+        self.setup_run = Some(run);
+        self.show_run(None, cx);
+        self.finish_run(cx);
+        cx.notify();
+    }
+
+    /// Once every environment answered, the summary replaces the progress.
+    fn finish_run(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = self.setup_run.take_if(|run| run.ended()) {
+            self.show_run(Some(&run), cx);
+        }
+    }
+
+    /// A running "Install all" (`None`) or what an ended one did: on the open page, else in the notice bar.
+    fn show_run(&mut self, ended: Option<&Run>, cx: &mut Context<Self>) {
+        if let Some(view) = self.skills.clone() {
+            view.update(cx, |view, cx| {
+                view.update_page(cx, |page| page.ran(ended.map(Run::summary)))
+            });
+            // The bar may still say that it runs, from before the page opened.
+            if self.notice.as_ref().is_some_and(|notice| notice.text == RUNNING) {
+                self.notice = None;
+            }
+            return;
+        }
+        self.notice = Some(match ended {
+            None => Notice::new(NoticeKind::Progress, RUNNING.to_owned()),
+            Some(run) if run.has_failed() => Notice::new(NoticeKind::Error, run.summary()),
+            Some(run) => Notice::new(NoticeKind::Info, run.summary()),
+        });
+    }
+
+    /// Whether an "Install all" runs.
+    pub(super) fn setup_runs(&self) -> bool {
+        self.setup_run.is_some()
+    }
+
+    /// The bar that offers what appeared after the first answer (`term.setup`).
+    pub(super) fn setup_bar(&self, s: &Session, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(Offer::Bar(text)) = setup::offer(&envs_of(s, cx), NATIVE_ID) else {
+            return None;
+        };
+        let actions = Reply::ALL.map(|reply| {
+            bar_action(
+                format!("term.setup.action:{}", reply.label()),
+                reply.label().to_owned(),
+                cx.listener(move |this, _, window, cx| {
+                    let plan = Plan::Offered(setup::offered(&this.setup_envs(cx)));
+                    this.setup_reply(reply, plan, window, cx);
+                }),
+            )
+        });
+        let whole = text.clone();
+        let line = div()
+            .id("term.setup.text")
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(theme::FG)
+            .child(text)
+            .tooltip(move |_, cx| tabs::tooltip(&whole, cx));
+        Some(ui_id(bar(window).child(line).children(actions), "term.setup").into_any_element())
+    }
+
+    /// What is offered and whether an "Install all" runs, for tests and the e2e control channel.
+    pub fn setup_offer(&self, cx: &gpui::App) -> Option<Offer> {
+        setup::offer(&self.setup_envs(cx), NATIVE_ID)
+    }
+}

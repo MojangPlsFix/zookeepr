@@ -110,6 +110,7 @@ impl RootView {
         }
         self.push_views(window, cx);
         self.finish_toast_jump(window, cx);
+        self.ask_setup(window, cx);
     }
 
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
@@ -200,8 +201,10 @@ impl RootView {
                 s.envs[env].resync(grid);
                 self.push_hidden_views();
                 self.send_app_errors(Some(env));
+                self.read_setup(env);
                 self.refresh_rail(cx);
             }
+            Update::Setup { call, result } => self.setup_answered(env, &call, &result, cx),
             // The rail's environments are what the sessions (toasts, Attention, the title count) list, with or
             // without a window: a login start has none yet (AC-NOTIF-08).
             Update::Terminals => {

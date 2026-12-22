@@ -18,6 +18,7 @@ use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
 use crate::vm::session::Target;
+use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Harness, Move, PendingTab, StripInput, TabInput};
 
 impl RootView {
@@ -367,7 +368,7 @@ impl RootView {
                     view.update(cx, |v, cx| v.paste_confirmed(text, cx));
                 }
             }
-            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) => {}
+            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) | Action::Agents(_) => {}
         }
     }
 
@@ -395,8 +396,10 @@ impl RootView {
             let action = view.dialog().action_for(resolution, view.state().checked());
             this.close_dialog(cx);
             this.restore_invoker(window, cx);
-            if let Some(action) = action {
-                this.perform(action, &env, cx);
+            match action {
+                Some(Action::Agents(reply)) => this.setup_reply(reply, Plan::All, window, cx),
+                Some(action) => this.perform(action, &env, cx),
+                None => {}
             }
             cx.notify();
         })

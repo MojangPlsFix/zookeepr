@@ -423,6 +423,48 @@ fn error_methods_decode() {
 }
 
 #[test]
+fn setup_methods_decode_their_harness_and_answer() {
+    use zookeepr_proto::setup::Answer;
+
+    use crate::agent::harness::Harness as Agent;
+    use crate::core::dispatch::SetupOp;
+
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let setup = |id, op| Action::Setup { id, op };
+    assert_eq!(h.request(2, "setup.status", json!({})), setup(2, SetupOp::Status));
+    assert_eq!(
+        h.request(3, "setup.install", json!({})),
+        setup(3, SetupOp::Install(None))
+    );
+    assert_eq!(
+        h.request(4, "setup.install", json!({"harnesses":["codex"]})),
+        setup(4, SetupOp::Install(Some(vec![Agent::Codex])))
+    );
+    assert_eq!(
+        h.request(5, "setup.remove", json!({"harness":"pi"})),
+        setup(5, SetupOp::Remove(Agent::Pi))
+    );
+    assert_eq!(
+        h.request(6, "setup.answer", json!({"answer":"choose"})),
+        setup(6, SetupOp::Answer(Answer::Choose))
+    );
+    for (m, p) in [
+        ("setup.install", json!({"harnesses":["codex","gemini"]})),
+        ("setup.remove", json!({"harness":"gemini"})),
+        ("setup.remove", json!({})),
+        ("setup.answer", json!({"answer":"later"})),
+        ("setup.answer", json!({})),
+    ] {
+        assert_eq!(
+            err(&h.request(7, m, p.clone()), 7).code,
+            ErrorCode::BadRequest,
+            "{m} {p}"
+        );
+    }
+}
+
+#[test]
 fn skill_methods_decode_their_target() {
     use zookeepr_proto::skill::SkillTarget::{Agents, Claude};
 

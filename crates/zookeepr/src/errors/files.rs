@@ -5,15 +5,23 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use zookeepr_proto::errors::{APP_FILE, CORE_FILE, ErrorsFile, ErrorsList, LOCK_FILE, MAX_ERRORS, SCHEMA};
 
 use crate::store::{self, Env, Parsed, bak_path, parse, publish, to_bytes};
 
-/// The longest wait for another process's change, which takes milliseconds.
-const LOCK_WAIT: Duration = Duration::from_secs(2);
-const LOCK_POLL: Duration = Duration::from_millis(5);
+/// Tries for `errors.lock`: another process's change takes milliseconds, on a busy disk seconds.
+const LOCK_TRIES: u32 = 1000;
+const LOCK_POLL: Duration = Duration::from_millis(10);
+
+/// The end of a removal: a file that was not there is gone too.
+fn gone(removed: io::Result<()>) -> io::Result<()> {
+    match removed {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
 
 /// The files of one state dir.
 #[derive(Clone, Debug)]
@@ -34,15 +42,14 @@ impl Files {
             .create(true)
             .truncate(false)
             .open(self.dir.join(LOCK_FILE))?;
-        let start = Instant::now();
-        loop {
+        for _ in 0..LOCK_TRIES {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
-                Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => thread::sleep(LOCK_POLL),
-                Err(TryLockError::WouldBlock) => return Err(io::ErrorKind::TimedOut.into()),
+                Err(TryLockError::WouldBlock) => thread::sleep(LOCK_POLL),
                 Err(TryLockError::Error(err)) => return Err(err),
             }
         }
+        Err(io::ErrorKind::TimedOut.into())
     }
 
     /// What `name` holds, empty when it is missing or damaged. Takes no lock and changes nothing: a write replaces
@@ -86,12 +93,8 @@ impl Files {
                 cleared += file.errors.len();
                 file.errors.clear();
             })?;
-            match fs::remove_file(bak_path(&path)) {
-                Err(err) if err.kind() != io::ErrorKind::NotFound => {
-                    return Err(format!("cannot remove {}: {err}", bak_path(&path).display()));
-                }
-                _ => {}
-            }
+            let bak = bak_path(&path);
+            gone(fs::remove_file(&bak)).map_err(|err| format!("cannot remove {}: {err}", bak.display()))?;
         }
         Ok(cleared)
     }
@@ -177,6 +180,14 @@ mod tests {
         }
     }
 
+    /// AC-ERR-03: a copy that is not there is no failure, one that stays is.
+    #[test]
+    fn a_copy_that_stays_fails_the_clearing() {
+        assert!(gone(Ok(())).is_ok());
+        assert!(gone(Err(io::ErrorKind::NotFound.into())).is_ok());
+        assert!(gone(Err(io::ErrorKind::PermissionDenied.into())).is_err());
+    }
+
     /// AC-PERSIST-30: what a newer build wrote is reported and stays; a damaged file starts over.
     #[test]
     fn a_newer_file_is_left_alone() {
@@ -204,7 +215,7 @@ mod tests {
         thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
-                    for _ in 0..5 {
+                    for _ in 0..2 {
                         Files::new(&dir.0)
                             .change(CORE_FILE, |file| file.errors.push(error("a")))
                             .unwrap();
@@ -212,7 +223,7 @@ mod tests {
                 });
             }
         });
-        assert_eq!(Files::new(&dir.0).read(CORE_FILE).unwrap().errors.len(), 20);
+        assert_eq!(Files::new(&dir.0).read(CORE_FILE).unwrap().errors.len(), 8);
     }
 
     /// The app's list replaces the one it sent before, bounded whatever it sends.

@@ -35,7 +35,8 @@ use zookeepr_proto::msg::{
     TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
 use zookeepr_proto::notify::{NOTIFY, Notify};
-use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillTarget};
+use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
+use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
     TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
 };
@@ -64,6 +65,7 @@ mod known;
 mod long;
 mod replies;
 mod report;
+mod setup;
 mod term_update;
 mod usage;
 mod workspace;
@@ -71,6 +73,7 @@ pub use admission::Admission;
 pub use errors::ErrorsOp;
 pub use long::LongOp;
 pub use replies::*;
+pub use setup::SetupOp;
 pub use term_update::*;
 pub use usage::UsageOp;
 pub use workspace::*;
@@ -176,6 +179,10 @@ pub enum Method {
     SkillStatus,
     SkillInstall,
     SkillRemove,
+    SetupStatus,
+    SetupInstall,
+    SetupRemove,
+    SetupAnswer,
     AgentSpawn,
     AgentMarkUnread,
     AgentList,
@@ -195,7 +202,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 56] = [
+pub const METHODS: [(&str, Method); 60] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -236,6 +243,10 @@ pub const METHODS: [(&str, Method); 56] = [
     (SKILL_STATUS, Method::SkillStatus),
     (SKILL_INSTALL, Method::SkillInstall),
     (SKILL_REMOVE, Method::SkillRemove),
+    (SETUP_STATUS, Method::SetupStatus),
+    (SETUP_INSTALL, Method::SetupInstall),
+    (SETUP_REMOVE, Method::SetupRemove),
+    (SETUP_ANSWER, Method::SetupAnswer),
     (AGENT_SPAWN, Method::AgentSpawn),
     (AGENT_MARK_UNREAD, Method::AgentMarkUnread),
     (AGENT_LIST, Method::AgentList),
@@ -487,6 +498,11 @@ pub enum Action {
     Skill {
         id: u64,
         op: SkillOp,
+    },
+    /// The same for an agent's whole setup.
+    Setup {
+        id: u64,
+        op: SetupOp,
     },
     /// Answer request `id` with the wire `status`: `status` with `caller.worktree`/`caller.project` resolved from
     /// `caller` (its terminal's worktree, else its cwd) and `ops` listed.
@@ -767,19 +783,15 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             id: req.id,
             op: SkillOp::Status,
         },
-        Method::SkillInstall => skill(req, SkillOp::Install),
-        Method::SkillRemove => skill(req, SkillOp::Remove),
-    }
-}
-
-/// A `skill.install|remove` request: its target, or both when omitted; any other target is a `bad_request`.
-fn skill(req: &Request, op: fn(Option<SkillTarget>) -> SkillOp) -> Action {
-    match req.params::<SkillParams>().and_then(known::skill) {
-        Ok(params) => Action::Skill {
+        Method::SkillInstall => setup::skill(req, SkillOp::Install),
+        Method::SkillRemove => setup::skill(req, SkillOp::Remove),
+        Method::SetupStatus => Action::Setup {
             id: req.id,
-            op: op(params.target),
+            op: SetupOp::Status,
         },
-        Err(err) => send(req.id, Err(err)),
+        Method::SetupInstall => setup::install(req),
+        Method::SetupRemove => setup::remove(req),
+        Method::SetupAnswer => setup::answer(req),
     }
 }
 

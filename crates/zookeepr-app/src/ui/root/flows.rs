@@ -3,12 +3,16 @@
 //! tree `Delete`) behind their confirmation dialogs, the core's guards and results in the notice bar
 //! (`term.notice`), and "Open in Explorer" (`worktree.reveal`). The decisions are `vm/remove.rs`'s.
 
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
+};
 
 use super::status::{tab_close_status, tab_harness};
 use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, not_connected, paste, render::banner_glyph};
 use crate::conn::env::Update;
-use crate::ui::{test_ids::ui_id, theme};
+
+use crate::ui::{tabs, test_ids::ui_id, theme};
 use crate::vm::close::{Action, Dialog};
 use crate::vm::projects::tab_worktree;
 use crate::vm::remove::{
@@ -166,7 +170,7 @@ impl RootView {
                 return;
             }
             Action::HideWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
-            Action::CloseTab { .. } | Action::QuitAndStop | Action::Paste { .. } => return,
+            Action::CloseTab { .. } | Action::QuitAndStop | Action::Paste { .. } | Action::Agents(_) => return,
         };
         if selected {
             self.notice = Some(notice);
@@ -379,6 +383,7 @@ impl RootView {
                 )
             })
             .collect();
+        let whole = notice.text.clone();
         let mut row = bar(window);
         if notice.kind == NoticeKind::Error {
             row = row.child(banner_glyph());
@@ -391,11 +396,13 @@ impl RootView {
         ui_id(
             row.child(
                 div()
+                    .id("term.notice.text")
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_color(ink)
-                    .child(notice.text.clone()),
+                    .child(notice.text.clone())
+                    .tooltip(move |_, cx| tabs::tooltip(&whole, cx)),
             )
             .children(actions),
             "term.notice",

@@ -118,7 +118,8 @@ pub const ACTIONS: &[ActionDef] = &[
     def("usage.refresh", "Reload usage", Ctx::Global),
     def("config.open", "Open config", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
-    def("skills.open", "Manage agent skills", Ctx::Global),
+    def("skills.open", "Manage agents", Ctx::Global),
+    def("agents.install_all", "Install all agent setups", Ctx::Global),
     def("errors.open", "Show errors", Ctx::Global),
     def("logs.open", "Open logs folder", Ctx::Global),
     def("core.stop", "Quit and stop all terminals", Ctx::Global),
@@ -174,7 +175,7 @@ pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> boo
         .collect()
 }
 
-/// The settings palette rows `handles` accepts, in order (AC-RAIL-15: `Manage agent skills` joins with its page).
+/// The settings palette rows `handles` accepts, in order (AC-RAIL-15: `Manage agents` joins with its page).
 pub fn settings_items(keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
     SETTINGS
         .iter()
@@ -365,6 +366,6 @@ mod tests {
         for cut in ["Jump", "urgent", "Clear status", "Send next", "Prune", "Recent"] {
             assert!(ACTIONS.iter().all(|a| !a.title.contains(cut)), "{cut}");
         }
-        assert_eq!(find("skills.open").map(|a| a.title), Some("Manage agent skills"));
+        assert_eq!(find("skills.open").map(|a| a.title), Some("Manage agents"));
     }
 }
