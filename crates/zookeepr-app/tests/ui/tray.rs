@@ -83,8 +83,8 @@ impl TrayHome for Home {
 struct CountingFs(Rc<Cell<usize>>);
 
 impl ConfigFs for CountingFs {
-    fn mtime(&self, path: &Path) -> io::Result<Stamp> {
-        StdFs.mtime(path)
+    fn stamp(&self, path: &Path) -> io::Result<Stamp> {
+        StdFs.stamp(path)
     }
 
     fn read(&self, path: &Path) -> io::Result<Option<String>> {
@@ -94,6 +94,10 @@ impl ConfigFs for CountingFs {
 
     fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
         StdFs.create_new(path, contents)
+    }
+
+    fn replace(&self, path: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
+        StdFs.replace(path, read, contents)
     }
 }
 
@@ -435,3 +439,6 @@ fn ac_tray_04_no_tray_host_close_quits() {
         (true.into(), pid.into())
     );
 }
+
+#[path = "tray/config.rs"]
+mod config;

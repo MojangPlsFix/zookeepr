@@ -120,6 +120,7 @@ impl RootView {
             palette: None,
             dialog: None,
             skills: None,
+            settings: None,
             setup_run: None,
             chooser: None,
             search: None,
@@ -129,6 +130,7 @@ impl RootView {
             search_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,
+            config_notice: Default::default(),
             _config: observer,
             _key_layout: key_layout,
             font,
@@ -150,17 +152,23 @@ impl RootView {
     }
 
     /// Connects to `envs` (the native environment first) and from then on fills the slots from them. `settings`
-    /// is pushed to every core (`core.settings`).
-    pub fn connect(&mut self, envs: Vec<EnvSpec>, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
+    /// is pushed to every core (`core.settings`); `None` leaves the cores theirs.
+    pub fn connect(
+        &mut self,
+        envs: Vec<EnvSpec>,
+        settings: impl Into<Option<Settings>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let chrome = titlebar::chrome(window, cx);
-        self.start_session(envs, settings, chrome, cx);
+        self.start_session(envs, settings.into(), chrome, cx);
         self.bind_window(window, cx);
         // A cached snapshot's tabs show before the core answers.
         self.refresh_tabs(window, cx);
     }
 
     /// [`RootView::connect`] without a window: the connections run tray-only until a window is attached.
-    pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Settings, cx: &mut Context<Self>) {
+    pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Option<Settings>, cx: &mut Context<Self>) {
         self.start_session(envs, settings, tray_life::DETACHED_CHROME, cx);
     }
 
@@ -208,11 +216,19 @@ impl RootView {
     pub fn push_settings(&mut self, config: &AppConfig) {
         let Some(s) = self.session.as_mut() else { return };
         for conn in &mut s.envs {
-            conn.push_settings(config.settings_for(&conn.spec.id));
+            if let Some(settings) = config.settings_for(&conn.spec.id) {
+                conn.push_settings(settings);
+            }
         }
     }
 
-    fn start_session(&mut self, envs: Vec<EnvSpec>, settings: Settings, chrome: Chrome, cx: &mut Context<Self>) {
+    fn start_session(
+        &mut self,
+        envs: Vec<EnvSpec>,
+        settings: Option<Settings>,
+        chrome: Chrome,
+        cx: &mut Context<Self>,
+    ) {
         let inbox = Inbox::default();
         let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let conns: Vec<EnvConn> = envs
@@ -320,7 +336,11 @@ impl RootView {
             return;
         };
         let generation = config.generation();
+        self.config_notice.read_again(config.problems());
         if self.config_generation == Some(generation) {
+            // The file may have gone wrong, or right again without a new setting.
+            self.sync_settings(cx);
+            cx.notify();
             return;
         }
         self.config_generation = Some(generation);
@@ -340,6 +360,7 @@ impl RootView {
         self.open_snapshots(known..count, cx);
         self.follow_hidden(cx);
         self.refresh_rail(cx);
+        self.sync_settings(cx);
         cx.notify();
     }
 
@@ -451,7 +472,7 @@ impl RootView {
                     .clone()
                     .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a));
                 if lost.is_some() {
-                    self.select_tab(lost, window, cx);
+                    self.show_tab(lost, window, cx);
                 }
                 self.push_views(window, cx);
                 self.read_setup(env);
@@ -484,7 +505,7 @@ impl RootView {
                     && s.active.as_deref() == Some(terminal.as_str())
                     && !s.envs[env].plan.is_attached(&terminal)
                 {
-                    self.select_tab(Some(terminal), window, cx);
+                    self.show_tab(Some(terminal), window, cx);
                 }
             }
             Update::Projects => {
@@ -511,7 +532,7 @@ impl RootView {
                     }
                 }
                 if selected {
-                    self.select_tab(Some(terminal), window, cx);
+                    self.show_tab(Some(terminal), window, cx);
                     self.refresh_tabs(window, cx);
                 }
             }
@@ -710,7 +731,8 @@ impl RootView {
             host: super::native_host(cx),
             search: self.rail_search(),
         };
-        let model = RailModel::build(&input);
+        let mut model = RailModel::build(&input);
+        model.settings_open = self.settings.is_some();
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));
         self.refresh_lists(cx);
         self.sync_skills(cx);

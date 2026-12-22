@@ -151,6 +151,7 @@ fn open(scale: f32) -> (Driver, Rc<Events>) {
         size: Some([480.0, 200.0]),
         scales: vec![scale],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     let driver = Driver::from_parts(cx, window, backend, &fixture, scale, (480.0, 200.0), missing, notifies);
@@ -346,6 +347,7 @@ fn driver_for<V: Render + 'static>(build: impl FnOnce(&mut gpui::App) -> gpui::E
         size: Some([64.0, 64.0]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     Driver::from_parts(cx, window, backend, &fixture, 1.0, (64.0, 64.0), missing, notifies)

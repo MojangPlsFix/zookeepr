@@ -102,6 +102,40 @@ fn toggle_creates_and_removes_file() {
     );
 }
 
+/// The re-executed half: this process's own config is loaded and followed, as the app does at its start.
+#[test]
+fn child_follows_config() {
+    if std::env::var_os("ZK_FOLLOW_CHILD").is_none() {
+        // not-a-skip: this is the re-executed child's half
+        return;
+    }
+    zookeepr_app::ui::window::AppConfig::load(Vec::new()).follow();
+}
+
+/// AC-CONFIG-03: a `config.toml` that cannot be used at the app's start leaves the login registration as it is; the
+/// defaults standing in for it would register the app. A usable one is followed.
+#[test]
+fn a_broken_config_leaves_start_at_login_alone() {
+    let h = Temp::new();
+    std::fs::create_dir_all(h.0.join("config")).expect("config dir");
+    let start = |config: &str| {
+        std::fs::write(h.0.join("config/config.toml"), config).expect("config.toml");
+        let out = std::process::Command::new(std::env::current_exe().expect("exe"))
+            .args(["--exact", "child_follows_config"])
+            .env("ZK_FOLLOW_CHILD", "1")
+            .env("ZOOKEEPR_HOME", &h.0)
+            .env("HOME", &h.0)
+            .output()
+            .expect("child");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        fingerprint(&h.0.join("autostart")).len()
+    };
+    assert_eq!(start("[app\nstart_at_login = false\n"), 0, "nothing registered");
+    assert_eq!(start("[app]\nstart_at_login = true\n"), 1);
+    assert_eq!(start("[app\n"), 1, "nothing removed");
+    assert_eq!(start("[app]\nstart_at_login = false\n"), 0);
+}
+
 /// AC-PKG-19: with `ZOOKEEPR_HOME=<h>`, toggling registers only under `<h>/autostart/`; the real home's
 /// `~/.config/autostart` (here a fake one with a user entry) is unchanged.
 #[test]

@@ -412,7 +412,7 @@ pub enum RailAction {
     /// The search (AC-RAIL-20).
     OpenSearch,
     OpenUsage(Provider),
-    /// The palette filtered to the settings actions (AC-RAIL-15).
+    /// The settings page, or away from it (AC-RAIL-15).
     OpenSettings,
     /// Escape: focus goes back to the terminal.
     Leave,
@@ -465,6 +465,8 @@ pub enum Nav {
 /// The rail as drawn, top to bottom: the search while it has one, environments, usage, settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RailModel {
+    /// The settings page is open: its button is filled. The root sets it.
+    pub settings_open: bool,
     /// The search button's tooltip; `None`: no button.
     pub search: Option<String>,
     pub envs: Vec<EnvButton>,
@@ -479,6 +481,7 @@ impl RailModel {
             .map(UsageButton::new)
             .collect();
         RailModel {
+            settings_open: false,
             search: input.search.clone(),
             envs: env_buttons(input),
             usage,

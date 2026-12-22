@@ -1,9 +1,11 @@
 # zookeepr config.toml
 #
-# Written once on first run and never rewritten. Edits apply when the window regains focus
-# after the file changed, or with the "Reload config" action.
+# Written once on first run. A saved change applies at once while a window is open, else when
+# one opens; the "Reload config" action applies it too.
+# The app's settings page changes this file too, one line at a time; comments and order stay.
 # Every setting below shows its default. To change one, remove the leading '#' from its line.
-# Unknown keys are ignored with a warning; an unparsable file keeps the previous settings.
+# A wrong value or an unknown key is reported in the window and the rest applies; a file that
+# cannot be read at all keeps the settings from before.
 
 [app]
 # Start a background tray client at login.
@@ -77,5 +79,6 @@
 # On Linux Pi uses Ctrl+Shift+P and Ctrl+Shift+O; rebind "palette.open" and "session.goto" as needed.
 
 [log]
-# Overridden by the ZOOKEEPR_LOG environment variable.
+# How much the app writes to its own log, app.log: "error", "warn", "info", "debug" or "trace".
+# The cores' core.log does not follow it. The ZOOKEEPR_LOG environment variable wins over it.
 #level = "info"

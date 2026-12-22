@@ -236,7 +236,7 @@ fn changed_settings_are_pushed_to_a_live_core() {
     let request = last_request(&rx);
     assert_eq!(request.m, CORE_SETTINGS);
     assert_eq!(request.p["shell"], "/bin/zsh");
-    assert_eq!(c.settings, settings);
+    assert_eq!(c.settings, Some(settings));
 }
 
 #[test]

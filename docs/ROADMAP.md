@@ -529,14 +529,14 @@ criteria and mockup with it.
 - [x] **Quiet helpers** (user, same). `zookeepr agent spawn --quiet`: no notification when that agent is done, still one when
   it is blocked or failed; Attention and Agents show it as before. The skill guide tells agents when to use it.
   (agent: only `agent spawn` takes it; `worktree create --agent` shares no option set with it)
-- [ ] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
+- [x] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
   like Agents, with every key of `config.toml` in sections, its default and a reset. It also leads to the
   config file, Agents and the logs folder. `config.toml` stays the only store and can still be edited by hand:
   - a change writes only its own key and keeps comments, order and unknown keys (`toml_edit`, already in `Cargo.lock`);
   - the file is read again before each write, and a symlinked one is written where it points;
   - a file that does not parse is never written: the page names the error and offers to open the file;
   - key bindings are recorded by pressing them, and a clash is shown before it is saved.
-- [ ] **Config problems are visible** (after the user's question; amends D52, AC-STATE-26, AC-PROTO-46). Today they only
+- [x] **Config problems are visible** (after the user's question; amends D52, AC-STATE-26, AC-PROTO-46). Today they only
   go to `app.log`:
   - an unusable file, a wrong value, an unknown key or a bad shortcut shows an error in the app (user): a banner under the
     tabs like the existing ones (AC-STATE-20), with the line, what is wrong, what applies instead and **Open config**.
