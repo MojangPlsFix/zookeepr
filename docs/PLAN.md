@@ -464,6 +464,8 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.attach` | `{id, cols, rows, owner}` → `{stream}` | app |
 | `terminal.update` | `{id, title?, order?, seen?}` → record | app (rename, reorder, seen) |
 | `agent.mark_unread` | `{id}` → ok; the agent's seen result is unseen again until its tab is left and entered (D39); `conflict` without a finished turn. A core that takes it lists it in `welcome.features` | app |
+| `agent.versions` | `{harnesses?}` → `{harnesses:[{harness, name, installed?, latest?, checked_ms?, state:"current"\|"newer"\|"unknown", updatable, manual?:{reason, command?}, updating?, running?:[{terminal, title}], warning?}], check}`: the installed harnesses; asks a publisher whose answer is a day old first. A core that takes it lists `agent.update` in `welcome.features` | Agents page, `agent update --check` |
+| `agent.update` | `{harnesses}` or `{all:true}` → `op`, then `{results:[{harness, name, outcome:"updated"\|"current"\|"manual"\|"refused"\|"failed", from?, to?, manual?, running?, error?, log?}]}`; one harness after the other ([Agent versions and updates](#agent-versions-and-updates)) | Agents page, `agent update` |
 | `terminal.resume` | `{id}` of an agent → record (`conflict` if running, `not_an_agent` for a shell or command) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
@@ -839,6 +841,16 @@ Agents resume through the harness resume argv with the stored id (D41), with the
 
 ## Agent control CLI
 
+### Agent versions and updates
+
+`agent/update/` decides, `agent/update/sys.rs` does the IO, `ipc/agent_update.rs` connects both to the terminals (User decisions 2026-12-22).
+
+- **Installed:** the first `x.y.z[-pre]` that `<harness> --version` prints (10 s, no shell startup files). Ordered as semver, so a pre-release is older than its release. A version below the table's `min_version` carries a warning that names `zookeepr agent update <harness>`.
+- **Published:** `Spec::updates.source` picks a fixed address from the install (npm or not), its version and its channel setting. One `GET` through the usage transport (its host rules, 10 s, 256 KiB, no redirects, `User-Agent` only), at most daily per harness, kept in `agent-versions.json`; off with `[agents] check_updates = false` and in an isolated instance without `ZOOKEEPR_ALLOW_NETWORK=1`. Due answers are fetched by `agent.versions`, `agent.update` and, in the background, an `app.view` that shows the environment.
+- **Update:** the harness's gate is taken, then the running agents are read (a start holds the same gate until its terminal is listed, so neither slips past the other). The updater runs as an agent launch does (login shell, its `PATH`), without a terminal's variables, a terminal or input, for at most 10 min, in a session (Unix) or Job Object (Windows) of its own that ends with it, with the core's stop too. Its last 8 lines are kept without escape sequences and secrets. Then the version is read again.
+- **Managed installs** (`install.rs`): Homebrew, Nix, Scoop, WinGet, Chocolatey, mise, asdf, Volta, npm under a system prefix, a distro package, or anything whose file or folder is not the user's own: text, never a run.
+- The updater is not run for a harness being started, and a start is refused while it runs; a due auto-resume is postponed by 1 s until the update is done.
+
 ### Conventions (D43, D44)
 
 - Form `zookeepr <noun> <verb>`; transport = framed protocol to `$ZOOKEEPR_SOCKET` (else the D45 default). Addresses only the caller's own environment; works with the window closed; inside WSL it talks to the in-distro daemon directly.
@@ -880,7 +892,9 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `agent send <t> <text>` | `[--no-enter] [--force]` | as `terminal send`; target must be an agent | + `not_an_agent` |
 | `agent output <t>` | `[--lines N]` | as `terminal read` | + `not_an_agent` |
 | `agent wait <t>…` | `--until turn-end` (the only mode) `[--timeout S=110]` (at most 600; a larger value is cut to it) | `{terminal, state, reason?:"done"\|"error"\|"interrupted"\|"blocked"\|"exited", msg?, completion_gen, timed_out}`; conditions per [Status](#status-pipeline-and-lifecycle); first match wins; 110 s stays under Claude's 2-min Bash default; `timed_out` is a check-in, not a failure | `terminal_not_found` |
-| `agent resume <t>` / `agent resume --all` | — | `<t>` → `terminal.resume` → `Terminal`; `--all` → `core.resume_all` → `{resumed:[t]}` (leaves safe mode) | `conflict` (running), `not_an_agent`, `worktree_not_found` |
+| `agent resume <t>` / `agent resume --all` | — | `<t>` → `terminal.resume` → `Terminal`; `--all` → `core.resume_all` → `{resumed:[t]}` (leaves safe mode) | `conflict` (running), `not_an_agent`, `worktree_not_found`, `busy` (its harness is being updated) |
+| `agent update` / `agent update --check [<harness>…]` | — | `agent.versions` | — |
+| `agent update <harness>…` / `agent update --all` | — | `agent.update`; when one was refused or failed, the error envelope also carries `result` | `busy` (an agent of it runs, or another update), `update_failed`, `timeout`, `harness_not_found` |
 | `notify <text>` | `[--title T]` | `{shown:bool}`; app attention row tagged with the caller; no app → false | — |
 | `skill` | — | guide text (not JSON); never contacts the daemon | — |
 | `skill install` | `[--target claude\|agents]` | `skill.install` → `{targets:[{target, path, state}]}` for the caller's environment; both targets when omitted | `conflict` (target `modified`) |
@@ -896,7 +910,7 @@ Hidden internal: `zookeepr usage report-claude [--chain <b64 cmd>]`, the statusl
 
 ### Error codes
 
-`bad_request`, `not_found` family (`project_not_found`, `worktree_not_found`, `group_not_found`, `terminal_not_found`, `not_in_worktree`, `not_in_project`), `ambiguous` (`hint` lists candidates), `conflict`, `busy`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo`, `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`, `locked_worktree`, `is_main_worktree`, `caller_inside`, `git_missing`, `git_too_old`, `git_failed` (stderr ≤ 4 KiB in `message`), `harness_not_found`, `prompt_too_long`, `prompt_unencodable`, `spawn_failed`, `input_overflow`, `usage_disabled`, `timeout` (with op id in `hint` for long operations), `proto_mismatch`, `breakaway_denied`, `internal`; client-side: `unavailable` (no daemon and autostart failed), `sandbox_denied` (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM` on connect inside a managed terminal, D43; exit 3; hint: re-run with escalated permissions).
+`bad_request`, `not_found` family (`project_not_found`, `worktree_not_found`, `group_not_found`, `terminal_not_found`, `not_in_worktree`, `not_in_project`), `ambiguous` (`hint` lists candidates), `conflict`, `busy`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo`, `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`, `locked_worktree`, `is_main_worktree`, `caller_inside`, `git_missing`, `git_too_old`, `git_failed` (stderr ≤ 4 KiB in `message`), `harness_not_found`, `prompt_too_long`, `prompt_unencodable`, `spawn_failed`, `input_overflow`, `usage_disabled`, `update_failed`, `timeout` (with op id in `hint` for long operations), `proto_mismatch`, `breakaway_denied`, `internal`; client-side: `unavailable` (no daemon and autostart failed), `sandbox_denied` (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM` on connect inside a managed terminal, D43; exit 3; hint: re-run with escalated permissions).
 
 ### Examples
 
@@ -1048,6 +1062,7 @@ harness_hooks = true               # User decisions 2026-12-19: session hooks in
 
 [agents]
 codex_no_daemon = "auto"           # D40: "auto" probes `codex --help`; true | false
+check_updates = true               # User decisions 2026-12-22: ask the harnesses' publishers daily for their newest version
 
 [app]
 start_at_login = true              # D12: background tray client at login
@@ -1103,7 +1118,7 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
   "run_dir": "/run/user/1000/zookeepr",
   "settings": { "shell": "auto", "scrollback_lines": 10000, "resume": { "enabled": true, "max_parallel_agents": 2 },
                 "shell_integration": true,
-                "agents": { "codex_no_daemon": "auto" },
+                "agents": { "codex_no_daemon": "auto", "check_updates": true },
                 "usage": { "claude": { "poll": true } } },
   "display": { "fg": "#d0d0d0", "bg": "#000000", "cursor": "#d0d0d0", "cell": [8, 17], "grid": [130, 48] } }
 
@@ -1128,6 +1143,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `workspace.json` (+`.bak`) | 3 | core → core | the core refuses to start; both files untouched | the ladder (1 → 2 → 3) migrates it and publishes it, the old bytes in `.bak` |
 | `core.json` (+`.bak`) | 1 | core → next core | refuses to start on a higher version or unknown value; unknown top-level keys (another feature's) are carried over, and under `settings` and `display` a push replaces only what it changes: keys and words this build does not know stay, at any depth | ladder |
 | `usage.json` (+`.bak`) | 1 | core → next core | starts without readings and never writes the file | ladder |
+| `agent-versions.json` (+`.bak`) | 1 | core → next core | starts without answers, keeps new ones in memory and never writes the file | ladder |
 | `resume/programs/<terminal>.json` | 1 (none: 1) | core → the same core, or one adopting the terminal | not read and not replaced: that run keeps its records in memory; the start sweep removes it once no record names the terminal | ladder |
 | `<default state dir>/hooks/<instance8>.json` | 1 (none: 1) | core → every instance of the user, of any build | counts as keeping every config dir while its `home` exists (every version keeps `home`); the same instance's older build does not write over it; that instance's own opt-out removes it, or keeps in it the dirs it could not change | ladder |
 | `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |

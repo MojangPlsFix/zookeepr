@@ -13,10 +13,56 @@ use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::TerminalInfo;
-use zookeepr_proto::update::{RunningIn, UpdateOutcome, VersionState};
+use zookeepr_proto::update::{RunningIn, UpdateOutcome, UpdateParams, VersionState};
 
-use crate::agent::harness::{Harness, Published};
+use crate::agent::harness::{ALL, Harness, Published};
 use version::Release;
+
+/// The harnesses `keys` name, each once.
+pub fn named(keys: &[String]) -> Result<Vec<Harness>, ErrorBody> {
+    let mut out = Vec::new();
+    for key in keys {
+        let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
+        if !out.contains(&harness) {
+            out.push(harness);
+        }
+    }
+    Ok(out)
+}
+
+/// The harnesses an update asks for: the named ones or, by its own word, `all`; a request for neither or both is
+/// refused, so nothing is updated that nobody named.
+pub fn wanted(params: &UpdateParams) -> Result<Vec<Harness>, ErrorBody> {
+    let named = named(&params.harnesses)?;
+    match (named.is_empty(), params.all) {
+        (true, true) => Ok(ALL.to_vec()),
+        (false, false) => Ok(named),
+        _ => Err(ErrorBody::bad_request("name the harnesses to update, or ask for all")),
+    }
+}
+
+/// What to do about one installed harness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Nothing: it is current.
+    Current,
+    /// Say how the user updates it.
+    Manual,
+    /// Run its updater.
+    Run,
+}
+
+/// The step for a harness in `state`, `managed` by something else than its updater. One known to be current is left
+/// alone when `all` were asked for; one asked for by name runs its updater all the same, which may know of a version
+/// newer than the day's answer.
+pub fn step(state: VersionState, managed: bool, all: bool) -> Step {
+    match (state == VersionState::Current, managed) {
+        (true, true) => Step::Current,
+        (true, false) if all => Step::Current,
+        (false, true) => Step::Manual,
+        (_, false) => Step::Run,
+    }
+}
 
 /// How `installed` compares with the published `latest`.
 pub fn state(installed: Option<&Release>, latest: Option<&Release>) -> VersionState {

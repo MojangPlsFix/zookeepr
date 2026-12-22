@@ -196,6 +196,19 @@ fn check_updates_off_asks_nothing() {
     assert!(http_requests(&inst).is_empty());
 }
 
+/// Without the fixture's answers this is an instance as any isolated one: it has no way out to ask on.
+#[test]
+fn an_isolated_instance_asks_nothing() {
+    let inst = Instance::builder().fake_harnesses(&[KEY]).build();
+    inst.start_daemon_direct();
+    let all = versions(&inst);
+    let row = &all["harnesses"][0];
+    assert_eq!(
+        (&all["check"], &row["installed"], &row["latest"], &row["checked_ms"]),
+        (&json!(false), &json!("0.0.0"), &Value::Null, &Value::Null)
+    );
+}
+
 /// An app that shows the environment has the answer fetched before anybody opens a page; one in the background does not.
 #[test]
 fn an_app_showing_the_environment_asks_in_the_background() {
@@ -335,7 +348,7 @@ fn nothing_starts_an_agent_during_its_update() {
     let agent = spawned["terminal"]["id"].as_str().unwrap().to_owned();
     inst.fake()
         .ctl(agent_launch(&inst)["pid"].as_u64().unwrap())
-        .send("exit 0");
+        .send("exit 3");
     wait_for("its end", PATIENCE, || {
         version_row(&inst, KEY)["running"].is_null().then_some(())
     });
@@ -371,12 +384,9 @@ fn nothing_starts_an_agent_during_its_update() {
 /// A lost agent whose next attempt is due while its harness is updated waits for the end; that is no failed attempt.
 #[test]
 fn a_resume_due_during_an_update_waits_for_its_end() {
-    let inst = instance(
-        &[KEY],
-        "wait ctl\nversion 1.2.0\n",
-        json!({}),
-        InstanceBuilder::virtual_clock,
-    );
+    let inst = instance(&[KEY], "wait ctl\nversion 1.2.0\n", json!({}), |builder| {
+        builder.virtual_clock().bootstrap_env("ZOOKEEPR_LOG", "debug")
+    });
     spawn(&inst).assert_ok();
     agent_launch(&inst);
     let mut daemon = inst.daemon();

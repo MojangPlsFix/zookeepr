@@ -673,6 +673,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D43; PLAN Risk 11; audit milestone sanity
 - **Milestone:** M3
 
+#### AC-SEC-18 — The agents' version check says nothing about the user
+
+- **Statement:** The request for a harness's newest version goes to a fixed address of the harness table and carries no header of ours but `User-Agent: zookeepr/<version>`; the address depends on nothing but the kind of install and the release channel. With `[agents] check_updates = false`, and in an isolated instance without `ZOOKEEPR_ALLOW_NETWORK=1`, there is none.
+- **Verify:** e2e
+- **How:** `crates/zookeepr/tests/agent_update.rs::versions_compare_the_installed_with_the_published_and_ask_once_a_day`, `crates/zookeepr/tests/agent_update.rs::check_updates_off_asks_nothing`, `crates/zookeepr/tests/agent_update.rs::an_isolated_instance_asks_nothing`
+- **Source:** D50, D51; User decisions 2026-12-22
+- **Milestone:** M5
+
 ---
 
 ## BUILD — toolchain, crates and CI (D16–D18, D25 pin, D3)
@@ -1601,7 +1609,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D45 | Security only | AC-SEC-01 to AC-SEC-09, AC-SEC-13 to AC-SEC-17 | The elevated-daemon refusal comes from PLAN/research (no D-number); its error shape is proposed here. |
 | D48 | Usage sources | AC-USE-01 to AC-USE-20, AC-USE-46, AC-LIC-09 | PLAN's chaining (`--chain <b64>`) is followed for user-scoped settings only. It supersedes research/usage-orca-parity.md's "`--chain` dropped". |
 | D49 | Per-environment daemon readings | AC-USE-21, AC-USE-22, AC-USE-44 | Showing only the selected environment is UI (USAGE area). Cross-environment substitution is deferred and gets no criteria. |
-| D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-BUD-03 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
+| D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-SEC-18, AC-BUD-03 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
 | D51 | Token handling and display data | AC-USE-12, AC-USE-14, AC-USE-17, AC-USE-22, AC-USE-23, AC-USE-35, AC-USE-39, AC-USE-40, AC-USE-41, AC-USE-42, AC-USE-43, AC-SEC-11, AC-SEC-12, AC-BUILD-09, AC-BUILD-19 | The popover, icons and short text line are UI (USAGE area). "Errors hide the value" is tested at the data level (AC-USE-40). |
 | D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
 | D44 (OSC 52 clause) | Security | AC-SEC-10 | — |

@@ -184,3 +184,32 @@ fn only_a_changed_version_is_an_update() {
         assert!(message.contains(says), "{message}");
     }
 }
+
+#[test]
+fn only_what_was_asked_for_is_updated() {
+    let ask = |harnesses: &[&str], all| {
+        let harnesses = harnesses.iter().map(|key| (*key).to_owned()).collect();
+        wanted(&UpdateParams { harnesses, all }).map_err(|err| err.code)
+    };
+    assert_eq!(ask(&["pi", "claude", "pi"], false), Ok(vec![Harness::Pi, H]));
+    assert_eq!(ask(&[], true), Ok(ALL.to_vec()));
+    for (harnesses, all) in [(&[][..], false), (&["pi"], true), (&["bash"], false)] {
+        assert_eq!(ask(harnesses, all), Err(ErrorCode::BadRequest), "{harnesses:?} {all}");
+    }
+}
+
+#[test]
+fn a_current_harness_is_run_only_by_name_and_a_managed_one_never() {
+    use VersionState::{Current, Newer, Unknown};
+    for (state, managed, all, want) in [
+        (Current, false, true, Step::Current),
+        (Current, false, false, Step::Run),
+        (Current, true, false, Step::Current),
+        (Newer, false, true, Step::Run),
+        (Unknown, false, true, Step::Run),
+        (Newer, true, false, Step::Manual),
+        (Unknown, true, true, Step::Manual),
+    ] {
+        assert_eq!(step(state, managed, all), want, "{state:?} managed {managed} all {all}");
+    }
+}

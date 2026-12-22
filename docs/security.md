@@ -21,7 +21,7 @@ On Windows the core refuses to run elevated (as Administrator). A core run that 
 | What | Linux (and inside WSL) | Windows |
 |---|---|---|
 | Socket `core.sock` | `$ZOOKEEPR_SOCKET`, else `$XDG_RUNTIME_DIR/zookeepr/` if that folder is yours with mode `0700` and not under `/mnt/wslg` (WSLg shares it between distros), else `~/.local/state/zookeepr/run/` (checked the same way) | `%LOCALAPPDATA%\zookeepr\run\` |
-| State: `workspace.json`, `core.json`, `usage.json`, `ui.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
+| State: `workspace.json`, `core.json`, `usage.json`, `agent-versions.json`, `ui.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Settings `config.toml` | `$XDG_CONFIG_HOME/zookeepr/` (`~/.config/zookeepr/`) | `%APPDATA%\zookeepr\` |
 | Core programs `core/<version>-<hash>/` | `$XDG_DATA_HOME/zookeepr/` (`~/.local/share/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Agent skill files, only if you install them | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | the same under `%USERPROFILE%` |
@@ -56,4 +56,7 @@ A program in a terminal cannot read or write your clipboard: OSC 52 clipboard wr
 
 ## Network
 
-Besides the usage requests above, the app and core make no network connections of their own: no telemetry, no update check. The Linux core is a static program and the app talks to the core over standard input and output, through `zookeepr core connect`. Under WSL the Windows app starts the Linux core with `wsl.exe` and copies it into the distro (`~/.local/share/zookeepr/core/…`) after checking its length and SHA-256.
+Besides the usage requests above, the app and core make one kind of network connection of their own: **the version check of your installed agents.** While an app shows an environment, or when you run `zookeepr agent update`, its core asks each installed agent's publisher (`downloads.claude.ai`, `releases.openai.com`, `pi.dev` or `registry.npmjs.org`) for the newest version, at most once a day (after a failed request again after an hour at the earliest). The request is a plain `GET` of a public address with `User-Agent: zookeepr/<version>`: no account, token or installed version. Which address is asked depends only on how the agent was installed (npm or not) and its release channel. `[agents] check_updates = false` in `config.toml` turns it off. There is no telemetry and no check for zookeepr's own updates.
+
+`zookeepr agent update <agent>` runs that agent's own updater (`claude update`, `codex update`, `omp update`, `pi update`) as you, with your login environment; what it downloads and installs is the agent's maker's business. zookeepr never replaces an agent's files itself, never uses `sudo`, and shows the command instead for an install that belongs to root or a package manager. Any program running as you can start such an update, as it could run the updater itself. The last lines of a failed updater are shown with tokens, passwords and address credentials removed; the removal goes by names and known forms, so look before you share them.
+The Linux core is a static program and the app talks to the core over standard input and output, through `zookeepr core connect`. Under WSL the Windows app starts the Linux core with `wsl.exe` and copies it into the distro (`~/.local/share/zookeepr/core/…`) after checking its length and SHA-256.

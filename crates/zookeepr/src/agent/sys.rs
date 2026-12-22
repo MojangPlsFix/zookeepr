@@ -50,6 +50,20 @@ pub struct Located {
 }
 
 impl Located {
+    /// The program `file` found on `path`, launched without a login shell of its own.
+    #[cfg(all(test, unix))]
+    pub(super) fn at(harness: Harness, file: &Path, path: &str) -> Located {
+        Located {
+            harness,
+            target: Target::Unix {
+                program: file.to_string_lossy().into_owned(),
+                shell: None,
+                tail: String::new(),
+            },
+            path: path.to_owned(),
+        }
+    }
+
     /// The file that is run (Windows: the entry script node runs).
     pub fn file(&self) -> &str {
         match &self.target {

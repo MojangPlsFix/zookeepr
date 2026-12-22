@@ -340,29 +340,5 @@ fn request(transport: &dyn Transport, harness: Harness, published: &Published) -
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn looks_are_an_hour_apart_until_one_says_when() {
-        let service = Service::default();
-        assert!(service.take_look(5));
-        assert!(!service.take_look(5) && !service.take_look(4 + RETRY_MS));
-        assert!(service.take_look(5 + RETRY_MS));
-        // Nothing is installed: an hourly look finds what is installed later.
-        service.looked(&[], 5 + RETRY_MS);
-        assert!(service.take_look(5 + 2 * RETRY_MS));
-    }
-
-    #[test]
-    fn variables_named_like_secrets_are_hidden() {
-        let env = [
-            ("NPM_TOKEN", "abcdefgh"),
-            ("GH_TOKEN", "short"),
-            ("PATH", "/usr/bin:/bin"),
-        ];
-        let env = env.map(|(name, value)| (name.into(), value.into())).to_vec();
-        let place = Place::new(env, PathBuf::from("/h"), None);
-        assert_eq!(place.secrets(), ["abcdefgh"]);
-    }
-}
+#[path = "sys_tests.rs"]
+mod tests;

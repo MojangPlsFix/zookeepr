@@ -9,26 +9,13 @@ use std::thread;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::update::{
-    AgentUpdated, AgentVersions, HarnessVersion, RunningIn, UpdateOutcome, UpdateParams, UpdateResult, VersionState,
-    VersionsParams,
+    AgentUpdated, AgentVersions, HarnessVersion, RunningIn, UpdateOutcome, UpdateParams, UpdateResult, VersionsParams,
 };
 
 use super::server::Shared;
 use crate::agent::harness::{ALL, Harness};
 use crate::agent::update::sys::{self, Found, Place};
-use crate::agent::update::{outcome, running, state, still_running, too_old};
-
-/// The harnesses `keys` name, each once.
-fn named(keys: &[String]) -> Result<Vec<Harness>, ErrorBody> {
-    let mut out = Vec::new();
-    for key in keys {
-        let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
-        if !out.contains(&harness) {
-            out.push(harness);
-        }
-    }
-    Ok(out)
-}
+use crate::agent::update::{Step, named, outcome, running, state, step, still_running, too_old, wanted};
 
 /// What a harness runs with here, outside a terminal.
 fn place(shared: &Shared) -> Place {
@@ -103,11 +90,7 @@ pub fn versions(shared: &Shared, params: &VersionsParams) -> Result<AgentVersion
 
 /// `agent.update`: one after the other, since two updaters may use one package manager.
 pub fn update(shared: &Shared, params: &UpdateParams) -> Result<AgentUpdated, ErrorBody> {
-    let wanted = named(&params.harnesses)?;
-    if wanted.is_empty() != params.all {
-        return Err(ErrorBody::bad_request("name the harnesses to update, or ask for all"));
-    }
-    let wanted = if params.all { ALL.to_vec() } else { wanted };
+    let wanted = wanted(params)?;
     let place = place(shared);
     let found = survey(shared, &wanted, &place);
     let results = wanted
@@ -143,28 +126,31 @@ fn refused(row: UpdateResult, error: ErrorBody) -> UpdateResult {
     }
 }
 
-/// Updates `found`. One known to be current is left alone when `all` were asked for; one asked for by name runs its
-/// updater all the same, which may know of a version newer than the day's answer.
+/// Updates `found` as far as [`step`] says.
 fn update_one(shared: &Shared, found: &Found, place: &Place, all: bool) -> UpdateResult {
     let harness = found.harness;
     let latest = shared.updates.latest(found).map(|(version, _)| version);
-    let current = state(found.version.as_ref(), latest.as_ref()) == VersionState::Current;
     let row = UpdateResult {
         from: found.version.as_ref().map(ToString::to_string),
         ..row(harness)
     };
-    if current && (all || found.manual.is_some()) {
-        return UpdateResult {
-            outcome: UpdateOutcome::Current,
-            ..row
-        };
-    }
-    let Some(updates) = found.updates.filter(|_| found.manual.is_none()) else {
-        return UpdateResult {
-            outcome: UpdateOutcome::Manual,
-            manual: found.manual.clone(),
-            ..row
-        };
+    let known = state(found.version.as_ref(), latest.as_ref());
+    // Without an updater there is always a `manual`.
+    let updates = match (step(known, found.manual.is_some(), all), found.updates) {
+        (Step::Run, Some(updates)) => updates,
+        (Step::Current, _) => {
+            return UpdateResult {
+                outcome: UpdateOutcome::Current,
+                ..row
+            };
+        }
+        (Step::Manual | Step::Run, _) => {
+            return UpdateResult {
+                outcome: UpdateOutcome::Manual,
+                manual: found.manual.clone(),
+                ..row
+            };
+        }
     };
     let _updating = match shared.updates.gate.update(harness) {
         Ok(updating) => updating,
