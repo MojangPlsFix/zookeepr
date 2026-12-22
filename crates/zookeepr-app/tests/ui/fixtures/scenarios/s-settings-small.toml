@@ -20,7 +20,7 @@ hidden = ["wsl:Arch"]
 click = "rail.config"
 
 [[step]]
-keys = "down down down enter"
+keys = "down down down down enter"
 
 [[step]]
 type = "200"

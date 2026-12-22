@@ -1289,8 +1289,8 @@ job blocks the release.
 - **Update notice** **[user]** (amends D55, D50's network rule and `docs/security.md`; AC-PKG-30 to 32, AC-PKG-08,
   AC-RAIL-24, AC-STATE-27). The app asks GitHub for the newest release at its start and once a day, tells about a newer one
   once as a notification, and shows it on the rail until it runs, with the release's "In short" and **Update now**.
-  Nothing is installed without that click; after an update the app shows "In short" once. `[app] check_updates = false`, `Check for updates` on the settings page,
-  turns the check, and with it the notice, off.
+  Nothing is installed without that click; after an update the app shows "In short" once. `[app] check_updates = false`
+  (`Check for updates` on the settings page) turns the check, and with it the notice, off.
   - The request is a plain `GET` of the public release list with `User-Agent: zookeepr/<version>`: no account, no id,
     nothing about the machine. It is silent when it fails. The next one is 24 hours after the last answer: one timer, no
     polling in between (D15). (agent) A window that gains focus asks as well when the last check failed at least 5 minutes
