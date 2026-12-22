@@ -166,7 +166,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-20 · Bundled ConPTY is loaded by full path from the versioned dir
 - **Statement:** A daemon running from `<ZOOKEEPR_HOME>\core\<ver>-<hash8>\` spawns `cmd /c echo hi`. The loaded `conpty.dll` module path (`GetModuleFileNameW`) is `<versioned>\conpty\conpty.dll`, and the pseudoconsole host process image is `<versioned>\conpty\x64\OpenConsole.exe`. A decoy `conpty.dll` placed in the daemon's cwd and in a directory on `PATH` is not loaded. `core.status` `warnings` does not contain `conpty_inbox`.
 - **Verify:** windows (secondary: security, DLL planting)
-- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_conpty_jobs` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_13.rs::e2e_13_conpty_jobs`; `crates/zookeepr/tests/conpty_passthrough.rs::conpty_is_loaded_by_full_path_past_decoys_in_the_cwd_and_on_path`
 - **Source:** D20; PLAN §PTY layer
 - **Milestone:** M1
 
@@ -534,7 +534,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-06 · The `/mnt/wslg` runtime dir is rejected
 - **Statement:** Layout resolution with `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir` (owned by the user, mode 0700) and no `ZOOKEEPR_SOCKET` puts the socket at `$XDG_STATE_HOME/zookeepr/run/core.sock`, and the daemon creates that dir with mode 0700. The same holds when `XDG_RUNTIME_DIR` is a symlink that resolves under `/mnt/wslg`. `XDG_RUNTIME_DIR=/run/user/1000` (owned, 0700) is accepted.
 - **Verify:** unit (pure layout), integration (symlink and mode)
-- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::socket_precedence`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::socket_precedence`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked`; `crates/zookeepr/tests/launch.rs::a_runtime_dir_resolving_under_wslg_is_rejected_by_the_daemon`
 - **Source:** D45; ROADMAP S5 gate, M1.D1; RS review D45 note
 - **Milestone:** M0
 
@@ -591,7 +591,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-13 · The production `systemd-run` invocation targets the right instance
 - **Statement:** With a user systemd instance, the launcher starts unit `zookeepr-core-<instance8>-<ver>-<hash8>`. A variable `ZOOKEEPR_TEST_CALLER_ONLY=1` set in the caller is absent from the daemon's `/proc/<pid>/environ`; the allowlisted keys are present with the resolved values. `systemctl --user show -p KillMode <unit>` prints `KillMode=control-group`. Two isolated `ZOOKEEPR_HOME`s of the same build run at once with distinct unit names and socket paths. A fingerprinted sentinel real home is unchanged. In a distro without systemd, the `setsid` path passes the same instance checks.
 - **Verify:** integration (needs user systemd), plus wsl (automatable) with and without systemd
-- **Test:** `crates/zookeepr/tests/launch_systemd.rs::systemd_service_env_and_unit_isolated`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr-testkit/tests/int_isolation.rs::same_basename_homes_map_to_distinct_instances`; `crates/zookeepr-testkit/tests/journeys/e2e_17.rs::e2e_17_isolation` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/launch_systemd.rs::systemd_service_env_and_unit_isolated`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr-testkit/tests/int_isolation.rs::same_basename_homes_map_to_distinct_instances`; `crates/zookeepr-testkit/tests/journeys/e2e_17.rs::e2e_17_isolation`; `crates/zookeepr/tests/launch_systemd.rs::the_setsid_path_passes_the_same_instance_checks`
 - **Source:** D10, D52; ROADMAP S5 gate; RA-F4; RA-F11
 - **Milestone:** M0
 
@@ -1090,7 +1090,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-SHELL-22 · Terminal env is never persisted
 - **Statement:** With `ZOOKEEPR_TEST_SECRET_SENTINEL=<uuid>` in the daemon's env, after spawning 3 terminals, `core stop`, and an autostart, no file under `ZOOKEEPR_HOME` contains `<uuid>`.
 - **Verify:** security
-- **Test:** `crates/zookeepr/tests/terminal_env.rs::env_never_persisted`
+- **Test:** `crates/zookeepr/tests/usage_e2e.rs::no_sentinel_reaches_a_file_or_a_reply`
 - **Source:** D22; PLAN §Security ("terminal env is never persisted")
 - **Milestone:** M1
 

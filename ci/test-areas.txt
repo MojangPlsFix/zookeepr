@@ -4,7 +4,7 @@
 # and every integration target (not `fast_*`, not an `e2e_*` journey, not `ui`) is in at least one area.
 
 # Areas.
-core   lifecycle_daemon list_order pty_holder durability launch* serve_lock bridge* detach_linux upgrade int_isolation int_protocol core_windows detach_windows daemon_job_windows store_windows uds_windows windows_security model_serde kit helpers dogfood perf_m1
+core   lifecycle_daemon list_order pty_holder durability launch* serve_lock bridge* detach_linux upgrade int_isolation int_protocol core_windows detach_windows daemon_job_windows store_windows uds_windows windows_security model_serde kit helpers dogfood perf_m1 release_build
 pty    pty_* int_pty_* conpty_passthrough term_* attach_* resize_owner shell_integration* drop hooks input options paint parse render render_hold text smoke
 cli    cli_* concurrent_cli security_socket skill_install
 git    git_* projects_* project_* worktree_* cli_worktree no_fs_watchers repo_inertness

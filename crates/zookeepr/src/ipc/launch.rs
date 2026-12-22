@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use zookeepr_proto::layout::{ENV_KEYS, Env, Layout};
 
-pub use policy::{Caller, LaunchError, LaunchIo, SpawnError, ensure_daemon};
+pub use policy::{Caller, LaunchError, LaunchIo, SpawnError, decide, ensure_daemon};
 
 use super::platform::{self, Stream};
 use super::server::CoreLock;
@@ -119,6 +119,17 @@ fn try_lock(path: &Path) -> io::Result<Option<SpawnLock>> {
     }
 }
 
+/// `connect` to `socket` as the caller `env` describes, or the `test-hooks` fault in its place.
+pub fn connect_socket(env: &Env, socket: &Path) -> io::Result<Stream> {
+    if cfg!(feature = "test-hooks") && env.get(FAULT_HOOK) == Some(FAULT_CONNECT_EPERM) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Operation not permitted (FAULT connect.eperm)",
+        ));
+    }
+    platform::sys_connect(socket)
+}
+
 /// The real launcher effects.
 pub struct RealIo<'a> {
     layout: &'a Layout,
@@ -158,13 +169,7 @@ impl LaunchIo for RealIo<'_> {
     type Lock = SpawnLock;
 
     fn connect(&mut self) -> io::Result<Stream> {
-        if cfg!(feature = "test-hooks") && self.env.get(FAULT_HOOK) == Some(FAULT_CONNECT_EPERM) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Operation not permitted (FAULT connect.eperm)",
-            ));
-        }
-        platform::sys_connect(&self.layout.socket)
+        connect_socket(self.env, &self.layout.socket)
     }
 
     fn try_spawn_lock(&mut self) -> io::Result<Option<SpawnLock>> {

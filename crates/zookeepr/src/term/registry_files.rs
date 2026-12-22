@@ -85,7 +85,8 @@ mod tests {
 
     #[test]
     fn oversized_base64_is_refused_before_decoding() {
-        let max = zookeepr_proto::base64::encode(&vec![0; PUT_FILE_MAX]).len();
+        // The base64 length of exactly 8 MiB.
+        let max = 11_184_812;
         assert!(!too_long(max));
         assert!(too_long(max + 1));
     }

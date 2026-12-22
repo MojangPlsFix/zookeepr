@@ -26,7 +26,7 @@ fn launcher_probe() {
     };
     let job = app_job().expect("the job");
     assign_current(&job).expect("join the job");
-    let bridge = Command::new(&zookeepr)
+    let mut bridge = Command::new(&zookeepr)
         .args(["core", "connect"])
         .stdin(Stdio::inherit())
         .stdout(Stdio::null())
@@ -45,9 +45,8 @@ fn launcher_probe() {
         member(bridge.id()),
         member(core)
     );
-    loop {
-        thread::park();
-    }
+    // The bridge ends only with the job, whose handle this process holds until it is killed.
+    bridge.wait().expect("the bridge");
 }
 
 /// The `ping.exe` running in one of `inst`'s terminals.

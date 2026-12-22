@@ -1,9 +1,11 @@
 //! The systemd detach path (AC-CORE-25, M1.D5): on a host with a user systemd manager, an autostart runs the
 //! daemon as a transient service whose environment holds only the allowlisted keys, with control-group cleanup;
-//! and no daemon ever registers itself for autostart (AC-WSL-55, D42). Skips without a manager unless
-//! `ZOOKEEPR_REQUIRE_SYSTEMD=1`, which turns the skip into a failure.
+//! and no daemon ever registers itself for autostart (AC-WSL-55, D42). Its environment is the allowlist's resolved
+//! values on this path and on the `setsid` one (AC-WSL-13). The systemd tests skip without a manager unless
+//! `ZOOKEEPR_REQUIRE_SYSTEMD=1` turns the skip into a failure.
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,7 +15,7 @@ use std::time::{Duration, Instant};
 use zookeepr::ipc::client::{self, CoreCmd};
 use zookeepr::ipc::launch::{self, copy};
 use zookeepr::layout::{RealFacts, current_platform};
-use zookeepr_proto::layout::{Env, Inputs, resolve};
+use zookeepr_proto::layout::{Env, Inputs, Layout, resolve};
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -57,6 +59,108 @@ fn manager_runtime() -> Option<String> {
     Some(runtime)
 }
 
+/// A variable only the caller has; the daemon never gets it (AC-WSL-13).
+const CALLER_ONLY: &str = "ZOOKEEPR_TEST_CALLER_ONLY";
+
+/// Autostarts the instance at `layout` through the CLI, run with `vars` and [`CALLER_ONLY`] and nothing else, and
+/// returns its daemon's environment.
+#[track_caller]
+fn autostart_environ(layout: &Layout, vars: &[(&str, String)]) -> BTreeMap<String, String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+        .args(["project", "list"])
+        .env_clear()
+        .envs(vars.iter().map(|(k, v)| (*k, v)))
+        .env(CALLER_ONLY, "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let core = fs::read(layout.state.join("core.json")).unwrap();
+    let pid = serde_json::from_slice::<serde_json::Value>(&core).unwrap()["pid"]
+        .as_u64()
+        .unwrap();
+    String::from_utf8(fs::read(format!("/proc/{pid}/environ")).unwrap())
+        .unwrap()
+        .split_terminator('\0')
+        .map(|kv| kv.split_once('=').unwrap())
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+}
+
+/// The allowlisted keys of `layout`'s daemon with their resolved values, for a caller with `vars`.
+#[track_caller]
+fn assert_instance_env(environ: &BTreeMap<String, String>, layout: &Layout, vars: &[(&str, String)]) {
+    let s = |p: &Path| p.to_str().unwrap().to_owned();
+    let resolved = [
+        ("ZOOKEEPR_STATE_DIR", s(&layout.state)),
+        ("ZOOKEEPR_SOCKET", s(&layout.socket)),
+        ("ZOOKEEPR_ENV", "native".to_owned()),
+    ];
+    for (key, value) in vars.iter().chain(&resolved).filter(|(key, _)| *key != "PATH") {
+        assert_eq!(environ.get(*key), Some(value), "{key} in {environ:?}");
+    }
+    assert_eq!(environ.get(CALLER_ONLY), None, "{environ:?}");
+}
+
+fn layout_of(vars: &[(&str, String)]) -> Layout {
+    let env = vars.iter().fold(Env::new(), |env, (k, v)| env.with(k, v));
+    resolve(&Inputs {
+        platform: current_platform(),
+        env: &env,
+        cwd: "/",
+        facts: &RealFacts::new(),
+    })
+    .unwrap()
+}
+
+/// AC-WSL-13 without a user systemd manager (no `XDG_RUNTIME_DIR`, as in a distro without systemd): two instances
+/// of one build run at once, each with its own socket and resolved environment, and their real homes stay as they
+/// were.
+#[test]
+fn the_setsid_path_passes_the_same_instance_checks() {
+    let instances: Vec<_> = (0..2)
+        .map(|n| {
+            let root = std::env::temp_dir().join(format!("zkss-{}-{n}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            let real_home = root.join("fakehome");
+            fs::create_dir_all(real_home.join(".claude")).unwrap();
+            fs::write(real_home.join(".claude/SENTINEL"), "the user's own").unwrap();
+            let s = |p: &Path| p.to_str().unwrap().to_owned();
+            let vars = vec![
+                ("ZOOKEEPR_HOME", s(&root)),
+                ("HOME", s(&real_home)),
+                ("PATH", "/usr/bin:/bin".to_owned()),
+            ];
+            let fingerprint = zookeepr_testkit::instance::fingerprint(&real_home);
+            (layout_of(&vars), vars, real_home, fingerprint, root)
+        })
+        .collect();
+    let daemons: Vec<_> = instances
+        .iter()
+        .map(|(layout, vars, ..)| autostart_environ(layout, vars))
+        .collect();
+    for ((layout, vars, ..), environ) in instances.iter().zip(&daemons) {
+        assert_instance_env(environ, layout, vars);
+        let mut keys: Vec<&str> = environ.keys().map(String::as_str).collect();
+        keys.retain(|k| {
+            ![
+                "HOME",
+                "ZOOKEEPR_HOME",
+                "ZOOKEEPR_ENV",
+                "ZOOKEEPR_SOCKET",
+                "ZOOKEEPR_STATE_DIR",
+            ]
+            .contains(k)
+        });
+        assert!(keys.is_empty(), "beyond the allowlist: {keys:?}");
+    }
+    assert_ne!(instances[0].0.socket, instances[1].0.socket);
+    for (layout, _, real_home, fingerprint, root) in &instances {
+        assert_eq!(client::run(layout, CoreCmd::Stop), 0);
+        assert_eq!(zookeepr_testkit::instance::fingerprint(real_home), *fingerprint);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
 #[test]
 fn systemd_service_env_and_unit_isolated() {
     let Some(runtime) = manager_runtime() else { return };
@@ -67,15 +171,14 @@ fn systemd_service_env_and_unit_isolated() {
     let env = Env::new()
         .with("ZOOKEEPR_HOME", &s(&root))
         .with("HOME", &s(&root.join("fakehome")))
-        .with("XDG_RUNTIME_DIR", &runtime)
-        .with("ZOOKEEPR_TEST_CANARY", "leak");
-    let layout = resolve(&Inputs {
-        platform: current_platform(),
-        env: &env,
-        cwd: "/",
-        facts: &RealFacts::new(),
-    })
-    .unwrap();
+        .with("XDG_RUNTIME_DIR", &runtime);
+    let vars = [
+        ("ZOOKEEPR_HOME", s(&root)),
+        ("HOME", s(&root.join("fakehome"))),
+        ("XDG_RUNTIME_DIR", runtime.clone()),
+        ("PATH", "/usr/bin:/bin".to_owned()),
+    ];
+    let layout = layout_of(&vars);
     let source = Path::new(env!("CARGO_BIN_EXE_zookeepr"));
     let key = copy::ensure(&layout, launch::VERSION, source).unwrap().key;
     let unit = Unit {
@@ -83,7 +186,8 @@ fn systemd_service_env_and_unit_isolated() {
         runtime: &runtime,
         root,
     };
-    launch::connect(&layout, &env, source).unwrap();
+    let environ = autostart_environ(&layout, &vars);
+    assert_instance_env(&environ, &layout, &vars);
 
     let show = systemctl(
         &[

@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   know, and the app then skips only the row or event it cannot read instead of reconnecting or emptying a list.
 - Tab titles drop the same invisible characters as status messages (soft hyphen, Arabic letter mark, word joiner
   and the invisible operators too); zero-width joiners still stay, so joined emoji and Persian or Indic titles show.
+- Windows: the core no longer takes over a run directory that other users may open. It refuses to start, and CLI
+  commands report which directory it is, instead of silently replacing its permissions.
+- In a zookeepr terminal, `zookeepr core status` now reports `sandbox_denied` when it cannot reach the core socket,
+  instead of saying that no core runs.
 - A tab no longer stays at an old state (for example an agent shown as working after it finished) when the change
   happened while the list of terminals, projects or worktrees was being read, or while a new terminal, agent,
   project or worktree was being announced.

@@ -251,7 +251,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - every stream-0 frame captured from a subscribed client;
   - every response to the wire `usage.refresh` and to `events.subscribe`.
 - **Verify:** e2e; security
-- **Test:** `crates/zookeepr/tests/usage_e2e.rs::sentinel_token_never_leaves_daemon`
+- **Test:** `crates/zookeepr/tests/usage_e2e.rs::no_sentinel_reaches_a_file_or_a_reply`
 - **Source:** D49, D51; PLAN §Security and ToS risk handling; ROADMAP M4 exit criteria
 - **Milestone:** M4
 
@@ -262,7 +262,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - `FakeRunner` and the e2e process audit show no `claude` or `codex` process started by usage code;
   - no file outside `<h>/state` and `<h>/run` was written, except the fixture transport's own request log `<h>/test/http-requests.jsonl`, which the filesystem assertion excludes. Every production file (`core.log`, `usage.json`, state and run files) stays in the token scan.
 - **Verify:** e2e; security
-- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_watched_polling_to_auth_hold` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_10.rs::e2e_10_watched_polling_to_auth_hold`; `crates/zookeepr/tests/usage_e2e.rs::no_sentinel_reaches_a_file_or_a_reply`
 - **Source:** D51; PLAN §Security and ToS risk handling
 - **Milestone:** M4
 
@@ -521,7 +521,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Isolated precedence.** With `ZOOKEEPR_HOME=<h>`, `<h>/run` always wins over any XDG value; the real `$XDG_RUNTIME_DIR` and `$XDG_STATE_HOME` are never read, created or bound.
   - **Loud failure (real filesystem, isolated root).** If `<h>/run` exists with the wrong mode (`0755`) or another owner, `zookeepr core status` (the M1 client; the `status` verb form is AC-SEC-15) exits 3 with `{"ok":false,"error":{"code":"unavailable",…}}` naming the path, and nothing is bound.
 - **Verify:** unit (layout resolution with injected env and stat facts); integration
-- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::runtime_dir_checks`; `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked`; `crates/zookeepr-proto/tests/fast_layout.rs::state_run_dir_owner_checked`; `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-proto/tests/fast_layout.rs::runtime_dir_checks`; `crates/zookeepr-proto/tests/fast_layout.rs::wslg_runtime_dir_rejected`; `crates/zookeepr-proto/tests/fast_layout.rs::isolated_layout_table`; `crates/zookeepr/tests/fast_layout_fs.rs::state_run_dir_owner_checked`; `crates/zookeepr-proto/tests/fast_layout.rs::state_run_dir_owner_checked`; `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly`
 - **Source:** D45; PLAN §Paths
 - **Milestone:** M1
 
@@ -543,7 +543,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Broader ACL.** A pre-created `<h>\run` with an extra `Users:(RX)` ACE makes the daemon refuse to serve: it logs the reason, and the M1 client (`zookeepr core status`) exits 3 `unavailable`.
   - **Platform default (injected facts).** A pure layout test with an injected `%LOCALAPPDATA%` and SID asserts that, without `ZOOKEEPR_HOME`, the run directory resolves to `%LOCALAPPDATA%\zookeepr\run` and receives the same ACL policy. No real profile path is touched.
 - **Verify:** windows; unit (injected facts)
-- **Test:** `crates/zookeepr/tests/core_windows.rs::core_serve_status_and_a_terminal_over_the_socket`; `crates/zookeepr-proto/tests/fast_layout.rs::windows_default_run_dir` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/core_windows.rs::core_serve_status_and_a_terminal_over_the_socket`; `crates/zookeepr/tests/core_windows.rs::a_run_dir_other_users_may_read_is_refused`; `crates/zookeepr-proto/tests/fast_layout.rs::windows_default_run_dir`
 - **Source:** D45; PLAN §Security; M0.S6
 - **Milestone:** M1
 
@@ -572,7 +572,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   
   In every case `spawn.lock` is never taken and no process is spawned (process audit). Ordinary autostart applies only to unmanaged callers (`ZOOKEEPR_SOCKET` unset), which is tested in the CLI area.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/cli_contract.rs::managed_terminal_never_autostarts`; `crates/zookeepr-testkit/tests/journeys/e2e_11.rs::e2e_11_managed_cli_sandbox_denied`; `crates/zookeepr/src/ipc/launch/policy_tests.rs::managed_never_spawns_or_locks` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/cli_contract.rs::managed_terminal_never_autostarts`; `crates/zookeepr-testkit/tests/journeys/e2e_11.rs::e2e_11_managed_cli_sandbox_denied`; `crates/zookeepr/src/ipc/launch/policy_tests.rs::managed_never_spawns_or_locks`
 - **Source:** D43, D45; PLAN Risk 11; M1.C1
 - **Milestone:** M1
 
@@ -615,7 +615,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - the proxy sees only `CONNECT api.anthropic.com:443` or `CONNECT chatgpt.com:443`;
   - the proxy never sees an `Authorization` header in cleartext.
 - **Verify:** unit; integration (local recording proxy)
-- **Test:** `crates/zookeepr/tests/usage_http.rs::proxy_sees_only_connect`; `crates/zookeepr/tests/fast_usage_http.rs::limits_and_hosts_are_the_decided_ones`; `crates/zookeepr/src/usage/codex_tests.rs::unusable_credentials_not_sent` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/usage_http.rs::proxy_sees_only_connect`; `crates/zookeepr/tests/fast_usage_http.rs::limits_and_hosts_are_the_decided_ones`; `crates/zookeepr/src/usage/codex_tests.rs::unusable_credentials_not_sent`; `crates/zookeepr/tests/release_build.rs::a_release_build_sends_credentials_only_to_the_two_provider_hosts`
 - **Source:** D51; PLAN §Security and ToS risk handling
 - **Milestone:** M4
 
@@ -655,7 +655,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-SEC-15 — `zookeepr status` reports an untrusted socket directory
 - **Statement:** The CLI form of AC-SEC-02's loud failure: with `<h>/run` at mode `0755` or another owner, `zookeepr status` exits 3 with `{"ok":false,"error":{"code":"unavailable",…}}` naming the path, and nothing is bound.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/cli_contract.rs::status_verb_bad_run_dir_fails_loudly`
 - **Source:** D45; PLAN §Paths; audit milestone sanity
 - **Milestone:** M3
 

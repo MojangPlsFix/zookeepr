@@ -2,8 +2,14 @@
 //! own Claude credentials and fixture answers, serve only their own readings, read from their own
 //! `<h>/providers/`, tagged with their own environment; and `usage.json` through the daemon (AC-USE-44): written by
 //! the clean exit, loaded at start with no network call, quarantined when corrupt. The scripted flows of the usage
-//! service (watch, throttles, holds, switches, leaks) are journey E2E-10. Helpers come from `just e2e-build`.
+//! service (watch, throttles, holds, switches) are journey E2E-10. `sentinels` searches everything a daemon left
+//! behind for the provider token, the screen content and a secret of its environment (AC-USE-22, AC-USE-23,
+//! AC-PERSIST-18, AC-SHELL-22). Helpers come from `just e2e-build`.
 #![cfg(feature = "test-hooks")]
+
+#[cfg(unix)]
+#[path = "usage_e2e/sentinels.rs"]
+mod sentinels;
 
 use std::fs;
 

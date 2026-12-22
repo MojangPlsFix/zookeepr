@@ -11,12 +11,13 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use launch_home::Home;
+use launch_home::{DEADLINE, Home, POLL};
 use zookeepr::ipc::launch::{self, Caller, LaunchIo, RealIo, SpawnError, ensure_daemon};
 
 /// Counts the spawns of a [`RealIo`].
@@ -50,6 +51,74 @@ impl LaunchIo for Counting<'_> {
     }
     fn sleep(&mut self, duration: Duration) {
         self.io.sleep(duration);
+    }
+}
+
+/// A `core serve` child of the test, killed and reaped however the test ends.
+struct Serving(Child);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// AC-WSL-06: a runtime dir that is a symlink resolving under `/mnt/wslg` is not used, even owned and mode 0700: the
+/// daemon creates the state fallback run dir with mode 0700 and binds there. `/mnt` is a tmpfs of a private mount
+/// namespace, so the machine's own `/mnt/wslg` is neither needed nor touched; skips where an unprivileged user
+/// namespace is not allowed.
+#[test]
+fn a_runtime_dir_resolving_under_wslg_is_rejected_by_the_daemon() {
+    let namespaces = Command::new("unshare").args(["-Urm", "true"]).status();
+    if !namespaces.is_ok_and(|s| s.success()) {
+        eprintln!("skipped: needs an unprivileged user namespace");
+        return;
+    }
+    // The control differs only in where the link points.
+    for (target, rejected) in [("/mnt/wslg/runtime-dir", true), ("/mnt/other/runtime-dir", false)] {
+        let root = std::env::temp_dir().join(format!("zkwg-{}-{}", std::process::id(), u8::from(rejected)));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("home")).unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        // No ZOOKEEPR_HOME: the platform's own layout, all of it under `root`.
+        let mut daemon = Serving(
+            Command::new("unshare")
+                .args(["-Urm", "sh", "-c"])
+                .arg("mount -t tmpfs zk-test /mnt && mkdir -p -m 700 \"$1\" && exec \"$2\" core serve")
+                .args(["sh", target, env!("CARGO_BIN_EXE_zookeepr")])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", root.join("home"))
+                .env("XDG_STATE_HOME", root.join("s"))
+                .env("XDG_RUNTIME_DIR", &link)
+                .spawn()
+                .unwrap(),
+        );
+        // The daemon's view of the filesystem.
+        let proc_root = format!("/proc/{}/root", daemon.0.id());
+        let seen = |path: &Path| PathBuf::from(format!("{proc_root}{}", path.display()));
+        let fallback = root.join("s/zookeepr/run");
+        let runtime = Path::new(target).join("zookeepr");
+        let socket = if rejected { &fallback } else { &runtime }.join("core.sock");
+        let start = Instant::now();
+        while !seen(&socket).exists() {
+            assert_eq!(daemon.0.try_wait().unwrap(), None, "{target}: core serve exited");
+            assert!(
+                start.elapsed() < DEADLINE,
+                "{target}: no socket at {}",
+                socket.display()
+            );
+            thread::sleep(POLL);
+        }
+        if rejected {
+            let mode = fs::metadata(&fallback).unwrap().permissions().mode();
+            assert_eq!(mode & 0o7777, 0o700, "{}", fallback.display());
+            assert!(!seen(&runtime).exists(), "the WSLg runtime dir was used");
+        }
+        drop(daemon);
+        fs::remove_dir_all(&root).unwrap();
     }
 }
 

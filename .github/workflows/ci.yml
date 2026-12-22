@@ -547,6 +547,40 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # A release build ignores the test bootstrap and every variable that would move a credential request
+  # (AC-CORE-48, AC-SEC-11): the release `zookeepr` of musl-linux, which test-policy's no-test-hooks also checks.
+  release-allowlist:
+    needs: [changes, linux, musl-linux]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-bins-cli
+      - name: release-allowlist
+        run: |
+          tar -xzf linux-bins-cli.tar.gz
+          ci/as-user.sh zk ci/run-archived.sh test-bins release-allowlist bin/zookeepr
+
   int-e2e-windows:
     needs: [changes, windows]
     if: needs.changes.outputs.code == 'true'
@@ -1071,7 +1105,7 @@ jobs:
   # e2e-wsl (WSL_SKIPPABLE) when it found no WSL-relevant change. Any other skip is a failure.
   ci-passed:
     if: always()
-    needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, int-e2e-linux, int-e2e-windows, dogfood-linux, dogfood-windows, e2e-wsl, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
+    needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, release-allowlist, int-e2e-linux, int-e2e-windows, dogfood-linux, dogfood-windows, e2e-wsl, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1080,7 +1114,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
-          SKIPPABLE: linux lint-linux release-linux musl-linux smoke-2204 windows release-windows int-e2e-linux int-e2e-windows dogfood-linux dogfood-windows ui-linux ui-windows
+          SKIPPABLE: linux lint-linux release-linux musl-linux smoke-2204 windows release-windows release-allowlist int-e2e-linux int-e2e-windows dogfood-linux dogfood-windows ui-linux ui-windows
           WSL: ${{ needs.changes.outputs.wsl }}
           WSL_SKIPPABLE: e2e-wsl
         run: |

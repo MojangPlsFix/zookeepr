@@ -21,6 +21,13 @@ fn put(f: &Fixture, id: &TerminalId, bytes: &[u8]) -> Result<String, ErrorBody> 
     f.terms.put_file(&params).map(|put| put.path)
 }
 
+/// Base64 of `len` zero bytes, written directly: the encoder takes seconds for megabytes in a debug build, and this
+/// module runs once per mutant.
+fn zeros(len: usize) -> String {
+    let padding = (3 - len % 3) % 3;
+    "A".repeat(len.div_ceil(3) * 4 - padding) + &"=".repeat(padding)
+}
+
 /// `terminal.put_file` writes into the terminal's own files dir, refuses an unknown terminal, data that is not
 /// base64 and a file over the cap, and the dir goes when the terminal is closed or no longer known at a start.
 #[test]
@@ -44,16 +51,17 @@ fn put_files_live_and_die_with_their_terminal() {
     };
     assert_eq!(f.terms.put_file(&bad).expect_err("bad").code, ErrorCode::BadRequest);
     let max = zookeepr_proto::terminal::PUT_FILE_MAX;
-    assert_eq!(
-        put(&f, &one.id, &vec![0; max + 1]).expect_err("too large").code,
-        ErrorCode::BadRequest
-    );
-    bad.data = zookeepr_proto::base64::encode(&vec![0; max + 3]);
-    assert_eq!(
-        f.terms.put_file(&bad).expect_err("too long").code,
-        ErrorCode::BadRequest
-    );
-    put(&f, &one.id, &vec![0; max]).expect("exactly the cap");
+    assert_eq!(zeros(4), zookeepr_proto::base64::encode(&[0; 4]));
+    for over in [max + 1, max + 3] {
+        bad.data = zeros(over);
+        assert_eq!(
+            f.terms.put_file(&bad).expect_err("too large").code,
+            ErrorCode::BadRequest,
+            "{over} bytes"
+        );
+    }
+    bad.data = zeros(max);
+    f.terms.put_file(&bad).expect("exactly the cap");
     f.terms.close(&target(&one.id)).expect("closed");
     assert!(
         !root.join("t_00000001").exists(),

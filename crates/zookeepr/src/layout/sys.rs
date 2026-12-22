@@ -5,8 +5,11 @@ use std::io;
 use std::path::Path;
 
 use zookeepr_proto::layout::{
-    DirFacts, ENV_KEYS, Env, Facts, Inputs, Layout, LayoutError, Platform, check_dir, resolve,
+    DirFacts, ENV_KEYS, Env, Facts, Inputs, Layout, LayoutError, Platform, check_run_dir, resolve,
 };
+
+#[cfg(windows)]
+use crate::ipc::platform;
 
 /// The real [`Facts`]: `stat`, `realpath` and `statfs` on the live filesystem.
 #[derive(Debug, Clone, Copy)]
@@ -128,8 +131,8 @@ pub fn resolve_current() -> Result<Layout, LayoutError> {
     })
 }
 
-/// Creates the run dir (mode 0700 on Unix) when it is missing, then re-checks owner and mode. An existing dir with
-/// the wrong owner or mode is an error and is left untouched (never chmodded).
+/// Creates the run dir (mode 0700; Windows: a DACL for this user alone) when it is missing, then re-checks owner and
+/// mode (Windows: owner and DACL). An existing dir that fails the check is an error and is left untouched.
 pub fn prepare_run_dir(layout: &Layout) -> Result<(), LayoutError> {
     let run = &layout.run;
     if let Some(parent) = run.parent() {
@@ -140,12 +143,8 @@ pub fn prepare_run_dir(layout: &Layout) -> Result<(), LayoutError> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(io_error(&run.to_string_lossy(), &e)),
     }
-    if layout.platform == Platform::Windows {
-        // The user-only DACL is applied and verified by the IPC layer (AC-SEC-04).
-        return Ok(());
-    }
     let st = sys_stat(run).map_err(|e| io_error(&run.to_string_lossy(), &e))?;
-    check_dir(st, sys_euid()).map_err(|reason| LayoutError::UntrustedRunDir {
+    check_run_dir(layout.platform, st, sys_euid()).map_err(|reason| LayoutError::UntrustedRunDir {
         path: run.to_string_lossy().into_owned(),
         reason,
     })
@@ -179,13 +178,16 @@ fn sys_stat(path: &Path) -> io::Result<DirFacts> {
     })
 }
 
-#[cfg(not(unix))]
+/// Windows has no uid or mode: 0700 stands for "owned by this user, and the DACL allows no one else", which a
+/// directory whose security cannot be read is not.
+#[cfg(windows)]
 fn sys_stat(path: &Path) -> io::Result<DirFacts> {
     let md = std::fs::metadata(path)?;
+    let private = platform::sys_open_nofollow(path).and_then(|dir| platform::sys_owner_only(&dir));
     Ok(DirFacts {
         is_dir: md.is_dir(),
         uid: 0,
-        mode: 0o700,
+        mode: if private.unwrap_or(false) { 0o700 } else { 0o755 },
     })
 }
 
@@ -205,9 +207,9 @@ fn sys_mkdir_private(path: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn sys_mkdir_private(path: &Path) -> io::Result<()> {
-    std::fs::create_dir(path)
+    platform::sys_create_private_dir(path)
 }
 
 #[cfg(test)]
