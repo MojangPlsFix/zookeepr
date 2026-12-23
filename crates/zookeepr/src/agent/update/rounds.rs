@@ -8,7 +8,7 @@
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::msg::UpdateBeforeResume;
-use zookeepr_proto::update::{RunningIn, SessionPhase, SessionUpdate, UpdateOutcome, UpdateResult};
+use zookeepr_proto::update::{RunningIn, SessionPhase, SessionUpdate, SessionUpdateOp, UpdateOutcome, UpdateResult};
 
 use crate::agent::harness::Harness;
 
@@ -66,8 +66,12 @@ enum Phase {
 struct Round {
     harness: Harness,
     phase: Phase,
-    /// Tells a later wait of the same harness from an earlier one.
+    /// What the user's word names ([`SessionUpdate::round`]).
     number: u64,
+    /// Its sessions were lost before it began: none that runs is its to end.
+    lost: bool,
+    /// Tells the watcher of this wait from an earlier one's.
+    watch: u64,
     versions: Option<Versions>,
     waiting_for: Vec<RunningIn>,
     error: Option<ErrorBody>,
@@ -85,6 +89,14 @@ pub struct Rounds {
 }
 
 impl Rounds {
+    /// Rounds numbered from `first` on.
+    pub fn numbered(first: u64) -> Rounds {
+        Rounds {
+            numbers: first,
+            ..Rounds::default()
+        }
+    }
+
     fn at(&self, harness: Harness) -> Option<&Round> {
         self.rounds.iter().find(|round| round.harness == harness)
     }
@@ -99,13 +111,15 @@ impl Rounds {
         self.rounds.retain(|round| round.harness != harness);
     }
 
-    fn begin(&mut self, harness: Harness, phase: Phase, versions: Option<Versions>) {
+    fn begin(&mut self, harness: Harness, phase: Phase, versions: Option<Versions>, lost: bool) {
         self.drop(harness);
         self.numbers += 1;
         self.rounds.push(Round {
             harness,
             phase,
             number: self.numbers,
+            lost,
+            watch: self.numbers,
             versions,
             waiting_for: Vec::new(),
             error: None,
@@ -126,7 +140,7 @@ impl Rounds {
     /// The updater of `harness` that the core before left still runs ([`Rounds::left_ended`] says when it no longer
     /// does): nothing of it starts.
     pub fn left(&mut self, harness: Harness) {
-        self.begin(harness, Phase::Left, None);
+        self.begin(harness, Phase::Left, None, true);
     }
 
     /// The core starts at `now` with no app attached yet. `outdated`: the harnesses with sessions to bring back that were
@@ -142,7 +156,7 @@ impl Rounds {
             match self.within(harness, Phase::Left) {
                 Some(round) => round.versions = Some(versions),
                 None => {
-                    self.begin(harness, Phase::Looking, Some(versions));
+                    self.begin(harness, Phase::Looking, Some(versions), true);
                     looks.push(Do::Look(harness));
                 }
             }
@@ -206,38 +220,53 @@ impl Rounds {
             .collect()
     }
 
-    /// The user's word about `harness` (`agent.session_update`). One that came too late changes nothing.
-    pub fn answer(&mut self, harness: Harness, update: bool) -> Option<Do> {
-        let phase = self.at(harness).map(|round| round.phase);
-        match (phase, update) {
-            (Some(Phase::Asking), true) => {
-                self.within(harness, Phase::Asking)?.phase = Phase::Ending;
-                Some(Do::Update(harness))
+    /// The open question about `harness` is answered.
+    fn answer(&mut self, harness: Harness, update: bool) -> Option<Do> {
+        let round = self.within(harness, Phase::Asking)?;
+        if update {
+            round.phase = Phase::Ending;
+            return Some(Do::Update(harness));
+        }
+        self.drop(harness);
+        Some(Do::Resume(harness))
+    }
+
+    /// The user's word about `harness` (`agent.session_update`), `number` being the round it was given for. One that came
+    /// too late changes nothing: a yes to a question that is over never ends a session that runs since.
+    pub fn word(&mut self, harness: Harness, op: SessionUpdateOp, number: u64) -> Option<Do> {
+        let round = self.at(harness);
+        if op == SessionUpdateOp::Start {
+            if round.is_some_and(|round| round.phase != Phase::Failed) {
+                return None;
             }
-            (Some(Phase::Asking), false) => {
-                self.drop(harness);
-                Some(Do::Resume(harness))
-            }
-            (Some(Phase::Waiting { .. } | Phase::Failed), false) => {
+            let phase = Phase::Waiting {
+                waited: false,
+                idle: None,
+            };
+            self.begin(harness, phase, None, false);
+            return Some(Do::Watch(harness));
+        }
+        let phase = round.filter(|round| round.number == number)?.phase;
+        match (op, phase) {
+            (SessionUpdateOp::Update, _) => self.answer(harness, true),
+            (SessionUpdateOp::Resume, _) => self.answer(harness, false),
+            (SessionUpdateOp::Cancel, Phase::Waiting { .. }) | (SessionUpdateOp::Read, Phase::Failed) => {
                 self.drop(harness);
                 None
-            }
-            (None | Some(Phase::Failed), true) => {
-                let phase = Phase::Waiting {
-                    waited: false,
-                    idle: None,
-                };
-                self.begin(harness, phase, None);
-                Some(Do::Watch(harness))
             }
             _ => None,
         }
     }
 
-    /// The number of the wait of `harness` for its agents, while it waits.
+    /// Whether the round of `harness` is about sessions lost before it, so that it ends none.
+    pub fn ends_none(&self, harness: Harness) -> bool {
+        self.at(harness).is_some_and(|round| round.lost)
+    }
+
+    /// Which wait of `harness` for its agents this is, while it waits.
     pub fn waits(&self, harness: Harness) -> Option<u64> {
         let round = self.at(harness)?;
-        matches!(round.phase, Phase::Waiting { .. }).then_some(round.number)
+        matches!(round.phase, Phase::Waiting { .. }).then_some(round.watch)
     }
 
     /// Its agents at `now`.
@@ -271,23 +300,29 @@ impl Rounds {
         Some(Do::Resume(harness))
     }
 
-    /// Whether the sessions of `harness` have all ended, so that its updater runs. One that began to work, or a start or another update under way
-    /// (`busy`), keeps the update waiting; those that had ended already come back first.
-    pub fn ended(&mut self, harness: Harness, ended: Result<(), ErrorBody>, now: u64) -> Option<Do> {
-        let round = self.within(harness, Phase::Ending)?;
+    /// Whether the sessions of `harness` have all ended, so that its updater runs. One that began to work, or a start or
+    /// another update under way (`busy`), keeps the update waiting, watched anew; those that had ended already come back
+    /// first. A round that ends no session waits for none: it is over.
+    pub fn ended(&mut self, harness: Harness, ended: Result<(), ErrorBody>) -> Vec<Do> {
+        self.numbers += 1;
+        let watch = self.numbers;
+        let Some(round) = self.within(harness, Phase::Ending) else {
+            return Vec::new();
+        };
         match ended {
             Ok(()) => {
                 round.phase = Phase::Updating;
-                None
+                Vec::new()
             }
-            Err(error) if error.code == ErrorCode::Busy => {
+            Err(error) if error.code == ErrorCode::Busy && !round.lost => {
                 round.phase = Phase::Waiting {
                     waited: true,
-                    idle: Some(now),
+                    idle: None,
                 };
-                Some(Do::Resume(harness))
+                round.watch = watch;
+                vec![Do::Resume(harness), Do::Watch(harness)]
             }
-            Err(error) => Some(self.fail(harness, error, Vec::new())),
+            Err(error) => vec![self.fail(harness, error, Vec::new())],
         }
     }
 
@@ -333,9 +368,19 @@ impl Rounds {
         self.rounds.is_empty()
     }
 
-    /// The user wants everything back now: every question is answered with no.
+    /// The user wants everything back now: every question is answered with no, also one that was still to come. What an
+    /// updater still replaces comes back after its end.
     pub fn resume_all(&mut self) -> Vec<Do> {
-        self.answer_all(false)
+        let mut back = self.answer_all(false);
+        self.rounds.retain_mut(|round| {
+            if round.phase == Phase::Left {
+                round.versions = None;
+            }
+            let looks = round.phase == Phase::Looking;
+            back.extend(looks.then_some(Do::Resume(round.harness)));
+            !looks
+        });
+        back
     }
 
     /// Drops the questions about harnesses of which nothing waits any more (`waiting` counts it): the tabs were closed,
@@ -378,17 +423,18 @@ impl Rounds {
 
     /// The rounds as the `core` event tells them; `waiting` counts the sessions that wait to come back.
     pub fn shown(&self, waiting: impl Fn(Harness) -> usize) -> Vec<SessionUpdate> {
-        let shown = self.rounds.iter().filter_map(|round| {
+        let shown = self.rounds.iter().map(|round| {
             let phase = match round.phase {
-                Phase::Looking => return None,
+                Phase::Looking => SessionPhase::Checking,
                 Phase::Asking => SessionPhase::Asking,
                 Phase::Waiting { .. } => SessionPhase::Waiting,
                 Phase::Left | Phase::Ending | Phase::Updating => SessionPhase::Updating,
                 Phase::Failed => SessionPhase::Failed,
             };
             let (from, to) = round.versions.clone().unzip();
-            Some(SessionUpdate {
+            SessionUpdate {
                 harness: round.harness.key().to_owned(),
+                round: round.number,
                 name: round.harness.name().to_owned(),
                 phase,
                 from,
@@ -397,7 +443,7 @@ impl Rounds {
                 waiting_for: round.waiting_for.clone(),
                 error: round.error.clone(),
                 log: round.log.clone(),
-            })
+            }
         });
         shown.collect()
     }

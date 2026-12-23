@@ -113,18 +113,45 @@ pub struct RunningIn {
 /// `agent.session_update` params.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionUpdateParams {
-    pub harnesses: Vec<String>,
-    /// `true`: update them, then resume their sessions. One [`SessionPhase::Asking`] starts its update; for any other,
-    /// its idle agents are ended first, once none of them works or is blocked. `false`: resume without updating
-    /// ([`SessionPhase::Asking`]), do not wait any more ([`SessionPhase::Waiting`]), or the failure was read
-    /// ([`SessionPhase::Failed`]).
-    pub update: bool,
+    pub op: SessionUpdateOp,
+    pub harnesses: Vec<SessionUpdateOf>,
+}
+
+/// What the user wants. Each but `start` is about one round as it was shown, and changes nothing once that round is over
+/// or further on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionUpdateOp {
+    /// End the open sessions, once none works or is blocked, update and bring them back. Only this ends any.
+    Start,
+    /// [`SessionPhase::Asking`]: update, then resume the lost sessions.
+    Update,
+    /// [`SessionPhase::Asking`]: resume them without updating.
+    Resume,
+    /// [`SessionPhase::Waiting`]: do not wait any more.
+    Cancel,
+    /// [`SessionPhase::Failed`]: the failure was read.
+    Read,
+    /// What a newer app sends; refused.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One harness of [`SessionUpdateParams`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionUpdateOf {
+    pub harness: String,
+    /// [`SessionUpdate::round`]; not read for `start`.
+    #[serde(default)]
+    pub round: u64,
 }
 
 /// How far a [`SessionUpdate`] is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionPhase {
+    /// Its installed version is being read: its lost sessions may be asked about in a moment.
+    Checking,
     /// Its lost sessions wait for the user's answer.
     Asking,
     /// Its idle sessions end once no agent of it works or is blocked (`waiting_for`).
@@ -144,6 +171,9 @@ pub enum SessionPhase {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionUpdate {
     pub harness: String,
+    /// Tells this round from every other one, of an earlier core too.
+    #[serde(default)]
+    pub round: u64,
     pub name: String,
     #[serde(default)]
     pub phase: SessionPhase,

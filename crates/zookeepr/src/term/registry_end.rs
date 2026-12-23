@@ -13,7 +13,6 @@ use zookeepr_proto::model::{Shown, TermState};
 use zookeepr_proto::msg::{EventBody, RecordKind, TerminalClosed, TerminalTarget};
 
 use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, program, record, upsert};
-use crate::agent::update::sessions::Told;
 use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::status;
 use crate::term::ExitWait;
@@ -122,15 +121,6 @@ impl Terminals {
             thread::sleep(DISCARD_POLL);
         }
         true
-    }
-
-    /// What the program of terminal `id` told of its session.
-    pub fn told(&self, id: &TerminalId) -> Told {
-        let entry = self.find(id).ok();
-        let program = entry.as_ref().and_then(|entry| entry.program.as_ref());
-        program
-            .and_then(|program| program.told())
-            .map_or(Told::Nothing, Told::Resumes)
     }
 
     /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close

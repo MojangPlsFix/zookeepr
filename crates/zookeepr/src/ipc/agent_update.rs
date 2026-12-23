@@ -3,7 +3,7 @@
 //! other. An update holds its harness's gate from before the running agents are read until the new version is, and
 //! every start of an agent holds it until its terminal is listed ([`crate::agent::update::gate`]).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
@@ -14,6 +14,7 @@ use zookeepr_proto::update::{
     VersionsParams,
 };
 
+use super::resumer::returning;
 use super::server::Shared;
 use crate::agent::harness::{ALL, Harness, Updates};
 use crate::agent::update::gate::Updating;
@@ -73,15 +74,11 @@ pub(super) fn in_terminals(shared: &Shared, harness: Harness) -> Vec<RunningIn> 
         let typed = record(id).and_then(|rec| rec.typed_agent.as_ref());
         typed.is_some_and(|typed| typed.harness == harness.key())
     };
-    let exists = |path: &str| Path::new(path).exists();
+    let live: Vec<_> = terminals.iter().filter(|info| info.running).collect();
+    let live: Vec<_> = live.iter().filter_map(|info| record(&info.id).cloned()).collect();
+    let returning = returning(shared, &live);
     running(harness, &terminals, &reported, &|info| {
-        session(
-            harness,
-            info,
-            record(&info.id),
-            shared.terminals.told(&info.id),
-            &exists,
-        )
+        session(info, returning.iter().any(|(id, of)| *id == info.id && *of == harness))
     })
 }
 
@@ -116,6 +113,9 @@ pub(super) fn ready(shared: &Shared, harness: Harness) -> Result<Option<Ready<'s
     let latest = latest(shared, &found).map(|(version, _)| version);
     let known = state(found.version.as_ref(), latest.as_ref());
     match (step(known, found.manual.is_some(), true), found.updates) {
+        (Step::Run, Some(_)) if !shared.updates.records() => {
+            Err(ErrorBody::new(ErrorCode::UpdateFailed, sys::NO_RECORD))
+        }
         (Step::Run, Some(updates)) => Ok(Some(Ready {
             _updating: shared.updates.gate.update(harness)?,
             found,
@@ -234,6 +234,9 @@ fn update_one(shared: &Shared, found: &Found, place: &Place, all: bool) -> Updat
     let known = state(found.version.as_ref(), latest.as_ref());
     // Without an updater there is always a `manual`.
     let updates = match (step(known, found.manual.is_some(), all), found.updates) {
+        (Step::Run, Some(_)) if !shared.updates.records() => {
+            return refused(row, ErrorBody::new(ErrorCode::UpdateFailed, sys::NO_RECORD));
+        }
         (Step::Run, Some(updates)) => updates,
         (Step::Current, _) => {
             return UpdateResult {

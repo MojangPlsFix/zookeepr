@@ -25,10 +25,8 @@ use zookeepr_vt::{Hooks, UnknownOsc};
 use super::report::Report;
 use super::spawn::Os;
 use super::{Facts, Host, Terminals, lock};
-use crate::agent::harness::Harness;
 use crate::ipc::platform;
 use crate::resume::osc7577::{self, Report as Reported};
-use crate::resume::plan;
 use crate::resume::program::{self, Identity, Proc, Programs};
 
 /// One terminal's resume state while its program runs.
@@ -388,14 +386,6 @@ impl Watch {
         self.settle();
         let _programs = lock(&self.programs);
         self.frozen.store(true, Ordering::Release);
-    }
-
-    /// The program a loss would resume first, when there is one.
-    pub(super) fn told(&self) -> Option<Option<Harness>> {
-        let programs = lock(&self.programs);
-        let record = programs.choice()?;
-        let gone = record.reported_cwd.as_ref().is_some_and(|cwd| !Path::new(cwd).is_dir());
-        (!gone).then(|| plan::program_harness(&record.argv))
     }
 
     /// Removes the records file: the terminal ended and nothing resumes it.

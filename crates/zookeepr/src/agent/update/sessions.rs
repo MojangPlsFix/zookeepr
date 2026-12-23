@@ -1,59 +1,23 @@
 //! Which agents of a harness an update may end: those that are idle or done, and whose session comes back as a lost
-//! one's would ([`crate::resume::plan`]). Pure.
+//! one's would ([`crate::resume::returns`]). Pure.
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::model::{Shown, TermKind, TerminalRec};
+use zookeepr_proto::model::Shown;
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 use zookeepr_proto::update::RunningIn;
 
 use super::rounds::Seen;
 use crate::agent::harness::Harness;
-use crate::agent::typed;
-use crate::resume::plan::is_uuid;
 
-/// What a terminal's program told of its session (OSC 7577).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Told {
-    Nothing,
-    /// The program a loss would resume first, when it is a known harness.
-    Resumes(Option<Harness>),
-}
-
-/// Whether `rec`, lost now, comes back with its session of `harness`; `exists`: a session file is there.
-fn returns(harness: Harness, rec: &TerminalRec, told: Told, exists: &dyn Fn(&str) -> bool) -> bool {
-    match (told, &rec.kind) {
-        (Told::Resumes(program), _) => program == Some(harness),
-        (
-            Told::Nothing,
-            TermKind::Agent {
-                harness: key,
-                session_id,
-            },
-        ) => key == harness.key() && is_uuid(session_id),
-        (Told::Nothing, TermKind::Shell) => rec
-            .typed_agent
-            .as_ref()
-            .and_then(typed::resume_argv)
-            .is_some_and(|(typed, _, path)| typed == harness && path.is_none_or(exists)),
-        (Told::Nothing, _) => false,
-    }
-}
-
-/// The running agent of `harness` in terminal `info`, whose record is `rec`.
-pub fn session(
-    harness: Harness,
-    info: &TerminalInfo,
-    rec: Option<&TerminalRec>,
-    told: Told,
-    exists: &dyn Fn(&str) -> bool,
-) -> RunningIn {
+/// The running agent in terminal `info`; `returns`: it comes back with its session ([`crate::resume::returns`]).
+pub fn session(info: &TerminalInfo, returns: bool) -> RunningIn {
     let state = info.status.as_ref().and_then(|status| status.state);
     let tells = matches!(state, Some(Shown::Working | Shown::Blocked | Shown::Done | Shown::Idle));
     RunningIn {
         terminal: info.id.clone(),
         title: info.title.clone(),
         busy: matches!(state, Some(Shown::Working | Shown::Blocked)),
-        returns: tells && rec.is_some_and(|rec| returns(harness, rec, told, exists)),
+        returns: tells && returns,
         in_shell: info.kind == TerminalKind::Shell,
     }
 }

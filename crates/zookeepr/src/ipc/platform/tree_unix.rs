@@ -21,41 +21,64 @@ pub fn sys_spawn_tree(command: &mut Command) -> io::Result<(Child, ProcessTree)>
     Ok((child, tree))
 }
 
+/// A program run here goes on when this process is killed.
+pub const OUTLIVES: bool = true;
+
+/// Set for a gated program, to the id of its session: what descends from it is known by it, also once the leader is gone.
+const MARK: &str = "ZOOKEEPR_UPDATER";
+
 /// `argv` as a program that starts only once a line reaches its input, and ends without starting when that closes first:
 /// what waits for the note that it runs is never left running without one. Its process id stays the same.
 pub fn sys_gated(argv: &[String]) -> Option<Vec<String>> {
-    let gate = "read -r _ && exec \"$0\" \"$@\" </dev/null";
+    let gate = format!("read -r _ && export {MARK}=$$ && exec \"$0\" \"$@\" </dev/null");
     Some(
-        ["/bin/sh", "-c", gate]
-            .map(str::to_owned)
+        ["/bin/sh".to_owned(), "-c".to_owned(), gate]
             .into_iter()
             .chain(argv.iter().cloned())
             .collect(),
     )
 }
 
-/// Whether anything still runs of the session that `pid`, started at `start`, leads or led. While it does, no other
-/// process gets that id.
-pub fn sys_session_runs((pid, start): (u32, u64)) -> bool {
-    if crate::pty::sys_pid_start(pid).is_some_and(|now| now != (pid, start)) {
-        return false;
-    }
-    let Some(leader) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
-        return false;
-    };
-    let alive = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .is_ok_and(|stat| runs_in(&stat, leader.as_raw_nonzero().get()));
-    alive || !members(leader).is_empty()
+/// The session that `pid`, started at `start`, leads or led; `None` once another process has that id.
+fn session((pid, start): (u32, u64)) -> Option<Pid> {
+    let other = crate::pty::sys_pid_start(pid).is_some_and(|now| now != (pid, start));
+    i32::try_from(pid).ok().and_then(Pid::from_raw).filter(|_| !other)
 }
 
-/// Ends the session that `pid`, started at `start`, leads. One whose leader is gone is left alone: nothing proves that it
-/// is still the same.
-pub fn sys_end_session((pid, start): (u32, u64)) {
-    if crate::pty::sys_pid_start(pid) == Some((pid, start))
-        && let Some(leader) = i32::try_from(pid).ok().and_then(Pid::from_raw)
-    {
+/// Whether anything still runs of the session that `pid`, started at `start`, leads or led. While it does, no other
+/// process gets that id.
+pub fn sys_session_runs(process: (u32, u64)) -> bool {
+    session(process).is_some_and(|leader| leads(leader) || !members(leader).is_empty())
+}
+
+/// Ends the session that `pid`, started at `start`, leads or led; whether nothing of it runs any more. Once the leader is
+/// gone its id may name another session, so only what carries the [`MARK`] of this one is ended and counts.
+pub fn sys_end_session(process: (u32, u64)) -> bool {
+    let Some(leader) = session(process) else { return true };
+    if leads(leader) {
         ProcessTree(leader).end();
     }
+    let ours: Vec<Pid> = members(leader).into_iter().filter(|&pid| marked(pid, leader)).collect();
+    for &pid in &ours {
+        let _ = rustix::process::kill_process(pid, Signal::KILL);
+    }
+    ours.is_empty() && !leads(leader)
+}
+
+/// Whether `leader` runs and leads its session.
+fn leads(leader: Pid) -> bool {
+    stat(leader).is_some_and(|stat| runs_in(&stat, leader.as_raw_nonzero().get()))
+}
+
+/// Whether `pid` was started with the [`MARK`] of the session of `leader`.
+fn marked(pid: Pid, leader: Pid) -> bool {
+    let mark = format!("{MARK}={}", leader.as_raw_nonzero());
+    std::fs::read(format!("/proc/{}/environ", pid.as_raw_nonzero()))
+        .is_ok_and(|env| env.split(|&byte| byte == 0).any(|var| var == mark.as_bytes()))
+}
+
+fn stat(pid: Pid) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero())).ok()
 }
 
 impl ProcessTree {
@@ -91,10 +114,7 @@ fn members(leader: Pid) -> Vec<Pid> {
     dir.flatten()
         .filter_map(|entry| Pid::from_raw(entry.file_name().to_str()?.parse().ok()?))
         .filter(|&pid| pid != leader)
-        .filter(|pid| {
-            std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero()))
-                .is_ok_and(|stat| runs_in(&stat, session))
-        })
+        .filter(|&pid| stat(pid).is_some_and(|stat| runs_in(&stat, session)))
         .collect()
 }
 
@@ -127,5 +147,46 @@ mod tests {
         assert!(!runs_in("12 (sh) S 7 7 12 0 -1", 7), "another session");
         assert!(!runs_in("12 (sh) Z 1 12 7 0 -1", 7), "a zombie");
         assert!(!runs_in("", 0) && !runs_in("12 (init) S 1", 0));
+    }
+
+    fn sh(script: &str) -> Vec<String> {
+        ["/bin/sh", "-c", script].map(str::to_owned).to_vec()
+    }
+
+    /// Starts `argv` as a session whose leader ends at once and leaves `sleep` behind: its process, and what is left.
+    fn orphaned(argv: &[String]) -> ((u32, u64), Pid) {
+        use std::io::Write as _;
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]).stdin(std::process::Stdio::piped());
+        let (mut child, tree) = sys_spawn_tree(&mut command).unwrap();
+        let process = crate::pty::sys_pid_start(child.id()).unwrap();
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        child.wait().unwrap();
+        let left = members(tree.0);
+        assert_eq!(left.len(), 1);
+        (process, left[0])
+    }
+
+    /// The updater of a killed core whose leader is gone too: what is left of it is ended, and only then is it over.
+    #[test]
+    fn what_an_ended_leader_left_is_ended_and_waited_for() {
+        let (process, _) = orphaned(&sys_gated(&sh("sleep 60 & exit 0")).unwrap());
+        assert!(sys_session_runs(process));
+        assert!(!sys_end_session(process), "it was still there");
+        while !sys_end_session(process) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!sys_session_runs(process));
+    }
+
+    /// Once the leader is gone its id may name a session of somebody else.
+    #[test]
+    fn a_session_without_the_mark_is_left_alone() {
+        let (process, left) = orphaned(&sh("read -r _; sleep 60 & exit 0"));
+        assert!(sys_session_runs(process));
+        assert!(sys_end_session(process), "nothing proves that it is the updater's");
+        assert!(sys_session_runs(process), "ended");
+        rustix::process::kill_process(left, Signal::KILL).unwrap();
+        assert!(sys_end_session((process.0, process.1 + 1)));
     }
 }

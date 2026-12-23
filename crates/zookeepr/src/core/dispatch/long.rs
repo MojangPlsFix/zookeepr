@@ -4,11 +4,11 @@ use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::Request;
-use zookeepr_proto::update::{AGENT_UPDATE, SessionUpdateParams, UpdateParams};
+use zookeepr_proto::update::{AGENT_UPDATE, SessionUpdateOp, SessionUpdateParams, UpdateParams};
 use zookeepr_proto::worktree::{WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeCreate, WorktreeRemove};
 
 use super::{Action, Conn, Method, caller, send};
-use crate::agent::update::named;
+use crate::agent::harness::Harness;
 
 /// A decoded long operation. `caller` is the connection's `hello` caller (the default project, `caller_inside`); `by`
 /// records the agent terminal a create starts (M3.A12).
@@ -60,8 +60,19 @@ pub(super) fn on_request(method: Method, conn: &Conn, req: &Request) -> Action {
 /// `agent.session_update`: answered at once; how the updates go on is told in the `core` event.
 pub(super) fn session_update(req: &Request) -> Action {
     let asked = req.params::<SessionUpdateParams>();
-    match asked.and_then(|params| Ok((named(&params.harnesses)?, params.update))) {
-        Ok((harnesses, update)) => Action::SessionUpdate(req.id, harnesses, update),
+    let words = |params: SessionUpdateParams| {
+        if params.op == SessionUpdateOp::Unknown {
+            return Err(ErrorBody::bad_request("unknown op"));
+        }
+        let known = params.harnesses.into_iter().map(|of| {
+            let harness = Harness::from_key(&of.harness);
+            let unknown = || ErrorBody::bad_request(format!("unknown harness {}", of.harness));
+            harness.map(|harness| (harness, of.round)).ok_or_else(unknown)
+        });
+        Ok((params.op, known.collect::<Result<_, _>>()?))
+    };
+    match asked.and_then(words) {
+        Ok((op, rounds)) => Action::SessionUpdate(req.id, op, rounds),
         Err(err) => send(req.id, Err(err)),
     }
 }

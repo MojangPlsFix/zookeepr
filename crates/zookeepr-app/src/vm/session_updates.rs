@@ -2,7 +2,7 @@
 //! its `core` event tells them: the question about the ones whose sessions wait for an answer, what the Agents page says
 //! of the ones with open sessions, and the notice about one that failed. The core decides and performs all of it.
 
-use zookeepr_proto::update::{RunningIn, SessionPhase, SessionUpdate};
+use zookeepr_proto::update::{RunningIn, SessionPhase, SessionUpdate, SessionUpdateOf};
 
 use crate::vm::close::{Action, Alternate, Dialog};
 use crate::vm::harness_versions::titles;
@@ -25,8 +25,8 @@ pub struct SessionUpdates {
     updates: Vec<SessionUpdate>,
     /// Failed ones the user was not told of yet.
     untold: Vec<SessionUpdate>,
-    /// The harnesses the user answered for, until the core has taken the answer.
-    answered: Vec<String>,
+    /// The rounds the user answered for, until the core has taken the answer.
+    answered: Vec<u64>,
 }
 
 impl SessionUpdates {
@@ -44,11 +44,8 @@ impl SessionUpdates {
             one.phase == SessionPhase::Updating && !updates.iter().any(|now| now.harness == one.harness)
         };
         let updated = before.into_iter().filter(gone);
-        self.answered.retain(|key| {
-            updates
-                .iter()
-                .any(|one| one.harness == *key && one.phase == SessionPhase::Asking)
-        });
+        self.answered
+            .retain(|round| updates.iter().any(|one| one.round == *round));
         Some(updated.chain(failed).collect())
     }
 
@@ -77,15 +74,23 @@ impl SessionUpdates {
         Some(&one.waiting_for)
     }
 
-    /// The user's answer for `harnesses` is on its way: they are not asked about again.
-    pub fn answered(&mut self, harnesses: &[String]) {
-        let asked: Vec<String> = self.asking().map(|one| one.harness.clone()).collect();
-        self.answered
-            .extend(asked.into_iter().filter(|key| harnesses.contains(key)));
+    /// The user's answer for `rounds` is on its way: they are not asked about again.
+    pub fn answered(&mut self, rounds: &[SessionUpdateOf]) {
+        self.answered.extend(rounds.iter().map(|of| of.round));
+    }
+
+    /// The round of `harness` that runs or failed.
+    pub fn round(&self, harness: &str) -> Option<SessionUpdateOf> {
+        self.of(harness).map(named)
+    }
+
+    /// Whether a version is still being read whose sessions may be asked about.
+    fn checks(&self) -> bool {
+        self.updates.iter().any(|one| one.phase == SessionPhase::Checking)
     }
 
     fn asking(&self) -> impl Iterator<Item = &SessionUpdate> {
-        let asks = |one: &&SessionUpdate| one.phase == SessionPhase::Asking && !self.answered.contains(&one.harness);
+        let asks = |one: &&SessionUpdate| one.phase == SessionPhase::Asking && !self.answered.contains(&one.round);
         self.updates.iter().filter(asks)
     }
 
@@ -142,29 +147,36 @@ pub struct Env<'a> {
     pub sessions: &'a SessionUpdates,
 }
 
-/// The harnesses an answer covers, by environment: those the question named.
-pub type Named = Vec<(String, Vec<String>)>;
+/// The rounds an answer covers, by environment: those the question named.
+pub type Named = Vec<(String, Vec<SessionUpdateOf>)>;
+
+/// `one` as the user's word names it.
+pub fn named(one: &SessionUpdate) -> SessionUpdateOf {
+    SessionUpdateOf {
+        harness: one.harness.clone(),
+        round: one.round,
+    }
+}
 
 /// The question about every connected environment's waiting sessions; `None` while none waits.
 pub fn question(envs: &[Env<'_>]) -> Option<Dialog> {
     let many = envs.len() > 1;
     let mut lines = vec![BODY.to_owned()];
-    let mut named = Named::new();
+    let mut rounds = Named::new();
     for env in envs.iter().filter(|env| env.state == EnvState::Connected) {
         let asking: Vec<&SessionUpdate> = env.sessions.asking().collect();
         if asking.is_empty() {
             continue;
         }
         lines.extend(asking.iter().map(|one| line(one, many.then_some(env.name))));
-        let keys = asking.iter().map(|one| one.harness.clone()).collect();
-        named.push((env.id.to_owned(), keys));
+        rounds.push((env.id.to_owned(), asking.into_iter().map(named).collect()));
     }
-    if named.is_empty() {
+    if rounds.is_empty() {
         return None;
     }
     let answer = |update| Action::UpdateFirst {
         update,
-        named: named.clone(),
+        named: rounds.clone(),
     };
     Some(Dialog {
         title: TITLE.to_owned(),
@@ -189,6 +201,13 @@ fn line(one: &SessionUpdate, env: Option<&str>) -> String {
     };
     let sessions = if one.sessions == 1 { "session" } else { "sessions" };
     format!("{}{place}: {versions}{} {sessions}", one.name, one.sessions)
+}
+
+/// Whether the question waits for a version one of `envs` still reads, so that one question names them all: a core tells
+/// each within the 10 s its `--version` has.
+pub fn checking(envs: &[Env<'_>]) -> bool {
+    let mut served = envs.iter().filter(|env| env.state == EnvState::Connected);
+    served.any(|env| env.sessions.checks())
 }
 
 /// When the question, due since `since`, may be asked at `now`: `None` now, else at the time given. An environment that

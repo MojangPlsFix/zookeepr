@@ -240,6 +240,9 @@ impl Answers {
     }
 }
 
+/// Why no updater runs ([`Service::records`]).
+pub const NO_RECORD: &str = "zookeepr cannot write agent-versions.json, where it notes that an updater runs";
+
 /// An updater the core before this one left running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Left {
@@ -262,8 +265,9 @@ impl Left {
         platform::sys_session_runs(self.process)
     }
 
-    pub fn end(&self) {
-        platform::sys_end_session(self.process);
+    /// Stops it; whether nothing of it runs any more.
+    pub fn end(&self) -> bool {
+        platform::sys_end_session(self.process)
     }
 }
 
@@ -302,6 +306,12 @@ impl Service {
         left
     }
 
+    /// Whether an updater can be recorded where one could outlive this core. Without that the next core would start
+    /// agents beside it, so none runs.
+    pub fn records(&self) -> bool {
+        !platform::OUTLIVES || lock(&self.answers).writer.is_some()
+    }
+
     /// The updater of `harness` ended.
     pub fn forget_updater(&self, harness: Harness) {
         let mut answers = lock(&self.answers);
@@ -317,6 +327,9 @@ impl Service {
         let (pid, start) = pty::sys_pid_start(pid).ok_or("its process cannot be read")?;
         let limit = u64::try_from(update_timeout().as_millis()).unwrap_or(u64::MAX);
         let mut answers = lock(&self.answers);
+        if answers.writer.is_none() {
+            return Err(NO_RECORD.to_owned());
+        }
         answers.file.note(Updater {
             harness: harness.key().to_owned(),
             pid,
@@ -341,8 +354,11 @@ impl Service {
         lock(&self.answers).file.outdated(harness.key())
     }
 
-    /// The version of `found` was read.
+    /// The version of `found` was read. A core that stops ends its reads, which then says nothing.
     pub fn note_installed(&self, found: &Found, version: Option<&Release>) {
+        if self.stop.load(Ordering::Acquire) {
+            return;
+        }
         let Some(published) = &found.published else { return };
         let ours = version.filter(|_| found.manual.is_none());
         let mut answers = lock(&self.answers);

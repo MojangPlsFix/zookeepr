@@ -13,7 +13,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::Shown;
 use zookeepr_proto::msg::{Settings, UpdateBeforeResume};
-use zookeepr_proto::update::RunningIn;
+use zookeepr_proto::update::{RunningIn, SessionUpdateOp};
 
 use super::{Resumer, lock};
 use crate::agent::harness::Harness;
@@ -110,7 +110,9 @@ impl Resumer {
             );
             lock(&self.rounds).left(harness);
             let wait = move |shared: &Arc<Shared>| {
-                wait_for(shared, left);
+                if !ended(shared, left) {
+                    return;
+                }
                 shared.updates.forget_updater(harness);
                 drop(updating);
                 shared.resumer.round(shared, |rounds, _| rounds.left_ended(harness));
@@ -166,13 +168,13 @@ impl Resumer {
     }
 
     /// `agent.session_update`.
-    pub(crate) fn answer(&self, shared: &Arc<Shared>, harnesses: &[Harness], update: bool) {
-        tracing::info!(?harnesses, update, "the user's word on updates with sessions");
+    pub(crate) fn word(&self, shared: &Arc<Shared>, op: SessionUpdateOp, about: &[(Harness, u64)]) {
+        tracing::info!(?op, ?about, "the user's word on updates with sessions");
         self.round(shared, |rounds, _| {
-            harnesses
+            let does = about
                 .iter()
-                .filter_map(|&harness| rounds.answer(harness, update))
-                .collect::<Vec<Do>>()
+                .filter_map(|&(harness, round)| rounds.word(harness, op, round));
+            does.collect::<Vec<Do>>()
         });
         // One that waits for its agents may have been cancelled.
         self.hub.pulse.bump();
@@ -193,19 +195,28 @@ impl Resumer {
     }
 }
 
-/// Waits until the updater `left` by the core before has ended; its time is that core's.
-fn wait_for(shared: &Shared, left: Left) {
-    while left.runs() && !shared.updates.stop.load(Ordering::Acquire) {
+/// Waits until the updater `left` by the core before has ended; its time is that core's, then it is stopped, and is over
+/// once nothing of it runs. False when this core stops first: the next one goes on waiting.
+fn ended(shared: &Shared, left: Left) -> bool {
+    let mut told = false;
+    while left.runs() {
+        if shared.updates.stop.load(Ordering::Acquire) {
+            return false;
+        }
         if shared.clock.wall_ms() >= left.until_ms {
-            tracing::warn!(
-                harness = left.harness.key(),
-                "the updater of the core before did not end in time; it is stopped"
-            );
-            left.end();
-            return;
+            if !std::mem::replace(&mut told, true) {
+                tracing::warn!(
+                    harness = left.harness.key(),
+                    "the updater of the core before did not end in time; it is stopped"
+                );
+            }
+            if left.end() {
+                return true;
+            }
         }
         thread::sleep(LEFT_POLL);
     }
+    true
 }
 
 fn not_looked(shared: &Arc<Shared>, harness: Harness) {
@@ -266,17 +277,14 @@ fn watch(shared: &Arc<Shared>, harness: Harness) {
 /// Ends the sessions of `harness` and runs its updater. No agent of it starts from before the first one ends until the
 /// new version was read.
 fn update(shared: &Arc<Shared>, harness: Harness) {
-    let ended = |result| {
-        shared
-            .resumer
-            .round(shared, |rounds, now| rounds.ended(harness, result, now))
-    };
+    let ended = |result| shared.resumer.round(shared, |rounds, _| rounds.ended(harness, result));
+    let ends_none = lock(&shared.resumer.rounds).ends_none(harness);
     let ready = match agent_update::ready(shared, harness) {
         Ok(Some(ready)) => ready,
         Ok(None) => return shared.resumer.round(shared, |rounds, _| rounds.moot(harness)),
         Err(err) => return ended(Err(err)),
     };
-    if let Err(err) = end(shared, &ready) {
+    if let Err(err) = end(shared, &ready, ends_none) {
         drop(ready);
         return ended(Err(err));
     }
@@ -287,10 +295,17 @@ fn update(shared: &Arc<Shared>, harness: Harness) {
         .round(shared, |rounds, _| rounds.updated(harness, result));
 }
 
-/// Ends every session of the harness that is `ready` to be updated; an error when one stays.
-fn end(shared: &Shared, ready: &Ready<'_>) -> Result<(), ErrorBody> {
+/// Ends every session of the harness that is `ready` to be updated; an error when one stays. With `ends_none` one that
+/// runs is such an error: the user was asked about the lost ones alone.
+fn end(shared: &Shared, ready: &Ready<'_>, ends_none: bool) -> Result<(), ErrorBody> {
     let harness = ready.harness();
     let running = agent_update::in_terminals(shared, harness);
+    if ends_none && let Some(at) = running.first() {
+        return Err(ErrorBody::new(
+            ErrorCode::Conflict,
+            format!("{} was started again in “{}”", harness.name(), at.title),
+        ));
+    }
     match sessions::seen(harness, &running) {
         Seen::Idle => {}
         Seen::Busy(_) => {

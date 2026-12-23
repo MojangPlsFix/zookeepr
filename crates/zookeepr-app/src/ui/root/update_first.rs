@@ -5,9 +5,11 @@
 use std::time::Duration;
 
 use gpui::{Context, Window};
+use zookeepr_proto::update::SessionUpdateOp;
 
 use super::setup::serving;
 use super::{RootView, Session};
+use crate::conn::env::EnvConn;
 use crate::vm::close::Action;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::session_updates::{self, Env, Named, SessionUpdates};
@@ -40,14 +42,15 @@ impl RootView {
         }
         let now = self.now_ms(cx);
         let none = SessionUpdates::default();
-        let (question, at) = match &self.session {
+        let (question, checking, at) = match &self.session {
             Some(s) => {
                 let envs = envs_of(s, &none, cx);
                 let question = session_updates::question(&envs);
                 let since = self.update_first.map_or(now, |(since, _)| since);
-                (question, session_updates::asked_at(&envs, since, now))
+                let checking = session_updates::checking(&envs);
+                (question, checking, session_updates::asked_at(&envs, since, now))
             }
-            None => (None, None),
+            None => (None, false, None),
         };
         let Some(question) = question else {
             self.update_first = None;
@@ -76,7 +79,8 @@ impl RootView {
                 .detach();
             }
             Some(_) => {}
-            None if self.covered() => {}
+            // The core tells when it has read them.
+            None if checking || self.covered() => {}
             None => self.open_dialog(question, window, cx),
         }
     }
@@ -88,17 +92,16 @@ impl RootView {
 
     /// The user's answer, for what the question named.
     pub(super) fn update_first(&mut self, update: bool, named: Named) {
-        for (env, harnesses) in named {
-            self.update_sessions(&env, harnesses, update);
+        for (env, rounds) in named {
+            if let Some(conn) = self.conn_at(&env) {
+                conn.answer_sessions(rounds, update);
+            }
         }
     }
 
-    pub(super) fn update_sessions(&mut self, env: &str, harnesses: Vec<String>, update: bool) {
-        if let Some(at) = self.env_at(env)
-            && let Some(s) = &mut self.session
-        {
-            s.envs[at].update_sessions(harnesses, update);
-        }
+    pub(super) fn conn_at(&mut self, env: &str) -> Option<&mut EnvConn> {
+        let at = self.env_at(env)?;
+        Some(&mut self.session.as_mut()?.envs[at])
     }
 
     /// The updates that failed are told once: on the open Agents page by its rows, else in the notice bar. Their cores
@@ -109,7 +112,7 @@ impl RootView {
         let mut told = Vec::new();
         for conn in &mut s.envs {
             for one in conn.versions.sessions.take_failed() {
-                conn.update_sessions(vec![one.harness.clone()], false);
+                conn.session_update(SessionUpdateOp::Read, vec![session_updates::named(&one)]);
                 told.push(session_updates::failed(&one, many.then_some(conn.spec.name.as_str())));
             }
         }

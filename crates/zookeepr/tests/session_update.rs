@@ -4,6 +4,9 @@
 //! back exactly once and never beside a running updater. Helpers come from `just e2e-build`.
 #![cfg(feature = "test-hooks")]
 
+#[path = "session_update/unasked.rs"]
+mod unasked;
+
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -127,8 +130,25 @@ fn phase(app: &mut TestApp, phase: &str) -> Value {
     })
 }
 
+/// The user's press on what is told now: an answer to the question, else the start or the end of an update of open
+/// sessions.
 fn answer(app: &mut TestApp, update: bool) {
-    app.ok("agent.session_update", json!({"harnesses": [KEY], "update": update}));
+    let told = told(app);
+    let round = told.iter().find(|round| round["harness"] == KEY);
+    let phase = round.and_then(|round| round["phase"].as_str());
+    let op = match (phase, update) {
+        (Some("asking"), true) => "update",
+        (Some("asking"), false) => "resume",
+        (_, true) => "start",
+        (Some("failed"), false) => "read",
+        (_, false) => "cancel",
+    };
+    say(app, KEY, op, &round.map_or(json!(0), |round| round["round"].clone()));
+}
+
+fn say(app: &mut TestApp, harness: &str, op: &str, round: &Value) {
+    let of = json!({"harness": harness, "round": round});
+    app.ok("agent.session_update", json!({"op": op, "harnesses": [of]}));
 }
 
 /// The core dies with its terminals, as in a reboot, and the next one starts.
@@ -215,7 +235,8 @@ fn an_outdated_harness_waits_for_the_answer_and_its_update() {
     wait_started(&inst, "pi", &times(&[&other], 2));
     wait_for("the shell", PATIENCE, || (states(&inst)[3] == "running").then_some(()));
     let mut app = app(&inst, Some("ask"));
-    let question = phase(&mut app, "asking");
+    let mut question = phase(&mut app, "asking");
+    assert!(question.as_object_mut().unwrap().remove("round").is_some());
     assert_eq!(
         question,
         json!({"harness": KEY, "name": NAME, "phase": "asking", "from": "1.1.0", "to": "1.2.0", "sessions": 2})
@@ -658,7 +679,7 @@ fn a_typed_session_ends_with_its_shell_and_both_come_back() {
     assert_eq!(rows["harnesses"][0]["running"][0]["in_shell"], true);
 
     let mut app = TestApp::connect(&inst);
-    app.ok("agent.session_update", json!({"harnesses": ["claude"], "update": true}));
+    say(&mut app, "claude", "start", &json!(0));
     let resumed = wait_for("the session back", PATIENCE, || {
         inst.fake()
             .launches()

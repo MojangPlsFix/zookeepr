@@ -3,6 +3,7 @@
 //! requests are `conn::env::harnesses`'.
 
 use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::Shown as State;
 use zookeepr_proto::msg::TerminalInfo;
 use zookeepr_proto::update::{
     AgentUpdated, AgentVersions, HarnessVersion, RunningIn, SessionPhase, SessionUpdate, UpdateOutcome, UpdateResult,
@@ -80,8 +81,8 @@ pub struct HarnessVersions {
     outrun: bool,
     /// The comparison with what is published is void, and was not asked for again yet.
     unpublished: bool,
-    /// The running terminals when the last question was asked, with the harness each showed.
-    seen: Vec<(TerminalId, Option<String>)>,
+    /// The running terminals when the last question was asked, with the harness each showed and what its agent told.
+    seen: Vec<(TerminalId, Option<String>, Option<State>)>,
     /// The harness keys whose update this app asked for and that has not ended: the first one runs, since two updaters
     /// may use one package manager.
     updating: Vec<String>,
@@ -91,10 +92,16 @@ pub struct HarnessVersions {
     pub sessions: SessionUpdates,
 }
 
-/// The running ones of `terminals`, with the harness each shows.
-fn running(terminals: &[TerminalInfo]) -> impl Iterator<Item = (&TerminalId, Option<&str>)> {
+/// A running terminal: the harness it shows and what its agent tells.
+type Agent<'a> = (&'a TerminalId, Option<&'a str>, Option<State>);
+
+/// The running ones of `terminals`.
+fn running(terminals: &[TerminalInfo]) -> impl Iterator<Item = Agent<'_>> {
     let running = terminals.iter().filter(|info| info.running);
-    running.map(|info| (&info.id, info.harness.as_deref()))
+    running.map(|info| {
+        let state = info.status.as_ref().and_then(|status| status.state);
+        (&info.id, info.harness.as_deref(), state)
+    })
 }
 
 /// Whether this update was not done.
@@ -113,7 +120,7 @@ impl HarnessVersions {
         self.asking = true;
         self.unpublished = false;
         self.seen = running(terminals)
-            .map(|(id, harness)| (id.clone(), harness.map(str::to_owned)))
+            .map(|(id, harness, state)| (id.clone(), harness.map(str::to_owned), state))
             .collect();
         true
     }
@@ -277,20 +284,52 @@ impl HarnessVersions {
     }
 
     /// Whether the versions are to be asked for again: what is published became void, or an agent started or ended since,
-    /// going by the `terminals` there now: one that shows a harness, or one the answer names. Compared with what was seen then and never with the answer: the core
-    /// also knows agents typed into a shell that no terminal's record shows, which would then look gone for ever.
+    /// going by the `terminals` there now: one that shows a harness, or one the answer names. Compared with what was seen
+    /// then and never with the answer: the core also knows agents typed into a shell that no terminal's record shows, which
+    /// would then look gone for ever. An agent the core could not bring back is asked about again when it first tells what it
+    /// does and when a turn of it ends: its session may be there now.
     pub fn outdated(&self, terminals: &[TerminalInfo]) -> bool {
         let Some(answer) = &self.answer else {
             return self.unpublished;
         };
-        let counts = |(id, harness): (&TerminalId, Option<&str>)| {
+        let named = |id: &TerminalId| {
             let mut named = answer.harnesses.iter().flat_map(|row| &row.running);
-            harness.is_some() || named.any(|at| at.terminal == *id)
+            named.find(|at| at.terminal == *id)
         };
-        let seen = || self.seen.iter().map(|(id, harness)| (id, harness.as_deref()));
-        self.unpublished
-            || running(terminals).any(|now| counts(now) && !seen().any(|then| then == now))
-            || seen().any(|then| counts(then) && !running(terminals).any(|now| now == then))
+        let seen = || {
+            self.seen
+                .iter()
+                .map(|(id, harness, state)| (id, harness.as_deref(), *state))
+        };
+        let new = |(id, harness, state): Agent<'_>| match seen().find(|then| then.0 == id && then.1 == harness) {
+            None => harness.is_some() || named(id).is_some(),
+            Some((.., then)) => {
+                let news = state != then && (then.is_none() || matches!(state, Some(State::Idle | State::Done)));
+                news && named(id).is_some_and(|at| !at.returns)
+            }
+        };
+        let gone = |(id, harness, _): Agent<'_>| {
+            let counts = harness.is_some() || named(id).is_some();
+            counts && !running(terminals).any(|now| now.0 == id && now.1 == harness)
+        };
+        self.unpublished || running(terminals).any(new) || seen().any(gone)
+    }
+
+    /// Which of the agents the last answer names work or are blocked, going by `terminals` now; whether that changed.
+    pub fn follow(&mut self, terminals: &[TerminalInfo]) -> bool {
+        let mut changed = false;
+        let rows = self.answer.iter_mut().flat_map(|answer| &mut answer.harnesses);
+        for at in rows.flat_map(|row| &mut row.running) {
+            let state = running(terminals)
+                .find(|now| *now.0 == at.terminal)
+                .and_then(|now| now.2);
+            let busy = match state {
+                Some(state) => matches!(state, State::Working | State::Blocked),
+                None => at.busy,
+            };
+            changed |= std::mem::replace(&mut at.busy, busy) != busy;
+        }
+        changed
     }
 
     /// Whether Update is offered for `row`: a newer version its own updater can install, and nothing in the way.

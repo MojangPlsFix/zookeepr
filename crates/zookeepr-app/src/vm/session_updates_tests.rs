@@ -14,10 +14,15 @@ fn at(title: &str, change: Value) -> RunningIn {
 fn one(harness: &str, phase: &str, sessions: u32) -> SessionUpdate {
     let error = (phase == "failed").then(|| json!({"code": "timeout", "message": "it did not end within 10 min"}));
     serde_json::from_value(json!({
-        "harness": harness, "name": harness.to_uppercase(), "phase": phase, "from": "1.0", "to": "1.1",
+        "harness": harness, "round": harness.len(), "name": harness.to_uppercase(), "phase": phase, "from": "1.0", "to": "1.1",
         "sessions": sessions, "error": error
     }))
     .unwrap()
+}
+
+fn of(harness: &str, round: u64) -> SessionUpdateOf {
+    let harness = harness.to_owned();
+    SessionUpdateOf { harness, round }
 }
 
 fn told(updates: &[SessionUpdate]) -> SessionUpdates {
@@ -55,8 +60,8 @@ fn the_question_names_harnesses_versions_and_environments() {
         format!("{BODY}\nCLAUDE in Windows: 1.0 → 1.1, 3 sessions\nOMP in Ubuntu: 1.0 → 1.1, 1 session")
     );
     let named = vec![
-        ("native".to_owned(), vec!["claude".to_owned()]),
-        ("wsl:Ubuntu".to_owned(), vec!["omp".to_owned()]),
+        ("native".to_owned(), vec![of("claude", 6)]),
+        ("wsl:Ubuntu".to_owned(), vec![of("omp", 3)]),
     ];
     let answer = |resolution| both.action_for(resolution, false);
     for (resolution, update) in [(Resolution::Confirmed, true), (Resolution::Cancelled, false)] {
@@ -80,7 +85,7 @@ fn the_question_names_harnesses_versions_and_environments() {
 fn an_answered_question_is_not_asked_again() {
     let (claude, pi) = (one("claude", "asking", 3), one("pi", "asking", 1));
     let mut sessions = told(&[claude, pi.clone()]);
-    sessions.answered(&["claude".to_owned()]);
+    sessions.answered(&[of("claude", 6)]);
     let asked = |sessions: &SessionUpdates| {
         let dialog = question(&[env("native", "Linux", EnvState::Connected, sessions)]);
         dialog.map(|dialog| dialog.body.lines().skip(1).collect::<Vec<_>>().join("+"))
@@ -90,11 +95,13 @@ fn an_answered_question_is_not_asked_again() {
     sessions.told(&[one("claude", "asking", 2), pi.clone()]);
     assert_eq!(asked(&sessions), only_pi, "a tab was closed before the answer came");
     sessions.told(std::slice::from_ref(&pi));
-    sessions.answered(&["pi".to_owned()]);
+    sessions.answered(&[of("pi", 2)]);
     assert!(!sessions.asks());
-    sessions.told(&[one("claude", "failed", 0), pi.clone()]);
-    sessions.answered(&["claude".to_owned()]);
-    sessions.told(&[one("claude", "asking", 3), pi]);
+    let later = SessionUpdate {
+        round: 9,
+        ..one("claude", "asking", 3)
+    };
+    sessions.told(&[later, pi]);
     assert_eq!(asked(&sessions), Some("CLAUDE: 1.0 → 1.1, 3 sessions".to_owned()));
     sessions.lost();
     sessions.told(&[one("pi", "asking", 1)]);
@@ -119,6 +126,23 @@ fn a_starting_environment_is_waited_for_but_not_for_ever() {
     for state in [EnvState::Connected, EnvState::Stopped] {
         assert_eq!(asked_at(&with(state), 100, 100), None, "{state:?}");
     }
+}
+
+/// A core that still reads a version may ask about that harness too: one question names both.
+#[test]
+fn a_version_that_is_read_is_waited_for() {
+    let reads = told(&[one("claude", "asking", 1), one("pi", "checking", 1)]);
+    let asks = told(&[one("claude", "asking", 1)]);
+    let two = |state, other| {
+        [
+            env("native", "Windows", EnvState::Connected, &asks),
+            env("wsl:Ubuntu", "Ubuntu", state, other),
+        ]
+    };
+    assert!(checking(&two(EnvState::Connected, &reads)));
+    assert!(!checking(&two(EnvState::Connected, &asks)));
+    assert!(!checking(&two(EnvState::Stopped, &reads)), "nothing comes from there");
+    assert!(!told(&[one("pi", "checking", 1)]).asks());
 }
 
 #[test]
