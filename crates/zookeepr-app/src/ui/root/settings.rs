@@ -14,6 +14,7 @@ use crate::ui::window::AppConfig;
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::rail::wsl_env_id;
+use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::shortcuts::Shortcuts;
 use crate::vm::settings::{HIDDEN, Input, Page};
 
@@ -61,16 +62,20 @@ impl RootView {
                 SettingsEvent::Run(action) => {
                     this.run_action(action, window, cx);
                 }
-                SettingsEvent::Set { path, value } => {
-                    let change = AppConfig::change(cx, path, |now| this.set_key(path, value.as_ref(), now));
-                    this.setting_changed(path, change, cx);
-                }
+                SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
                 SettingsEvent::Show { id, shown } => {
                     let change = AppConfig::change(cx, HIDDEN, |now| Ok(now.environments.show(id, *shown)));
                     this.setting_changed(HIDDEN, change, cx);
                 }
             },
         )
+        .detach();
+        // Whatever takes the page away (a chord, another tab, the window's end) leaves the field being typed in.
+        cx.observe_release(&view, |this, view, cx| {
+            if let Some((path, value)) = view.typed(cx) {
+                this.change_setting(&path, value.as_ref(), cx);
+            }
+        })
         .detach();
         view.update(cx, |view, cx| view.focus_first(window, cx));
         self.settings = Some(OpenSettings { view, invoker });
@@ -124,6 +129,12 @@ impl RootView {
         }
     }
 
+    /// Sets the key at `path` to `value`, or resets it.
+    fn change_setting(&mut self, path: &str, value: Option<&Value>, cx: &mut Context<Self>) {
+        let change = AppConfig::change(cx, path, |now| self.set_key(path, value, now));
+        self.setting_changed(path, change, cx);
+    }
+
     /// The key at `path` set to `value`, or reset, in the settings `now`.
     fn set_key(&self, path: &str, value: Option<&Value>, now: &Config) -> Result<Edit, String> {
         if let Some(value) = value {
@@ -137,7 +148,7 @@ impl RootView {
     }
 
     /// After a change of the key at `path`: the cores follow the settings now in force, which an edit from outside may
-    /// have changed though the page's was not made; the row says why it was not.
+    /// have changed though the page's was not made; the row says why it was not, or a notice once the page is gone.
     fn setting_changed(&mut self, path: &str, change: (bool, Result<(), ChangeError>), cx: &mut Context<Self>) {
         let (applied, result) = change;
         if applied {
@@ -150,6 +161,9 @@ impl RootView {
         };
         if let Some(view) = self.settings().cloned() {
             view.update(cx, |view, cx| view.refuse(path, why, cx));
+        } else {
+            self.notice = Some(Notice::new(NoticeKind::Error, format!("{path}: {why}")));
+            cx.notify();
         }
     }
 

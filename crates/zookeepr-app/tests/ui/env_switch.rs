@@ -75,11 +75,8 @@ fn ac_rail_14_switching_back_shows_the_tab_live_with_its_history() {
     live_with_history(&mut app, "before-switch", "after-switch");
 }
 
-/// AC-TRAY-18: a notification of a `native` tab clicked while `wsl:Fake` is shown selects `native` and shows that
-/// tab live with its history.
-#[test]
-fn ac_tray_18_a_click_after_an_environment_switch_shows_the_live_tab() {
-    let (mut app, native, _fake) = two_envs();
+/// The toasts raised from now on.
+fn record_toasts(app: &mut App) -> Rc<RefCell<Vec<Toast>>> {
     let shown: Rc<RefCell<Vec<Toast>>> = Rc::default();
     let record = shown.clone();
     app.driver.cx.update(|cx| {
@@ -89,6 +86,72 @@ fn ac_tray_18_a_click_after_an_environment_switch_shows_the_live_tab() {
             Box::new(move |t: &Toast| record.borrow_mut().push(t.clone())),
         )
     });
+    shown
+}
+
+/// AC-STAT-10, AC-NOTIF-04: the selected tab of the focused window notifies while a page covers it, not while the
+/// user sees it, the palette over it or not; a click on the notification shows the tab.
+#[test]
+fn ac_stat_10_a_tab_under_a_page_notifies() {
+    let (mut app, native, _fake) = two_envs();
+    let shown = record_toasts(&mut app);
+    app.new_tab_and_run("echo ready", "ready");
+    let tab = active(&mut app).expect("a tab");
+    crate::stat::focus(&mut app.driver);
+    for over in ["", "palette.open"] {
+        if !over.is_empty() {
+            run(&mut app, over);
+        }
+        native.cli(&["notify", "seen"], &[("ZOOKEEPR_TERMINAL_ID", &tab)]);
+        // Time to arrive: it must not find the first page below. Arriving late fails the test, never passes it.
+        for _ in 0..10 {
+            app.driver.capture();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    app.driver.keys("escape");
+    for page in ["settings.open", "skills.open", "errors.open"] {
+        run(&mut app, page);
+        native.cli(&["notify", page], &[("ZOOKEEPR_TERMINAL_ID", &tab)]);
+        app.wait(&format!("the toast under {page}"), |_| !shown.borrow().is_empty());
+        let toasts = std::mem::take(&mut *shown.borrow_mut());
+        let bodies: Vec<_> = toasts.iter().map(|toast| toast.body.as_str()).collect();
+        assert_eq!(bodies, [page]);
+        let (root, window) = (app.root.clone(), app.driver.window);
+        app.driver
+            .cx
+            .update_window(window, |_, window, cx| {
+                root.update(cx, |r, cx| r.open_toast(toasts[0].id, window, cx))
+            })
+            .expect("window");
+        app.driver.cx.run_until_parked();
+        assert!(terminal_focused(&mut app.driver), "{page}");
+        let shot = app.driver.capture();
+        for id in ["settings.page", "skills.page", "errors.page"] {
+            shot.assert_absent(id);
+        }
+        // Past the limit of one notification per tab in 5 s.
+        app.driver.advance(std::time::Duration::from_secs(6));
+    }
+}
+
+fn run(app: &mut App, action: &str) {
+    let (root, window) = (app.root.clone(), app.driver.window);
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            root.update(cx, |r, cx| assert!(r.run_action(action, window, cx), "{action}"))
+        })
+        .expect("window");
+    app.driver.cx.run_until_parked();
+}
+
+/// AC-TRAY-18: a notification of a `native` tab clicked while `wsl:Fake` is shown selects `native` and shows that
+/// tab live with its history.
+#[test]
+fn ac_tray_18_a_click_after_an_environment_switch_shows_the_live_tab() {
+    let (mut app, native, _fake) = two_envs();
+    let shown = record_toasts(&mut app);
     app.new_tab_and_run("echo before-toast", "before-toast");
     let tab = active(&mut app).expect("a tab");
     app.new_tab_and_run("echo other", "other");

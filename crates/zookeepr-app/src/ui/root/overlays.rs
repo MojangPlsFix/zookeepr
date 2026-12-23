@@ -7,6 +7,8 @@ use zookeepr_proto::worktree::Branches;
 use super::{RootEvent, RootView, not_connected};
 use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
+use crate::ui::skills::SkillsEvent;
+use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
 use crate::vm::{jump, tabs as tabs_vm};
@@ -166,12 +168,13 @@ impl RootView {
         cx.notify();
     }
 
-    /// Before a palette or dialog opens over nothing: its invoker, the chrome focus stop that has focus (`None`
-    /// for the terminal).
-    pub(super) fn note_invoker(&mut self, window: &Window, cx: &Context<Self>) {
+    /// Before a palette, dialog or page opens over nothing: its invoker, the chrome focus stop that has focus (`None`
+    /// for the terminal). The cores hear whether it covers the terminal.
+    pub(super) fn note_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_none() && self.dialog.is_none() && !self.page_open() {
             self.invoker = self.chrome_focus(window, cx);
         }
+        self.push_views(window, cx);
     }
 
     /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
@@ -192,9 +195,10 @@ impl RootView {
         }
     }
 
-    /// Focus back to the invoker of the closed palette or dialog: the chrome stop it was opened from, else the
-    /// terminal.
+    /// Focus back to the invoker of the closed palette, dialog or page: the chrome stop it was opened from, else the
+    /// terminal, which it no longer covers.
     pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.push_views(window, cx);
         // What waited for the overlay to close asks next, unless the overlay's own action opens another one first.
         cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
         // A palette opened over the Agents page (a distro start) returns to the page.
@@ -251,6 +255,19 @@ impl RootView {
             cx.notify();
         }
         open
+    }
+
+    /// The Agents page and the error list close for a terminal the user goes to from outside the window; the focus is
+    /// that terminal's.
+    pub(super) fn close_pages(&mut self, cx: &mut Context<Self>) {
+        if let Some(page) = &self.skills {
+            page.update(cx, |_, cx| cx.emit(SkillsEvent::Close));
+            self.invoker = None;
+        }
+        if let Some(page) = self.errors.view() {
+            page.update(cx, |_, cx| cx.emit(ErrorsCommand::Close));
+            self.invoker = None;
+        }
     }
 
     /// A closed overlay slides out (`motion.close_slide_ms`), drawn under any open one; under reduced motion it goes

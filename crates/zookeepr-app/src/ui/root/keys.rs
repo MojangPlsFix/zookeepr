@@ -61,7 +61,7 @@ impl RootView {
     /// A key release goes where its press went: the visible tab's view, while nothing covers it
     /// (win32-input mode needs every release, `TerminalView::release_key`).
     pub(super) fn capture_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() || self.palette.is_some() || self.page_open() || self.settings.is_some() {
+        if self.dialog.is_some() || self.palette.is_some() || self.terminal_covered() {
             return;
         }
         let Some(s) = self.session.as_ref() else { return };

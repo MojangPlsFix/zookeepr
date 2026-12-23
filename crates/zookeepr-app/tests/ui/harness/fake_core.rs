@@ -52,7 +52,7 @@ mod setup;
 mod start;
 
 pub use client::Client;
-pub use envs::{config, config_with, prepare};
+pub use envs::{config, config_over, config_with, prepare};
 pub use setup::rows as setup_rows;
 
 /// Deadline for core start-up, each seeding request and the app's first paint: generous, it only bounds a failure

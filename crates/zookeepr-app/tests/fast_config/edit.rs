@@ -197,6 +197,23 @@ fn a_list_changes_by_an_item() {
         // Two on a line of several.
         ("hidden = [\n  'a', 'b',\n]", "[\"b\"]", "hidden = [\n  'b',\n]"),
         ("hidden = [\n  'a', 'b',\n]", "[\"a\"]", "hidden = [\n  'a',\n]"),
+        // With a comma behind the last one, also when nothing is left.
+        ("hidden = ['a',]", "[]", "hidden = []"),
+        ("hidden = [ 'a' , ]", "[]", "hidden = [ ]"),
+        ("hidden = ['a', 'b',]", "[\"a\"]", "hidden = ['a',]"),
+        // The comments between two items stay, whichever goes.
+        (
+            "hidden = ['a', # one\n  # two, b\n  'b']",
+            "[\"b\"]",
+            "hidden = [ # one\n  # two, b\n  'b']",
+        ),
+        (
+            "hidden = ['a',\n  # two\n  'b',\n]",
+            "[\"b\"]",
+            "hidden = [\n  # two\n  'b',\n]",
+        ),
+        ("hidden = ['a', # one\n  'b']", "[\"a\"]", "hidden = ['a', # one\n  ]"),
+        ("hidden = ['a',\n  'b']", "[\"a\"]", "hidden = ['a']"),
         // Every one that is gone, the rest as it was.
         ("hidden = ['a', 'a', 'b']", "[\"b\"]", "hidden = ['b']"),
         (

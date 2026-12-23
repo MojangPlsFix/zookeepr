@@ -301,17 +301,32 @@ impl<'t> File<'t> {
         ))
     }
 
-    /// What goes with item `at` of `items`: its line when it has one, else the item and a comma beside it.
+    /// What goes with item `at` of `items`: its line when it has one, else the item and a comma beside it. A comment
+    /// between two items stays.
     fn item_cut(&self, items: &[Range<usize>], at: usize) -> Range<usize> {
         let item = &items[at];
         if self.alone(item) {
             return self.line_start(item.start)..self.line_end(item.end);
         }
-        match (items.get(at + 1), at.checked_sub(1)) {
-            (Some(next), _) => item.start..next.start,
-            (None, Some(before)) => items[before].end..item.end,
-            (None, None) => item.clone(),
+        // The last one: the comma before it, unless a comment stands between them.
+        if at + 1 == items.len()
+            && let Some(before) = at.checked_sub(1).map(|before| items[before].end)
+            && !self.text[before..item.start].contains('#')
+        {
+            return before..item.end;
         }
+        let rest = &self.text[item.end..];
+        let Some(behind) = rest.trim_start().strip_prefix(',') else {
+            return item.clone();
+        };
+        // The gap to what follows on the line goes too.
+        let next = behind.trim_start_matches([' ', '\t']);
+        let end = if next.starts_with(['#', '\r', '\n']) {
+            behind
+        } else {
+            next
+        };
+        item.start..self.text.len() - end.len()
     }
 
     /// Whether the line of `item` holds nothing else but its comma and a comment.

@@ -163,6 +163,53 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
     );
 }
 
+/// AC-CONFIG-11: a chord that shows a tab, and the window's end, take the page away in the same step: what was typed is
+/// saved as when the field is left, unless it is wrong or Escape took it back.
+#[test]
+fn ac_config_11_a_typed_value_is_saved_when_the_page_goes() {
+    case(
+        "ac_config_11_a_typed_value_is_saved_when_the_page_goes",
+        Some("AC-CONFIG-11"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
+            let with_size = |size: &str| TEMPLATE.replace("#font_size = 13", &format!("font_size = {size}"));
+            for (typed, keys, size) in [
+                ("20", "ctrl-tab", "20"),
+                ("200", "ctrl-tab", "20"),
+                ("22", "escape ctrl-tab", "20"),
+            ] {
+                d.click(FONT);
+                d.type_text(typed);
+                d.keys(keys);
+                assert!(!open(&mut d), "{typed} {keys}");
+                assert_eq!(config.text(), with_size(size), "{typed} {keys}");
+                d.click(GEAR);
+            }
+
+            // Not saved: the page is gone, so the window says it.
+            config.set_read_only(true);
+            d.click(FONT);
+            d.type_text("24");
+            d.keys("ctrl-tab");
+            assert!(
+                d.text_dump()
+                    .has("terminal.font_size: Not saved: the file is read-only.")
+            );
+            config.set_read_only(false);
+
+            d.click(GEAR);
+            d.click(FONT);
+            d.type_text("26");
+            let root = crate::tree::root_of(&mut d);
+            d.cx.update(|cx| root.update(cx, |root, cx| root.detach_window(cx)));
+            assert_eq!(config.text(), with_size("26"));
+        },
+    );
+}
+
 /// AC-CONFIG-09: nothing pretends to be saved, and an edit from outside shows on the open page.
 #[test]
 fn ac_config_09_a_change_that_is_not_saved_says_why() {

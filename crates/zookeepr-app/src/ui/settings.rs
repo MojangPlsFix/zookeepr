@@ -240,6 +240,15 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// The change that leaving the field being typed in makes: its key and value.
+    pub fn typed(&self, cx: &gpui::App) -> Option<(String, Option<Value>)> {
+        let edit = self.editing.as_ref()?;
+        match entered(edit.path, &edit.before, edit.input.read(cx).text()) {
+            Ok(Some(Act::Set { path, value })) => Some((path, value)),
+            _ => None,
+        }
+    }
+
     fn focus_stop(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handle) = self.stops.get(id) {
             window.focus(handle, cx);
