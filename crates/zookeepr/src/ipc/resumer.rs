@@ -36,10 +36,13 @@ use crate::core::info::{DaemonInfo, Waiting};
 use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
 use crate::resume::program::Proc;
 use crate::resume::retry;
+use crate::resume::returns::typed_there;
 use crate::resume::sched::{Lane, Sched};
 use crate::term::registry::{Resumed, Terminals};
 use crate::term::{Records, Watch};
 
+mod returns;
+pub(crate) use returns::returning;
 mod rounds;
 
 /// The resume engine of one daemon.
@@ -89,20 +92,14 @@ impl Real<'_> {
             grace: Instant::now() + EXIT_GRACE,
         }
     }
-}
 
-impl World for Real<'_> {
-    fn reported(&self, rec: &TerminalRec) -> Option<Reported> {
+    /// The OSC 7577 record of `rec`'s last run that a loss resumes, whether or not its owner still runs.
+    fn record(&self, rec: &TerminalRec) -> Option<Reported> {
         let programs = self.terminals.program_records(&rec.id)?;
         if crate::pty::sys_resume_user().as_ref() != Some(&programs.user) {
             return None;
         }
         let record = programs.resumable()?;
-        // Its owner still runs (a terminal no core adopted): it is not started twice.
-        if matches!(crate::pty::sys_process(record.owner.pid), Proc::Alive { identity, .. } if identity == record.owner)
-        {
-            return None;
-        }
         Some(Reported {
             root: programs.root?,
             owner: record.owner,
@@ -111,6 +108,16 @@ impl World for Real<'_> {
             owner_cwd: record.owner_cwd.clone(),
         })
     }
+}
+
+impl World for Real<'_> {
+    fn reported(&self, rec: &TerminalRec) -> Option<Reported> {
+        // Its owner still runs (a terminal no core adopted): it is not started twice.
+        self.record(rec).filter(|reported| {
+            !matches!(crate::pty::sys_process(reported.owner.pid), Proc::Alive { identity, .. } if identity == reported.owner)
+        })
+    }
+
     fn is_dir(&self, path: &str) -> bool {
         Path::new(path).is_dir()
     }
@@ -174,10 +181,10 @@ impl Resumer {
     pub(crate) fn new(hub: Arc<Hub>, clock: Arc<DaemonClock>, info: DaemonInfo) -> Resumer {
         Resumer {
             hub,
+            rounds: Mutex::new(Rounds::numbered(clock.wall_ms())),
             clock,
             info,
             sched: Mutex::new(Sched::new(zookeepr_proto::msg::DEFAULT_MAX_PARALLEL_AGENTS)),
-            rounds: Mutex::default(),
             launching: Mutex::new(()),
             closed: AtomicBool::new(false),
         }
@@ -224,30 +231,28 @@ impl Resumer {
         // Not a new schedule: an adopted agent that had quit cleanly may wait for its shell in this one already.
         lock(&self.sched).set_max_agents(settings.resume.max_parallel_agents);
         self.hub.set_safe_mode(safe_mode);
-        let gate = if safe_mode {
-            Gate::SafeMode
-        } else if settings.resume.enabled {
-            Gate::Resume
-        } else {
-            Gate::Disabled
-        };
+        let gate = self.gate(shared);
         match self.begin(shared, gate, By::Start) {
             Ok(queued) => tracing::info!(?gate, queued = queued.len(), "auto-resume planned"),
             Err(err) => tracing::error!(error = %err.message, "cannot record the resume plan; nothing is resumed"),
         }
     }
 
-    /// Terminals were lost with their PTY holder while the daemon runs (PLAN §PTY holder): they are planned like the
-    /// lost terminals of a start, under the gate in force (nothing in safe mode).
-    pub(crate) fn lost(&self, shared: &Arc<Shared>) {
-        let (settings, _) = shared.prefs_now();
-        let gate = if self.hub.safe_mode() {
+    /// The gate in force.
+    fn gate(&self, shared: &Shared) -> Gate {
+        if self.hub.safe_mode() {
             Gate::SafeMode
-        } else if settings.resume.enabled {
+        } else if shared.prefs_now().0.resume.enabled {
             Gate::Resume
         } else {
             Gate::Disabled
-        };
+        }
+    }
+
+    /// Terminals were lost with their PTY holder while the daemon runs (PLAN §PTY holder): they are planned like the
+    /// lost terminals of a start, under the gate in force (nothing in safe mode).
+    pub(crate) fn lost(&self, shared: &Arc<Shared>) {
+        let gate = self.gate(shared);
         match self.begin(shared, gate, By::Loss) {
             Ok(queued) => tracing::info!(?gate, queued = queued.len(), "terminals lost with their holder planned"),
             Err(err) => tracing::error!(error = %err.message, "cannot record the resume plan of a lost holder"),
@@ -587,14 +592,8 @@ impl Resumer {
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
                 // A session whose transcript is gone has nothing to resume: the shell forgets it.
-                let available = !harness.missing_transcript_is_fresh()
-                    || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
-                        Some(path) => std::path::Path::new(path).is_file(),
-                        None => shared
-                            .setup
-                            .transcript(harness, &cwd, &typed.session_id)
-                            .is_some_and(|file| file.is_file()),
-                    });
+                let on_disk = |harness, cwd: &str, id: &str| returns::on_disk(shared, harness, cwd, id);
+                let available = typed_there(harness, &rec, &cwd, &Real::of(shared), &on_disk);
                 run.inside = available
                     .then(|| shared.agents.typed_resume(harness, argv))
                     .flatten()
@@ -632,14 +631,9 @@ impl Resumer {
                 }
             }
             Respawn::Agent { harness, session, cwd } => {
-                let on_disk = session.as_deref().and_then(|id| {
-                    let file = shared.setup.transcript(harness, &cwd, id)?;
-                    match file.metadata() {
-                        Ok(metadata) => Some(metadata.is_file()),
-                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(false),
-                        Err(_) => None,
-                    }
-                });
+                let on_disk = session
+                    .as_deref()
+                    .and_then(|id| returns::on_disk(shared, harness, &cwd, id));
                 let kind = if harness.unrecorded() == Unrecorded::Fresh && session.is_none() {
                     Kind::New { prompt: None }
                 } else {

@@ -1,7 +1,7 @@
 //! The destructive confirmation dialog (M1.U14; mockup f3-confirm; ui-spec `[metrics.dialog]`, R13).
 //!
-//! Paints a [`Dialog`]: scrim, a 420 px box 248 px from the top with the title question, one sentence and
-//! right-aligned `Cancel` and the verb + object action in `status.error.color`. `Cancel` has focus on open.
+//! Paints a [`Dialog`]: scrim, a 420 px box 248 px from the top (higher in a window too low for that, where at last
+//! the text scrolls) with the title question, one sentence and right-aligned `Cancel` and the verb + object action in `status.error.color`. `Cancel` has focus on open.
 //! The view emits [`ConfirmEvent::Resolved`] once (a click, Enter, Escape or a click on the scrim); the root
 //! view closes it, restores focus to the invoker and runs the dialog's action on `Confirmed`. Which button a key
 //! moves to and what it resolves is decided in `vm/close.rs` ([`DialogState`]).
@@ -27,6 +27,8 @@ use crate::vm::close::{Button, Dialog, DialogKey, DialogState, Resolution};
 const WIDTH: f32 = 420.0;
 const PADDING: f32 = 16.0;
 const TOP: f32 = 248.0;
+/// `metrics.dialog.edge`: kept free above and below it.
+const EDGE: f32 = 16.0;
 const BODY_MARGIN_TOP: f32 = 8.0;
 const BUTTONS_MARGIN_TOP: f32 = 24.0;
 const BUTTONS_GAP: f32 = 8.0;
@@ -133,6 +135,7 @@ impl ConfirmView {
         ui_focus_id(
             div()
                 .id("dialog.option")
+                .flex_none()
                 .role(Role::CheckBox)
                 .aria_label(SharedString::from(label.clone()))
                 .aria_toggled(if self.state.checked() {
@@ -237,6 +240,7 @@ impl Render for ConfirmView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = ui_id(
             div()
+                .flex_none()
                 .font(ui_font(TITLE_WEIGHT))
                 .text_size(px(TITLE_SIZE))
                 .line_height(px(LINE_HEIGHT))
@@ -246,7 +250,10 @@ impl Render for ConfirmView {
         );
         let body = ui_id(
             div()
+                .id("dialog.body")
                 .mt(px(BODY_MARGIN_TOP))
+                .min_h_0()
+                .overflow_y_scroll()
                 .text_size(px(BODY_SIZE))
                 .line_height(px(LINE_HEIGHT))
                 .text_color(theme::FG)
@@ -254,6 +261,7 @@ impl Render for ConfirmView {
             "dialog.body",
         );
         let buttons = div()
+            .flex_none()
             .mt(px(BUTTONS_MARGIN_TOP))
             .flex()
             .justify_end()
@@ -275,6 +283,9 @@ impl Render for ConfirmView {
             .aria_label(SharedString::from(self.dialog.title.clone()))
             .aria_description(SharedString::from(self.dialog.body.clone()))
             .w(px(WIDTH))
+            .max_h(window.viewport_size().height - px(2.0 * EDGE))
+            .flex()
+            .flex_col()
             .p(px(PADDING))
             .bg(theme::BG)
             .rounded(px(theme::RADIUS_MAX))
@@ -307,13 +318,14 @@ impl Render for ConfirmView {
             .child(
                 div()
                     .absolute()
-                    .top(px(TOP))
-                    .left_0()
-                    .right_0()
+                    .inset_0()
                     .flex()
-                    .justify_center()
-                    .items_start()
-                    .child(ui_id(dialog, "dialog")),
+                    .flex_col()
+                    .items_center()
+                    // Gives way down to the edge.
+                    .child(div().h(px(TOP)).min_h(px(EDGE)))
+                    .child(ui_id(dialog.flex_none(), "dialog"))
+                    .child(div().h(px(EDGE)).flex_none()),
             )
     }
 }

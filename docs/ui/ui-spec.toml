@@ -322,7 +322,8 @@ bar_height = 12             # c3:158
 # Destructive confirmation (R13).
 width = 420                 # R13; f3:87
 padding = 16                # f3:87
-top = 248                   # f3:87 (horizontally centred, left 430)
+top = 248                   # f3:87 (horizontally centred, left 430); less where it would not fit
+edge = 16                   # agent, 2026-12-23: kept free above and below it in a low window; what then does not fit of the text scrolls (AC-MODAL-39)
 body_margin_top = 8         # f3:89
 body_line_height = 20       # f3:89
 buttons_margin_top = 24     # f3:90

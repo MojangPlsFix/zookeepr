@@ -15,7 +15,7 @@ use zookeepr_proto::model::{ProjectView, TerminalRec};
 use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, TerminalInfo, decode_daemon_msg};
 use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
-use zookeepr_proto::update::{AgentUpdated, AgentVersions, SessionUpdate};
+use zookeepr_proto::update::{AgentUpdated, AgentVersions, SessionUpdate, SessionUpdateParams};
 use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
 use zookeepr_proto::worktree::WorktreeRemoved;
 
@@ -216,6 +216,10 @@ fn table() -> Vec<Message> {
         message::<SessionUpdate>(
             json!({"harness":"x","name":"X","phase":"failed","error":{"code":"timeout","message":"m"}}),
             &[("SessionPhase", "/phase"), ("ErrorCode", "/error/code")],
+        ),
+        message::<SessionUpdateParams>(
+            json!({"op":"start","harnesses":[{"harness":"x","round":1}]}),
+            &[("SessionUpdateOp", "/op")],
         ),
         message::<Settings>(
             json!({"agents":{"codex_no_daemon":"auto","update_before_resume":"ask"}}),

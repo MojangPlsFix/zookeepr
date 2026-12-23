@@ -489,8 +489,8 @@ fn perform(
         Action::Versions { id: request, params } => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_update::versions(shared, &params))
         }),
-        Action::SessionUpdate(request, harnesses, update) => {
-            shared.resumer.answer(shared, &harnesses, update);
+        Action::SessionUpdate(request, op, rounds) => {
+            shared.resumer.word(shared, op, &rounds);
             reply(queue, done(request))
         }
         Action::Usage { id: request, op } => shared.usage_op((id, request), op, queue),

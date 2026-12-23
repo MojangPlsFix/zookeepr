@@ -40,7 +40,7 @@ use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
     TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
 };
-use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, VersionsParams};
+use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches};
 
@@ -507,8 +507,8 @@ pub enum Action {
         id: u64,
         params: VersionsParams,
     },
-    /// `agent.session_update`: id, harnesses, whether to update them.
-    SessionUpdate(u64, Vec<Harness>, bool),
+    /// `agent.session_update`: id, what the user wants, the rounds it is about.
+    SessionUpdate(u64, SessionUpdateOp, Vec<(Harness, u64)>),
     /// Perform `op` on the skill stub off the connection and answer request `id` with its result (M3.A14).
     Skill {
         id: u64,

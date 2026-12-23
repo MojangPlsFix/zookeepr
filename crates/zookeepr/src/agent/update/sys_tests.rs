@@ -251,6 +251,25 @@ mod unix {
         assert!(service.latest(&found[0]).is_some());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
     }
+
+    /// An updater that the next core would not know of never starts.
+    #[test]
+    fn no_updater_runs_without_a_record() {
+        let home = Scratch::new("unrecorded");
+        let found = look_at(home.path(), "[ \"$1\" = update ] && touch began");
+        let updates = found.updates.unwrap();
+        let service = Service::default();
+        assert!(!service.records());
+        assert_eq!(service.run(&found, updates, &place(home.path()), 1_000).0, End::Broken);
+        assert!(!home.path().join("began").exists());
+        service.open(&store::Env::system(), &home.path().join("agent-versions.json"));
+        assert!(service.records());
+        assert_eq!(
+            service.run(&found, updates, &place(home.path()), 1_000).0,
+            End::Exited(Some(0))
+        );
+        assert!(home.path().join("began").exists());
+    }
 }
 
 #[test]

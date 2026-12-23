@@ -23,7 +23,7 @@ fn tell(d: &mut Driver, updates: Value) {
 }
 
 fn round(harness: &str, name: &str, phase: &str, sessions: u32) -> Value {
-    json!({"harness": harness, "name": name, "phase": phase, "from": "2.1.356", "to": "2.1.360", "sessions": sessions})
+    json!({"harness": harness, "round": harness.len(), "name": name, "phase": phase, "from": "2.1.356", "to": "2.1.360", "sessions": sessions})
 }
 
 fn read<R>(d: &mut Driver, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
@@ -62,7 +62,13 @@ fn ac_modal_39_the_question_names_what_waits_and_follows_the_cores() {
             d.keys("ctrl-shift-p");
             tell(&mut d, two());
             assert_eq!(asked(&mut d), None);
+            tell(&mut d, json!([]));
             d.keys("escape");
+            // One of them is still read: a single question names both.
+            let read_yet = round("codex", "Codex", "checking", 1);
+            tell(&mut d, json!([round("claude", "Claude Code", "asking", 3), read_yet]));
+            assert_eq!(asked(&mut d), None);
+            tell(&mut d, two());
             let env = "Ubuntu";
             let lines = |claude: u32| {
                 format!(
@@ -142,6 +148,32 @@ fn ac_state_28_a_failed_update_is_told_once() {
             d.click("term.notice.action:Dismiss");
             tell(&mut d, json!([failed, round("codex", "Codex", "waiting", 0)]));
             assert_eq!(notice(&mut d), None);
+        },
+    );
+}
+
+/// In the lowest window the text gives way and scrolls; the buttons are always there.
+#[test]
+fn ac_modal_39_the_buttons_stay_in_a_low_window() {
+    case(
+        "ac_modal_39_the_buttons_stay_in_a_low_window",
+        Some("AC-MODAL-39"),
+        SCENE,
+        "layout, interact",
+        || {
+            let mut d = Scenario::new(SCENE).size(640.0, 360.0).open();
+            for many in [2, 12] {
+                let rounds = (0..many).map(|n| round(&"x".repeat(n + 1), &format!("Harness {n}"), "asking", 1));
+                tell(&mut d, rounds.collect());
+                assert!(asked(&mut d).is_some());
+                let shot = d.capture();
+                for id in ["dialog.title", "dialog.btn:cancel", "dialog.btn:action"] {
+                    shot.assert_inside(id, "dialog");
+                }
+                shot.assert_inside("dialog", "window.root");
+            }
+            d.click("dialog.btn:action");
+            assert_eq!(asked(&mut d), None);
         },
     );
 }

@@ -3,7 +3,10 @@
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdate, SessionUpdateParams};
+use zookeepr_proto::update::{
+    AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdate, SessionUpdateOf, SessionUpdateOp,
+    SessionUpdateParams,
+};
 
 use super::{EnvConn, Pending, Update};
 
@@ -39,13 +42,37 @@ impl EnvConn {
         !self.versions.update_asked(harness) || self.send_update(harness)
     }
 
-    /// `agent.session_update` of `harnesses`: how it goes on comes with the `core` event.
-    pub fn update_sessions(&mut self, harnesses: Vec<String>, update: bool) -> bool {
+    /// The user's answer to the question about `rounds`.
+    pub fn answer_sessions(&mut self, rounds: Vec<SessionUpdateOf>, update: bool) -> bool {
+        let op = if update {
+            SessionUpdateOp::Update
+        } else {
+            SessionUpdateOp::Resume
+        };
+        self.versions.sessions.answered(&rounds);
+        self.session_update(op, rounds)
+    }
+
+    /// `harness` is updated with its open sessions, or (`start` false) its update no longer waits for them.
+    pub fn update_sessions(&mut self, harness: &str, start: bool) -> bool {
+        let new = SessionUpdateOf {
+            harness: harness.to_owned(),
+            round: 0,
+        };
+        let (op, of) = if start {
+            (SessionUpdateOp::Start, Some(new))
+        } else {
+            (SessionUpdateOp::Cancel, self.versions.sessions.round(harness))
+        };
+        of.is_some_and(|of| self.session_update(op, vec![of]))
+    }
+
+    /// `agent.session_update`: how it goes on comes with the `core` event.
+    pub fn session_update(&mut self, op: SessionUpdateOp, harnesses: Vec<SessionUpdateOf>) -> bool {
         if !self.has_feature(AGENT_SESSION_UPDATE) || !self.admits() {
             return false;
         }
-        self.versions.sessions.answered(&harnesses);
-        let params = SessionUpdateParams { harnesses, update };
+        let params = SessionUpdateParams { op, harnesses };
         let params = serde_json::to_value(params).unwrap_or_default();
         self.request(AGENT_SESSION_UPDATE, params, Pending::Fire(AGENT_SESSION_UPDATE))
     }
@@ -68,6 +95,11 @@ impl EnvConn {
     /// they are read again.
     pub fn versions_outdated(&self) -> bool {
         self.versions.outdated(&self.terminals)
+    }
+
+    /// Which agents work now, for what the page says of them; whether that changed.
+    pub fn follow_agents(&mut self) -> bool {
+        self.versions.follow(&self.terminals)
     }
 
     pub(super) fn harness_answer(&mut self, call: HarnessCall, answer: Result<Value, String>) -> Vec<Update> {
@@ -197,16 +229,20 @@ mod tests {
     fn updates_with_sessions_are_asked_for_and_told() {
         let (mut c, rx, link) = live();
         sent(&rx);
-        assert!(!c.update_sessions(vec!["pi".into()], true), "an older core");
+        assert!(!c.update_sessions("pi", true), "an older core");
         assert!(sent(&rx).is_empty());
         let features = &mut c.welcome.as_mut().unwrap().features;
         features.extend([AGENT_UPDATE.to_owned(), AGENT_SESSION_UPDATE.to_owned()]);
-        assert!(c.update_sessions(vec!["pi".into()], false));
+        assert!(!c.update_sessions("pi", false), "nothing waits");
+        assert!(c.update_sessions("pi", true));
         let req = last_request(&rx);
         assert_eq!(req.m, "agent.session_update");
-        assert_eq!(req.p, json!({"harnesses": ["pi"], "update": false}));
+        assert_eq!(
+            req.p,
+            json!({"op": "start", "harnesses": [{"harness": "pi", "round": 0}]})
+        );
 
-        let round = |phase: &str| json!([{"harness": "pi", "name": "Pi", "phase": phase}]);
+        let round = |phase: &str| json!([{"harness": "pi", "round": 7, "name": "Pi", "phase": phase}]);
         let event = |updates: Value| {
             let core =
                 json!({"seq": 9, "ev": "core", "safe_mode": false, "persistence": "durable", "updates": updates});
@@ -224,10 +260,21 @@ mod tests {
         assert!(told(&mut c, json!([])));
         assert!(requests(&rx).iter().any(|req| req.m == AGENT_VERSIONS));
 
-        assert!(told(&mut c, round("asking")) && c.versions.sessions.asks());
+        assert!(told(&mut c, round("waiting")) && c.update_sessions("pi", false));
+        let of = json!([{"harness": "pi", "round": 7}]);
+        assert_eq!(last_request(&rx).p, json!({"op": "cancel", "harnesses": of}));
+        for (update, op) in [(true, "update"), (false, "resume")] {
+            told(&mut c, json!([]));
+            assert!(told(&mut c, round("asking")) && c.versions.sessions.asks());
+            assert!(c.answer_sessions(vec![c.versions.sessions.round("pi").unwrap()], update));
+            assert_eq!(last_request(&rx).p, json!({"op": op, "harnesses": of}));
+            assert!(!c.versions.sessions.asks(), "answered");
+        }
+        told(&mut c, json!([]));
+        told(&mut c, round("asking"));
         c.on_item(link, Item::Ended("gone".into()), 5);
         assert!(!c.versions.sessions.asks(), "the next link tells it again");
-        assert!(!c.update_sessions(vec!["pi".into()], true), "no link");
+        assert!(!c.update_sessions("pi", true), "no link");
     }
 
     #[test]
@@ -287,7 +334,22 @@ mod tests {
             c.on_item(link, ok(last_request(&rx).id, rows), 1);
             c.terminals = terminals(now);
             assert_eq!(c.versions_outdated(), want, "{case}");
+            assert!(!c.follow_agents(), "{case}: nobody told a status");
         }
+    }
+
+    #[test]
+    fn the_page_hears_who_works_now() {
+        let (mut c, rx, link) = live();
+        c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+        assert!(c.read_versions());
+        let rows =
+            json!({"harnesses": [{"harness": "pi", "name": "Pi", "running": [{"terminal": "t_1", "title": "x"}]}]});
+        c.on_item(link, ok(last_request(&rx).id, rows), 1);
+        let info = json!({"id": "t_1", "title": "x", "env": "native", "cwd": "/w", "kind": "command", "running": true,
+                          "persistence": "durable", "status": {"seq": 1, "word": "x", "state": "working"}});
+        c.terminals = vec![serde_json::from_value(info).unwrap()];
+        assert!(c.follow_agents() && !c.follow_agents());
     }
 
     /// AC-PANEL-53: with another `[agents] check_updates` nothing that was published before counts, also not in an

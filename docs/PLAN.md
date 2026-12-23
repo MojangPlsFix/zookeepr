@@ -473,7 +473,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `agent.mark_unread` | `{id}` → ok; the agent's seen result is unseen again until its tab is left and entered (D39); `conflict` without a finished turn. A core that takes it lists it in `welcome.features` | app |
 | `agent.versions` | `{harnesses?}` → `{harnesses:[{harness, name, installed?, latest?, checked_ms?, state:"current"\|"newer"\|"unknown", updatable, manual?:{reason, command?}, updating?, running?:[{terminal, title, busy?, returns?, in_shell?}], warning?}], check}`: the installed harnesses; asks a publisher whose answer is a day old first. A core that takes it lists `agent.update` in `welcome.features` | Agents page, `agent update --check` |
 | `agent.update` | `{harnesses}` or `{all:true}` → `op`, then `{results:[{harness, name, outcome:"updated"\|"current"\|"manual"\|"refused"\|"failed", from?, to?, manual?, running?, error?, log?}]}`; one harness after the other ([Agent versions and updates](#agent-versions-and-updates)) | Agents page, `agent update` |
-| `agent.session_update` | `{harnesses, update}` → `{}`: the user's answer. `true`: end the open sessions of each (or keep the lost ones waiting), update it and resume them; `false`: resume without updating, or call off a wait. The state comes with `core` `updates`. A core that takes it lists the method in `welcome.features` | the question, Agents page |
+| `agent.session_update` | `{op, harnesses:[{harness, round}]}` → `{}`: the user's word. `start` ends the open sessions of each, once idle, updates it and resumes them; `update` and `resume` answer the question of that `round` about lost sessions, `cancel` ends its wait, `read` drops its failure. A round that is over or further on is left as it is. The state comes with `core` `updates`. A core that takes it lists the method in `welcome.features` | the question, Agents page |
 | `terminal.resume` | `{id}` of an agent → record (`conflict` if running, `not_an_agent` for a shell or command) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
@@ -500,7 +500,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |
 | `usage.changed` | `{env, readings}` | only on change (1 % rounding) |
-| `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, phase:"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, in_shell?}], error?}]}`; `updates`: the harnesses updated together with their sessions | banners; `Update agents before they resume?`; Agents page |
+| `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, round, phase:"checking"\|"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, in_shell?}], error?}]}`; `updates`: the harnesses updated together with their sessions | banners; `Update agents before they resume?`; Agents page |
 
 ### Errors and backpressure
 

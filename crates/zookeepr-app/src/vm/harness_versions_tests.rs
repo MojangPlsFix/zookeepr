@@ -430,3 +430,62 @@ fn a_row_has_one_word_for_its_update() {
     assert_eq!(of(true, 1, false, Some(Progress::Waiting)), Some(WAITING));
     assert_eq!(of(false, 0, false, Some(Progress::Running)), Some(UPDATING));
 }
+
+/// An open page follows what the agents do: who works is known at once, and one that could not be brought back is asked
+/// about again when its session may be there.
+#[test]
+fn the_page_follows_what_the_agents_do() {
+    let terminal = |state: Option<&str>, harness: Option<&str>| -> TerminalInfo {
+        let status = state.map(|state| json!({"seq": 1, "word": "x", "state": state}));
+        serde_json::from_value(json!({
+            "id": "t_00000001", "title": "api", "env": "native", "cwd": "/w", "kind": "command", "running": true,
+            "harness": harness, "persistence": "durable", "status": status
+        }))
+        .unwrap()
+    };
+    let claude = Some("claude");
+    let store = |then: Option<&str>, returns: bool| {
+        let at = json!({"terminal": "t_00000001", "title": "api", "returns": returns});
+        let mut store = one(json!({"running": [at]}));
+        store.ask(&[terminal(then, claude)]);
+        store
+    };
+    let mut open = store(Some("idle"), true);
+    let mut now = |state, busy, changed| {
+        assert_eq!(open.follow(&[terminal(state, claude)]), changed, "{state:?}");
+        assert_eq!(
+            open.answer.as_ref().unwrap().harnesses[0].running[0].busy,
+            busy,
+            "{state:?}"
+        );
+        assert!(
+            !open.outdated(&[terminal(state, claude)]),
+            "{state:?} is known without a read"
+        );
+    };
+    now(Some("idle"), false, false);
+    now(Some("working"), true, true);
+    now(Some("blocked"), true, false);
+    now(None, true, false);
+    now(Some("done"), false, true);
+    for (then, state, again) in [
+        (None, Some("idle"), true),
+        (None, Some("working"), true),
+        (None, None, false),
+        (Some("working"), Some("done"), true),
+        (Some("idle"), Some("working"), false),
+        (Some("idle"), Some("idle"), false),
+    ] {
+        let store = store(then, false);
+        assert_eq!(store.outdated(&[terminal(state, claude)]), again, "{then:?} {state:?}");
+    }
+    let another = TerminalInfo {
+        id: "t_00000002".parse().unwrap(),
+        ..terminal(Some("idle"), claude)
+    };
+    let mut two = one(json!({}));
+    two.ask(&[terminal(Some("idle"), claude), another.clone()]);
+    assert!(two.outdated(&[another]), "one of two ended");
+    let named = store(None, false);
+    assert!(named.outdated(&[]) && named.outdated(&[terminal(None, Some("pi"))]));
+}
