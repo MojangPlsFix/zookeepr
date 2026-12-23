@@ -10,6 +10,7 @@ use zookeepr_app::vm::rail::Stop;
 use zookeepr_app::vm::update::COMMAND;
 use zookeepr_proto::release::{Answer, Release, Version};
 
+use crate::config::edit;
 use crate::harness::{Scenario, Spec, case, render::Driver};
 use crate::stat::{status, token};
 use crate::state::copy;
@@ -181,6 +182,56 @@ fn ac_rail_24_the_update_button_shows_while_there_is_a_newer_release() {
             d.advance(Duration::from_millis(600));
             let title = copy("update_title").replace("{version}", NEWER);
             assert!(d.text_dump().has(&title), "the tooltip");
+        },
+    );
+}
+
+/// AC-PKG-30: the check turned off and on again while one runs starts another; the answer of the first, which comes last,
+/// takes nothing back.
+#[test]
+fn ac_rail_24_only_the_latest_checks_answer_counts() {
+    case(
+        "ac_rail_24_only_the_latest_checks_answer_counts",
+        Some("AC-RAIL-24"),
+        "s-update",
+        "interact",
+        || {
+            let mut d = Scenario::new("s-update").open();
+            // The nth check waits for the nth answer.
+            let (answers, waiting): (Vec<_>, Vec<_>) = (0..2).map(|_| std::sync::mpsc::channel::<Answer>()).unzip();
+            let waiting = Mutex::new(waiting.into_iter());
+            let started = Arc::new(AtomicUsize::new(0));
+            let count = started.clone();
+            let check: Arc<dyn Fn(()) -> Result<Answer, String> + Send + Sync> = Arc::new(move |()| {
+                let answer = waiting.lock().expect("checks").next().ok_or("a third check")?;
+                count.fetch_add(1, Ordering::SeqCst);
+                answer.recv().map_err(|e| e.to_string())
+            });
+            let jobs = UpdateJobs {
+                check: check.clone(),
+                fetch: Arc::new(|_| Err("not in this test".into())),
+                install: Arc::new(|()| Err("not in this test".into())),
+            };
+            let root = root_of(&mut d);
+            d.cx.update(|cx| {
+                root.update(cx, |root, cx| {
+                    root.start_updates(Version::parse(RUNNING).expect("a version"), true, None, jobs, cx)
+                })
+            });
+            for (text, checks) in [
+                ("[app]\ncheck_updates = false\n", 1),
+                ("[app]\ncheck_updates = true\n", 2),
+            ] {
+                edit(&mut d, text);
+                until(&mut d, text, |_| started.load(Ordering::SeqCst) == checks);
+            }
+            answers[1].send(offer()).expect("a check waits");
+            until(&mut d, "the button", |d| d.capture().has_id("rail.update"));
+            answers[0].send(Answer::default()).expect("a check waits");
+            // A thread holds the job until it told the root, beside this test and the root itself.
+            until(&mut d, "the first check's end", |_| Arc::strong_count(&check) == 2);
+            d.cx.run_until_parked();
+            assert!(d.capture().has_id("rail.update"), "an old answer took the release back");
         },
     );
 }

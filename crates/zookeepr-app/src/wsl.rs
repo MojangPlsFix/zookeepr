@@ -14,7 +14,7 @@
 
 use std::fmt;
 
-use crate::vm::distro_list::Registered;
+use crate::vm::distro_list::{DistroList, Registered};
 use crate::vm::{rail, wsl_id};
 
 #[cfg(windows)]
@@ -47,6 +47,8 @@ pub struct Distro {
     pub version: Option<u32>,
     pub is_default: bool,
     pub state: DistroState,
+    /// `wsl --install`'s first-run setup has not ended; only known from the registry.
+    pub setting_up: bool,
 }
 
 impl Distro {
@@ -221,6 +223,7 @@ pub fn registrations(lxss: &Lxss) -> Vec<Distro> {
                 version: key.version,
                 is_default,
                 state: DistroState::Unknown,
+                setting_up: key.run_oobe == Some(1),
             })
         })
         .collect();
@@ -240,6 +243,7 @@ pub fn from_quiet_list(names: Vec<String>) -> Vec<Distro> {
             version: None,
             is_default: i == 0,
             state: DistroState::Unknown,
+            setting_up: false,
         })
         .collect()
 }
@@ -312,12 +316,10 @@ pub fn registered(host: &impl WslHost) -> Option<Vec<Registered>> {
         distros
             .into_iter()
             .filter_map(|d| {
-                let guid = d.guid?;
-                let setting_up = lxss.subkeys.iter().any(|k| k.guid == guid && k.run_oobe == Some(1));
                 Some(Registered {
                     name: d.name,
-                    guid,
-                    setting_up,
+                    guid: d.guid?,
+                    setting_up: d.setting_up,
                 })
             })
             .collect(),
@@ -347,10 +349,16 @@ pub fn rail_distros(distros: &[Distro]) -> Vec<rail::Distro> {
         .collect()
 }
 
+/// The app's list of discovered distros: [`rail_distros`], and which of them are in their first-run setup.
+pub fn distro_list(distros: &[Distro]) -> DistroList {
+    let setting_up = distros.iter().filter(|d| d.setting_up).map(|d| d.name.clone());
+    DistroList::new(rail_distros(distros), setting_up.collect())
+}
+
 /// App start (M1.W1): the registered distros (`docker-desktop*` removed, `[environments] hidden` NOT applied,
 /// so a config reload can change it) with their running state from one `wsl.exe -l --running -q`. Never boots
 /// a distro; problems are logged and leave the list empty or the states `Stopped`. No WSL outside Windows.
-pub fn discover_app() -> Vec<rail::Distro> {
+pub fn discover_app() -> DistroList {
     #[cfg(windows)]
     {
         let host = SystemHost;
@@ -361,10 +369,10 @@ pub fn discover_app() -> Vec<rail::Distro> {
         if let Err(e) = refresh_running(&host, &mut discovery.distros) {
             tracing::warn!("WSL running state: {e}");
         }
-        rail_distros(&discovery.distros)
+        distro_list(&discovery.distros)
     }
     #[cfg(not(windows))]
-    Vec::new()
+    DistroList::default()
 }
 
 /// Whether distro `name` runs, from one `wsl.exe -l --running -q` (never boots it); `None` when that fails or off

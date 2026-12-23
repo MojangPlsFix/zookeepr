@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::msg::{DaemonMsg, Reply, Response};
+use zookeepr_proto::msg::{ClientMsg, DaemonMsg, Reply, Response, Settings, decode_client_msg};
 use zookeepr_proto::setup::SetupState;
 
 use super::super::Item;
@@ -95,6 +95,55 @@ fn a_core_with_setups_is_asked_by_harness_and_its_offer_is_taken_once() {
     // An answer that is no status is an error, not an empty page.
     let (id, _, _) = asks(&mut c, SetupCall::Status);
     assert!(ended(c.on_item(link, ok(id, json!("nope")), 8)).1.is_err());
+}
+
+/// A read that failed is told apart from one still on its way, until another one succeeds; what was read before stays
+/// when a later one fails. A failed install says nothing of what is there.
+#[test]
+fn a_core_that_cannot_tell_its_setup_is_known_to() {
+    let (mut c, rx, link) = live();
+    let features = &mut c.welcome.as_mut().unwrap().features;
+    features.push(SETUP_STATUS.to_owned());
+    assert!(c.request_setup(SetupCall::Install(None)));
+    c.on_item(link, refused(last_request(&rx).id, "disk full"), 5);
+    assert_eq!(c.setup(), Known::Nothing);
+    let mut read = |c: &mut EnvConn, answer: fn(u64) -> Item| {
+        assert!(c.request_setup(SetupCall::Status));
+        c.on_item(link, answer(last_request(&rx).id), 5);
+    };
+    read(&mut c, |id| refused(id, "disk full"));
+    assert_eq!(c.setup(), Known::Failed);
+    read(&mut c, |id| ok(id, pi(true)));
+    assert!(matches!(c.setup(), Known::Status(_)));
+    read(&mut c, |id| ok(id, json!("nope")));
+    assert!(matches!(c.setup(), Known::Status(_)));
+}
+
+/// AC-PANEL-35, AC-PANEL-48: whether the hooks belong to a setup is the config's: a changed `harness_hooks` reads the
+/// setup again after the core got it, any other setting does not.
+#[test]
+fn a_changed_hook_setting_reads_the_setup_again() {
+    let (mut c, rx, _) = live();
+    let pushed = |c: &mut EnvConn, settings: &Settings| -> Vec<String> {
+        c.push_settings(settings.clone());
+        let frames = sent(&rx);
+        let method = |f: &zookeepr_proto::frame::Frame| match decode_client_msg(f.payload()) {
+            Ok(ClientMsg::Request(r)) => r.m,
+            other => panic!("{other:?}"),
+        };
+        frames.iter().map(method).collect()
+    };
+    let mut settings = Settings::default();
+    settings.resume.harness_hooks = false;
+    assert_eq!(pushed(&mut c, &settings), ["core.settings"], "an alpha 2 core");
+    c.welcome.as_mut().unwrap().features.push(SETUP_STATUS.to_owned());
+    settings.scrollback.lines += 1;
+    assert_eq!(pushed(&mut c, &settings), ["core.settings"]);
+    settings.resume.harness_hooks = true;
+    assert_eq!(pushed(&mut c, &settings), ["core.settings", "setup.status"]);
+    // Which setting the core had is unknown while the app had none of the user's.
+    c.settings = None;
+    assert_eq!(pushed(&mut c, &settings), ["core.settings", "setup.status"]);
 }
 
 /// AC-PANEL-52

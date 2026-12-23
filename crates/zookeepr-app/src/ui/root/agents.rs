@@ -262,17 +262,20 @@ impl RootView {
 
     /// Shows `target`: its environment (a stopped distro asks to start first, AC-PAL-18, and the jump is made once
     /// the started environment's lists arrive), its worktree, or a project's first one, and its tab, with the terminal
-    /// focused (AC-PANEL-22).
+    /// focused (AC-PANEL-22). Nothing when its environment left the rail since `target` was listed: an open search still
+    /// names the places of a distro that was unregistered or hidden meanwhile.
     pub(super) fn open_session(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.session.as_ref().and_then(|s| s.rail_state(&target.env, cx)) else {
+            return;
+        };
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(target.env.clone()), window, cx);
-        let state = self.session.as_ref().and_then(|s| s.rail_state(&target.env, cx));
         match state {
-            Some(EnvState::Stopped) => {
+            EnvState::Stopped => {
                 self.ask_to_start(window, cx);
                 self.lists.jump.ask(target);
             }
-            Some(EnvState::Starting) => self.lists.jump.wait(target),
-            Some(EnvState::Connected) | None => self.show_session(&target, window, cx),
+            EnvState::Starting => self.lists.jump.wait(target),
+            EnvState::Connected => self.show_session(&target, window, cx),
         }
     }
 

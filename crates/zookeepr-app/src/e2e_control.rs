@@ -132,9 +132,9 @@ pub fn run(background: bool) -> ! {
     let found = if pseudo.iter().any(|t| t.real) {
         crate::wsl::discover_app()
     } else {
-        Vec::new()
+        Default::default()
     };
-    let distros = match listed_distros(&pseudo, &found) {
+    let distros = match listed_distros(&pseudo, found.distros()) {
         Ok(distros) => distros,
         Err(e) => {
             eprintln!("zookeepr-app: {e}");

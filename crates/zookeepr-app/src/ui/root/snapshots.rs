@@ -41,6 +41,13 @@ impl RootView {
             for problem in &opened.problems {
                 tracing::error!(problem, "the project list kept for the next start was not loaded whole");
             }
+            // It names distros, which a kept error does not.
+            if let Some(why) = &opened.misfit {
+                tracing::error!(
+                    detail = why,
+                    "the project list kept for the next start does not fit its environment"
+                );
+            }
             if let (Some(cached), Ok(env)) = (opened.cached, EnvId::from_str(&conn.spec.id)) {
                 let (projects, worktrees) = env_snapshot::tree(&cached, &env);
                 conn.seed(projects, worktrees, env_snapshot::tabs(&cached, &env));
@@ -57,6 +64,7 @@ impl RootView {
     pub(super) fn lists_changed(&mut self, env: usize, projects: bool, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         self.refresh_lists(cx);
+        self.sync_rail_search(cx);
         let Some(s) = self.session.as_mut() else { return };
         if projects {
             s.stale[env] = false;

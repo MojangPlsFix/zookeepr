@@ -97,7 +97,7 @@ fn viewport(app: &mut App) -> Scrollbar {
 #[test]
 fn ac_key_16_scroll_chords_move_the_visible_terminal() {
     let mut home = Home::new();
-    let mut app = App::open(&home);
+    let mut app = App::open_with_config(&home, Some(crate::harness::fake_core::config(Vec::new())));
     app.connected(&mut home);
     // PowerShell on Windows, the login shell elsewhere.
     let count = if cfg!(windows) { "1..200" } else { "seq 1 200" };
@@ -115,4 +115,11 @@ fn ac_key_16_scroll_chords_move_the_visible_terminal() {
     assert_eq!(to("ctrl-shift-pagedown"), page);
     assert_eq!(to("ctrl-shift-end"), bottom.offset);
     assert_eq!(to("ctrl-shift-pagedown"), bottom.offset);
+
+    // Covered by the settings page, the terminal neither scrolls nor gets a key.
+    app.driver.capture();
+    app.driver.click("rail.config");
+    assert!(app.read(|r, _| r.settings().is_some()));
+    app.driver.keys("ctrl-shift-pageup ctrl-shift-home");
+    assert_eq!(viewport(&mut app).offset, bottom.offset);
 }

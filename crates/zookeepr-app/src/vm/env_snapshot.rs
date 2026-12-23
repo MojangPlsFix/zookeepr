@@ -283,6 +283,9 @@ pub struct Opened {
     pub cached: Option<Content>,
     /// Problems worth an error-level log line (each names the file).
     pub problems: Vec<String>,
+    /// Why there is no file for this environment, or the one there is another's. It names environments, so it is for the
+    /// log alone, never for a kept error.
+    pub misfit: Option<String>,
 }
 
 struct Entry {
@@ -310,21 +313,21 @@ impl Snapshots {
     pub fn open(&mut self, ui: &UiStore, key: EnvKey, unix_secs: u64) -> Opened {
         let Some(relative) = key.relative() else {
             return Opened {
-                cached: None,
-                problems: vec![format!("{}: not an environment id, no snapshot", key.id)],
+                misfit: Some(format!("{}: not an environment id, no snapshot", key.id)),
+                ..Opened::default()
             };
         };
         let mut store = ui.sibling::<EnvSnapshot>(&relative);
         let loaded = store.load(unix_secs);
         let mut opened = Opened {
-            cached: None,
             problems: loaded.problems,
+            ..Opened::default()
         };
         let found = matches!(loaded.source, Source::Primary | Source::Backup).then_some(loaded.state.content);
         let cached = found.filter(|content| {
             let mine = belongs(content, &key);
             if !mine {
-                opened.problems.push(format!(
+                opened.misfit = Some(format!(
                     "{}: holds {} ({}), not {}; replaced",
                     store.file().display(),
                     content.env,

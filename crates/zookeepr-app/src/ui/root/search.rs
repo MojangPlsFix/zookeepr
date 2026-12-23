@@ -4,6 +4,7 @@
 
 use gpui::{AnyElement, Context, IntoElement as _, Window};
 
+use super::envs::on_rail;
 use super::{RootView, Session, UiZoom};
 use crate::ui::panel_search;
 use crate::vm::a11y;
@@ -41,14 +42,16 @@ impl RootView {
         self.search = Some(search);
     }
 
-    /// The tooltip of the rail's search button while the rail has one: the panel is not drawn (AC-RAIL-20).
-    pub(super) fn rail_search(&self) -> Option<String> {
-        (!self.panel_shown()).then(|| a11y::tooltip(SEARCH_PLACEHOLDER, self.keymap.chord_for(SESSION_GOTO)))
+    /// The tooltip of the rail's search button while the rail has one: the panel is not drawn (AC-RAIL-20), and there is
+    /// something to find.
+    pub(super) fn rail_search(&self, cx: &gpui::App) -> Option<String> {
+        let wanted = !self.panel_shown() && self.session.as_ref().is_some_and(|s| searchable(s, cx));
+        wanted.then(|| a11y::tooltip(SEARCH_PLACEHOLDER, self.keymap.chord_for(SESSION_GOTO)))
     }
 
-    /// The rail's search button follows the panel and the keymap.
+    /// The rail's search button follows the panel, the keymap and the environments' lists.
     pub(super) fn sync_rail_search(&mut self, cx: &mut Context<Self>) {
-        let search = self.rail_search();
+        let search = self.rail_search(cx);
         if let Some(s) = &self.session {
             s.rail.update(cx, |rail, cx| rail.set_search(search, cx));
         }
@@ -69,9 +72,7 @@ impl RootView {
 /// Whether an environment the rail shows has anything to find. The first run has not: its panel shows only the empty
 /// state (R16).
 pub(super) fn searchable(s: &Session, cx: &gpui::App) -> bool {
-    s.rail.read(cx).model().envs.iter().any(|shown| {
-        s.envs
-            .iter()
-            .any(|e| e.spec.id == shown.id && !(e.projects().is_empty() && e.terminals.is_empty()))
-    })
+    s.envs
+        .iter()
+        .any(|e| !(e.projects().is_empty() && e.terminals.is_empty()) && on_rail(&e.spec.id, cx))
 }

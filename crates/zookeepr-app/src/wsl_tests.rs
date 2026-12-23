@@ -116,6 +116,7 @@ fn rail_distros_map_running_to_connected_and_the_rest_to_stopped() {
         version: None,
         is_default: false,
         state,
+        setting_up: false,
     };
     let got = rail_distros(&[
         distro("Ubuntu", DistroState::Running),
@@ -214,8 +215,13 @@ fn readings_list_installed_registrations_only() {
         .map(|r| (r.name.as_str(), r.guid.as_str(), r.setting_up))
         .collect();
     assert_eq!(got, [("Fresh", GUID4, true), ("Old", GUID5, false)]);
-    let ids: Vec<String> = discover(&host, &[]).distros.iter().map(Distro::env_id).collect();
+    let found = discover(&host, &[]).distros;
+    let ids: Vec<String> = found.iter().map(Distro::env_id).collect();
     assert_eq!(ids, ["wsl:Fresh", "wsl:Old"]);
+    // The app's start knows of the setup too, before the first reading.
+    let list = distro_list(&found);
+    assert_eq!(list.distros(), rail_distros(&found));
+    assert!(list.setting_up("Fresh") && !list.setting_up("Old"));
     assert!(host.spawns.borrow().is_empty());
     assert_eq!(registered(&FakeHost::default()), None);
 }

@@ -1220,7 +1220,8 @@ job blocks the release.
   takes its cached tree, tabs and agent rows with it; its `envs/` file stays on disk, unused, and a name registered
   again has a new GUID and starts empty (agent). Registrations still installing or uninstalling are not listed, also
   at app start. One whose first-run setup of `wsl --install` has not ended is listed stopped and asked once the setup
-  ends, so its core is never started as root (agent).
+  ends, so its core is never started as root (agent); the app's start does not connect it either, and a start asked for
+  by hand only says so.
 - **Uninstall finds the session hook in the user's own folders** **[user]**: run from a terminal that names another
   `CODEX_HOME` (Orca does), `zookeepr agent hooks remove` and the uninstall left the hook in the user's real Codex
   folder and said nothing. An instance's record (`hooks/<instance8>.json`, same version) now keeps every folder it put
@@ -1275,6 +1276,7 @@ job blocks the release.
   - The question is asked while no connected environment was ever answered for, only with a window and with nothing else
     open; it covers every environment connected then. What appears later (an environment, a harness) is offered in a bar
     above the terminal with the same three answers. `Not now` holds until the page is opened.
+  - An environment whose core cannot tell its setup is not waited for; the others are offered without it.
   - Its focus starts on `Choose`, which writes nothing, so a key meant for the terminal agrees to nothing. Escape and a
     click beside it are `Not now`.
   - A setup with a part missing reads `Update available` with a line that says what the update adds. A hook that another
@@ -1282,6 +1284,7 @@ job blocks the release.
   - Install creates the config folder of a harness that is on `PATH` but never ran. A file of a set-up agent that was
     deleted by hand comes back at the core's next start; Remove is the way to take it away.
   - `[resume] harness_hooks = false` still means no hooks at all: the setup is then the skill alone, and the page says so.
+    The bar then names no restart (`copy.setup_bar_no_hooks`), like the question.
   - `zookeepr skill install|remove` act on the skill alone, and that choice holds across restarts.
     `zookeepr agent hooks remove` (the uninstaller's) takes the whole setup but an edited skill, and the record, so a
     reinstall asks again.
@@ -1342,7 +1345,8 @@ job blocks the release.
     `ui.json`, so it stays visible offline. A release withdrawn from GitHub goes at the next check. A first install shows no
     "In short"; neither does the first version with this feature.
   - (agent) "In short" and the reason of a failed update open the card on their own, without the focus, and only while
-    nothing else is open: `Set up your agents?` and the card take turns.
+    nothing else is open: `Set up your agents?` and the card take turns. With the check off there is no "In short", also
+    not one found before, and turning the check on again brings none back.
 - **The window buttons have no tooltips** **[user, 2026-12-23]** (amends R15 for `tabs.ctl:*`). Over maximize Windows opens
   its snap layouts, and the tooltip lay on top of them. Minimize and close lose theirs too (agent), on Linux as well: the
   three signs are known. The names stay for screen readers.
@@ -1377,7 +1381,8 @@ job blocks the release.
   look at the list marks its errors seen, and that is stored. Without a new error the settings page and the palette
   lead to the list.
 - **The WSL side**: the Windows app sends its errors to the core of each connected distro, else an agent in WSL would
-  only ever see half of them. Clearing the list there empties the app's own.
+  only ever see half of them. Clearing the list there empties the app's own. A distro that cannot keep its copy is a
+  warning: as an error it would be sent to that distro at once, and refused again.
 - **A report is a prefilled URL** of at most 2000 bytes, which Windows can still open; a longer text is cut. It does not
   name the distro.
 - **`print_stderr` and `print_stdout` of clippy** keep the app from printing instead of logging; a rule of our own in

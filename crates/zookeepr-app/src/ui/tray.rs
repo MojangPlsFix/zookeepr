@@ -266,10 +266,12 @@ impl TrayApp {
         self.lifecycle
     }
 
-    /// A window gained focus: reload `config.toml` when it changed since the last load (AC-PROTO-46, AC-STATE-26).
+    /// A window gained focus: reload `config.toml` when it changed since the last load (AC-PROTO-46, AC-STATE-26), and
+    /// look for a newer zookeepr when that is due (AC-PKG-30).
     pub fn on_window_focus(&mut self, cx: &mut Context<Self>) {
         follow_os_motion(cx);
         self.check_config(Trigger::Focus, cx);
+        self.root.update(cx, |root, cx| root.check_updates_when_due(cx));
     }
 
     /// Checks `config.toml` for `trigger`; new settings are pushed once to every core.
@@ -277,7 +279,6 @@ impl TrayApp {
         if AppConfig::reload(cx, trigger) {
             self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
         }
-        self.root.update(cx, |root, cx| root.check_updates_when_due(cx));
     }
 
     fn perform(&mut self, effects: &[Effect], cx: &mut Context<Self>) {

@@ -258,6 +258,33 @@ fn the_switch_hides_the_offer_and_turning_it_on_asks() {
     assert_eq!(off.memory().seen, Some(version("0.1.0-alpha.5")));
 }
 
+/// With the check off there is no "In short" either, told before the update or not; turning it on later brings none back.
+#[test]
+fn the_switch_hides_the_news() {
+    let mut old = started(Memory::default());
+    old.answered(found(Some("0.1.0-alpha.4")));
+    let updated = |enabled| Updates::new(version("0.1.0-alpha.4"), old.memory().clone(), enabled, true, None);
+    let mut off = updated(false);
+    assert_eq!((off.card(), off.unseen()), (None, false));
+    assert_eq!(off.memory().seen, Some(version("0.1.0-alpha.4")));
+    assert!(off.enable(true));
+    assert_eq!(off.card(), None);
+
+    // Turned off while they wait, or while the check that brings them runs.
+    let mut waiting = updated(true);
+    assert!(waiting.unseen());
+    waiting.enable(false);
+    assert_eq!((waiting.card(), waiting.unseen()), (None, false));
+    assert!(!restarted(&waiting, "0.1.0-alpha.4").unseen());
+    let mut asked = restarted(&old, "0.1.0-alpha.5");
+    asked.enable(false);
+    asked.answered(Answer {
+        newer: None,
+        running: Some(release("0.1.0-alpha.5")),
+    });
+    assert_eq!(asked.card(), None);
+}
+
 #[test]
 fn only_what_our_installer_made_is_replaced() {
     let exe = Path::new("/home/a/.local/share/zookeepr/bin/zookeepr-app");
