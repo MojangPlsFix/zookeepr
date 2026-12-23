@@ -349,7 +349,7 @@ fn what_arrives_equal_updates_nothing() {
     ] {
         assert_eq!(
             c.on_item(link, upsert(kind, record.clone()), 1),
-            [update.clone()],
+            std::slice::from_ref(&update),
             "new"
         );
         assert_eq!(c.on_item(link, upsert(kind, record.clone()), 1), [], "{kind:?} again");

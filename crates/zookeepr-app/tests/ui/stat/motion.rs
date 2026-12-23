@@ -452,7 +452,7 @@ fn ac_stat_13_twenty_status_events_in_a_second_repaint_the_glyph_at_most_four_ti
             let root = root_of(&mut d);
             let terminal: TerminalId = real_id("base-c3", "t_login_codex").parse().expect("terminal id");
             let glyph = {
-                let (root, terminal) = (root.clone(), terminal.clone());
+                let terminal = terminal.clone();
                 move |cx: &App| {
                     let root = root.read(cx);
                     let info = root.terminals().iter().find(|t| t.id == terminal);
