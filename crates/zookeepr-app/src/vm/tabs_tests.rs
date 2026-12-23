@@ -177,6 +177,7 @@ fn ac_tabs_02_width_is_content_clamped_to_88_200() {
     assert_eq!(label_width(70.0, true), 4.0 + 32.0 + 4.0 + 70.0 + 12.0 + 1.0);
     assert_eq!(label_width(69.5, true), 123.0);
     assert_eq!(label_width(70.0, false), 4.0 + 70.0 + 12.0 + 1.0, "no tool, no gap");
+    assert_eq!(label_width(0.0, true), 4.0 + 32.0 + 12.0 + 1.0, "no name, no gap");
 }
 
 #[test]
