@@ -55,8 +55,10 @@ pub struct HarnessVersions {
     pub asking: bool,
     /// Asked for again before the answer came: that one may be older than what asked.
     again: bool,
-    /// An update ended before the answer came: that one may still tell the old version.
+    /// An update ended, or the preference changed, before the answer came: that one may still tell what was so before.
     outrun: bool,
+    /// The comparison with what is published is void, and was not asked for again yet.
+    unpublished: bool,
     /// The running terminals when the last question was asked, with the harness each showed.
     seen: Vec<(TerminalId, Option<String>)>,
     /// The harness keys whose update this app asked for and that has not ended: the first one runs, since two updaters
@@ -86,6 +88,7 @@ impl HarnessVersions {
             return false;
         }
         self.asking = true;
+        self.unpublished = false;
         self.seen = running(terminals)
             .map(|(id, harness)| (id.clone(), harness.map(str::to_owned)))
             .collect();
@@ -102,6 +105,15 @@ impl HarnessVersions {
             Err(error) => self.error = Some(error),
         }
         std::mem::take(&mut self.again)
+    }
+
+    /// `[agents] check_updates` changed: nothing is known of what is published until the versions are read again.
+    pub fn unpublish(&mut self) {
+        self.unpublished = true;
+        self.outrun = self.asking;
+        for row in self.answer.iter_mut().flat_map(|answer| &mut answer.harnesses) {
+            (row.latest, row.checked_ms, row.state) = (None, None, VersionState::Unknown);
+        }
     }
 
     /// The update of `harness` is wanted; whether to ask the core now. A later one waits for its turn
@@ -193,17 +205,20 @@ impl HarnessVersions {
         rows.any(|row| row.updating && !self.updating.contains(&row.harness))
     }
 
-    /// Whether an agent started or ended since the versions were asked for, going by the `terminals` there now: one that
-    /// shows a harness, or one the answer names. Compared with what was seen then and never with the answer: the core
+    /// Whether the versions are to be asked for again: what is published became void, or an agent started or ended since,
+    /// going by the `terminals` there now: one that shows a harness, or one the answer names. Compared with what was seen then and never with the answer: the core
     /// also knows agents typed into a shell that no terminal's record shows, which would then look gone for ever.
     pub fn outdated(&self, terminals: &[TerminalInfo]) -> bool {
-        let Some(answer) = &self.answer else { return false };
+        let Some(answer) = &self.answer else {
+            return self.unpublished;
+        };
         let counts = |(id, harness): (&TerminalId, Option<&str>)| {
             let mut named = answer.harnesses.iter().flat_map(|row| &row.running);
             harness.is_some() || named.any(|at| at.terminal == *id)
         };
         let seen = || self.seen.iter().map(|(id, harness)| (id, harness.as_deref()));
-        running(terminals).any(|now| counts(now) && !seen().any(|then| then == now))
+        self.unpublished
+            || running(terminals).any(|now| counts(now) && !seen().any(|then| then == now))
             || seen().any(|then| counts(then) && !running(terminals).any(|now| now == then))
     }
 

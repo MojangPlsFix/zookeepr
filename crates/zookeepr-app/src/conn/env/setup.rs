@@ -98,8 +98,16 @@ impl EnvConn {
         sent
     }
 
-    /// `call` was answered with `reply`, or refused.
-    pub(super) fn setup_answered(&mut self, call: SetupCall, reply: Result<Value, String>) -> Vec<Update> {
+    /// Reads what is set up, for what the app offers. An older core has nothing to offer.
+    pub fn read_setup(&mut self) {
+        if self.sets_up() {
+            self.request_setup(SetupCall::Status);
+        }
+    }
+
+    /// `call`, sent as request `id`, was answered with `reply`, or refused.
+    pub(super) fn setup_answered(&mut self, id: u64, call: SetupCall, reply: Result<Value, String>) -> Vec<Update> {
+        let void = id < self.setup_from;
         let result = reply.and_then(|value| {
             if self.sets_up() {
                 serde_json::from_value::<SetupStatus>(value)
@@ -109,6 +117,7 @@ impl EnvConn {
             .map_err(|err| format!("the core's answer cannot be read: {err}"))
         });
         match &result {
+            _ if void => {}
             Ok(status) => {
                 let mut status = status.clone();
                 // An answer still on its way was sent after this was asked: the core did not know it yet.
@@ -125,7 +134,7 @@ impl EnvConn {
             Err(why) if call == SetupCall::Status && self.setup.is_none() => self.setup = Some(Err(why.clone())),
             _ => {}
         }
-        vec![Update::Setup { call, result }]
+        vec![Update::Setup { call, result, void }]
     }
 }
 

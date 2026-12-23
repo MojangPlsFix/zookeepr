@@ -23,7 +23,7 @@ impl EnvConn {
     /// `agent.versions {}` into [`EnvConn::versions`], told by [`Update::Versions`]. False (nothing sent) without a
     /// live connection to a core that takes it.
     pub fn read_versions(&mut self) -> bool {
-        if !self.updates_harnesses() || !self.state.accepts_input() {
+        if !self.updates_harnesses() || !self.admits() {
             return false;
         }
         !self.versions.ask(&self.terminals)
@@ -33,7 +33,7 @@ impl EnvConn {
     /// `agent.update` of `harness` alone, so every row ends by itself (a long operation), after the ones asked for
     /// before; answered like [`EnvConn::read_versions`], which follows it.
     pub fn update_harness(&mut self, harness: &str) -> bool {
-        if !self.updates_harnesses() || !self.state.accepts_input() {
+        if !self.updates_harnesses() || !self.admits() {
             return false;
         }
         !self.versions.update_asked(harness) || self.send_update(harness)
@@ -44,7 +44,8 @@ impl EnvConn {
         self.request(AGENT_UPDATE, json!({ "harnesses": [harness] }), call)
     }
 
-    /// Whether an agent started or ended since the versions were asked for, so they are read again.
+    /// Whether an agent started or ended since the versions were asked for, or `[agents] check_updates` changed, so
+    /// they are read again.
     pub fn versions_outdated(&self) -> bool {
         self.versions.outdated(&self.terminals)
     }
@@ -58,6 +59,8 @@ impl EnvConn {
             }
             HarnessCall::Update(harness) => {
                 self.versions.update_ended(&harness, read(answer));
+                // An updater that failed may have left no harness to set up.
+                self.read_setup();
                 // Read once, after the last one: a read runs every harness, and the next update would wait for it.
                 match self.versions.next().map(str::to_owned) {
                     Some(next) => self.send_update(&next),
@@ -226,5 +229,49 @@ mod tests {
             c.terminals = terminals(now);
             assert_eq!(c.versions_outdated(), want, "{case}");
         }
+    }
+
+    /// AC-PANEL-53: with another `[agents] check_updates` nothing that was published before counts, also not in an
+    /// answer still on its way.
+    #[test]
+    fn a_changed_check_voids_what_was_published() {
+        let (mut c, rx, link) = live();
+        c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+        let newer = json!({"check": true, "harnesses": [
+            {"harness": "pi", "name": "Pi", "installed": "1.1.0", "latest": "1.2.0", "state": "newer", "updatable": true}
+        ]});
+        assert!(c.read_versions());
+        c.on_item(link, ok(last_request(&rx).id, newer.clone()), 1);
+        let mut settings = zookeepr_proto::msg::Settings::default();
+        settings.resume.harness_hooks = false;
+        c.push_settings(settings.clone());
+        assert_eq!((c.versions.offered().len(), c.versions_outdated()), (1, false));
+
+        assert!(c.read_versions());
+        let old = last_request(&rx).id;
+        settings.agents.check_updates = false;
+        c.push_settings(settings);
+        assert!(c.versions.offered().is_empty());
+        let shown = |c: &EnvConn| c.versions.shown("pi").and_then(|row| row.version);
+        assert_eq!(shown(&c).as_deref(), Some("1.1.0"));
+        c.on_item(link, ok(old, newer.clone()), 2);
+        assert!(c.versions.offered().is_empty() && c.versions_outdated());
+        assert!(c.read_versions() && !c.versions_outdated());
+        c.on_item(link, ok(last_request(&rx).id, newer), 3);
+        assert_eq!(c.versions.offered(), ["pi"], "the core's word of now");
+    }
+
+    /// AC-PANEL-55: an updater may leave no harness behind, so the setup is read again with the versions.
+    #[test]
+    fn the_setup_is_read_again_after_an_update() {
+        use zookeepr_proto::setup::SETUP_STATUS;
+        let (mut c, rx, link) = live();
+        let features = &mut c.welcome.as_mut().unwrap().features;
+        features.extend([AGENT_UPDATE.to_owned(), SETUP_STATUS.to_owned()]);
+        assert!(c.update_harness("pi"));
+        let refused = Reply::Err(ErrorBody::new(ErrorCode::Internal, "no"));
+        c.on_item(link, reply(last_request(&rx).id, refused), 1);
+        let asked: Vec<String> = requests(&rx).into_iter().map(|request| request.m).collect();
+        assert_eq!(asked, ["setup.status", "agent.versions"]);
     }
 }

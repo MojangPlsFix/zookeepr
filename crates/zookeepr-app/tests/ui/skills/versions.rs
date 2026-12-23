@@ -13,6 +13,8 @@ use super::host::{Opened, States, open, open_in};
 use super::real::{page_of, settled_page};
 use crate::conn::{App, Home};
 use crate::copy::copy_audit;
+use crate::harness::config::MemConfig;
+use crate::harness::fake_core::config_over;
 use crate::harness::{Scenario, case, ids::Rect, render::Shot, zookeepr_bin};
 
 const CLAUDE: &str = "native:claude";
@@ -397,6 +399,39 @@ fn ac_panel_53_55_the_page_follows_the_agents_that_run() {
     });
     assert_eq!(claude(&mut app).and_then(|row| row.update_to), None);
     fake.ctl(agent).next();
+    app.wait("the update's offer again", offered);
+}
+
+/// AC-PANEL-53: `[agents] check_updates` turned off under the open page takes the newest versions and their `Update` away
+/// at once; the installed ones stay. Turned on again, the page asks again.
+#[test]
+fn ac_panel_53_the_open_page_follows_the_check_setting() {
+    let (mut home, _fake) = home_with_claude();
+    let file = MemConfig::default();
+    let mut app = App::open_with_config(&home, Some(config_over(file.clone(), Vec::new())));
+    app.connected(&mut home);
+    open_page(&mut app);
+    let offered = |a: &mut App| claude(a).is_some_and(|row| row.update_to.is_some());
+    app.wait("the update's offer", offered);
+    let set = |app: &mut App, text: &str| {
+        file.put(text);
+        let (root, window) = (app.root.clone(), app.driver.window);
+        let ran = app.driver.cx.update_window(window, |_, window, cx| {
+            root.update(cx, |r, cx| r.run_action("config.reload", window, cx))
+        });
+        assert!(ran.expect("a window"));
+    };
+    set(&mut app, "[agents]\ncheck_updates = false\n");
+    assert!(!offered(&mut app), "before any answer");
+    app.wait("the versions of now", |a| {
+        a.read(|r, cx| {
+            r.skills_page(cx)
+                .is_some_and(|page| !page.sections()[0].versions.asking)
+        })
+    });
+    let row = claude(&mut app).expect("a row");
+    assert_eq!((row.version.as_deref(), row.update_to), (Some("2.1.356"), None));
+    set(&mut app, "");
     app.wait("the update's offer again", offered);
 }
 

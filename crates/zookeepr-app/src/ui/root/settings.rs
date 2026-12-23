@@ -131,6 +131,29 @@ impl RootView {
         }))
     }
 
+    /// After a config reload: `core.settings` once to every connected core; the others get it with their next connect
+    /// (AC-PROTO-41, AC-PROTO-46). What was offered under an older preference goes from the window at once.
+    pub fn push_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let config = AppConfig::get(cx);
+        let mut void = false;
+        for conn in &mut s.envs {
+            if let Some(settings) = config.settings_for(&conn.spec.id) {
+                void |= conn.push_settings(settings);
+            }
+        }
+        let envs = s.envs.len();
+        if void {
+            self.void_setup(cx);
+        }
+        if self.skills.is_some() {
+            for env in 0..envs {
+                self.reread_versions(env, cx);
+                self.show_versions(env, cx);
+            }
+        }
+    }
+
     /// The file was read again, or the environments changed: the open page shows them.
     pub(super) fn sync_settings(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.settings().cloned() else { return };
@@ -162,7 +185,7 @@ impl RootView {
     fn setting_changed(&mut self, path: &str, change: (bool, Result<(), ChangeError>), cx: &mut Context<Self>) {
         let (applied, result) = change;
         if applied {
-            self.push_settings(AppConfig::get(cx));
+            self.push_settings(cx);
         }
         let why = match result {
             Ok(()) => return,

@@ -590,6 +590,17 @@ impl Page {
         });
     }
 
+    /// What the section of `env` tells of the setup is void: its rows offer nothing until its next status.
+    pub fn void(&mut self, env: &str) {
+        self.keeping_focus(|page| {
+            if let Some(Body::Rows(rows)) = page.section_mut(env).map(|section| &mut section.body) {
+                for row in rows {
+                    (row.action, row.busy) = (None, false);
+                }
+            }
+        });
+    }
+
     /// The rail's environments changed: sections follow them. A section that became connected waits for its
     /// status again; the environments to read are returned.
     pub fn sync(&mut self, envs: &[EnvInfo]) -> Vec<String> {

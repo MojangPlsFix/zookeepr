@@ -155,6 +155,21 @@ fn ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window(
                 }
             });
             assert_glyph(&d.capture(), &glyph, token("bg"), status("idle"));
+
+            // AC-PANEL-47: seen, it can be marked unread, but not where a page covers it.
+            let offers = |d: &mut Driver| {
+                run(d, "palette.open");
+                let root = root_of(d);
+                let offered = d.cx.update(|cx| {
+                    let palette = root.read(cx).palette().expect("the palette").read(cx).palette();
+                    palette.items().iter().any(|item| item.id == "agent.mark_unread")
+                });
+                d.keys("escape");
+                offered
+            };
+            assert!(offers(&mut d));
+            run(&mut d, "settings.open");
+            assert!(!offers(&mut d), "the tab is under the settings page");
         },
     );
 }

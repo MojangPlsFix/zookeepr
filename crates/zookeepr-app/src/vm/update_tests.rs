@@ -233,6 +233,33 @@ fn a_failure_after_the_quit_shows_at_the_next_start() {
     assert_eq!(*again("0.1.0-alpha.4").stage(), Stage::Idle);
 }
 
+/// AC-PKG-31: the new version ran for a moment, showed its news and asked what is newer, all of which `ui.json` has. Put
+/// back, the old one still says why.
+#[test]
+fn a_new_version_that_ran_for_a_moment_leaves_the_failure_to_tell() {
+    let mut old = started(Memory::default());
+    old.answered(found(Some("0.1.0-alpha.4")));
+    let mut new = restarted(&old, "0.1.0-alpha.4");
+    new.card_opened();
+    let running = |newer: Option<&str>| Answer {
+        newer: newer.map(release),
+        running: Some(release("0.1.0-alpha.4")),
+    };
+    new.answered(running(None));
+    let back = |new: &Updates| {
+        let memory = new.memory().clone();
+        Updates::new(version(RUNNING), memory, true, true, Some("it ended".into()))
+    };
+    let card = back(&new).card().unwrap();
+    assert!(card.failed && back(&new).unseen());
+    assert_eq!(card.title, "zookeepr 0.1.0-alpha.4 is available");
+    // The next release takes its place.
+    new.answered(running(Some("0.1.0-alpha.5")));
+    assert_eq!(new.offer(), Some(&release("0.1.0-alpha.5")));
+    new.answered(running(None));
+    assert_eq!(new.memory().offer, None, "withdrawn");
+}
+
 #[test]
 fn an_installation_of_someone_else_gets_the_command() {
     let mut updates = Updates::new(version(RUNNING), Memory::default(), true, false, None);

@@ -13,6 +13,7 @@ use zookeepr_proto::setup::SetupState;
 
 mod host;
 mod real;
+mod restart;
 mod tray;
 mod versions;
 

@@ -521,9 +521,11 @@ function Wait-AppQuit($Loc) {
 
 # The reason for the app, which shows it; the new one may have removed the folder already.
 function Save-Failure([string]$Message) {
+    # The app empties a marked folder, so one that has something in it is not marked here: it may be the user's.
+    $empty = -not (Get-ChildItem -LiteralPath $Update -Force -ErrorAction SilentlyContinue)
     try {
         [IO.Directory]::CreateDirectory($Update) | Out-Null
-        [IO.File]::WriteAllText((Join-Path $Update $UpdateMark), '')
+        if ($empty) { [IO.File]::WriteAllText((Join-Path $Update $UpdateMark), '') }
         [IO.File]::WriteAllText((Join-Path $Update 'error.txt'), $Message)
     } catch { Write-Warning "cannot write error.txt: $($_.Exception.Message)" }
     Say $Message

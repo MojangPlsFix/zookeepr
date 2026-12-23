@@ -1342,6 +1342,12 @@ job blocks the release.
       and the settings. `Update` and `Update all` are the versions'. CLI, wire and action ids keep their names.
     - The setup keeps the row's one framed button; `Update` is a word without a frame next to the version it changes. It
       comes after the setup's action in the keyboard walk, so an answer that arrives late never moves the focus.
+    - **What a core told under another preference is void** the moment `harness_hooks` or `[agents] check_updates` changes,
+      an answer still on its way too. The open question closes unanswered and is asked anew from the core's next status;
+      the page's rows offer nothing until then. The question also closes, unanswered, when an environment that was
+      answered for joins: the bar then offers what is left.
+    - **A core that is asked to restart into the app's build counts as starting** on the page and for `Set up all`, since
+      it takes no request yet. The page reads it once it serves, also when it was busy and stays as it is.
     - `Update` is not offered while an agent of the harness is known to run: the row names the terminals by their titles
       instead. The open page reads the versions again when an agent starts or ends. It compares the terminals' records
       with what they were when it asked, not with the answer: the core also finds agents typed into a shell that report
@@ -1395,12 +1401,15 @@ job blocks the release.
     `--smoke`, which shows its window for one frame.
   - (agent) **The updater deletes only a folder it made**: the download goes to `update` in the state dir, which may be a
     folder of the user's (`ZOOKEEPR_STATE_DIR`). The file `.zookeepr-update` in it says it is ours. With a foreign
-    `update` there, an update fails and says so.
+    `update` there, an update fails and says so. `install.ps1` leaves its reason in the folder it was given, but marks
+    only an empty one.
   - (agent) **Only an installation one of our installers made is replaced**: `install.sh`'s manifest, and on Windows a new
     `install-options.json` in the install dir with the Start-menu folder and registry root it used, which an update keeps.
     Everything else (a package, an unpacked archive, a folder without write access) gets the install command to copy.
   - (agent) The notice's memory (the release found, the version told, the version whose "In short" was seen) is in
-    `ui.json`, so it stays visible offline. A release withdrawn from GitHub goes at the next check. A first install shows no
+    `ui.json`, so it stays visible offline. A release withdrawn from GitHub goes at the next check. The running version's
+    own release stays until there is a newer one: a new version that ran for a moment may be taken back, and the old one
+    then says why on that release's card. A first install shows no
     "In short"; neither does the first version with this feature.
   - (agent) "In short" and the reason of a failed update open the card on their own, without the focus, and only while
     nothing else is open: `Set up your agents?` and the card take turns. With the check off there is no "In short", also

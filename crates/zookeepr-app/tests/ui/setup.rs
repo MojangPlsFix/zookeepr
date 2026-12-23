@@ -23,6 +23,7 @@ use crate::conn::{App, Home};
 use crate::harness::config::MemConfig;
 use crate::harness::fake_core::{Client, config_over};
 use crate::pal::terminal_focused;
+use crate::state::Bridge;
 
 const FAKE: &str = "wsl:Fake";
 const OFF: &str = "wsl:Off";
@@ -277,8 +278,8 @@ fn ac_panel_48_choose_opens_the_page() {
     assert_eq!(notice(&mut app), "");
 }
 
-/// AC-PANEL-48: the open question says what its answer writes, also after `harness_hooks` changed under it; it then
-/// starts over, so a key pressed for the old one agrees to nothing.
+/// AC-PANEL-48: the open question says what its answer writes. Once `harness_hooks` changed under it nothing can be
+/// answered to it, and the core's next status asks the one that holds now, from the start.
 #[test]
 fn ac_panel_48_the_open_question_follows_the_hook_setting() {
     let mut native = home(&["claude"]);
@@ -291,11 +292,41 @@ fn ac_panel_48_the_open_question_follows_the_hook_setting() {
         assert_ne!(app.driver.capture().focus(), Some("dialog.btn:alternate"));
         file.put(text);
         run(&mut app, "config.reload");
+        let old = app.read(|r, cx| r.dialog(cx).is_some_and(|dialog| dialog.body != body));
+        assert!(!old, "the old question is still open");
+        assert_eq!(written(&native), Vec::<PathBuf>::new());
         app.wait(&format!("the question to say {body:?}"), |a| {
             a.read(|r, cx| r.dialog(cx).is_some_and(|dialog| dialog.body == body))
         });
         assert_eq!(app.driver.capture().focus(), Some("dialog.btn:alternate"));
     }
+}
+
+/// AC-PANEL-48, AC-PANEL-49: an environment that was answered for joins under the open question. That one goes, answered
+/// by nobody, and the bar offers what is left.
+#[test]
+fn ac_panel_48_49_the_question_gives_way_to_the_bar() {
+    let mut native = home(&["claude"]);
+    let fake = Home::beside(&native);
+    std::fs::create_dir_all(fake.state()).expect("a state dir");
+    std::fs::write(fake.state().join("setup.json"), r#"{"version":1,"answer":"not_now"}"#).expect("setup.json");
+    let late = Bridge::new();
+    late.cut();
+    let mut spec = fake.spec_as(FAKE, "Fake");
+    spec.launch.as_mut().expect("a launch").program = late.path.clone();
+    let mut app = open(vec![native.spec(), spec]);
+    app.connected(&mut native);
+    wait_question(&mut app);
+    late.restore();
+    app.wait("the bar", |a| {
+        a.driver.advance(Duration::from_secs(1));
+        a.driver.capture().has_id("term.setup")
+    });
+    assert!(!asks(&mut app));
+    assert_eq!(written(&native), Vec::<PathBuf>::new());
+    let status = client(&native).call("setup.status", json!({}));
+    let status: SetupStatus = serde_json::from_value(status).expect("a status");
+    assert_eq!((status.answered, status.offered()), (false, vec!["claude".to_owned()]));
 }
 
 /// AC-PANEL-48: it waits for what is open, and for a window.

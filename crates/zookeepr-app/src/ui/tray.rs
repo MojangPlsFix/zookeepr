@@ -287,7 +287,7 @@ impl TrayApp {
     /// Checks `config.toml` for `trigger`; new settings are pushed once to every core.
     pub(super) fn check_config(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         if AppConfig::reload(cx, trigger) {
-            self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
+            self.root.update(cx, |root, cx| root.push_settings(cx));
         }
     }
 

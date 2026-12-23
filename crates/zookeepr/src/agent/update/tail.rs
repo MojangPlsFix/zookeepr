@@ -7,6 +7,8 @@ use crate::exec::tree::Pipe;
 
 /// Bytes of output kept while the updater runs.
 const KEPT: usize = 8 * 1024;
+/// Bytes kept of a line, so that a long one leaves room for others.
+const LINE: usize = KEPT / 4;
 /// Lines shown.
 const LINES: usize = 8;
 /// Characters shown of a line.
@@ -54,57 +56,72 @@ pub fn is_secret_name(name: &str) -> bool {
 /// The end of a program's output, whatever its length.
 #[derive(Debug, Default)]
 pub struct Tail {
+    /// Whole lines, the oldest dropped first.
     kept: VecDeque<u8>,
-    dropped: bool,
     /// The unfinished line of each pipe: both are read at once, and a line of one never lands inside the other's.
     open: [Vec<u8>; 2],
 }
 
+/// Cuts an unfinished line that is too long. A progress line is drawn over with carriage returns, so its last drawing
+/// stays. Of any other the beginning stays until the line ends: a secret stands after its name, and no more is shown.
+fn bound(line: &mut Vec<u8>) {
+    if line.len() <= LINE {
+        return;
+    }
+    let returned = line.ends_with(b"\r");
+    let drawn = &line[..line.len() - usize::from(returned)];
+    if let Some(at) = drawn.iter().rposition(|&b| b == b'\r') {
+        line.drain(..=at);
+    }
+    if line.len() > LINE {
+        line.truncate(LINE);
+        // What comes next is still drawn over it.
+        line.extend(returned.then_some(b'\r'));
+    }
+}
+
 impl Tail {
     pub fn push(&mut self, pipe: Pipe, chunk: &[u8]) {
-        let open = &mut self.open[pipe as usize];
-        open.extend_from_slice(chunk);
-        let whole = match open.iter().rposition(|&b| b == b'\n') {
-            // A line without an end is not held forever.
-            _ if open.len() > KEPT => open.len(),
-            Some(end) => end + 1,
-            None => return,
-        };
-        let rest = open.split_off(whole);
-        let lines = std::mem::replace(open, rest);
-        self.keep(&lines);
+        for part in chunk.split_inclusive(|&b| b == b'\n') {
+            let line = &mut self.open[pipe as usize];
+            let text = part.strip_suffix(b"\n");
+            line.extend_from_slice(text.unwrap_or(part));
+            bound(line);
+            if text.is_some() {
+                let line = std::mem::take(line);
+                self.keep(&line);
+            }
+        }
     }
 
-    fn keep(&mut self, chunk: &[u8]) {
-        let chunk = if chunk.len() > KEPT {
-            self.dropped = true;
-            &chunk[chunk.len() - KEPT..]
+    /// Keeps a line that ended.
+    fn keep(&mut self, line: &[u8]) {
+        let line = if line.len() < LINE {
+            line
         } else {
-            chunk
+            // It was cut, maybe inside a token, which its last word is then too short to be known for.
+            let end = line.trim_ascii_end().iter().rposition(u8::is_ascii_whitespace);
+            &line[..end.unwrap_or(0)]
         };
-        let over = (self.kept.len() + chunk.len()).saturating_sub(KEPT);
-        self.dropped |= over > 0;
-        self.kept.drain(..over);
-        self.kept.extend(chunk);
+        while self.kept.len() + line.len() >= KEPT {
+            let Some(end) = self.kept.iter().position(|&b| b == b'\n') else {
+                break;
+            };
+            self.kept.drain(..=end);
+        }
+        self.kept.extend(line);
+        self.kept.push_back(b'\n');
     }
 
     /// The last lines that say something, `home` shortened to `~` and every one of `secrets` hidden.
     pub fn lines(&mut self, home: &str, secrets: &[String]) -> Vec<String> {
-        for mut open in std::mem::take(&mut self.open) {
+        for open in std::mem::take(&mut self.open) {
             if !open.is_empty() {
-                open.push(b'\n');
                 self.keep(&open);
             }
         }
         let bytes: Vec<u8> = self.kept.iter().copied().collect();
-        let text = String::from_utf8_lossy(&bytes);
-        // What was cut off may have begun a token: its rest, up to the next space, is not shown.
-        let text = if self.dropped {
-            text.find(char::is_whitespace).map_or("", |at| &text[at..])
-        } else {
-            &text
-        };
-        let plain = plain(text);
+        let plain = plain(&String::from_utf8_lossy(&bytes));
         let mut lines: Vec<String> = plain
             .lines()
             // A progress line is drawn over with carriage returns: what is left of it is its last drawing.
@@ -310,40 +327,79 @@ mod tests {
         }
     }
 
+    /// The value of a secret is hidden by the name before it, so a line that is too long loses its end and never its
+    /// beginning, whatever the other pipe prints meanwhile.
     #[test]
-    fn a_huge_line_is_cut_and_its_torn_start_never_shows() {
-        let mut tail = Tail::default();
-        // A token torn by the bound: its rest has no prefix to know it by.
-        tail.push(Pipe::Out, b"npm_");
-        tail.push(Pipe::Out, &vec![b'q'; KEPT - 10]);
-        tail.push(Pipe::Out, b" then failed\n");
-        assert_eq!(tail.lines("", &[]), ["then failed"]);
-        assert!(tail.kept.len() <= KEPT);
+    fn a_huge_line_hides_its_secret_until_it_ends() {
+        let filler = "x ".repeat(KEPT);
+        for (name, before) in [("NPM_TOKEN=", ""), ("NPM_TOKEN=", "a "), ("Authorization: Bearer ", "")] {
+            let mut tail = Tail::default();
+            for (pipe, chunk) in [
+                (Pipe::Err, before),
+                (Pipe::Err, name),
+                (Pipe::Err, filler.as_str()),
+                (Pipe::Out, "fetching\n"),
+                (Pipe::Err, "hunter2 hunter3"),
+                (Pipe::Out, "done\n"),
+                (Pipe::Err, " hunter4\nfailed\n"),
+            ] {
+                tail.push(pipe, chunk.as_bytes());
+            }
+            let lines = tail.lines("", &[]);
+            assert_eq!((lines[0].as_str(), lines[1].as_str()), ("fetching", "done"));
+            assert_eq!((lines.len(), lines[3].as_str()), (4, "failed"));
+            assert!(lines[2].contains("***"), "{lines:?}");
+            assert!(!lines.concat().contains("hunter"), "{lines:?}");
+        }
+    }
 
+    #[test]
+    fn what_is_kept_is_bounded_and_never_begins_or_ends_inside_a_word() {
+        // The cut word has no rest to know it for a token by; the words before it stay.
         let mut tail = Tail::default();
-        tail.push(Pipe::Out, &vec![b'q'; 3 * KEPT]);
-        assert_eq!(tail.kept.len(), 8192);
-        assert_eq!(tail.lines("", &[]), Vec::<String>::new());
-
-        // So is one torn by later lines; a line that just fits waits for its end.
-        let mut tail = Tail::default();
-        tail.push(Pipe::Out, b"npm_abcdefgh123 refused\n");
-        tail.push(Pipe::Out, format!("{}\n", " ".repeat(KEPT - 21)).as_bytes());
+        tail.push(Pipe::Out, format!("refused{}npm_abc", " ".repeat(LINE - 10)).as_bytes());
+        assert!(tail.kept.is_empty(), "it waits for its end");
+        assert_eq!(tail.open[0].len(), LINE);
+        tail.push(Pipe::Out, b"defgh123\n");
         assert_eq!(tail.lines("", &[]), ["refused"]);
         let mut tail = Tail::default();
-        tail.push(Pipe::Out, &vec![b'q'; KEPT]);
-        assert!(tail.kept.is_empty());
-        tail.push(Pipe::Out, b"q");
-        assert_eq!(tail.kept.len(), KEPT);
+        tail.push(Pipe::Out, &vec![b'q'; 3 * KEPT]);
+        assert_eq!(tail.lines("", &[]), Vec::<String>::new());
 
-        // What fits is whole, from its first word.
-        let mut tail = Tail::default();
-        tail.push(Pipe::Out, format!("first\n{}\n", " ".repeat(KEPT - 7)).as_bytes());
-        assert_eq!(tail.lines("", &[]), ["first"]);
+        // Later lines drop whole ones; what fits is whole, from its first word.
+        for (size, want) in [(KEPT - 6, &["first"][..]), (KEPT - 5, &[])] {
+            let mut tail = Tail::default();
+            tail.push(Pipe::Out, b"first\n");
+            let blank = " ".repeat(LINE / 2 - 1) + "\n";
+            let rest = size - 7 * blank.len();
+            tail.push(Pipe::Out, blank.repeat(7).as_bytes());
+            tail.push(Pipe::Out, format!("{}\n", " ".repeat(rest - 1)).as_bytes());
+            assert!(tail.kept.len() <= KEPT);
+            assert_eq!(tail.lines("", &[]), want);
+        }
 
         let wide = lines(&"word ".repeat(100));
         assert_eq!(wide[0].chars().count(), WIDTH);
         assert!(wide[0].ends_with('…'));
         assert_eq!(lines(&"x".repeat(WIDTH)), ["x".repeat(WIDTH)]);
+    }
+
+    /// A progress line that never ends shows its last drawing, wherever a chunk ends.
+    #[test]
+    fn a_long_progress_line_shows_its_last_drawing() {
+        let drawn: String = (0..KEPT).map(|n| format!("{n} of many\r")).collect();
+        for (chunks, want) in [
+            (vec![drawn.as_str()], "8191 of many"),
+            (vec![&drawn, "\n"], "8191 of many"),
+            (vec![&drawn, "do", "ne\r\n"], "done"),
+            (vec![&"w ".repeat(KEPT), "\r", "done"], "done"),
+        ] {
+            let mut tail = Tail::default();
+            for chunk in chunks {
+                tail.push(Pipe::Out, chunk.as_bytes());
+                assert!(tail.open[0].len() <= LINE + 1);
+            }
+            assert_eq!(tail.lines("", &[]), [want]);
+        }
     }
 }

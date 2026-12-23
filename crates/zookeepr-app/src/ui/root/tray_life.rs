@@ -208,7 +208,7 @@ impl RootView {
                 self.read_setup(env);
                 self.refresh_rail(cx);
             }
-            Update::Setup { call, result } => self.setup_answered(env, &call, &result, cx),
+            Update::Setup { call, result, void } => self.setup_answered(env, &call, &result, void, cx),
             // The rail's environments are what the sessions (toasts, Attention, the title count) list, with or
             // without a window: a login start has none yet (AC-NOTIF-08).
             Update::Terminals => {

@@ -15,7 +15,7 @@ impl RootView {
 
     /// The terminal the user has in front of them while the window has the focus, and its environment (index into
     /// `envs`): its results are seen and raise no notification.
-    fn seen_terminal(&self) -> Option<(usize, &str)> {
+    pub(super) fn seen_terminal(&self) -> Option<(usize, &str)> {
         let s = self.session.as_ref()?;
         let id = s.active.as_deref()?;
         (!self.terminal_covered() && !s.pending.contains(id)).then_some((s.selected, id))

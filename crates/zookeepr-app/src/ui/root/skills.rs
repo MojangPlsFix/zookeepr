@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui::{AppContext as _, ClipboardItem, Context, Focusable as _, KeyDownEvent, Window};
 use zookeepr_proto::setup::SetupStatus;
 
+use super::setup::serving;
 use super::{RootView, not_connected};
 use crate::ui::actions;
 use crate::ui::skills::{SkillsEvent, SkillsView};
@@ -59,24 +60,21 @@ impl RootView {
         }
     }
 
-    /// The rail's environments as the page lists them: visible ones in rail order, with their state and home.
+    /// The rail's environments as the page lists them: visible ones in rail order, with their state and home. One that
+    /// takes no requests yet is starting: the page reads it once it does.
     fn skills_envs(&self, cx: &gpui::App) -> Vec<EnvInfo> {
         let Some(s) = &self.session else { return Vec::new() };
-        s.rail
-            .read(cx)
-            .model()
-            .envs
-            .iter()
-            .map(|env| EnvInfo {
-                id: env.id.clone(),
-                label: env_label(&env.id, &env.name),
-                state: env.state,
-                home: s
-                    .envs
-                    .iter()
-                    .find(|e| e.spec.id == env.id)
-                    .and_then(|e| e.welcome.as_ref())
-                    .map_or_else(String::new, |w| w.env.home.clone()),
+        let rail = &s.rail.read(cx).model().envs;
+        rail.iter()
+            .map(|env| {
+                let conn = s.envs.iter().find(|conn| conn.spec.id == env.id);
+                let welcome = conn.and_then(|conn| conn.welcome.as_ref());
+                EnvInfo {
+                    id: env.id.clone(),
+                    label: env_label(&env.id, &env.name),
+                    state: serving(env.state, conn),
+                    home: welcome.map_or_else(String::new, |w| w.env.home.clone()),
+                }
             })
             .collect()
     }
@@ -150,7 +148,7 @@ impl RootView {
     }
 
     /// The open page shows what the connection of environment `env` knows of its harnesses' versions.
-    fn show_versions(&mut self, env: usize, cx: &mut Context<Self>) {
+    pub(super) fn show_versions(&mut self, env: usize, cx: &mut Context<Self>) {
         if let (Some(view), Some(s)) = (&self.skills, &self.session) {
             let conn = &s.envs[env];
             view.update(cx, |view, cx| {

@@ -171,13 +171,13 @@ impl App {
 
 /// A hard link (else a copy) of `zookeepr` beside it, so its DLLs resolve; renaming it away makes every bridge
 /// spawn fail while the core it started keeps running.
-struct Bridge {
-    path: PathBuf,
+pub(crate) struct Bridge {
+    pub(crate) path: PathBuf,
     off: PathBuf,
 }
 
 impl Bridge {
-    fn new() -> Bridge {
+    pub(crate) fn new() -> Bridge {
         static N: AtomicU32 = AtomicU32::new(0);
         let real = zookeepr_bin();
         let dir = real.parent().expect("bin dir");
@@ -196,11 +196,11 @@ impl Bridge {
         Bridge { path, off }
     }
 
-    fn cut(&self) {
+    pub(crate) fn cut(&self) {
         std::fs::rename(&self.path, &self.off).unwrap_or_else(|e| panic!("rename {}: {e}", self.path.display()));
     }
 
-    fn restore(&self) {
+    pub(crate) fn restore(&self) {
         std::fs::rename(&self.off, &self.path).unwrap_or_else(|e| panic!("rename {}: {e}", self.off.display()));
     }
 }

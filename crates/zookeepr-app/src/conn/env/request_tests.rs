@@ -1,6 +1,6 @@
 //! What a connection sends for each request, what it does with the reply, and the state the root view reads.
 
-use zookeepr_proto::msg::{DaemonMsg, Event, EventBody, FocusRequested, Reply, Response};
+use zookeepr_proto::msg::{CORE_SETTINGS, DaemonMsg, Event, EventBody, FocusRequested, Reply, Response};
 use zookeepr_proto::worktree::{BranchInfo, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
 
 use super::tests::{conn, last_request, live, ok, sent, welcome};
