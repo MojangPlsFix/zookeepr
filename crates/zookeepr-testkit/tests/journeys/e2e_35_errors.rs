@@ -136,7 +136,8 @@ zk_journey! {
         j.step("`zookeepr errors --clear` empties the list and the open window's", &["AC-ERR-03", "AC-ERR-05"], || {
             // Also from the settings page, when nothing is new.
             app.click("rail.config");
-            app.click("settings.link:errors.open");
+            app.click("settings.category:Log");
+            app.click("settings.control:errors.open");
             until(&mut app, "the list", |state| (rows(state).len() == 5).then_some(()));
             assert_eq!(ok(&inst, &["errors", "--clear", "--json"]), json!({"cleared": 5}));
             until(&mut app, "an empty list", |state| (state["errors"]["rows"] == json!([])).then_some(()));

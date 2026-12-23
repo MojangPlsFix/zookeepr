@@ -439,6 +439,8 @@ pub struct RootView {
     errors: errors::Errors,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
+    /// The category the settings page last showed.
+    settings_category: Option<&'static str>,
     /// The "Set up all" that waits for its environments.
     setup_run: Option<crate::vm::setup::Run>,
     /// The `Environment: <name>` rows of the open command palette.

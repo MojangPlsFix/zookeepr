@@ -12,7 +12,8 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
   activates. The terminal keeps `Tab` for the program running in it; chrome focus is entered with a chord
   (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+O` search, `Ctrl+Shift+F` project filter, `Ctrl+Shift+P`
   palette).
-- The settings page is part of the walk: `Tab` goes through its controls, ↑/↓ by row, ←/→ within one (AC-CONFIG-13).
+- The settings page is part of the walk: `Tab` goes from the search to the categories (one stop, ↑/↓ show another) and
+  through the controls in view, ↑/↓ by row, ←/→ within one (AC-CONFIG-13).
 - The palette, the Edit modal, confirmation dialogs, the Agents page and the list of errors walk their own stops.
 - Cancelling an overlay returns focus to the control that opened it, the first one of a chain (palette → Edit
   modal), else to the terminal (AC-TERM-08, AC-KEY-07).
@@ -81,8 +82,9 @@ NVDA), AT-SPI on Linux (Orca). zookeepr gives its controls roles and names:
 | Tree rows | TreeItem (level, expanded, selected) | project, group or worktree name |
 | Attention and Agents rows | Button / ListItem | `Open <worktree> · <harness>`; the agent message as description |
 | Palette rows | ListBoxOption (selected) | row title; detail as description; chord as shortcut |
-| Filter, palette query, `Name`, `Hex colour`, `Glyph name or codepoint` | TextInput | its label or placeholder; the text as value |
+| Filter, palette query, settings search, `Name`, `Hex colour`, `Glyph name or codepoint` | TextInput | its label or placeholder; the text as value |
 | Settings page | Switch, RadioButton (toggled = chosen), Button, Heading | the setting and its whole value; `Reset <setting>` |
+| Settings categories | ListBox, ListBoxOption (selected) | `Categories`; the category |
 | Icon and colour cells | Button (selected = current) | icon or colour name |
 | Confirmation dialog | AlertDialog | title; body as description; buttons and option named by their text |
 | Edit modal | Dialog | its title |

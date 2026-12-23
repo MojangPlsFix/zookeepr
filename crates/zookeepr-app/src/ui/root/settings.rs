@@ -1,4 +1,4 @@
-//! The settings page in the root (AC-CONFIG-07..14): opening it from the rail's gear or `settings.open`, what closes
+//! The settings page in the root (AC-CONFIG-07..16): opening it from the rail's gear or `settings.open`, what closes
 //! it, the changes it asks for and the keys while it records a shortcut.
 //!
 //! The page takes the terminal's place in the work column and is not modal: the global chords and the palette work
@@ -13,6 +13,7 @@ use crate::ui::settings::{SettingsEvent, SettingsView};
 use crate::ui::window::AppConfig;
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
+use crate::vm::panel;
 use crate::vm::rail::wsl_env_id;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::shortcuts::Shortcuts;
@@ -53,7 +54,8 @@ impl RootView {
         }
         let Some(page) = self.build_settings(cx) else { return };
         let invoker = self.chrome_focus(window, cx);
-        let view = cx.new(|cx| SettingsView::new(page, cx));
+        let last = self.settings_category;
+        let view = cx.new(|cx| SettingsView::new(page, last, cx));
         cx.subscribe_in(
             &view,
             window,
@@ -94,16 +96,30 @@ impl RootView {
 
     /// Escape, the close button or the gear again: the focus returns to where the page was opened from.
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.settings.take() else { return };
+        let Some(open) = self.take_settings(cx) else { return };
         self.settings_shown(window, cx);
         self.refocus(open.invoker, window, cx);
     }
 
     /// A terminal is shown in the page's place; the focus is the caller's.
     pub(super) fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.take().is_some() {
+        if self.take_settings(cx).is_some() {
             self.settings_shown(window, cx);
         }
+    }
+
+    /// Takes the open page away; the next one starts at its category.
+    pub(super) fn take_settings(&mut self, cx: &gpui::App) -> Option<OpenSettings> {
+        let open = self.settings.take()?;
+        self.settings_category = Some(open.view.read(cx).shown().category());
+        Some(open)
+    }
+
+    /// Before each frame: the open page follows the work column's width.
+    pub(super) fn fit_settings(&self, window: &Window, cx: &mut Context<Self>) {
+        let Some(view) = self.settings() else { return };
+        let width = panel::work_width(f32::from(window.viewport_size().width), self.panel_width());
+        view.update(cx, |view, cx| view.fit(width, cx));
     }
 
     /// The gear's fill and what the cores hear is visible follow the page.

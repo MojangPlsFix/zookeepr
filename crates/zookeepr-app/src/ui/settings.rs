@@ -1,22 +1,25 @@
-//! The settings page in the work column (AC-CONFIG-07..14): `Settings` with its links, then every section's rows of
-//! what `config.toml` holds, each with its control and `Reset`.
+//! The settings page in the work column (AC-CONFIG-07..16): `Settings`, the search field over the categories
+//! (`settings/side.rs`), and beside them the rows in view of what `config.toml` holds, each with its control and
+//! `Reset`. In a narrow column the search and the categories stand above the rows.
 //!
-//! Paints a [`Page`] and decides nothing: the rows, what a control asks for and where the keys go are in
-//! `vm/settings.rs`. The view holds what is only here: the focus, a value being typed, the shortcut being recorded
-//! and why the last change was refused. It emits [`SettingsEvent`]; the root writes the file.
+//! Paints what a [`Shown`] has in view and decides nothing: the rows, what a control asks for, what a search finds and
+//! where the keys go are in `vm/settings.rs`. The view holds what is only here: the focus, a value being typed, the
+//! shortcut being recorded and why the last change was refused. It emits [`SettingsEvent`]; the root writes the file.
+
+mod side;
 
 use std::collections::BTreeMap;
 
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use toml::Value;
 
 use crate::icons::Icon;
 use crate::ui::scrollbar::scrollbar;
-use crate::ui::text_input::{TextInput, TextInputStyle};
+use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{tabular_font, ui_font},
@@ -27,7 +30,8 @@ use crate::ui::{
 use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
 use crate::vm::settings::shortcuts::RECORDING;
-use crate::vm::settings::{Act, Cell, Look, Page, Row, Section, Step, TITLE, entered};
+use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
+use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, Step, TITLE, entered};
 
 // The Agents page's sizes (`ui/skills.rs`), without its box.
 const WIDTH: f32 = 736.0;
@@ -42,7 +46,6 @@ const SECTION_GAP: f32 = 16.0;
 const HEADER_HEIGHT: f32 = 24.0;
 const ROW_PADDING: f32 = 4.0;
 const COLUMN_GAP: f32 = 8.0;
-const LINK_GAP: f32 = 16.0;
 /// The names never get less: the controls go below them first.
 const NAMES_WIDTH: f32 = 240.0;
 const CELLS_WIDTH: f32 = 264.0;
@@ -50,6 +53,10 @@ const RESET_WIDTH: f32 = 56.0;
 const CELL_HEIGHT: f32 = 24.0;
 const FIELD_WIDTH: f32 = 72.0;
 const EDIT_WIDTH: f32 = 176.0;
+/// The search field and the categories beside the rows, from the title's left edge to the rows'.
+const SIDE_WIDTH: f32 = 144.0;
+/// Below this width a row's controls would go under its names: the categories go above the rows first.
+const BESIDE: f32 = 2.0 * PADDING + SIDE_WIDTH + NAMES_WIDTH + CELLS_WIDTH + RESET_WIDTH + 2.0 * COLUMN_GAP;
 const CLOSE_SIZE: f32 = 24.0;
 const CLOSE_ICON: f32 = 12.0;
 // The switch: a frame with a square knob, as angular as everything else.
@@ -84,7 +91,13 @@ struct Editing {
 }
 
 pub struct SettingsView {
-    page: Page,
+    shown: Shown,
+    /// Whether the categories stand above the rows.
+    narrow: bool,
+    search: Entity<TextInput>,
+    /// The list of categories is one focus stop.
+    categories: FocusHandle,
+    /// The rows' controls and the close button.
     stops: BTreeMap<String, FocusHandle>,
     /// The stop that had the focus in the last frame.
     focused: Option<String>,
@@ -95,50 +108,86 @@ pub struct SettingsView {
     recording: Option<&'static str>,
     /// Why the last change of the key at this path was not made.
     refused: Option<(String, String)>,
-    /// The focused row grew by that message: it scrolls into view again.
-    reveal: bool,
+    /// The row that has something to say scrolls into view.
+    reveal: Option<String>,
     scroll: ScrollHandle,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
-    pub fn new(page: Page, cx: &mut Context<Self>) -> Self {
+    /// The page, at the category `last` shown.
+    pub fn new(page: Page, last: Option<&'static str>, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextInput::new(SEARCH_PLACEHOLDER, TextInputStyle::field(), cx).tab_stop());
+        cx.subscribe(&search, |this, search, _: &TextInputEvent, cx| {
+            let text = search.read(cx).text();
+            if text != this.shown.query() {
+                this.shown.search(text);
+                this.other_rows(cx);
+            }
+        })
+        .detach();
         let mut view = Self {
-            page,
+            shown: Shown::new(page, last),
+            narrow: false,
+            search,
+            categories: cx.focus_handle().tab_stop(true),
             stops: BTreeMap::new(),
             focused: None,
             lost: None,
             editing: None,
             recording: None,
             refused: None,
-            reveal: false,
+            reveal: None,
             scroll: ScrollHandle::new(),
         };
+        view.reveal = view.shown.problem().map(str::to_owned);
         view.sync_stops(cx);
         view
     }
 
     pub fn page(&self) -> &Page {
-        &self.page
+        self.shown.page()
+    }
+
+    /// What of the page is in view.
+    pub fn shown(&self) -> &Shown {
+        &self.shown
+    }
+
+    /// The page gets `width` px: too few, and the categories go above the rows.
+    pub fn fit(&mut self, width: f32, cx: &mut Context<Self>) {
+        let narrow = width < BESIDE;
+        if self.narrow != narrow {
+            self.narrow = narrow;
+            cx.notify();
+        }
     }
 
     /// The page as the file is now; the focus stays with its control.
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.page == page {
+        if *self.page() == page {
             return;
         }
-        self.page = page;
+        let busy = self.editing.is_some() || self.recording.is_some();
+        if self.shown.set_page(page, busy) {
+            self.scroll.set_offset(point(px(0.0), px(0.0)));
+            self.reveal = self.shown.problem().map(str::to_owned);
+        }
         self.sync_stops(cx);
         // A broken file takes the field away under the typing.
-        if self.editing.as_ref().is_some_and(|e| self.page.cell(&e.stop).is_none()) {
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|e| self.page().cell(&e.stop).is_none())
+        {
             self.editing = None;
         }
         cx.notify();
     }
 
     fn sync_stops(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.page.stops().into_iter().map(str::to_owned).collect();
+        let ids: Vec<String> = self.shown.controls().map(str::to_owned).collect();
         if let Some(id) = self.focused.clone().filter(|id| !ids.contains(id))
             && let Some(handle) = self.stops.remove(&id)
         {
@@ -146,23 +195,53 @@ impl SettingsView {
         }
         self.stops.retain(|id, _| ids.contains(id));
         for id in ids {
-            self.stops.entry(id).or_insert_with(|| cx.focus_handle().tab_stop(true));
+            // The close button is drawn first and comes last.
+            let index = isize::from(id == CLOSE_ID);
+            let stop = || cx.focus_handle().tab_index(index).tab_stop(true);
+            self.stops.entry(id).or_insert_with(stop);
         }
     }
 
-    /// Puts the focus where the page starts.
-    pub fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handle) = self.page.first_stop().and_then(|id| self.stops.get(id)) {
-            window.focus(handle, cx);
+    /// Other rows are in view, from the first one on.
+    fn other_rows(&mut self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
+        self.sync_stops(cx);
+        cx.notify();
+    }
+
+    /// The handle of the focus stop `id`.
+    fn handle(&self, id: &str, cx: &gpui::App) -> Option<FocusHandle> {
+        if id == SEARCH_ID {
+            Some(self.search.focus_handle(cx))
+        } else if id == category_id(self.shown.category()) {
+            Some(self.categories.clone())
+        } else {
+            self.stops.get(id).cloned()
         }
+    }
+
+    /// Puts the focus where the page starts: on its first control, else on its category.
+    pub fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.shown.first_control().and_then(|id| self.stops.get(id));
+        window.focus(first.unwrap_or(&self.categories), cx);
     }
 
     /// The focus back on the page: the control it was last on, else the first.
     pub fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.focused.as_ref().and_then(|id| self.stops.get(id)) {
-            Some(handle) => window.focus(handle, cx),
+        match self.focused.as_ref().and_then(|id| self.handle(id, cx)) {
+            Some(handle) => window.focus(&handle, cx),
             None => self.focus_first(window, cx),
         }
+    }
+
+    /// Shows the category `title`, with the focus on it. The field being typed in is left.
+    fn choose(&mut self, title: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit(false, window, cx);
+        self.recording = None;
+        self.refused = None;
+        self.shown.choose(title);
+        window.focus(&self.categories, cx);
+        self.other_rows(cx);
     }
 
     /// The action whose shortcut the next chord sets.
@@ -176,16 +255,19 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The key at `path` was not changed, and why; it shows at its row until the next change.
+    /// The key at `path` was not changed, and why; it shows at its row, wherever that is, until the next change.
     pub fn refuse(&mut self, path: &str, why: String, cx: &mut Context<Self>) {
+        if self.shown.reveal(path) {
+            self.other_rows(cx);
+        }
         self.refused = Some((path.to_owned(), why));
-        self.reveal = true;
+        self.reveal = Some(path.to_owned());
         cx.notify();
     }
 
     /// A click, Enter or Space on the control `id`.
     fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(act) = self.page.cell(id).and_then(|cell| cell.act.clone()) else {
+        let Some(act) = self.page().cell(id).and_then(|cell| cell.act.clone()) else {
             return;
         };
         self.recording = None;
@@ -203,7 +285,7 @@ impl SettingsView {
     }
 
     fn edit(&mut self, path: &'static str, stop: &str, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.page.cell(stop).map(|cell| cell.name.clone()).unwrap_or_default();
+        let name = self.page().cell(stop).map(|cell| cell.name.clone()).unwrap_or_default();
         let input = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named(name).tab_stop());
         input.update(cx, |input, cx| {
             input.set_text(&text, window, cx);
@@ -255,7 +337,8 @@ impl SettingsView {
         }
     }
 
-    /// Escape leaves the typing, else the page; the arrows move by row and within one.
+    /// Escape leaves the typing or empties the search, else it leaves the page; the arrows move within the list the
+    /// focus is in: the categories, or the rows and the controls of one.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let plain = !event.keystroke.modifiers.modified();
@@ -274,12 +357,40 @@ impl SettingsView {
             cx.notify();
             return;
         }
+        let searching = self.search.focus_handle(cx).is_focused(window);
         if key == "escape" && plain {
             cx.stop_propagation();
-            cx.emit(SettingsEvent::Close);
+            if searching && !self.search.read(cx).text().is_empty() {
+                self.search.update(cx, |search, cx| search.set_text("", window, cx));
+            } else {
+                cx.emit(SettingsEvent::Close);
+            }
             return;
         }
-        let Some(at) = self.focused_stop(window) else { return };
+        if searching {
+            // On to what it found; every other key is the field's.
+            if plain && matches!(key, "enter" | "down") {
+                cx.stop_propagation();
+                if let Some(to) = self.shown.first_control().map(str::to_owned) {
+                    self.focus_stop(&to, window, cx);
+                }
+            }
+            return;
+        }
+        if self.categories.is_focused(window) {
+            let step = Step::parse(key, plain);
+            if step.is_some() || activates(key, plain) {
+                cx.stop_propagation();
+                let to = step.map_or(Some(self.shown.category()), |step| self.shown.next_category(step));
+                if let Some(title) = to {
+                    self.choose(title, window, cx);
+                }
+            }
+            return;
+        }
+        let Some(at) = self.focused_stop(window, cx) else {
+            return;
+        };
         if activates(key, plain) {
             cx.stop_propagation();
             // A held key is one press.
@@ -288,14 +399,20 @@ impl SettingsView {
             }
         } else if let Some(step) = Step::parse(key, plain) {
             cx.stop_propagation();
-            if let Some(to) = self.page.moved(&at, step).map(str::to_owned) {
+            if let Some(to) = self.shown.moved(&at, step).map(str::to_owned) {
                 self.focus_stop(&to, window, cx);
             }
         }
     }
 
     /// The control that has the keyboard focus.
-    pub fn focused_stop(&self, window: &Window) -> Option<String> {
+    pub fn focused_stop(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+        if self.search.focus_handle(cx).is_focused(window) {
+            return Some(SEARCH_ID.to_owned());
+        }
+        if self.categories.is_focused(window) {
+            return Some(category_id(self.shown.category()));
+        }
         let edited = self.editing.as_ref().map(|edit| edit.stop.clone());
         edited.or_else(|| {
             let found = self.stops.iter().find(|(_, handle)| handle.is_focused(window));
@@ -337,7 +454,7 @@ impl SettingsView {
             _ if !live => theme::FAINT,
             _ if recording => theme::FG_STRONG,
             Look::Word { chosen: true } => theme::FG_STRONG,
-            Look::Switch(true) | Look::Field { set: true } => theme::FG,
+            Look::Switch(true) | Look::Field { set: true } | Look::Action => theme::FG,
             _ => theme::MUTED,
         };
         let base = div()
@@ -370,7 +487,7 @@ impl SettingsView {
                 .aria_toggled(toggled(chosen))
                 .when(chosen, |d| d.bg(theme::FILL_SELECTED))
                 .child(label),
-            Look::Field { .. } => base
+            Look::Field { .. } | Look::Action => base
                 .role(Role::Button)
                 .min_w(px(FIELD_WIDTH))
                 .font(tabular_font(400))
@@ -469,13 +586,18 @@ impl SettingsView {
         .into_any_element()
     }
 
-    fn section_head(section: &Section) -> AnyElement {
+    fn section_head(&self, section: &Section, first: bool) -> AnyElement {
         let title = section.title;
         let head = div()
             .id(title)
             .role(Role::Heading)
             .aria_label(title)
-            .h(px(HEADER_HEIGHT))
+            // The first one is on a line with the search field beside it.
+            .h(px(if first && !self.narrow {
+                side::SEARCH_HEIGHT
+            } else {
+                HEADER_HEIGHT
+            }))
             .flex()
             .items_center()
             .font(ui_font(500))
@@ -484,7 +606,7 @@ impl SettingsView {
             .child(title);
         div()
             .w_full()
-            .pt(px(SECTION_GAP))
+            .when(!first, |d| d.pt(px(SECTION_GAP)))
             .child(ui_id(head, format!("settings.section:{title}")))
             .children(section.about.map(|about| {
                 div()
@@ -497,7 +619,7 @@ impl SettingsView {
     }
 
     fn head(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let close = self.cell(&self.page.close, window, cx);
+        let close = self.cell(&self.page().close, window, cx);
         let glyph = div()
             .absolute()
             .top_0()
@@ -516,11 +638,10 @@ impl SettingsView {
             .line_height(px(LINE_HEIGHT))
             .text_color(theme::FG_STRONG)
             .child(TITLE);
-        let links: Vec<AnyElement> = self.page.links.iter().map(|link| self.cell(link, window, cx)).collect();
         div()
             .flex_none()
             .w_full()
-            .max_w(px(WIDTH + 2.0 * PADDING))
+            .max_w(px(SIDE_WIDTH + WIDTH + 2.0 * PADDING))
             .mx_auto()
             .px(px(PADDING))
             .pt(px(PADDING))
@@ -536,16 +657,7 @@ impl SettingsView {
                     .child(ui_id(title, "settings.title"))
                     .child(div().relative().size(px(CLOSE_SIZE)).child(glyph).child(close)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    // The first link starts where the title does.
-                    .ml(px(-COLUMN_GAP))
-                    .gap_x(px(LINK_GAP - 2.0 * COLUMN_GAP))
-                    .children(links),
-            )
-            .children(self.page.broken.clone().map(|why| {
+            .children(self.page().broken.clone().map(|why| {
                 ui_id(
                     div()
                         .line_height(px(LINE_HEIGHT))
@@ -559,10 +671,17 @@ impl SettingsView {
 
     /// Follows the focus: it moves on from a control that is gone, abandoned typing or recording ends, and the row a key
     /// moved to scrolls into view.
-    fn follow_focus(&mut self, row_of: &BTreeMap<String, usize>, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A category was chosen, by the user or for its message: the field no longer says what is in view.
+        if self.search.read(cx).text() != self.shown.query() {
+            cx.defer_in(window, |this, window, cx| {
+                let query = this.shown.query().to_owned();
+                this.search.update(cx, |search, cx| search.set_text(&query, window, cx));
+            });
+        }
         if let Some((id, handle)) = self.lost.take()
             && handle.is_focused(window)
-            && let Some(to) = self.page.stand_in(&id).map(str::to_owned)
+            && let Some(to) = self.shown.stand_in(&id).map(str::to_owned)
         {
             cx.defer_in(window, move |this, window, cx| this.focus_stop(&to, window, cx));
             return;
@@ -573,23 +692,25 @@ impl SettingsView {
             cx.defer_in(window, |this, window, cx| this.finish_edit(false, window, cx));
             return;
         }
-        let now = self.focused_stop(window);
+        let now = self.focused_stop(window, cx);
         if let Some(action) = self.recording
             && now != Some(format!("settings.control:{}", keys_path(action)))
         {
             self.recording = None;
             self.refused = None;
         }
-        let reveal = std::mem::take(&mut self.reveal);
-        if now.is_none() || now == self.focused && !reveal {
-            return;
+        let place = if let Some(id) = self.reveal.take() {
+            self.shown.place(|row| row.id == id)
+        } else if now.is_some() && now != self.focused && window.last_input_was_keyboard() {
+            let focused = |cell: &Cell| Some(&cell.id) == now.as_ref();
+            self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused))
+        } else {
+            None
+        };
+        if let Some(place) = place {
+            self.scroll.scroll_to_item(place);
         }
-        if (reveal || window.last_input_was_keyboard())
-            && let Some(row) = now.as_ref().and_then(|id| row_of.get(id))
-        {
-            self.scroll.scroll_to_item(*row);
-        }
-        self.focused = now;
+        self.focused = now.or(self.focused.take());
     }
 }
 
@@ -611,23 +732,17 @@ fn switch(on: bool, ink: theme::Color, window: &Window) -> impl IntoElement {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Every row is a child of the scrolling list, so that it can be scrolled to.
-        let mut row_of = BTreeMap::new();
-        let mut at = 0;
-        for section in &self.page.sections {
-            at += 1;
-            for row in &section.rows {
-                let cells = row.cells.iter().chain(&row.reset);
-                row_of.extend(cells.map(|cell| (cell.id.clone(), at)));
-                at += 1;
-            }
-        }
-        self.follow_focus(&row_of, window, cx);
+        self.follow_focus(window, cx);
         let head = self.head(window, cx);
-        let mut children: Vec<AnyElement> = Vec::with_capacity(at);
-        for section in &self.page.sections {
-            children.push(Self::section_head(section));
-            children.extend(section.rows.iter().map(|row| self.row(row, window, cx)));
+        let side = self.side(window, cx);
+        // Every row is a child of the scrolling list, so that it can be scrolled to (`Shown::place`).
+        let mut children: Vec<AnyElement> = Vec::new();
+        for (section, rows) in self.shown.sections() {
+            children.push(self.section_head(section, children.is_empty()));
+            children.extend(rows.into_iter().map(|row| self.row(row, window, cx)));
+        }
+        if children.is_empty() {
+            children.push(Self::nothing_found());
         }
         let list = div()
             .id("settings.body")
@@ -642,12 +757,29 @@ impl Render for SettingsView {
                     .flex_none()
                     .w_full()
                     .max_w(px(WIDTH + 2.0 * PADDING))
-                    .mx_auto()
                     .px(px(PADDING))
                     .child(child)
             }));
+        let body = div()
+            .relative()
+            .min_w_0()
+            .min_h_0()
+            .child(ui_id(list, "settings.body"))
+            .child(scrollbar("settings.scrollbar", &self.scroll));
+        let below = div().flex_1().min_h_0().w_full().flex();
+        let below = if self.narrow {
+            below.flex_col().child(side).child(body.flex_1())
+        } else {
+            // The room left over goes half before the categories and half behind the rows, whose scrollbar stays at the
+            // page's edge.
+            below
+                .child(div().flex_1())
+                .child(side)
+                .child(body.flex_grow_1().flex_shrink_1().flex_basis(px(WIDTH + 2.0 * PADDING)))
+        };
         let page = div()
             .id("settings.page")
+            .tab_group()
             .size_full()
             .flex()
             .flex_col()
@@ -656,14 +788,7 @@ impl Render for SettingsView {
             .text_color(theme::FG)
             .on_key_down(cx.listener(Self::key_down))
             .child(head)
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(ui_id(list, "settings.body"))
-                    .child(scrollbar("settings.scrollbar", &self.scroll)),
-            );
+            .child(below);
         ui_id(page, "settings.page")
     }
 }
