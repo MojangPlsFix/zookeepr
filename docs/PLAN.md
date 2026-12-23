@@ -856,11 +856,12 @@ Agents resume through the harness resume argv with the stored id (D41), with the
 
 `agent/update/` decides, `agent/update/sys.rs` does the IO, `ipc/agent_update.rs` connects both to the terminals (User decisions 2026-12-22).
 
-- **Installed:** the first `x.y.z[-pre]` that `<harness> --version` prints (10 s, no shell startup files). Ordered as semver, so a pre-release is older than its release. A version below the table's `min_version` carries a warning that names `zookeepr agent update <harness>`.
+- **Installed:** the first `x.y.z[-pre]` that `<harness> --version` prints (10 s, no shell startup files). Ordered as semver, so a pre-release is older than its release. A version below the table's `min_version` carries a warning; `core.log` adds `zookeepr agent update <harness>`.
 - **Published:** `Spec::updates.source` picks a fixed address from the install (npm or not), its version and its channel setting. One `GET` through the usage transport (its host rules, 10 s, 256 KiB, no redirects, `User-Agent` only), at most daily per harness, kept in `agent-versions.json`; off with `[agents] check_updates = false` and in an isolated instance without `ZOOKEEPR_ALLOW_NETWORK=1`. Due answers are fetched by `agent.versions`, `agent.update` and, in the background, an `app.view` that shows the environment.
 - **Update:** the harness's gate is taken, then the running agents are read (a start holds the same gate until its terminal is listed, so neither slips past the other). The updater runs as an agent launch does (login shell, its `PATH`), without a terminal's variables, a terminal or input, for at most 10 min, in a session (Unix) or Job Object (Windows) of its own that ends with it, with the core's stop too. Its last 8 lines are kept without escape sequences and secrets. Then the version is read again.
 - **Managed installs** (`install.rs`): Homebrew, Nix, Scoop, WinGet, Chocolatey, mise, asdf, Volta, npm under a system prefix, a distro package, or anything whose file or folder is not the user's own: text, never a run.
 - The updater is not run for a harness being started, and a start is refused while it runs; a due auto-resume is postponed by 1 s until the update is done.
+- **Agents page:** `conn/env/harnesses.rs` sends the requests, one update at a time per core; `vm/harness_versions.rs` keeps the answers and decides what a row says and offers (AC-PANEL-53 to 56).
 
 ### Conventions (D43, D44)
 

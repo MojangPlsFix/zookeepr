@@ -14,21 +14,24 @@ fn root_of(driver: &mut Driver) -> Entity<zookeepr_app::ui::root::RootView> {
     crate::tree::root_of(driver)
 }
 
-fn page_of(driver: &mut Driver) -> Option<Page> {
+pub(super) fn page_of(driver: &mut Driver) -> Option<Page> {
     let root = root_of(driver);
     driver.cx.update(|cx| root.read(cx).skills_page(cx))
 }
 
 /// Draws until the open page has its answers (no section reading, no action in flight).
-fn settled_page(driver: &mut Driver) -> Page {
+pub(super) fn settled_page(driver: &mut Driver) -> Page {
     let start = std::time::Instant::now();
     loop {
         driver.frame();
         if let Some(page) = page_of(driver)
-            && page.sections().iter().all(|s| match &s.body {
-                Body::Loading => false,
-                Body::Rows(rows) => rows.iter().all(|r| !r.busy),
-                _ => true,
+            && page.sections().iter().all(|s| {
+                !s.versions.asking
+                    && match &s.body {
+                        Body::Loading => false,
+                        Body::Rows(rows) => rows.iter().all(|r| !r.busy),
+                        _ => true,
+                    }
             })
         {
             return page;

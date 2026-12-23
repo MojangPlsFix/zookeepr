@@ -4,15 +4,21 @@
 //! the one status of its setup (skill and session hook) and at most one action, as its core decided them. An alpha 2
 //! core knows only the skill: its section lists the two skill roots and says so. A stopped distro shows only the line
 //! `Start <distro> to set up its agents`, which opens the start confirmation: nothing is sent to it and no distro boots
-//! before that is confirmed (D37). `Install all` stands under the sections with what the last one did. The keyboard
-//! visits every action, every row without an action, every stopped-environment line and `Install all`, in that order,
-//! and wraps ([`Page::step`]).
+//! before that is confirmed (D37). `Install all` stands under the sections with what the last one did.
+//!
+//! Beside its name a row shows the harness's version and, where a newer one can be installed, `Update`, which is apart
+//! from the setup's action ([`HarnessVersions::shown`]); `Update all` stands beside `Install all`. While a harness is
+//! updated, its row's other action waits.
+//!
+//! The keyboard visits every row (its action, then `Update` or `Copy`), every stopped-environment line, `Update all`
+//! and `Install all`, in that order, and wraps ([`Page::step`]).
 //!
 //! The model decides; `ui/skills.rs` paints it and `ui/root/skills.rs` sends what [`Page::activate`] asks for.
 
 use zookeepr_proto::setup::{SetupAction, SetupRow, SetupState, SetupStatus};
 
 use crate::vm::env_chooser;
+use crate::vm::harness_versions::{HarnessVersions, Shown};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::rail::EnvState;
 use crate::vm::setup::SetupCall;
@@ -40,6 +46,14 @@ pub fn status_label(state: SetupState) -> &'static str {
         SetupState::Unknown => "Unknown",
     }
 }
+
+/// `copy.skills_updates`: a row's version action, what it reads while the update waits or runs, the copy of a command,
+/// and the footer's.
+pub const UPDATE: &str = "Update";
+pub const WAITING: &str = "Waiting…";
+pub const UPDATING: &str = "Updating…";
+pub const COPY: &str = "Copy";
+pub const UPDATE_ALL: &str = "Update all";
 
 /// `copy.skills_start_env` for environment `env_id` (`Start Arch to set up its agents`).
 pub fn start_line(env_id: &str) -> String {
@@ -164,6 +178,25 @@ pub struct Section {
     /// [`HOOKS_OFF`] or [`OLDER_CORE`], when one holds for it.
     pub note: Option<&'static str>,
     pub body: Body,
+    /// The harnesses' versions as its connection knows them; nothing from an older core.
+    pub versions: HarnessVersions,
+}
+
+impl Section {
+    /// What the row `key` says of its harness's version.
+    pub fn shown(&self, key: &str) -> Option<Shown> {
+        self.versions.shown(key)
+    }
+
+    /// The rows Update all covers.
+    fn updatable(&self) -> impl Iterator<Item = &Row> {
+        let rows = match &self.body {
+            Body::Rows(rows) => rows.as_slice(),
+            _ => &[],
+        };
+        let offered = self.versions.offered();
+        rows.iter().filter(move |row| offered.contains(&row.key))
+    }
 }
 
 /// A keyboard stop, and what a click or Enter on it means.
@@ -173,8 +206,14 @@ pub enum Stop {
     Action { env: String, key: String },
     /// A row without an action: `skills.row:<env>:<harness>`.
     Row { env: String, key: String },
+    /// A row's `Update` of the harness itself: `skills.row.update:<env>:<harness>`.
+    Update { env: String, key: String },
+    /// The copy of the command that updates it: `skills.row.copy:<env>:<harness>`.
+    Copy { env: String, key: String },
     /// A stopped environment's line: `skills.notice:<env>`.
     Notice { env: String },
+    /// `skills.update_all`.
+    UpdateAll,
     /// `skills.install_all`.
     InstallAll,
 }
@@ -184,8 +223,31 @@ impl Stop {
         match self {
             Stop::Action { env, key } => format!("skills.row.action:{env}:{key}"),
             Stop::Row { env, key } => format!("skills.row:{env}:{key}"),
+            Stop::Update { env, key } => format!("skills.row.update:{env}:{key}"),
+            Stop::Copy { env, key } => format!("skills.row.copy:{env}:{key}"),
             Stop::Notice { env } => format!("skills.notice:{env}"),
+            Stop::UpdateAll => "skills.update_all".to_owned(),
             Stop::InstallAll => "skills.install_all".to_owned(),
+        }
+    }
+
+    /// Whether it stands in the row `key` of `env`, or is the line of a section without rows (`None`).
+    pub fn is_in(&self, env: &str, key: Option<&str>) -> bool {
+        match (self, key) {
+            (Stop::Notice { env: own }, None) => own == env,
+            (_, Some(key)) => self.row() == Some((env, key)),
+            _ => false,
+        }
+    }
+
+    /// The environment and harness of a row's stop.
+    fn row(&self) -> Option<(&str, &str)> {
+        match self {
+            Stop::Action { env, key }
+            | Stop::Row { env, key }
+            | Stop::Update { env, key }
+            | Stop::Copy { env, key } => Some((env, key)),
+            Stop::Notice { .. } | Stop::UpdateAll | Stop::InstallAll => None,
         }
     }
 }
@@ -195,6 +257,10 @@ impl Stop {
 pub enum Command {
     /// Performs `action` on the row `key` in `env`'s daemon.
     Send { env: String, key: String, action: Action },
+    /// Update these harnesses, by environment and key.
+    Update(Vec<(String, String)>),
+    /// Copy this command.
+    Copy(String),
     /// Ask to start the stopped distro `env` (the palette confirmation).
     Start(String),
     /// Install every setup that is not complete, in every connected environment.
@@ -268,6 +334,7 @@ impl Page {
                     home: env.home.clone(),
                     note: None,
                     body: body_for(env),
+                    versions: HarnessVersions::default(),
                 })
                 .collect(),
             ..Page::default()
@@ -301,6 +368,35 @@ impl Page {
             })
     }
 
+    /// The harnesses `Update all` updates now, by environment and key.
+    fn updatable(&self) -> Vec<(String, String)> {
+        let rows = self.sections.iter().flat_map(|section| {
+            let rows = section.updatable();
+            rows.map(|row| (section.env.clone(), row.key.clone()))
+        });
+        rows.collect()
+    }
+
+    /// Whether `Update all` is shown: there is something to update, or at it.
+    pub fn offers_updates(&self) -> bool {
+        self.updates_run() || self.sections.iter().any(|section| section.updatable().next().is_some())
+    }
+
+    /// Whether every update there is was asked for already.
+    pub fn updates_run(&self) -> bool {
+        self.sections.iter().any(|section| section.versions.updates())
+            && self.sections.iter().all(|section| section.updatable().next().is_none())
+    }
+
+    /// What the connection of `env` knows of its harnesses' versions now.
+    pub fn set_versions(&mut self, env: &str, versions: &HarnessVersions) {
+        self.keeping_focus(|page| {
+            if let Some(section) = page.section_mut(env) {
+                section.versions.clone_from(versions);
+            }
+        });
+    }
+
     /// Whether an "Install all" runs.
     pub fn running(&self) -> bool {
         self.running
@@ -318,23 +414,37 @@ impl Page {
         self.sections.iter_mut().find(|s| s.env == env)
     }
 
-    /// The keyboard stops in section order, then `Install all`.
+    /// The keyboard stops in section order, then the footer's.
     pub fn stops(&self) -> Vec<Stop> {
         let mut stops = Vec::new();
         for section in &self.sections {
             let env = section.env.clone();
             match &section.body {
-                Body::Rows(rows) => stops.extend(rows.iter().map(|row| {
-                    let (env, key) = (env.clone(), row.key.clone());
-                    if row.action.is_some() {
-                        Stop::Action { env, key }
-                    } else {
-                        Stop::Row { env, key }
+                Body::Rows(rows) => {
+                    for row in rows {
+                        let at = || (env.clone(), row.key.clone());
+                        let (env, key) = at();
+                        stops.push(match row.action {
+                            Some(_) => Stop::Action { env, key },
+                            None => Stop::Row { env, key },
+                        });
+                        let shown = section.shown(&row.key).unwrap_or_default();
+                        if shown.update_to.is_some() || shown.progress.is_some() {
+                            let (env, key) = at();
+                            stops.push(Stop::Update { env, key });
+                        }
+                        if shown.command.is_some() {
+                            let (env, key) = at();
+                            stops.push(Stop::Copy { env, key });
+                        }
                     }
-                })),
+                }
                 Body::Stopped(_) => stops.push(Stop::Notice { env }),
                 Body::Loading | Body::Failed(_) | Body::Starting(_) => {}
             }
+        }
+        if self.offers_updates() {
+            stops.push(Stop::UpdateAll);
         }
         if self.offers_all() {
             stops.push(Stop::InstallAll);
@@ -373,8 +483,8 @@ impl Page {
         };
     }
 
-    /// Runs `f`, which may change the stops; the focus stays on the same stop when it still exists, else on the
-    /// stop at the same position (the last one at most).
+    /// Runs `f`, which may change the stops; the focus stays on the same stop when it still exists, else in
+    /// its row, else on the stop at the same position (the last one at most).
     fn keeping_focus(&mut self, f: impl FnOnce(&mut Page)) {
         let was = self.focused();
         f(self);
@@ -384,7 +494,10 @@ impl Page {
         }
         let stops = self.stops();
         self.focus = was
-            .and_then(|was| stops.iter().position(|s| *s == was))
+            .and_then(|was| {
+                let same = stops.iter().position(|s| *s == was);
+                same.or_else(|| stops.iter().position(|s| s.row().is_some() && s.row() == was.row()))
+            })
             .unwrap_or_else(|| self.focus.min(stops.len().saturating_sub(1)));
     }
 
@@ -459,15 +572,15 @@ impl Page {
                     .iter()
                     .position(|s| s.env == env.id)
                     .map(|at| page.sections.remove(at));
-                let (body, note) = match (kept, env.state) {
+                let (body, note, versions) = match (kept, env.state) {
                     (Some(old), EnvState::Connected) if !matches!(old.body, Body::Stopped(_) | Body::Starting(_)) => {
-                        (old.body, old.note)
+                        (old.body, old.note, old.versions)
                     }
                     (_, EnvState::Connected) => {
                         read.push(env.id.clone());
-                        (Body::Loading, None)
+                        (Body::Loading, None, HarnessVersions::default())
                     }
-                    _ => (body_for(env), None),
+                    _ => (body_for(env), None, HarnessVersions::default()),
                 };
                 sections.push(Section {
                     env: env.id.clone(),
@@ -475,6 +588,7 @@ impl Page {
                     home: env.home.clone(),
                     note,
                     body,
+                    versions,
                 });
             }
             page.sections = sections;
@@ -483,7 +597,8 @@ impl Page {
     }
 
     /// What activating `stop` asks for. An action sends once: its row is busy until the answer. Nothing for a
-    /// stop that is not there, a row without an action, a row already busy or an "Install all" already running.
+    /// stop that is not there, a row without an action, a row already busy or being updated, or an "Install all" already
+    /// running.
     pub fn activate(&mut self, stop: &Stop) -> Option<Command> {
         match stop {
             Stop::Notice { env } => {
@@ -492,8 +607,23 @@ impl Page {
             }
             Stop::Row { .. } => None,
             Stop::InstallAll => (!self.running && self.offers_all()).then_some(Command::InstallAll),
+            Stop::UpdateAll => Some(self.updatable())
+                .filter(|rows| !rows.is_empty())
+                .map(Command::Update),
+            Stop::Update { env, key } => {
+                let section = self.sections.iter().find(|s| s.env == *env)?;
+                let row = section.updatable().find(|row| row.key == *key)?;
+                (!row.busy).then(|| Command::Update(vec![(env.clone(), key.clone())]))
+            }
+            Stop::Copy { env, key } => {
+                let section = self.sections.iter().find(|s| s.env == *env)?;
+                section.shown(key)?.command.map(Command::Copy)
+            }
             Stop::Action { env, key } => {
                 let section = self.section_mut(env)?;
+                if section.shown(key).is_some_and(|shown| shown.progress.is_some()) {
+                    return None;
+                }
                 let Body::Rows(rows) = &mut section.body else {
                     return None;
                 };

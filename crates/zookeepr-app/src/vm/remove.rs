@@ -338,7 +338,7 @@ pub fn on_remove_error(request: &RemoveWorktree, code: ErrorCode, message: &str)
 }
 
 /// Capitalised, ending in a full stop (the core's warnings are clauses).
-fn sentence(text: &str) -> String {
+pub(crate) fn sentence(text: &str) -> String {
     let mut chars = text.trim().chars();
     let mut out: String = chars.next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     out.extend(chars);

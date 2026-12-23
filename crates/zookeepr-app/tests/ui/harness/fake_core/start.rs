@@ -141,17 +141,15 @@ impl Seeding<'_> {
         };
         let mut launch = Launch::native(zookeepr_bin());
         launch.env = core_env(&home, &user_home);
-        let harnesses: Vec<&str> = self
-            .setup
-            .iter()
-            .filter(|r| r.env == env)
-            .map(|r| r.harness.as_str())
-            .collect();
+        let own: Vec<&setup::Row> = self.setup.iter().filter(|r| r.env == env).collect();
+        let harnesses: Vec<&str> = own.iter().map(|r| r.harness.as_str()).collect();
+        let mut own_fakes = None;
         if !harnesses.is_empty() {
             // In a home of their own: an isolated core runs nothing of its `HOME`, which is its own home here.
             let fakes = test_home(true);
             fake_harnesses(&fakes, &user_home, &harnesses);
             launch.env = with_fakebin(launch.env, &fakes);
+            own_fakes = Some(fakes);
         }
         launch.clear_env = true;
 
@@ -214,6 +212,7 @@ impl Seeding<'_> {
         ] {
             std::fs::write(test.join(file), text).unwrap_or_else(|e| panic!("write {file}: {e}"));
         }
+        setup::publish(&home, &own);
 
         let mut client = Client::open(&launch, home.join("state/core.log"));
         reap_at_exit(&launch, client.pid, &home);
@@ -322,6 +321,7 @@ impl Seeding<'_> {
         Seeded {
             core: EnvCore {
                 home,
+                fakes: own_fakes,
                 launch,
                 expect,
                 selection,

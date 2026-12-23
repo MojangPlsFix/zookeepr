@@ -1309,6 +1309,20 @@ job blocks the release.
   - An install of root or a package manager is recognised from the resolved path and gets the command as text; when in
     doubt, text. (agent) That is outcome `manual` and not a failure (exit 0). When one update failed or was refused, the
     envelope is the error with the rows beside it in `result` (exit 1). New error code `update_failed`.
+  - On the Agents page a row shows the version behind the harness's name, `Update` beside it, and `Update all` stands beside
+    `Install all` (AC-PANEL-53 to 56). Details (agent, 2026-12-23):
+    - The setup keeps the row's one framed button; `Update` is a word without a frame next to the version it changes. It
+      comes after the setup's action in the keyboard walk, so an answer that arrives late never moves the focus.
+    - `Update` is not offered while an agent of the harness is known to run: the row names the terminals by their titles
+      instead, and the versions are read again once one of those agents is gone.
+    - The app asks one core for one update after the other, because two updaters may use one package manager; the later
+      rows read `Waiting…`. An update asked for elsewhere (the CLI) is followed by reading the versions every 5 s while the
+      page is open.
+    - A failure stays on the row until the next try, also when the page was closed meanwhile; a success is said until the
+      page opens again. The updater's last lines are in the tooltip.
+    - The core's warning about a version that is too old no longer names the CLI command: the page has its button, and
+      `core.log` still names it.
+    - The page now fits the smallest window: narrower than its 736 px it puts a row's status and action below the name.
 - **Update notice** **[user]** (amends D55, D50's network rule and `docs/security.md`; AC-PKG-30 to 32, AC-PKG-08,
   AC-RAIL-24, AC-STATE-27). The app asks GitHub for the newest release at its start and once a day, tells about a newer one
   once as a notification, and shows it on the rail until it runs, with the release's "In short" and **Update now**.

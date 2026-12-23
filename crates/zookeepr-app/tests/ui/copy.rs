@@ -308,7 +308,7 @@ fn bound(scenario: &str) -> Vec<String> {
             copy("confirm_action_close_tab"),
         ],
         // The page's heading and intro.
-        "s4-skills" | "s4-skills-installed" => ["skills_title", "skills_about"].map(copy).to_vec(),
+        "s4-skills" | "s4-skills-installed" | "s-agent-updates" => ["skills_title", "skills_about"].map(copy).to_vec(),
         other => panic!("AC-COPY-10: no [copy] binding for {other}"),
     }
 }

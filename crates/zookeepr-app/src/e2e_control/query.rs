@@ -166,7 +166,8 @@ impl Driver {
                                 .map(|row| {
                                     json!({"harness": row.key, "paths": row.paths,
                                            "status": status_label(row.state), "note": row.note,
-                                           "action": row.action.map(|a| a.label()), "error": row.error})
+                                           "action": row.action.map(|a| a.label()), "error": row.error,
+                                           "version": sec.shown(&row.key).and_then(|shown| shown.version)})
                                 })
                                 .collect(),
                             _ => Vec::new(),

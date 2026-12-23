@@ -208,8 +208,10 @@ impl Shared {
         let shared = Arc::clone(self);
         let spawned = thread::Builder::new().name("zk-agent-check".to_owned()).spawn(move || {
             let found = survey(&shared, &ALL, &place(&shared));
-            for warning in found.iter().filter_map(|f| too_old(f.harness, f.version.as_ref())) {
-                tracing::warn!("{warning}");
+            for found in &found {
+                if let Some(warning) = too_old(found.harness, found.version.as_ref()) {
+                    tracing::warn!("{warning}: zookeepr agent update {}", found.harness.key());
+                }
             }
             shared.updates.looked(&found, shared.clock.wall_ms());
         });

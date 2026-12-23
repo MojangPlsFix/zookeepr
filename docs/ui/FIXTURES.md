@@ -1432,3 +1432,15 @@ focus = "skills.row.action:native:claude"
 overlay = "none"
 focus_ids = ["skills.row.action:native:claude", "skills.row.action:native:codex", "skills.row.action:wsl:Ubuntu:claude", "skills.row.action:wsl:Ubuntu:codex", "skills.notice:wsl:Arch", "skills.install_all"]
 ```
+
+**Versions and updates** (AC-PANEL-53 to 56). A `[[setup]]` row may also carry `version` (what the fake harness says it is), `latest` (what its fake publisher answers; its updater installs it) and `updater = "waits"` (its updater never ends).
+
+| Environment | Harness | Setup | `version` → `latest` |
+|---|---|---|---|
+| `native` | `claude` | Installed | 2.1.356 → 2.1.360 |
+| `native` | `codex` | Not installed | 0.179.0, current |
+| `wsl:Ubuntu` | `claude` | Update available | 2.1.356 → 2.1.360 |
+| `wsl:Ubuntu` | `codex` | Modified by you | 0.150.0 → 0.179.0, too old to report its status |
+
+- `s-agent-updates` = `base-c3` with these rows, opened as `s4-skills`. `s-agent-updates-small` is the same at 420×420.
+- `s-agent-updating` = the same rows with updaters that wait, + `click "skills.update_all"`: Claude Code reads `Updating…` in both environments, Codex in Ubuntu `Waiting…`; nothing reaches `wsl:Arch`.
