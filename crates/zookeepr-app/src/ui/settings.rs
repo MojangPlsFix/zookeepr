@@ -66,6 +66,11 @@ pub enum SettingsEvent {
         path: String,
         value: Option<Value>,
     },
+    /// Show the environment `id`, or hide it.
+    Show {
+        id: String,
+        shown: bool,
+    },
     Close,
 }
 
@@ -190,6 +195,7 @@ impl SettingsView {
             Act::Close => cx.emit(SettingsEvent::Close),
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
             Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
+            Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
         }

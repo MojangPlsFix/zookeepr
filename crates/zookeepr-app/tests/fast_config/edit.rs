@@ -197,13 +197,34 @@ fn a_list_changes_by_an_item() {
         // Two on a line of several.
         ("hidden = [\n  'a', 'b',\n]", "[\"b\"]", "hidden = [\n  'b',\n]"),
         ("hidden = [\n  'a', 'b',\n]", "[\"a\"]", "hidden = [\n  'a',\n]"),
-        ("hidden = ['a', 'a', 'b']", "[\"b\"]", "hidden = [\"b\"]"),
+        // Every one that is gone, the rest as it was.
+        ("hidden = ['a', 'a', 'b']", "[\"b\"]", "hidden = ['b']"),
+        (
+            "hidden = [\n  'a', # one\n  'b', # two\n  'a',\n  # end\n]",
+            "[\"b\"]",
+            "hidden = [\n  'b', # two\n  # end\n]",
+        ),
+        ("hidden = ['a', 'b']", "[\"a\", \"b\"]", "hidden = ['a', 'b']"),
+        ("hidden = ['a', 'b']", "[\"b\", \"a\"]", "hidden = [\"b\", \"a\"]"),
+        // The first one: nothing in the brackets goes.
+        ("hidden = [ ]", "[\"a\"]", "hidden = [\"a\"]"),
+        ("hidden = [\n]", "[\"a\"]", "hidden = [\n  \"a\",\n]"),
+        (
+            "hidden = [\n    # none, 'yet'\n\n  ]",
+            "[\"a\"]",
+            "hidden = [\n    # none, 'yet'\n\n    \"a\",\n  ]",
+        ),
+        (
+            "  hidden = [ # none\n  ]",
+            "[\"a\"]",
+            "  hidden = [ # none\n    \"a\",\n  ]",
+        ),
         (
             "hidden = ['a']",
             "[\"a\", \"b\", \"c\"]",
             "hidden = [\"a\", \"b\", \"c\"]",
         ),
-        // Not a list yet, or more than one change: written anew.
+        // Not a list yet, or more than one new: written anew.
         ("hidden = 'a'", "[\"b\"]", "hidden = [\"b\"]"),
         ("hidden = ['a']", "[\"b\"]", "hidden = [\"b\"]"),
     ] {

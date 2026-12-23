@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use toml::Value;
-use zookeepr_app::vm::config::{Config, Unparsable, check, keys::SETTINGS};
+use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, keys::SETTINGS};
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
 use zookeepr_app::vm::settings::catalog::SECTIONS;
 use zookeepr_app::vm::settings::shortcuts::{RECORDING, Shortcuts};
@@ -212,37 +212,55 @@ fn a_control_asks_for_its_change() {
     assert_eq!(row(&page, "app.start_at_login").cells[0].look, Look::Switch(true));
 }
 
-/// The environments found, and those the list still names, each with its own switch over the one key.
+/// The environments found, and those the list still names, each with its own switch. A distro goes by its name in any
+/// case, as in the rail.
 #[test]
 fn environments_show_as_switches() {
-    let page = page("[environments]\nhidden = [\"wsl:Gone\", \"wsl:Arch\"]\n");
-    let env = |id: &str| row(&page, &format!("environments.hidden:{id}")).clone();
-    let hidden = |ids: &[&str]| {
-        let ids = ids.iter().map(|id| Value::String((*id).to_owned())).collect();
-        set("environments.hidden", Value::Array(ids))
-    };
-    for (id, title, label, look, act) in [
-        (
-            "wsl:Ubuntu",
-            "Ubuntu",
-            "Shown",
-            Look::Switch(true),
-            hidden(&["wsl:Gone", "wsl:Arch", "wsl:Ubuntu"]),
-        ),
-        ("wsl:Arch", "Arch", "Hidden", Look::Switch(false), hidden(&["wsl:Gone"])),
-        ("wsl:Gone", "Gone", "Hidden", Look::Switch(false), hidden(&["wsl:Arch"])),
-    ] {
-        let row = env(id);
+    let page = page("[environments]\nhidden = [\"wsl:Gone\", \"wsl:arch\", \"wsl:gone\"]\n");
+    let rows: Vec<_> = page
+        .rows()
+        .filter_map(|row| Some((row.id.strip_prefix("environments.hidden:")?, row)))
+        .collect();
+    let ids: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, ["wsl:Ubuntu", "wsl:Arch", "wsl:Gone"]);
+    let missing = Some("Not found on this computer.");
+    for ((id, row), (title, shown, about)) in
+        rows.into_iter()
+            .zip([("Ubuntu", true, None), ("Arch", false, None), ("Gone", false, missing)])
+    {
         let cell = &row.cells[0];
-        assert_eq!(
-            (row.title.as_str(), cell.label.as_str(), cell.look, &cell.act),
-            (title, label, look, &act)
-        );
+        assert_eq!((row.title.as_str(), row.about.as_deref()), (title, about));
+        assert_eq!(cell.label, if shown { "Shown" } else { "Hidden" });
+        assert_eq!(cell.look, Look::Switch(shown));
         assert_eq!(cell.name, format!("Show {title}"));
+        let act = Act::Show {
+            id: id.to_owned(),
+            shown: !shown,
+        };
+        assert_eq!(cell.act, Some(act));
     }
-    assert_eq!(env("wsl:Arch").about, None);
-    assert_eq!(env("wsl:Gone").about.as_deref(), Some("Not found on this computer."));
     assert!(row(&page, "environments.hidden").reset.is_some());
+}
+
+/// Shown, a distro leaves the list however often and in whatever case it is there; hidden, it is there once.
+#[test]
+fn showing_an_environment_takes_every_way_it_is_listed() {
+    let listed = |ids: &[&str]| Environments {
+        hidden: ids.iter().map(|id| (*id).to_owned()).collect(),
+    };
+    let set = |ids: &[&str]| Edit::Set(ids.to_vec().into());
+    let hidden = listed(&["wsl:ubuntu", "Ubuntu", "wsl:Ubuntu", "wsl:Arch"]);
+    assert_eq!(hidden.show("wsl:Ubuntu", true), set(&["Ubuntu", "wsl:Arch"]));
+    assert_eq!(hidden.show("wsl:UBUNTU", false), Edit::Keep);
+    assert_eq!(
+        hidden.show("ubuntu", true),
+        Edit::Keep,
+        "no distro id: as it is written"
+    );
+    assert_eq!(
+        listed(&["wsl:Arch"]).show("wsl:Ubuntu", false),
+        set(&["wsl:Arch", "wsl:Ubuntu"])
+    );
 }
 
 #[test]

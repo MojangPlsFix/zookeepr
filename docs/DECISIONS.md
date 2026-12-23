@@ -1193,6 +1193,12 @@ job blocks the release.
     (`settings.open`) is a palette action without a default chord. `Reset` shows while the value is not the default or is
     wrong. Memory is in MiB. Leaving a field saves a right value. A clash is refused, not swapped: the other action is set
     to `None` first. The page's link to the Agents page is `Agents`.
+  - What a control asks for is worked out on the file as it is at the write, and again when another program saves in
+    between, also while Windows waits for one that holds the file (agent): hiding a distro changes the list as it is then,
+    a clash of shortcuts is looked for there, and an edit from outside applies even when the page's own is refused. Distros
+    in `hidden` match in any case, as in the rail. The first one hidden goes below the comments in an empty list. The write
+    stays on the UI thread: a program that holds the file can keep it waiting for 195 ms, which is rare and costs less
+    than a queue of edits behind the page.
 
 ## User decisions (2026-12-22): mark as unread, quiet helpers
 

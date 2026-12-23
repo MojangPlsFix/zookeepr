@@ -43,7 +43,8 @@ fn ac_config_03_a_broken_file_at_start_leaves_the_core_its_settings() {
     assert_eq!(home.core_json()["settings"]["resume"]["harness_hooks"], true);
 }
 
-/// AC-CONFIG-08: what the settings page changes is in the file and with the core, like an edit by hand.
+/// AC-CONFIG-08: what the settings page changes is in the file and with the core, like an edit by hand; so is an edit by
+/// hand that only shows when the page's own cannot be saved.
 #[test]
 fn ac_config_08_a_change_on_the_page_reaches_the_core() {
     use zookeepr_app::ui::settings::SettingsEvent;
@@ -55,20 +56,40 @@ fn ac_config_08_a_change_on_the_page_reaches_the_core() {
     t.wait("the connect push", |_| lines(&home) == Some(10_000));
     t.run_action("settings.open");
     let page = t.read(|r, _| r.settings().cloned()).expect("the page");
-    t.cx.update(|cx| {
-        page.update(cx, |_, cx| {
-            cx.emit(SettingsEvent::Set {
-                path: "terminal.scrollback_lines".to_owned(),
-                value: Some(2000.into()),
+    let set = |t: &mut Tray, lines: i64| {
+        t.cx.update(|cx| {
+            page.update(cx, |_, cx| {
+                cx.emit(SettingsEvent::Set {
+                    path: "terminal.scrollback_lines".to_owned(),
+                    value: Some(lines.into()),
+                })
             })
         })
-    });
+    };
+    set(&mut t, 2000);
     t.wait("the page's setting", |_| lines(&home) == Some(2000));
     let text = std::fs::read_to_string(home.config_paths().file()).expect("read");
     assert_eq!(
         text,
         zookeepr_app::vm::config::TEMPLATE.replace("#scrollback_lines = 10000", "scrollback_lines = 2000")
     );
+
+    // The settle time of the folder's watch does not pass here: only the page's own look can find the edit.
+    let by_hand = "terminal = { scrollback_lines = 3000 }\n";
+    std::fs::write(home.config_paths().file(), by_hand).expect("write");
+    let path = home.config_paths().file().to_path_buf();
+    let read_only = |on: bool| {
+        let mut permissions = std::fs::metadata(&path).expect("stat").permissions();
+        // Back on for the removal of the home on Windows.
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(on);
+        std::fs::set_permissions(&path, permissions).expect("chmod");
+    };
+    read_only(true);
+    set(&mut t, 4000);
+    t.wait("the setting by hand", |_| lines(&home) == Some(3000));
+    read_only(false);
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), by_hand);
 }
 
 /// Saves as an editor does that writes a new file beside `path` and renames it over.

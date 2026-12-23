@@ -5,12 +5,10 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
-
-use toml::Value;
+use std::time::{Duration, SystemTime};
 
 use super::check::{Problem, check};
-use super::edit::{EditError, Key, change};
+use super::edit::{Edit, EditError, Key, change};
 use super::{Config, ConfigDiff, FILE_NAME, TEMPLATE};
 
 /// What tells one state of the file from another without reading it. The size and the file a link leads to count
@@ -97,48 +95,83 @@ impl ConfigFs for StdFs {
     }
 
     fn replace(&self, path: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
-        let file = std::fs::canonicalize(path)?;
-        let permissions = std::fs::metadata(&file)?.permissions();
-        if permissions.readonly() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
+        let Some(FileStamp { at: file, .. }) = read else {
+            return Ok(false);
+        };
+        match replace_file(file, contents, || Ok(self.stamp(path)? == *read)) {
+            // Removed since it was read.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            replaced => replaced,
         }
-        // A rename needs no right to the file itself, so ask for it: another user's file stays as it is.
-        std::fs::OpenOptions::new().write(true).open(&file)?;
-        let mut name = std::ffi::OsString::from(".");
-        name.push(file.file_name().unwrap_or_default());
-        name.push(format!(".{}.tmp", std::process::id()));
-        let temp = file.with_file_name(name);
-        let written = write_beside(&temp, permissions, contents).and_then(|()| {
-            if self.stamp(path)? != *read {
-                return Ok(false);
-            }
-            rename_over(&temp, &file)?;
-            Ok(true)
-        });
-        if !matches!(written, Ok(true)) {
-            // Left over only when it could not be created either.
-            let _ = std::fs::remove_file(&temp);
-        }
-        written
     }
 }
 
-/// `contents` on the disk in the new file `temp` with `permissions`, which hold before anything is in it.
-fn write_beside(temp: &Path, permissions: std::fs::Permissions, contents: &str) -> io::Result<()> {
+/// [`ConfigFs::replace`] for the file itself, while it is `unchanged`.
+fn replace_file(file: &Path, contents: &str, unchanged: impl FnMut() -> io::Result<bool>) -> io::Result<bool> {
+    let permissions = std::fs::metadata(file)?.permissions();
+    if permissions.readonly() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"));
+    }
+    // A rename needs no right to the file itself, so ask for it: another user's file stays as it is.
+    std::fs::OpenOptions::new().write(true).open(file)?;
+    let (temp, new) = create_beside(file)?;
+    // From here on `temp` is this call's to remove.
+    let landed = write_synced(new, permissions, contents).and_then(|()| {
+        land(
+            unchanged,
+            || std::fs::rename(&temp, file),
+            cfg!(windows),
+            std::thread::sleep,
+        )
+    });
+    if !matches!(landed, Ok(true)) {
+        let _ = std::fs::remove_file(&temp);
+    }
+    landed
+}
+
+/// A new hidden file beside `file`. The time in its name keeps it apart from one that a crash left behind.
+fn create_beside(file: &Path) -> io::Result<(PathBuf, std::fs::File)> {
+    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let mut name = std::ffi::OsString::from(".");
+    name.push(file.file_name().unwrap_or_default());
+    name.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        time.unwrap_or_default().as_nanos()
+    ));
+    let temp = file.with_file_name(name);
+    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    Ok((temp, new))
+}
+
+/// `contents` on the disk in `file` with `permissions`, which hold before anything is in it.
+fn write_synced(mut file: std::fs::File, permissions: std::fs::Permissions, contents: &str) -> io::Result<()> {
     use std::io::Write;
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(temp)?;
     file.set_permissions(permissions)?;
     file.write_all(contents.as_bytes())?;
     file.sync_all()
 }
 
-/// Renames over an existing file; on Windows retried while another program holds it (D53).
-fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
-    if cfg!(windows) {
-        zookeepr_proto::atomic::rename_retrying(|| std::fs::rename(from, to), std::thread::sleep)
+/// Runs `rename`; with `retry` (Windows) again while another program holds the file (D53). That program may save
+/// before it lets go, so each try asks first whether the file is `unchanged`; false, and no rename, once it is not.
+fn land(
+    mut unchanged: impl FnMut() -> io::Result<bool>,
+    mut rename: impl FnMut() -> io::Result<()>,
+    retry: bool,
+    pause: impl FnMut(Duration),
+) -> io::Result<bool> {
+    let mut ours = true;
+    let mut attempt = || {
+        ours = unchanged()?;
+        if ours { rename() } else { Ok(()) }
+    };
+    if retry {
+        zookeepr_proto::atomic::rename_retrying(attempt, pause)?;
     } else {
-        std::fs::rename(from, to)
+        attempt()?;
     }
+    Ok(ours)
 }
 
 /// Where the config file and the logs live, resolved from the instance layout's directories (D52).
@@ -195,6 +228,15 @@ pub fn watched_dirs(file: &Path, link_target: impl Fn(&Path) -> Option<PathBuf>)
 
 /// How often a change is worked into the file anew because someone else wrote it meanwhile.
 const CHANGE_ROUNDS: usize = 5;
+
+/// Why [`ConfigLoader::change`] wrote nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeError {
+    /// The edit does not go with the file's settings, in its own words.
+    Refused(String),
+    /// The file cannot be changed.
+    NotSaved(String),
+}
 
 /// What triggered a reload check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,27 +339,43 @@ impl<F: ConfigFs> ConfigLoader<F> {
         self.set.contains(path)
     }
 
-    /// The settings page's change of the key at `path`: `value`, or its default for `None`. The file is read again
-    /// first and written only when nobody else wrote it since, so an edit from outside is never lost. The settings in
-    /// force follow with the next [`ConfigLoader::check`]. The error says why nothing was written.
-    pub fn change(&self, path: &str, value: Option<&Value>) -> Result<(), String> {
+    /// The settings page's change of the key at `path`: what `edit` makes of the settings as the file has them now. The
+    /// file is read again first and written only when nobody else wrote it since; else `edit` is asked again over what
+    /// they wrote, so an edit from outside is neither lost nor decided against unseen. True when the file was written:
+    /// the settings in force follow with the next [`ConfigLoader::check`].
+    pub fn change(&self, path: &str, edit: impl Fn(&Config) -> Result<Edit, String>) -> Result<bool, ChangeError> {
         let file = self.paths.file();
+        let not_saved = |e: io::Error| ChangeError::NotSaved(e.to_string());
+        let unread = |e: io::Error| ChangeError::NotSaved(format!("{FILE_NAME} cannot be read ({e})"));
+        let mistake = || ChangeError::NotSaved(format!("{FILE_NAME} has a mistake. Fix it first"));
         for _ in 0..CHANGE_ROUNDS {
-            self.ensure_template()?;
-            let read = |e: io::Error| format!("{FILE_NAME} cannot be read ({e})");
-            let stamp = self.fs.stamp(file).map_err(read)?;
-            let Some(text) = self.fs.read(file).map_err(read)? else {
+            self.ensure_template().map_err(ChangeError::NotSaved)?;
+            let stamp = self.fs.stamp(file).map_err(unread)?;
+            let Some(text) = self.fs.read(file).map_err(unread)? else {
                 continue;
             };
-            let new = change(&text, Key::at(path), value).map_err(|e| match e {
-                EditError::Unparsable(_) => format!("{FILE_NAME} has a mistake. Fix it first"),
-                EditError::ByHand => format!("change it in {FILE_NAME}, which sets it in a form this page does not"),
+            let now = check(&text, &self.config, &self.actions).map_err(|_| mistake())?;
+            let value = match edit(&now.config).map_err(ChangeError::Refused)? {
+                Edit::Keep => return Ok(false),
+                Edit::Set(value) => Some(value),
+                Edit::Reset => None,
+            };
+            let new = change(&text, Key::at(path), value.as_ref()).map_err(|e| match e {
+                EditError::Unparsable(_) => mistake(),
+                EditError::ByHand => ChangeError::NotSaved(format!(
+                    "change it in {FILE_NAME}, which sets it in a form this page does not"
+                )),
             })?;
-            if new == text || self.fs.replace(file, &stamp, &new).map_err(|e| e.to_string())? {
-                return Ok(());
+            if new == text {
+                return Ok(false);
+            }
+            if self.fs.replace(file, &stamp, &new).map_err(not_saved)? {
+                return Ok(true);
             }
         }
-        Err(format!("another program keeps writing {FILE_NAME}"))
+        Err(ChangeError::NotSaved(format!(
+            "another program keeps writing {FILE_NAME}"
+        )))
     }
 
     /// Checks the file for `trigger` and loads it when due.
@@ -399,5 +457,46 @@ impl<F: ConfigFs> ConfigLoader<F> {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             Err(e) => Err(e.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zookeepr_proto::atomic::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, RENAME_ATTEMPTS};
+
+    /// [`land`] while the rename fails with `errors` one after the other, and another program saves the file before
+    /// look number `saved`: the outcome, and how often the rename ran.
+    fn landed(errors: &[i32], retry: bool, saved: usize) -> (Result<bool, Option<i32>>, usize) {
+        let (mut looks, mut renames) = (0, 0);
+        let outcome = land(
+            || {
+                looks += 1;
+                Ok(looks < saved)
+            },
+            || {
+                renames += 1;
+                let error = errors.get(renames - 1);
+                error.map_or(Ok(()), |code| Err(io::Error::from_raw_os_error(*code)))
+            },
+            retry,
+            |_| {},
+        );
+        (outcome.map_err(|e| e.raw_os_error()), renames)
+    }
+
+    /// AC-CONFIG-09: the program that holds the file saves it before it lets go, in any of the pauses.
+    #[test]
+    fn a_rename_tried_again_does_not_overwrite_what_was_saved_meanwhile() {
+        let held = [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED];
+        assert_eq!(landed(&held, true, usize::MAX), (Ok(true), 4));
+        for saved in 1..=4 {
+            assert_eq!(landed(&held, true, saved), (Ok(false), saved - 1));
+        }
+        let always = [ERROR_ACCESS_DENIED; RENAME_ATTEMPTS as usize];
+        assert_eq!(landed(&always, true, usize::MAX).0, Err(Some(ERROR_ACCESS_DENIED)));
+        // Without the retry the codes mean something else.
+        assert_eq!(landed(&held, false, usize::MAX), (Err(Some(ERROR_ACCESS_DENIED)), 1));
+        assert_eq!(landed(&[], false, 1), (Ok(false), 0));
     }
 }

@@ -1,7 +1,7 @@
 //! The settings page (AC-CONFIG-07..14): what stands on it, how a value reads, what a control asks for and where the
 //! keys move the focus. `config.toml` is the only store: a [`Page`] is built from it as it was last read and asks for
-//! changes of one key at a time ([`Act::Set`]); `ui/settings.rs` paints it and `ui/root/settings.rs` runs what it
-//! asks for.
+//! changes of one key at a time ([`Act::Set`], [`Act::Show`]); `ui/settings.rs` paints it and `ui/root/settings.rs`
+//! runs what it asks for.
 
 pub mod catalog;
 pub mod shortcuts;
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use toml::Value;
 
 use crate::vm::config::keys::{self, Kind, Word};
-use crate::vm::config::{Config, Problem, keys_path};
+use crate::vm::config::{Config, Problem, keys_path, same_env};
 use crate::vm::keymap::Keymap;
 use crate::vm::wsl_id;
 use catalog::{Entry, SECTIONS, SHORTCUTS, SHORTCUTS_ABOUT};
@@ -29,7 +29,8 @@ pub const CLOSE_ID: &str = "settings.close";
 /// A shell's or Codex's `"auto"`.
 const AUTOMATIC: &str = "Automatic";
 const AUTO: &str = "auto";
-const HIDDEN: &str = "environments.hidden";
+/// The list the environments' switches change.
+pub const HIDDEN: &str = "environments.hidden";
 /// The most characters of a path its field shows.
 const SHOWN_PATH: usize = 22;
 const MIB: f64 = 1_048_576.0;
@@ -73,6 +74,11 @@ pub enum Act {
     Set {
         path: String,
         value: Option<Value>,
+    },
+    /// Show the environment `id`, or hide it.
+    Show {
+        id: String,
+        shown: bool,
     },
     /// Type a value for the key, starting from this text.
     Edit {
@@ -529,20 +535,19 @@ impl Builder<'_> {
 
     /// A switch for every environment found, then for every other id the list holds.
     fn environments(&self) -> Vec<Row> {
-        let hidden = &self.input.config.environments.hidden;
-        let found = self.input.distros.iter().map(|id| (id, None));
-        let gone = hidden.iter().filter(|id| !self.input.distros.contains(id));
-        let gone = gone.map(|id| (id, Some("Not found on this computer.".to_owned())));
+        let environments = &self.input.config.environments;
+        let (distros, hidden) = (self.input.distros, &environments.hidden);
+        let found = distros.iter().map(|id| (id, None));
+        let gone = hidden.iter().enumerate().filter(|(i, id)| {
+            let mut before = distros.iter().chain(&hidden[..*i]);
+            !before.any(|other| same_env(other, id))
+        });
+        let gone = gone.map(|(_, id)| (id, Some("Not found on this computer.".to_owned())));
         found
             .chain(gone)
             .map(|(id, about)| {
                 let title = wsl_id::distro_of(id).unwrap_or(id).to_owned();
-                let is_hidden = hidden.contains(id);
-                let mut ids: Vec<&String> = hidden.iter().filter(|other| *other != id).collect();
-                if !is_hidden {
-                    ids.push(id);
-                }
-                let ids = ids.into_iter().cloned().map(Value::String).collect();
+                let is_hidden = environments.is_hidden(id);
                 Row {
                     id: format!("{HIDDEN}:{id}"),
                     about,
@@ -552,7 +557,10 @@ impl Builder<'_> {
                         label: if is_hidden { "Hidden" } else { "Shown" }.to_owned(),
                         name: format!("Show {title}"),
                         look: Look::Switch(!is_hidden),
-                        act: self.set(HIDDEN, Value::Array(ids)),
+                        act: self.act(Act::Show {
+                            id: id.clone(),
+                            shown: is_hidden,
+                        }),
                     }],
                     title,
                     reset: None,
