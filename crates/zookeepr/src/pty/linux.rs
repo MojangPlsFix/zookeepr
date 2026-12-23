@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rustix::pty::OpenptFlags;
 
-use super::Foreground;
+use super::{Foreground, Processes};
 use crate::resume::pid;
 use crate::resume::program::{Identity, Proc};
 
@@ -76,7 +76,7 @@ pub(super) fn read_process(proc: &Path, pid: u32) -> io::Result<Foreground> {
 
 /// The foreground process group's leader of the terminal whose session leader is `leader` (a program a PTY holder
 /// runs: the core has no descriptor of its terminal), from the `tpgid` of `<proc>/<leader>/stat`.
-pub fn foreground_of(leader: u32, proc: &Path) -> io::Result<Foreground> {
+pub fn foreground_of(leader: u32, proc: &Path, _seen: &Processes) -> io::Result<Foreground> {
     let group = tpgid(proc, leader)?;
     read_process(proc, group)
 }

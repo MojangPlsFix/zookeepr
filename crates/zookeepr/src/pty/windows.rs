@@ -60,6 +60,9 @@ use windows_sys::Win32::System::Threading::{
 use conpty::load;
 pub use env::profile_dir;
 use env::user_env;
+pub use foreground::Processes;
+#[cfg(test)]
+pub(crate) use foreground::snapshots;
 use foreground::{family, read_process};
 
 use super::win_plan;
@@ -328,11 +331,10 @@ impl Pty {
     }
 
     /// The process in front ([`win_plan::in_front`] over the program and what it started): its image name, command
-    /// line and current directory, read from the process itself. `_proc` is the Unix `/proc` root and unused here.
-    /// Only ever called on demand.
-    pub fn foreground(&self, _proc: &Path) -> io::Result<Foreground> {
-        let procs = family(self.shared.pid);
-        read_process(win_plan::in_front(self.shared.pid, &procs))
+    /// line and current directory, read from the process itself. `proc` is the Unix `/proc` root and unused here;
+    /// `seen` is shared by the terminals read together. Only ever called on demand.
+    pub fn foreground(&self, proc: &Path, seen: &Processes) -> io::Result<Foreground> {
+        foreground_of(self.shared.pid, proc, seen)
     }
 
     /// A handle on the program in front that never keeps the terminal open.
@@ -353,13 +355,13 @@ pub fn hostname() -> String {
 }
 
 /// [`Pty::foreground`] of the program `pid` a PTY holder runs.
-pub fn foreground_of(pid: u32, _proc: &Path) -> io::Result<Foreground> {
-    read_process(win_plan::in_front(pid, &family(pid)))
+pub fn foreground_of(pid: u32, _proc: &Path, seen: &Processes) -> io::Result<Foreground> {
+    read_process(win_plan::in_front(pid, &family(pid, seen)))
 }
 
 /// [`Front::pid`] of the program `pid` a PTY holder runs.
 pub fn front_of(pid: u32) -> Option<u32> {
-    let front = win_plan::in_front(pid, &family(pid));
+    let front = win_plan::in_front(pid, &family(pid, &Processes::default()));
     (front != pid).then_some(front)
 }
 
@@ -371,8 +373,7 @@ impl Front {
     /// runs); `None` while the program itself is in front, and once the terminal is gone.
     pub fn pid(&self) -> Option<u32> {
         let shared = self.0.upgrade()?;
-        let pid = win_plan::in_front(shared.pid, &family(shared.pid));
-        (pid != shared.pid).then_some(pid)
+        front_of(shared.pid)
     }
 }
 

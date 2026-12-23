@@ -29,14 +29,16 @@ mod unix;
 #[cfg(unix)]
 pub use os::{foreground_of, front_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
 #[cfg(unix)]
-pub use unix::{Front, Kill, Pty, hostname, sys_new_session};
+pub use unix::{Front, Kill, Processes, Pty, hostname, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::process::{sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+#[cfg(all(windows, test))]
+pub(crate) use windows::snapshots;
 #[cfg(windows)]
-pub use windows::{Front, Kill, Pty, foreground_of, front_of, hostname, profile_dir};
+pub use windows::{Front, Kill, Processes, Pty, foreground_of, front_of, hostname, profile_dir};
 
 /// The bytes of an OS string for the PTY holder's wire: Unix, exactly its bytes; Windows, its UTF-8 (an unpaired
 /// surrogate becomes U+FFFD).

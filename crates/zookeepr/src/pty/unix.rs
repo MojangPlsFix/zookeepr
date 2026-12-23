@@ -164,7 +164,7 @@ impl Pty {
 
     /// The foreground process group's leader, read below `proc` (Linux: `/proc` outside tests). Only ever called on
     /// demand.
-    pub fn foreground(&self, proc: &Path) -> io::Result<Foreground> {
+    pub fn foreground(&self, proc: &Path, _seen: &Processes) -> io::Result<Foreground> {
         let group = rustix::termios::tcgetpgrp(&self.shared.master)?;
         os::read_process(proc, group.as_raw_nonzero().get().unsigned_abs())
     }
@@ -180,6 +180,10 @@ impl Pty {
         Front(Arc::downgrade(&self.shared))
     }
 }
+
+/// What reading several terminals' foreground programs shares: nothing here, a terminal knows its own.
+#[derive(Default)]
+pub struct Processes {}
 
 /// The program in front of a terminal's own program, read on demand.
 pub struct Front(Weak<Shared>);

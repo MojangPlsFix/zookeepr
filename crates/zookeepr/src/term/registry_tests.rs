@@ -207,7 +207,7 @@ impl Fixture {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn create(f: &Fixture, argv: &[&str]) -> Result<TerminalInfo, ErrorBody> {
     let params = TerminalNew {
         argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),

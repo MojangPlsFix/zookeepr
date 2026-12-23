@@ -4,6 +4,7 @@
 //! Derived from herdr-core crates/herdr-core/src/platform/windows_foreground.rs, Apache-2.0; modified.
 
 use crate::pty::windows::owned;
+use std::cell::OnceCell;
 use std::ffi::c_void;
 use std::io;
 use std::mem::{size_of, zeroed};
@@ -25,24 +26,43 @@ use windows_sys::Win32::System::Threading::{
 use super::win_plan::ProcInfo;
 use super::{Foreground, check, raw, win_plan};
 
-/// The terminal's program `root` and the live processes that name it as their parent, from a snapshot of every
-/// process: not only its job's, since a packaged app's children (pwsh from the Store) start outside the job.
-pub(super) fn family(root: u32) -> Vec<ProcInfo> {
+/// The live processes of the machine, from one snapshot taken when first needed and shared by the terminals read
+/// together.
+#[derive(Default)]
+pub struct Processes(OnceCell<Vec<(u32, u32)>>);
+
+/// The terminal's program `root` and the live processes that name it as their parent, out of every process of `seen`:
+/// not only its job's, since a packaged app's children (pwsh from the Store) start outside the job.
+pub(super) fn family(root: u32, seen: &Processes) -> Vec<ProcInfo> {
     let Some(info) = proc_info(root) else {
         return Vec::new();
     };
     let mut procs = vec![info];
     procs.extend(
-        processes()
-            .into_iter()
-            .filter(|&(pid, parent)| parent == root && pid != root)
-            .filter_map(|(pid, _)| proc_info(pid)),
+        seen.0
+            .get_or_init(processes)
+            .iter()
+            .filter(|&&(pid, parent)| parent == root && pid != root)
+            .filter_map(|&(pid, _)| proc_info(pid)),
     );
     procs
 }
 
+/// How many snapshots [`processes`] took on this thread.
+#[cfg(test)]
+pub(crate) fn snapshots() -> usize {
+    SNAPSHOTS.get()
+}
+
+#[cfg(test)]
+thread_local! {
+    static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Every live process as (pid, parent pid), from one snapshot; empty when no snapshot can be taken.
 pub(super) fn processes() -> Vec<(u32, u32)> {
+    #[cfg(test)]
+    SNAPSHOTS.set(SNAPSHOTS.get() + 1);
     // SAFETY: a process snapshot; a valid result is a new handle owned below.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {

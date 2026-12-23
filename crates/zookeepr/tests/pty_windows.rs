@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use zookeepr::pty::{Exit, Pty, Size, Spawn};
+use zookeepr::pty::{Exit, Processes, Pty, Size, Spawn};
 use zookeepr::term::registry::Terminals;
 use zookeepr::term::{Facts, Host, Records};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
@@ -306,7 +306,7 @@ fn the_foreground_is_the_newest_program_the_shell_started() {
     let temp = Temp::new();
     let term = Term::start(&spec(temp.path(), &["cmd", "/q"], None));
     term.wait_text(">");
-    let shell = term.pty().foreground(Path::new("")).unwrap();
+    let shell = term.pty().foreground(Path::new(""), &Processes::default()).unwrap();
     assert!(shell.comm.eq_ignore_ascii_case("cmd"), "{shell:?}");
     assert_eq!(shell.pid, term.pty().pid());
     term.send(b"ping -n 60 127.0.0.1\r");
@@ -314,7 +314,7 @@ fn the_foreground_is_the_newest_program_the_shell_started() {
     eventually("ping in front", || {
         found = term
             .pty()
-            .foreground(Path::new(""))
+            .foreground(Path::new(""), &Processes::default())
             .ok()
             .filter(|fg| fg.comm.eq_ignore_ascii_case("ping"));
         found.is_some()
@@ -416,13 +416,13 @@ fn a_program_the_shell_started_outside_the_job_is_in_front() {
     let term = Term::start(&spec(temp.path(), &["cmd", "/q"], None));
     term.wait_text(">");
     let ping = Escaped::start(term.pty().pid());
-    let fg = term.pty().foreground(Path::new("")).unwrap();
+    let fg = term.pty().foreground(Path::new(""), &Processes::default()).unwrap();
     assert_eq!(fg.pid, ping.pid, "{fg:?}");
     assert!(fg.comm.eq_ignore_ascii_case("ping"), "{fg:?}");
     drop(ping);
     eventually("the shell in front again", || {
         term.pty()
-            .foreground(Path::new(""))
+            .foreground(Path::new(""), &Processes::default())
             .is_ok_and(|fg| fg.pid == term.pty().pid())
     });
     let mut kill = term.pty().kill(Instant::now());
