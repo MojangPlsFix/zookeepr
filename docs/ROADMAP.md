@@ -654,6 +654,14 @@ criteria and mockup with it.
   question from every other environment; an updater that removes its agent and fails is still offered until the last
   queued one ends; a user-wide `ZOOKEEPR_HOME` keeps the installed app from repairing its notification icon; the last
   lines of an updater can show stdout before stderr.
+- [ ] **Performance review leftovers** (agent, 2026-12-23; Fable's review of alpha 3).
+  - Four or more terminals flooding at once delay the echo of the others (8 floods: p95 17 ms): all output of a holder
+    shares one lock, one queue and one condvar (`ipc/holder/serve.rs`).
+  - `workspace.json` is rewritten every 400 ms while statuses change; volatile status does not belong in it.
+  - Windows: a parent killed between starting a child suspended and resuming it leaves the child suspended for ever, with
+    its exe locked (seen twice with `core connect`; `win_job::spawn`, and by reading the core's `tree_windows.rs` and
+    `pty/windows.rs`). Attaching as its debugger closes the window but may look like malware to an antivirus, so it was
+    not taken; a start inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs std's unstable API.
 
 ### Later, after alpha 4 (user, 2026-12-22)
 

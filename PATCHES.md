@@ -66,7 +66,7 @@ Compared with Zed PR #67766, this patch parks after 1 tick without demand instea
 | | |
 |---|---|
 | Upstream | `gpui_platform_windows` 0.3.0 (crates.io, checksum `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700`), a dependency of the pinned `gpui_platform =0.3.0` |
-| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+626 / −83 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; six independent fixes, below) |
+| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+705 / −87 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; six independent fixes, below) |
 | Upstream | No released fix for any of the six. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) and (4) No upstream equivalent found. (5) None either: `zed-industries/gpui` main (checked 2026-12-18) still keys `DrawGlyphRun`'s faces by address; its #729 fixes the italic/oblique swap in `font_style_from_dwrite`, one cause of the lossy round trip below. (6) Port of `zed-industries/gpui` #729 (commit `5dbca35046`, unreleased) |
 
 Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
@@ -79,6 +79,7 @@ Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
 - `vsync.rs`:
   - `FrameWake` holds the current vsync thread's handle.
   - `FrameRequest` is one window's `wanted` flag plus the wake. `request()` sets the flag and unparks the thread on a false→true transition; `take()` consumes it.
+  - `VSyncProvider::wait_for_vsync` keeps when its last wait ended (`last`). Upstream takes a `DwmFlush` that returns within 1 ms for a sleeping or unplugged monitor and sleeps a whole interval. After a park the wait starts at any point of the interval, so a real vblank often comes that soon. An early return an interval (less 1 ms) or more after the last wait is now a vblank and draws; a sooner one, and every failed wait, still sleeps, so a sleeping monitor gets at most one frame per interval. Before, 67 of 400 isolated waits slept on a 240 Hz desktop; now 0 of 400, and 0 of 400 back to back in both. `sleep` is injected for the tests.
 - `platform.rs`:
   - The vsync loop parks while no tracked window wants a frame. It then waits for the vblank as before and invalidates only the windows whose request it takes.
   - Presentability polling and the device-lost check run only while frames are requested.

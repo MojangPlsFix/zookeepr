@@ -41,7 +41,7 @@ use super::{flow, owner};
 use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
-use crate::pty::{Exit, Pty, Size, Spawn};
+use crate::pty::{Exit, Processes, Pty, Size, Spawn};
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
 /// and from [`Session::flush`]. Calls from the reader thread ([`Sink::event`] other than from a flush, and
@@ -528,17 +528,17 @@ impl Session {
         if let Some(cwd) = self.reporter.lock().cwd.clone() {
             return Some(cwd);
         }
-        let foreground = self.program.foreground(proc).ok()?;
+        let foreground = self.program.foreground(proc, &Processes::default()).ok()?;
         Some(foreground.cwd.to_string_lossy().into_owned())
     }
 
     /// The name of the program in front ([`Pty::foreground`], read now): `None` while the terminal's own program
     /// is in front, after it exited, or when the process cannot be read.
-    pub fn foreground(&self, proc: &Path) -> Option<String> {
+    pub fn foreground(&self, proc: &Path, seen: &Processes) -> Option<String> {
         if self.exit().is_some() {
             return None;
         }
-        let front = self.program.foreground(proc).ok()?;
+        let front = self.program.foreground(proc, seen).ok()?;
         (front.pid != self.pid()).then_some(front.comm)
     }
 

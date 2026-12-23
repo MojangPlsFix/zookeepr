@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::{CWD, FileType, Mode};
 use rustix::process::{Pid, Signal};
-use zookeepr::pty::{Exit, KILL_GRACE, Kill, Pty, Size, Spawn};
+use zookeepr::pty::{Exit, KILL_GRACE, Kill, Processes, Pty, Size, Spawn};
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
 /// Deadline for events whose timing is not under test.
@@ -572,7 +572,7 @@ fn foreground_and_cwd_on_demand_only() {
     let cat_in_foreground = |term: &Term| {
         let deadline = Instant::now() + PATIENCE;
         loop {
-            match term.pty().foreground(proc) {
+            match term.pty().foreground(proc, &Processes::default()) {
                 // Mid-exec the kernel shows the new comm before the new arguments.
                 Ok(found) if found.comm == "cat" && !found.cmdline.is_empty() => return found,
                 _ => assert!(Instant::now() < deadline, "cat never reached the foreground"),

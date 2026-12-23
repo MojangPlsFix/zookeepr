@@ -80,6 +80,29 @@ fn put_files_live_and_die_with_their_terminal() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// One list looks at the processes of the machine once, however many terminals run; a list without the programs in
+/// front and the start sweep not at all.
+#[cfg(windows)]
+#[test]
+fn a_list_takes_one_process_snapshot() {
+    use crate::pty::snapshots;
+
+    let f = fixture(Vec::new(), None);
+    let ids: Vec<_> = (0..4)
+        .map(|_| create(&f, &["cmd", "/q"]).expect("created").id)
+        .collect();
+    let before = snapshots();
+    assert_eq!(f.terms.list().iter().filter(|t| t.running).count(), 4);
+    let listed = snapshots() - before;
+    assert_eq!(f.terms.list_without_foreground().len(), 4);
+    f.terms.sweep_files();
+    let others = snapshots() - before - listed;
+    for id in &ids {
+        f.terms.close(&target(id)).expect("closed");
+    }
+    assert_eq!((listed, others), (1, 0), "snapshots of the list and of the others");
+}
+
 /// A daemon without a files root refuses the request.
 #[test]
 fn put_file_needs_a_files_root() {

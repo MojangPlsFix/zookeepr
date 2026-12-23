@@ -9,7 +9,7 @@ use std::path::Path;
 use rustix::io::FdFlags;
 use rustix::pty::OpenptFlags;
 
-use super::Foreground;
+use super::{Foreground, Processes};
 use crate::resume::program::Proc;
 
 const OS: &str = std::env::consts::OS;
@@ -45,7 +45,7 @@ pub(super) fn read_process(_proc: &Path, _pid: u32) -> io::Result<Foreground> {
     ))
 }
 
-pub fn foreground_of(leader: u32, proc: &Path) -> io::Result<Foreground> {
+pub fn foreground_of(leader: u32, proc: &Path, _seen: &Processes) -> io::Result<Foreground> {
     read_process(proc, leader)
 }
 
