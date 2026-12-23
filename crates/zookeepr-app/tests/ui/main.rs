@@ -18,6 +18,7 @@ mod env_snapshot;
 mod env_switch;
 mod errors;
 mod filter;
+mod find;
 mod frames;
 mod grid;
 mod harness_selftest;

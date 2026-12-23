@@ -102,6 +102,30 @@ impl Driver {
         self
     }
 
+    /// Ctrl is held with the pointer on cell (`col`, `row`) of the visible terminal.
+    pub fn ctrl_hover(&mut self, col: u16, row: u16) -> &mut Self {
+        use zookeepr_app::ui::root::RootView;
+        self.capture();
+        let position = self
+            .cx
+            .update_window(self.window, |view, _, cx| {
+                let root = view.downcast::<RootView>().expect("the scene's root is a RootView");
+                let root = root.read(cx);
+                let view = root.active_tab().and_then(|id| root.terminal_view(id));
+                let view = view.expect("a visible terminal").read(cx);
+                let (w, h) = view.cell_size().expect("the terminal painted");
+                let at = |cells: u16, size: f32| px((f32::from(cells) + 0.5) * size);
+                view.grid_origin() + gpui::point(at(col, w), at(row, h))
+            })
+            .expect("window open");
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            modifiers: gpui::Modifiers::control(),
+            ..Default::default()
+        }));
+        self
+    }
+
     pub fn click(&mut self, id: &str) -> &mut Self {
         let (x, y) = self.bounds_now(id).center();
         self.click_at((x, y))

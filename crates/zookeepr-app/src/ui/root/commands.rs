@@ -19,6 +19,7 @@ use crate::ui::window::AppConfig;
 use crate::vm::close::quit_stop_dialog;
 use crate::vm::config::Trigger;
 use crate::vm::env_chooser::{Chooser, Command};
+use crate::vm::find::EDIT_FIND;
 use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
 use crate::vm::palette::{Mode, Palette};
@@ -58,6 +59,14 @@ impl RootView {
                 && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
             {
                 view.update(cx, |view, cx| view.scroll_step(step, cx));
+            }
+            return true;
+        }
+        if id == EDIT_FIND {
+            if !self.terminal_covered()
+                && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
+            {
+                view.update(cx, |view, cx| view.open_find(window, cx));
             }
             return true;
         }
@@ -148,7 +157,7 @@ impl RootView {
         if ZoomAction::from_id(id).is_some() || ZoomPick::from_id(id).is_some() {
             return true;
         }
-        if ScrollStep::from_action(id).is_some() {
+        if ScrollStep::from_action(id).is_some() || id == EDIT_FIND {
             return self.session.is_some();
         }
         match id {

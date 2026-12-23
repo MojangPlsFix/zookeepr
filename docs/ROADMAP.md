@@ -501,7 +501,7 @@ records what passes and any remaining blockers; a shipping macOS build or a new 
 ## Deferred past v1
 
 Per DECISIONS "Deferred past v1"; none of these is v1 work, and each needs its own decision to return:
-terminal scrollback search · plain-URL detection and link opening (OSC 8 is parsed, no click action) · debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
+debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
 
 ### Alpha 3: findings from using the alpha
 
@@ -671,12 +671,15 @@ criteria and mockup with it.
     version of its own.
   - `blocking` with smol-rs/blocking#84 has no release yet; the vendored copy stays (PATCHES.md).
 
+Both moved here on 2026-12-23 (user):
+
+- [x] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
+  plain URLs, also across wrapped rows, `http` and `https` only. An OSC 8 link whose text is not its address tells the address first.
+- [x] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
+  (libghostty-vt's search), opened with `Ctrl+Shift+S`.
+
 ### Later, after alpha 4 (user, 2026-12-22)
 
-- [ ] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
-  plain URLs, also across wrapped rows, `http` and `https` only. Moves "plain-URL detection" out of "Deferred past v1".
-- [ ] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
-  (libghostty-vt's search, in the bindings but not wrapped yet). Its key is chosen with the search on top.
 - [ ] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
   built-in ones and to the palette, for example lazygit or an agent zookeepr does not know. App only: `terminal.new` takes
   an `argv` already. It adds no harness and no resume command (D4); a program that reports OSC 7501 gets a status.

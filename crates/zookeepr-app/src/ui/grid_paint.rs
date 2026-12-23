@@ -5,7 +5,7 @@
 //! paints that); paints a `zookeepr_vt` frame; the row decisions live in `vm/grid_ops.rs` and the icon fit in
 //! `vm/terminal_input.rs` (M1.U9); the scroll thumb is a paint-only indicator shown while scrolled back.
 //!
-//! Order (PLAN §Rendering pipeline 3): background runs → selection → text runs (shaped per style run, one grapheme
+//! Order (PLAN §Rendering pipeline 3): background runs → selection and find marks → text runs (shaped per style run, one grapheme
 //! per cell; a grapheme JetBrains Mono lacks is drawn from the platform's fallback font, shrunk and centred into the
 //! 1–2 cells the VT gave it) → sprites → Nerd Font icons (glyphs of the bundled symbols font fitted to 1–2 cells) →
 //! decorations → cursor (no blink) → scroll thumb. Every quad edge rounds to device pixels, so cells side by side
@@ -105,6 +105,9 @@ pub struct GridPainter {
     with: Option<(Pixels, Size<Pixels>, f32)>,
     /// The selected cells, filled with `colors.input_selection` under the text.
     selection: Vec<Span>,
+    /// The matches of the find line, filled like the selection, and the one stepped to, outlined.
+    marks: Vec<Span>,
+    current: Vec<Span>,
 }
 
 fn hsla(c: Rgb, faint: bool) -> Hsla {
@@ -122,7 +125,7 @@ fn snap(v: Pixels, scale: f32) -> Pixels {
 }
 
 /// `b` with every edge on the device pixel grid.
-fn snap_box(b: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+pub(crate) fn snap_box(b: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
     let (x0, x1) = (snap(b.origin.x, scale), snap(b.origin.x + b.size.width, scale));
     let (y0, y1) = (snap(b.origin.y, scale), snap(b.origin.y + b.size.height, scale));
     Bounds::new(point(x0, y0), size(x1 - x0, y1 - y0))
@@ -366,6 +369,12 @@ impl GridPainter {
         self.selection = spans;
     }
 
+    /// The matches to mark from the next paint on, and the one stepped to.
+    pub fn set_marks(&mut self, marks: Vec<Span>, current: Vec<Span>) {
+        self.marks = marks;
+        self.current = current;
+    }
+
     /// Paints `frame` into `bounds` (the terminal area, padding included).
     pub fn paint_grid(
         &mut self,
@@ -399,12 +408,14 @@ impl GridPainter {
                 }
             }
         }
-        for s in &self.selection {
-            let b = Bounds::new(
+        let cells = |s: &Span| {
+            quad(Bounds::new(
                 at(s.from, s.row),
                 size(cell.width * (s.to - s.from) as f32, cell.height),
-            );
-            window.paint_quad(fill(quad(b), theme::INPUT_SELECTION));
+            ))
+        };
+        for s in self.selection.iter().chain(&self.marks) {
+            window.paint_quad(fill(cells(s), theme::INPUT_SELECTION));
         }
         for (y, row) in painted.iter().enumerate() {
             for op in &row.ops {
@@ -413,6 +424,9 @@ impl GridPainter {
         }
         self.painted = painted;
         self.with = with;
+        for s in &self.current {
+            window.paint_quad(outline(cells(s), theme::FG_STRONG, BorderStyle::Solid));
+        }
 
         if let Some(cur) = grid_ops::cursor_box(&frame.cursor, &frame.rows, view.focused) {
             let p = at(cur.x, cur.y);

@@ -1,7 +1,7 @@
 //! Key routing: the keymap's global chords, the visible tab's keys, and the capture phase where an open dialog
 //! and the palette take their keys first.
 
-use gpui::{Context, KeyDownEvent, KeyUpEvent, Window};
+use gpui::{Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, Window};
 
 use super::RootView;
 use crate::ui::actions;
@@ -14,6 +14,29 @@ impl RootView {
     /// Whether a modal page (the Agent skills, the errors) covers the window.
     pub(super) fn page_open(&self) -> bool {
         self.skills.is_some() || self.errors.is_open()
+    }
+
+    /// Ctrl shows the link under the pointer in the visible terminal, whatever has the focus.
+    pub(super) fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialog.is_none()
+            && self.palette.is_none()
+            && !self.terminal_covered()
+            && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
+        {
+            view.update(cx, |view, cx| view.modifiers_changed(event, window, cx));
+        }
+    }
+
+    /// Whether the find line over the visible terminal has the focus.
+    fn finding(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.active_tab()
+            .and_then(|tab| self.terminal_view(tab))
+            .is_some_and(|view| view.read(cx).find_focused(window, cx))
     }
 
     pub(super) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -95,6 +118,7 @@ impl RootView {
         if self.palette.is_none()
             && self.settings.is_none()
             && chord.is_some_and(|c| c == Chord::bare(Key::Enter))
+            && !self.finding(window, cx)
             && self.start_fresh_key(window, cx)
         {
             cx.stop_propagation();

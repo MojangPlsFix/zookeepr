@@ -1,0 +1,361 @@
+//! Links in the terminal: what an address is, how far it reaches, and when it opens (AC-TERM-14 to 16).
+//!
+//! While Ctrl alone is held, the link under the pointer is underlined and a click opens it in the browser: an OSC 8
+//! link, or an address in the text, over soft-wrapped rows. Only `http` and `https`. The text of an OSC 8 link is
+//! whatever the program wrote, so its address is told before the first click unless the text is that address.
+
+use std::ops::Range;
+
+use zookeepr_proto::text::{hidden, joiner};
+use zookeepr_vt::{
+    CellWidth,
+    link::{Line, LineCell},
+};
+
+use crate::vm::terminal_input::Span;
+
+/// The longest address that opens, in bytes. Sign-in addresses of agents take a few hundred to two thousand.
+pub const MAX_LEN: usize = 4096;
+/// How much of a long address the tooltip shows, in characters; the host is at its start.
+const TOLD_MAX: usize = 300;
+
+/// Whether these modifiers ask for links: Ctrl alone (AltGr is Ctrl+Alt on Windows; Shift selects).
+pub const fn wanted(ctrl: bool, shift: bool, alt: bool, super_key: bool) -> bool {
+    ctrl && !(shift || alt || super_key)
+}
+
+/// Rows a line is read above and below the pointer: as many as the longest address fills.
+pub fn rows(cols: u16) -> u32 {
+    (MAX_LEN as u32).div_ceil(u32::from(cols.max(1)))
+}
+
+/// A link under the pointer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub url: String,
+    /// Its cells: a row of the screen and the scrollback together, and columns `from..to`.
+    pub reach: Vec<(u32, Range<u16>)>,
+    /// Its text is not its address, so a tooltip tells the address.
+    pub tell: bool,
+}
+
+impl Link {
+    /// The address as the tooltip shows it.
+    pub fn told(&self) -> String {
+        match self.url.char_indices().nth(TOLD_MAX) {
+            Some((cut, _)) => format!("{}…", &self.url[..cut]),
+            None => self.url.clone(),
+        }
+    }
+
+    /// Whether a click opens it: `told` is the address a tooltip on the screen showed last.
+    pub fn opens(&self, told: Option<&str>) -> bool {
+        !self.tell || told == Some(&self.url)
+    }
+
+    /// The cells a `rows`-high viewport shows whose top is row `offset`.
+    pub fn spans(&self, offset: u64, rows: u16) -> Vec<Span> {
+        self.reach
+            .iter()
+            .filter_map(|(y, cols)| {
+                let row = u64::from(*y).checked_sub(offset).filter(|r| *r < u64::from(rows))?;
+                Some(Span {
+                    row: row as usize,
+                    from: usize::from(cols.start),
+                    to: usize::from(cols.end),
+                })
+            })
+            .collect()
+    }
+}
+
+/// Whether `url` may open: `http` or `https` with a host, not too long, and without a character that hides, splits or
+/// quotes. The browser gets it as one argument, never through a shell.
+pub fn openable(url: &str) -> bool {
+    let Some(rest) = after_scheme(url) else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default();
+    let refused = |c: char| {
+        c.is_whitespace() || c.is_control() || hidden(c) || joiner(c) || matches!(c, '"' | '<' | '>' | '\\' | '`')
+    };
+    url.len() <= MAX_LEN && host.chars().any(char::is_alphanumeric) && !url.chars().any(refused)
+}
+
+/// What follows `http://` or `https://`.
+fn after_scheme(text: &str) -> Option<&str> {
+    ["https://", "http://"].into_iter().find_map(|scheme| {
+        let head = text.get(..scheme.len())?;
+        head.eq_ignore_ascii_case(scheme).then(|| &text[scheme.len()..])
+    })
+}
+
+/// The link at `line.at` that the program set with OSC 8 to `url`; `same` says whether another cell carries it too.
+pub fn from_osc8(line: &Line, url: String, mut same: impl FnMut(&LineCell) -> bool) -> Option<Link> {
+    if !openable(&url) {
+        return None;
+    }
+    let mut from = line.at;
+    while from > 0 && same(&line.cells[from - 1]) {
+        from -= 1;
+    }
+    let mut to = line.at + 1;
+    while line.cells.get(to).is_some_and(&mut same) {
+        to += 1;
+    }
+    let cells = &line.cells[from..to];
+    let text: String = cells
+        .iter()
+        .map(|c| if c.text.is_empty() { " " } else { &c.text })
+        .collect();
+    let plain = |s: &str| s.trim().trim_end_matches('/').to_owned();
+    Some(Link {
+        tell: plain(&text) != plain(&url),
+        reach: reach(cells),
+        url,
+    })
+}
+
+/// The address in the text of `line` around `line.at`.
+pub fn from_text(line: &Line) -> Option<Link> {
+    let part = |i: usize| line.cells.get(i).is_some_and(|c| in_address(&c.text));
+    if !part(line.at) {
+        return None;
+    }
+    let from = (0..line.at).rev().find(|i| !part(*i)).map_or(0, |i| i + 1);
+    let to = (line.at..).find(|i| !part(*i)).unwrap_or(line.at);
+    let run = &line.cells[from..to];
+    let at = line.at - from;
+    let starts: Vec<usize> = (0..run.len()).filter(|i| starts_address(run, *i)).collect();
+    let start = *starts.iter().rfind(|i| **i <= at)?;
+    let end = starts.iter().find(|i| **i > at).copied().unwrap_or(run.len());
+    let end = start + trimmed(&run[start..end]);
+    let url: String = run[start..end].iter().map(|c| c.text.as_str()).collect();
+    (at < end && openable(&url)).then(|| Link {
+        reach: reach(&run[start..end]),
+        url,
+        tell: false,
+    })
+}
+
+/// Whether a cell's text can be part of an address in running text: letters and digits of any script, and the ASCII
+/// marks addresses use.
+fn in_address(text: &str) -> bool {
+    let mut chars = text.chars();
+    let first = chars
+        .next()
+        .is_some_and(|c| c.is_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c));
+    first && !chars.any(|c| c.is_whitespace() || c.is_control() || hidden(c) || joiner(c))
+}
+
+/// Whether an address starts at cell `i` of `run`. One right behind `/` or `=` is part of the address around it
+/// (`web.archive.org/web/https://…`, `?next=https://…`).
+fn starts_address(run: &[LineCell], i: usize) -> bool {
+    if !run[i].text.eq_ignore_ascii_case("h") || i > 0 && matches!(run[i - 1].text.as_str(), "/" | "=") {
+        return false;
+    }
+    let head: String = run[i..].iter().take(8).map(|c| c.text.as_str()).collect();
+    after_scheme(&head).is_some()
+}
+
+/// How many cells of `cells` the address keeps: not the marks that end a sentence or close what stood around it.
+fn trimmed(cells: &[LineCell]) -> usize {
+    let mut len = cells.len();
+    while let Some(last) = len.checked_sub(1) {
+        let count = |mark: &str| cells[..len].iter().filter(|c| c.text == mark).count();
+        let ends = match cells[last].text.as_str() {
+            "." | "," | ";" | ":" | "!" | "?" | "'" | "*" => true,
+            ")" => count(")") > count("("),
+            "]" => count("]") > count("["),
+            _ => false,
+        };
+        if !ends {
+            break;
+        }
+        len = last;
+    }
+    len
+}
+
+/// The cells per row, as column ranges.
+fn reach(cells: &[LineCell]) -> Vec<(u32, Range<u16>)> {
+    let mut out: Vec<(u32, Range<u16>)> = Vec::new();
+    for cell in cells {
+        let end = cell.x + if cell.width == CellWidth::Wide { 2 } else { 1 };
+        match out.last_mut() {
+            Some((y, cols)) if *y == cell.y => cols.end = end,
+            _ => out.push((cell.y, cell.x..end)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `text` in rows of `cols` cells from row 7, the pointer on the first cell of `under`.
+    fn line(text: &str, cols: usize, under: &str) -> Line {
+        let at = text[..text.find(under).expect("in the text")].chars().count();
+        let (mut x, mut y) = (0, 7);
+        let mut cells = Vec::new();
+        for c in text.chars() {
+            let wide = matches!(c, '漢' | '字' | '、');
+            if x + usize::from(wide) >= cols {
+                (x, y) = (0, y + 1);
+            }
+            cells.push(LineCell {
+                x: x as u16,
+                y,
+                width: if wide { CellWidth::Wide } else { CellWidth::Narrow },
+                text: if c == '\0' { String::new() } else { c.to_string() },
+            });
+            x += 1 + usize::from(wide);
+        }
+        Line { cells, at }
+    }
+
+    fn url(text: &str, under: &str) -> Option<String> {
+        from_text(&line(text, 500, under)).map(|l| l.url)
+    }
+
+    #[test]
+    fn an_address_ends_where_the_sentence_goes_on() {
+        for (text, want) in [
+            ("see https://a.example/x.", "https://a.example/x"),
+            ("(https://a.example/x)", "https://a.example/x"),
+            ("(https://a.example/x_(y)).", "https://a.example/x_(y)"),
+            ("[t](https://a.example/x), then", "https://a.example/x"),
+            ("[https://a.example/x[1]]", "https://a.example/x[1]"),
+            ("\"https://a.example/x\"", "https://a.example/x"),
+            ("<https://a.example/x>", "https://a.example/x"),
+            ("**https://a.example/x**", "https://a.example/x"),
+            ("https://a.example/x?a=1&b=%20#c", "https://a.example/x?a=1&b=%20#c"),
+            ("|https://a.example/x|", "https://a.example/x"),
+            ("https://a.example/x\0next", "https://a.example/x"),
+            ("HTTPS://a.example", "HTTPS://a.example"),
+            ("http://localhost:3000/", "http://localhost:3000/"),
+            ("漢字https://a.example/漢字、next", "https://a.example/漢字"),
+        ] {
+            let under = if text.contains("HTTPS") { "a.example" } else { "ttp" };
+            assert_eq!(url(text, under).as_deref(), Some(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_the_address_under_the_pointer_opens() {
+        let two = "https://a.example/1,https://b.example/2 end";
+        assert_eq!(url(two, "a.example").as_deref(), Some("https://a.example/1"));
+        assert_eq!(url(two, "b.example").as_deref(), Some("https://b.example/2"));
+        assert_eq!(url(two, ",http"), None);
+        assert_eq!(url(two, "end"), None);
+        assert_eq!(url(two, " end"), None);
+        assert_eq!(url("see:https://a.example", "see"), None);
+        for whole in [
+            "https://w.example/web/https://a.example",
+            "https://w.example?u=https://a.example",
+        ] {
+            assert_eq!(url(whole, "a.example").as_deref(), Some(whole));
+        }
+    }
+
+    #[test]
+    fn nothing_but_http_and_https_opens() {
+        for no in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ssh://a.example",
+            "ms-settings:",
+            "https:/a.example",
+            "https://",
+            "https:///x",
+            "https://user@/x",
+            "https://-/",
+            "https://a.example/\"x",
+            "https://a.example\\@b.example",
+            "https://a.example/ x",
+            "https://a.example/\u{202e}x",
+            "https://a.example/\u{200b}x",
+            "https://a.example/\nx",
+            "é",
+            "",
+        ] {
+            assert!(!openable(no), "{no}");
+        }
+        for yes in ["http://a", "https://[::1]:8080/", "https://user:pw@a.example/x|y{z}"] {
+            assert!(openable(yes), "{yes}");
+        }
+        let long = |len: usize| format!("https://{}", "a".repeat(len - 8));
+        assert!(openable(&long(MAX_LEN)) && !openable(&long(MAX_LEN + 1)));
+        assert_eq!(url("file:///etc/passwd", "etc"), None);
+    }
+
+    #[test]
+    fn an_address_reaches_over_wrapped_rows_and_wide_characters() {
+        let l = from_text(&line("ab https://a.example/漢字 end", 10, "a.example")).expect("a link");
+        assert_eq!(l.url, "https://a.example/漢字");
+        assert_eq!(l.reach, [(7, 3..10), (8, 0..10), (9, 0..5)]);
+        let span = |row, from, to| Span { row, from, to };
+        assert_eq!(l.spans(7, 3), [span(0, 3, 10), span(1, 0, 10), span(2, 0, 5)]);
+        assert_eq!(l.spans(8, 1), [span(0, 0, 10)]);
+        assert_eq!(l.spans(10, 5), []);
+    }
+
+    #[test]
+    fn an_osc_8_link_tells_its_address_unless_its_text_is_that_address() {
+        let link = |text: &str, target: &str| {
+            let l = line(&format!("a {text} b"), 500, text);
+            let cells = 2..2 + text.chars().count() as u16;
+            from_osc8(&l, target.to_owned(), |c| cells.contains(&c.x)).map(|l| (l.tell, l.reach))
+        };
+        let whole = |text: &str| vec![(7, 2..2 + text.chars().count() as u16)];
+        for (text, target, tell) in [
+            ("https://a.example", "https://a.example/", false),
+            ("https://a.example/x", "https://a.example/x", false),
+            ("https://a.example", "https://b.example", true),
+            ("https://a.example/x", "http://a.example/x", true),
+            ("docs", "https://a.example", true),
+            ("a.example\0x", "https://a.example", true),
+        ] {
+            assert_eq!(link(text, target), Some((tell, whole(text))), "{text} {target}");
+        }
+        assert_eq!(link("https://a.example", "file:///x"), None);
+    }
+
+    #[test]
+    fn a_link_that_tells_opens_only_after_it_told() {
+        let link = |tell| Link {
+            url: "https://a.example".into(),
+            reach: vec![],
+            tell,
+        };
+        assert!(link(false).opens(None));
+        assert!(!link(true).opens(None));
+        assert!(!link(true).opens(Some("https://b.example")));
+        assert!(link(true).opens(Some("https://a.example")));
+        assert_eq!(link(true).told(), "https://a.example");
+        let long = Link {
+            url: format!("https://{}é", "a".repeat(291)),
+            ..link(true)
+        };
+        assert_eq!(long.told(), long.url);
+        let longer = Link {
+            url: format!("{}b", long.url),
+            ..link(true)
+        };
+        assert_eq!(longer.told(), format!("{}…", long.url));
+    }
+
+    #[test]
+    fn ctrl_alone_asks_for_links() {
+        assert!(wanted(true, false, false, false));
+        for (ctrl, shift, alt, super_key) in [
+            (false, false, false, false),
+            (true, true, false, false),
+            (true, false, true, false),
+            (true, false, false, true),
+        ] {
+            assert!(!wanted(ctrl, shift, alt, super_key));
+        }
+        assert_eq!((rows(80), rows(4096), rows(4095), rows(0)), (52, 1, 2, 4096));
+    }
+}
