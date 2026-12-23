@@ -47,12 +47,21 @@ fn dismiss(app: &mut App) {
     app.driver.keys("escape escape");
 }
 
+/// Adds `dir` through the palette, until its row and its checkout's are listed: they come in separate events, and the
+/// steps after it act on the current worktree.
 fn add_project(app: &mut App, dir: &std::path::Path) {
-    let before = app.read(|r, cx| r.projects().read(cx).tree().projects().len());
+    let listed = |a: &mut App| {
+        a.read(|r, cx| {
+            let tree = r.projects().read(cx).tree();
+            (tree.projects().len(), tree.worktrees().len())
+        })
+    };
+    let before = listed(app);
     assert!(with_root(app, |r, w, cx| r.run_action("project.add", w, cx)));
     app.driver.type_text(&dir.to_string_lossy()).keys("enter");
     app.wait("the project", |a| {
-        a.read(|r, cx| r.projects().read(cx).tree().projects().len()) > before
+        let now = listed(a);
+        now.0 > before.0 && now.1 > before.1 && a.read(crate::conn::has_worktree)
     });
 }
 

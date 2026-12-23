@@ -272,6 +272,11 @@ fn ac_state_20_banners_span_the_work_column() {
             // A core that says its welcome and ends the link: the banner of a lost connection (the real loss is
             // `ac_state_08`'s).
             let mut lost = banner_app_on("s-disconnected", closing_bridge(&degraded_welcome()), "disconnected");
+            // The first reconnect of a welcomed link waits 0 s, so the banner comes and goes with each welcome until
+            // the attempts of one minute are used up. Lost with no bridge running, the next one waits for the clock.
+            lost.wait("the last reconnect", |a| {
+                a.banner().is_some_and(|b| b.key() == "disconnected") && a.read(|r, _| r.bridge_pids().is_empty())
+            });
             let (dump, shot) = (lost.driver.text_dump(), lost.driver.capture());
             assert_banner_layout(&shot, &dump, "disconnected", "Core disconnected, reconnecting", &[]);
             drop(lost);
