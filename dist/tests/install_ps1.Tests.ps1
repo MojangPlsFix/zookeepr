@@ -625,7 +625,19 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             New-WslStub
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
+            # Windows holds a program that has just ended a moment longer: until half a second after its last run here.
+            $hold = [PowerShell]::Create().AddScript({ param($exe, $log)
+                $file = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
+                try {
+                    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+                    while ([DateTime]::UtcNow -lt $deadline -and -not ((Test-Path -LiteralPath $log) -and
+                            (Select-String -LiteralPath $log -SimpleMatch '-d Debian' -Quiet))) { Start-Sleep -Milliseconds 20 }
+                    Start-Sleep -Milliseconds 500
+                } finally { $file.Dispose() }
+            }).AddArgument((Join-Path $sb.Install 'zookeepr.exe')).AddArgument($sb.Log)
+            $holding = $hold.BeginInvoke()
             $r = Invoke-Installer @('-Uninstall'); Assert-True ($r.Code -eq 0) "uninstall failed: $($r.Out)"
+            $null = $hold.EndInvoke($holding); $hold.Dispose()
             # Cores, PTY holders and session hooks: natively, then in each distro (the script carries the hook removal);
             # nothing is purged without -Purge.
             $log = @(Get-Content $sb.Log)

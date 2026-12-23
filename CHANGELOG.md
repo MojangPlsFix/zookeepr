@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.3] - 2026-12-23
+## [0.1.0-alpha.4] - 2026-12-23
 
 ### In short
 
@@ -58,6 +58,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Windows, a change on the screen no longer sometimes shows one screen refresh late.
 - On Windows, "Restart core" no longer fails now and then with "An invalid argument was supplied".
 - zookeepr's core now starts also when a terminal keeper (PTY holder) dies at that very moment.
+- On Windows, uninstalling no longer fails now and then because a program file is still in use for a moment.
 - A WSL distro still in its first-run setup is no longer connected when zookeepr starts.
 
 ## [0.1.0-alpha.2] - 2026-12-22
