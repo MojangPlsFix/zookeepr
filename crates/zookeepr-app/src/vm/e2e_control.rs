@@ -66,6 +66,8 @@ pub enum Request {
     Window(WindowOp),
     /// A tray menu item.
     Tray { item: TrayItem },
+    /// The tray menu's row that reads `label`.
+    TrayRow { label: String },
     /// A recorded notification.
     Toast(ToastOp),
     /// Moves the app's virtual clock.
@@ -580,6 +582,12 @@ mod tests {
                 Request::Tray { item: want }
             );
         }
+        assert_eq!(
+            req(r#"{"seq":1,"cmd":"tray_row","label":"Settings"}"#),
+            Request::TrayRow {
+                label: "Settings".into()
+            }
+        );
         assert_eq!(
             req(r#"{"seq":1,"cmd":"toast","op":"activate","toast":"t1"}"#),
             Request::Toast(ToastOp::Activate { toast: "t1".into() })

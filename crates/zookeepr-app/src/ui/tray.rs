@@ -18,13 +18,14 @@ use gpui::{
 };
 
 use crate::conn::env::EnvSpec;
-use crate::tray_sys::TrayEvent;
+use crate::tray_sys::{Icon, TrayEvent};
 use crate::ui::config_watch;
-use crate::ui::root::{RootEvent, RootView};
+use crate::ui::root::{Errand, RootEvent, RootView};
 use crate::ui::window::AppConfig;
 use crate::vm::close::TrayHost;
 use crate::vm::config::Trigger;
 use crate::vm::rail::NATIVE_ID;
+use crate::vm::tray::menu::Action;
 use crate::vm::tray::{Effect, Event, Lifecycle};
 use crate::vm::ui_state::UiState;
 
@@ -102,8 +103,8 @@ pub struct Launch {
     pub envs: Vec<EnvSpec>,
     /// The main window's options for the root's state (bounds, title, background).
     pub options: fn(&UiState, &App) -> WindowOptions,
-    /// The shown tray icon, removed when the app quits. `None` with no host or in tests.
-    pub icon: Option<Box<dyn std::any::Any>>,
+    /// The shown tray icon, removed when the app quits. `None` with no host.
+    pub icon: Option<Box<dyn Icon>>,
     /// `config.toml` and the WSL distros, installed as the app's [`AppConfig`] global before the root exists.
     /// The cores get its `core.settings`; a window gaining focus reloads it when the file changed (AC-PROTO-46).
     pub config: AppConfig,
@@ -117,7 +118,7 @@ pub struct TrayApp {
     options: fn(&UiState, &App) -> WindowOptions,
     /// Connections not yet started: a normal start connects after the first (all-bg) frame (AC-TOK-16).
     pending: Option<Vec<EnvSpec>>,
-    icon: Option<Box<dyn std::any::Any>>,
+    icon: Option<Box<dyn Icon>>,
     /// GPUI is headless: no display connection and no GPU device (tray-only, AC-BUD-05). A tray-only start
     /// begins headless (`window::run`); closing the window returns to it; opening one leaves it.
     headless: bool,
@@ -185,6 +186,7 @@ impl TrayApp {
                 cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| match event {
                     RootEvent::ShowWindow => this.handle(Event::Activate, cx),
                     RootEvent::Quit => this.perform(&[Effect::Exit], cx),
+                    RootEvent::Tray => this.show_icon(cx),
                     _ => {}
                 }),
                 cx.on_window_closed(move |cx, id| {
@@ -217,6 +219,8 @@ impl TrayApp {
                 config_watch: None,
                 _subs: subs,
             };
+            // The root may have had news before anyone listened.
+            this.show_icon(cx);
             this.perform(&effects, cx);
             this
         })
@@ -247,15 +251,38 @@ impl TrayApp {
             TrayEvent::Host(host) => Event::Host(host),
             // A notification click (M3.U9): its tab in the shown window, or in the window it opens (AC-TRAY-18).
             TrayEvent::Toast(id) => {
-                if self.window.is_some() {
-                    self.in_window(cx, |root, window, cx| root.open_toast(id, window, cx));
-                } else {
-                    self.root.update(cx, |root, cx| root.queue_toast(id, cx));
-                }
+                let errand = self.root.read(cx).toast_errand(id, cx);
+                self.send(errand, cx);
                 Event::Activate
             }
+            TrayEvent::Menu(id) => match self.root.read(cx).tray_action(id) {
+                None => return,
+                Some(Action::Command(command)) => Event::Tray(command),
+                // Like a notification click (AC-TRAY-30).
+                Some(action) => {
+                    let errand = self.root.read(cx).tray_errand(action, cx);
+                    self.send(errand, cx);
+                    Event::Activate
+                }
+            },
         };
         self.handle(event, cx);
+    }
+
+    /// `errand` is done in the shown window, or in the one that opens next.
+    fn send(&mut self, errand: Option<Errand>, cx: &mut Context<Self>) {
+        if self.window.is_none() {
+            self.root.update(cx, |root, _| root.queue_errand(errand));
+        } else if let Some(errand) = errand {
+            self.in_window(cx, |root, window, cx| root.run_errand(errand, window, cx));
+        }
+    }
+
+    /// The icon, its tooltip and its menu say what the root knows.
+    fn show_icon(&self, cx: &App) {
+        if let Some(icon) = &self.icon {
+            icon.show(self.root.read(cx).tray_view());
+        }
     }
 
     pub fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -412,6 +439,8 @@ impl TrayApp {
             Ok(handle) => {
                 let _ = this.update(cx, |this, cx| {
                     this.window = Some(handle);
+                    // What was clicked while the window was on its way.
+                    this.in_window(cx, |root, window, cx| root.finish_errand(window, cx));
                     let file = AppConfig::get(cx).paths().file().to_path_buf();
                     this.config_watch = Some(config_watch::watch(file, cx));
                 });

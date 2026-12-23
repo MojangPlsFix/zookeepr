@@ -267,13 +267,15 @@ impl Driver {
                 "facts": r.e2e_facts(cx),
             })
         });
-        let menu: Vec<&str> = MENU
-            .iter()
-            .map(|item| match item {
-                MenuItem::Command { label, .. } => *label,
-                MenuItem::Separator => "-",
-            })
-            .collect();
+        let (menu, tooltip, attention) = self.cx.update(|cx| {
+            let view = app.read(cx).root().read(cx).tray_view();
+            let text = |row: &Row| match row.kind {
+                Kind::Separator => "-".to_owned(),
+                _ => row.text.clone(),
+            };
+            let menu: Vec<String> = view.rows.iter().map(text).collect();
+            (menu, view.tooltip(TITLE), view.attention)
+        });
         state["window"] = json!(window.map(|_| json!({"size": window_size})));
         state["focus"] = json!(focus);
         state["ids"] = Value::Array(ids);
@@ -284,6 +286,8 @@ impl Driver {
             "kind": self.tray,
             "host": host == TrayHost::Present,
             "icon": !self.exited.get(),
+            "tooltip": tooltip,
+            "attention": attention,
         });
         // E2E.md §2.6's lists, from the facts; `opened_in`: the environment selected when the open notice, dialog
         // and palette first showed (`Driver::observe`).

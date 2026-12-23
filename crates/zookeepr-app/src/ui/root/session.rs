@@ -154,6 +154,7 @@ impl RootView {
             image_paste: Default::default(),
             drawn: Default::default(),
             os_title: None,
+            tray: Default::default(),
         }
     }
 

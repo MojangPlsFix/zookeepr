@@ -637,7 +637,7 @@ criteria and mockup with it.
 - [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
   them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
 
-- [ ] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
+- [x] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
   Open, Quit and Quit and stop all. Top to bottom:
   - agents that need the user, at most three, longest waiting first, then `+N more`: name, project and worktree; a click
     opens that tab, as a toast does. Below them one line such as `3 working · 1 done`; nothing when no agent runs;

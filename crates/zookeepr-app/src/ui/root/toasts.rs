@@ -8,13 +8,12 @@ use std::path::Path;
 
 use gpui::{App, BorrowAppContext as _, Context, Global, Window};
 
-use super::{RootView, Update};
+use super::{Errand, RootView, Update};
 use crate::notify_sys;
 use crate::tray_sys::Sink;
 use crate::ui::window::AppConfig;
 use crate::vm::agents::{Session, with_latest_msgs};
 use crate::vm::attention::{Facts, Notifier, Route, Toast, click_target};
-use crate::vm::session::Target;
 use zookeepr_proto::notify::Attention;
 
 /// The app's notifications: the platform's `show` and the toasts raised so far.
@@ -125,43 +124,21 @@ impl RootView {
         sessions
     }
 
-    /// Where a click on toast `id` goes, in the lists as they are now.
-    fn toast_target(&self, id: u64, cx: &App) -> Option<Target> {
-        let (env, terminal) = cx.try_global::<Toasts>()?.notifier.clicked(id)?;
-        click_target(env, terminal, &self.sessions_now(cx))
+    /// What a click on toast `id` shows, in the lists as they are now: its tab, or the update card.
+    pub fn toast_errand(&self, id: u64, cx: &App) -> Option<Errand> {
+        let notifier = &cx.try_global::<Toasts>()?.notifier;
+        if notifier.is_update(id) {
+            return Some(Errand::Update);
+        }
+        let (env, terminal) = notifier.clicked(id)?;
+        click_target(env, terminal, &self.sessions_now(cx)).map(Errand::Tab)
     }
 
     /// A click on toast `id` while the window is shown: its environment, worktree and tab open, the terminal
     /// focused.
     pub fn open_toast(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_update_toast(id, cx) {
-            self.open_update_card(cx);
-            return;
-        }
-        if let Some(target) = self.toast_target(id, cx) {
-            self.close_pages(cx);
-            self.open_session(target, window, cx);
-        }
-    }
-
-    /// A click on toast `id` while tray-only: its tab opens once the window it asks for is bound.
-    pub fn queue_toast(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.lists.toast_update = self.is_update_toast(id, cx);
-        self.lists.toast_jump = self.toast_target(id, cx);
-    }
-
-    fn is_update_toast(&self, id: u64, cx: &App) -> bool {
-        cx.try_global::<Toasts>()
-            .is_some_and(|toasts| toasts.notifier.is_update(id))
-    }
-
-    /// The window was bound: a queued toast click opens its tab, or the update card.
-    pub(super) fn finish_toast_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.lists.toast_update) {
-            self.open_update_card(cx);
-        }
-        if let Some(target) = self.lists.toast_jump.take() {
-            self.open_session(target, window, cx);
+        if let Some(errand) = self.toast_errand(id, cx) {
+            self.run_errand(errand, window, cx);
         }
     }
 }
