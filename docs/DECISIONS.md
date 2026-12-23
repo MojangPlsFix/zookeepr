@@ -1525,12 +1525,14 @@ browser: OSC 8 links and plain URLs, also across wrapped rows, `http` and `https
 that has the mouse, and a link whose text shows another address tells its target first (user, 2026-12-23).
 
 - **What tells its address** (agent, 2026-12-23): every OSC 8 link whose text is not its address, `PR #212` as well as
-  `https://good.example`, and an address that goes on out of view. Guessing which text looks like an address would be the
-  hole. Only a lone slash after the host makes no difference. A long address is cut after its host, never in it.
+  `https://good.example`, and an address that goes on out of view or under the find line. Guessing which text looks like
+  an address would be the hole. Only a lone slash after the host makes no difference. A long address is cut after its
+  host, never in it.
 - **A click opens what the screen shows** (agent, 2026-12-23, review): the link the last frame underlined, with its tooltip.
   Output not painted yet, or held back by synchronized output, neither opens nor changes a link; a click before the first
-  such frame opens nothing, and the next one does. Concealed text, and text that cannot be told from its background, is no
-  part of an address.
+  such frame opens nothing, and the next one does. The link and its tooltip are read from the painted frame and stay with it
+  while it is held. Text the user cannot see there is no part of an address: concealed, or under a contrast of 2:1 in the
+  colours it is painted with, whichever way the program set them. Our darkest text, faint `#6b6b6b`, has just more.
 - **Ctrl alone** (agent, 2026-12-23). Shift selects over a program that has the mouse, and AltGr is Ctrl+Alt on Windows.
   The program gets every click that is not on a link.
 - **What does not open** (agent, 2026-12-23): another scheme, also when the text of that link shows an `https` address; an

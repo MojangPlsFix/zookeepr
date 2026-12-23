@@ -36,8 +36,6 @@ pub const PADDING_Y: f32 = 12.0;
 pub const SCROLL_THUMB_WIDTH: f32 = 3.0;
 /// Bar and underline cursor thickness in logical px (Herdr's).
 pub const CURSOR_THICKNESS: f32 = 2.0;
-/// Faint (SGR 2) text opacity (Herdr's).
-pub const FAINT_ALPHA: f32 = 0.6;
 
 /// The cell geometry the grid paints with, in logical px from the cell's top-left (M1.U8 cell metrics).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,7 +110,7 @@ pub struct GridPainter {
 
 fn hsla(c: Rgb, faint: bool) -> Hsla {
     let color = theme::Color::hex(u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b));
-    color.alpha(if faint { FAINT_ALPHA } else { 1.0 })
+    color.alpha(if faint { grid_ops::FAINT_ALPHA } else { 1.0 })
 }
 
 fn ink(i: grid_ops::Ink) -> Hsla {
