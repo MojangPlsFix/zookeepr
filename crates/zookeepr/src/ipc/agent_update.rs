@@ -3,17 +3,21 @@
 //! other. An update holds its harness's gate from before the running agents are read until the new version is, and
 //! every start of an agent holds it until its terminal is listed ([`crate::agent::update::gate`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::update::{
-    AgentUpdated, AgentVersions, HarnessVersion, RunningIn, UpdateOutcome, UpdateParams, UpdateResult, VersionsParams,
+    AgentUpdated, AgentVersions, HarnessVersion, RunningIn, UpdateOutcome, UpdateParams, UpdateResult, VersionState,
+    VersionsParams,
 };
 
 use super::server::Shared;
-use crate::agent::harness::{ALL, Harness};
+use crate::agent::harness::{ALL, Harness, Updates};
+use crate::agent::update::gate::Updating;
+use crate::agent::update::sessions::session;
 use crate::agent::update::sys::{self, Found, Place};
 use crate::agent::update::version::Release;
 use crate::agent::update::{Step, named, outcome, running, state, step, still_running, too_old, wanted};
@@ -61,16 +65,88 @@ fn survey(shared: &Shared, harnesses: &[Harness], place: &Place) -> Vec<Found> {
 }
 
 /// The terminals an agent of `harness` runs in now.
-fn in_terminals(shared: &Shared, harness: Harness) -> Vec<RunningIn> {
+pub(super) fn in_terminals(shared: &Shared, harness: Harness) -> Vec<RunningIn> {
     let records = shared.terminals.records();
     let terminals = shared.terminals.list();
-    running(harness, &terminals, &|id| {
-        records
-            .iter()
-            .find(|rec| rec.id == *id)
-            .and_then(|rec| rec.typed_agent.as_ref())
-            .is_some_and(|typed| typed.harness == harness.key())
+    let record = |id: &TerminalId| records.iter().find(|rec| rec.id == *id);
+    let reported = |id: &TerminalId| {
+        let typed = record(id).and_then(|rec| rec.typed_agent.as_ref());
+        typed.is_some_and(|typed| typed.harness == harness.key())
+    };
+    let exists = |path: &str| Path::new(path).exists();
+    running(harness, &terminals, &reported, &|info| {
+        session(
+            harness,
+            info,
+            record(&info.id),
+            shared.terminals.told(&info.id),
+            &exists,
+        )
     })
+}
+
+/// The installed and the published version of `harness` when an updater of ours can install a newer one. Its version is
+/// read; nobody is asked for the published one.
+pub(super) fn outdated(shared: &Shared, harness: Harness) -> Option<(String, String)> {
+    let roots = shared.setup.roots();
+    let locate = || shared.agents.locate(harness);
+    let found = shared.updates.look(harness, locate, roots.as_ref(), &place(shared))?;
+    let (latest, _) = latest(shared, &found)?;
+    let newer = !found.updating && state(found.version.as_ref(), Some(&latest)) == VersionState::Newer;
+    let from = found.version.filter(|_| newer && found.manual.is_none())?;
+    Some((from.to_string(), latest.to_string()))
+}
+
+/// A harness whose updater can run now. No agent of it starts until this is gone.
+pub(super) struct Ready<'a> {
+    found: Found,
+    updates: &'a Updates,
+    latest: Option<Release>,
+    place: Place,
+    _updating: Updating,
+}
+
+/// Takes the update of `harness`; `None` when it is known to be current.
+pub(super) fn ready(shared: &Shared, harness: Harness) -> Result<Option<Ready<'static>>, ErrorBody> {
+    let place = place(shared);
+    let found = survey(shared, &[harness], &place).pop();
+    let Some(found) = found else {
+        return Err(missing(harness));
+    };
+    let latest = latest(shared, &found).map(|(version, _)| version);
+    let known = state(found.version.as_ref(), latest.as_ref());
+    match (step(known, found.manual.is_some(), true), found.updates) {
+        (Step::Run, Some(updates)) => Ok(Some(Ready {
+            _updating: shared.updates.gate.update(harness)?,
+            found,
+            updates,
+            latest,
+            place,
+        })),
+        (Step::Current, _) => Ok(None),
+        (Step::Manual | Step::Run, _) => {
+            let reason = found.manual.map(|manual| manual.reason).unwrap_or_default();
+            Err(ErrorBody::new(ErrorCode::UpdateFailed, reason))
+        }
+    }
+}
+
+impl Ready<'_> {
+    pub(super) fn harness(&self) -> Harness {
+        self.found.harness
+    }
+
+    /// Runs the updater and reads the version again.
+    pub(super) fn run(self, shared: &Shared) -> UpdateResult {
+        replace(shared, &self.found, self.updates, &self.place, self.latest.as_ref())
+    }
+}
+
+fn missing(harness: Harness) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::HarnessNotFound,
+        format!("{} was not found on this environment's PATH", harness.program()),
+    )
 }
 
 /// `agent.versions`.
@@ -111,13 +187,7 @@ pub fn update(shared: &Shared, params: &UpdateParams) -> Result<AgentUpdated, Er
         .filter_map(|harness| match found.iter().find(|found| found.harness == harness) {
             Some(found) => Some(update_one(shared, found, &place, params.all)),
             None if params.all => None,
-            None => Some(refused(
-                row(harness),
-                ErrorBody::new(
-                    ErrorCode::HarnessNotFound,
-                    format!("{} was not found on this environment's PATH", harness.program()),
-                ),
-            )),
+            None => Some(refused(row(harness), missing(harness))),
         })
         .collect();
     Ok(AgentUpdated { results })
@@ -177,6 +247,12 @@ fn update_one(shared: &Shared, found: &Found, place: &Place, all: bool) -> Updat
             ..refused(row, error)
         };
     }
+    replace(shared, found, updates, place, latest.as_ref())
+}
+
+/// Runs the updater of `found`, whose update the caller holds, and reads the version again.
+fn replace(shared: &Shared, found: &Found, updates: &Updates, place: &Place, latest: Option<&Release>) -> UpdateResult {
+    let harness = found.harness;
     let read = || {
         let located = shared.agents.locate(harness)?;
         sys::version_of(&located, place, &shared.updates.stop)
@@ -184,17 +260,12 @@ fn update_one(shared: &Shared, found: &Found, place: &Place, all: bool) -> Updat
     // Read again: it may have updated itself since the survey.
     let before = read();
     tracing::info!(harness = harness.key(), from = ?before, "updating a harness");
-    let (end, log) = sys::run_updater(found, updates, place, &shared.updates.stop);
+    let (end, log) = shared.updates.run(found, updates, place, shared.clock.wall_ms());
     shared.agents.updated(harness);
     let after = read();
+    shared.updates.note_installed(found, after.as_ref());
     let minutes = sys::update_timeout().as_secs().div_ceil(60);
-    let (outcome, error) = outcome(
-        harness,
-        end,
-        (before.as_ref(), after.as_ref()),
-        latest.as_ref(),
-        minutes,
-    );
+    let (outcome, error) = outcome(harness, end, (before.as_ref(), after.as_ref()), latest, minutes);
     tracing::info!(harness = harness.key(), ?outcome, ?end, to = ?after, "harness update ended");
     let clean = error.is_none() && end == crate::agent::update::End::Exited(Some(0));
     UpdateResult {
@@ -203,7 +274,7 @@ fn update_one(shared: &Shared, found: &Found, place: &Place, all: bool) -> Updat
         to: after.map(|version| version.to_string()),
         error,
         log: if clean { Vec::new() } else { log },
-        ..row
+        ..row(harness)
     }
 }
 

@@ -12,6 +12,10 @@ pub const AGENT_VERSIONS: &str = "agent.versions";
 /// `agent.update` [`UpdateParams`] → op id, then [`AgentUpdated`]. Also the `welcome.features` entry of a daemon that
 /// takes both methods.
 pub const AGENT_UPDATE: &str = "agent.update";
+/// `agent.session_update` [`SessionUpdateParams`] → `{}`: updates harnesses together with their sessions, or answers
+/// what the `core` event's [`SessionUpdate`]s ask; how each goes on is told there. Also the `welcome.features` entry of
+/// a daemon that takes it.
+pub const AGENT_SESSION_UPDATE: &str = "agent.session_update";
 
 fn is_false(set: &bool) -> bool {
     !set
@@ -95,6 +99,69 @@ pub struct Manual {
 pub struct RunningIn {
     pub terminal: TerminalId,
     pub title: String,
+    /// It works or waits for the user: nothing ends it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub busy: bool,
+    /// The daemon can end it and bring its session back: it knows the session and what the agent is doing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub returns: bool,
+    /// The user typed it into a shell, which ends and starts again with it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub in_shell: bool,
+}
+
+/// `agent.session_update` params.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionUpdateParams {
+    pub harnesses: Vec<String>,
+    /// `true`: update them, then resume their sessions. One [`SessionPhase::Asking`] starts its update; for any other,
+    /// its idle agents are ended first, once none of them works or is blocked. `false`: resume without updating
+    /// ([`SessionPhase::Asking`]), do not wait any more ([`SessionPhase::Waiting`]), or the failure was read
+    /// ([`SessionPhase::Failed`]).
+    pub update: bool,
+}
+
+/// How far a [`SessionUpdate`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionPhase {
+    /// Its lost sessions wait for the user's answer.
+    Asking,
+    /// Its idle sessions end once no agent of it works or is blocked (`waiting_for`).
+    Waiting,
+    /// Its sessions have ended and come back after the update, which runs.
+    Updating,
+    /// It was not updated (`error`); its sessions resumed on the installed version.
+    Failed,
+    /// A phase a newer core sends.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// The update of one harness and its sessions in the `core` event (User decisions 2026-12-22, "Update before the
+/// restore").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionUpdate {
+    pub harness: String,
+    pub name: String,
+    #[serde(default)]
+    pub phase: SessionPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The sessions that wait to come back.
+    #[serde(default)]
+    pub sessions: u32,
+    /// The agents that work or are blocked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_for: Vec<RunningIn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ErrorBody>,
+    /// The updater's last lines when it did not end well, without secrets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<String>,
 }
 
 /// `agent.update` params: the harnesses to update, or `all` the installed ones that are not known to be current.

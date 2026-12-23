@@ -14,6 +14,7 @@ fn go(script: &str, timeout: Duration, stop: &AtomicBool) -> (Result<End, ExecEr
         cwd: Path::new("/"),
         timeout,
         stop,
+        note: None,
     };
     let end = run(&tree, &output);
     let text = String::from_utf8_lossy(&text.lock().unwrap()).into_owned();
@@ -70,10 +71,45 @@ fn a_program_that_cannot_start_is_an_error() {
             cwd: Path::new("/"),
             timeout: LONG,
             stop: &stop,
+            note: None,
         };
         assert!(matches!(
             run(&tree, &output),
             Err(ExecError::NoProgram | ExecError::Spawn(_))
         ));
     }
+}
+
+/// One whose note cannot be kept never runs; a noted one runs under the id that was noted, without input.
+#[test]
+fn a_noted_program_starts_only_after_its_note() {
+    let stop = AtomicBool::new(false);
+    let text = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&text);
+    let output: Output = Arc::new(move |_, chunk| sink.lock().unwrap().extend_from_slice(chunk));
+    let argv = ["/bin/sh", "-c", "read x; echo \"$? $$ $1\"", "sh", "a  'b\""].map(str::to_owned);
+    let noted = std::cell::Cell::new(0);
+    let go = |note: Note<'_>| {
+        text.lock().unwrap().clear();
+        let tree = Tree {
+            argv: &argv,
+            env: &[],
+            cwd: Path::new("/"),
+            timeout: LONG,
+            stop: &stop,
+            note: Some(note),
+        };
+        let end = run(&tree, &output);
+        (end, String::from_utf8(text.lock().unwrap().clone()).unwrap())
+    };
+    let (end, text) = go(&|pid| {
+        noted.set(pid);
+        Ok(())
+    });
+    assert_eq!(
+        (end, text),
+        (Ok(End::Exited(Some(0))), format!("1 {} a  'b\"\n", noted.get()))
+    );
+    let refused = go(&|_| Err("disk full".to_owned()));
+    assert_eq!(refused, (Err(ExecError::Io("disk full".to_owned())), String::new()));
 }

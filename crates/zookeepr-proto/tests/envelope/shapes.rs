@@ -57,6 +57,7 @@ fn events_shapes() {
             resuming: vec![],
             persistence: Persistence::Durable,
             warnings: vec![],
+            updates: Vec::new(),
         }),
     };
     assert_eq!(

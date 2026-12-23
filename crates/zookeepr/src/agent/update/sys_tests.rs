@@ -103,7 +103,13 @@ mod unix {
         let run = |body: &str, stop| {
             let found = look_at(home.path(), body);
             let updates = found.updates.unwrap();
-            run_updater(&found, updates, &place(home.path()), &AtomicBool::new(stop))
+            run_updater(
+                &found,
+                updates,
+                &place(home.path()),
+                &AtomicBool::new(stop),
+                &|_| Ok(()),
+            )
         };
         let (end, lines) = run("echo \"$1 $PWD $NPM_TOKEN\"; echo err >&2; exit 4", false);
         assert_eq!(end, End::Exited(Some(4)));
@@ -127,13 +133,15 @@ mod unix {
         let latest = |service: &Service| service.latest(&found[0]).map(|(v, at)| (v.to_string(), at));
 
         let offline = Service::default();
-        offline.attach(&env, &file, None);
+        offline.open(&env, &file);
+        offline.connect(None);
         offline.ask(&found, 7);
         assert!(!offline.online() && latest(&offline).is_none() && !file.exists());
 
         let first = Arc::new(Fixture::new().reply(reply("1.2.0")));
         let service = Service::default();
-        service.attach(&env, &file, Some(first.clone()));
+        service.open(&env, &file);
+        service.connect(Some(first.clone()));
         assert!(service.online());
         service.ask(&found, 7);
         service.ask(&found, 6 + DAY_MS);
@@ -149,7 +157,8 @@ mod unix {
         let answers = [Ok(Response::new(500, r#"{"version":"9.9.9"}"#)), reply("1.3.0")];
         let next = Arc::new(answers.into_iter().fold(Fixture::new(), Fixture::reply));
         let service = Service::default();
-        service.attach(&env, &file, Some(next.clone()));
+        service.open(&env, &file);
+        service.connect(Some(next.clone()));
         assert_eq!(latest(&service), Some(("1.2.0".to_owned(), 7)), "read back");
         let later = 7 + DAY_MS;
         service.ask(&found, later);
@@ -157,6 +166,73 @@ mod unix {
         service.ask(&found, later + RETRY_MS);
         assert_eq!(latest(&service), Some(("1.3.0".to_owned(), later + RETRY_MS)));
         assert_eq!(next.requests().len(), 2);
+    }
+
+    /// A start knows what is outdated from what was read last, with nothing run and nobody asked.
+    #[test]
+    fn the_next_core_knows_an_outdated_harness() {
+        let home = Scratch::new("outdated");
+        let file = home.path().join("agent-versions.json");
+        let env = store::Env::system();
+        let next = || {
+            let service = Service::default();
+            service.open(&env, &file);
+            let known = service.outdated(Harness::Pi);
+            known.map(|(from, to)| (from.to_string(), to.to_string()))
+        };
+        let service = Service::default();
+        service.open(&env, &file);
+        service.connect(Some(Arc::new(Fixture::new().reply(reply("1.2.0")))));
+        let found = look_at(home.path(), "echo 1.1.0");
+        service.ask(std::slice::from_ref(&found), 7);
+        assert_eq!(next(), Some(("1.1.0".to_owned(), "1.2.0".to_owned())));
+        service.note_installed(&found, version::find("1.2.0").as_ref());
+        assert_eq!(next(), None, "updated since");
+        let managed = Found {
+            manual: Some(Manual::default()),
+            ..found
+        };
+        service.note_installed(&managed, version::find("1.1.0").as_ref());
+        assert_eq!(next(), None, "not zookeepr's to update");
+    }
+
+    /// An updater is in the file while it runs, so the core after one that died finds it and waits for its end.
+    #[test]
+    fn a_running_updater_is_found_by_the_next_core() {
+        let home = Scratch::new("left");
+        let file = home.path().join("agent-versions.json");
+        let env = store::Env::system();
+        let service = Arc::new(Service::default());
+        service.open(&env, &file);
+        let found = look_at(
+            home.path(),
+            "[ \"$1\" = update ] || exit 0; sleep 60 & touch began; wait",
+        );
+        let updates = found.updates.unwrap();
+        let running = {
+            let (service, place) = (Arc::clone(&service), place(home.path()));
+            std::thread::spawn(move || service.run(&found, updates, &place, 1_000).0)
+        };
+        while !home.path().join("began").exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let next = Service::default();
+        next.open(&env, &file);
+        let left = next.left();
+        assert_eq!(left.len(), 1);
+        let limit = u64::try_from(update_timeout().as_millis()).unwrap();
+        assert_eq!((left[0].harness, left[0].until_ms), (Harness::Pi, 1_000 + limit));
+        assert!(left[0].runs());
+        left[0].end();
+        assert_eq!(running.join().unwrap(), End::Exited(None));
+        assert!(!left[0].runs());
+        let after = Service::default();
+        after.open(&env, &file);
+        assert!(after.left().is_empty());
+        assert!(
+            !std::fs::read_to_string(&file).unwrap().contains("updaters"),
+            "forgotten"
+        );
     }
 
     /// What a newer build keeps in the file stays; this one keeps its answers to itself.
@@ -169,7 +245,8 @@ mod unix {
         let found = [look_at(home.path(), "echo 1.1.0")];
         let service = Service::default();
         let transport = Arc::new(Fixture::new().reply(reply("1.2.0")));
-        service.attach(&store::Env::system(), &file, Some(transport));
+        service.open(&store::Env::system(), &file);
+        service.connect(Some(transport));
         service.ask(&found, 7);
         assert!(service.latest(&found[0]).is_some());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);

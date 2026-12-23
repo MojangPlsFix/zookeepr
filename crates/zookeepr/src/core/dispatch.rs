@@ -40,10 +40,11 @@ use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
     TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
 };
-use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, VersionsParams};
+use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches};
 
+use crate::agent::harness::Harness;
 use crate::core::app::{self, AppConn};
 use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
 use crate::core::info::{DaemonInfo, Live};
@@ -202,10 +203,11 @@ pub enum Method {
     ErrorsApp,
     AgentVersions,
     AgentUpdate,
+    AgentSessionUpdate,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 62] = [
+pub const METHODS: [(&str, Method); 63] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -268,6 +270,7 @@ pub const METHODS: [(&str, Method); 62] = [
     (ERRORS_APP, Method::ErrorsApp),
     (AGENT_VERSIONS, Method::AgentVersions),
     (AGENT_UPDATE, Method::AgentUpdate),
+    (AGENT_SESSION_UPDATE, Method::AgentSessionUpdate),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -504,6 +507,8 @@ pub enum Action {
         id: u64,
         params: VersionsParams,
     },
+    /// `agent.session_update`: id, harnesses, whether to update them.
+    SessionUpdate(u64, Vec<Harness>, bool),
     /// Perform `op` on the skill stub off the connection and answer request `id` with its result (M3.A14).
     Skill {
         id: u64,
@@ -773,6 +778,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::GroupRemove => project(req, |p| ProjectOp::GroupRemove(p, caller(conn))),
         Method::WorktreeBranches => project(req, ProjectOp::WorktreeBranches),
         Method::WorktreeCreate | Method::WorktreeRemove | Method::AgentUpdate => long::on_request(method, conn, req),
+        Method::AgentSessionUpdate => long::session_update(req),
         Method::AgentVersions => match req.params::<VersionsParams>() {
             Ok(params) => Action::Versions { id: req.id, params },
             Err(err) => send(req.id, Err(err)),

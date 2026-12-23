@@ -12,7 +12,7 @@ use zookeepr_proto::update::Manual;
 
 use super::gate::Gate;
 use super::install::{self, Facts};
-use super::store::{RETRY_MS, SCHEMA, VersionsFile};
+use super::store::{RETRY_MS, SCHEMA, Updater, VersionsFile};
 use super::tail::{Tail, is_secret_name};
 use super::version::{self, Release};
 use super::{End, answer};
@@ -20,7 +20,7 @@ use crate::agent::harness::{Harness, Published, Setup, Updates};
 use crate::agent::hooks::Roots;
 use crate::agent::sys::Located;
 use crate::exec::cap::Capped;
-use crate::exec::tree::{self, Output, Pipe, Tree};
+use crate::exec::tree::{self, Note, Output, Pipe, Tree};
 use crate::ipc::platform;
 use crate::pty;
 use crate::store::{self, Writer, to_bytes};
@@ -166,6 +166,7 @@ pub fn version_of(located: &Located, place: &Place, stop: &AtomicBool) -> Option
         cwd: &place.home,
         timeout: VERSION_TIMEOUT,
         stop,
+        note: None,
     };
     let end = tree::run(&run, &output);
     let version = version::find(&lock(&text).text());
@@ -175,8 +176,14 @@ pub fn version_of(located: &Located, place: &Place, stop: &AtomicBool) -> Option
     version
 }
 
-/// Runs the updater of `found`; how it ended, and its last lines.
-pub fn run_updater(found: &Found, updates: &Updates, place: &Place, stop: &AtomicBool) -> (End, Vec<String>) {
+/// Runs the updater of `found`, `note`d while it runs; how it ended, and its last lines.
+pub fn run_updater(
+    found: &Found,
+    updates: &Updates,
+    place: &Place,
+    stop: &AtomicBool,
+    note: Note<'_>,
+) -> (End, Vec<String>) {
     let tail = Arc::new(Mutex::new(Tail::default()));
     let sink = Arc::clone(&tail);
     let output: Output = Arc::new(move |pipe, chunk| lock(&sink).push(pipe, chunk));
@@ -186,6 +193,7 @@ pub fn run_updater(found: &Found, updates: &Updates, place: &Place, stop: &Atomi
         cwd: &place.home,
         timeout: update_timeout(),
         stop,
+        note: Some(note),
     };
     let end = match tree::run(&run, &output) {
         Ok(tree::End::Exited(code)) => End::Exited(code),
@@ -224,17 +232,126 @@ pub struct Service {
     look_ms: AtomicU64,
 }
 
+impl Answers {
+    fn save(&self) -> Result<(), String> {
+        let Some(writer) = &self.writer else { return Ok(()) };
+        let bytes = to_bytes(&self.file).map_err(|err| err.to_string())?;
+        writer.commit(&bytes).map_err(|err| err.to_string())
+    }
+}
+
+/// An updater the core before this one left running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Left {
+    pub harness: Harness,
+    process: (u32, u64),
+    /// When it is stopped at the latest, Unix ms.
+    pub until_ms: u64,
+}
+
+impl Left {
+    pub fn runs(&self) -> bool {
+        platform::sys_session_runs(self.process)
+    }
+
+    pub fn end(&self) {
+        platform::sys_end_session(self.process);
+    }
+}
+
 impl Service {
-    /// Starts with the answers kept in `path`; `transport` is what asks for new ones, if this instance may.
-    pub fn attach(&self, env: &store::Env, path: &Path, transport: Option<Arc<dyn Transport>>) {
+    /// Starts with what is kept in `path`, before anything resumes.
+    pub fn open(&self, env: &store::Env, path: &Path) {
         let mut answers = lock(&self.answers);
-        answers.transport = transport;
         match store::load::<VersionsFile>(env, path, &SCHEMA) {
             Ok(loaded) => {
                 answers.file = loaded.value.unwrap_or_default();
                 answers.writer = Some(Writer::new(env.clone(), path));
             }
             Err(err) => tracing::warn!(%err, "starting without the last version answers; the file stays as it is"),
+        }
+    }
+
+    /// `transport` is what asks for new answers, if this instance may.
+    pub fn connect(&self, transport: Option<Arc<dyn Transport>>) {
+        lock(&self.answers).transport = transport;
+    }
+
+    /// The updaters the core before this one left running, which are still there; the others are forgotten.
+    pub fn left(&self) -> Vec<Left> {
+        let mut answers = lock(&self.answers);
+        if answers.file.updaters.is_empty() {
+            return Vec::new();
+        }
+        let boot = platform::sys_boot_facts().id;
+        let mut left = Vec::new();
+        answers.file.updaters.retain(|updater| {
+            let found = Harness::from_key(&updater.harness).map(|harness| Left {
+                harness,
+                process: (updater.pid, updater.start),
+                until_ms: updater.until_ms,
+            });
+            let found = found.filter(|found| updater.boot == boot && found.runs());
+            left.extend(found);
+            found.is_some()
+        });
+        if let Err(err) = answers.save() {
+            tracing::warn!(%err, "cannot forget an ended updater");
+        }
+        left
+    }
+
+    /// The updater of `harness` ended.
+    pub fn forget_updater(&self, harness: Harness) {
+        let mut answers = lock(&self.answers);
+        let before = answers.file.updaters.len();
+        answers.file.updaters.retain(|updater| updater.harness != harness.key());
+        if answers.file.updaters.len() != before
+            && let Err(err) = answers.save()
+        {
+            tracing::warn!(%err, "cannot forget an ended updater");
+        }
+    }
+
+    /// The updater of `harness` is about to run as process `pid`, at `now_ms`.
+    fn note_updater(&self, harness: Harness, pid: u32, now_ms: u64) -> Result<(), String> {
+        let (pid, start) = pty::sys_pid_start(pid).ok_or("its process cannot be read")?;
+        let limit = u64::try_from(update_timeout().as_millis()).unwrap_or(u64::MAX);
+        let mut answers = lock(&self.answers);
+        answers.file.updaters.retain(|updater| updater.harness != harness.key());
+        answers.file.updaters.push(Updater {
+            harness: harness.key().to_owned(),
+            pid,
+            start,
+            boot: platform::sys_boot_facts().id,
+            until_ms: now_ms.saturating_add(limit),
+        });
+        answers.save()
+    }
+
+    /// [`run_updater`] at `now_ms`, noted in `agent-versions.json` while it runs.
+    pub fn run(&self, found: &Found, updates: &Updates, place: &Place, now_ms: u64) -> (End, Vec<String>) {
+        let note = |pid| self.note_updater(found.harness, pid, now_ms);
+        let ended = run_updater(found, updates, place, &self.stop, &note);
+        self.forget_updater(found.harness);
+        ended
+    }
+
+    /// The installed and the published version of `harness` when it was last known to be outdated. Nothing is run and
+    /// nobody is asked.
+    pub fn outdated(&self, harness: Harness) -> Option<(Release, Release)> {
+        lock(&self.answers).file.outdated(harness.key())
+    }
+
+    /// The version of `found` was read.
+    pub fn note_installed(&self, found: &Found, version: Option<&Release>) {
+        let Some(published) = &found.published else { return };
+        let ours = version.filter(|_| found.manual.is_none());
+        let mut answers = lock(&self.answers);
+        if answers.file.installed(found.harness.key(), published, ours)
+            && let Err(err) = answers.save()
+        {
+            tracing::warn!(%err, "cannot save an installed version");
         }
     }
 
@@ -256,6 +373,7 @@ impl Service {
         };
         let found = look(harness, locate()?, roots, place, &self.stop);
         lock(&self.seen).insert(harness, found.clone());
+        self.note_installed(&found, found.version.as_ref());
         Some(found)
     }
 
@@ -302,11 +420,13 @@ impl Service {
         for ((harness, published), reply) in due.iter().zip(&replies) {
             answers.file.record(harness.key(), published, reply.as_ref(), now_ms);
         }
-        let Some(writer) = &answers.writer else { return };
-        let saved = to_bytes(&answers.file)
-            .map_err(|err| err.to_string())
-            .and_then(|bytes| writer.commit(&bytes).map_err(|err| err.to_string()));
-        if let Err(err) = saved {
+        for found in found.iter().filter(|found| !found.updating) {
+            if let Some(published) = &found.published {
+                let ours = found.version.as_ref().filter(|_| found.manual.is_none());
+                answers.file.installed(found.harness.key(), published, ours);
+            }
+        }
+        if let Err(err) = answers.save() {
             tracing::warn!(%err, "cannot save the version answers");
         }
     }

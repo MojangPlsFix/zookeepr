@@ -25,8 +25,10 @@ use zookeepr_vt::{Hooks, UnknownOsc};
 use super::report::Report;
 use super::spawn::Os;
 use super::{Facts, Host, Terminals, lock};
+use crate::agent::harness::Harness;
 use crate::ipc::platform;
 use crate::resume::osc7577::{self, Report as Reported};
+use crate::resume::plan;
 use crate::resume::program::{self, Identity, Proc, Programs};
 
 /// One terminal's resume state while its program runs.
@@ -44,6 +46,8 @@ pub(crate) struct Watch {
     /// changed; never taken with `programs` held (the sink takes the terminal's info, whose holder may be waiting
     /// for `programs`: a prompt's return checks the owners).
     thread: Mutex<Option<String>>,
+    /// The terminal ends to come back ([`Terminals::suspend`]): its records stay as they are.
+    frozen: AtomicBool,
 }
 
 /// Where a captured session id goes: the terminal's sink.
@@ -251,6 +255,7 @@ impl Watch {
             captures,
             sink: OnceLock::new(),
             thread: Mutex::new(None),
+            frozen: AtomicBool::new(false),
         })
     }
 
@@ -299,6 +304,9 @@ impl Watch {
         };
         {
             let mut programs = lock(&self.programs);
+            if self.frozen.load(Ordering::Acquire) {
+                return;
+            }
             let Some(report) = osc7577::authenticate(payload, &programs.token, now, Os::HOST) else {
                 return;
             };
@@ -352,6 +360,9 @@ impl Watch {
             .collect();
         let now = now_ms();
         let mut programs = lock(&self.programs);
+        if self.frozen.load(Ordering::Acquire) {
+            return None;
+        }
         let mut changed = false;
         for (owner, gone) in seen {
             changed |= programs.check_exit(owner, gone, now);
@@ -369,6 +380,22 @@ impl Watch {
             programs.rearmed = false;
             self.save(&mut programs);
         }
+    }
+
+    /// The terminal ends and comes back: what its records name now resumes, also when it had only just been resumed,
+    /// and neither a last report nor the owners' end changes them.
+    pub(super) fn freeze(&self) {
+        self.settle();
+        let _programs = lock(&self.programs);
+        self.frozen.store(true, Ordering::Release);
+    }
+
+    /// The program a loss would resume first, when there is one.
+    pub(super) fn told(&self) -> Option<Option<Harness>> {
+        let programs = lock(&self.programs);
+        let record = programs.choice()?;
+        let gone = record.reported_cwd.as_ref().is_some_and(|cwd| !Path::new(cwd).is_dir());
+        (!gone).then(|| plan::program_harness(&record.argv))
     }
 
     /// Removes the records file: the terminal ended and nothing resumes it.

@@ -128,6 +128,8 @@ struct Info {
     state: Option<TermState>,
     /// `terminal.close` removed it: its end publishes nothing.
     removed: bool,
+    /// Its program is being ended to come back later ([`Terminals::suspend`]): what it still reports changes nothing.
+    suspended: bool,
     /// When the session asked for its coalesced reports to be flushed.
     flush: Option<Instant>,
     /// The agent status (M3.A1), mirrored in the record.
@@ -456,6 +458,7 @@ impl Terminals {
             exit: None,
             state: None,
             removed: false,
+            suspended: false,
             flush: None,
             status,
             marks,

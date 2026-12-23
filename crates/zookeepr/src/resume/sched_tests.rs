@@ -561,3 +561,39 @@ fn postponing_one_shell_keeps_the_others_resuming() {
     sched.postpone(&id(1), 1_000, Lane::Shell);
     assert_eq!(sched.resuming(), ids(&[2, 1]));
 }
+
+/// Agents that wait for an update hold neither a slot nor a timer, still count as resuming, and come back in order, one
+/// whose retry is not due yet at its time.
+#[test]
+fn parked_agents_wait_without_a_timer_until_their_harness_is_free() {
+    use crate::agent::harness::Harness::{Claude, Omp};
+    let mut sched = Sched::new(1);
+    sched.queue([], ids(&[1, 2]));
+    assert_eq!(sched.due(0), ids(&[1]));
+    sched.park(&id(1), Claude, 0);
+    sched.park(&id(3), Omp, 0);
+    sched.park(&id(4), Claude, 9_000);
+    sched.park(&id(5), Claude, 0);
+    assert_eq!((sched.parked(Claude), sched.parked(Omp)), (3, 1));
+    assert_eq!(sched.resuming(), ids(&[2, 1, 3, 4, 5]));
+    assert_eq!(sched.due(SPACING_MS), ids(&[2]), "the slot is free");
+    sched.start(&id(2), Lane::Agent, SPACING_MS);
+    sched.started(&id(2));
+    sched.output(&id(2));
+    assert_eq!(
+        sched.wake(),
+        Some(SPACING_MS + retry::EARLY_MS),
+        "only the running one's"
+    );
+    sched.cancel(&id(5));
+    assert_eq!(sched.resuming(), ids(&[1, 3, 4]), "closed meanwhile");
+
+    sched.unpark(Claude, 5_000);
+    assert_eq!((sched.parked(Claude), sched.parked(Omp)), (0, 1));
+    assert_eq!(sched.due(5_000), ids(&[1]));
+    sched.start(&id(1), Lane::Agent, 5_000);
+    sched.output(&id(1));
+    assert!(sched.due(8_999).is_empty());
+    assert_eq!(sched.due(9_000), ids(&[4]), "its retry was not due before");
+    assert_eq!(sched.parked(Omp), 1);
+}

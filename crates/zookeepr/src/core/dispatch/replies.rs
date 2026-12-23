@@ -3,13 +3,13 @@
 
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TerminalRec, Worktree};
 use zookeepr_proto::msg::ActivateResult;
 use zookeepr_proto::msg::Response;
 use zookeepr_proto::notify::NotifyResult;
 
 use super::{DaemonInfo, Live, Snapshot, TestClockResult, response, to_value};
+use crate::core::info::Waiting;
 
 /// The `test.clock` answer for request `id` once the clock reads `now_ms`.
 pub fn clock_reply(id: u64, now_ms: u64) -> Response {
@@ -76,16 +76,9 @@ pub fn aged(list: &[Worktree], terminals: &[TerminalRec], now_ms: u64) -> Value 
     value
 }
 
-/// The `events.subscribe` answer for request `id` at registry `seq`, with the `live` state, the terminals
-/// waiting to be resumed of that moment and the cached `usage` readings.
-pub fn snapshot(
-    id: u64,
-    seq: u64,
-    info: &DaemonInfo,
-    live: Live,
-    resuming: &[TerminalId],
-    usage: Vec<Value>,
-) -> Response {
+/// The `events.subscribe` answer for request `id` at registry `seq`, with the `live` state, the sessions
+/// `waiting` to come back at that moment and the cached `usage` readings.
+pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo, live: Live, waiting: &Waiting, usage: Vec<Value>) -> Response {
     let snapshot = Snapshot {
         seq,
         projects: Vec::new(),
@@ -93,7 +86,7 @@ pub fn snapshot(
         terminals: Vec::new(),
         agents: Vec::new(),
         usage,
-        core: info.core_event(live, resuming),
+        core: info.core_event(live, waiting),
     };
     response(id, to_value(&snapshot))
 }
@@ -101,6 +94,7 @@ pub fn snapshot(
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use zookeepr_proto::ids::TerminalId;
     use zookeepr_proto::model::{Creator, EnvPath, GitStatus, TermState};
 
     use super::*;

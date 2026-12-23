@@ -66,6 +66,7 @@ fn core(safe_mode: bool, resuming: &[&str]) -> Item {
             resuming: resuming.iter().map(|t| t.parse().expect("terminal id")).collect(),
             persistence: Persistence::Durable,
             warnings: Vec::new(),
+            updates: Vec::new(),
         }),
     }))
 }

@@ -4,6 +4,8 @@
 
 pub mod gate;
 pub mod install;
+pub mod rounds;
+pub mod sessions;
 pub mod store;
 pub mod sys;
 pub mod tail;
@@ -106,8 +108,13 @@ fn in_front(harness: Harness, foreground: Option<&str>) -> bool {
 
 /// The terminals an agent of `harness` runs in: agent terminals, and shells the user typed it into, known by the
 /// status it reports, by its program's name, or by the session its hook reported (`reported`) while something is in
-/// front of the shell.
-pub fn running(harness: Harness, terminals: &[TerminalInfo], reported: &dyn Fn(&TerminalId) -> bool) -> Vec<RunningIn> {
+/// front of the shell. Each as `describe` tells it ([`sessions::session`]).
+pub fn running(
+    harness: Harness,
+    terminals: &[TerminalInfo],
+    reported: &dyn Fn(&TerminalId) -> bool,
+    describe: &dyn Fn(&TerminalInfo) -> RunningIn,
+) -> Vec<RunningIn> {
     terminals
         .iter()
         .filter(|info| info.running)
@@ -116,10 +123,7 @@ pub fn running(harness: Harness, terminals: &[TerminalInfo], reported: &dyn Fn(&
                 || in_front(harness, info.foreground.as_deref())
                 || (info.foreground.is_some() && reported(&info.id))
         })
-        .map(|info| RunningIn {
-            terminal: info.id.clone(),
-            title: info.title.clone(),
-        })
+        .map(describe)
         .collect()
 }
 
@@ -130,7 +134,7 @@ pub fn still_running(harness: Harness, terminals: &[RunningIn]) -> ErrorBody {
         ErrorCode::Busy,
         format!("{} runs in {}", harness.name(), ids.join(", ")),
     )
-    .with_hint("quit these agents first: an update replaces files they load while they run")
+    .with_hint("quit them first, or update on the Agents page, which ends them and brings them back")
 }
 
 /// How an updater's run ended.

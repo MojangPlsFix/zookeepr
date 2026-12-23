@@ -21,6 +21,43 @@ pub fn sys_spawn_tree(command: &mut Command) -> io::Result<(Child, ProcessTree)>
     Ok((child, tree))
 }
 
+/// `argv` as a program that starts only once a line reaches its input, and ends without starting when that closes first:
+/// what waits for the note that it runs is never left running without one. Its process id stays the same.
+pub fn sys_gated(argv: &[String]) -> Option<Vec<String>> {
+    let gate = "read -r _ && exec \"$0\" \"$@\" </dev/null";
+    Some(
+        ["/bin/sh", "-c", gate]
+            .map(str::to_owned)
+            .into_iter()
+            .chain(argv.iter().cloned())
+            .collect(),
+    )
+}
+
+/// Whether anything still runs of the session that `pid`, started at `start`, leads or led. While it does, no other
+/// process gets that id.
+pub fn sys_session_runs((pid, start): (u32, u64)) -> bool {
+    if crate::pty::sys_pid_start(pid).is_some_and(|now| now != (pid, start)) {
+        return false;
+    }
+    let Some(leader) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return false;
+    };
+    let alive = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| runs_in(&stat, leader.as_raw_nonzero().get()));
+    alive || !members(leader).is_empty()
+}
+
+/// Ends the session that `pid`, started at `start`, leads. One whose leader is gone is left alone: nothing proves that it
+/// is still the same.
+pub fn sys_end_session((pid, start): (u32, u64)) {
+    if crate::pty::sys_pid_start(pid) == Some((pid, start))
+        && let Some(leader) = i32::try_from(pid).ok().and_then(Pid::from_raw)
+    {
+        ProcessTree(leader).end();
+    }
+}
+
 impl ProcessTree {
     /// Whether the program itself ended. It is not reaped: its id, which names the session, stays reserved.
     pub fn exited(&self, _child: &mut Child) -> io::Result<bool> {

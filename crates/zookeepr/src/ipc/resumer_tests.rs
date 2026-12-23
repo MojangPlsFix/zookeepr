@@ -46,7 +46,7 @@ fn claimant(n: u32, dir: &str, since_ms: u64) -> TerminalRec {
 }
 
 /// A daemon whose workspace, on `fs`, holds `terminals`.
-fn daemon(fs: &Arc<MemFs>, terminals: Vec<TerminalRec>) -> Shared {
+fn daemon(fs: &Arc<MemFs>, terminals: Vec<TerminalRec>) -> Arc<Shared> {
     let info = DaemonInfo {
         proto: 1,
         build: "test".to_owned(),
@@ -78,7 +78,7 @@ fn daemon(fs: &Arc<MemFs>, terminals: Vec<TerminalRec>) -> Shared {
     let ids: Box<dyn FnMut() -> u32 + Send> = Box::new(|| 7);
     let (service, _) = Service::open(env, file, EnvId::Native, false, ids).expect("opened");
     *shared.projects.lock() = Some(service);
-    shared
+    Arc::new(shared)
 }
 
 /// An adopted agent that had quit cleanly asks for its shell before the start's plan is made: the plan keeps it.
@@ -100,12 +100,12 @@ fn a_failed_plan_write_changes_nothing_and_one_session_resumes_once() {
     let shared = daemon(&fs, lost.clone());
 
     fs.err_at_op(fs.ops());
-    let failed = shared.resumer.begin(&shared, Gate::Resume, false);
+    let failed = shared.resumer.begin(&shared, Gate::Resume, By::Start);
     assert_eq!(failed.map_err(|err| err.code), Err(ErrorCode::Internal));
     assert_eq!(shared.projects.terminals(), lost, "nothing cleared, nothing queued");
     assert!(lock(&shared.resumer.sched).resuming().is_empty(), "nothing launches");
 
-    let queued = shared.resumer.begin(&shared, Gate::Resume, false).expect("planned");
+    let queued = shared.resumer.begin(&shared, Gate::Resume, By::Start).expect("planned");
     assert_eq!(queued.len(), 2);
     let records = shared.projects.terminals();
     let commands: Vec<bool> = records

@@ -7,6 +7,8 @@
 //!   still running, so the wait ends in `timeout` once the daemon clock passes its bound (E2E-07, AC-WTREE-21).
 //! - `resume.spawn` blocks a resume launch after its plan, right before it starts the program (it already counts
 //!   as starting), so a user stop, a close or `restart_if_idle` lands while the launch is under way.
+//! - `agent.session_update` blocks an update with open sessions once those were told to end, before it waits for them and
+//!   runs the updater, so a kill of the core lands in between.
 //! - `agent.wait` blocks an `agent wait` once it watches its agents and before it first looks at what changed, so
 //!   changes that are over before it looks (a short blocked spell, an exit and a resume) land meanwhile.
 //! - `usage.fetch` blocks the answer of the usage fixture transport (`usage::fixture_sys`) to a logged request, so
@@ -39,6 +41,8 @@ pub const WORKTREE_CREATE: &str = "worktree.create";
 pub const REMOVE_WAIT_EXIT: &str = "worktree.remove.wait_exit";
 #[cfg(feature = "test-hooks")]
 pub const RESUME_SPAWN: &str = "resume.spawn";
+#[cfg(feature = "test-hooks")]
+pub const SESSION_UPDATE: &str = "agent.session_update";
 #[cfg(feature = "test-hooks")]
 pub const AGENT_WAIT: &str = "agent.wait";
 #[cfg(feature = "test-hooks")]
@@ -126,6 +130,12 @@ impl Holds {
     pub fn before_resume_launch(&self) {
         #[cfg(feature = "test-hooks")]
         self.wait(RESUME_SPAWN);
+    }
+
+    /// An update with open sessions waits here once they were told to end.
+    pub fn before_session_update(&self) {
+        #[cfg(feature = "test-hooks")]
+        self.wait(SESSION_UPDATE);
     }
 
     /// An `agent wait` waits here once it watches its agents.

@@ -110,6 +110,12 @@ pub struct Reported {
     pub owner_cwd: Option<String>,
 }
 
+/// The harness a reported command starts, by its program's name.
+pub fn program_harness(argv: &[String]) -> Option<Harness> {
+    let name = argv.first()?.rsplit(['/', '\\']).next().unwrap_or_default();
+    Harness::from_key(name.strip_suffix(".exe").unwrap_or(name))
+}
+
 /// The [`Respawn::Reported`] of `rec`, if its program reported one in the terminal's last run: in the reported cwd
 /// (none when it is gone), else the owner's, else the first of `fallback` that is a dir, else home.
 ///
@@ -128,11 +134,10 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
             None => first_dir(world, fallback),
         },
     };
-    let name = reported.argv.first()?.rsplit(['/', '\\']).next().unwrap_or_default();
-    let name = name.strip_suffix(".exe").unwrap_or(name);
+    reported.argv.first()?;
     Some(Respawn::Reported {
         owner: reported.owner,
-        harness: Harness::from_key(name),
+        harness: program_harness(&reported.argv),
         argv: reported.argv,
         cwd,
         in_shell,
@@ -269,6 +274,8 @@ pub struct Plan {
     pub shells: Vec<TerminalId>,
     /// Agents, and shells with a hand-typed agent, most recently active first.
     pub agents: Vec<TerminalId>,
+    /// The harness each of `agents` starts, when it is a known one.
+    pub harnesses: Vec<(TerminalId, Harness)>,
     /// Shells whose hand-typed agent is dropped before they resume (they are among `shells`): it does not resume
     /// (see [`decide`]), or a more recently active shell resumes the same session.
     pub forget: Vec<TerminalId>,
@@ -362,7 +369,7 @@ pub fn guess_taken(records: &[TerminalRec], rec: &TerminalRec) -> bool {
 /// a running or queued guess.
 pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &dyn World) -> Plan {
     let mut plan = Plan::default();
-    let mut agents: Vec<(&TerminalRec, Option<String>)> = Vec::new();
+    let mut agents: Vec<(&TerminalRec, Option<Harness>, Option<String>)> = Vec::new();
     for rec in records.iter().filter(|rec| resumable(rec, with_safe_mode)) {
         let decision = match gate {
             Gate::SafeMode => Decision::Stop(SAFE_MODE),
@@ -371,9 +378,8 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         };
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
-            Decision::Respawn(Respawn::Typed { cwd, .. }) => agents.push((rec, Some(cwd))),
-            Decision::Respawn(Respawn::Reported { .. }) => agents.push((rec, None)),
-            Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, None)),
+            Decision::Respawn(Respawn::Typed { harness, cwd, .. }) => agents.push((rec, Some(harness), Some(cwd))),
+            Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, respawn.harness(), None)),
             Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.is_some() => {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
@@ -381,10 +387,10 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
             Decision::Respawn(_) => plan.shells.push(rec.id.clone()),
         }
     }
-    agents.sort_by_key(|(rec, _)| std::cmp::Reverse(rec.status.since_ms));
+    agents.sort_by_key(|(rec, ..)| std::cmp::Reverse(rec.status.since_ms));
     let mut sessions: Vec<TypedKey> = Vec::new();
     let mut kept = Vec::new();
-    for (rec, cwd) in agents {
+    for (rec, harness, cwd) in agents {
         match cwd.and_then(|cwd| typed_key(rec, cwd)) {
             Some(key) if sessions.contains(&key) => {
                 plan.shells.push(rec.id.clone());
@@ -392,7 +398,7 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
             }
             key => {
                 sessions.extend(key);
-                kept.push(rec);
+                kept.push((rec, harness));
             }
         }
     }
@@ -402,7 +408,7 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         .filter(|rec| active(rec))
         .filter_map(guess_scope)
         .collect();
-    for rec in agents {
+    for (rec, harness) in agents {
         if let Some(scope) = guess_scope(rec) {
             if guessed.contains(&scope) {
                 plan.stops.push((rec.id.clone(), SESSION_AMBIGUOUS));
@@ -411,6 +417,7 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
             guessed.push(scope);
         }
         plan.agents.push(rec.id.clone());
+        plan.harnesses.extend(harness.map(|harness| (rec.id.clone(), harness)));
     }
     plan
 }
