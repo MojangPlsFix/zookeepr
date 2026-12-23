@@ -32,7 +32,9 @@ use crate::harness::{
     spec::Rgb,
 };
 
+mod find;
 mod glyphs;
+mod links;
 mod memory;
 mod output;
 mod paste;
@@ -72,7 +74,7 @@ struct Host {
 }
 
 impl Render for Host {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let propagated = self.propagated.clone();
         div()
             .size_full()
@@ -80,6 +82,10 @@ impl Render for Host {
             .flex()
             .flex_row()
             .track_focus(&self.focus)
+            // As the root does it.
+            .on_modifiers_changed(cx.listener(|this, event, window, cx| {
+                this.views[0].update(cx, |v, cx| v.modifiers_changed(event, window, cx));
+            }))
             .on_key_down(move |event, _, _| {
                 propagated
                     .borrow_mut()
@@ -249,7 +255,7 @@ impl Term {
         point(o.x + px(w * (col as f32 + 0.5)), o.y + px(h * (row as f32 + 0.5)))
     }
 
-    fn dispatch(&mut self, event: PlatformInput) {
+    pub fn dispatch(&mut self, event: PlatformInput) {
         self.driver
             .cx
             .update_window(self.driver.window, |_, window, cx| {

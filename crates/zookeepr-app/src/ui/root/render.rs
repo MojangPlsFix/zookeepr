@@ -441,6 +441,7 @@ impl RootView {
         let root = div()
             .id("window.root")
             .track_focus(&self.focus)
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
             .on_key_down(cx.listener(Self::key_down))

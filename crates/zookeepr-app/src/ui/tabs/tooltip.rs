@@ -33,6 +33,17 @@ pub(super) fn tab_tooltip(tip: Tooltip, cx: &mut App) -> AnyView {
     cx.new(|_| StripTooltip(tip, Some(TOOLTIP_MAX_WIDTH))).into()
 }
 
+/// An address in the terminal's tooltip, wrapped like a tab's.
+pub(crate) fn address_tooltip(address: String, cx: &mut App) -> AnyView {
+    tab_tooltip(
+        Tooltip {
+            title: address,
+            note: None,
+        },
+        cx,
+    )
+}
+
 /// The hover surface; the second field is the width its text wraps at.
 pub(super) struct StripTooltip(pub(super) Tooltip, pub(super) Option<f32>);
 

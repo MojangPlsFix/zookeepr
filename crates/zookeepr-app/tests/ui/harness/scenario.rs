@@ -47,8 +47,8 @@ pub struct Fixture {
     pub step: Vec<FixtureStep>,
 }
 
-/// One `[[step]]`: the chord bound to an action, literal keys, typed text, a click at an element, or an app
-/// action dispatched directly, on a fixture row (`dispatch` + `target`, FIXTURES §1).
+/// One `[[step]]`: the chord bound to an action, literal keys, typed text, a click at an element, Ctrl held
+/// over a terminal cell, or an app action dispatched directly, on a fixture row (`dispatch` + `target`, FIXTURES §1).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FixtureStep {
@@ -60,6 +60,9 @@ pub struct FixtureStep {
     pub text: Option<String>,
     #[serde(default)]
     pub click: Option<String>,
+    /// Column and row of the visible terminal the pointer rests on while Ctrl is held.
+    #[serde(default)]
+    pub ctrl_hover: Option<[u16; 2]>,
     #[serde(default)]
     pub dispatch: Option<String>,
     /// The fixture id (`p_*`, `w_*`, `g_*`) a `dispatch` acts on.
@@ -106,6 +109,9 @@ impl FixtureStep {
         }
         if let Some(id) = &self.click {
             driver.click(&ui_id_of(id, base));
+        }
+        if let Some([col, row]) = self.ctrl_hover {
+            driver.ctrl_hover(col, row);
         }
         if let Some(action) = &self.action {
             let chord = Spec::get().raw["keys"][action.as_str()]

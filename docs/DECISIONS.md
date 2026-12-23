@@ -124,8 +124,6 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 ## Deferred past v1 (scope discipline)
 
 These are out of v1 so the core stays small. Each can come back as a separate decision:
-- Terminal scrollback search.
-- Plain-URL detection and link opening (OSC 8 links are still parsed, but there is no click action).
 - Debug overlay.
 - Bare-repository worktree layouts.
 - Navigation history (`nav.back`).
@@ -1517,6 +1515,40 @@ settings now?").
 
 **A line between the usage and the buttons below it** (user, 2026-12-23): the usage tells something, the gear, the update and
 the errors are pressed. It stands in the space that was there, so nothing moves.
+
+## Links and find in the terminal (user, 2026-12-23)
+
+The user moved both into alpha 4 (user, 2026-12-23); they leave "Deferred past v1". Acceptance: AC-TERM-14 to 20.
+
+**Ctrl+click opens a link** (user, 2026-12-22): "Holding Ctrl over an address underlines it, a click opens it in the
+browser: OSC 8 links and plain URLs, also across wrapped rows, `http` and `https` only." Whatever program runs, also one
+that has the mouse, and a link whose text shows another address tells its target first (user, 2026-12-23).
+
+- **What tells its address** (agent, 2026-12-23): every OSC 8 link whose text is not its address, `PR #212` as well as
+  `https://good.example`. Guessing which text looks like an address would be the hole. Such a link opens only once a frame
+  showed the address; a click that comes before opens nothing, and the next one does.
+- **Ctrl alone** (agent, 2026-12-23). Shift selects over a program that has the mouse, and AltGr is Ctrl+Alt on Windows.
+  The program gets every click that is not on a link.
+- **What does not open** (agent, 2026-12-23): another scheme, also when the text of that link shows an `https` address; an
+  address with a quote, a backslash, white space or a hidden character; one over 4096 bytes. The browser gets the address
+  as one argument through the way the error page's report opens, never through a shell.
+- **Rows a program broke by itself are not joined** (agent, 2026-12-23), only soft-wrapped ones: joining by guess could open
+  an address nobody wrote. Where the program sets OSC 8, every piece carries the whole address.
+
+**Find in the terminal** (user, 2026-12-22): one line over the terminal steps through matches in the screen and the history.
+Large histories never block typing; a full-screen program has no history, so its screen is searched and the line says so
+(user, 2026-12-23).
+
+- **`Ctrl+Shift+S`, for search** (agent, 2026-12-23; extends D29). `Ctrl+Shift+F` filters the projects and stays. Of the free
+  letters `U` starts Unicode entry in Linux input methods. A program loses only `Ctrl+Shift+S`, which older encodings
+  cannot tell from `Ctrl+S`; `Ctrl+S` stays its own. Rebindable, and in the palette as `Find in terminal`.
+- **Typing marks, Enter moves** (agent, 2026-12-23). `Enter` goes up to older output, where a search from the prompt looks;
+  `Shift+Enter` comes back. The count starts at the newest match.
+- **The line covers a corner, not a row of its own** (agent, 2026-12-23): taking a row would resize the program, and agents
+  redraw everything then. At the very top of the history a match under that corner stays covered until the line closes.
+- **libghostty's search, owned by the terminal it searches** (agent, 2026-12-23), so it cannot outlive it. One page of rows
+  is read per turn; at 50,000 matches it stops and the count ends in `+`, since every frame with new output checks every
+  match found. It compares bytes: `a` finds `A`, but `ü` does not find `Ü`.
 
 ## Agents are updated before their sessions come back (user decisions, 2026-12-22 and 2026-12-23)
 

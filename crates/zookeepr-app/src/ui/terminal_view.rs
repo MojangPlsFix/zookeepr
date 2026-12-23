@@ -2,8 +2,8 @@
 //!
 //! Derived from herdr-app src/terminal.rs (`TerminalView`: `ingest`/`output_turn`, `key_down`, `mouse`, `scroll`,
 //! `select`, `copy`, `paste`, the `EntityInputHandler` impl), Apache-2.0; modified: the mirror is fed by a
-//! [`ByteSource`] and input goes to an [`InputSink`] (the daemon attach stream arrives with M1.U12); no links, search,
-//! inline images, context menu or copy-on-select; every decision lives in `vm/terminal_input.rs` and, for paste,
+//! [`ByteSource`] and input goes to an [`InputSink`] (the daemon attach stream arrives with M1.U12); links and find are
+//! our own (`terminal_view/links.rs`, `find.rs`); no inline images, context menu or copy-on-select; every decision lives in `vm/terminal_input.rs` and, for paste,
 //! image paste and dropped files (`terminal_view/paste.rs`), `vm/paste.rs`.
 //!
 //! The view owns a local `zookeepr_vt` mirror. Output is fed in turns of at most `motion.drain_pacing_ms` (6 ms),
@@ -28,7 +28,8 @@ use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll, time::Instant};
 use gpui::{
     App, Context, ElementInputHandler, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
-    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
+    ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use zookeepr_vt::{
     Error, Hooks, Terminal,
@@ -61,7 +62,9 @@ enum HeldKey {
     Release(Keystroke),
 }
 
+mod find;
 mod ime;
+mod links;
 mod mouse;
 mod paint;
 mod paste;
@@ -79,6 +82,8 @@ pub enum TerminalEvent {
     PasteImage(ClipImage),
     /// A paste refused for a reason to show (a dropped file another distro holds).
     PasteNotice(String),
+    /// A click with Ctrl on this `http` or `https` address: the host opens it in the browser.
+    OpenLink(String),
     /// `Ctrl+wheel`: this many terminal zoom steps (positive zooms in); the host owns the level.
     Zoom(i32),
 }
@@ -121,6 +126,13 @@ pub struct TerminalView {
     wheel: f32,
     /// `Ctrl+wheel` notches not yet a zoom step.
     zoom_wheel: WheelZoom,
+    /// The pointer and the link under it while Ctrl is held.
+    pointer: Option<links::Pointer>,
+    /// A link pressed with Ctrl: its address, or `None` for the later presses of a double click.
+    link_press: Option<Option<String>>,
+    /// The open find line, and how many of the top rows it covers.
+    find: Option<find::FindLine>,
+    find_covers: u64,
     /// IME preedit text.
     marked: Option<String>,
     /// The last press was a dead key ([`terminal_input::press_kind`]).
@@ -279,6 +291,10 @@ impl TerminalView {
             held: Vec::new(),
             wheel: 0.0,
             zoom_wheel: WheelZoom::default(),
+            pointer: None,
+            link_press: None,
+            find: None,
+            find_covers: 0,
             marked: None,
             dead: false,
             paste_key_down: false,
@@ -307,6 +323,7 @@ impl TerminalView {
         self.drag = None;
         self.held.clear();
         self.wheel = 0.0;
+        self.link_press = None;
         self.invalidate_render();
         self.input_hold.hold();
         cx.notify();
@@ -331,6 +348,7 @@ impl TerminalView {
                 HeldInput::Text(text) => report(self.send_typed(text.as_bytes(), cx)),
             }
         }
+        self.find_text(cx);
         cx.notify();
     }
 
@@ -487,6 +505,10 @@ impl TerminalView {
 
     fn focus_changed(&mut self, event: FocusEvent, cx: &mut Context<Self>) {
         report(self.send_focus(event));
+        if event == FocusEvent::Lost {
+            // Another window may have it now, and Ctrl goes up there.
+            self.leave_link(cx);
+        }
         cx.notify();
     }
 
@@ -679,10 +701,12 @@ impl Focusable for TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let focus = self.focus.clone();
-        div()
+        self.refresh_link(cx);
+        self.refresh_find(cx);
+        let screen = div()
             .id("term.view")
             .key_context("Terminal")
             .track_focus(&self.focus)
@@ -698,6 +722,14 @@ impl Render for TerminalView {
             .on_mouse_up(GpuiButton::Middle, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::scroll))
+            .when(self.pointer.is_some(), |d| {
+                d.on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    if !over {
+                        this.leave_link(cx);
+                    }
+                }))
+            })
+            .when(self.on_link(), |d| d.cursor_pointer())
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 window.focus(&this.focus, cx);
                 this.drop_paths(paths, cx);
@@ -711,6 +743,13 @@ impl Render for TerminalView {
                     },
                 )
                 .size_full(),
-            )
+            );
+        // The find line is beside the screen, not in it: its keys never reach the terminal's.
+        div()
+            .relative()
+            .size_full()
+            .child(screen)
+            .children(self.find_line(window, cx))
+            .children(self.link_tip())
     }
 }

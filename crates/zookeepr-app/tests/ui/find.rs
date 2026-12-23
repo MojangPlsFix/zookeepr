@@ -1,0 +1,66 @@
+//! Find and links through the real root: the chord, the palette, what the core gets, and the pictures (AC-TERM-14 to
+//! AC-TERM-20).
+
+use crate::conn::{App, Home};
+use crate::harness::{Scenario, case, fake_core};
+
+fn count(app: &mut App) -> Option<String> {
+    app.driver.capture();
+    app.read(|r, cx| {
+        let view = r
+            .active_tab()
+            .and_then(|id| r.terminal_view(id))
+            .expect("a visible terminal");
+        view.read(cx).find_count().map(str::to_owned)
+    })
+}
+
+/// AC-TERM-17 through the root and a real core: the chord and the palette open the line, its keys stay the app's, and
+/// after Escape the shell gets them again. Over the settings page the chord opens nothing.
+#[test]
+fn ac_term_17_the_chord_and_the_palette_open_the_line() {
+    let mut home = Home::new();
+    let mut app = App::open_with_config(&home, Some(fake_core::config(Vec::new())));
+    app.connected(&mut home);
+    // The shells echo what is typed as they like, so the text sought is one only the output has.
+    app.new_tab_and_run("echo needle$((1+1))x; echo end", "end");
+    app.driver.keys("ctrl-shift-s");
+    app.driver.type_text("needle2x");
+    assert_eq!(count(&mut app).as_deref(), Some("1 match"));
+    app.driver.keys("enter");
+    assert_eq!(count(&mut app).as_deref(), Some("1 of 1"));
+    app.driver.keys("escape");
+    assert_eq!(count(&mut app), None);
+    app.driver.type_text("echo back").keys("enter");
+    app.wait("the shell's answer", |a| {
+        a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "back"))
+    });
+
+    app.driver.keys("ctrl-shift-p");
+    app.driver.type_text("find in terminal").keys("enter");
+    assert_eq!(count(&mut app).as_deref(), Some(""));
+    app.driver.type_text("needle2x");
+    assert_eq!(count(&mut app).as_deref(), Some("1 match"));
+    app.driver.keys("escape");
+
+    app.driver.capture();
+    app.driver.click("rail.config");
+    app.driver.keys("ctrl-shift-s");
+    assert_eq!(count(&mut app), None);
+}
+
+fn golden(name: &str, ac: &str, scenario: &'static str) {
+    case(name, Some(ac), scenario, "golden", || {
+        Scenario::new(scenario).render().golden();
+    });
+}
+
+#[test]
+fn ac_term_16_golden_s_link() {
+    golden("ac_term_16_golden_s_link", "AC-TERM-16", "s-link");
+}
+
+#[test]
+fn ac_term_20_golden_s_find() {
+    golden("ac_term_20_golden_s_find", "AC-TERM-20", "s-find");
+}

@@ -1,0 +1,16 @@
+# docs/ui/FIXTURES.md `s-find`: the find line over the terminal, one step into its matches.
+id = "s-find"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+action = "edit.find"
+
+[[step]]
+type = "px"
+
+[[step]]
+keys = "enter enter"

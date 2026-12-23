@@ -1,0 +1,200 @@
+//! Find in the terminal (AC-TERM-17 to 19): the line over the terminal, its marks, steps and focus.
+
+use zookeepr_app::ui::theme;
+use zookeepr_vt::text::Scrollbar;
+
+use super::{Term, cells, is, open, rgb};
+use crate::harness::{Backend, case};
+
+fn numbered(n: usize) -> String {
+    (1..=n).map(|i| format!("line {i}\r\n")).collect()
+}
+
+fn open_find(t: &mut Term) {
+    t.ime(|v, window, cx| v.open_find(window, cx));
+    t.driver.capture();
+}
+
+/// The count as the last frame showed it.
+fn count(t: &mut Term) -> Option<String> {
+    t.driver.capture();
+    t.update(|v, _| v.find_count().map(str::to_owned))
+}
+
+fn offset(t: &mut Term) -> u64 {
+    let bar: Scrollbar = t.update(|v, _| v.scrollbar().expect("scrollbar"));
+    bar.offset
+}
+
+/// Cell `col` of `row` has the fill of a mark, or not, seen at its bottom left corner inside an outline. A backend without
+/// pixels (Windows' CI) checks the rest of a test.
+fn marked(t: &mut Term, col: usize, row: usize, want: bool) {
+    let shot = t.driver.capture();
+    if Backend::selected().has_pixels() {
+        let (x, _, _, y) = cells(t, &shot, (col, col + 1), row);
+        let fill = is(&shot, x + 1, y - 2, rgb(theme::INPUT_SELECTION));
+        assert_eq!(fill, want, "row {row}, cell {col}");
+    }
+}
+
+/// AC-TERM-17: typing marks the matches and says how many, Enter goes to older ones and Shift+Enter back, Escape closes
+/// the line and gives the terminal its focus back. No key of the line reaches the program.
+#[test]
+fn ac_term_17_find_marks_counts_steps_and_closes() {
+    case(
+        "ac_term_17_find_marks_counts_steps_and_closes",
+        Some("AC-TERM-17"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed(&numbered(100));
+            let bottom = offset(&mut t);
+            assert_eq!(count(&mut t), None);
+            open_find(&mut t);
+            assert_eq!(count(&mut t).as_deref(), Some(""));
+            t.driver.type_text("LINE 9");
+            assert_eq!(count(&mut t).as_deref(), Some("11 matches"));
+            assert_eq!(offset(&mut t), bottom, "typing does not scroll");
+            // The row above the empty last one is line 100, the one above that line 99.
+            let rows = usize::from(t.update(|v, _| v.grid().1));
+            for (col, row, want) in [
+                (0, rows - 3, true),
+                (5, rows - 3, true),
+                (6, rows - 3, false),
+                (0, rows - 2, false),
+            ] {
+                marked(&mut t, col, row, want);
+            }
+
+            t.driver.keys("enter");
+            assert_eq!(count(&mut t).as_deref(), Some("1 of 11"));
+            t.driver.keys("shift-enter");
+            assert_eq!(count(&mut t).as_deref(), Some("11 of 11"));
+            // Line 9 is row 8 of the scrollback: in view now, away from the line over the terminal.
+            assert!((1..8).contains(&offset(&mut t)), "{}", offset(&mut t));
+            t.driver.keys("enter");
+            assert_eq!(count(&mut t).as_deref(), Some("1 of 11"));
+
+            t.driver.type_text("x");
+            assert_eq!(count(&mut t).as_deref(), Some("No matches"));
+            open_find(&mut t);
+            t.driver.type_text("line 9");
+            assert_eq!(count(&mut t).as_deref(), Some("11 matches"));
+            assert!(t.take_sent().is_empty(), "the program got a key of the line");
+
+            t.driver.keys("escape");
+            assert_eq!(count(&mut t), None);
+            marked(&mut t, 0, 3, false);
+            assert!(t.take_sent().is_empty());
+            t.driver.keys("a escape");
+            assert_eq!(t.take_sent(), [b"a".to_vec(), b"\x1b".to_vec()]);
+        },
+    );
+}
+
+/// AC-TERM-17: a click in the terminal gives it the keys while the line stays; the action goes back into the line with
+/// its text selected.
+#[test]
+fn ac_term_17_the_terminal_takes_the_focus_beside_an_open_line() {
+    case(
+        "ac_term_17_the_terminal_takes_the_focus_beside_an_open_line",
+        Some("AC-TERM-17"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed(&numbered(3));
+            open_find(&mut t);
+            t.driver.type_text("line");
+            t.click(gpui::MouseButton::Left, 2, 6, 1);
+            t.driver.keys("escape b");
+            assert_eq!(t.take_sent(), [b"\x1b".to_vec(), b"b".to_vec()]);
+            assert_eq!(count(&mut t).as_deref(), Some("3 matches"));
+            // A press on the line is not one in the terminal behind it.
+            t.driver.click("term.find.count");
+            t.driver.keys("c");
+            assert_eq!(t.take_sent(), [b"c".to_vec()]);
+            open_find(&mut t);
+            t.driver.type_text("2");
+            assert_eq!(count(&mut t).as_deref(), Some("1 match"));
+            assert!(t.take_sent().is_empty());
+        },
+    );
+}
+
+/// AC-TERM-18: a full scrollback is read in turns with input between them, steps wait for it, and the marks follow new
+/// output, a hidden view and a new mirror.
+#[test]
+fn ac_term_18_a_search_reads_in_turns_and_follows_the_output() {
+    case(
+        "ac_term_18_a_search_reads_in_turns_and_follows_the_output",
+        Some("AC-TERM-18"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed(&numbered(9_000));
+            open_find(&mut t);
+            // Two keys with no turn between them: the step waits until all of it is read.
+            let view = t.view.clone();
+            for key in ["l", "shift-enter"] {
+                t.driver
+                    .cx
+                    .update_window(t.driver.window, |_, window, cx| {
+                        window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("a key"), cx);
+                    })
+                    .expect("dispatch");
+            }
+            let first = t.driver.cx.update(|cx| view.read(cx).find_count().map(str::to_owned));
+            let first = first.expect("the line is open");
+            let found: usize = first.split(' ').next().and_then(|n| n.parse().ok()).expect("a count");
+            assert!(
+                (1..2_000).contains(&found),
+                "{first}: a page or two before any turn ran"
+            );
+            t.driver.cx.run_until_parked();
+            assert_eq!(count(&mut t).as_deref(), Some("9000 of 9000"), "the oldest one");
+            t.feed("line 9001\r\n");
+            assert_eq!(count(&mut t).as_deref(), Some("9001 of 9001"));
+
+            t.update(|v, cx| v.set_visible(false, cx));
+            t.feed("line 9002\r\n");
+            t.update(|v, cx| v.set_visible(true, cx));
+            assert_eq!(count(&mut t).as_deref(), Some("9002 matches"));
+
+            t.update(|v, cx| v.begin_paint(40, 10, cx).expect("begin paint"));
+            t.feed("line a\r\nline b\r\n");
+            t.update(|v, cx| v.end_paint(cx));
+            assert_eq!(count(&mut t).as_deref(), Some("2 matches"));
+        },
+    );
+}
+
+/// AC-TERM-19: over a full-screen program, which has no history, the line finds in the screen only and says so.
+#[test]
+fn ac_term_19_a_full_screen_program_is_searched_on_its_screen() {
+    case(
+        "ac_term_19_a_full_screen_program_is_searched_on_its_screen",
+        Some("AC-TERM-19"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed(&numbered(50));
+            t.feed("\x1b[?1049h\x1b[Hone line");
+            open_find(&mut t);
+            let shown = |t: &mut Term| {
+                t.driver.capture();
+                t.driver.text_dump().flow()
+            };
+            assert!(shown(&mut t).iter().any(|l| l.contains("Find on this screen")));
+            t.driver.type_text("line");
+            assert_eq!(count(&mut t).as_deref(), Some("1 match"));
+            t.driver.type_text(" 7");
+            assert_eq!(count(&mut t).as_deref(), Some("Not on this screen"));
+            t.feed("\x1b[?1049l");
+            assert_eq!(count(&mut t).as_deref(), Some("1 match"));
+        },
+    );
+}

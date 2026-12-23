@@ -4,7 +4,9 @@
 //! (mirror). All `unsafe` FFI calls are confined here.
 
 mod callbacks;
+pub mod find;
 pub mod input;
+pub mod link;
 mod paint;
 pub mod render;
 mod terminal;
