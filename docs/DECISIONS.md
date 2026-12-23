@@ -1527,8 +1527,8 @@ the errors are pressed. It stands in the space that was there, so nothing moves.
   way. The holder's one writer sends the terminals in turn, at most 4 KiB each. One that had nothing to send goes before
   the round, once, so what a shell prints never waits behind a flood, and no flood can stop the round that way. Answers
   (`written`, `spawned`, `stored`) go before any output.
-  - Measured on a quiet machine: with 8 floods an echo's p95 fell from 5.1 to 2.5 ms and its p50 from 1.6 to 0.8 ms; with
-    0, 1 and 4 floods it is as before, and so is the throughput. What is left is the CPU: every hop is a thread that has to
+  - Measured on a quiet machine: with 8 floods an echo's p95 fell from 5.2 to 3.0 ms and its p50 from 1.7 to 0.8 ms; with
+    0 and 1 floods it is as before, with 4 within the spread, and the throughput is no lower. What is left is the CPU: every hop is a thread that has to
     be scheduled among the floods.
   - A terminal's reader waits when the core is 256 KiB behind with it, alone; before, all waited at 4 MiB together.
   - The core gives **credit** (`credit`, and `window` in `hello`): a terminal it parses slower than the terminal prints gets
