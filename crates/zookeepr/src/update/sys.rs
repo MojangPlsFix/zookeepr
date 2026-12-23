@@ -70,11 +70,15 @@ fn check() -> Result<(), String> {
     Ok(())
 }
 
-/// Downloads what an install of `version` needs into `dir` and checks it. On any error `dir` is gone again.
+/// Downloads what an install of `version` needs into the new folder `dir` and checks it. On any error `dir` is gone
+/// again; one that exists already is somebody's and refused.
 fn fetch(version: &str, dir: &Path) -> Result<(), String> {
     let source = source()?;
     let version = Version::parse(version).ok_or_else(|| format!("{version:?} is no version"))?;
-    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    dir.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::create_dir(dir))
+        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let fetched = download(&source, &version, dir);
     if fetched.is_err() {
         let _ = fs::remove_dir_all(dir);

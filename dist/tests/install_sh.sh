@@ -250,8 +250,8 @@ case_update_replaces_all_or_nothing() {
     new_home; make_release "$work/rel-$case_name"
     local rel=$work/rel-$case_name d=$home/$share/zookeepr dir=$home/up out before
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
-    new_update() { # LABEL: a release in $dir, as the app downloads it
-        make_release "$rel" "$1"
+    new_update() { # LABEL [EXTRA-FILE]: a release in $dir, as the app downloads it
+        make_release "$rel" "$@"
         rm -rf "$dir"; mkdir "$dir"
         cp "$rel/zookeepr-$ver-linux-x86_64.tar.gz" "$rel/SHA256SUMS" "$rel/install.sh" "$dir/"
     }
@@ -271,15 +271,44 @@ case_update_replaces_all_or_nothing() {
     new_update v3
     tamper "$dir/zookeepr-$ver-linux-x86_64.tar.gz"
     refused "a damaged tarball" SHA256
-    new_update v3
-    printf '#!/bin/sh\necho "libnew.so.9: not found" >&2\nexit 127\n' >"$rel/$tree_name/bin/zookeepr-app"
-    repack
-    refused "an app that does not start here" 'does not run on this system: libnew.so.9'
+    local name
+    for name in zookeepr-app zookeepr; do
+        new_update v3
+        printf '#!/bin/sh\necho "libnew.so.9: not found" >&2\nexit 127\n' >"$rel/$tree_name/bin/$name"
+        repack
+        refused "a $name that does not start here" 'does not run on this system: libnew.so.9'
+    done
     # Half of the files cannot be written (the binaries can): none is replaced and no copy is left.
     new_update v3
     chmod 0555 "$home/$share/applications"
     refused "a release that could not be written whole" 'denied'
     chmod 0755 "$home/$share/applications"
+    # Whichever rename fails, the manifest's included: every file is the old one again and one new in v3 is gone, also
+    # where a file cannot have a second name (no hard links).
+    new_update v3 licenses/NEW.txt
+    local files
+    files=$(($(wc -l <"$d/.install-manifest") + 2))   # and the new file, and the manifest
+    printf '#!/bin/sh\ncase $* in *.new.*)\n    echo "$*" >>"%s/mv.log"\n    [ "$(wc -l <"%s/mv.log")" != "$(cat "%s/mv.fail")" ] || { echo "mv: denied" >&2; exit 1; } ;;\nesac\nexec /usr/bin/mv "$@"\n' \
+        "$home" "$home" "$home" >"$home/bin-stub/mv"
+    chmod +x "$home/bin-stub/mv"
+    local n
+    for n in $(seq "$files") no-links; do
+        if [[ $n == no-links ]]; then
+            n=$files
+            printf '#!/bin/sh\nexit 1\n' >"$home/bin-stub/ln"
+            chmod +x "$home/bin-stub/ln"
+        fi
+        rm -f "$home/mv.log"
+        echo "$n" >"$home/mv.fail"
+        refused "an update whose rename $n of $files failed" 'mv: denied'
+    done
+    [[ $("$d/bin/zookeepr-app") == "zookeepr-app v2" ]] || bad "the old app does not run any more"
+    [[ $(tail -n1 "$home/mv.log") == *.install-manifest ]] || bad "the last rename is not the manifest's: $(tail -n1 "$home/mv.log")"
+    rm "$home/bin-stub/mv" "$home/bin-stub/ln"
+    out=$(run "$dir/install.sh" --update "$dir" 2>&1) || bad "update failed: $out"
+    [[ $("$d/bin/zookeepr") == "zookeepr v3" && -f $d/licenses/NEW.txt ]] || bad "not updated after the failures"
+    [[ -z $(find "$home/$share" -name '*.new.*' -o -name '*.old.*') ]] || bad "copies left: $(find "$home/$share" -type f)"
+    before=$(cd "$home/$share" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
     rm "$dir"/*.tar.gz
     refused "an empty folder" 'holds 0'
     run "$rel/install.sh" --uninstall >/dev/null 2>&1

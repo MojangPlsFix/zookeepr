@@ -300,7 +300,17 @@ fn the_reason_is_the_installers_last_line() {
     );
     assert_eq!(reason("mv: no space left").as_deref(), Some("mv: no space left"));
     assert_eq!(reason(" \n"), None);
-    assert_eq!(ps_quote(r"C:\Users\O'Neil\x"), r"'C:\Users\O''Neil\x'");
+}
+
+#[test]
+fn a_quote_in_a_path_does_not_end_the_powershell_literal() {
+    assert_eq!(ps_quote(r"C:\Users\Neil\x"), r"'C:\Users\Neil\x'");
+    for quote in ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'] {
+        assert_eq!(
+            ps_quote(&format!("C:\\O{quote}Neil\\x")),
+            format!("'C:\\O{quote}{quote}Neil\\x'")
+        );
+    }
 }
 
 /// AC-PKG-30: the notification of a newer zookeepr belongs to no terminal, and its click is told apart from a tab's.

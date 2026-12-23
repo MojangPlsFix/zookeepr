@@ -1348,12 +1348,18 @@ job blocks the release.
     `zookeepr update check|fetch` (hidden): the HTTP client stays in the `zookeepr` crate (D14).
   - (agent) **Linux installs before the app quits**: running files can be replaced, so a failure shows in the window that
     asked, and the app then restarts itself. `install.sh` now copies every file beside its target first and renames them
-    only once all are there, so a full disk leaves the old version whole; an update also refuses an app that does not
-    start on this system.
+    only once all are there, so a full disk leaves the old version whole; an update also refuses programs that do not
+    start on this system. The replaced files keep a second name until the last rename, the manifest's, and are put back
+    when one fails.
   - (agent) **Windows installs after the app has quit**: `install.ps1` checks and unpacks the release while the app is
     open, waits for it to quit, swaps the folder, and starts the app that is there then, the old one after a failure,
     which shows the reason. It runs as text, not as a script file, so an execution policy that forbids those does not
     leave the user without an app.
+  - (agent) **Whatever step fails, a version that works is installed and runs again.** On Windows the new programs must
+    answer `--version` before the app is told to quit, and the old folder is deleted only after the new app has run for
+    10 seconds or was quit; one that ends with an error in that time is an update that failed. A shortcut or Installed
+    apps entry that cannot be written fails the update too, instead of leaving half of a new version. If the old folder
+    cannot be put back, the app starts from where it is. A report that cannot be written does not keep the app closed.
   - (agent) **Only an installation one of our installers made is replaced**: `install.sh`'s manifest, and on Windows a new
     `install-options.json` in the install dir with the Start-menu folder and registry root it used, which an update keeps.
     Everything else (a package, an unpacked archive, a folder without write access) gets the install command to copy.

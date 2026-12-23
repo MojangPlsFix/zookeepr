@@ -19,7 +19,7 @@
 #                    SHA256SUMS first, which names the tarball); $ZOOKEEPR_RELEASE_URL overrides where from
 #
 # --update DIR is what the app's "Update now" runs, while the app is still open: DIR holds the release's tarball and
-# SHA256SUMS, and the release's app must run here before anything is replaced. The app then restarts itself.
+# SHA256SUMS, and the release's programs must run here before anything is replaced. The app then restarts itself.
 #
 # Files go to ${XDG_DATA_HOME:-~/.local/share}/zookeepr/{bin,LICENSE,THIRD-PARTY-NOTICES,licenses} (its core/ directory,
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
@@ -336,9 +336,11 @@ for need in bin/zookeepr-app bin/zookeepr share/applications/zookeepr.desktop sh
     [[ -e $payload/$need ]] || die "the release has no $need (is this a zookeepr linux tarball?)"
 done
 
-# An app that cannot start here (a library too old) would leave the user without one.
+# A program that cannot start here (a library too old) would leave the user without one.
 if [[ -n $update ]]; then
-    runs=$("$payload/bin/zookeepr-app" --version 2>&1) || die "the new version does not run on this system: ${runs##*$'\n'}"
+    for name in zookeepr-app zookeepr; do
+        runs=$("$payload/bin/$name" --version 2>&1) || die "the new version does not run on this system: ${runs##*$'\n'}"
+    done
 fi
 
 # ---- install -----------------------------------------------------------------------------------------------------
@@ -352,30 +354,50 @@ exec_quote() {
     if [[ $1 =~ [[:space:]\'\<\>\~\|\&\;\*\?\#\(\)] ]]; then printf '"%s"' "$1"; else printf '%s' "$1"; fi
 }
 
-new_manifest=$tmp/manifest
-: >"$new_manifest"
+staged=$tmp/staged
+: >"$staged"
+swapping=0
 
 # put MODE SRC REL: copy SRC beside $data/REL under a temp name. `swap_in` renames every copy into place once all are
 # there, so a full disk leaves the installed version whole, and a running binary (ETXTBSY) is replaced, never overwritten.
 put() {
     local mode=$1 src=$2 rel=$3 to=$data/$3
     mkdir -p -- "$(dirname -- "$to")"
-    printf '%s\n' "$rel" >>"$new_manifest"
+    printf '%s\n' "$rel" >>"$staged"
     install -m "$mode" -- "$src" "$to.new.$$"
 }
 
+# Every replaced file keeps its old name beside it until all are in place.
 swap_in() {
-    local rel
-    while IFS= read -r rel; do mv -f -- "$data/$rel.new.$$" "$data/$rel"; done <"$new_manifest"
+    local rel to
+    while IFS= read -r rel; do
+        to=$data/$rel
+        [[ -e $to || -L $to ]] || continue
+        ln -- "$to" "$to.old.$$" 2>/dev/null || cp -dp -- "$to" "$to.old.$$"
+    done <"$staged"
+    swapping=1
+    while IFS= read -r rel; do mv -f -- "$data/$rel.new.$$" "$data/$rel"; done <"$staged"
+    swapping=0
 }
 
-# What an install that failed on the way copied beside the installed files.
-drop_copies() {
-    local rel
-    [[ -f $new_manifest ]] || return 0
-    while IFS= read -r rel; do rm -f -- "$data/$rel.new.$$"; done <"$new_manifest"
+# Leaves no copies behind. After a swap that failed half way, first puts back what it replaced: the files whose copy is
+# gone.
+settle() {
+    local rel to
+    while IFS= read -r rel; do
+        to=$data/$rel
+        if ((swapping)) && [[ ! -e $to.new.$$ ]]; then
+            if [[ ! -e $to.old.$$ && ! -L $to.old.$$ ]]; then
+                rm -f -- "$to" || true
+            elif ! mv -f -- "$to.old.$$" "$to"; then
+                echo "install.sh: could not put $to back; it is in $to.old.$$" >&2
+                continue
+            fi
+        fi
+        rm -f -- "$to.new.$$" "$to.old.$$" || true
+    done <"$staged"
 }
-trap 'drop_copies; rm -rf -- "$tmp"' EXIT
+trap 'settle; rm -rf -- "$tmp"' EXIT
 
 put_tree() { # SRC_DIR REL_DIR: every regular file below SRC_DIR with mode 0644
     local f
@@ -410,14 +432,15 @@ put 0644 "$tmp/zookeepr.desktop" applications/zookeepr.desktop
 # Icons: the hicolor tree as shipped (size directories and scalable).
 put_tree "$payload/share/icons/hicolor" icons/hicolor
 
+# The manifest goes in last: a failed install leaves the previous one (or none) behind.
+cp -- "$staged" "$tmp/manifest"
+put 0644 "$tmp/manifest" "zookeepr/$MANIFEST_NAME"
 swap_in
 
-# Commit the manifest last: a failed install leaves the previous one (or none) behind.
-mv -f -- "$new_manifest" "$manifest"
-chmod 0644 "$manifest"
+# The new version is in: a leftover of the old one is no failure.
 while IFS= read -r rel; do
     [[ -n $rel && $rel != /* && $rel != *..* ]] || continue
-    grep -qxF -- "$rel" "$manifest" || rm -f -- "$data/$rel"
+    grep -qxF -- "$rel" "$manifest" || rm -f -- "$data/$rel" || note "could not remove $data/$rel"
 done <"$old"
 
 if ((global)); then

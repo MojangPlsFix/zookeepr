@@ -61,6 +61,9 @@ class Stub {
         }
         if (!string.IsNullOrEmpty(log)) File.AppendAllText(log, line + "\n");
         if (name == "wsl.exe") return code;
+        // A program of a broken release: one that does not run here, or an app that ends right after its start.
+        if (File.Exists(me + ".broken")) { Console.Error.WriteLine("libnew.dll not found"); return 3; }
+        if (a.Length == 0 && File.Exists(me + ".crash")) return 3;
         if (a.Length > 0 && a[0] == "--version") { Console.WriteLine("zookeepr 0.0.1"); return 0; }
         if (a.Length > 0 && (a[0] == "core" || a[0] == "agent")) return 0;
         Thread.Sleep(120000);
@@ -194,6 +197,44 @@ class Stub {
             $p
         }
 
+        # ---- update -------------------------------------------------------------------------------------------------
+        # The version and the running app of the install in $Dir (default: the sandbox's).
+        function Get-Version([string]$Dir = $ctx.Sb.Install) { (Get-Content (Join-Path $Dir 'VERSION.txt') -Raw).Trim() }
+        function Get-App([string]$Dir = $ctx.Sb.Install) {
+            $exe = Join-Path $Dir 'zookeepr-app.exe'
+            @(Get-Process -Name zookeepr-app -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $exe } catch { $false } })
+        }
+
+        # $Release as the app downloads it for an update, under version 0.0.2.
+        function New-Update([string]$Name, $Release) {
+            $dir = Join-Path $ctx.Sb.Root $Name
+            New-Item -ItemType Directory $dir | Out-Null
+            $zip = 'zookeepr-0.0.2-windows-x86_64.zip'
+            Copy-Item $Release.Zip (Join-Path $dir $zip)
+            (Get-Content $Release.Sums -Raw).Replace('0.0.1', '0.0.2') | Set-Content (Join-Path $dir 'SHA256SUMS') -Encoding ASCII
+            $dir
+        }
+
+        # Runs the update of $Dir while the app runs. When `ready` appears, $Lock (a file) is opened as soon as it is
+        # there, so that its folder cannot be renamed, and the app ends.
+        function Invoke-AppUpdate([string]$Dir, [string]$Lock) {
+            $running = Start-Stub (Join-Path $ctx.Sb.Install 'zookeepr-app.exe')
+            $held = New-Object Collections.ArrayList
+            $quit = [PowerShell]::Create().AddScript({ param($ready, $id, $lock, $held)
+                while (-not (Test-Path -LiteralPath $ready)) { Start-Sleep -Milliseconds 50 }
+                if ($lock -and (Test-Path -LiteralPath $lock)) { [void]$held.Add([IO.File]::Open($lock, 'Open', 'Read', 'Read')) }
+                Stop-Process -Id $id -Force
+                while ($lock -and $held.Count -eq 0) {
+                    try { [void]$held.Add([IO.File]::Open($lock, 'Open', 'Read', 'Read')) } catch { Start-Sleep -Milliseconds 20 }
+                }
+            }).AddArgument((Join-Path $Dir 'ready')).AddArgument($running.Id).AddArgument($Lock).AddArgument($held)
+            $null = $quit.BeginInvoke()
+            try {
+                $r = Invoke-Installer @('-Update', $Dir, '-InstallDir', $ctx.Sb.Install) -Override @{ ZOOKEEPR_HOME = (Join-Path $ctx.Sb.Root 'own-home') }
+            } finally { $quit.Stop(); foreach ($file in $held) { $file.Dispose() } }
+            @{ Out = $r.Out; Old = $running.Id }
+        }
+
         # Runs $Body once per shell, in its own sandbox.
         function Invoke-InShells([string]$Name, [scriptblock]$Body) {
             foreach ($sh in $ctx.Shells) {
@@ -253,69 +294,125 @@ class Stub {
     It 'update_waits_for_the_app_and_starts_it_again' {
         Invoke-InShells 'update' {
             $sb = $ctx.Sb
-            $app = Join-Path $sb.Install 'zookeepr-app.exe'
             $menu = Join-Path $sb.Root 'Menu'
-            $own = @{ ZOOKEEPR_HOME = (Join-Path $sb.Root 'own-home') }
-            function Get-Version { (Get-Content (Join-Path $sb.Install 'VERSION.txt') -Raw).Trim() }
-            function Get-App { @(Get-Process -Name zookeepr-app -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $app } catch { $false } }) }
-            function New-Update([string]$Name, $Release) {
-                $dir = Join-Path $sb.Root $Name
-                New-Item -ItemType Directory $dir | Out-Null
-                Copy-Item $Release.Zip, $Release.Sums $dir
-                $dir
-            }
-            # Runs the update of $Dir while the app runs; the app ends when `ready` appears.
-            function Invoke-AppUpdate([string]$Dir) {
-                $running = Start-Stub $app
-                $quit = [PowerShell]::Create().AddScript({ param($ready, $id)
-                    while (-not (Test-Path -LiteralPath $ready)) { Start-Sleep -Milliseconds 50 }
-                    Stop-Process -Id $id -Force
-                }).AddArgument((Join-Path $Dir 'ready')).AddArgument($running.Id)
-                $null = $quit.BeginInvoke()
-                try { $r = Invoke-Installer @('-Update', $Dir, '-InstallDir', $sb.Install) -Override $own } finally { $quit.Stop() }
-                @{ Out = $r.Out; Old = $running.Id }
-            }
             $r1 = New-Release (Join-Path $sb.Root 'rel1') 'v1'
             $i = Invoke-Installer @('-Archive', $r1.Zip, '-NoLaunch', '-StartMenuDir', $menu); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
-            $r2 = New-Release (Join-Path $sb.Root 'rel2') 'v2'
-            $dir = New-Update 'up2' $r2
+            $dir = New-Update 'up2' (New-Release (Join-Path $sb.Root 'rel2') 'v2')
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
             $u = Invoke-AppUpdate $dir
             Assert-True ((Get-Version) -eq 'v2') "not updated: $($u.Out)"
             Assert-True (-not (Test-Path (Join-Path $dir 'error.txt'))) "an error was reported: $($u.Out)"
+            Assert-True (-not (Test-Path "$($sb.Install).old") -and -not (Test-Path "$($sb.Install).new")) 'a staging or backup dir was left'
+            Assert-True ((Get-ItemProperty -LiteralPath $sb.Uninstall).DisplayVersion -ceq '0.0.2') 'the Installed apps entry names the old version'
             $now = Get-App
             Assert-True ($now.Count -eq 1 -and $now[0].Id -ne $u.Old) 'the app was not started again'
             # The same instance, and the shortcut where the install put it.
-            $deadline = (Get-Date).AddSeconds(10)
-            while (-not ((Test-Path $sb.Log) -and (Get-Content $sb.Log -Raw) -match 'own-home') -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
-            Assert-True ((Get-Content $sb.Log -Raw) -match 'zookeepr-app\.exe.*ZOOKEEPR_HOME=.*own-home') "started as another instance: $(Get-Content $sb.Log -Raw)"
+            Assert-True ((Get-Content $sb.Log -Raw) -match 'zookeepr-app\.exe  ZOOKEEPR_HOME=.*own-home') "started as another instance: $(Get-Content $sb.Log -Raw)"
             Assert-True ((Test-Path (Join-Path $menu 'zookeepr.lnk')) -and -not (Test-Path $sb.Lnk)) 'the shortcut moved'
             Stop-Scratch
-            # A damaged zip is refused while the app still runs: it is neither told to quit nor started twice.
-            $r3 = New-Release (Join-Path $sb.Root 'rel3') 'v3'; Tamper $r3.Zip
-            $dir = New-Update 'up3' $r3
-            $u = Invoke-AppUpdate $dir
-            Assert-True (-not (Test-Path (Join-Path $dir 'ready'))) 'the app was told to quit for a damaged zip'
-            Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match 'SHA256') 'the reason was not reported'
-            Assert-True ((Get-Version) -eq 'v2') 'a damaged zip was installed'
-            Assert-True (@(Get-App | ForEach-Object Id) -join ',' -eq "$($u.Old)") 'the running app was touched'
-            Stop-Scratch
-            # A failure after the app quit: the installed version stays, is started again, and the reason is reported.
-            $r4 = New-Release (Join-Path $sb.Root 'rel4') 'v4'
-            $dir = New-Update 'up4' $r4
-            $lock = [IO.File]::Open((Join-Path $sb.Install 'LICENSE'), 'Open', 'Read', 'None')
-            try { $u = Invoke-AppUpdate $dir } finally { $lock.Dispose() }
-            Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match 'cannot replace') "the reason was not reported: $($u.Out)"
-            Assert-True ((Get-Version) -eq 'v2') 'the installed version is gone'
-            $now = Get-App
-            Assert-True ($now.Count -eq 1 -and $now[0].Id -ne $u.Old) 'the installed version was not started again'
-            Stop-Scratch
+            # A damaged zip and programs that do not run here are refused while the app still runs: it is neither told
+            # to quit nor started twice.
+            $damaged = New-Release (Join-Path $sb.Root 'rel3') 'v3'; Tamper $damaged.Zip
+            $refused = @(
+                @('damaged', $damaged, 'SHA256'),
+                @('no-app', (New-Release (Join-Path $sb.Root 'rel4') 'v3' 'zookeepr-app.exe.broken'), 'does not run on this system: zookeepr-app\.exe: libnew\.dll not found'),
+                @('no-cli', (New-Release (Join-Path $sb.Root 'rel5') 'v3' 'zookeepr.exe.broken'), 'does not run on this system: zookeepr\.exe: libnew\.dll not found'))
+            foreach ($case in $refused) {
+                $dir = New-Update $case[0] $case[1]
+                $u = Invoke-AppUpdate $dir
+                Assert-True (-not (Test-Path (Join-Path $dir 'ready'))) "$($case[0]): the app was told to quit"
+                Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match $case[2]) "$($case[0]): the reason was not reported: $($u.Out)"
+                Assert-True ((Get-Version) -eq 'v2') "$($case[0]): installed"
+                Assert-True (@(Get-App | ForEach-Object Id) -join ',' -eq "$($u.Old)") "$($case[0]): the running app was touched"
+                Stop-Scratch
+            }
+            # Nor is an app started that the user quit in the meantime.
+            $null = Invoke-Installer @('-Update', (New-Update 'quit' $damaged), '-InstallDir', $sb.Install)
+            Assert-True ((Get-App).Count -eq 0) 'an app nobody told to quit was started'
             # A folder install.ps1 did not make is not updated.
             Remove-Item (Join-Path $sb.Install 'install-options.json')
-            $dir = New-Update 'up5' $r4
+            $dir = New-Update 'foreign' $r1
             $r = Invoke-Installer @('-Update', $dir, '-InstallDir', $sb.Install)
             Assert-True ($r.Code -ne 0 -and (Get-Version) -eq 'v2') "updated a folder of someone else: $($r.Out)"
             Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match 'not installed by') 'the reason was not reported'
+        }
+    }
+
+    # AC-PKG-31: after `ready` the app is gone. Whatever fails then, the old version is whole, runs again and is told why.
+    It 'update_that_fails_after_the_quit_brings_the_old_version_back' {
+        Invoke-InShells 'failed' {
+            $sb = $ctx.Sb
+            $r1 = New-Release (Join-Path $sb.Root 'rel1') 'v1'
+            $i = Invoke-Installer @('-Archive', $r1.Zip, '-NoLaunch'); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $good = New-Release (Join-Path $sb.Root 'rel2') 'v2'
+            $crash = New-Release (Join-Path $sb.Root 'rel3') 'v3' 'zookeepr-app.exe.crash'
+            $before = Get-Snapshot $sb.Install
+            function Assert-OldAgain([string]$What, $Update, [string]$Reason) {
+                Assert-True (Test-SameSnapshot $before (Get-Snapshot $sb.Install)) "$What`: the old version is not whole: $($Update.Out)"
+                Assert-True (-not (Test-Path "$($sb.Install).old") -and -not (Test-Path "$($sb.Install).new")) "$What`: a staging or backup dir was left"
+                $now = Get-App
+                Assert-True ($now.Count -eq 1 -and $now[0].Id -ne $Update.Old) "$What`: the old version was not started again: $($Update.Out)"
+                Assert-True ((Get-ItemProperty -LiteralPath $sb.Uninstall).DisplayVersion -ceq '0.0.1') "$What`: the Installed apps entry names the new version"
+                Assert-True ($Reason -and $Update.Out -match $Reason) "$What`: no reason given: $($Update.Out)"
+                Stop-Scratch
+            }
+            function Get-Reason([string]$Dir) { Get-Content (Join-Path $Dir 'error.txt') -Raw }
+
+            # The installed version cannot be renamed aside, or the new one not into its place.
+            $dir = New-Update 'aside' $good
+            $u = Invoke-AppUpdate $dir -Lock (Join-Path $sb.Install 'LICENSE')
+            Assert-True ((Get-Reason $dir) -match 'cannot replace') "aside: $($u.Out)"
+            Assert-OldAgain 'aside' $u 'cannot replace'
+            $dir = New-Update 'into' $good
+            $u = Invoke-AppUpdate $dir -Lock "$($sb.Install).new\LICENSE"
+            Remove-Item -LiteralPath "$($sb.Install).new" -Recurse          # the handle kept the installer from doing it
+            Assert-True ((Get-Reason $dir) -match 'zookeepr\.new') "into: $($u.Out)"
+            Assert-OldAgain 'into' $u 'zookeepr\.new'
+
+            # The shortcut cannot be written: a folder has its name.
+            Remove-Item $sb.Lnk; New-Item -ItemType Directory $sb.Lnk | Out-Null
+            $dir = New-Update 'shortcut' $good
+            $u = Invoke-AppUpdate $dir
+            Assert-OldAgain 'shortcut' $u ([regex]::Escape((Get-Reason $dir)))
+            Remove-Item $sb.Lnk
+
+            # The Installed apps entry cannot be written.
+            $sub = $sb.Uninstall.Substring('HKCU:\'.Length)
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $deny = New-Object Security.AccessControl.RegistryAccessRule $me, 'SetValue', 'Deny'
+            function Edit-EntryAccess([string]$How) {
+                $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($sub, 'ReadWriteSubTree', 'ReadPermissions, ChangePermissions')
+                try { $acl = $key.GetAccessControl('Access'); $acl.$How($deny); $key.SetAccessControl($acl) } finally { $key.Dispose() }
+            }
+            Edit-EntryAccess 'AddAccessRule'
+            try { $dir = New-Update 'entry' $good; $u = Invoke-AppUpdate $dir } finally { Edit-EntryAccess 'RemoveAccessRuleSpecific' }
+            Assert-OldAgain 'entry' $u ([regex]::Escape((Get-Reason $dir)))
+
+            # The new app ends right after its start; then also with a report that cannot be written.
+            $dir = New-Update 'crash' $crash
+            $u = Invoke-AppUpdate $dir
+            Assert-True ((Get-Reason $dir) -match 'ended right after its start \(exit code 0x00000003\)') "crash: $($u.Out)"
+            Assert-OldAgain 'crash' $u 'ended right after its start'
+            $dir = New-Update 'report' $crash
+            New-Item -ItemType Directory (Join-Path $dir 'error.txt') | Out-Null
+            $u = Invoke-AppUpdate $dir
+            Assert-OldAgain 'report' $u 'ended right after its start'
+
+            # Something keeps running from the install dir after the app has quit (30 s, so once).
+            if ($ctx.Shell -eq 'powershell.exe') {
+                $bridge = Start-Stub (Join-Path $sb.Install 'zookeepr.exe')
+                $dir = New-Update 'running' $good
+                $u = Invoke-AppUpdate $dir
+                Assert-True (-not $bridge.HasExited -and (Get-Reason $dir) -match 'zookeepr\.exe is running') "running: $($u.Out)"
+                Assert-OldAgain 'running' $u 'zookeepr\.exe is running'
+            }
+
+            # The new version, which crashed, cannot be moved out of the way: the old one runs from where it is.
+            $dir = New-Update 'stuck' $crash
+            $u = Invoke-AppUpdate $dir -Lock (Join-Path $sb.Install 'zookeepr-app.exe.crash')
+            $old = "$($sb.Install).old"
+            Assert-True ((Get-Version $old) -eq 'v1' -and (Get-App $old).Count -eq 1) "stuck: the old version does not run: $($u.Out)"
+            Assert-True ((Get-Reason $dir) -match 'ended right after its start.*could not be put back and is in .*zookeepr\.old') "stuck: $(Get-Reason $dir)"
         }
     }
 
