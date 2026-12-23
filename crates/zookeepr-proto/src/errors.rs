@@ -87,22 +87,34 @@ pub fn tidy(mut errors: Vec<KeptError>) -> Vec<KeptError> {
     errors
 }
 
-/// The parts of `message` that tell which error it is: a long number, as a time or a process id, differs each time.
-fn told(message: &str) -> impl Iterator<Item = &[u8]> {
-    message
+/// `message` as two of them are compared: a number of six digits or more (a time, a process id) says nothing, nor does
+/// the count behind it (`….corrupt-1797998374-1`: the second file of that second).
+fn told(message: &str) -> Vec<&[u8]> {
+    let mut parts = message
         .as_bytes()
         .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
-        .map(|part| match part {
-            [b'0'..=b'9', ..] if part.len() >= 6 => &b"0"[..],
-            _ => part,
-        })
+        .peekable();
+    let mut told = Vec::new();
+    while let Some(part) = parts.next() {
+        if part.len() < 6 || !part[0].is_ascii_digit() {
+            told.push(part);
+            continue;
+        }
+        told.push(b"0");
+        if let Some(dash) = parts.next_if_eq(&&b"-"[..])
+            && parts.next().is_none()
+        {
+            told.push(dash);
+        }
+    }
+    told
 }
 
 /// Adds `new` to `errors`: an equal one is counted, else it joins and the longest unseen one leaves a full list.
 pub fn add(errors: &mut Vec<KeptError>, new: KeptError) {
     if let Some(old) = errors
         .iter_mut()
-        .find(|e| e.crash == new.crash && told(&e.message).eq(told(&new.message)))
+        .find(|e| e.crash == new.crash && told(&e.message) == told(&new.message))
     {
         *old = KeptError {
             count: old.count.saturating_add(new.count),

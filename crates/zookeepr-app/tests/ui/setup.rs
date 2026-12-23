@@ -311,9 +311,12 @@ fn ac_panel_48_the_question_never_covers_an_overlay_and_waits_for_a_window() {
     app.driver.keys("escape");
     wait_question(&mut app);
     drop(app);
-    // The settings page is no overlay, and the question waits for it all the same.
+    // The settings page is no overlay, and the question waits for it all the same. The core is stopped first: one that
+    // runs could answer, and the question open, before the page does.
+    native.cli(&["core", "stop"], &[]);
     let mut app = open(vec![native.spec()]);
     run(&mut app, "settings.open");
+    app.connected(&mut native);
     wait_due(&mut app);
     app.driver.capture();
     assert!(!asks(&mut app) && app.read(|r, _| r.settings().is_some()));

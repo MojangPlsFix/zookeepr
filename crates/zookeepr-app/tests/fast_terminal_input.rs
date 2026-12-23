@@ -699,3 +699,22 @@ fn scroll_actions_move_the_viewport_by_pages_and_to_the_ends() {
     assert_eq!(offset(&mut t, "scroll.prompt_next", 10), bottom - 1);
     assert_eq!(ScrollStep::from_action("edit.copy"), None);
 }
+
+/// AC-KEY-16: what a program on the alternate screen gets instead.
+#[test]
+fn a_fullscreen_program_gets_the_plain_scroll_key() {
+    for (step, want) in [
+        (ScrollStep::PageUp, Some((VtKey::PageUp, Mods::NONE))),
+        (ScrollStep::PageDown, Some((VtKey::PageDown, Mods::NONE))),
+        (ScrollStep::Top, Some((VtKey::Home, Mods::CTRL))),
+        (ScrollStep::Bottom, Some((VtKey::End, Mods::CTRL))),
+        (ScrollStep::PreviousPrompt, None),
+        (ScrollStep::NextPrompt, None),
+    ] {
+        assert_eq!(
+            step.program_key().map(|event| (event.key, event.mods)),
+            want,
+            "{step:?}"
+        );
+    }
+}

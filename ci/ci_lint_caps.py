@@ -18,6 +18,7 @@ CAPS = {
     "xvfb": None, "weston": None, "taskbar": None, "pixels": None, "wsl": None,
     "node": None,
     "drvfs": "a repository on /mnt/c needs WSL2 (the manual git matrix)",
+    "unelevated": "a hosted Windows runner is an administrator; the native gate before a release covers it",
     "pwsh-store": "PowerShell from the Microsoft Store is not on a hosted runner",
 }
 # Recipes and scripts that run test binaries.

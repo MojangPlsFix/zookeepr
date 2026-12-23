@@ -205,6 +205,9 @@ mod tests {
         for text in ["0.1.0-alpha.3", "10.20.30", "1.0.0-rc-1.x", &longest] {
             let version = Version::parse(text).expect(text);
             assert_eq!(version.to_string(), text);
+            let [major, minor, patch] = version.numbers();
+            let pre = version.pre().map_or(String::new(), |pre| format!("-{pre}"));
+            assert_eq!(format!("{major}.{minor}.{patch}{pre}"), text);
             assert_eq!(Version::parse(&format!("v{text}")), Some(version.clone()));
             assert_eq!(version.is_pre(), text.contains('-'));
         }

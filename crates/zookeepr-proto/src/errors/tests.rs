@@ -337,6 +337,21 @@ fn equal_errors_are_counted() {
     // One that comes late (a flush after another process wrote) keeps the newer time.
     add(&mut errors, error("a", 1));
     assert_eq!((errors[0].count, errors[0].first_ms, errors[0].last_ms), (5, 1, 9));
+
+    // Which time, which process and which file of that second differ each time; anything shorter says something.
+    let same = |a: &str, b: &str| {
+        let mut errors = vec![error(a, 1)];
+        add(&mut errors, error(b, 2));
+        errors.len() == 1
+    };
+    assert!(same(
+        "kept as ui.json.corrupt-1797998374",
+        "kept as ui.json.corrupt-1797998375-12"
+    ));
+    assert!(same("pid 123456 ended", "pid 9876543 ended"));
+    assert!(!same("pid 123456 ended", "pid 123456-7 failed"));
+    assert!(!same("exit code 10001", "exit code 10002"));
+    assert!(!same("run 123456-", "run 123456"));
 }
 
 /// AC-ERR-02: a time or a process id in the text makes no other error, a code or a line does; the latest text stays.

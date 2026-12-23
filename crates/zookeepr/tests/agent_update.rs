@@ -461,6 +461,9 @@ fn a_resume_due_during_an_update_waits_for_its_end() {
 /// update like any other, whoever asked for it.
 #[test]
 fn a_resume_without_its_reported_program_waits_for_the_update_too() {
+    if zookeepr::pty::sys_resume_user().is_none() {
+        return zookeepr_testkit::skip_without("unelevated", "an elevated core accepts no OSC 7577 report");
+    }
     let inst = instance(&[KEY], "wait ctl\nversion 1.2.0\n", json!({}), |builder| {
         builder.virtual_clock().bootstrap_env("ZOOKEEPR_LOG", "debug")
     });

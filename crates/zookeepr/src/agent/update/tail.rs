@@ -325,6 +325,17 @@ mod tests {
         assert_eq!(tail.kept.len(), 8192);
         assert_eq!(tail.lines("", &[]), Vec::<String>::new());
 
+        // So is one torn by later lines; a line that just fits waits for its end.
+        let mut tail = Tail::default();
+        tail.push(Pipe::Out, b"npm_abcdefgh123 refused\n");
+        tail.push(Pipe::Out, format!("{}\n", " ".repeat(KEPT - 21)).as_bytes());
+        assert_eq!(tail.lines("", &[]), ["refused"]);
+        let mut tail = Tail::default();
+        tail.push(Pipe::Out, &vec![b'q'; KEPT]);
+        assert!(tail.kept.is_empty());
+        tail.push(Pipe::Out, b"q");
+        assert_eq!(tail.kept.len(), KEPT);
+
         // What fits is whole, from its first word.
         let mut tail = Tail::default();
         tail.push(Pipe::Out, format!("first\n{}\n", " ".repeat(KEPT - 7)).as_bytes());
