@@ -91,7 +91,6 @@ pub fn cost(len: usize) -> usize {
 
 /// Appends the header of a frame whose payload has `len` bytes.
 pub fn header(kind: u8, id: u32, len: usize, out: &mut Vec<u8>) {
-    out.reserve(HEADER + len);
     out.push(kind);
     out.extend_from_slice(&id.to_le_bytes());
     out.extend_from_slice(&u32::try_from(len).unwrap_or(u32::MAX).to_le_bytes());
@@ -99,7 +98,7 @@ pub fn header(kind: u8, id: u32, len: usize, out: &mut Vec<u8>) {
 
 /// The bytes of one frame.
 pub fn frame(kind: u8, id: u32, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(HEADER + payload.len());
     header(kind, id, payload.len(), &mut out);
     out.extend_from_slice(payload);
     out

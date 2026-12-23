@@ -254,7 +254,9 @@ fn an_agents_messages_wait_and_its_turn_does_not() {
     // Messages alone wait, and later ones do not put the write off.
     q.report(1, Working, "b");
     assert_eq!(q.svc.writer().wait_ms(), Some(MESSAGE_SAVE_MS));
-    assert!(!q.after(MESSAGE_SAVE_MS - 10));
+    // The timer that another change armed fires meanwhile.
+    assert!(!q.after(1_000) && !q.after(DEBOUNCE_MS));
+    assert!(!q.after(MESSAGE_SAVE_MS - 1_000 - DEBOUNCE_MS - 10));
     q.report(1, Working, "c");
     assert!(!q.after(9));
     assert_eq!(q.stored(1), says(Working, "a"));
