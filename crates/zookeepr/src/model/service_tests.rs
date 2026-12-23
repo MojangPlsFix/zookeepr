@@ -281,6 +281,23 @@ fn an_agents_messages_wait_and_its_turn_does_not() {
     assert_eq!((q.stored(1), q.svc.writer().wait_ms()), (says(Working, "g"), None));
 }
 
+/// Between the taking of the due bytes and their write.
+#[test]
+fn a_status_after_the_bytes_were_taken_has_its_own_deadline() {
+    use zookeepr_proto::model::Word::{Done, Working};
+    let mut q = Quiet::new();
+    q.report(1, Working, "a");
+    q.clock.advance(DEBOUNCE_MS);
+    q.svc.hand_over_due();
+    let writer = Arc::clone(q.svc.writer());
+    let due = writer.take_due().unwrap();
+    q.report(2, Done, "");
+    assert!(due.publish());
+    assert_eq!((q.stored(2).0, writer.wait_ms()), (None, Some(DEBOUNCE_MS)));
+    assert!(q.after(DEBOUNCE_MS));
+    assert_eq!(q.stored(2).0, Some(Done));
+}
+
 #[test]
 fn messages_that_wait_survive_a_failed_write_and_the_end() {
     use zookeepr_proto::model::Word::Working;

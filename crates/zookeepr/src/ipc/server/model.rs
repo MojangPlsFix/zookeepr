@@ -88,32 +88,24 @@ impl Model {
         }
     }
 
-    /// Runs `change` on the model and publishes its events; `None` without a model. A `debounced` change arms the
-    /// timer for its write.
+    /// Runs `change` on the model, publishes its events and arms the timer for what waits; `None` without a model.
     fn change<T>(
         &self,
-        debounced: bool,
         change: impl FnOnce(&mut Projects) -> Result<Outcome<T>, ErrorBody>,
     ) -> Option<Result<T, ErrorBody>> {
         let mut guard = self.lock();
         let model = guard.as_mut()?;
         let done = change(model);
-        let writer = Arc::clone(model.writer());
         if let Ok(done) = &done {
             self.publish(&done.events);
         }
-        drop(guard);
-        Some(done.map(|done| {
-            if debounced {
-                self.arm_flush(writer.wait_ms());
-            }
-            done.value
-        }))
+        self.arm_flush(model.writer().wait_ms());
+        Some(done.map(|done| done.value))
     }
 
     /// Changes to many records in one durable write (the resume plan, [`Projects::update_terminals`]).
     pub(crate) fn update_all(&self, change: impl FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
-        self.change(false, |model| model.update_terminals(change).map(unchanged))
+        self.change(|model| model.update_terminals(change).map(unchanged))
             .map_or(Ok(()), |done| done.map(drop))
     }
 
@@ -121,7 +113,7 @@ impl Model {
     /// the ones it chose in the same lock, so no terminal joins or reports a status between the check and the
     /// choice. Returns the forgotten ids, for the caller to stop; empty without a model.
     pub(crate) fn take_for_removal(&self, path: &EnvPath, stop_busy: bool) -> Result<Vec<TermId>, ErrorBody> {
-        self.change(false, |model| {
+        self.change(|model| {
             let ids = control::removal_set(&model.workspace().terminals, path, stop_busy)?;
             let mut events = Vec::new();
             for id in &ids {
@@ -152,7 +144,8 @@ impl Model {
             .unwrap_or_default()
     }
 
-    /// Arms the timer for a debounced write due in `wait_ms`, if one is pending.
+    /// Arms the timer for a debounced write due in `wait_ms`, if one is pending. The caller holds the model lock since
+    /// before it read the wait: a longer one read earlier would take the place of a shorter one armed meanwhile.
     pub(crate) fn arm_flush(&self, wait_ms: Option<u64>) {
         if let Some(ms) = wait_ms {
             self.hub
@@ -163,16 +156,20 @@ impl Model {
     /// The timer reached a debounce deadline: the due write is published (a failure is retried after another
     /// window).
     pub(super) fn flush_due(&self) {
-        let Some(writer) = self.lock().as_mut().map(|model| {
-            model.hand_over_due();
-            Arc::clone(model.writer())
-        }) else {
-            return;
-        };
-        writer.poll();
+        let mut guard = self.lock();
+        let Some(model) = guard.as_mut() else { return };
+        model.hand_over_due();
+        let writer = Arc::clone(model.writer());
+        // Taken under the lock: a change after these bytes has a deadline of its own.
+        let due = writer.take_due();
+        drop(guard);
+        if let Some(due) = due {
+            due.publish();
+        }
         if let Some(err) = writer.take_background_error() {
             tracing::warn!(%err, "cannot publish workspace.json; retrying");
         }
+        let _model = self.lock();
         self.arm_flush(writer.wait_ms());
     }
 }
@@ -207,7 +204,7 @@ impl Records for Model {
 
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
         let (id, start) = (rec.id.clone(), rec.worktree.clone());
-        self.change(false, |model| {
+        self.change(|model| {
             let added = model.record_terminal(rec)?;
             let joined = model.workspace().terminals.iter().find(|t| t.id == id);
             Ok(Outcome {
@@ -219,11 +216,11 @@ impl Records for Model {
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
-        self.change(false, |model| model.forget_terminal(id)).unwrap_or(Ok(()))
+        self.change(|model| model.forget_terminal(id)).unwrap_or(Ok(()))
     }
 
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
-        self.change(false, |model| {
+        self.change(|model| {
             model
                 .set_terminal_states(|rec| (rec.id == *id && rec.state == TermState::Running).then(|| state.clone()))
                 .map(|_| unchanged(()))
@@ -232,12 +229,12 @@ impl Records for Model {
     }
 
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
-        self.change(false, |model| model.update_terminal(id, change).map(unchanged))
+        self.change(|model| model.update_terminal(id, change).map(unchanged))
             .unwrap_or(Ok(()))
     }
 
     fn set_cwd(&self, id: &TermId, cwd: &str) {
-        let done = self.change(true, |model| model.set_terminal_cwd(id, cwd).map(unchanged));
+        let done = self.change(|model| model.set_terminal_cwd(id, cwd).map(unchanged));
         cosmetic("cwd", id, done);
         self.git.cwd(id, cwd);
     }
@@ -247,17 +244,17 @@ impl Records for Model {
     }
 
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
-        self.change(true, |model| model.rename_terminal(id, title).map(unchanged))
+        self.change(|model| model.rename_terminal(id, title).map(unchanged))
             .map_or(Ok(()), |done| done.map(drop))
     }
 
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
-        self.change(true, |model| model.move_terminal(id, order))
+        self.change(|model| model.move_terminal(id, order))
             .map_or(Ok(()), |done| done.map(drop))
     }
 
     fn set_status(&self, id: &TermId, status: &AgentStatus) {
-        let done = self.change(true, |model| {
+        let done = self.change(|model| {
             let before = model
                 .workspace()
                 .terminals
@@ -276,7 +273,7 @@ impl Records for Model {
     }
 
     fn set_session(&self, id: &TermId, session: &str) {
-        let done = self.change(false, |model| model.set_agent_session(id, session).map(unchanged));
+        let done = self.change(|model| model.set_agent_session(id, session).map(unchanged));
         cosmetic("session id", id, done);
     }
 }
@@ -315,3 +312,7 @@ mod tests {
         assert!(!transition(None, None));
     }
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod flush_tests;
