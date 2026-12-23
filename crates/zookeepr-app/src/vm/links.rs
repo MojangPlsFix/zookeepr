@@ -16,7 +16,9 @@ use crate::vm::terminal_input::Span;
 
 /// The longest address that opens, in bytes. Sign-in addresses of agents take a few hundred to two thousand.
 pub const MAX_LEN: usize = 4096;
-/// How much of a long address the tooltip shows, in characters; the host is at its start.
+/// The longest host with its port, in bytes (a DNS name has at most 253).
+const HOST_MAX: usize = 260;
+/// How much of a long address the tooltip shows, in characters: always its whole host.
 const TOLD_MAX: usize = 300;
 
 /// Whether these modifiers ask for links: Ctrl alone (AltGr is Ctrl+Alt on Windows; Shift selects).
@@ -35,7 +37,7 @@ pub struct Link {
     pub url: String,
     /// Its cells: a row of the screen and the scrollback together, and columns `from..to`.
     pub reach: Vec<(u32, Range<u16>)>,
-    /// Its text is not its address, so a tooltip tells the address.
+    /// Its text on the screen is not its address, so a tooltip tells the address.
     pub tell: bool,
 }
 
@@ -48,9 +50,10 @@ impl Link {
         }
     }
 
-    /// Whether a click opens it: `told` is the address a tooltip on the screen showed last.
-    pub fn opens(&self, told: Option<&str>) -> bool {
-        !self.tell || told == Some(&self.url)
+    /// The link as a viewport shows it: one that goes on above or below it tells its address too.
+    pub fn seen(mut self, offset: u64, rows: u16) -> Link {
+        self.tell |= self.spans(offset, rows).len() < self.reach.len();
+        self
     }
 
     /// The cells a `rows`-high viewport shows whose top is row `offset`.
@@ -70,13 +73,13 @@ impl Link {
 }
 
 /// Whether `url` may open: `http` or `https` with a host, not too long, and without a character that hides, splits or
-/// quotes. The browser gets it as one argument, never through a shell.
+/// quotes. A name before the host (`https://good.example@evil.example`) only serves to mislead. The browser gets it as one argument, never through a shell.
 pub fn openable(url: &str) -> bool {
     let Some(rest) = after_scheme(url) else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = host.rsplit('@').next().unwrap_or_default();
+    let is_host = host.len() <= HOST_MAX && host.chars().any(char::is_alphanumeric) && !host.contains('@');
     let refused = |c: char| unseen(c) || matches!(c, '"' | '<' | '>' | '\\' | '`');
-    url.len() <= MAX_LEN && host.chars().any(char::is_alphanumeric) && !url.chars().any(refused)
+    url.len() <= MAX_LEN && is_host && !url.chars().any(refused)
 }
 
 /// Characters that end an address or hide in one.
@@ -92,9 +95,17 @@ fn after_scheme(text: &str) -> Option<&str> {
     })
 }
 
+/// Whether `text` is the address `url`. A lone slash after the host makes no difference; after a path it can.
+fn is_address(text: &str, url: &str) -> bool {
+    let lone = |url: &str| after_scheme(url).is_some_and(|rest| !rest.contains(['/', '?', '#']));
+    let (text, url) = (text.trim(), url.strip_suffix('/').filter(|u| lone(u)).unwrap_or(url));
+    text == url || lone(url) && text.strip_suffix('/') == Some(url)
+}
+
 /// The link at `line.at` that the program set with OSC 8 to `url`; `same` says whether another cell carries it too.
+/// OSC 8 addresses are encoded (ASCII), so one with other letters is none.
 pub fn from_osc8(line: &Line, url: String, mut same: impl FnMut(&LineCell) -> bool) -> Option<Link> {
-    if !openable(&url) {
+    if !openable(&url) || !url.is_ascii() {
         return None;
     }
     let from = (0..line.at).rev().take_while(|i| same(&line.cells[*i])).last();
@@ -104,9 +115,8 @@ pub fn from_osc8(line: &Line, url: String, mut same: impl FnMut(&LineCell) -> bo
         .iter()
         .map(|c| if c.text.is_empty() { " " } else { &c.text })
         .collect();
-    let plain = |s: &str| s.trim().trim_end_matches('/').to_owned();
     Some(Link {
-        tell: plain(&text) != plain(&url),
+        tell: !is_address(&text, &url),
         reach: reach(cells),
         url,
     })
@@ -268,7 +278,9 @@ mod tests {
             "https:/a.example",
             "https://",
             "https:///x",
-            "https://user@/x",
+            "https://user@a.example/x",
+            "https://good.example@evil.example/",
+            "https://user:pw@a.example/",
             "https://-/",
             "https://a.example/\"x",
             "https://a.example\\@b.example",
@@ -281,10 +293,10 @@ mod tests {
         ] {
             assert!(!openable(no), "{no}");
         }
-        for yes in ["http://a", "https://[::1]:8080/", "https://user:pw@a.example/x|y{z}"] {
+        for yes in ["http://a", "https://[::1]:8080/", "https://a.example/@user|y{z}?q=a@b"] {
             assert!(openable(yes), "{yes}");
         }
-        let long = |len: usize| format!("https://{}", "a".repeat(len - 8));
+        let long = |len: usize| format!("https://a/{}", "a".repeat(len - 10));
         assert!(openable(&long(MAX_LEN)) && !openable(&long(MAX_LEN + 1)));
         assert_eq!(url("file:///etc/passwd", "etc"), None);
     }
@@ -330,7 +342,11 @@ mod tests {
         let whole = |text: &str| vec![(7, 2..2 + text.chars().count() as u16)];
         for (text, target, tell) in [
             ("https://a.example", "https://a.example/", false),
+            ("https://a.example/", "https://a.example", false),
             ("https://a.example/x", "https://a.example/x", false),
+            ("https://a.example/x", "https://a.example/x/", true),
+            ("https://a.example/x/", "https://a.example/x", true),
+            ("https://a.example?x", "https://a.example?x/", true),
             ("https://a.example", "https://b.example", true),
             ("https://a.example/x", "http://a.example/x", true),
             ("docs", "https://a.example", true),
@@ -339,30 +355,33 @@ mod tests {
             assert_eq!(link(text, target), Some((tell, whole(text))), "{text} {target}");
         }
         assert_eq!(link("https://a.example", "file:///x"), None);
+        // OSC 8 asks for encoded addresses; letters of another script could pass for others, or turn the text around.
+        assert_eq!(link("https://a.example", "https://а.example"), None);
     }
 
     #[test]
-    fn a_link_that_tells_opens_only_after_it_told() {
-        let link = |tell| Link {
-            url: "https://a.example".into(),
+    fn a_long_address_tells_its_whole_host() {
+        let link = |url: String| Link {
+            url,
             reach: vec![],
-            tell,
+            tell: true,
         };
-        assert!(link(false).opens(None));
-        assert!(!link(true).opens(None));
-        assert!(!link(true).opens(Some("https://b.example")));
-        assert!(link(true).opens(Some("https://a.example")));
-        assert_eq!(link(true).told(), "https://a.example");
-        let long = Link {
-            url: format!("https://{}é", "a".repeat(291)),
-            ..link(true)
-        };
+        let host = |len: usize| format!("https://{}", "a".repeat(len));
+        assert!(openable(&host(HOST_MAX)) && !openable(&host(HOST_MAX + 1)));
+        let long = link(format!("{}/{}é", host(HOST_MAX), "b".repeat(30)));
         assert_eq!(long.told(), long.url);
-        let longer = Link {
-            url: format!("{}b", long.url),
-            ..link(true)
-        };
+        let longer = link(format!("{}c", long.url));
         assert_eq!(longer.told(), format!("{}…", long.url));
+    }
+
+    #[test]
+    fn a_link_partly_out_of_view_tells_its_address() {
+        let link = || from_text(&line("https://a.example/123456", 10, "ttps")).expect("a link");
+        assert_eq!(link().reach.len(), 3);
+        for (offset, rows, tell) in [(7, 3, false), (6, 9, false), (8, 3, true), (7, 2, true)] {
+            assert_eq!(link().seen(offset, rows).tell, tell, "{offset} {rows}");
+        }
+        assert!(Link { tell: true, ..link() }.seen(7, 3).tell);
     }
 
     #[test]

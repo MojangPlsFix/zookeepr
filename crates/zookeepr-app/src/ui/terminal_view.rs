@@ -128,11 +128,14 @@ pub struct TerminalView {
     zoom_wheel: WheelZoom,
     /// The pointer and the link under it while Ctrl is held.
     pointer: Option<links::Pointer>,
-    /// A link pressed with Ctrl: its address, or `None` for the later presses of a double click.
-    link_press: Option<Option<String>>,
+    /// A press with Ctrl on a link: the link as the screen showed it, or `None` when the click opens nothing (the screen
+    /// did not show it yet, or a double click goes on).
+    link_press: Option<Option<links::Shown>>,
     /// The open find line, and how many of the top rows it covers.
     find: Option<find::FindLine>,
     find_covers: u64,
+    /// Escape closed the find line and gave this view the focus: its repeats and its release are not the terminal's.
+    find_escape: bool,
     /// IME preedit text.
     marked: Option<String>,
     /// The last press was a dead key ([`terminal_input::press_kind`]).
@@ -295,6 +298,7 @@ impl TerminalView {
             link_press: None,
             find: None,
             find_covers: 0,
+            find_escape: false,
             marked: None,
             dead: false,
             paste_key_down: false,
@@ -342,7 +346,7 @@ impl TerminalView {
                     self.type_key(&keystroke, cx);
                 }
                 HeldInput::Key(HeldKey::Release(keystroke)) => {
-                    self.release_key(&keystroke, cx);
+                    self.release_key(&keystroke);
                 }
                 HeldInput::Paste { text, kind, confirmed } => self.paste_text(text, kind, confirmed, cx),
                 HeldInput::Text(text) => report(self.send_typed(text.as_bytes(), cx)),
@@ -508,6 +512,7 @@ impl TerminalView {
         if event == FocusEvent::Lost {
             // Another window may have it now, and Ctrl goes up there.
             self.leave_link(cx);
+            self.find_escape = false;
         }
         cx.notify();
     }
@@ -603,22 +608,25 @@ impl TerminalView {
     }
 
     fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.release_key(&event.keystroke, cx) {
+        if self.release_key(&event.keystroke) {
             cx.stop_propagation();
         }
     }
 
     /// A key release the host routes here while this view has the focus, as [`TerminalView::host_key`] does its
     /// press; false when the key is not the terminal's.
-    pub fn host_key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) -> bool {
-        self.release_key(&event.keystroke, cx)
+    pub fn host_key_up(&mut self, event: &KeyUpEvent) -> bool {
+        self.release_key(&event.keystroke)
     }
 
     /// Sends the release of a key typed into this terminal ([`terminal_input::KeyPress::release`]); false when the
     /// key is not the terminal's. Held during a paint like its press, so the two stay in order.
-    fn release_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+    fn release_key(&mut self, k: &Keystroke) -> bool {
         let stroke = stroke(k);
         if std::mem::take(&mut self.copy_key_down) && stroke.key.eq_ignore_ascii_case("c") {
+            return true;
+        }
+        if stroke.key == "escape" && std::mem::take(&mut self.find_escape) {
             return true;
         }
         let press = match terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke) {
@@ -632,10 +640,11 @@ impl TerminalView {
             .is_some()
         {
             let mut out = Vec::new();
-            let sent = self
-                .encode_key(&press.release(), &mut out)
-                .and_then(|()| self.send_typed(&out, cx));
-            report(sent);
+            report(self.encode_key(&press.release(), &mut out));
+            // A release types nothing: the press did, or it went elsewhere (a palette it closed), so the view stays.
+            if !out.is_empty() {
+                self.sink.send(&out);
+            }
         }
         true
     }
@@ -643,6 +652,9 @@ impl TerminalView {
     /// Handles one key typed into this terminal; false when it is not the terminal's (a global chord, ignored).
     fn type_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let stroke = stroke(k);
+        if stroke.key == "escape" && self.find_escape {
+            return true;
+        }
         // The key that copied repeats while held (the copy cleared the selection): it stays the copy until released.
         if self.copy_key_down
             && stroke.ctrl

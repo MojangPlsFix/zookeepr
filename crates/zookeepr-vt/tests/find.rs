@@ -181,6 +181,88 @@ fn steps_go_from_the_newest_match_to_older_ones_and_around() {
     assert_eq!(t.find_select(Toward::Older).unwrap(), None);
 }
 
+/// The first cell of a full-screen program is searched like the rest, for one-cell and two-cell characters; a step
+/// goes among what its screen shows and stays on its match while the screen changes elsewhere.
+#[test]
+fn a_full_screen_program_is_searched_from_its_first_cell() {
+    let mut t = term(20, 4);
+    t.write("\x1b[?1049h\x1b[HX\x1b[2;1H漢".as_bytes());
+    for needle in ["X", "漢"] {
+        t.find(needle).unwrap();
+        finish(&mut t);
+        assert_eq!(
+            (total(&mut t), t.found().unwrap().unwrap().matches.len()),
+            (1, 1),
+            "{needle}"
+        );
+        assert!(t.find_select(Toward::Older).unwrap().is_some(), "{needle}");
+    }
+    t.write(b"\x1b[HXX\x1b[4;1HX\x1b[2;1H\x1b[K");
+    t.find("X").unwrap();
+    assert_eq!(total(&mut t), 3);
+    let selected = |t: &mut Terminal| {
+        let found = t.found().unwrap().unwrap().clone();
+        (found.selected, found.current.map(|m| m.start))
+    };
+    assert_eq!(selected(&mut t), (None, None));
+    assert_eq!(t.find_select(Toward::Newer).unwrap(), Some((0, 0)));
+    assert_eq!(selected(&mut t), (Some(2), Some((0, 0))));
+    assert_eq!(t.find_select(Toward::Older).unwrap(), Some((3, 3)));
+    assert_eq!(selected(&mut t), (Some(0), Some((0, 3))));
+    t.find_select(Toward::Older).unwrap();
+    assert_eq!(selected(&mut t), (Some(1), Some((1, 0))));
+    t.write(b"\x1b[3;1HX");
+    assert_eq!(selected(&mut t), (Some(2), Some((1, 0))));
+    // Its match is overwritten: the newest one, as on the main screen.
+    t.write(b"\x1b[1;2Ho");
+    assert_eq!(selected(&mut t), (Some(0), Some((0, 3))));
+    t.write(b"\x1b[H\x1b[2J");
+    assert_eq!(selected(&mut t), (None, None));
+    assert_eq!(t.find_select(Toward::Older).unwrap(), None);
+}
+
+/// Matches the search of the main screen holds, whatever screen is shown.
+fn held(t: &mut Terminal) -> usize {
+    t.write(b"\x1b[?1049l");
+    total(t)
+}
+
+/// The history behind a full-screen program is not read for it.
+#[test]
+fn a_full_screen_program_does_not_read_the_history_behind_it() {
+    let mut t = term(100, 24);
+    t.write(format!("{}\r\n", "e".repeat(100)).repeat(8_000).as_bytes());
+    t.write(b"\x1b[?1049h\x1b[He");
+    t.find("e").unwrap();
+    assert_eq!(finish(&mut t), 1);
+    assert_eq!(total(&mut t), 1);
+    let behind = held(&mut t);
+    assert!(behind < FIND_MAX, "{behind}");
+    finish(&mut t);
+    assert!(total(&mut t) >= FIND_MAX, "it is read once it shows");
+}
+
+/// Output that keeps bringing matches does not collect them without end: the search starts over instead, also when it
+/// had stopped at its limit.
+#[test]
+fn moving_output_stays_within_the_limit() {
+    let page = format!("{}\r\n", "e".repeat(100)).repeat(300);
+    let mut t = term(100, 24);
+    t.write(page.repeat(20).as_bytes());
+    t.find("e").unwrap();
+    finish(&mut t);
+    let mut most = 0;
+    for _ in 0..30 {
+        t.write(page.as_bytes());
+        most = most.max(total(&mut t));
+        if t.found().unwrap().unwrap().reading() {
+            finish(&mut t);
+        }
+    }
+    assert!(most <= 3 * FIND_MAX, "{most}");
+    assert!(total(&mut t) >= FIND_MAX);
+}
+
 /// Pages the search knows are freed while output flows past the scrollback limit.
 #[test]
 fn a_search_survives_a_flood_that_drops_the_scrollback() {
@@ -224,6 +306,23 @@ fn a_line_joins_its_wrapped_rows_and_skips_the_padding_of_wide_characters() {
     for outside in [(5, 0), (0, 6)] {
         assert_eq!(t.line_around(outside, 1).unwrap(), None);
     }
+}
+
+/// What the terminal does not show is not in the line: concealed text, and text that cannot be told from its
+/// background.
+#[test]
+fn a_line_has_only_the_text_that_shows() {
+    let mut t = term(40, 3);
+    t.write(b"a\x1b[8mb\x1b[28mc\x1b[30md\x1b[39me\x1b[31;41mf\x1b[32mg\x1b[7mh\x1b[42mi\x1b[0mj");
+    let line = t.line_around((0, 0), 0).unwrap().unwrap();
+    let text: Vec<&str> = line.cells[..10].iter().map(|c| c.text.as_str()).collect();
+    // Colour 0 is #1e1e1e on the #000 of the background.
+    assert_eq!(text, ["a", "", "c", "", "e", "", "g", "h", "", "j"]);
+    // The grey of comments, and faint, still shows.
+    t.write(b"\r\n\x1b[90mk\x1b[2ml\x1b[38;2;80;80;80mm");
+    let line = t.line_around((0, 1), 0).unwrap().unwrap();
+    let text: Vec<&str> = line.cells[..3].iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(text, ["k", "l", ""]);
 }
 
 #[test]

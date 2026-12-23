@@ -1525,13 +1525,18 @@ browser: OSC 8 links and plain URLs, also across wrapped rows, `http` and `https
 that has the mouse, and a link whose text shows another address tells its target first (user, 2026-12-23).
 
 - **What tells its address** (agent, 2026-12-23): every OSC 8 link whose text is not its address, `PR #212` as well as
-  `https://good.example`. Guessing which text looks like an address would be the hole. Such a link opens only once a frame
-  showed the address; a click that comes before opens nothing, and the next one does.
+  `https://good.example`, and an address that goes on out of view. Guessing which text looks like an address would be the
+  hole. Only a lone slash after the host makes no difference. A long address is cut after its host, never in it.
+- **A click opens what the screen shows** (agent, 2026-12-23, review): the link the last frame underlined, with its tooltip.
+  Output not painted yet, or held back by synchronized output, neither opens nor changes a link; a click before the first
+  such frame opens nothing, and the next one does. Concealed text, and text that cannot be told from its background, is no
+  part of an address.
 - **Ctrl alone** (agent, 2026-12-23). Shift selects over a program that has the mouse, and AltGr is Ctrl+Alt on Windows.
   The program gets every click that is not on a link.
 - **What does not open** (agent, 2026-12-23): another scheme, also when the text of that link shows an `https` address; an
-  address with a quote, a backslash, white space or a hidden character; one over 4096 bytes. The browser gets the address
-  as one argument through the way the error page's report opens, never through a shell.
+  address with a name before its host (`https://good.example@evil.example`), a quote, a backslash, white space or a hidden
+  character; an OSC 8 one that is not encoded; one over 4096 bytes. The browser gets the address as one argument through
+  the way the error page's report opens, never through a shell.
 - **Rows a program broke by itself are not joined** (agent, 2026-12-23), only soft-wrapped ones: joining by guess could open
   an address nobody wrote. Where the program sets OSC 8, every piece carries the whole address.
 
@@ -1548,7 +1553,8 @@ Large histories never block typing; a full-screen program has no history, so its
   redraw everything then. At the very top of the history a match under that corner stays covered until the line closes.
 - **libghostty's search, owned by the terminal it searches** (agent, 2026-12-23), so it cannot outlive it. One page of rows
   is read per turn; at 50,000 matches it stops and the count ends in `+`, since every frame with new output checks every
-  match found. It compares bytes: `a` finds `A`, but `ü` does not find `Ü`.
+  match found. Output that brings 50,000 more starts the search over, and the match stepped to is let go. Of a full-screen
+  program only its screen is read, never the history behind it. It compares bytes: `a` finds `A`, but `ü` does not find `Ü`.
 
 ## Agents are updated before their sessions come back (user decisions, 2026-12-22 and 2026-12-23)
 

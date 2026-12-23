@@ -198,3 +198,61 @@ fn ac_term_19_a_full_screen_program_is_searched_on_its_screen() {
         },
     );
 }
+
+/// AC-TERM-17: the Escape that closes the line is the line's until it is up, also in a terminal that reports releases,
+/// and the view stays at the match it was closed on.
+#[test]
+fn ac_term_17_the_closing_escape_never_reaches_the_program() {
+    case(
+        "ac_term_17_the_closing_escape_never_reaches_the_program",
+        Some("AC-TERM-17"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed(&numbered(100));
+            // win32-input mode, as ConPTY sets it.
+            t.feed("\x1b[?9001h");
+            open_find(&mut t);
+            t.driver.type_text("line 9").keys("shift-enter");
+            let at = offset(&mut t);
+            assert!(at < 10, "{at}");
+            let escape = gpui::Keystroke::parse("escape").expect("a key");
+            // Held down: the press closes the line, its repeats come to the terminal.
+            for _ in 0..3 {
+                t.dispatch(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: escape.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }));
+            }
+            t.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: escape }));
+            assert!(t.take_sent().is_empty());
+            assert_eq!(offset(&mut t), at);
+            // The next one is the program's, press and release.
+            t.driver.keys("escape");
+            assert_eq!(t.take_sent().len(), 2);
+        },
+    );
+}
+
+/// The release of a key whose press went elsewhere (a palette closed by Escape) types nothing: the view stays where it
+/// was scrolled to.
+#[test]
+fn ac_term_08_a_key_release_alone_does_not_scroll() {
+    case(
+        "ac_term_08_a_key_release_alone_does_not_scroll",
+        Some("AC-TERM-08"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed(&numbered(100));
+            t.feed("\x1b[?9001h");
+            t.update(|v, cx| v.scroll_step(zookeepr_app::vm::scroll_step::ScrollStep::Top, cx));
+            let keystroke = gpui::Keystroke::parse("escape").expect("a key");
+            t.dispatch(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
+            assert_eq!(offset(&mut t), 0);
+        },
+    );
+}

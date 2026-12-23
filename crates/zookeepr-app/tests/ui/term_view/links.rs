@@ -1,6 +1,8 @@
 //! Links in the terminal (AC-TERM-14, AC-TERM-15): what Ctrl and the pointer show, and what a click opens.
 
-use gpui::{Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, PlatformInput};
+use gpui::{
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+};
 use zookeepr_app::ui::terminal_view::TerminalEvent;
 
 use super::{Term, cells, open};
@@ -38,6 +40,12 @@ fn opened(t: &mut Term) -> Vec<String> {
         _ => None,
     };
     events.into_iter().filter_map(url).collect()
+}
+
+/// Whether a tooltip on the screen has `address`.
+fn tells(t: &mut Term, address: &str) -> bool {
+    t.driver.capture();
+    t.driver.text_dump().flow().iter().any(|l| l.contains(address))
 }
 
 fn ctrl_click(t: &mut Term, (col, row): (usize, usize), clicks: usize) -> Vec<String> {
@@ -179,14 +187,7 @@ fn ac_term_15_a_link_with_another_text_tells_its_address_first() {
             t.feed(&link("https://good.example/", "https://good.example"));
             t.feed("\r\n");
             t.feed(&link("file:///etc/passwd", "https://good.example"));
-            let tip = |t: &mut Term| {
-                t.driver.capture();
-                t.driver
-                    .text_dump()
-                    .flow()
-                    .iter()
-                    .any(|l| l.contains("https://evil.example/login"))
-            };
+            let tip = |t: &mut Term| tells(t, "https://evil.example/login");
 
             // A click that arrives before any frame showed the address opens nothing.
             let at = t.at(4, 0);
@@ -194,14 +195,14 @@ fn ac_term_15_a_link_with_another_text_tells_its_address_first() {
                 .cx
                 .update_window(t.driver.window, |_, window, cx| {
                     for event in [
-                        PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        PlatformInput::MouseDown(MouseDownEvent {
                             button: MouseButton::Left,
                             position: at,
                             modifiers: CTRL,
                             click_count: 1,
                             first_mouse: false,
                         }),
-                        PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        PlatformInput::MouseUp(MouseUpEvent {
                             button: MouseButton::Left,
                             position: at,
                             modifiers: CTRL,
@@ -222,6 +223,120 @@ fn ac_term_15_a_link_with_another_text_tells_its_address_first() {
             assert!(!tip(&mut t));
             assert_eq!(ctrl_click(&mut t, (4, 1), 1), ["https://good.example/"]);
             assert_eq!(ctrl_click(&mut t, (4, 2), 1), [""; 0]);
+        },
+    );
+}
+
+/// AC-TERM-14: concealed text is no part of an address: the link is what the screen shows.
+#[test]
+fn ac_term_14_concealed_text_is_no_part_of_a_link() {
+    case(
+        "ac_term_14_concealed_text_is_no_part_of_a_link",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("https://good.example\x1b[8m.evil.example\x1b[28m\r\n");
+            t.feed("https://good.example\x1b[30m.evil.example\x1b[39m\r\n");
+            t.feed("\x1b]8;;https://good.example\x1b\\\x1b[8mhttps://\x1b[28mgood.example\x1b]8;;\x1b\\");
+            for row in [0, 1] {
+                assert_eq!(ctrl_click(&mut t, (9, row), 1), ["https://good.example"]);
+                assert_eq!(ctrl_click(&mut t, (22, row), 1), [""; 0]);
+            }
+            hover(&mut t, (9, 2), CTRL);
+            assert!(tells(&mut t, "https://good.example"));
+        },
+    );
+}
+
+/// AC-TERM-14: a click opens what the last frame showed. Output the screen does not show yet, or holds back
+/// (synchronized output), opens nothing, and neither does it change what the shown address opens.
+#[test]
+fn ac_term_14_a_click_opens_what_the_screen_shows() {
+    case(
+        "ac_term_14_a_click_opens_what_the_screen_shows",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("https://good.example/1\r\nplain");
+            hover(&mut t, (4, 0), CTRL);
+            t.driver.capture();
+            t.feed("\x1b[?2026h\x1b[Hhttps://evil.example/2\r\nhttps://evil.example/3");
+            t.driver.capture();
+            assert_eq!(ctrl_click(&mut t, (4, 0), 1), ["https://good.example/1"]);
+            hover(&mut t, (4, 1), CTRL);
+            assert_eq!(ctrl_click(&mut t, (4, 1), 1), [""; 0], "the screen shows no link there");
+            t.feed("\x1b[?2026l");
+            t.driver.capture();
+            assert_eq!(ctrl_click(&mut t, (4, 1), 1), ["https://evil.example/3"]);
+
+            // Between two frames: the output is parsed, not painted, and the click comes.
+            hover(&mut t, (4, 0), CTRL);
+            t.driver.capture();
+            t.feeds[0]
+                .0
+                .borrow_mut()
+                .push_back(b"\x1b[Hhttps://good.example/4".to_vec());
+            let (at, view) = (t.at(4, 0), t.view.clone());
+            let button = MouseButton::Left;
+            t.driver
+                .cx
+                .update_window(t.driver.window, |_, window, cx| {
+                    view.update(cx, |v, cx| v.pump(cx));
+                    let down = MouseDownEvent {
+                        button,
+                        position: at,
+                        modifiers: CTRL,
+                        click_count: 1,
+                        first_mouse: false,
+                    };
+                    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                    let up = MouseUpEvent {
+                        button,
+                        position: at,
+                        modifiers: CTRL,
+                        click_count: 1,
+                    };
+                    window.dispatch_event(PlatformInput::MouseUp(up), cx);
+                })
+                .expect("dispatch");
+            t.driver.cx.run_until_parked();
+            assert_eq!(opened(&mut t), ["https://evil.example/2"]);
+
+            // A frame between press and release shows another address: the click was not on it.
+            let at = t.at(4, 0);
+            t.press(MouseButton::Left, at, 1, CTRL);
+            t.feed("\x1b[Hhttps://good.example/5");
+            t.driver.capture();
+            t.release(MouseButton::Left, at, 1);
+            assert_eq!(opened(&mut t), [""; 0]);
+        },
+    );
+}
+
+/// AC-TERM-15: an address that goes on out of view tells itself whole.
+#[test]
+fn ac_term_15_an_address_partly_out_of_view_is_told() {
+    case(
+        "ac_term_15_an_address_partly_out_of_view_is_told",
+        Some("AC-TERM-15"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            let (cols, rows) = t.update(|v, _| v.grid());
+            let url = format!(
+                "https://evil.example/{}",
+                "https:/good.example/".repeat(usize::from(cols) / 10)
+            );
+            t.feed(&format!("{url}\r\n"));
+            let height = url.len().div_ceil(usize::from(cols));
+            t.feed(&"\r\n".repeat(usize::from(rows) - height));
+            hover(&mut t, (4, 0), CTRL);
+            assert!(tells(&mut t, "https://evil.example/"));
         },
     );
 }
