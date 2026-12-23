@@ -104,6 +104,10 @@ impl ConfigFs for CountingFs {
 /// Stands in for the tray icon: set when the app removes it on its way out.
 struct Icon(Arc<AtomicBool>);
 
+impl zookeepr_app::tray_sys::Icon for Icon {
+    fn show(&self, _: &zookeepr_app::vm::tray::menu::View) {}
+}
+
 impl Drop for Icon {
     fn drop(&mut self) {
         self.0.store(true, Ordering::SeqCst);

@@ -559,6 +559,24 @@ fn a_holder_that_is_gone_is_forgotten() {
     assert!(!super::super::record_path(&running.holders.layout, "abc123").exists());
 }
 
+/// A dying holder drops its connections before its listener: the first look still finds it listening.
+#[test]
+fn a_holder_that_dies_during_the_takeover_is_forgotten() {
+    let Running {
+        pair: _pair,
+        holders,
+        answering,
+    } = Running::new(RECORD, Vec::new());
+    let dying = thread::spawn(move || {
+        let listener = answering.join().expect("holder");
+        drop(platform::sys_accept(&listener).expect("the first look"));
+    });
+    let found = holders.connect_all(None).expect("start");
+    dying.join().expect("dying holder");
+    assert!(found.held.is_empty() && found.old.is_empty());
+    assert!(!super::super::record_path(&holders.layout, "abc123").exists());
+}
+
 /// A core whose run dir moved (`XDG_RUNTIME_DIR` differs) sees no holder in its own: one still listening where the
 /// last core ran stops the start.
 #[test]

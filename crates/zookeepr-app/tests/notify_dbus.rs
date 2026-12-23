@@ -9,6 +9,8 @@
 //! - AC-TRAY-18, AC-NOTIF-09: the click opens the window on that exact tab, not the first one.
 //! - M3.C1: `zookeepr notify` from a managed terminal is a toast tagged with that terminal.
 //! - AC-TRAY-21: after Quit, a status change raises no notification.
+//! - AC-TRAY-28 to 30: the tray's menu names the blocked agent, its icon and tooltip say so, and a click on the row
+//!   opens that tab, with the window closed and with it open; Settings opens the settings page from the tray.
 //! - AC-TRAY-16, AC-NOTIF-07: with `notify.os_toasts = false` the same blocked agent raises none.
 //!
 //! It drives `target/e2e/bin/` (`just e2e-build`), so it runs only with the `int-tests` feature (`just test-int`).
@@ -249,4 +251,91 @@ fn login_start_toasts_before_any_window() {
         .expect("toast activate");
     app.wait(json!({"path": "$.window_open", "eq": true}));
     app.wait(json!({"path": "$.active_tab", "eq": blocked}));
+}
+
+/// Waits until the settings page is drawn, or gone.
+fn settings_page(app: &mut AppDriver, open: bool) {
+    wait_for(&format!("the settings page: {open}"), PATIENCE, || {
+        let ids = app.query()["ids"].to_string();
+        (ids.contains("\"settings.page\"") == open).then_some(())
+    });
+}
+
+/// Clicks the tray menu's row `label`: on Linux in the real menu on the bus, on Windows in the recorded one.
+fn click_row(app: &mut AppDriver, host: &Host, label: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = &app;
+        let name = wait_for("the item to register", PATIENCE, || {
+            host.0.registrations().first().cloned()
+        });
+        wait_for(&format!("the row {label}"), PATIENCE, || {
+            host.0
+                .menu(&name)
+                .iter()
+                .any(|(_, l)| l.as_deref() == Some(label))
+                .then_some(())
+        });
+        host.0.click(&name, label);
+    }
+    #[cfg(windows)]
+    {
+        let _ = host;
+        app.tray_row(label);
+    }
+}
+
+/// AC-TRAY-28, AC-TRAY-29, AC-TRAY-30: tray-only, the menu, the dot and the tooltip follow the agents; a click on an
+/// agent's row opens the window on that exact tab, and with the window open it goes there from another tab and from the
+/// settings, which open from the tray too.
+#[test]
+fn ac_tray_30_a_row_opens_its_tab_and_settings_open_from_the_tray() {
+    let inst = instance();
+    let host = Host::start();
+    let mut app = tray_only(&inst, &host);
+    let (first, first_ctl) = agent(&inst, "claude-a");
+    let (blocked, ctl) = agent(&inst, "claude-b");
+    report(&inst, &first, &first_ctl, "working");
+    report(&inst, &blocked, &ctl, "working");
+    let state = app.wait(json!({"path": "$.tray_menu[0]", "eq": "2 working"}));
+    assert_eq!(state["tray"]["attention"], false, "{state:#}");
+    report(&inst, &blocked, &ctl, "blocked");
+    let state = app.wait(json!({"path": "$.tray.attention", "eq": true}));
+    assert_eq!(
+        state["tray"]["tooltip"], "zookeepr · 1 blocked · 1 working",
+        "{state:#}"
+    );
+    let row = state["tray_menu"][0].as_str().expect("a row").to_owned();
+    assert!(row.starts_with("Claude Code · claude-b"), "{state:#}");
+    let rest: Vec<&str> = state["tray_menu"].as_array().expect("rows")[1..]
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let want = [
+        "1 working",
+        "-",
+        "Open zookeepr",
+        "Settings",
+        "-",
+        "Quit (terminals keep running)",
+        "Quit and stop all terminals (2)",
+    ];
+    assert_eq!(rest, want, "{state:#}");
+
+    click_row(&mut app, &host, "Settings");
+    app.wait(json!({"path": "$.window_open", "eq": true}));
+    settings_page(&mut app, true);
+    app.window_close();
+    app.wait(json!({"path": "$.window_open", "eq": false}));
+
+    click_row(&mut app, &host, &row);
+    app.wait(json!({"path": "$.window_open", "eq": true}));
+    app.wait(json!({"path": "$.active_tab", "eq": blocked}));
+    // Reading it does not answer it: the row stays, and leads back from another place.
+    click_row(&mut app, &host, "Settings");
+    settings_page(&mut app, true);
+    click_row(&mut app, &host, &row);
+    settings_page(&mut app, false);
+    let state = app.wait(json!({"path": "$.active_tab", "eq": blocked}));
+    assert_eq!(state["window_open"], true, "{state:#}");
 }

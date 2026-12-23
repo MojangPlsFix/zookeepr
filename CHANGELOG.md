@@ -57,6 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Minimize, maximize and close no longer show a tooltip over the Windows snap layouts.
 - On Windows, a change on the screen no longer sometimes shows one screen refresh late.
 - On Windows, "Restart core" no longer fails now and then with "An invalid argument was supplied".
+- zookeepr's core now starts also when a terminal keeper (PTY holder) dies at that very moment.
 - A WSL distro still in its first-run setup is no longer connected when zookeepr starts.
 
 ## [0.1.0-alpha.2] - 2026-12-22

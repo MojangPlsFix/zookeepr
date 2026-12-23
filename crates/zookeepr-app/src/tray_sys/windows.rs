@@ -5,6 +5,9 @@
 //! The window is a hidden top-level one, not a message-only one, because only top-level windows receive the
 //! `TaskbarCreated` broadcast (Explorer restarted: the icon is added again) and `WM_SETTINGCHANGE`
 //! (`ImmersiveColorSet`: the taskbar theme changed, the icon variant follows, AC-TRAY-10).
+//!
+//! The thread is per-monitor DPI aware whatever the process is, so the system draws the menu sharp and the icon has the
+//! taskbar's own size (AC-TRAY-06). A new [`View`] is only stored; its menu is made when the user opens it.
 
 #![allow(unsafe_code)]
 
@@ -12,7 +15,7 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HWND, LPARAM, LRESULT, WPARAM};
@@ -21,28 +24,36 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi, SetThreadDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT,
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-    DestroyWindow, DispatchMessageW, GetMessageW, HICON, ICONINFO, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
-    WM_NULL, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, HICON, HMENU, ICONINFO, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
+    SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_NULL,
+    WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
-use super::{Sink, TrayEvent};
+use super::{Icon, Sink, TrayEvent};
 use crate::vm::autostart::{RUN_KEY, RUN_VALUE};
 use crate::vm::close::TrayCommand;
 use crate::vm::dev_mark::DevMark;
-use crate::vm::tray::{ICON_SIZE, MENU, MenuItem, TITLE, Variant, bgra, command_for, icon_grid, menu_id, variant_for};
+use crate::vm::tray::TITLE;
+use crate::vm::tray::icon::{Raster, Variant, raster, variant_for};
+use crate::vm::tray::menu::{Kind, Menu, Row, View, literal};
 
 /// `NIN_KEYSELECT` (`NIN_SELECT | NINF_KEY`, shellapi.h), which windows-sys does not export.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 /// The icon's callback message.
 const WM_TRAY: u32 = WM_APP + 1;
+/// The tooltip or the dot changed.
+const WM_NEWS: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
 const CLASS: &str = "zookeepr-tray";
 const PERSONALIZE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -52,14 +63,47 @@ fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
 }
 
+/// What the icon says, written by the app and read on the tray thread.
+#[derive(Clone)]
+struct Shared(Arc<Mutex<View>>);
+
+impl Shared {
+    fn get(&self) -> MutexGuard<'_, View> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What the icon's pixels depend on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Look {
+    variant: Variant,
+    attention: bool,
+    /// The width the taskbar shows it at.
+    side: usize,
+}
+
+impl Look {
+    fn now(hwnd: HWND, attention: bool) -> Look {
+        Look {
+            variant: variant_for(sys_light_theme()),
+            attention,
+            side: sys_icon_side(hwnd),
+        }
+    }
+
+    /// The icon that looks so; null when the system refuses it.
+    fn icon(self, mark: DevMark) -> HICON {
+        raster(mark, self.attention, self.side).map_or(std::ptr::null_mut(), |icon| sys_icon(&icon, self.variant))
+    }
+}
+
 /// What the window procedure needs, on the tray thread only.
 struct State {
     sink: Sink,
-    grid: crate::vm::tray::Grid,
-    /// The tooltip.
-    tip: &'static str,
+    mark: DevMark,
+    shown: Shared,
     icon: HICON,
-    variant: Variant,
+    look: Look,
     taskbar_created: u32,
 }
 
@@ -72,6 +116,25 @@ pub struct Tray {
     /// The hidden window, as an integer so the handle can cross threads (it is only posted to).
     hwnd: usize,
     thread: Option<JoinHandle<()>>,
+    shown: Shared,
+}
+
+impl Icon for Tray {
+    fn show(&self, view: &View) {
+        let news = {
+            let mut shown = self.shown.get();
+            if *shown == *view {
+                return;
+            }
+            let news = shown.counts != view.counts || shown.attention != view.attention;
+            *shown = view.clone();
+            news
+        };
+        if news {
+            // SAFETY: posting to a window handle is safe even when the window is already gone (the call fails).
+            unsafe { PostMessageW(self.hwnd as HWND, WM_NEWS, 0, 0) };
+        }
+    }
 }
 
 impl Drop for Tray {
@@ -106,13 +169,28 @@ pub fn sys_light_theme() -> Option<u32> {
     (rc == ERROR_SUCCESS).then_some(data)
 }
 
-/// The 16 px icon in `variant`; null when the system refuses it.
-fn sys_icon(grid: &crate::vm::tray::Grid, variant: Variant) -> HICON {
-    let pixels = bgra(grid, variant);
-    let side = ICON_SIZE as i32;
-    // A 1-bpp AND mask with every bit clear: the colour bitmap's alpha decides transparency.
-    let mask = [0u8; ICON_SIZE * ICON_SIZE / 8];
-    // SAFETY: both buffers hold exactly the rows the 16x16 bitmaps need (32 bpp colour, word-aligned 1 bpp mask)
+/// The width of a notification icon on the taskbar, else (no taskbar now) on the monitor of `hwnd`.
+fn sys_icon_side(hwnd: HWND) -> usize {
+    let class = wide("Shell_TrayWnd");
+    // SAFETY: a NUL-terminated class name that outlives the call; both DPI calls take any window handle and any DPI.
+    let side = unsafe {
+        let taskbar = FindWindowW(class.as_ptr(), std::ptr::null());
+        let dpi = match GetDpiForWindow(taskbar) {
+            0 => GetDpiForWindow(hwnd),
+            dpi => dpi,
+        };
+        GetSystemMetricsForDpi(SM_CXSMICON, dpi)
+    };
+    usize::try_from(side).unwrap_or_default()
+}
+
+/// `raster` in `variant` as an icon; null when the system refuses it.
+fn sys_icon(raster: &Raster, variant: Variant) -> HICON {
+    let pixels = raster.bgra(variant);
+    let side = raster.side as i32;
+    // A 1-bpp AND mask with every bit clear: the colour bitmap's alpha decides transparency. Its rows are word-aligned.
+    let mask = vec![0u8; raster.side.div_ceil(16) * 2 * raster.side];
+    // SAFETY: both buffers hold exactly the rows the square bitmaps need (32 bpp colour, word-aligned 1 bpp mask)
     // and outlive the calls; `CreateIconIndirect` copies the bitmaps, which are deleted right after.
     unsafe {
         let color = CreateBitmap(side, side, 1, 32, pixels.as_ptr().cast());
@@ -157,36 +235,40 @@ fn sys_add_icon(hwnd: HWND, icon: HICON, tip: &str) -> bool {
     added
 }
 
-/// The popup menu at screen point `x`, `y`; the chosen command, if any.
-fn sys_menu(hwnd: HWND, x: i32, y: i32) -> Option<TrayCommand> {
-    // SAFETY: the menu is created, filled with NUL-terminated labels that outlive `TrackPopupMenuEx`, shown
-    // modally for `hwnd` (a window of this thread) and destroyed before returning.
+/// The menu of `rows`; the caller destroys it. Null when the system refuses it.
+fn sys_menu(rows: &[Row]) -> HMENU {
+    // SAFETY: the menu is created here and filled with NUL-terminated labels, which `AppendMenuW` copies.
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
-            return None;
+            return menu;
         }
-        let labels: Vec<Vec<u16>> = MENU
-            .iter()
-            .map(|item| match item {
-                MenuItem::Command { label, .. } => wide(label),
-                MenuItem::Separator => Vec::new(),
-            })
-            .collect();
-        for (index, (item, label)) in MENU.iter().zip(&labels).enumerate() {
-            let id = menu_id(index) as usize;
-            match item {
-                MenuItem::Command { default, .. } => {
-                    AppendMenuW(menu, MF_STRING, id, label.as_ptr());
-                    if *default {
-                        SetMenuDefaultItem(menu, id as u32, 0);
-                    }
-                }
-                MenuItem::Separator => {
-                    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                }
+        for row in rows {
+            // A single `&` underlines the next letter.
+            let label = wide(&literal(&row.text, '&'));
+            let flags = match row.kind {
+                Kind::Item | Kind::Default => MF_STRING,
+                Kind::Note => MF_STRING | MF_GRAYED,
+                Kind::Separator => MF_SEPARATOR,
+            };
+            AppendMenuW(menu, flags, row.id as usize, label.as_ptr());
+            if row.kind == Kind::Default {
+                SetMenuDefaultItem(menu, row.id as u32, 0);
             }
         }
+        menu
+    }
+}
+
+/// Shows the menu of `rows` at screen point `x`, `y` until the user is done with it: the id of the chosen row, 0 for
+/// none.
+fn sys_track(hwnd: HWND, rows: &[Row], x: i32, y: i32) -> i32 {
+    let menu = sys_menu(rows);
+    if menu.is_null() {
+        return 0;
+    }
+    // SAFETY: a menu made above, shown modally for `hwnd` (a window of this thread) and destroyed before returning.
+    unsafe {
         // The menu closes when the user clicks elsewhere only if its owner is the foreground window.
         SetForegroundWindow(hwnd);
         let chosen = TrackPopupMenuEx(
@@ -199,7 +281,7 @@ fn sys_menu(hwnd: HWND, x: i32, y: i32) -> Option<TrayCommand> {
         );
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
-        command_for(chosen)
+        chosen
     }
 }
 
@@ -216,29 +298,55 @@ fn point(wparam: WPARAM) -> (i32, i32) {
     (i32::from(wparam as u16 as i16), i32::from((wparam >> 16) as u16 as i16))
 }
 
-/// Re-adds the icon (Explorer restarted) or swaps its variant (taskbar theme changed).
-fn refresh(hwnd: HWND, readd: bool) {
+/// Why the shown icon may be out of date.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// Explorer restarted: there is none.
+    Gone,
+    /// What it says changed.
+    News,
+    /// The taskbar's theme or scale may have.
+    Taskbar,
+}
+
+/// Brings the shown icon and its tooltip up to date.
+fn refresh(hwnd: HWND, why: Why) {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let Some(state) = state.as_mut() else { return };
-        let variant = variant_for(sys_light_theme());
-        if variant != state.variant {
-            let icon = sys_icon(&state.grid, variant);
+        let (tip, attention) = {
+            let view = state.shown.get();
+            (view.tooltip(state.mark.tray_title()), view.attention)
+        };
+        let look = Look::now(hwnd, attention);
+        let mut old = std::ptr::null_mut();
+        if look != state.look {
+            let icon = look.icon(state.mark);
             if !icon.is_null() {
-                // SAFETY: the old icon is no longer shown once NIM_MODIFY below (or the re-add) swaps it.
-                unsafe { DestroyIcon(state.icon) };
-                state.icon = icon;
-                state.variant = variant;
+                old = std::mem::replace(&mut state.icon, icon);
+                state.look = look;
             }
         }
-        if readd {
-            sys_add_icon(hwnd, state.icon, state.tip);
-        } else {
-            let data = notify_data(hwnd, state.icon, state.tip);
+        if why == Why::Gone {
+            sys_add_icon(hwnd, state.icon, &tip);
+        } else if why == Why::News || !old.is_null() {
+            let data = notify_data(hwnd, state.icon, &tip);
             // SAFETY: `data` is a fully initialised NOTIFYICONDATAW for the icon this window added.
             unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
         }
+        if !old.is_null() {
+            // SAFETY: the icon was made by `sys_icon` and is no longer shown.
+            unsafe { DestroyIcon(old) };
+        }
     });
+}
+
+/// The menu's rows now.
+fn rows() -> Vec<Row> {
+    STATE.with(|state| {
+        let state = state.borrow();
+        state.as_ref().map_or_else(Vec::new, |s| s.shown.get().rows.clone())
+    })
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -250,16 +358,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 NIN_SELECT | NIN_KEYSELECT => emit(TrayEvent::Command(TrayCommand::Open)),
                 WM_CONTEXTMENU => {
                     let (x, y) = point(wparam);
-                    if let Some(command) = sys_menu(hwnd, x, y) {
-                        emit(TrayEvent::Command(command));
+                    // No borrow of the state is held: the menu's own loop runs this procedure too.
+                    match sys_track(hwnd, &rows(), x, y) {
+                        0 => {}
+                        chosen => emit(TrayEvent::Menu(chosen)),
                     }
                 }
                 _ => {}
             }
             0
         }
-        WM_SETTINGCHANGE => {
-            refresh(hwnd, false);
+        WM_NEWS => {
+            refresh(hwnd, Why::News);
+            0
+        }
+        WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            refresh(hwnd, Why::Taskbar);
             // SAFETY: forwarding the unchanged message to the default procedure.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
@@ -284,7 +398,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             0
         }
         _ if msg == taskbar_created && msg != 0 => {
-            refresh(hwnd, true);
+            refresh(hwnd, Why::Gone);
             0
         }
         // SAFETY: every other message goes to the default procedure unchanged.
@@ -294,8 +408,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 /// Creates the hidden window and the icon on a new thread and runs its message loop.
 pub fn start(mark: DevMark, sink: Sink) -> Result<Tray, String> {
-    let grid = icon_grid(mark)?;
-    let tip = mark.tray_title();
+    let shown = Shared(Arc::new(Mutex::new(Menu::default().view().clone())));
+    let state_view = shown.clone();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<usize, String>>();
     let thread = std::thread::Builder::new()
         .name("tray".into())
@@ -305,6 +419,7 @@ pub fn start(mark: DevMark, sink: Sink) -> Result<Tray, String> {
             // SAFETY: the class and window are created with NUL-terminated names that outlive the calls, on this
             // thread, which then runs the window's message loop until WM_DESTROY posts the quit.
             unsafe {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 let instance = GetModuleHandleW(std::ptr::null());
                 let wc = WNDCLASSEXW {
                     cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -333,20 +448,20 @@ pub fn start(mark: DevMark, sink: Sink) -> Result<Tray, String> {
                     let _ = ready_tx.send(Err(format!("tray window: {}", io::Error::last_os_error())));
                     return;
                 }
-                let variant = variant_for(sys_light_theme());
-                let icon = sys_icon(&grid, variant);
+                let look = Look::now(hwnd, false);
+                let icon = look.icon(mark);
                 let taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
                 STATE.with(|s| {
                     *s.borrow_mut() = Some(State {
                         sink,
-                        grid,
-                        tip,
+                        mark,
+                        shown: state_view,
                         icon,
-                        variant,
+                        look,
                         taskbar_created,
                     })
                 });
-                if !sys_add_icon(hwnd, icon, tip) {
+                if !sys_add_icon(hwnd, icon, mark.tray_title()) {
                     let _ = ready_tx.send(Err(format!("Shell_NotifyIconW: {}", io::Error::last_os_error())));
                     DestroyWindow(hwnd);
                     return;
@@ -364,6 +479,7 @@ pub fn start(mark: DevMark, sink: Sink) -> Result<Tray, String> {
         Ok(Ok(hwnd)) => Ok(Tray {
             hwnd,
             thread: Some(thread),
+            shown,
         }),
         Ok(Err(e)) => {
             let _ = thread.join();
@@ -529,13 +645,115 @@ pub fn set_hkcu_string(key: &str, name: &str, data: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
-    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    use windows_sys::Win32::Graphics::Gdi::{
+        BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, GdiFlush,
+        SelectObject,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DI_NORMAL, DrawIconEx, GetMenuDefaultItem, GetMenuItemCount, GetMenuItemID, GetMenuState, GetMenuStringW,
+        MF_BYPOSITION, SendMessageW,
+    };
 
     use super::*;
 
-    /// The icon is added to the notification area and removed again.
+    /// `icon` as the system draws it at `side` px on a `background` grey: BGRA pixels.
+    fn drawn(icon: HICON, side: usize, background: u8) -> Vec<u8> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: side as i32,
+                biHeight: -(side as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        // SAFETY: a memory DC with a 32 bpp bitmap of `side * side` pixels, whose bits are written and read only while it
+        // lives; both are freed here and the icon is only read.
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            assert!(!bitmap.is_null());
+            let old = SelectObject(dc, bitmap);
+            std::ptr::write_bytes(bits.cast::<u8>(), background, side * side * 4);
+            let size = side as i32;
+            assert_ne!(
+                DrawIconEx(dc, 0, 0, icon, size, size, 0, std::ptr::null_mut(), DI_NORMAL),
+                0
+            );
+            GdiFlush();
+            let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), side * side * 4).to_vec();
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            pixels
+        }
+    }
+
+    /// AC-TRAY-06, AC-TRAY-29: at the size of every scale the system draws exactly the raster, blended over the taskbar.
+    #[test]
+    fn the_system_draws_the_raster_at_every_scale() {
+        for side in [16, 20, 24, 32] {
+            for (variant, taskbar) in [(Variant::White, 0x20), (Variant::Black, 0xe0)] {
+                let raster = raster(DevMark(false), true, side).expect("raster");
+                let icon = sys_icon(&raster, variant);
+                assert!(!icon.is_null());
+                let got = drawn(icon, side, taskbar);
+                for (at, (got, want)) in got.chunks(4).zip(raster.bgra(variant).chunks(4)).enumerate() {
+                    let alpha = f32::from(want[3]) / 255.0;
+                    for (channel, ink) in got[..3].iter().zip(want) {
+                        let blended = alpha * f32::from(*ink) + (1.0 - alpha) * f32::from(taskbar);
+                        let off = (f32::from(*channel) - blended).abs();
+                        assert!(off <= 2.0, "{side} px, pixel {at}: {got:?}, want {want:?}");
+                    }
+                }
+                // SAFETY: made above and used by nothing else.
+                unsafe { DestroyIcon(icon) };
+            }
+        }
+    }
+
+    /// AC-TRAY-02: the native menu has the model's rows: ids, literal texts, disabled notes, the default item.
+    #[test]
+    fn the_native_menu_is_the_model() {
+        let row = |id, kind, text: &str| Row {
+            id,
+            kind,
+            text: text.into(),
+        };
+        let rows = [
+            row(100, Kind::Item, "Claude Code · R&D › main"),
+            row(2, Kind::Note, "3 working"),
+            row(4, Kind::Separator, ""),
+            row(5, Kind::Default, "Open zookeepr"),
+        ];
+        let menu = sys_menu(&rows);
+        assert!(!menu.is_null());
+        // SAFETY: a menu made above; the text buffer's length is given.
+        unsafe {
+            assert_eq!(GetMenuItemCount(menu), 4);
+            assert_eq!(GetMenuDefaultItem(menu, 0, 0), 5);
+            for (at, row) in rows.iter().enumerate() {
+                let at = at as u32;
+                let state = GetMenuState(menu, at, MF_BYPOSITION);
+                assert_eq!(state & MF_SEPARATOR != 0, row.kind == Kind::Separator, "{row:?}");
+                if row.kind == Kind::Separator {
+                    continue;
+                }
+                assert_eq!(GetMenuItemID(menu, at as i32), row.id as u32);
+                assert_eq!(state & MF_GRAYED != 0, row.kind == Kind::Note, "{row:?}");
+                let mut text = [0u16; 128];
+                let len = GetMenuStringW(menu, at, text.as_mut_ptr(), 128, MF_BYPOSITION);
+                let text = String::from_utf16_lossy(&text[..len as usize]);
+                assert_eq!(text, row.text.replace('&', "&&"));
+            }
+            DestroyMenu(menu);
+        }
+    }
+
+    /// The icon is added to the notification area, takes news and is removed again.
     #[test]
     fn notify_icon_added_and_removed() {
         let shell = wide("Shell_TrayWnd");
@@ -551,6 +769,13 @@ mod tests {
         )
         .expect("tray");
         assert_ne!(tray.hwnd, 0);
+        let mut view = Menu::default().view().clone();
+        view.counts = "1 blocked".into();
+        view.attention = true;
+        tray.show(&view);
+        assert!(*tray.shown.get() == view);
+        // SAFETY: the tray's own window; sent, so the news is on the icon when it returns.
+        unsafe { SendMessageW(tray.hwnd as HWND, WM_SETTINGCHANGE, 0, 0) };
         drop(tray);
         assert!(events.lock().unwrap_or_else(|p| p.into_inner()).is_empty());
     }

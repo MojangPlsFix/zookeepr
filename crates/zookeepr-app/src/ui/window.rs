@@ -737,7 +737,7 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
                 first_run,
                 envs,
                 options: window_options,
-                icon: icon.map(|icon| Box::new(icon) as Box<dyn std::any::Any>),
+                icon: icon.map(|icon| Box::new(icon) as Box<dyn tray_sys::Icon>),
                 config,
             },
         );
