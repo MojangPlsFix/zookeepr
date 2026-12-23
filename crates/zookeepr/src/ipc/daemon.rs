@@ -490,8 +490,8 @@ impl Drain for RealDrain<'_> {
     }
 
     fn flush(&mut self) -> Result<(), String> {
-        if let Some(service) = &self.service {
-            service.writer().shutdown().map_err(|err| err.to_string())?;
+        if let Some(service) = &mut self.service {
+            service.close().map_err(|err| err.to_string())?;
         }
         self.core_writer.flush().map_err(|err| err.to_string())
     }

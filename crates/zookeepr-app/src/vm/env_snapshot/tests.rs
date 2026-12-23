@@ -491,6 +491,49 @@ fn updates_arm_one_debounced_write() {
     assert_eq!(s.update("native", &p, &w, &t, 6_000), Some(SAVE_DEBOUNCE_MS));
 }
 
+/// AC-PERSIST-33: a save for another reason (`ui.json`, another environment) leaves what may wait where it is.
+#[test]
+fn only_a_snapshot_whose_time_has_come_is_written() {
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), native(), NOW);
+    s.open(&ui(&fs), ubuntu("Ubuntu"), NOW);
+    assert_eq!(s.due(), Some(0), "a missing file is due at once");
+    assert!(s.take_due(0, 1).run().is_empty());
+    assert_eq!((writes(&fs), s.due()), (2, None));
+    let (p, w, t) = lists();
+    s.update("native", &p, &w, &t, 0);
+    s.update("wsl:Ubuntu", &p, &w, &t, 0);
+    s.changed(1).run();
+    fs.take_ops();
+
+    let mut titled = t.clone();
+    titled[1].title = "step 2".into();
+    s.update_tabs("native", &titled, 1_000);
+    s.update_tabs("wsl:Ubuntu", &titled, 2_000);
+    assert!(s.take_due(1_000 + QUIET_SAVE_MS - 1, 2).is_empty());
+    // The one's needed change is written at its time, and takes only its own waiting titles with it.
+    let closed = &titled[..1];
+    assert_eq!(s.update_tabs("wsl:Ubuntu", closed, 3_000), Some(SAVE_DEBOUNCE_MS));
+    assert_eq!(s.due(), Some(3_000 + SAVE_DEBOUNCE_MS));
+    assert!(s.take_due(3_000 + SAVE_DEBOUNCE_MS, 3).run().is_empty());
+    assert_eq!(writes(&fs), 1);
+    assert_ne!(saved(&fs, "envs/native.json").content.tabs[1].title, "step 2");
+    assert_eq!(s.due(), Some(1_000 + QUIET_SAVE_MS), "the other's time stands");
+    // One that failed is tried again with the next save.
+    fs.0.fail_at.set(Some(FaultPoint::AfterTmp));
+    assert_eq!(s.take_due(1_000 + QUIET_SAVE_MS, 4).run().len(), 1);
+    fs.revive();
+    assert_eq!(s.due(), None);
+    fs.take_ops();
+    assert!(s.take_due(0, 5).run().is_empty());
+    assert_eq!(writes(&fs), 1);
+    assert_eq!(saved(&fs, "envs/native.json").content.tabs[1].title, "step 2");
+    // A new name for a file is written at once.
+    s.open(&ui(&fs), ubuntu("Ubuntu-Work"), NOW);
+    assert_eq!(s.due(), Some(0));
+}
+
 #[test]
 fn reopening_an_environment_replaces_its_entry() {
     let fs = Fs::default();

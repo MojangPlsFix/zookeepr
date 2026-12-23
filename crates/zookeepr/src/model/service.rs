@@ -18,7 +18,8 @@ use super::groups::Choices;
 use super::path::{PathStyle, normalize};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
-use crate::store::{Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
+use crate::status::same_turn;
+use crate::store::{DEBOUNCE_MS, Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
 
 const SCHEMA: Schema = Schema {
     current: super::VERSION,
@@ -30,6 +31,9 @@ fn physical(style: PathStyle, path: &str) -> Option<String> {
     let real = std::fs::canonicalize(path).ok()?;
     normalize(style, &real.to_string_lossy()).ok()
 }
+
+/// The longest `workspace.json` waits for what an agent only says about the turn it is in ([`same_turn`]).
+pub const MESSAGE_SAVE_MS: u64 = 60_000;
 
 /// A handler result with the events to broadcast.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,6 +85,8 @@ enum Durability {
 pub struct Service<I> {
     ws: Workspace,
     writer: Arc<Writer>,
+    /// A status changed that the writer has no bytes of: they are made once they are due ([`Service::hand_over_due`]).
+    unwritten: bool,
     ids: I,
 }
 
@@ -108,7 +114,13 @@ impl<I: FnMut() -> u32> Service<I> {
             let bytes = to_bytes(&ws).map_err(OpenError::Serialize)?;
             writer.commit(&bytes).map_err(OpenError::Publish)?;
         }
-        Ok((Self { ws, writer, ids }, loaded.report))
+        let service = Self {
+            ws,
+            writer,
+            unwritten: false,
+            ids,
+        };
+        Ok((service, loaded.report))
     }
 
     pub fn workspace(&self) -> &Workspace {
@@ -134,14 +146,52 @@ impl<I: FnMut() -> u32> Service<I> {
         let mut next = self.ws.clone();
         let (value, events) = f(&mut next, &mut self.ids)?;
         if !next.same_document(&self.ws) {
-            let bytes = to_bytes(&next).map_err(internal)?;
-            match durability {
-                Durability::Sync => self.writer.commit(&bytes).map_err(internal)?,
-                Durability::Debounced => self.writer.schedule(bytes),
-            }
+            self.write(durability, &next)?;
         }
         self.ws = next;
         Ok(Outcome { value, events })
+    }
+
+    /// Writes `next` whole, with every status that waited.
+    fn write(&mut self, durability: Durability, next: &Workspace) -> Result<(), ErrorBody> {
+        let bytes = to_bytes(next).map_err(internal)?;
+        match durability {
+            Durability::Sync => {
+                if let Err(err) = self.writer.commit(&bytes) {
+                    if self.unwritten {
+                        // The commit took their place.
+                        self.writer.expect_within(DEBOUNCE_MS);
+                    }
+                    return Err(internal(err));
+                }
+            }
+            Durability::Debounced => self.writer.schedule(bytes),
+        }
+        self.unwritten = false;
+        Ok(())
+    }
+
+    /// Hands the statuses that waited to the writer when it is due, which then has everything to publish.
+    pub fn hand_over_due(&mut self) {
+        if self.writer.is_due() {
+            self.hand_over();
+        }
+    }
+
+    fn hand_over(&mut self) {
+        if self.unwritten {
+            match to_bytes(&self.ws) {
+                Ok(bytes) => self.writer.schedule(bytes),
+                Err(err) => tracing::warn!(%err, "cannot serialize workspace.json"),
+            }
+            self.unwritten = false;
+        }
+    }
+
+    /// Publishes everything that waits; the writer ends.
+    pub fn close(&mut self) -> Result<(), PublishError> {
+        self.hand_over();
+        self.writer.shutdown()
     }
 
     /// [`Workspace::resolve_path`] against the real filesystem.
@@ -308,10 +358,7 @@ impl<I: FnMut() -> u32> Service<I> {
             }
         }
         if !changed.is_empty() {
-            self.writer
-                .commit(&to_bytes(&ws).map_err(internal)?)
-                .map_err(internal)?;
-            self.ws = ws;
+            self.swap_in(Durability::Sync, ws)?;
         }
         Ok(changed)
     }
@@ -426,11 +473,7 @@ fn terminal_not_found(id: &TermId) -> ErrorBody {
 impl<I: FnMut() -> u32> Service<I> {
     /// Publishes `next` and only then adopts it.
     fn swap_in(&mut self, durability: Durability, next: Workspace) -> Result<(), ErrorBody> {
-        let bytes = to_bytes(&next).map_err(internal)?;
-        match durability {
-            Durability::Sync => self.writer.commit(&bytes).map_err(internal)?,
-            Durability::Debounced => self.writer.schedule(bytes),
-        }
+        self.write(durability, &next)?;
         self.ws = next;
         Ok(())
     }
@@ -496,15 +539,22 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(true)
     }
 
-    /// The terminal's agent status (M3.A1, debounced). Returns whether it changed.
+    /// The terminal's agent status (M3.A1, debounced; within one turn at most [`MESSAGE_SAVE_MS`]). It comes with every
+    /// report of a working agent, so the document is neither copied nor serialized for it. Returns whether it changed.
     pub fn set_terminal_status(&mut self, id: &TermId, status: &AgentStatus) -> Result<bool, ErrorBody> {
         let at = self.terminal_at(id)?;
-        if self.ws.terminals[at].status == *status {
+        let stored = &mut self.ws.terminals[at].status;
+        if stored == status {
             return Ok(false);
         }
-        let mut next = self.ws.clone();
-        next.terminals[at].status = status.clone();
-        self.swap_in(Durability::Debounced, next)?;
+        let wait = if same_turn(stored, status) {
+            MESSAGE_SAVE_MS
+        } else {
+            DEBOUNCE_MS
+        };
+        stored.clone_from(status);
+        self.unwritten = true;
+        self.writer.expect_within(wait);
         Ok(true)
     }
 

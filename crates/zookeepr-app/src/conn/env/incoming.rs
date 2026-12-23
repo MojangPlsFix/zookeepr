@@ -9,7 +9,7 @@ use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
 use zookeepr_proto::model::{ProjectView, TermState, Worktree};
 use zookeepr_proto::msg::{
-    CORE_RESUME_ALL, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
+    CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
 };
 use zookeepr_proto::terminal::TerminalFilePut;
@@ -117,6 +117,7 @@ impl EnvConn {
         self.welcome = None;
         self.setup = None;
         self.upgrade = Upgrade::Current;
+        self.held_view = None;
         self.link_build = None;
         self.pending.clear();
         self.ops.clear();
@@ -199,24 +200,9 @@ impl EnvConn {
     }
 
     /// After `welcome` (or a refused silent restart): `core.settings`, `display.set`, then `events.subscribe`.
-    fn connect_sequence(&mut self) {
-        self.send_settings();
-        let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-        self.request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
+    pub(super) fn connect_sequence(&mut self) {
+        self.send_preferences();
         self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
-    }
-
-    /// The answer to the guarded restart: the core drains (its end reconnects), or the update banner shows and
-    /// the app connects as usual.
-    fn guarded_answer(&mut self, reply: Result<(), &ErrorBody>) -> Vec<Update> {
-        let live = self.welcome.as_ref().map_or(0, |w| w.live_terminals);
-        let (upgrade, connect) = Upgrade::guarded(reply, live);
-        self.upgrade = upgrade;
-        self.state.set_update(upgrade.banner().map(|busy| busy.live_terminals));
-        if connect {
-            self.connect_sequence();
-        }
-        vec![Update::Phase]
     }
 
     /// The answer `reply` to request `id`.
@@ -302,6 +288,7 @@ impl EnvConn {
                     Pending::WorktreeList { project: None } => vec![Update::Projects],
                     Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
                     Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
+                    Pending::Fire(CORE_RESTART) => self.restart_refused(&err),
                     Pending::Fire(method) => refused(method, &err),
                     _ => Vec::new(),
                 };

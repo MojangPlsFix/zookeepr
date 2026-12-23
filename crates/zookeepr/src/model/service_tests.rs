@@ -61,6 +61,25 @@ impl crate::store::Fs for MapFs {
     }
 }
 
+/// A clock a test moves.
+#[derive(Default)]
+struct Hand(std::sync::atomic::AtomicU64);
+
+impl Hand {
+    fn advance(&self, ms: u64) {
+        self.0.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl crate::store::Clock for Hand {
+    fn mono_ms(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn unix_secs(&self) -> u64 {
+        0
+    }
+}
+
 struct Zero;
 
 impl crate::store::Clock for Zero {
@@ -165,6 +184,123 @@ fn terminal_states_change_durably_or_not_at_all() {
     assert_eq!(svc.set_terminal_status(&three, &working), Ok(true));
     assert_eq!(svc.workspace().terminals[2].status, working);
     assert_eq!(svc.set_terminal_status(&three, &working), Ok(false));
+}
+
+/// A service of terminals 1 and 2 on a clock the test moves, and what its file holds.
+struct Quiet {
+    fs: Arc<MapFs>,
+    clock: Arc<Hand>,
+    svc: Service<fn() -> u32>,
+}
+
+impl Quiet {
+    fn new() -> Quiet {
+        let (fs, clock) = (Arc::new(MapFs::default()), Arc::new(Hand::default()));
+        let mut ws = Workspace::new(EnvId::Native, false);
+        ws.terminals = vec![rec(1, TermState::Running), rec(2, TermState::Running)];
+        let file = PathBuf::from("/s/workspace.json");
+        fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+        let env = Env {
+            fs: fs.clone(),
+            clock: clock.clone(),
+            pid: 1,
+        };
+        let ids: fn() -> u32 = || 7;
+        let (svc, _) = Service::open(env, file, EnvId::Native, false, ids).unwrap();
+        Quiet { fs, clock, svc }
+    }
+
+    /// Terminal `n` reports `word` with `msg`.
+    fn report(&mut self, n: u32, word: zookeepr_proto::model::Word, msg: &str) {
+        let id = TermId::from_u32(n);
+        let mut status = self.svc.workspace().terminals[n as usize - 1].status.clone();
+        let report = crate::status::Report {
+            word: Some(word),
+            kind: None,
+            id: "",
+            app: "claude-code",
+            msg,
+        };
+        crate::status::apply(&mut status, crate::status::Event::Report(report), true, 5);
+        assert_eq!(self.svc.set_terminal_status(&id, &status), Ok(true));
+    }
+
+    /// The timer fires after `ms`: whether the file was written.
+    fn after(&mut self, ms: u64) -> bool {
+        self.clock.advance(ms);
+        self.svc.hand_over_due();
+        self.svc.writer().poll()
+    }
+
+    /// The word and the message of terminal `n` in the file.
+    fn stored(&self, n: u32) -> (Option<zookeepr_proto::model::Word>, Option<String>) {
+        let doc: Workspace = serde_json::from_slice(&self.fs.files()[Path::new("/s/workspace.json")]).unwrap();
+        let status = &doc.terminals[n as usize - 1].status;
+        (status.word, status.msg.clone())
+    }
+}
+
+#[test]
+fn an_agents_messages_wait_and_its_turn_does_not() {
+    use zookeepr_proto::model::Word::{Done, Working};
+    let says = |word, msg: &str| (Some(word), Some(msg.to_owned()));
+    let mut q = Quiet::new();
+    q.report(1, Working, "a");
+    assert_eq!(q.svc.writer().wait_ms(), Some(DEBOUNCE_MS));
+    assert!(!q.after(DEBOUNCE_MS - 1));
+    assert!(q.after(1));
+    assert_eq!(q.stored(1), says(Working, "a"));
+
+    // Messages alone wait, and later ones do not put the write off.
+    q.report(1, Working, "b");
+    assert_eq!(q.svc.writer().wait_ms(), Some(MESSAGE_SAVE_MS));
+    // The timer that another change armed fires meanwhile.
+    assert!(!q.after(1_000) && !q.after(DEBOUNCE_MS));
+    assert!(!q.after(MESSAGE_SAVE_MS - 1_000 - DEBOUNCE_MS - 10));
+    q.report(1, Working, "c");
+    assert!(!q.after(9));
+    assert_eq!(q.stored(1), says(Working, "a"));
+    assert!(q.after(1));
+    assert_eq!(q.stored(1), says(Working, "c"));
+    assert_eq!(q.svc.writer().wait_ms(), None, "nothing waits: no timer runs");
+
+    // Whatever is written meanwhile takes them along: another agent's result, a rename, a durable change.
+    q.report(1, Working, "d");
+    q.report(2, Done, "");
+    assert!(q.after(DEBOUNCE_MS));
+    assert_eq!((q.stored(1), q.stored(2)), (says(Working, "d"), (Some(Done), None)));
+    q.report(1, Working, "e");
+    q.svc.rename_terminal(&TermId::from_u32(2), Some("x")).unwrap();
+    q.report(1, Working, "f");
+    assert!(q.after(DEBOUNCE_MS));
+    assert_eq!(q.stored(1), says(Working, "f"));
+    q.report(1, Working, "g");
+    q.svc
+        .update_terminal(&TermId::from_u32(2), |rec| rec.quiet = true)
+        .unwrap();
+    assert_eq!((q.stored(1), q.svc.writer().wait_ms()), (says(Working, "g"), None));
+}
+
+#[test]
+fn messages_that_wait_survive_a_failed_write_and_the_end() {
+    use zookeepr_proto::model::Word::Working;
+    let mut q = Quiet::new();
+    q.report(1, Working, "a");
+    q.fs.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let two = TermId::from_u32(2);
+    assert!(q.svc.update_terminal(&two, |rec| rec.quiet = true).is_err());
+    assert_eq!(q.svc.writer().wait_ms(), Some(DEBOUNCE_MS), "tried again");
+    assert!(!q.after(DEBOUNCE_MS));
+    q.fs.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(q.after(DEBOUNCE_MS));
+    assert_eq!(q.stored(1).1.as_deref(), Some("a"));
+    q.report(1, Working, "b");
+    q.svc.close().unwrap();
+    assert_eq!(q.stored(1).1.as_deref(), Some("b"));
+    // Without anything that waits, a failed write leaves no timer.
+    q.fs.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(q.svc.update_terminal(&two, |rec| rec.quiet = true).is_err());
+    assert_eq!(q.svc.writer().wait_ms(), None);
 }
 
 #[test]

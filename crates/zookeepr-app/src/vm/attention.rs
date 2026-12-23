@@ -127,10 +127,11 @@ pub const fn windows_route(icon_uri_verified: bool) -> Route {
     }
 }
 
-/// Whether this instance registers the AUMID, whose `IconUri` reads `read` now. The key is the user's, one for every
-/// instance: one with its own `ZOOKEEPR_HOME` (a dev build, a test) leaves what the installed app wrote there.
-pub fn registers_aumid(own_home: bool, read: Option<&str>) -> bool {
-    !own_home || read.is_none()
+/// Whether this instance registers the AUMID, whose `IconUri` names a file that is `there`. The key is the user's, one
+/// for every instance: one with its own `ZOOKEEPR_HOME` (a dev build, a test) leaves an icon that works, whoever wrote it.
+/// One that is gone it replaces: the installed app may have such a home too, set for the whole user.
+pub const fn registers_aumid(own_home: bool, there: bool) -> bool {
+    !(own_home && there)
 }
 
 /// Whether the AUMID's `IconUri` is the Huddle image: the value read back (`read`) is `icon`, which exists.

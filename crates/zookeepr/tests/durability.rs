@@ -144,6 +144,63 @@ fn a_title_set_right_before_core_stop_is_kept() {
     assert_eq!(record(&inst, &id).unwrap()["title_user"], "x");
 }
 
+#[cfg(unix)]
+#[test]
+fn an_agents_message_waits_and_the_end_of_its_turn_does_not() {
+    // AC-PERSIST-32: the messages of a working agent do not rewrite workspace.json; its result does, and a restart loses
+    // neither.
+    let inst = builder().build();
+    let (mut daemon, mut app) = start(&inst);
+    let report =
+        |state: &str, msg: &str| format!("printf '\\033]7501;state={state}:app=claude-code:msg={msg}\\033\\\\'");
+    let script = [
+        report("working", "b25l"),
+        report("working", "dHdv"),
+        report("done", ""),
+        report("working", "bmV4dA=="),
+    ]
+    .join("; read go; ");
+    let id = app.terminal(&["sh", "-c", &format!("{script}; exec cat")], None);
+    let status = |app: &mut TestApp, key: &str| {
+        let list = app.ok("terminal.list", json!({}));
+        let mut all = list.as_array().expect("a list").iter();
+        all.find(|t| t["id"] == *id).expect("listed")["status"][key].clone()
+    };
+    let stored = |key: &str| record(&inst, &id).unwrap()["status"][key].clone();
+    let go = |app: &mut TestApp| {
+        app.ok("terminal.send", json!({"id": id, "text": "", "enter": true}));
+    };
+    wait_for("the first report", PATIENCE, || {
+        (status(&mut app, "msg") == "one").then_some(())
+    });
+    inst.clock().advance(Duration::from_millis(500));
+    wait_for("the turn on disk", PATIENCE, || (stored("msg") == "one").then_some(()));
+
+    go(&mut app);
+    wait_for("the second report", PATIENCE, || {
+        (status(&mut app, "msg") == "two").then_some(())
+    });
+    inst.clock().advance(Duration::from_secs(10));
+    assert_eq!(stored("msg"), "one");
+
+    go(&mut app);
+    wait_for("the result", PATIENCE, || {
+        (status(&mut app, "word") == "done").then_some(())
+    });
+    inst.clock().advance(Duration::from_millis(500));
+    wait_for("the result on disk", PATIENCE, || {
+        (stored("completion_gen") == 1).then_some(())
+    });
+
+    go(&mut app);
+    wait_for("the next turn", PATIENCE, || {
+        (status(&mut app, "msg") == "next").then_some(())
+    });
+    inst.cli().args(["core", "restart"]).run().assert_ok();
+    daemon.wait_exit(PATIENCE);
+    assert_eq!((stored("msg"), stored("completion_gen")), (json!("next"), json!(1)));
+}
+
 fn wall_ms() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock");
     u64::try_from(since.as_millis()).expect("ms")

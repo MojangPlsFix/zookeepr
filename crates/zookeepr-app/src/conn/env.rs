@@ -19,7 +19,7 @@ use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Role, Welcome};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
+use zookeepr_proto::mgmt::{CORE_STATUS, CORE_STOP};
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
     APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH,
@@ -73,6 +73,7 @@ mod kept;
 mod lenient;
 mod projects;
 mod refusal;
+mod restart;
 mod settings;
 mod setup;
 mod statuses;
@@ -355,6 +356,8 @@ pub struct EnvConn {
     pub welcome: Option<Welcome>,
     /// The current link's core against the build its bridge starts: what may be sent, and the update banner (M5.D1).
     upgrade: Upgrade,
+    /// The view to tell the core of once it takes requests ([`EnvConn::push_view`]).
+    held_view: Option<EnvView>,
     /// The build the current link's bridge starts ([`Item::Build`]); `None` until known.
     link_build: Option<String>,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
@@ -402,6 +405,7 @@ impl EnvConn {
             worktrees: Vec::new(),
             welcome: None,
             upgrade: Upgrade::Current,
+            held_view: None,
             link_build: None,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
@@ -695,20 +699,10 @@ impl EnvConn {
         self.request(CORE_STOP, json!({}), Pending::Stop)
     }
 
-    /// `core.restart {if_idle:false}`, the update banner's action: to a core that refused the handshake, or, once
-    /// the user confirms, to a core of another build that refused the silent restart (sent once). False (nothing
-    /// sent) otherwise.
-    pub fn restart_core(&mut self) -> bool {
-        if self.upgrade != Upgrade::Mismatch && !self.upgrade.confirm() {
-            return false;
-        }
-        self.state.set_update(None);
-        self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire(CORE_RESTART))
-    }
-
     /// `app.view`, when it differs from the last one on this connection.
     pub fn push_view(&mut self, view: EnvView) {
         if !self.upgrade.connects() {
+            self.held_view = Some(view);
             return;
         }
         if let Some(view) = self.state.view_push(view) {

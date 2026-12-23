@@ -3,7 +3,8 @@ use zookeepr_proto::model::{AgentStatus, BlockKind, Completion, Reason, Shown, W
 use zookeepr_proto::msg::AppView;
 
 use super::{
-    Event, MSG_MAX, Report, agent_gone, apply, forget_agent, lost, mark_unread, sanitize, shown, view, watched,
+    Event, MSG_MAX, Report, agent_gone, apply, forget_agent, lost, mark_unread, same_turn, sanitize, shown, view,
+    watched,
 };
 
 fn report(word: Option<Word>) -> Report<'static> {
@@ -538,4 +539,34 @@ fn only_a_finished_seen_turn_can_be_marked_unread() {
         assert!(seen(&mut status));
         assert_eq!(shown(&status), Some(Shown::Idle));
     }
+}
+
+#[test]
+fn only_a_message_leaves_the_turn_as_it_was() {
+    let says = |word, msg| {
+        Event::Report(Report {
+            msg,
+            ..report(Some(word))
+        })
+    };
+    let mut status = run(&[Word::Done, Word::Working], true);
+    let before = status.clone();
+    assert!(apply(&mut status, says(Word::Working, "Bash"), true, 50));
+    assert_ne!(status, before);
+    assert!(same_turn(&before, &status));
+    // What a crash must not lose, one by one: the word, a result, whether it was seen, what it waits for.
+    let change = |change: fn(&mut AgentStatus)| {
+        let mut after = before.clone();
+        change(&mut after);
+        !same_turn(&before, &after)
+    };
+    assert!(change(|s| s.word = Some(Word::Idle)));
+    assert!(change(|s| s.kind = Some(BlockKind::Question)));
+    assert!(change(|s| s.app = Some("pi".to_owned())));
+    assert!(change(|s| s.harness = Some("pi".to_owned())));
+    assert!(change(|s| s.completion_gen += 1));
+    assert!(change(|s| s.completion = Some(Completion::Error)));
+    assert!(change(|s| s.seen_gen += 1));
+    assert!(change(|s| s.last_reason = Some(Reason::Interrupted)));
+    assert!(change(|s| s.since_ms += 1));
 }

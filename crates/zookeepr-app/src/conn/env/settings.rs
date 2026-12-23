@@ -1,7 +1,7 @@
 //! `core.settings` on its way to the core, and what a changed preference makes void in the app.
 
 use serde_json::Value;
-use zookeepr_proto::msg::{CORE_SETTINGS, Settings};
+use zookeepr_proto::msg::{CORE_SETTINGS, DISPLAY_SET, Settings};
 
 use super::{EnvConn, Pending};
 
@@ -31,7 +31,14 @@ impl EnvConn {
         hooks
     }
 
-    pub(super) fn send_settings(&mut self) {
+    /// `core.settings` and `display.set`, as they are now.
+    pub(super) fn send_preferences(&mut self) {
+        self.send_settings();
+        let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
+        self.request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
+    }
+
+    fn send_settings(&mut self) {
         if let Some(settings) = &self.settings {
             let params = serde_json::to_value(settings).unwrap_or(Value::Null);
             self.request(CORE_SETTINGS, params, Pending::Fire(CORE_SETTINGS));

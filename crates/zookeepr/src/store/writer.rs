@@ -1,6 +1,6 @@
 //! The write side of one state file: synchronous commits, debounced cosmetic writes, flush on exit.
 //!
-//! Callers hand over the full serialized state (`to_bytes`); the latest bytes win. `Debouncer` decides *when*;
+//! Callers hand over the full serialized state (`to_bytes`), at the change or once it is due; the latest bytes win. `Debouncer` decides *when*;
 //! `publish` does the IO. `poll` is the single time-driven entry point, so a test with a manual clock can drive it
 //! without a thread; `run_flusher` is a thin loop that sleeps until the deadline and calls it.
 
@@ -59,6 +59,19 @@ impl Writer {
         st.debounce.mark(now);
         drop(st);
         self.wake.notify_one();
+    }
+
+    /// A change whose bytes the caller still has and hands over once they are due: `wait_ms` from now, or earlier with
+    /// another change.
+    pub fn expect_within(&self, wait_ms: u64) {
+        let now = self.env.clock.mono_ms();
+        lock(&self.state).debounce.mark_within(now, wait_ms);
+        self.wake.notify_one();
+    }
+
+    /// Whether a publication is due.
+    pub fn is_due(&self) -> bool {
+        lock(&self.state).debounce.is_due(self.env.clock.mono_ms())
     }
 
     /// Resume-relevant change: publish `bytes` before returning. They supersede any pending cosmetic bytes.

@@ -208,6 +208,27 @@ fn unseen(status: &AgentStatus) -> bool {
     status.completion_gen != status.seen_gen
 }
 
+/// Whether `after` tells no more than `before` but what the agent says about the turn it is in: its message, counted by
+/// `seq`. Everything else says how its turn stands, which a core that crashes has to find again.
+pub fn same_turn(before: &AgentStatus, after: &AgentStatus) -> bool {
+    let AgentStatus {
+        word,
+        kind,
+        app,
+        harness,
+        msg: _,
+        seq: _,
+        completion_gen,
+        completion,
+        seen_gen,
+        last_reason,
+        since_ms,
+    } = before;
+    (word, kind, app, harness) == (&after.word, &after.kind, &after.app, &after.harness)
+        && (completion_gen, completion, seen_gen) == (&after.completion_gen, &after.completion, &after.seen_gen)
+        && (last_reason, since_ms) == (&after.last_reason, &after.since_ms)
+}
+
 /// The display state (D39); `None` shows no badge.
 pub fn shown(status: &AgentStatus) -> Option<Shown> {
     Some(match status.word? {

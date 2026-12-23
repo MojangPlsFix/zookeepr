@@ -352,6 +352,24 @@ fn wait_ms(saved: Option<&Content>, current: &Content) -> Option<u64> {
     Some(if steady { QUIET_SAVE_MS } else { SAVE_DEBOUNCE_MS })
 }
 
+impl Entry {
+    /// Gives what differs from the file to the saver, stamped `unix_ms`; the saver, when it has something to write.
+    fn give(&mut self, unix_ms: u64) -> Option<Saver<EnvSnapshot>> {
+        self.due = None;
+        if self.saved.as_ref() == Some(&self.current) && !self.saver.failed() {
+            return None;
+        }
+        let doc = EnvSnapshot {
+            version: VERSION,
+            saved_ms: unix_ms,
+            content: self.current.clone(),
+        };
+        self.saver.put(doc, unix_ms / 1000);
+        self.saved = Some(self.current.clone());
+        Some(self.saver.clone())
+    }
+}
+
 struct Entry {
     key: EnvKey,
     saver: Saver<EnvSnapshot>,
@@ -359,6 +377,8 @@ struct Entry {
     saved: Option<Content>,
     /// What it should hold.
     current: Content,
+    /// When it is to be written (ms on the caller's clock), if it is.
+    due: Option<u64>,
     /// Another registration took its id: no lists reach it any more, only what is left to write.
     retired: bool,
 }
@@ -387,16 +407,13 @@ impl Writes {
     }
 }
 
-/// The app's snapshot files, one entry and so one writer per file, whatever its environment is called. Changes are written once per burst, at most
-/// [`SAVE_DEBOUNCE_MS`] after the first change the next start needs and [`QUIET_SAVE_MS`] after any other (the caller
-/// arms one timer per [`Snapshots::update`] that asks for it, in place of the one before, and then has the
-/// [`Snapshots::changed`] ones written); a file that is missing or not yet this environment's (a new name, recovered from
-/// `.bak`) is written by the next write.
+/// The app's snapshot files, one entry and so one writer per file, whatever its environment is called. Each is written
+/// once per burst, at most [`SAVE_DEBOUNCE_MS`] after the first change the next start needs and [`QUIET_SAVE_MS`] after
+/// any other: the caller keeps one timer at [`Snapshots::due`] and then has the [`Snapshots::take_due`] ones written. A
+/// file that is missing or not yet this environment's (a new name, recovered from `.bak`) is due at once.
 #[derive(Default)]
 pub struct Snapshots {
     entries: Vec<Entry>,
-    /// When the armed write is due (ms on the caller's clock).
-    due: Option<u64>,
 }
 
 impl Snapshots {
@@ -420,6 +437,7 @@ impl Snapshots {
             entry.current = relabel(std::mem::take(&mut entry.current), &key);
             entry.key = key;
             entry.retired = false;
+            entry.due = Some(0);
             return Opened {
                 cached,
                 ..Opened::default()
@@ -450,6 +468,7 @@ impl Snapshots {
         opened.cached = cached;
         self.entries.push(Entry {
             key,
+            due: (saved.as_ref() != Some(&current)).then_some(0),
             saver: Saver::new(store),
             saved,
             current,
@@ -463,8 +482,8 @@ impl Snapshots {
         self.entries.iter().position(|e| !e.retired && e.key.id == id)
     }
 
-    /// Environment `id`'s lists changed at `now` (ms): the snapshot follows them. `Some(delay)` asks the caller to
-    /// write what [`Snapshots::changed`] after `delay` ms, instead of when it was asked to before.
+    /// Environment `id`'s lists changed at `now` (ms): the snapshot follows them. `Some(delay)`: a write is due after
+    /// `delay` ms, sooner than any before.
     pub fn update(
         &mut self,
         id: &str,
@@ -489,16 +508,14 @@ impl Snapshots {
     }
 
     fn arm(&mut self, at: usize, now: u64) -> Option<u64> {
-        let entry = &self.entries[at];
+        let first = self.due();
+        let entry = &mut self.entries[at];
         // A write that failed is tried again.
         let saved = entry.saved.as_ref().filter(|_| !entry.saver.failed());
         let wait = wait_ms(saved, &entry.current)?;
-        let due = now + wait;
-        if self.due.is_some_and(|armed| armed <= due) {
-            return None;
-        }
-        self.due = Some(due);
-        Some(wait)
+        let due = entry.due.map_or(now + wait, |due| due.min(now + wait));
+        entry.due = Some(due);
+        first.is_none_or(|first| due < first).then_some(wait)
     }
 
     /// Whether environment `id`'s snapshot has live agents: as cached until its core's lists arrive, then as they
@@ -508,29 +525,23 @@ impl Snapshots {
             .is_some_and(|at| self.entries[at].current.had_live_agents)
     }
 
-    /// When the armed write is due, if one is.
+    /// When the next write is due, if one is.
     pub fn due(&self) -> Option<u64> {
-        self.due
+        self.entries.iter().filter_map(|entry| entry.due).min()
     }
 
-    /// The snapshots that differ from their files, stamped `unix_ms`, to be written.
+    /// The snapshots due at `now`, or whose last write failed, stamped `unix_ms`, to be written. The others wait for
+    /// their own time.
+    pub fn take_due(&mut self, now: u64, unix_ms: u64) -> Writes {
+        let due = |entry: &&mut Entry| entry.due.is_some_and(|due| due <= now) || entry.saver.failed();
+        let entries = self.entries.iter_mut().filter(due);
+        Writes(entries.filter_map(|entry| entry.give(unix_ms)).collect())
+    }
+
+    /// Every snapshot that differs from its file, stamped `unix_ms`, to be written.
     pub fn changed(&mut self, unix_ms: u64) -> Writes {
-        self.due = None;
-        let mut writes = Vec::new();
-        for entry in &mut self.entries {
-            if entry.saved.as_ref() == Some(&entry.current) && !entry.saver.failed() {
-                continue;
-            }
-            let doc = EnvSnapshot {
-                version: VERSION,
-                saved_ms: unix_ms,
-                content: entry.current.clone(),
-            };
-            entry.saver.put(doc, unix_ms / 1000);
-            entry.saved = Some(entry.current.clone());
-            writes.push(entry.saver.clone());
-        }
-        Writes(writes)
+        let entries = self.entries.iter_mut();
+        Writes(entries.filter_map(|entry| entry.give(unix_ms)).collect())
     }
 
     /// Every snapshot: running them also waits for the writes still under way.

@@ -10,6 +10,29 @@ fn store(rows: Value) -> HarnessVersions {
     store
 }
 
+/// An updater that fails after it removed its harness: nothing is left to update, also while others still wait for
+/// theirs and the versions are not read again. One that left the old version can be tried again.
+#[test]
+fn a_harness_its_failed_updater_removed_is_not_offered() {
+    let row = |key: &str| {
+        json!({"harness": key, "name": key, "installed": "1.0", "latest": "1.1", "state": "newer",
+               "updatable": true})
+    };
+    for (left, offered, version) in [
+        (None, &["omp"][..], None),
+        (Some("1.0"), &["pi", "omp"], Some("1.0 → 1.1")),
+    ] {
+        let mut store = store(json!([row("pi"), row("omp"), row("codex")]));
+        assert!(store.update_asked("pi") && !store.update_asked("codex"));
+        let done =
+            json!({"results": [{"harness": "pi", "name": "Pi", "outcome": "failed", "from": "1.0", "to": left}]});
+        store.update_ended("pi", serde_json::from_value(done).map_err(|err| err.to_string()));
+        assert_eq!(store.next(), Some("codex"), "no versions are read before it ends");
+        assert_eq!(store.offered(), offered);
+        assert_eq!(store.shown("pi").unwrap().version.as_deref(), version);
+    }
+}
+
 #[test]
 fn update_is_offered_only_when_it_can_succeed() {
     let row = |key: &str, change: Value| {
@@ -156,7 +179,7 @@ fn a_row_says_how_its_update_goes_and_ended() {
         Ok(serde_json::from_value(json!({"results": [row]})).unwrap())
     };
     let mut store = one(json!({}));
-    let failed = json!({"outcome": "failed", "error": {"code": "update_failed", "message": "the updater ended"},
+    let failed = json!({"outcome": "failed", "to": "2.1.356", "error": {"code": "update_failed", "message": "the updater ended"},
                         "log": ["one", "two"]});
     store.update_asked("claude");
     store.update_ended("claude", end(failed));

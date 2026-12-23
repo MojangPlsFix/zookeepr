@@ -6,22 +6,28 @@ pub const DEBOUNCE_MS: u64 = 400;
 
 #[derive(Debug, Default)]
 pub struct Debouncer {
-    first_change_ms: Option<u64>,
+    deadline_ms: Option<u64>,
 }
 
 impl Debouncer {
     pub const fn new() -> Self {
-        Self { first_change_ms: None }
+        Self { deadline_ms: None }
     }
 
     /// Records a change at `now_ms`; only the first one since the last publication starts the timer.
     pub fn mark(&mut self, now_ms: u64) {
-        self.first_change_ms.get_or_insert(now_ms);
+        self.mark_within(now_ms, DEBOUNCE_MS);
+    }
+
+    /// Records a change at `now_ms` that may wait `wait_ms`: it brings the deadline forward or leaves it.
+    pub fn mark_within(&mut self, now_ms: u64, wait_ms: u64) {
+        let due = now_ms.saturating_add(wait_ms);
+        self.deadline_ms = Some(self.deadline_ms.map_or(due, |deadline| deadline.min(due)));
     }
 
     /// When the pending publication is due, if any change is pending.
     pub fn deadline_ms(&self) -> Option<u64> {
-        self.first_change_ms.map(|t| t.saturating_add(DEBOUNCE_MS))
+        self.deadline_ms
     }
 
     /// Milliseconds until the deadline (0 when due); `None` when nothing is pending.
@@ -34,11 +40,11 @@ impl Debouncer {
     }
 
     pub fn is_pending(&self) -> bool {
-        self.first_change_ms.is_some()
+        self.deadline_ms.is_some()
     }
 
     /// Forgets the pending change (it was published, synchronously or not).
     pub fn clear(&mut self) {
-        self.first_change_ms = None;
+        self.deadline_ms = None;
     }
 }

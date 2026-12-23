@@ -163,7 +163,10 @@ impl Model {
     /// The timer reached a debounce deadline: the due write is published (a failure is retried after another
     /// window).
     pub(super) fn flush_due(&self) {
-        let Some(writer) = self.lock().as_ref().map(|model| Arc::clone(model.writer())) else {
+        let Some(writer) = self.lock().as_mut().map(|model| {
+            model.hand_over_due();
+            Arc::clone(model.writer())
+        }) else {
             return;
         };
         writer.poll();

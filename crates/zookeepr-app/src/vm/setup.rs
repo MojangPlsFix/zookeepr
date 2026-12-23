@@ -180,12 +180,12 @@ pub fn offered(envs: &[Env<'_>]) -> Vec<Offered> {
         .collect()
 }
 
-/// How the app offers what [`offered`] lists. Nothing before the connected cores and `native` have told: whether the
-/// user was ever asked is theirs to say.
+/// How the app offers what [`offered`] lists. Nothing before the connected cores and `native` have told, unless one
+/// cannot: whether the user was ever asked is theirs to say.
 pub fn offer(envs: &[Env<'_>], native: &str) -> Option<Offer> {
     let waits = |env: &Env<'_>| match env.state {
         EnvState::Connected => env.known == Known::Nothing,
-        EnvState::Starting => env.id == native,
+        EnvState::Starting => env.id == native && env.known != Known::Failed,
         EnvState::Stopped => false,
     };
     let offered = offered(envs);

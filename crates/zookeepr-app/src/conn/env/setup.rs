@@ -9,6 +9,7 @@ use zookeepr_proto::setup::{
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus};
 
 use super::{EnvConn, Pending, Update};
+use crate::vm::conn_state::Phase;
 use crate::vm::setup::{Known, SetupCall, skill_rows, skill_target};
 
 fn params(params: impl serde::Serialize) -> Value {
@@ -68,9 +69,10 @@ impl EnvConn {
         self.has_feature(SETUP_STATUS)
     }
 
-    /// What the core told of its agents' setup on this connection.
+    /// What the core told of its agents' setup on this connection. One of another protocol cannot tell.
     pub fn setup(&self) -> Known<'_> {
         match &self.setup {
+            _ if matches!(self.state.phase(), Phase::Refused { .. }) => Known::Failed,
             _ if self.welcome.is_some() && !self.sets_up() => Known::SkillOnly,
             Some(Ok(status)) => Known::Status(status),
             Some(Err(_)) => Known::Failed,

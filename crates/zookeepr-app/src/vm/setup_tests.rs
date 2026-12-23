@@ -62,6 +62,9 @@ fn the_question_covers_what_is_connected_and_comes_only_before_the_first_answer(
     );
     let starting = env(NATIVE, "Windows", Starting, Known::Nothing);
     assert_eq!(asked(&[starting, ubuntu(Connected, Known::Status(&new))]), None);
+    // It stays "starting" while its core is of another protocol, which never tells.
+    let refusing = env(NATIVE, "Windows", Starting, Known::Failed);
+    assert_eq!(asked(&[refusing, ubuntu(Connected, Known::Status(&new))]), question);
     // One that could not tell holds nothing up, the native one neither.
     let new_there = ubuntu(Connected, Known::Status(&new));
     assert_eq!(asked(&[windows(Known::Failed), new_there]), question);

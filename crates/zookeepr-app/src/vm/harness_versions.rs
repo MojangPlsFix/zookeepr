@@ -156,8 +156,8 @@ impl HarnessVersions {
     }
 
     /// The end of the update of `harness`: its row, or why there is none. One refused for the agents that run is told by
-    /// the versions' own row, which knows when they are gone. After one that went well the version is the new one, and
-    /// nothing newer is known until the versions are read again.
+    /// the versions' own row, which knows when they are gone. After one that went well the version is the new one, after
+    /// one that left no harness behind there is none, and nothing newer is known until the versions are read again.
     pub fn update_ended(&mut self, harness: &str, answer: Result<AgentUpdated, String>) {
         self.updating.retain(|other| other != harness);
         self.outrun = self.asking;
@@ -180,7 +180,10 @@ impl HarnessVersions {
                 known.running = row.running;
                 return;
             }
-            (Ok(row), Some(known)) if matches!(row.outcome, UpdateOutcome::Updated | UpdateOutcome::Current) => {
+            (Ok(row), Some(known))
+                if matches!(row.outcome, UpdateOutcome::Updated | UpdateOutcome::Current)
+                    || (row.outcome == UpdateOutcome::Failed && row.to.is_none()) =>
+            {
                 known.installed.clone_from(&row.to);
                 known.state = VersionState::Unknown;
                 known.warning = None;

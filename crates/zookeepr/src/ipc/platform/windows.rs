@@ -100,6 +100,11 @@ pub fn sys_try_clone(stream: &Stream) -> io::Result<Stream> {
     Ok(stream.clone())
 }
 
+/// Nothing: Winsock's default (64 KiB) is short enough.
+pub fn sys_send_buffer(_stream: &Stream, _bytes: usize) -> io::Result<()> {
+    Ok(())
+}
+
 /// Shuts both directions down, then cancels whatever `recv`/`send` is pending on the socket: unlike Linux,
 /// Winsock's `shutdown` does not wake a thread blocked in `recv` on it, which then waited for the peer to hang up
 /// (a 2 s drain with idle clients). The cancelled call fails, which the reader and writer treat as the end.
@@ -627,6 +632,22 @@ pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the core or a PTY holder starts is suspended until it is in a job of its own. Killed in between, they leave
+    /// nothing suspended for ever: it is born in their own job, which ends with them.
+    #[test]
+    fn a_child_is_born_in_the_own_job_of_its_parent() {
+        use std::os::windows::process::CommandExt;
+        let own = sys_own_job().unwrap();
+        let mut suspended = std::process::Command::new("cmd");
+        let mut child = suspended.creation_flags(win::CREATE_SUSPENDED).spawn().unwrap();
+        let mut born_in = 0;
+        // SAFETY: both handles are open and `born_in` is a writable BOOL.
+        let asked = unsafe { IsProcessInJob(child.as_raw_handle(), (own.0).0, &raw mut born_in) };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(asked != 0 && born_in != 0);
+    }
 
     /// Whatever moment of a core's coming and going a connect meets, a launcher may start or wait for one.
     #[test]
