@@ -100,7 +100,7 @@ fn template_has_every_section_header_and_comments_the_settings() {
 #[test]
 fn defaults_match_plan_sketch() {
     let c = Config::default();
-    assert!(c.app.start_at_login);
+    assert!(c.app.start_at_login && c.app.check_updates);
     assert_eq!(
         (
             c.terminal.font_size,

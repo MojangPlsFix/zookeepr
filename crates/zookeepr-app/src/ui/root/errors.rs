@@ -115,6 +115,7 @@ impl RootView {
         if let Some(s) = &self.session {
             s.rail.update(cx, |rail, cx| rail.set_errors(count, cx));
         }
+        self.place_update_card(cx);
     }
 
     /// Changes the app's file off the UI thread.

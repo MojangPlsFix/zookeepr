@@ -3,6 +3,7 @@
 # (~/.local/share), except the opt-in links in ~/.local/bin; sudo is never used.
 #
 #   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--global]
+#   install.sh --update DIR
 #   install.sh --uninstall [--purge] [--force]
 #   curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 #
@@ -16,6 +17,9 @@
 #                    it says so
 #   otherwise        (`curl … | bash`) downloads the release named by $ZOOKEEPR_VERSION, else the latest one (its
 #                    SHA256SUMS first, which names the tarball); $ZOOKEEPR_RELEASE_URL overrides where from
+#
+# --update DIR is what the app's "Update now" runs, while the app is still open: DIR holds the release's tarball and
+# SHA256SUMS, and the release's app must run here before anything is replaced. The app then restarts itself.
 #
 # Files go to ${XDG_DATA_HOME:-~/.local/share}/zookeepr/{bin,LICENSE,THIRD-PARTY-NOTICES,licenses} (its core/ directory,
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
@@ -37,7 +41,7 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 note() { echo "install.sh: $*"; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]:-/dev/null}" | sed '$d; s/^# \{0,1\}//'; }
 
-archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0 force=0
+archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0 force=0 update=''
 while (($#)); do
     case $1 in
         --archive) (($# > 1)) || die "$1 needs a value"; archive=$2; shift 2 ;;
@@ -45,6 +49,7 @@ while (($#)); do
         --version) (($# > 1)) || die "$1 needs a value"; version=${2#v}; shift 2 ;;
         --base-url) (($# > 1)) || die "$1 needs a value"; base_url=$2; shift 2 ;;
         --global) global=1; shift ;;
+        --update) (($# > 1)) || die "$1 needs a value"; update=$2; shift 2 ;;
         --uninstall) uninstall=1; shift ;;
         --purge) purge=1; shift ;;
         --force) force=1; shift ;;
@@ -54,6 +59,7 @@ while (($#)); do
 done
 ((!purge || uninstall)) || die "--purge goes with --uninstall"
 ((!force || uninstall)) || die "--force goes with --uninstall"
+[[ -z $update ]] || ((!uninstall)) || die "--update does not go with --uninstall"
 [[ -n ${HOME:-} && $HOME == /* ]] || die "HOME is not an absolute path"
 
 data=${XDG_DATA_HOME:-}
@@ -276,6 +282,16 @@ download() {
 }
 
 payload=''
+if [[ -n $update ]]; then
+    shopt -s nullglob
+    found=("$update"/zookeepr-*-linux-x86_64.tar.gz)
+    shopt -u nullglob
+    ((${#found[@]} == 1)) || die "$update holds ${#found[@]} Linux tarballs, not one"
+    archive=${found[0]}
+    # Unpacked beside the download, not in a /tmp that may forbid running programs.
+    rm -rf -- "$tmp"
+    tmp=$(mktemp -d "$update/unpack.XXXXXX")
+fi
 if [[ -n $archive ]]; then
     [[ -f $archive ]] || die "archive $archive not found"
 elif [[ -n $version ]]; then
@@ -320,6 +336,11 @@ for need in bin/zookeepr-app bin/zookeepr share/applications/zookeepr.desktop sh
     [[ -e $payload/$need ]] || die "the release has no $need (is this a zookeepr linux tarball?)"
 done
 
+# An app that cannot start here (a library too old) would leave the user without one.
+if [[ -n $update ]]; then
+    runs=$("$payload/bin/zookeepr-app" --version 2>&1) || die "the new version does not run on this system: ${runs##*$'\n'}"
+fi
+
 # ---- install -----------------------------------------------------------------------------------------------------
 
 # The value of an Exec line for the absolute path $1: double-quoted when it holds a character the Desktop Entry spec
@@ -334,15 +355,27 @@ exec_quote() {
 new_manifest=$tmp/manifest
 : >"$new_manifest"
 
-# put MODE SRC REL: install SRC as $data/REL through a temp name in the same directory and a rename, so a running
-# binary (ETXTBSY) is replaced, never overwritten.
+# put MODE SRC REL: copy SRC beside $data/REL under a temp name. `swap_in` renames every copy into place once all are
+# there, so a full disk leaves the installed version whole, and a running binary (ETXTBSY) is replaced, never overwritten.
 put() {
     local mode=$1 src=$2 rel=$3 to=$data/$3
     mkdir -p -- "$(dirname -- "$to")"
-    install -m "$mode" -- "$src" "$to.new.$$"
-    mv -f -- "$to.new.$$" "$to"
     printf '%s\n' "$rel" >>"$new_manifest"
+    install -m "$mode" -- "$src" "$to.new.$$"
 }
+
+swap_in() {
+    local rel
+    while IFS= read -r rel; do mv -f -- "$data/$rel.new.$$" "$data/$rel"; done <"$new_manifest"
+}
+
+# What an install that failed on the way copied beside the installed files.
+drop_copies() {
+    local rel
+    [[ -f $new_manifest ]] || return 0
+    while IFS= read -r rel; do rm -f -- "$data/$rel.new.$$"; done <"$new_manifest"
+}
+trap 'drop_copies; rm -rf -- "$tmp"' EXIT
 
 put_tree() { # SRC_DIR REL_DIR: every regular file below SRC_DIR with mode 0644
     local f
@@ -376,6 +409,8 @@ put 0644 "$tmp/zookeepr.desktop" applications/zookeepr.desktop
 
 # Icons: the hicolor tree as shipped (size directories and scalable).
 put_tree "$payload/share/icons/hicolor" icons/hicolor
+
+swap_in
 
 # Commit the manifest last: a failed install leaves the previous one (or none) behind.
 mv -f -- "$new_manifest" "$manifest"

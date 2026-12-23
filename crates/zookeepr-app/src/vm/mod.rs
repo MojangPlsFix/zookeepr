@@ -56,6 +56,7 @@ pub mod toast;
 pub mod tray;
 pub mod tree;
 pub mod ui_state;
+pub mod update;
 pub mod upgrade;
 pub mod usage;
 pub mod wsl_id;

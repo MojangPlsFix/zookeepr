@@ -80,11 +80,16 @@ impl From<CodexNoDaemon> for CodexNoDaemonRaw {
 pub struct App {
     /// D12: background tray client at login.
     pub start_at_login: bool,
+    /// D55: ask GitHub for a newer zookeepr at the app's start and once a day.
+    pub check_updates: bool,
 }
 
 impl Default for App {
     fn default() -> Self {
-        Self { start_at_login: true }
+        Self {
+            start_at_login: true,
+            check_updates: true,
+        }
     }
 }
 

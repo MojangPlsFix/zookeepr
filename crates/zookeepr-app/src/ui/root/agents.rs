@@ -41,6 +41,8 @@ pub(super) struct Lists {
     tick: Option<Task<()>>,
     /// The tab a notification click opens once the window it asked for is bound (tray-only, M3.U9).
     pub(super) toast_jump: Option<Target>,
+    /// A clicked notification of a newer zookeepr whose card waits for a window.
+    pub(super) toast_update: bool,
     /// What an `app.activate` or `focus_requested` names, shown once the window it asked for is bound (tray-only).
     pub(super) focus_jump: Option<Focus>,
 }
@@ -61,6 +63,7 @@ impl Lists {
             jump: Jump::default(),
             tick: None,
             toast_jump: None,
+            toast_update: false,
             focus_jump: None,
         }
     }

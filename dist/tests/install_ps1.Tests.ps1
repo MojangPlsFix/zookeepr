@@ -1,4 +1,4 @@
-# dist/install.ps1 against a fake release zip, natively on Windows (AC-PKG-07, 08, 09, 11, 12, 13, 25, 27, 28, 29).
+# dist/install.ps1 against a fake release zip, natively on Windows (AC-PKG-07, 08, 09, 11, 12, 13, 25, 27, 28, 29, 31).
 #
 # Pester 3.4 (Windows PowerShell 5.1) and Pester 5 (the windows-2025 runner): assertions are plain `throw`s, and
 # state lives in one hashtable, so the file runs the same under both. Run:
@@ -249,6 +249,76 @@ class Stub {
         }
     }
 
+    # AC-PKG-31: what "Update now" runs. The app is a stub that a helper ends once the installer says `ready`.
+    It 'update_waits_for_the_app_and_starts_it_again' {
+        Invoke-InShells 'update' {
+            $sb = $ctx.Sb
+            $app = Join-Path $sb.Install 'zookeepr-app.exe'
+            $menu = Join-Path $sb.Root 'Menu'
+            $own = @{ ZOOKEEPR_HOME = (Join-Path $sb.Root 'own-home') }
+            function Get-Version { (Get-Content (Join-Path $sb.Install 'VERSION.txt') -Raw).Trim() }
+            function Get-App { @(Get-Process -Name zookeepr-app -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $app } catch { $false } }) }
+            function New-Update([string]$Name, $Release) {
+                $dir = Join-Path $sb.Root $Name
+                New-Item -ItemType Directory $dir | Out-Null
+                Copy-Item $Release.Zip, $Release.Sums $dir
+                $dir
+            }
+            # Runs the update of $Dir while the app runs; the app ends when `ready` appears.
+            function Invoke-AppUpdate([string]$Dir) {
+                $running = Start-Stub $app
+                $quit = [PowerShell]::Create().AddScript({ param($ready, $id)
+                    while (-not (Test-Path -LiteralPath $ready)) { Start-Sleep -Milliseconds 50 }
+                    Stop-Process -Id $id -Force
+                }).AddArgument((Join-Path $Dir 'ready')).AddArgument($running.Id)
+                $null = $quit.BeginInvoke()
+                try { $r = Invoke-Installer @('-Update', $Dir, '-InstallDir', $sb.Install) -Override $own } finally { $quit.Stop() }
+                @{ Out = $r.Out; Old = $running.Id }
+            }
+            $r1 = New-Release (Join-Path $sb.Root 'rel1') 'v1'
+            $i = Invoke-Installer @('-Archive', $r1.Zip, '-NoLaunch', '-StartMenuDir', $menu); Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $r2 = New-Release (Join-Path $sb.Root 'rel2') 'v2'
+            $dir = New-Update 'up2' $r2
+            Remove-Item $sb.Log -ErrorAction SilentlyContinue
+            $u = Invoke-AppUpdate $dir
+            Assert-True ((Get-Version) -eq 'v2') "not updated: $($u.Out)"
+            Assert-True (-not (Test-Path (Join-Path $dir 'error.txt'))) "an error was reported: $($u.Out)"
+            $now = Get-App
+            Assert-True ($now.Count -eq 1 -and $now[0].Id -ne $u.Old) 'the app was not started again'
+            # The same instance, and the shortcut where the install put it.
+            $deadline = (Get-Date).AddSeconds(10)
+            while (-not ((Test-Path $sb.Log) -and (Get-Content $sb.Log -Raw) -match 'own-home') -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            Assert-True ((Get-Content $sb.Log -Raw) -match 'zookeepr-app\.exe.*ZOOKEEPR_HOME=.*own-home') "started as another instance: $(Get-Content $sb.Log -Raw)"
+            Assert-True ((Test-Path (Join-Path $menu 'zookeepr.lnk')) -and -not (Test-Path $sb.Lnk)) 'the shortcut moved'
+            Stop-Scratch
+            # A damaged zip is refused while the app still runs: it is neither told to quit nor started twice.
+            $r3 = New-Release (Join-Path $sb.Root 'rel3') 'v3'; Tamper $r3.Zip
+            $dir = New-Update 'up3' $r3
+            $u = Invoke-AppUpdate $dir
+            Assert-True (-not (Test-Path (Join-Path $dir 'ready'))) 'the app was told to quit for a damaged zip'
+            Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match 'SHA256') 'the reason was not reported'
+            Assert-True ((Get-Version) -eq 'v2') 'a damaged zip was installed'
+            Assert-True (@(Get-App | ForEach-Object Id) -join ',' -eq "$($u.Old)") 'the running app was touched'
+            Stop-Scratch
+            # A failure after the app quit: the installed version stays, is started again, and the reason is reported.
+            $r4 = New-Release (Join-Path $sb.Root 'rel4') 'v4'
+            $dir = New-Update 'up4' $r4
+            $lock = [IO.File]::Open((Join-Path $sb.Install 'LICENSE'), 'Open', 'Read', 'None')
+            try { $u = Invoke-AppUpdate $dir } finally { $lock.Dispose() }
+            Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match 'cannot replace') "the reason was not reported: $($u.Out)"
+            Assert-True ((Get-Version) -eq 'v2') 'the installed version is gone'
+            $now = Get-App
+            Assert-True ($now.Count -eq 1 -and $now[0].Id -ne $u.Old) 'the installed version was not started again'
+            Stop-Scratch
+            # A folder install.ps1 did not make is not updated.
+            Remove-Item (Join-Path $sb.Install 'install-options.json')
+            $dir = New-Update 'up5' $r4
+            $r = Invoke-Installer @('-Update', $dir, '-InstallDir', $sb.Install)
+            Assert-True ($r.Code -ne 0 -and (Get-Version) -eq 'v2') "updated a folder of someone else: $($r.Out)"
+            Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match 'not installed by') 'the reason was not reported'
+        }
+    }
+
     # AC-PKG-08
     It 'per_user_layout_only' {
         Invoke-InShells 'layout' {
@@ -260,8 +330,8 @@ class Stub {
             $envBefore = Get-RegPath
             $r = Invoke-Installer @('-Archive', $rel.Zip)          # launches the stub app
             Assert-True ($r.Code -eq 0) "install failed: $($r.Out)"
-            # Exactly the zip's files, and nothing else was written outside the install dir and the shortcut.
-            $want = @(Get-ChildItem $rel.Tree -Recurse -File | ForEach-Object { $_.FullName.Substring($rel.Tree.Length) } | Sort-Object)
+            # Exactly the zip's files and the install's options, and nothing else was written outside the install dir and the shortcut.
+            $want = @(@(Get-ChildItem $rel.Tree -Recurse -File | ForEach-Object { $_.FullName.Substring($rel.Tree.Length) }) + '\install-options.json' | Sort-Object)
             $got = @(Get-ChildItem $sb.Install -Recurse -File | ForEach-Object { $_.FullName.Substring($sb.Install.Length) } | Sort-Object)
             Assert-True (-not (Compare-Object $want $got)) 'installed files differ from the zip'
             $after = Get-Snapshot $sb.Root ($excl + @('\Local\Programs', '\Roaming\Microsoft'))

@@ -431,6 +431,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-33 | Paths and projects: the Add project… path forms (`~`, `~/repo`, `repo`, a trailing `/`, dot segments; on Windows `c:/…`) each added in its environment with one normalized absolute path, refusals that keep the step open, a WSL UNC path routed to its distro, and the CLI half of no terminal without a project (`not_in_project`; project removal and hiding a worktree close its terminals) | APP BR D CLI GIT | L, W | fast | M3 |
 | E2E-34 | A German keyboard (`ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`): AltGr characters and an unbound `Ctrl+Shift+<digit>` reach the program, `Ctrl++`, `Ctrl+=` and `Ctrl+-` zoom, `Ctrl+Shift+]` and the quick-launch digits work by position | APP BR D | L, W | fast | M3 |
 | E2E-35 | Errors: a core and an app that meet damaged state files, and an app that is killed: logged, counted at the gear, listed, repeated ones counted, printed by `zookeepr errors`, cleared; planted words nowhere | APP D CLI | L, W | fast | M5 |
+| E2E-36 | Update now: an installed app finds a release on a stand-in for GitHub, survives a broken download, then replaces itself while a terminal runs; "In short" once | APP BR D CLI | L | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -861,6 +862,16 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   5. **Clear.** `zookeepr errors --clear` empties the list and the one open in the window, opened from the settings page (AC-ERR-03, AC-ERR-05).
 - **ACs:** AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06.
 
+#### E2E-36 · Update now
+
+- **Setup:** Linux. The binaries under test are installed by `dist/install.sh` into `<h>/test/share`; `ReleaseServer` (testkit) stands in for GitHub through `ZOOKEEPR_UPDATE_URL`. The newer release holds the same binaries with the last character of their version raised in place, so the app that starts is a real one of another version and build. One test:
+- **Steps** (`e2e_36_update_with_an_open_terminal`):
+  1. **Told once.** The first check finds the release: one notification, the rail's button, no card (AC-PKG-30, AC-RAIL-24).
+  2. **A broken download.** The archive's connection ends half way: the card says so, the installed version stays, the download is gone (AC-PKG-31, AC-STATE-27).
+  3. **Update now.** With a shell open the app replaces itself: the new files, the same core and shell process, input and output in the same tab (AC-PKG-31, AC-PKG-32). The driver follows the new app on the same control channel (`AppDriver::wait_replaced`).
+  4. **In short once.** The card opens by itself, and not again after the next start (AC-STATE-27).
+- **ACs:** AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27.
+
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
 These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) against throwaway distros imported fresh by `ci/wsl/setup.ps1` (§5.3) and named by `ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_WSL_SECOND` and `ZOOKEEPR_TEST_WSL_NOINTEROP` (CI: `zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nointerop`). The testkit refuses any distro whose name does not start with `zk-e2e-` or `zk-ci-`. The app sees only those distros: a `ZOOKEEPR_TEST_ENVS` entry `{"id": "wsl:<distro>", "real": true}` (§2.10) keeps the production deploy and `wsl.exe` bridge and the real discovery of that distro, and hides every other one.
@@ -1276,8 +1287,8 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 543 |
-| … exercised by at least one E2E journey (§7.2) | 226 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 546 |
+| … exercised by at least one E2E journey (§7.2) | 229 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
 | … in neither, assigned below (§7.3) | 249 |
 
@@ -1311,6 +1322,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-33 | AC-STATE-01, AC-STATE-02, AC-STATE-24, AC-PROJ-04, AC-PROJ-06, AC-PROJ-09, AC-PROJ-32, AC-CLI-21, AC-MODAL-38 |
 | E2E-34 | AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25 |
 | E2E-35 | AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06 |
+| E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

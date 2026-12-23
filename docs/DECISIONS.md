@@ -104,7 +104,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D48 | **Match Orca, plus a manual reload.** **[user]** Sources: Claude uses the live `rate_limits` from a launch-scoped statusline injected via `--settings`. It chains only a **user-scoped** statusline. If the repo's project or local settings define one, zookeepr doesn't inject (it never runs repo commands, D34), and polling covers that project. plus `GET api.anthropic.com/api/oauth/usage`. Codex uses `GET chatgpt.com/backend-api/wham/usage` with the existing token. We deliberately differ from Orca here: no automatic `codex app-server` fallback, because app-server may refresh tokens, which would break D51. Copilot uses `gh api /copilot_internal/user`, falling back to Copilot CLI's `copilot-user-cache.json`. |
 | D49 | Usage runs in **each environment's daemon**, which reads that environment's credentials locally, so no UNC paths are used. Only token-free readings reach the app. The app shows the selected environment's accounts. |
-| D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). |
+| D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22). |
 | D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the ring provider. |
 
 ## Persistence and paths
@@ -119,7 +119,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. |
+| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. The app looks for a newer release and updates itself on a click, never by itself ("Update notice", 2026-12-22). |
 
 ## Deferred past v1 (scope discipline)
 
@@ -1309,6 +1309,40 @@ job blocks the release.
   - An install of root or a package manager is recognised from the resolved path and gets the command as text; when in
     doubt, text. (agent) That is outcome `manual` and not a failure (exit 0). When one update failed or was refused, the
     envelope is the error with the rows beside it in `result` (exit 1). New error code `update_failed`.
+- **Update notice** **[user]** (amends D55, D50's network rule and `docs/security.md`; AC-PKG-30 to 32, AC-PKG-08,
+  AC-RAIL-24, AC-STATE-27). The app asks GitHub for the newest release at its start and once a day, tells about a newer one
+  once as a notification, and shows it on the rail until it runs, with the release's "In short" and **Update now**.
+  Nothing is installed without that click; after an update the app shows "In short" once. `[app] check_updates = false`
+  (`Check for updates` on the settings page) turns the check, and with it the notice, off.
+  - The request is a plain `GET` of the public release list with `User-Agent: zookeepr/<version>`: no account, no id,
+    nothing about the machine. It is silent when it fails. The next one is 24 hours after the last answer: one timer, no
+    polling in between (D15). (agent) A window that gains focus asks as well when the last check failed at least 5 minutes
+    ago (an app started at login is often there before the network) or the timer slept through the day. A pre-release
+    is offered only to a pre-release.
+  - An instance with its own `ZOOKEEPR_HOME` never asks, unless `ZOOKEEPR_UPDATE_URL` names a server (tests, trying a
+    release before it is published); that variable also replaces GitHub for an installed app.
+  - **What `SHA256SUMS` proves.** It comes from the same release as the files, so it catches a damaged or incomplete
+    download, not a release published by somebody else. An update trusts the GitHub account as the first install did; a
+    signature waits for signing (D55).
+  - (agent) **The release's own installer does the work** (`install.sh --update DIR`, `install.ps1 -Update DIR`), as in an
+    update by hand, so there is one place that knows the layout. The app only downloads and checks, through
+    `zookeepr update check|fetch` (hidden): the HTTP client stays in the `zookeepr` crate (D14).
+  - (agent) **Linux installs before the app quits**: running files can be replaced, so a failure shows in the window that
+    asked, and the app then restarts itself. `install.sh` now copies every file beside its target first and renames them
+    only once all are there, so a full disk leaves the old version whole; an update also refuses an app that does not
+    start on this system.
+  - (agent) **Windows installs after the app has quit**: `install.ps1` checks and unpacks the release while the app is
+    open, waits for it to quit, swaps the folder, and starts the app that is there then, the old one after a failure,
+    which shows the reason. It runs as text, not as a script file, so an execution policy that forbids those does not
+    leave the user without an app.
+  - (agent) **Only an installation one of our installers made is replaced**: `install.sh`'s manifest, and on Windows a new
+    `install-options.json` in the install dir with the Start-menu folder and registry root it used, which an update keeps.
+    Everything else (a package, an unpacked archive, a folder without write access) gets the install command to copy.
+  - (agent) The notice's memory (the release found, the version told, the version whose "In short" was seen) is in
+    `ui.json`, so it stays visible offline. A release withdrawn from GitHub goes at the next check. A first install shows no
+    "In short"; neither does the first version with this feature.
+  - (agent) "In short" and the reason of a failed update open the card on their own, without the focus, and only while
+    nothing else is open: `Set up your agents?` and the card take turns.
 - **The window buttons have no tooltips** **[user, 2026-12-23]** (amends R15 for `tabs.ctl:*`). Over maximize Windows opens
   its snap layouts, and the tooltip lay on top of them. Minimize and close lose theirs too (agent), on Linux as well: the
   three signs are known. The names stay for screen readers.

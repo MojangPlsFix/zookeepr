@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28): checksum refusal, layout,
+# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28, AC-PKG-31): checksum refusal, layout,
 # desktop entry, no write outside the data directory, opt-in links, upgrade, uninstall and the piped one-line install.
 # Every case runs under a throwaway HOME; downloads come from a local directory (ZOOKEEPR_RELEASE_URL, `zk_release`),
 # never the network. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an
@@ -242,6 +242,47 @@ case_piped_one_line_install() {
     out=$(zk_release=file://$rel run -s <"$installer" 2>&1) && bad "installed a tampered latest tarball"
     grep -q SHA256 <<<"$out" || bad "tampered latest tarball: $out"
     [[ ! -e $home/$share/zookeepr/bin ]] || bad "tampered latest tarball installed"
+}
+
+# What the app's "Update now" runs (AC-PKG-31): the release in a folder replaces the installed one under the running app,
+# or nothing at all.
+case_update_replaces_all_or_nothing() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name d=$home/$share/zookeepr dir=$home/up out before
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    new_update() { # LABEL: a release in $dir, as the app downloads it
+        make_release "$rel" "$1"
+        rm -rf "$dir"; mkdir "$dir"
+        cp "$rel/zookeepr-$ver-linux-x86_64.tar.gz" "$rel/SHA256SUMS" "$rel/install.sh" "$dir/"
+    }
+    repack() { # after a change in the release's tree
+        tar -czf "$dir/zookeepr-$ver-linux-x86_64.tar.gz" -C "$rel" "$tree_name"
+        (cd "$dir" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
+    }
+    refused() { # WHAT PATTERN
+        out=$(run "$dir/install.sh" --update "$dir" 2>&1) && bad "$1 was installed"
+        grep -q "$2" <<<"$out" || bad "$1: no reason given: $out"
+        [[ $(cd "$home/$share" && find . -type f -print0 | sort -z | xargs -0 sha256sum) == "$before" ]] || bad "$1 changed the install"
+    }
+    new_update v2
+    out=$(run "$dir/install.sh" --update "$dir" 2>&1) || bad "update failed: $out"
+    [[ $("$d/bin/zookeepr") == "zookeepr v2" && $("$d/bin/zookeepr-app") == "zookeepr-app v2" ]] || bad "not updated"
+    before=$(cd "$home/$share" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
+    new_update v3
+    tamper "$dir/zookeepr-$ver-linux-x86_64.tar.gz"
+    refused "a damaged tarball" SHA256
+    new_update v3
+    printf '#!/bin/sh\necho "libnew.so.9: not found" >&2\nexit 127\n' >"$rel/$tree_name/bin/zookeepr-app"
+    repack
+    refused "an app that does not start here" 'does not run on this system: libnew.so.9'
+    # Half of the files cannot be written (the binaries can): none is replaced and no copy is left.
+    new_update v3
+    chmod 0555 "$home/$share/applications"
+    refused "a release that could not be written whole" 'denied'
+    chmod 0755 "$home/$share/applications"
+    rm "$dir"/*.tar.gz
+    refused "an empty folder" 'holds 0'
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1
 }
 
 case_purge_and_autostart() {

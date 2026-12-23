@@ -77,6 +77,11 @@ pub const SECTIONS: [Section; 6] = [
                 "Reduce motion",
                 "Shows changes without sliding. The system's own setting counts too.",
             ),
+            entry(
+                "app.check_updates",
+                "Check for updates",
+                "Asks GitHub for a newer zookeepr at the start and once a day.",
+            ),
         ],
     },
     Section {

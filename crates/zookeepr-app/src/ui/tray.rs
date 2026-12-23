@@ -172,10 +172,10 @@ impl TrayApp {
         cx.new(|cx| {
             let weak = cx.entity().downgrade();
             let subs = vec![
-                cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| {
-                    if *event == RootEvent::ShowWindow {
-                        this.handle(Event::Activate, cx);
-                    }
+                cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| match event {
+                    RootEvent::ShowWindow => this.handle(Event::Activate, cx),
+                    RootEvent::Quit => this.perform(&[Effect::Exit], cx),
+                    _ => {}
                 }),
                 cx.on_window_closed(move |cx, id| {
                     let _ = weak.update(cx, |this, cx| {
@@ -277,6 +277,7 @@ impl TrayApp {
         if AppConfig::reload(cx, trigger) {
             self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
         }
+        self.root.update(cx, |root, cx| root.check_updates_when_due(cx));
     }
 
     fn perform(&mut self, effects: &[Effect], cx: &mut Context<Self>) {

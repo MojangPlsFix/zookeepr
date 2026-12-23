@@ -63,6 +63,7 @@ mod tray_login;
 mod tree;
 mod tree_actions;
 mod type_;
+mod update;
 mod usage;
 mod wt;
 mod zoom;

@@ -20,7 +20,7 @@
 
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, BufWriter, Read as _, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -31,6 +31,11 @@ use serde_json::{Value, json};
 
 use crate::instance::TestHome;
 use crate::{Must, PATIENCE, POLL, app_invariants, journey, procs};
+
+/// Starting the app.
+mod launch;
+/// An app that another took the place of (the app's own update).
+mod replaced;
 
 /// The app's control switch.
 pub const CONTROL_FLAG: &str = "--e2e-control";
@@ -88,53 +93,20 @@ pub struct AppDriver {
     writer: Option<JoinHandle<()>>,
     /// The `exit` event, once the app sent it.
     pub exit_event: Option<Value>,
+    /// The pid of a `ready` event after the first one: an app the driven one started in its place on its own stdio.
+    ready_pid: Option<u32>,
+    /// That app, once waited for: its pid and start time.
+    replacement: Option<(u32, u64)>,
     /// The invariants are checked after each step (off inside [`AppDriver::transient`]).
     checking: bool,
 }
 
-/// Records a `Not now` for the core of `home`, unless it has a record already (`setup.json`, PLAN §State files).
-fn decline_setup(home: &TestHome) {
-    let record = home.path("state/setup.json");
-    if !record.exists() {
-        std::fs::create_dir_all(home.path("state")).must("create the state dir");
-        std::fs::write(&record, r#"{"version":1,"answer":"not_now"}"#).must("write setup.json");
-    }
-}
-
 impl AppDriver {
-    /// Launches the app with its main window and waits for its `ready` event.
     #[track_caller]
-    pub fn launch(home: &TestHome) -> AppDriver {
-        AppDriver::launch_with(home, &[])
-    }
-
-    /// [`AppDriver::launch`] with extra arguments (`&["--background"]`: the login launch, tray-only).
-    #[track_caller]
-    pub fn launch_with(home: &TestHome, args: &[&str]) -> AppDriver {
-        AppDriver::launch_env(home, args, &[])
-    }
-
-    /// [`AppDriver::launch_with`] with variables on top of the home's environment
-    /// (`FakeSessionBus::env`: the real StatusNotifierItem on that bus).
-    #[track_caller]
-    pub fn launch_env(home: &TestHome, args: &[&str], env: &[(String, String)]) -> AppDriver {
-        decline_setup(home);
-        AppDriver::start(home, args, env)
-    }
-
-    /// [`AppDriver::launch`] for a user who was never asked `Set up your agents?`; every other launch comes after a
-    /// `Not now`, so that the question covers no journey.
-    #[track_caller]
-    pub fn launch_unasked(home: &TestHome) -> AppDriver {
-        AppDriver::start(home, &[], &[])
-    }
-
-    #[track_caller]
-    fn start(home: &TestHome, args: &[&str], env: &[(String, String)]) -> AppDriver {
+    fn start(home: &TestHome, exe: &Path, args: &[&str], env: &[(String, String)]) -> AppDriver {
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-        let exe = installed_app(home);
         let mut child = home
-            .command(&exe)
+            .command(exe)
             .arg(CONTROL_FLAG)
             .arg("stdio")
             .args(&args)
@@ -188,10 +160,13 @@ impl AppDriver {
             transcript: Some(transcript),
             writer: Some(writer),
             exit_event: None,
+            ready_pid: None,
+            replacement: None,
             checking: true,
         };
         let ready = driver.next_line(PATIENCE).must("the app's ready event");
         assert_eq!(ready["event"], "ready", "the app's first line: {ready}");
+        driver.ready_pid = None;
         driver
     }
 
@@ -219,6 +194,9 @@ impl AppDriver {
                 self.note("in", &value);
                 if value["event"] == "exit" {
                     self.exit_event = Some(value.clone());
+                }
+                if value["event"] == "ready" {
+                    self.ready_pid = value["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
                 }
                 Some(value)
             }

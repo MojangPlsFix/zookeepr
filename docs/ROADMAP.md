@@ -595,7 +595,7 @@ criteria and mockup with it.
   magnifier (on top of the rail, only while the panel is hidden) and `Ctrl+Shift+O` open one search over the open tabs,
   projects and worktrees of all environments; "Go to project" and "Go to session" are gone as separate modes. The
   project filter is a line under the Projects header, opened from its glyph or with `Ctrl+Shift+F`.
-- [ ] **Update notice** (proposed after the user's question; amends D55, D50's network rule and `docs/security.md`, which
+- [x] **Update notice** (proposed after the user's question; amends D55, D50's network rule and `docs/security.md`, which
   says "no update check"). The app asks GitHub for the latest release at its start and once a day, sends nothing about
   the user, and stays silent when that fails. A newer version shows once as a notification and stays visible in the app
   until it is installed, with its release notes and **Update now**: download, check against `SHA256SUMS`, quit the app,

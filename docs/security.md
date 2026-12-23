@@ -68,7 +68,17 @@ A program in a terminal cannot read or write your clipboard: OSC 52 clipboard wr
 
 ## Network
 
-Besides the usage requests above, the app and core make one kind of network connection of their own: **the version check of your installed agents.** While an app shows an environment, or when you run `zookeepr agent update`, its core asks each installed agent's publisher (`downloads.claude.ai`, `releases.openai.com`, `pi.dev` or `registry.npmjs.org`) for the newest version, at most once a day (after a failed request again after an hour at the earliest). The request is a plain `GET` of a public address with `User-Agent: zookeepr/<version>`: no account, token or installed version. Which address is asked depends only on how the agent was installed (npm or not) and its release channel. `[agents] check_updates = false` in `config.toml` turns it off. There is no telemetry and no check for zookeepr's own updates.
+Besides the usage requests above, the app and core make two kinds of network connections of their own. There is no telemetry.
+
+**The check for a newer zookeepr.** At its start and then every 24 hours the app asks `api.github.com` for zookeepr's public release list, with `User-Agent: zookeepr/<version>` and nothing else: no account, no id, nothing about your machine or projects. GitHub sees your IP address, as with any visit. `[app] check_updates = false` in `config.toml` turns it off. An instance with its own `ZOOKEEPR_HOME` never asks, unless `ZOOKEEPR_UPDATE_URL` names a server.
+
+**Update now** downloads the release from `github.com`, checks every file against the release's `SHA256SUMS`, and runs the release's own installer as you, never elevated. Nothing is downloaded or installed without that click. What this does and does not protect:
+
+- `SHA256SUMS` comes from the same release as the files. It catches a damaged or incomplete download. It does **not** catch a release published by someone who took over the GitHub account: an update trusts that account, exactly as the first install did. Releases are not signed yet.
+- The connection is HTTPS, checked against your system's certificates.
+- `ZOOKEEPR_UPDATE_URL` makes the app look at, download and install from another server, plain HTTP included. Any program running as you could set it, and could as well replace zookeepr's files itself; do not set it for normal use.
+
+**The version check of your installed agents.** While an app shows an environment, or when you run `zookeepr agent update`, its core asks each installed agent's publisher (`downloads.claude.ai`, `releases.openai.com`, `pi.dev` or `registry.npmjs.org`) for the newest version, at most once a day (after a failed request again after an hour at the earliest). The request is a plain `GET` of a public address with `User-Agent: zookeepr/<version>`: no account, token or installed version. Which address is asked depends only on how the agent was installed (npm or not) and its release channel. `[agents] check_updates = false` in `config.toml` turns it off. There is no telemetry and no check for zookeepr's own updates.
 
 `zookeepr agent update <agent>` runs that agent's own updater (`claude update`, `codex update`, `omp update`, `pi update`) as you, with your login environment; what it downloads and installs is the agent's maker's business. zookeepr never replaces an agent's files itself, never uses `sudo`, and shows the command instead for an install that belongs to root or a package manager. Any program running as you can start such an update, as it could run the updater itself. The last lines of a failed updater are shown with tokens, passwords and address credentials removed; the removal goes by names and known forms, so look before you share them.
 

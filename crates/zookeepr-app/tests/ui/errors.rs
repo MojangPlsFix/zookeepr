@@ -73,6 +73,31 @@ fn ac_err_05_the_count_at_the_gear_opens_the_list_and_goes() {
     );
 }
 
+/// Both at once: the count keeps its place at the gear, the update's button and card go above it.
+#[test]
+fn ac_rail_24_the_update_stands_above_the_count() {
+    case(
+        "ac_rail_24_the_update_stands_above_the_count",
+        Some("AC-RAIL-24"),
+        "s-errors",
+        "layout, interact",
+        || {
+            let listed = json!({"errors": [error("cannot write", 10)]});
+            let mut app = app("both", ERRORS_REQUEST, Reply::Ok(listed));
+            app.wait("the count", |a| a.read(|r, cx| r.errors_shown(cx).1) == 1);
+            crate::update::watch(&mut app.driver, crate::update::offer(), None, true);
+            app.wait("the button", |a| a.driver.capture().has_id("rail.update"));
+            app.driver.click("rail.update");
+            let shot = app.driver.capture();
+            shot.assert_vertical_order(&["rail.update", "rail.errors", "rail.config"]);
+            let (card, button) = (shot.bounds_of("update.card"), shot.bounds_of("rail.update"));
+            assert!((card.bottom() - button.bottom()).abs() <= shot.layout_tolerance());
+            app.driver.click("rail.update");
+            app.driver.capture().assert_absent("update.card");
+        },
+    );
+}
+
 #[test]
 fn ac_err_05_a_refused_action_says_so_in_the_window() {
     case(

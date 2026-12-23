@@ -30,6 +30,7 @@ pub mod signal;
 pub mod tray_sys;
 #[cfg(feature = "gui")]
 pub mod ui;
+pub mod update_sys;
 pub mod vm;
 #[cfg(feature = "gui")]
 pub mod watch_sys;

@@ -196,7 +196,7 @@ impl RootView {
     /// terminal.
     pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What waited for the overlay to close asks next, unless the overlay's own action opens another one first.
-        cx.defer_in(window, |this, window, cx| this.ask_setup(window, cx));
+        cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
         // A palette opened over the Agents page (a distro start) returns to the page.
         if let Some(page) = &self.skills {
             window.focus(&page.focus_handle(cx), cx);

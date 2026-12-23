@@ -42,7 +42,7 @@ pub(super) const SPEC: Spec = Spec {
 fn published(setup: &Setup<'_>) -> Published {
     let canary = setup
         .version
-        .and_then(|version| version.pre.as_deref())
+        .and_then(|version| version.pre())
         .is_some_and(|pre| pre.starts_with("canary"));
     Published {
         url: "https://registry.npmjs.org/-/package/@oh-my-pi/pi-coding-agent/dist-tags",

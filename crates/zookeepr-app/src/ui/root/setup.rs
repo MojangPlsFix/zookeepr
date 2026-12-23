@@ -76,16 +76,27 @@ impl RootView {
         cx.notify();
     }
 
-    /// Asks the question when it is due: once connected cores have told, with a window, and with nothing else open.
-    pub(super) fn ask_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let busy = self.window.is_none()
+    /// Whether something that opens on its own has to wait: there is no window, or something else is open in it.
+    pub(super) fn covered(&self) -> bool {
+        self.window.is_none()
             || self.palette.is_some()
             || self.dialog.is_some()
             || self.page_open()
             || self.settings.is_some()
             || self.edit_modal().is_some()
-            || self.usage.is_some();
-        if busy || self.setup_run.is_some() {
+            || self.usage.is_some()
+            || self.update_card().is_some()
+    }
+
+    /// Opens what waited for a window with nothing else open: the question first, else what the update notice has to say.
+    pub(super) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_setup(window, cx);
+        self.show_unseen_update(cx);
+    }
+
+    /// Asks the question when it is due: once connected cores have told, with a window, and with nothing else open.
+    fn ask_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.covered() || self.setup_run.is_some() {
             return;
         }
         if let Some(Offer::Question { hooks }) = setup::offer(&self.setup_envs(cx), NATIVE_ID) {

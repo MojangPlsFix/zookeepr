@@ -159,6 +159,7 @@ pub fn run(background: bool) -> ! {
     drop(driver);
     crate::errors::end_run();
     drop(lock);
+    crate::update_sys::restart(&[FLAG, STDIO]);
     std::process::exit(0)
 }
 
@@ -388,6 +389,8 @@ impl Driver {
                 },
             );
             TrayApp::listen(&app, listen, cx);
+            let root = app.read(cx).root().clone();
+            crate::ui::root::follow_updates(&root, cx);
             app
         });
         let mut driver = Driver {

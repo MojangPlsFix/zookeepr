@@ -1097,7 +1097,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-08 — Per-user install layout
 - **Statement:** A non-elevated `install.ps1` run:
-  - expands the zip to `%LOCALAPPDATA%\Programs\zookeepr`, with the contents of AC-PKG-01;
+  - expands the zip to `%LOCALAPPDATA%\Programs\zookeepr`, with the contents of AC-PKG-01 and `install-options.json` (the Start-menu folder and registry root it used, for an update; AC-PKG-31);
   - writes nothing under `HKLM`, `%ProgramFiles%` or `%SystemRoot%`;
   - writes no file outside `%LOCALAPPDATA%\Programs\zookeepr`, the Start-menu shortcut and (with `-AddToPath`) `HKCU\Environment`.
   
@@ -1307,6 +1307,34 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Verify:** integration
 - **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`; `dist/tests/install_sh.sh::case_uninstall_inside_its_own_terminal`; `dist/tests/install_sh.sh::case_uninstall_stops_the_core_and_removes_the_hooks`; `dist/tests/install_ps1.Tests.ps1::uninstall_stops_the_app_asking_first`; `dist/tests/install_ps1.Tests.ps1::uninstall_refused_in_its_own_terminal`; `dist/tests/install_sh.sh::case_uninstall_with_the_app_running`
 - **Source:** Agent decisions 2026-12-20 (dogfooding) and 2026-12-22, D55
+- **Milestone:** M5
+
+#### AC-PKG-30 — The app finds a newer release
+- **Statement:**
+  - **When.** At its start, 24 h after each answer or failure (the injected clock), and when a window gains focus with the last failure 5 min or the last answer 24 h ago, the app runs `zookeepr update check`, unless `[app] check_updates` is false. With `ZOOKEEPR_HOME` set it never does, unless `ZOOKEEPR_UPDATE_URL` names a server.
+  - **What is sent.** One `GET` of the public release list with `User-Agent: zookeepr/<version>` and no other header that could name the user or the machine.
+  - **What counts.** The highest version above the running one by semver order. Drafts and entries that are no version are skipped; a pre-release (by its version or GitHub's mark) counts only while the running version is one.
+  - **What follows.** A newer version raises one notification, ever (none with `notify.os_toasts = false`), whose click opens the update card, and stays in the app until it runs, also offline and after a restart. The same, an older, a malformed answer and an unreachable server show nothing; a failure is a line in `app.log`.
+- **Verify:** unit; integration (a stand-in for GitHub)
+- **Test:** `crates/zookeepr/tests/app_update.rs::the_check_finds_a_newer_release_and_says_nothing_about_the_user`; `crates/zookeepr/tests/app_update.rs::a_check_that_fails_says_why_and_prints_no_answer`; `crates/zookeepr/src/update/tests.rs::the_newest_release_this_build_may_get_is_offered`; `crates/zookeepr/src/update/tests.rs::a_body_that_is_no_list_is_an_error`; `crates/zookeepr-proto/src/release.rs::an_own_home_asks_nobody_but_a_configured_server`; `crates/zookeepr-app/src/vm/update_tests.rs::a_newer_release_is_told_once_and_stays_until_it_runs`; `crates/zookeepr-app/src/vm/update_tests.rs::the_notification_is_told_apart`; `crates/zookeepr-app/tests/ui/update.rs::ac_rail_24_the_update_button_shows_while_there_is_a_newer_release`
+- **Source:** D55, D50, User decisions 2026-12-22 (update notice)
+- **Milestone:** M5
+
+#### AC-PKG-31 — An update replaces everything or nothing
+- **Statement:**
+  - **Download.** `zookeepr update fetch <version> <dir>` leaves the release's `SHA256SUMS`, installer and archive in `<dir>` only when both files have the listed SHA-256. A missing, cut short, changed or unlisted file ends with exit 1, one line saying which, and no `<dir>`.
+  - **Linux.** `install.sh --update <dir>` installs under the running app. A tarball with another hash, one whose `zookeepr-app --version` fails on this system, or a file that cannot be written exits non-zero with the reason and leaves every installed file as it was, with no copy beside it.
+  - **Windows.** `install.ps1 -Update <dir> -InstallDir <install dir>` checks and unpacks the zip while the app runs, writes `<dir>\ready`, waits up to 30 s until no process runs from the install dir, installs with the Start-menu folder and registry root of `install-options.json`, and starts `zookeepr-app.exe` with its own environment. Before `ready` a failure leaves the app alone; after it the installed version is started again. Either way the reason is in `<dir>\error.txt`. A folder without `install-options.json` is refused.
+- **Verify:** integration; windows (Pester)
+- **Test:** `crates/zookeepr/tests/app_update.rs::a_download_is_whole_and_checked_or_gone`; `dist/tests/install_sh.sh::case_update_replaces_all_or_nothing`; `dist/tests/install_ps1.Tests.ps1::update_waits_for_the_app_and_starts_it_again`; `crates/zookeepr-app/src/vm/update_tests.rs::only_what_our_installer_made_is_replaced`; `crates/zookeepr-app/src/vm/update_tests.rs::a_failure_after_the_quit_shows_at_the_next_start`
+- **Source:** D55, User decisions 2026-12-22 (update notice)
+- **Milestone:** M5
+
+#### AC-PKG-32 — Update now keeps the terminals
+- **Statement:** With a shell terminal open, `Update now` ends with the new version's app running from the same install dir and connected, the core's pid unchanged, and the same shell process answering in its tab. A failed download before it changed nothing and left the app running.
+- **Verify:** integration (E2E-36, Linux); manual (native Windows)
+- **Test:** `crates/zookeepr-testkit/tests/journeys/e2e_36_update.rs::e2e_36_update_with_an_open_terminal`
+- **Source:** D55, D8, User decisions 2026-12-22 (update notice)
 - **Milestone:** M5
 
 ---
@@ -1609,9 +1637,9 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D45 | Security only | AC-SEC-01 to AC-SEC-09, AC-SEC-13 to AC-SEC-17 | The elevated-daemon refusal comes from PLAN/research (no D-number); its error shape is proposed here. |
 | D48 | Usage sources | AC-USE-01 to AC-USE-20, AC-USE-46, AC-LIC-09 | PLAN's chaining (`--chain <b64>`) is followed for user-scoped settings only. It supersedes research/usage-orca-parity.md's "`--chain` dropped". |
 | D49 | Per-environment daemon readings | AC-USE-21, AC-USE-22, AC-USE-44 | Showing only the selected environment is UI (USAGE area). Cross-environment substitution is deferred and gets no criteria. |
-| D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-SEC-18, AC-BUD-03 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
+| D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-SEC-18, AC-BUD-03, AC-PKG-30 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
 | D51 | Token handling and display data | AC-USE-12, AC-USE-14, AC-USE-17, AC-USE-22, AC-USE-23, AC-USE-35, AC-USE-39, AC-USE-40, AC-USE-41, AC-USE-42, AC-USE-43, AC-SEC-11, AC-SEC-12, AC-BUILD-09, AC-BUILD-19 | The popover, icons and short text line are UI (USAGE area). "Errors hide the value" is tested at the data level (AC-USE-40). |
-| D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
+| D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-PKG-30 to AC-PKG-32, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
 | D44 (OSC 52 clause) | Security | AC-SEC-10 | — |
 
 ## Test files

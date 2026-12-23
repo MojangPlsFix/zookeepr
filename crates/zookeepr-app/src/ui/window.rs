@@ -739,11 +739,13 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         TrayApp::listen(&app, mailbox, cx);
         let root = app.read(cx).root().clone();
         crate::ui::root::follow_distros(&root, cx);
+        crate::ui::root::follow_updates(&root, cx);
         cx.set_global(Main(app));
     });
     crate::errors::end_run();
     // Held until the app exits.
     drop(lock);
+    crate::update_sys::restart(&[]);
 }
 
 /// Another app holds `app.lock`: ask it to show itself through the native core, then exit (D9, AC-CORE-38).

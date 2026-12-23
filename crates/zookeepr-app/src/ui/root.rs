@@ -107,6 +107,8 @@ mod toasts;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
 mod tree;
+/// The app's own update (D55): the check, the notice and "Update now".
+mod updates;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
 mod usage;
 /// The terminal zoom pill.
@@ -114,6 +116,7 @@ mod zoom;
 
 pub use distros::follow_distros;
 pub use toasts::Toasts;
+pub use updates::{Jobs as UpdateJobs, follow_updates};
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
 pub const RAIL_WIDTH: f32 = 44.0;
@@ -231,6 +234,8 @@ pub enum RootEvent {
     RowAction { action: &'static str, target: String },
     /// Tray-only, `app.activate` or `focus_requested` arrived: the app shows its window again (M1.U23).
     ShowWindow,
+    /// An update is installed, or waits for the app to go: quit, leaving the cores running.
+    Quit,
     /// Without a connection (tests, fixtures): the Edit modal's save, for the app to send (M2.U5).
     Request {
         method: &'static str,
@@ -482,6 +487,8 @@ pub struct RootView {
     lists: agents::Lists,
     /// The open usage popover (M4.U6).
     usage: Option<usage::OpenUsage>,
+    /// The update notice; `None` in an instance that does not look for updates.
+    updates: Option<updates::UpdateNotice>,
     /// The terminal zoom pill while it shows.
     zoom_pill: Option<zoom::ZoomPill>,
     /// The image paste in flight.

@@ -15,6 +15,7 @@ must_include = [
   "crates/zookeepr/src/resume/**/*.rs",
   "crates/zookeepr/src/skill/**/*.rs",
   "crates/zookeepr/src/usage/**/*.rs",
+  "crates/zookeepr/src/update/**/*.rs",
   "crates/zookeepr/src/git/**/*.rs",
   "crates/zookeepr/src/worktree/**/*.rs",
   "crates/zookeepr/src/cli/**/*.rs",
@@ -118,6 +119,8 @@ must_exclude = [
   "crates/zookeepr/src/usage/inject_sys.rs", # IO shell: settings file reads, current exe; rules live in usage/inject.rs
   "crates/zookeepr/src/usage/reporter_sys.rs", # IO shell: stdin, chained command, stamp, post to the daemon; rules live in usage/reporter.rs
   "crates/zookeepr/src/usage/fixture_sys.rs", # compiled only with `test-hooks` (the fixture transport of the e2e tests); the mutation suite builds without it
+  "crates/zookeepr/src/update/sys.rs",      # IO shell: release requests, downloaded files; rules live in update/mod.rs
+  "crates/zookeepr-app/src/update_sys.rs",  # IO shell: `zookeepr update` calls, the installer process, the restart; decisions live in vm/update.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/watch_sys.rs",  # inotify and Windows folder notifications; decisions in vm/config/load.rs

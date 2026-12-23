@@ -6,15 +6,17 @@
 //! Like `conn.rs` these wait on process start-up: plain tests outside the per-case budget.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 use zookeepr_app::conn::env::EnvSpec;
-use zookeepr_app::ui::root::RootView;
+use zookeepr_app::ui::root::{RootView, UpdateJobs};
 use zookeepr_app::vm::close::Action;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::setup::Offer;
 use zookeepr_app::vm::skills::Body;
+use zookeepr_proto::release::{Answer, Release, Version};
 use zookeepr_proto::setup::{SetupState, SetupStatus};
 
 use crate::conn::{App, Home};
@@ -297,6 +299,57 @@ fn ac_panel_48_the_question_never_covers_an_overlay_and_waits_for_a_window() {
         .expect("window");
     app.driver.cx.run_until_parked();
     wait_question(&mut app);
+}
+
+/// AC-STATE-27: the news of an update and the question never cover each other; what came second waits.
+#[test]
+fn ac_state_27_the_question_and_the_news_take_turns() {
+    let release = |version: &str| Release {
+        version: Version::parse(version).expect("a version"),
+        in_short: vec!["It starts faster.".into()],
+    };
+    let news = |app: &mut App| {
+        let jobs = UpdateJobs {
+            check: Arc::new(move |()| {
+                Ok(Answer {
+                    newer: None,
+                    running: Some(release("0.1.0-alpha.3")),
+                })
+            }),
+            fetch: Arc::new(|_| Err("not in this test".into())),
+            install: Arc::new(|()| Err("not in this test".into())),
+        };
+        let root = app.root.clone();
+        app.driver.cx.update(|cx| {
+            root.update(cx, |r, cx| {
+                r.remember_seen_version("0.1.0-alpha.2");
+                r.start_updates(release("0.1.0-alpha.3").version, true, None, jobs, cx);
+            })
+        });
+    };
+    let card = |app: &mut App| app.read(|r, _| r.update_card().is_some());
+    let mut native = home(&["claude"]);
+    // The news come first.
+    let mut app = open(vec![native.spec()]);
+    news(&mut app);
+    app.wait("the news", card);
+    app.connected(&mut native);
+    wait_due(&mut app);
+    assert!(!asks(&mut app), "the question covers the news");
+    app.driver.capture();
+    app.driver.click("update.action");
+    wait_question(&mut app);
+    assert!(!card(&mut app));
+    drop(app);
+    // The question comes first.
+    let mut app = open(vec![native.spec()]);
+    wait_question(&mut app);
+    news(&mut app);
+    app.wait("the check", |a| a.read(|r, _| r.update_unseen()));
+    assert!(!card(&mut app) && asks(&mut app), "the news cover the question");
+    app.driver.capture();
+    app.driver.keys("escape");
+    app.wait("the news after the answer", card);
 }
 
 /// AC-PANEL-49: an environment that comes after the answer gets a bar, which takes no focus; its `Not now` holds.

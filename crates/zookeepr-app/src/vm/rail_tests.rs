@@ -464,6 +464,38 @@ fn the_error_count_stands_above_the_gear() {
     assert_eq!(Stop::Errors.action(), RailAction::OpenErrors);
 }
 
+/// AC-RAIL-24: a button of its own above the settings while there is an update, which moves the usage buttons up.
+#[test]
+fn ac_rail_24_the_update_button_stands_above_the_settings() {
+    let mut model = with_usage();
+    let (h, codex) = (USAGE_BUTTON_HEIGHT, Provider::Codex);
+    let below = model.usage_bottom_inset(codex, h).unwrap();
+    assert!(!model.stops().contains(&Stop::Update));
+    model.update = Some(UpdateButton {
+        tooltip: "zookeepr 0.2.0 is available".into(),
+        open: false,
+    });
+    assert_eq!(model.usage_bottom_inset(codex, h), Some(below + BUTTON + GAP));
+    let at = PADDING_BOTTOM + BUTTON + GAP;
+    assert_eq!(model.update_bottom_inset(h), at);
+    // The count of new errors stands between it and the settings.
+    let errors = RailModel {
+        errors: 2,
+        ..model.clone()
+    };
+    assert_eq!(errors.update_bottom_inset(h), at + h + GAP);
+    assert_eq!(
+        errors.usage_bottom_inset(codex, h),
+        Some(below + BUTTON + h + 2.0 * GAP)
+    );
+    assert!(errors.stops().ends_with(&[Stop::Update, Stop::Errors, Stop::Config]));
+    assert_eq!(model.tooltip(&Stop::Update).title, "zookeepr 0.2.0 is available");
+    let go = |from: Stop, key| model.navigate(&from, key);
+    assert_eq!(go(Stop::Usage(codex), NavKey::Down), Nav::Focus(Stop::Update));
+    assert_eq!(go(Stop::Config, NavKey::Up), Nav::Focus(Stop::Update));
+    assert_eq!(go(Stop::Update, NavKey::Activate), Nav::Act(RailAction::OpenUpdate));
+}
+
 #[test]
 fn nav_key_parse_ignores_modified_chords() {
     let table = [

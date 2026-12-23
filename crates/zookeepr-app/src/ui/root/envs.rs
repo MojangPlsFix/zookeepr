@@ -218,6 +218,7 @@ impl RootView {
             RailAction::Leave => self.focus_terminal(window, cx),
             RailAction::OpenSearch => self.open_search(window, cx),
             RailAction::OpenUsage(provider) => self.toggle_usage(provider, window, cx),
+            RailAction::OpenUpdate => self.toggle_update(window, cx),
         }
     }
 
