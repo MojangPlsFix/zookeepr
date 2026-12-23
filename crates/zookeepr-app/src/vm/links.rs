@@ -75,10 +75,13 @@ pub fn openable(url: &str) -> bool {
     let Some(rest) = after_scheme(url) else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = host.rsplit('@').next().unwrap_or_default();
-    let refused = |c: char| {
-        c.is_whitespace() || c.is_control() || hidden(c) || joiner(c) || matches!(c, '"' | '<' | '>' | '\\' | '`')
-    };
+    let refused = |c: char| unseen(c) || matches!(c, '"' | '<' | '>' | '\\' | '`');
     url.len() <= MAX_LEN && host.chars().any(char::is_alphanumeric) && !url.chars().any(refused)
+}
+
+/// Characters that end an address or hide in one.
+fn unseen(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || hidden(c) || joiner(c)
 }
 
 /// What follows `http://` or `https://`.
@@ -94,15 +97,9 @@ pub fn from_osc8(line: &Line, url: String, mut same: impl FnMut(&LineCell) -> bo
     if !openable(&url) {
         return None;
     }
-    let mut from = line.at;
-    while from > 0 && same(&line.cells[from - 1]) {
-        from -= 1;
-    }
-    let mut to = line.at + 1;
-    while line.cells.get(to).is_some_and(&mut same) {
-        to += 1;
-    }
-    let cells = &line.cells[from..to];
+    let from = (0..line.at).rev().take_while(|i| same(&line.cells[*i])).last();
+    let to = (line.at..line.cells.len()).take_while(|i| same(&line.cells[*i])).last();
+    let cells = &line.cells[from.unwrap_or(line.at)..=to.unwrap_or(line.at)];
     let text: String = cells
         .iter()
         .map(|c| if c.text.is_empty() { " " } else { &c.text })
@@ -117,21 +114,21 @@ pub fn from_osc8(line: &Line, url: String, mut same: impl FnMut(&LineCell) -> bo
 
 /// The address in the text of `line` around `line.at`.
 pub fn from_text(line: &Line) -> Option<Link> {
-    let part = |i: usize| line.cells.get(i).is_some_and(|c| in_address(&c.text));
-    if !part(line.at) {
+    let part = |i: &usize| line.cells.get(*i).is_some_and(|c| in_address(&c.text));
+    if !part(&line.at) {
         return None;
     }
-    let from = (0..line.at).rev().find(|i| !part(*i)).map_or(0, |i| i + 1);
-    let to = (line.at..).find(|i| !part(*i)).unwrap_or(line.at);
-    let run = &line.cells[from..to];
-    let at = line.at - from;
-    let starts: Vec<usize> = (0..run.len()).filter(|i| starts_address(run, *i)).collect();
-    let start = *starts.iter().rfind(|i| **i <= at)?;
-    let end = starts.iter().find(|i| **i > at).copied().unwrap_or(run.len());
-    let end = start + trimmed(&run[start..end]);
-    let url: String = run[start..end].iter().map(|c| c.text.as_str()).collect();
-    (at < end && openable(&url)).then(|| Link {
-        reach: reach(&run[start..end]),
+    let from = (0..line.at).rev().take_while(part).last().unwrap_or(line.at);
+    let to = (line.at..).find(|i| !part(i)).unwrap_or(line.at);
+    let starts = |i: &usize| starts_address(&line.cells, *i);
+    let start = (from..=line.at).rev().find(starts)?;
+    let end = (line.at..to).find(|i| *i != start && starts(i)).unwrap_or(to);
+    let cells = &line.cells[start..end];
+    let cells = &cells[..trimmed(cells)];
+    let on = &line.cells[line.at];
+    let url: String = cells.iter().map(|c| c.text.as_str()).collect();
+    (cells.contains(on) && openable(&url)).then(|| Link {
+        reach: reach(cells),
         url,
         tell: false,
     })
@@ -144,16 +141,16 @@ fn in_address(text: &str) -> bool {
     let first = chars
         .next()
         .is_some_and(|c| c.is_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c));
-    first && !chars.any(|c| c.is_whitespace() || c.is_control() || hidden(c) || joiner(c))
+    first && !chars.any(unseen)
 }
 
-/// Whether an address starts at cell `i` of `run`. One right behind `/` or `=` is part of the address around it
+/// Whether an address starts at cell `i` of `cells`. One right behind `/` or `=` is part of the address around it
 /// (`web.archive.org/web/https://…`, `?next=https://…`).
-fn starts_address(run: &[LineCell], i: usize) -> bool {
-    if !run[i].text.eq_ignore_ascii_case("h") || i > 0 && matches!(run[i - 1].text.as_str(), "/" | "=") {
+fn starts_address(cells: &[LineCell], i: usize) -> bool {
+    if !cells[i].text.eq_ignore_ascii_case("h") || i > 0 && matches!(cells[i - 1].text.as_str(), "/" | "=") {
         return false;
     }
-    let head: String = run[i..].iter().take(8).map(|c| c.text.as_str()).collect();
+    let head: String = cells[i..].iter().take(8).map(|c| c.text.as_str()).collect();
     after_scheme(&head).is_some()
 }
 
@@ -246,6 +243,9 @@ mod tests {
         let two = "https://a.example/1,https://b.example/2 end";
         assert_eq!(url(two, "a.example").as_deref(), Some("https://a.example/1"));
         assert_eq!(url(two, "b.example").as_deref(), Some("https://b.example/2"));
+        // On the very first letter of each.
+        assert_eq!(url(two, "https://a").as_deref(), Some("https://a.example/1"));
+        assert_eq!(url(two, "https://b").as_deref(), Some("https://b.example/2"));
         assert_eq!(url(two, ",http"), None);
         assert_eq!(url(two, "end"), None);
         assert_eq!(url(two, " end"), None);
@@ -287,6 +287,26 @@ mod tests {
         let long = |len: usize| format!("https://{}", "a".repeat(len - 8));
         assert!(openable(&long(MAX_LEN)) && !openable(&long(MAX_LEN + 1)));
         assert_eq!(url("file:///etc/passwd", "etc"), None);
+    }
+
+    #[test]
+    fn a_character_that_hides_ends_an_address() {
+        assert!(in_address("e\u{301}") && in_address("漢") && in_address("%"));
+        for no in ["", "、", "|", "a ", "a\u{1}", "a\u{202e}", "a\u{200d}"] {
+            assert!(!in_address(no), "{no:?}");
+        }
+    }
+
+    /// The pointer anywhere on an OSC 8 link takes all of it, also at the ends of the line.
+    #[test]
+    fn an_osc_8_link_reaches_as_far_as_its_cells_do() {
+        let url = || "https://a.example".to_owned();
+        for under in ["docs", "cs"] {
+            let l = from_osc8(&line("docs", 500, under), url(), |_| true).expect("a link");
+            assert_eq!(l.reach, [(7, 0..4)], "{under}");
+            let l = from_osc8(&line("a docs b", 500, under), url(), |c| (2..6).contains(&c.x)).expect("a link");
+            assert_eq!(l.reach, [(7, 2..6)], "{under}");
+        }
     }
 
     #[test]
