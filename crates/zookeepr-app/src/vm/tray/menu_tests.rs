@@ -230,11 +230,12 @@ fn ac_tray_28_names_are_cleaned_and_cut() {
     assert_eq!(named(None, "\u{202E}"), "Claude Code", "nothing of the name is left");
 }
 
-/// AC-TRAY-30: a click opens the tab its row named, also when the agents changed under the open menu.
+/// AC-TRAY-30: a click opens the tab its row named, however many agents came and went under the open menu; once the tab is
+/// gone it shows the window.
 #[test]
 fn ac_tray_30_an_agent_row_keeps_its_id() {
-    let (a, b) = (agent("a", TabStatus::Blocked, 1), agent("b", TabStatus::Blocked, 2));
-    let mut menu = with(&[a.clone(), b.clone()]);
+    let blocked = |tab: &str| agent(tab, TabStatus::Blocked, 1);
+    let mut menu = with(&[blocked("a"), blocked("b")]);
     let ids = ["a", "b"].map(|tab| id(&menu, &format!("Claude Code · zookeepr › {tab}")));
     assert_ne!(ids[0], ids[1]);
     assert!(
@@ -248,23 +249,30 @@ fn ac_tray_30_an_agent_row_keeps_its_id() {
         });
         (menu.view().rows[0].id, ids.map(|id| menu.action(id)))
     };
+    let both = [opens("a"), opens("b")];
     // `a` was answered while the menu was open.
-    assert_eq!(show(std::slice::from_ref(&b)), (ids[1], [opens("a"), opens("b")]));
-    assert_eq!(show(&[]).1, [opens("a"), opens("b")]);
-    assert_eq!(show(&[a.clone(), b]), (ids[0], [opens("a"), opens("b")]));
+    let answered = |tab: &str| agent(tab, TabStatus::Idle, 1);
+    assert_eq!(show(&[answered("a"), blocked("b")]), (ids[1], both.clone()));
     // The same tab id of another environment is another agent.
     let elsewhere = Session {
         env: "wsl:Ubuntu".into(),
-        ..a.clone()
+        ..blocked("a")
     };
-    assert!(!ids.contains(&show(&[elsewhere]).0));
-
-    // Many agents later the first ones are forgotten; one still shown is not.
-    for n in 0..REMEMBERED {
-        show(&[a.clone(), agent(&format!("n{n}"), TabStatus::Blocked, 2)]);
+    assert!(!ids.contains(&show(&[elsewhere, answered("a"), answered("b")]).0));
+    // A long day under one open menu.
+    for n in 0..200 {
+        let shown = show(&[answered("a"), answered("b"), blocked(&format!("n{n}"))]);
+        assert_eq!(shown.1, both, "{n}");
+        assert!(!ids.contains(&shown.0), "{n}");
     }
-    let (first, targets) = show(std::slice::from_ref(&a));
-    assert_eq!((first, targets), (ids[0], [opens("a"), None]));
+    assert_eq!(show(&[blocked("a"), blocked("b")]), (ids[0], both));
+
+    let window = Some(Action::Command(TrayCommand::Open));
+    assert_eq!(show(&[blocked("b")]).1, [window.clone(), opens("b")], "`a` was closed");
+    assert_eq!(show(&[]).1, [window.clone(), window]);
+    let (last, _) = show(&[blocked("c")]);
+    assert_eq!(menu.action(last), opens("c"));
+    assert_eq!(menu.action(last + 1), None, "never a row");
 }
 
 /// AC-TRAY-31: what no row, count or name shows of a change is no change.

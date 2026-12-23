@@ -1633,7 +1633,9 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   has no number and is left out (agent, 2026-12-23).
 - **`+N more` opens the window**, whose Attention section lists them all. `Update to <version>` opens the update card and does
   not start the update: that ends the app, and the card says what is new. Settings from the tray closes a palette or dialog
-  that is open in the window as Cancel, as going to another environment does (agent, 2026-12-23).
+  that is open in the window as Cancel, as going to another environment does (agent, 2026-12-23). A question about the
+  agents (their setup, their update before they resume) closes unanswered and is asked again once the page closes: over the
+  page it would take its keys (agent, 2026-12-23).
 - **N is the number of running terminals** of the connected environments, which are what the item stops; without one the item
   has no number (agent, 2026-12-23).
 - **The mark is a dot in `status.blocked.color`** in the top left corner, the one the Huddle leaves free (agent, 2026-12-23;
@@ -1644,8 +1646,8 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   tile: amber on a white tile is hard to see.
 - **What costs something** (agent, 2026-12-23): the menu's text is made again with the lists it is read from, and handed to the
   icon only when a row, a count or the dot differs. Windows makes the menu itself when it is opened; Linux announces what
-  changed and the desktop reads it when it needs it. A row keeps its id, so a click in a menu that was open while the agents
-  changed opens the tab it named.
+  changed and the desktop reads it when it needs it. A row keeps its id as long as its tab is there, so a click in a menu
+  that was open while the agents changed opens the tab it named.
 - **Sharp at every scale** (agent, 2026-12-23): the Windows tray thread is per-monitor DPI aware, so the system draws the menu
   at the taskbar's scale, and the icon is the shipped raster of that size (16, 20, 24 or 32 px; one in between is shrunk from
   the next larger). Before, it was the 16 px mark stretched.

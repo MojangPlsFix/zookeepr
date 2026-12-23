@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use zookeepr_app::conn::env::EnvSpec;
-use zookeepr_app::ui::root::{RootView, UpdateJobs};
+use zookeepr_app::ui::root::{Errand, RootView, UpdateJobs};
 use zookeepr_app::vm::close::Action;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::setup::{BODY, BODY_NO_HOOKS, Offer};
@@ -466,6 +466,18 @@ fn ac_panel_48_the_question_never_covers_an_overlay_and_waits_for_a_window() {
     app.connected(&mut native);
     wait_due(&mut app);
     app.driver.capture();
+    assert!(!asks(&mut app) && app.read(|r, _| r.settings().is_some()));
+    app.driver.keys("escape");
+    wait_question(&mut app);
+    // Settings chosen in the tray close it unanswered (AC-TRAY-30); it comes back after them.
+    let (root, window) = (app.root.clone(), app.driver.window);
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            root.update(cx, |r, cx| r.run_errand(Errand::Settings, window, cx))
+        })
+        .expect("window");
+    app.driver.cx.run_until_parked();
     assert!(!asks(&mut app) && app.read(|r, _| r.settings().is_some()));
     app.driver.keys("escape");
     wait_question(&mut app);
