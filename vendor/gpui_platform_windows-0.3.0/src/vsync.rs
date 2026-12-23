@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     sync::{
         Arc, LazyLock, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -81,6 +82,10 @@ const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
 pub(crate) struct VSyncProvider {
     interval: Duration,
     f: Box<dyn Fn() -> bool>,
+    /// zookeepr patch: `std::thread::sleep`, counted by the tests.
+    sleep: Box<dyn Fn(Duration)>,
+    /// zookeepr patch: when the last wait ended.
+    last: Cell<Option<Instant>>,
 }
 
 impl VSyncProvider {
@@ -90,7 +95,12 @@ impl VSyncProvider {
             .log_err()
             .unwrap_or(DEFAULT_VSYNC_INTERVAL);
         let f = Box::new(|| unsafe { DwmFlush().is_ok() });
-        Self { interval, f }
+        Self {
+            interval,
+            f,
+            sleep: Box::new(std::thread::sleep),
+            last: Cell::new(None),
+        }
     }
 
     pub(crate) fn wait_for_vsync(&self) -> FrameRequestSource {
@@ -104,13 +114,25 @@ impl VSyncProvider {
         // Sleep() if it returns before that. This could happen during normal
         // operation for the first call after the vsync thread becomes non-idle,
         // but it shouldn't happen often.
-        if !wait_succeeded || elapsed < VSYNC_INTERVAL_THRESHOLD {
+        //
+        // zookeepr patch: it happens often here, since the thread parks between frames and a wait
+        // starts at any point of the interval. An early return about an interval or more after the
+        // last wait is therefore taken for a vblank. Only a sooner one sleeps, so a sleeping monitor
+        // still gets no more than one frame per interval, however often the thread parks.
+        let too_soon = || {
+            self.last
+                .get()
+                .is_some_and(|last| last.elapsed() + VSYNC_INTERVAL_THRESHOLD < self.interval)
+        };
+        let source = if !wait_succeeded || (elapsed < VSYNC_INTERVAL_THRESHOLD && too_soon()) {
             log::trace!("VSyncProvider::wait_for_vsync() took less time than expected");
-            std::thread::sleep(self.interval);
+            (self.sleep)(self.interval);
             FrameRequestSource::LocalSchedule
         } else {
             FrameRequestSource::NativeCallback
-        }
+        };
+        self.last.set(Some(Instant::now()));
+        source
     }
 }
 
@@ -142,10 +164,61 @@ fn retrieve_duration(counts: u64, ticks_per_second: u64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+
+    /// zookeepr patch: a provider whose waits all return at once with `succeeded`, and how often it slept.
+    fn early(interval: Duration, succeeded: bool) -> (VSyncProvider, Rc<Cell<usize>>) {
+        let sleeps = Rc::new(Cell::new(0));
+        let counted = sleeps.clone();
+        let provider = VSyncProvider {
+            interval,
+            f: Box::new(move || succeeded),
+            last: Cell::new(None),
+            sleep: Box::new(move |_| counted.set(counted.get() + 1)),
+        };
+        (provider, sleeps)
+    }
+
+    /// zookeepr patch: a frame asked for after a pause is drawn at the vblank that comes at once.
+    #[test]
+    fn an_early_vblank_after_a_pause_is_not_slept_over() {
+        let interval = Duration::from_millis(5);
+        let (provider, sleeps) = early(interval, true);
+        for _ in 0..5 {
+            assert_eq!(
+                provider.wait_for_vsync(),
+                FrameRequestSource::NativeCallback
+            );
+            std::thread::sleep(interval);
+        }
+        assert_eq!(sleeps.get(), 0);
+    }
+
+    /// zookeepr patch: a sleeping monitor returns every wait at once; only the first can be a vblank.
+    #[test]
+    fn repeated_early_returns_sleep() {
+        let (provider, sleeps) = early(Duration::from_secs(3600), true);
+        provider.wait_for_vsync();
+        let first = sleeps.get();
+        for _ in 0..5 {
+            assert_eq!(provider.wait_for_vsync(), FrameRequestSource::LocalSchedule);
+        }
+        assert_eq!(sleeps.get() - first, 5);
+    }
+
+    /// zookeepr patch: a failed wait is no vblank, whenever it comes.
+    #[test]
+    fn a_failed_wait_after_a_pause_sleeps() {
+        let (provider, sleeps) = early(Duration::ZERO, false);
+        assert_eq!(provider.wait_for_vsync(), FrameRequestSource::LocalSchedule);
+        assert_eq!(sleeps.get(), 1);
+    }
 
     #[test]
     fn successful_compositor_wait_reports_native_callback() {
         let provider = VSyncProvider {
+            sleep: Box::new(std::thread::sleep),
+            last: Cell::new(None),
             interval: Duration::ZERO,
             f: Box::new(|| {
                 std::thread::sleep(VSYNC_INTERVAL_THRESHOLD * 2);
@@ -162,6 +235,8 @@ mod tests {
     #[test]
     fn failed_compositor_wait_reports_local_schedule_even_after_threshold() {
         let provider = VSyncProvider {
+            sleep: Box::new(std::thread::sleep),
+            last: Cell::new(None),
             interval: Duration::ZERO,
             f: Box::new(|| {
                 std::thread::sleep(VSYNC_INTERVAL_THRESHOLD * 2);

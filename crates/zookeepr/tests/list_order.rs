@@ -135,6 +135,18 @@ fn a_terminal_change_during_a_list_is_not_lost() {
     assert_eq!(row.unwrap()["title"], "after");
 }
 
+/// The list looks at the machine's processes; the connection's input is read meanwhile.
+#[test]
+fn a_terminal_list_does_not_hold_up_its_connection() {
+    let (inst, mut app) = held("terminal.list", Instance::builder());
+    app.terminal(&[], None);
+    let mut conn = RawConn::connect(inst.socket()).unwrap();
+    conn.send("terminal.list", json!({})).unwrap();
+    call(&mut conn, "core.status", json!({}));
+    let released = call(&mut conn, "test.release", json!({"point": "terminal.list"}));
+    assert_eq!(released["released"], true, "answered while the list was held");
+}
+
 #[test]
 fn a_project_change_during_a_list_is_not_lost() {
     let (inst, mut app) = held("project.list", Instance::builder());

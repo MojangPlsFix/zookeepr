@@ -17,7 +17,7 @@ use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::ProjectView;
-use zookeepr_proto::msg::{EventBody, Response, ResumedAll, TERMINAL_LIST};
+use zookeepr_proto::msg::{EventBody, Response, ResumedAll};
 
 use super::agent_ops;
 use super::agent_update;
@@ -754,10 +754,9 @@ fn terminal(
             });
             shared.reply_record(id, RecordReply::NewTerminal, result(request, created), None)
         }
-        TermOp::List(scope, caller) => shared.hub.reply_list(id, List::Terminals, || {
-            let listed = result(request, term_ops::listed(shared, &scope, &caller));
-            shared.holds.listed(TERMINAL_LIST);
-            listed
+        // Off the reader: it looks at every process of the machine (Windows).
+        TermOp::List(scope, caller) => worker((id, request), queue, shared, move |shared, _| {
+            term_ops::list(shared, (id, request), &scope, &caller);
         }),
         // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
         TermOp::Spawn { params, by, caller } => worker((id, request), queue, shared, move |shared, _| {

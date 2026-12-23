@@ -19,7 +19,7 @@ use super::term_ops;
 use crate::agent::rows::{self, Home};
 use crate::agent::wait::{Change, Watch, gone};
 use crate::status;
-use crate::term::registry::AgentState;
+use crate::term::registry::{AgentState, Terminals};
 
 /// Logged (debug) once a waiter watches its terminals: tests wait for it before they change them.
 const WATCHING: &str = "agent wait watching";
@@ -30,7 +30,7 @@ pub fn list(shared: &Shared, list: &AgentList, caller: &Caller) -> Result<Vec<Ag
         project: list.project.clone(),
         worktree: list.worktree.clone(),
     };
-    let terminals = term_ops::listed(shared, &scope, caller)?;
+    let terminals = term_ops::scoped(shared, &scope, caller, Terminals::list_without_foreground)?;
     let worktrees = {
         let guard = shared.projects.lock();
         guard

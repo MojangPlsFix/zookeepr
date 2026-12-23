@@ -33,7 +33,7 @@ use crate::core::settings;
 use crate::env::shell_integration;
 use crate::ipc::holder::link::Holders;
 use crate::model::random_ids;
-use crate::pty::{Exit, Size, Spawn};
+use crate::pty::{Exit, Processes, Size, Spawn};
 use crate::status::attention::Marks;
 use crate::status::{self, Event};
 
@@ -592,13 +592,27 @@ impl Terminals {
     /// `terminal.list`: every terminal in the records' order (live ones without a record follow in creation
     /// order), each running one with the program in front read now, each ended one with its stored state.
     pub fn list(&self) -> Vec<TerminalInfo> {
+        let seen = Processes::default();
+        self.rows(|entry| TerminalInfo {
+            foreground: entry.session.foreground(Path::new(PROC), &seen),
+            ..self.record(entry)
+        })
+    }
+
+    /// [`Terminals::list`] with no `foreground`: looks at no process.
+    pub fn list_without_foreground(&self) -> Vec<TerminalInfo> {
+        self.rows(|entry| self.record(entry))
+    }
+
+    /// The rows of [`Terminals::list`], a live terminal's as `live` makes it.
+    fn rows(&self, live: impl Fn(&Entry) -> TerminalInfo) -> Vec<TerminalInfo> {
         let mut entries = self.lock().entries.clone();
         let records = self.records.terminals();
         let mut list = Vec::with_capacity(records.len() + entries.len());
         for rec in &records {
             match entries.iter().position(|entry| entry.id == rec.id) {
                 Some(at) => {
-                    let mut info = self.listed(&entries.remove(at));
+                    let mut info = live(&entries.remove(at));
                     if !info.running {
                         info.state = Some(rec.state.clone());
                     }
@@ -607,16 +621,8 @@ impl Terminals {
                 None => list.push(dormant(rec, &self.facts)),
             }
         }
-        list.extend(entries.iter().map(|entry| self.listed(entry)));
+        list.extend(entries.iter().map(|entry| live(entry)));
         list
-    }
-
-    /// A live terminal's record with its foreground program.
-    fn listed(&self, entry: &Entry) -> TerminalInfo {
-        TerminalInfo {
-            foreground: entry.session.foreground(Path::new(PROC)),
-            ..self.record(entry)
-        }
     }
 
     /// `terminal.read`: the last lines of the daemon VT, its size, screen and cursor. Never resizes.
