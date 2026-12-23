@@ -58,7 +58,8 @@ pub enum Failure {
     /// `ENOENT`: no socket file. On Windows (Server 2022) `WSAENETDOWN` (10050) when the socket's directory does
     /// not exist yet, as on an instance's first start.
     Missing,
-    /// `ECONNREFUSED`: a socket file without a listener. On Windows a missing file reports this too (10061, S6).
+    /// `ECONNREFUSED`: a socket file without a listener. On Windows a missing file reports this too (10061, S6), and
+    /// `WSAEINVAL` (10022) a file whose core is just binding or going.
     Refused,
     /// `EACCES` or `EPERM` (Rust maps both to `PermissionDenied`; Windows `WSAEACCES` 10013 too).
     Denied,
@@ -68,10 +69,14 @@ pub enum Failure {
 /// `WSAENETDOWN`: what an `AF_UNIX` connect to a path in a missing directory returns on Windows. Unix errno
 /// values stay far below the Winsock range, so the raw code never means anything else.
 pub const WSAENETDOWN: i32 = 10050;
+/// `WSAEINVAL`: what an `AF_UNIX` connect returns on Windows in the moment a listener binds its file or goes.
+pub const WSAEINVAL: i32 = 10022;
 
 pub fn classify(err: &io::Error) -> Failure {
-    if err.raw_os_error() == Some(WSAENETDOWN) {
-        return Failure::Missing;
+    match err.raw_os_error() {
+        Some(WSAENETDOWN) => return Failure::Missing,
+        Some(WSAEINVAL) => return Failure::Refused,
+        _ => {}
     }
     match err.kind() {
         io::ErrorKind::NotFound => Failure::Missing,

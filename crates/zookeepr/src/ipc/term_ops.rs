@@ -74,13 +74,13 @@ fn scope_paths(shared: &Shared, scope: &TerminalScope, caller: &Caller) -> Resul
     Ok(Some(list.into_iter().map(|w| w.path.0).collect()))
 }
 
-/// Answers request `request` of client `id`, a `terminal.list`.
-pub fn list(shared: &Shared, (id, request): (ClientId, u64), scope: &TerminalScope, caller: &Caller) {
+/// Answers request `request` of client `id`, a `terminal.list`; false when the client is gone or takes no such answer.
+pub fn list(shared: &Shared, (id, request): (ClientId, u64), scope: &TerminalScope, caller: &Caller) -> bool {
     shared.hub.reply_list(id, List::Terminals, || {
         let response = result(request, scoped(shared, scope, caller, Terminals::list));
         shared.holds.listed(TERMINAL_LIST);
         response
-    });
+    })
 }
 
 /// The terminals within `scope` as `list` reads them, in tab order.

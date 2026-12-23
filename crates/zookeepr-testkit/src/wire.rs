@@ -105,10 +105,15 @@ impl RawConn {
     /// Request `m` → its reply.
     pub fn call(&mut self, m: &str, p: Value) -> std::io::Result<Reply> {
         let id = self.send(m, p)?;
+        self.reply(id)
+    }
+
+    /// The reply to the request `id` of [`RawConn::send`]; what comes before it is dropped.
+    pub fn reply(&mut self, id: u64) -> std::io::Result<Reply> {
         loop {
             let frame = read_frame(&mut self.sock, Origin::Daemon)
                 .map_err(|err| std::io::Error::other(format!("{err:?}")))?
-                .ok_or_else(|| std::io::Error::other(format!("EOF waiting for the reply to {m}")))?;
+                .ok_or_else(|| std::io::Error::other(format!("EOF waiting for the reply to request {id}")))?;
             if let Ok(DaemonMsg::Response(r)) = decode_daemon_msg(frame.payload())
                 && r.id == id
             {

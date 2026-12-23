@@ -754,10 +754,8 @@ fn terminal(
             });
             shared.reply_record(id, RecordReply::NewTerminal, result(request, created), None)
         }
-        // Off the reader: it looks at every process of the machine (Windows).
-        TermOp::List(scope, caller) => worker((id, request), queue, shared, move |shared, _| {
-            term_ops::list(shared, (id, request), &scope, &caller);
-        }),
+        // On the reader: what the app asks next (an attach, a move, a new terminal) relies on this list's place.
+        TermOp::List(scope, caller) => term_ops::list(shared, (id, request), &scope, &caller),
         // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
         TermOp::Spawn { params, by, caller } => worker((id, request), queue, shared, move |shared, _| {
             let spawned = result(request, agent_ops::spawn(shared, params, by, &caller));
