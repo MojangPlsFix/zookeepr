@@ -1524,8 +1524,12 @@ the errors are pressed. It stands in the space that was there, so nothing moves.
 
 - **Each terminal has its own way out of the PTY holder.** Its output is kept once, in its tail, with the position up to
   which the core was given it; its reader takes no lock another terminal takes, but for a moment when it had nothing under
-  way. The holder's one writer sends the terminals in turn, at most 16 KiB each, so what one prints waits for one turn of
-  every flood and never behind all of their output. Answers (`written`, `spawned`, `stored`) go before any output.
+  way. The holder's one writer sends the terminals in turn, at most 4 KiB each. One that had nothing to send goes before
+  the round, once, so what a shell prints never waits behind a flood, and no flood can stop the round that way. Answers
+  (`written`, `spawned`, `stored`) go before any output.
+  - Measured on a quiet machine: with 8 floods an echo's p95 fell from 5.1 to 2.5 ms and its p50 from 1.6 to 0.8 ms; with
+    0, 1 and 4 floods it is as before, and so is the throughput. What is left is the CPU: every hop is a thread that has to
+    be scheduled among the floods.
   - A terminal's reader waits when the core is 256 KiB behind with it, alone; before, all waited at 4 MiB together.
   - The core gives **credit** (`credit`, and `window` in `hello`): a terminal it parses slower than the terminal prints gets
     no turn past 256 KiB, so the core's one reader of the socket never waits for one terminal. The wire keeps version 1: a

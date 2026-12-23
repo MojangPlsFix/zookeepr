@@ -10,8 +10,9 @@ use super::holder::{TAIL_BYTES, Tail};
 use super::holder_proto::{self as proto, ExitMsg};
 use crate::pty::READ_BUFFER;
 
-/// The most output of one terminal in one turn.
-pub const TURN_BYTES: usize = 16 << 10;
+/// The most output of one terminal in one turn: what a PTY gives at once. With 8 floods an echo took half as long as with
+/// 16 KiB, at the same throughput.
+pub const TURN_BYTES: usize = 4 << 10;
 /// The output the controller may be behind before the terminal's reader waits for it.
 pub const UNSENT_MAX: usize = 256 << 10;
 

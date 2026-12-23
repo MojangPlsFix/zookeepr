@@ -41,7 +41,7 @@ mod reach;
 
 use out::{Flow, Next, Outbox};
 
-/// What may wait in the socket, about two turns ([`crate::core::holder_lane::TURN_BYTES`]): the terminals share it in
+/// What may wait in the socket, a few turns ([`crate::core::holder_lane::TURN_BYTES`]): the terminals share it in
 /// order, so what is in it delays whatever comes after.
 const SOCKET_QUEUE: usize = 32 << 10;
 /// How long a stopping holder waits for its programs after the hangup (their kill follows at `pty::KILL_GRACE`).
