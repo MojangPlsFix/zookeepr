@@ -2,6 +2,8 @@
 //! decisions 2026-12-22, "Agent versions and updates"), with what the Agents page says of each ([`Shown`]). Pure: the
 //! requests are `conn::env::harnesses`'.
 
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::msg::TerminalInfo;
 use zookeepr_proto::update::{
     AgentUpdated, AgentVersions, HarnessVersion, RunningIn, UpdateOutcome, UpdateResult, VersionState,
 };
@@ -53,6 +55,10 @@ pub struct HarnessVersions {
     pub asking: bool,
     /// Asked for again before the answer came: that one may be older than what asked.
     again: bool,
+    /// An update ended before the answer came: that one may still tell the old version.
+    outrun: bool,
+    /// The running terminals when the last question was asked, with the harness each showed.
+    seen: Vec<(TerminalId, Option<String>)>,
     /// The harness keys whose update this app asked for and that has not ended: the first one runs, since two updaters
     /// may use one package manager.
     updating: Vec<String>,
@@ -60,17 +66,38 @@ pub struct HarnessVersions {
     ended: Vec<UpdateResult>,
 }
 
+/// The running ones of `terminals`, with the harness each shows.
+fn running(terminals: &[TerminalInfo]) -> impl Iterator<Item = (&TerminalId, Option<&str>)> {
+    let running = terminals.iter().filter(|info| info.running);
+    running.map(|info| (&info.id, info.harness.as_deref()))
+}
+
+/// Whether this update was not done.
+fn failed(row: &UpdateResult) -> bool {
+    matches!(row.outcome, UpdateOutcome::Failed | UpdateOutcome::Refused)
+}
+
 impl HarnessVersions {
-    /// The versions are wanted; whether to ask the core now. While an answer is on its way, the next one follows it.
-    pub fn ask(&mut self) -> bool {
+    /// The versions are wanted while `terminals` are there; whether to ask the core now. While an answer is on its way,
+    /// the next one follows it.
+    pub fn ask(&mut self, terminals: &[TerminalInfo]) -> bool {
         self.again = self.asking;
-        !std::mem::replace(&mut self.asking, true)
+        if self.asking {
+            return false;
+        }
+        self.asking = true;
+        self.seen = running(terminals)
+            .map(|(id, harness)| (id.clone(), harness.map(str::to_owned)))
+            .collect();
+        true
     }
 
     /// The answer to `agent.versions`; a failure keeps the rows of the last one. Whether to ask once more.
     pub fn answered(&mut self, answer: Result<AgentVersions, String>) -> bool {
         self.asking = false;
+        let outrun = std::mem::take(&mut self.outrun);
         match answer {
+            Ok(_) if outrun => {}
             Ok(answer) => (self.answer, self.error) = (Some(answer), None),
             Err(error) => self.error = Some(error),
         }
@@ -94,9 +121,11 @@ impl HarnessVersions {
     }
 
     /// The end of the update of `harness`: its row, or why there is none. One refused for the agents that run is told by
-    /// the versions' own row, which knows when they are gone.
+    /// the versions' own row, which knows when they are gone. After one that went well the version is the new one, and
+    /// nothing newer is known until the versions are read again.
     pub fn update_ended(&mut self, harness: &str, answer: Result<AgentUpdated, String>) {
         self.updating.retain(|other| other != harness);
+        self.outrun = self.asking;
         let row = answer.and_then(|done| {
             done.results
                 .into_iter()
@@ -105,20 +134,26 @@ impl HarnessVersions {
         });
         let mut rows = self.answer.iter_mut().flat_map(|answer| &mut answer.harnesses);
         let known = rows.find(|row| row.harness == harness);
-        let (row, known) = match (row, known) {
+        let row = match (row, known) {
             (Ok(row), Some(known)) if row.outcome == UpdateOutcome::Refused && !row.running.is_empty() => {
                 known.running = row.running;
                 return;
             }
-            other => other,
+            (Ok(row), Some(known)) if matches!(row.outcome, UpdateOutcome::Updated | UpdateOutcome::Current) => {
+                known.installed.clone_from(&row.to);
+                known.state = VersionState::Unknown;
+                known.warning = None;
+                row
+            }
+            (Ok(row), _) => row,
+            (Err(message), known) => UpdateResult {
+                harness: harness.to_owned(),
+                name: known.map_or(harness, |row| row.name.as_str()).to_owned(),
+                outcome: UpdateOutcome::Failed,
+                log: vec![message],
+                ..UpdateResult::default()
+            },
         };
-        let row = row.unwrap_or_else(|message| UpdateResult {
-            harness: harness.to_owned(),
-            name: known.map_or(harness, |row| row.name.as_str()).to_owned(),
-            outcome: UpdateOutcome::Failed,
-            log: vec![message],
-            ..UpdateResult::default()
-        });
         self.ended.retain(|other| other.harness != harness);
         self.ended.push(row);
     }
@@ -127,13 +162,13 @@ impl HarnessVersions {
     pub fn lost(&mut self) {
         self.asking = false;
         self.again = false;
+        self.outrun = false;
         self.updating.clear();
     }
 
     /// The page opens: an update that went well is no news any more, a failed one still is.
     pub fn opened(&mut self) {
-        self.ended
-            .retain(|row| matches!(row.outcome, UpdateOutcome::Failed | UpdateOutcome::Refused));
+        self.ended.retain(failed);
     }
 
     /// How far the update of `row`'s harness is, whoever asked for it.
@@ -158,11 +193,18 @@ impl HarnessVersions {
         rows.any(|row| row.updating && !self.updating.contains(&row.harness))
     }
 
-    /// Whether an agent that kept a harness from being updated is gone: `runs` says whether one still runs in a
-    /// terminal.
-    pub fn outdated(&self, runs: impl Fn(&RunningIn, &str) -> bool) -> bool {
-        let mut rows = self.answer.iter().flat_map(|answer| &answer.harnesses);
-        rows.any(|row| row.running.iter().any(|at| !runs(at, &row.harness)))
+    /// Whether an agent started or ended since the versions were asked for, going by the `terminals` there now: one that
+    /// shows a harness, or one the answer names. Compared with what was seen then and never with the answer: the core
+    /// also knows agents typed into a shell that no terminal's record shows, which would then look gone for ever.
+    pub fn outdated(&self, terminals: &[TerminalInfo]) -> bool {
+        let Some(answer) = &self.answer else { return false };
+        let counts = |(id, harness): (&TerminalId, Option<&str>)| {
+            let mut named = answer.harnesses.iter().flat_map(|row| &row.running);
+            harness.is_some() || named.any(|at| at.terminal == *id)
+        };
+        let seen = || self.seen.iter().map(|(id, harness)| (id, harness.as_deref()));
+        running(terminals).any(|now| counts(now) && !seen().any(|then| then == now))
+            || seen().any(|then| counts(then) && !running(terminals).any(|now| now == then))
     }
 
     /// Whether Update is offered for `row`: a newer version its own updater can install, and nothing in the way.
@@ -183,10 +225,13 @@ impl HarnessVersions {
         self.ended.iter().find(|row| row.harness == harness)
     }
 
-    /// What the page says of `harness`; `None` while nothing is known.
-    pub fn shown(&self, harness: &str) -> Option<Shown> {
-        let mut rows = self.answer.iter().flat_map(|answer| &answer.harnesses);
-        let row = rows.find(|row| row.harness == harness)?;
+    /// The updates that were not done, until the next one is asked for.
+    pub fn failures(&self) -> impl Iterator<Item = &UpdateResult> {
+        self.ended.iter().filter(|row| failed(row))
+    }
+
+    /// What `row` says of its harness, without how its last update ended.
+    fn known(&self, row: &HarnessVersion) -> Shown {
         let newer = row.latest.as_ref().filter(|_| row.state == VersionState::Newer);
         let progress = self.progress(row);
         let mut shown = Shown {
@@ -199,7 +244,7 @@ impl HarnessVersions {
             ..Shown::default()
         };
         if progress.is_some() {
-            return Some(shown);
+            return shown;
         }
         let mut note = |text: String, alert| {
             shown.notes.push(Note {
@@ -221,6 +266,18 @@ impl HarnessVersions {
                 None => {}
             }
         }
+        shown
+    }
+
+    /// What the page says of `harness`; `None` while nothing is known. How its update failed is said also of one that is
+    /// no longer there.
+    pub fn shown(&self, harness: &str) -> Option<Shown> {
+        let mut rows = self.answer.iter().flat_map(|answer| &answer.harnesses);
+        let row = rows.find(|row| row.harness == harness);
+        let mut shown = row.map(|row| self.known(row)).unwrap_or_default();
+        if shown.progress.is_some() {
+            return Some(shown);
+        }
         match self.ended(harness) {
             Some(end) if end.outcome == UpdateOutcome::Updated => {
                 if let Some(from) = &end.from {
@@ -232,10 +289,7 @@ impl HarnessVersions {
                 }
             }
             // Updated by hand since, its failure is no news.
-            Some(end)
-                if matches!(end.outcome, UpdateOutcome::Failed | UpdateOutcome::Refused)
-                    && row.state != VersionState::Current =>
-            {
+            Some(end) if failed(end) && row.is_none_or(|row| row.state != VersionState::Current) => {
                 let log = end.log.join("\n");
                 let (why, detail) = match &end.error {
                     Some(error) => (error.message.clone(), log),
@@ -333,7 +387,7 @@ mod tests {
     #[test]
     fn a_failed_question_keeps_the_last_rows() {
         let mut store = store(json!([{"harness": "pi", "name": "Pi"}]));
-        assert!(store.ask());
+        assert!(store.ask(&[]));
         assert!(!store.answered(Err("no".to_owned())));
         assert_eq!((store.asking, store.error.as_deref()), (false, Some("no")));
         assert_eq!(store.answer.as_ref().unwrap().harnesses.len(), 1);
@@ -456,8 +510,6 @@ mod tests {
         store.update_ended("claude", end(refused));
         assert_eq!(shown(&store).1, ["Runs in “api”. Quit it there to update."]);
         assert!(store.ended("claude").is_none() && store.offered().is_empty());
-        assert!(!store.outdated(|at, harness| at.title == "api" && harness == "claude"));
-        assert!(store.outdated(|_, _| false));
         // Refused for anything else.
         let mut store = one(json!({}));
         store.update_ended(
@@ -476,7 +528,46 @@ mod tests {
         );
         store.opened();
         assert_eq!(shown(&store).1.len(), 0);
-        assert!(!store.outdated(|_, _| false), "nothing runs");
+    }
+
+    /// Until the versions are read again, the row is the new version's: another click would run the updater once more.
+    #[test]
+    fn an_update_that_went_well_is_not_offered_again() {
+        let done = |outcome: &str| -> Result<AgentUpdated, String> {
+            let row = json!({"harness": "claude", "name": "Claude Code", "outcome": outcome, "from": "2.1.356",
+                             "to": "2.1.360"});
+            Ok(serde_json::from_value(json!({"results": [row]})).unwrap())
+        };
+        for outcome in ["updated", "current"] {
+            let mut store = one(json!({"warning": "it is too old"}));
+            let before = store.answer.clone().unwrap();
+            store.update_asked("claude");
+            // A question from before its end, whose answer comes after it and tells the old version.
+            assert!(store.ask(&[]));
+            store.update_ended("claude", done(outcome));
+            assert!(!store.ask(&[]));
+            for _ in 0..2 {
+                let (row, notes) = shown(&store);
+                assert_eq!(
+                    (row.version.as_deref(), row.update_to, row.progress),
+                    (Some("2.1.360"), None, None)
+                );
+                assert!(store.offered().is_empty() && !notes.contains(&"It is too old.".to_owned()));
+                store.answered(Ok(before.clone()));
+            }
+            // The next answer counts again.
+            assert_eq!(store.offered(), ["claude"]);
+        }
+    }
+
+    #[test]
+    fn a_failure_outlives_its_harness() {
+        let mut store = one(json!({}));
+        store.update_asked("claude");
+        store.update_ended("claude", Err("no space left".to_owned()));
+        store.answered(Ok(AgentVersions::default()));
+        store.opened();
+        assert_eq!(shown(&store).1, ["Not updated: No space left."]);
     }
 
     #[test]
@@ -505,15 +596,15 @@ mod tests {
     #[test]
     fn a_question_during_an_answer_follows_it() {
         let mut store = HarnessVersions::default();
-        assert!(store.ask());
+        assert!(store.ask(&[]));
         assert!(!store.answered(Ok(AgentVersions::default())));
-        assert!(store.ask() && !store.ask());
+        assert!(store.ask(&[]) && !store.ask(&[]));
         assert!(store.answered(Ok(AgentVersions::default())), "once more");
-        assert!(store.ask() && !store.answered(Ok(AgentVersions::default())));
-        assert!(store.ask() && !store.ask());
+        assert!(store.ask(&[]) && !store.answered(Ok(AgentVersions::default())));
+        assert!(store.ask(&[]) && !store.ask(&[]));
         store.lost();
         assert!(
-            store.ask() && !store.answered(Ok(AgentVersions::default())),
+            store.ask(&[]) && !store.answered(Ok(AgentVersions::default())),
             "a new link"
         );
     }

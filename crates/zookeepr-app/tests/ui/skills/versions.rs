@@ -340,9 +340,9 @@ fn ac_panel_54_updates_of_one_environment_take_turns() {
     );
 }
 
-/// A home whose core finds Claude Code 2.1.356, published as 2.1.360. Every launch of it, its updater too, goes on once
-/// told to ([`go_on`]).
-fn home_with_claude() -> (Home, FakeHarness) {
+/// A home whose core finds Claude Code 2.1.356, published as 2.1.360, and Codex. Every launch of them, Claude Code's
+/// updater too, goes on once its control pipe says so.
+pub(super) fn home_with_claude() -> (Home, FakeHarness) {
     let home = Home::new();
     for dir in ["test", "state"] {
         std::fs::create_dir_all(home.root.join(dir)).expect("a dir");
@@ -351,7 +351,7 @@ fn home_with_claude() -> (Home, FakeHarness) {
         json!({"published": {"https://downloads.claude.ai/claude-code-releases/latest": [{"body": "2.1.360"}]}});
     std::fs::write(home.root.join("test/http.json"), answers.to_string()).expect("http.json");
     std::fs::write(home.state().join("setup.json"), r#"{"version":1,"answer":"not_now"}"#).expect("setup.json");
-    let fake = home.harnesses(&["claude"]);
+    let fake = home.harnesses(&["claude", "codex"]);
     fake.plan(
         "[[launch]]\nharness = \"claude\"\nargv = [\"update\"]\nscript = \"up.zkfake\"\n[default]\nscript = \"agent.zkfake\"\n\
          [claude]\nversion = \"2.1.356\"\n",
@@ -362,7 +362,7 @@ fn home_with_claude() -> (Home, FakeHarness) {
 }
 
 /// The launch of the fake with these arguments, once it is there.
-fn launched(fake: &FakeHarness, wanted: impl Fn(&Value) -> bool) -> u64 {
+pub(super) fn launched(fake: &FakeHarness, wanted: impl Fn(&Value) -> bool) -> u64 {
     let start = Instant::now();
     loop {
         if let Some(launch) = fake.launches().into_iter().find(|launch| wanted(launch)) {
@@ -373,7 +373,7 @@ fn launched(fake: &FakeHarness, wanted: impl Fn(&Value) -> bool) -> u64 {
     }
 }
 
-fn open_page(app: &mut App) {
+pub(super) fn open_page(app: &mut App) {
     let (root, window) = (app.root.clone(), app.driver.window);
     let ran = app.driver.cx.update_window(window, |_, window, cx| {
         root.update(cx, |r, cx| r.run_action("skills.open", window, cx))
@@ -382,13 +382,13 @@ fn open_page(app: &mut App) {
 }
 
 /// What the open page says of Claude Code.
-fn claude(app: &mut App) -> Option<Shown> {
+pub(super) fn claude(app: &mut App) -> Option<Shown> {
     let page = app.read(|r, cx| r.skills_page(cx))?;
     page.sections()[0].shown("claude")
 }
 
-/// AC-PANEL-53, AC-PANEL-55: an agent that runs keeps its harness from being updated until it is gone, which the open
-/// page notices by itself.
+/// AC-PANEL-53, AC-PANEL-55: an agent that runs keeps its harness from being updated until it is gone, and the open page
+/// notices both by itself.
 #[test]
 fn ac_panel_53_55_the_page_follows_the_agents_that_run() {
     let (mut home, fake) = home_with_claude();
@@ -396,17 +396,18 @@ fn ac_panel_53_55_the_page_follows_the_agents_that_run() {
     app.connected(&mut home);
     let dir = home.add_project();
     let dir = dir.to_string_lossy().into_owned();
+    open_page(&mut app);
+    let offered =
+        |a: &mut App| claude(a).is_some_and(|row| row.update_to.as_deref() == Some("2.1.360") && row.notes.is_empty());
+    app.wait("the update's offer", offered);
     home.cli(&["agent", "spawn", "claude", "--cwd", &dir], &[]);
     let agent = launched(&fake, |launch| launch["mode"] == "open" || launch["mode"] == "new");
-    open_page(&mut app);
     app.wait("the agent's name", |a| {
         claude(a).is_some_and(|row| row.notes.iter().any(|note| note.text.starts_with("Runs in “")))
     });
     assert_eq!(claude(&mut app).and_then(|row| row.update_to), None);
     fake.ctl(agent).next();
-    app.wait("the update's offer", |a| {
-        claude(a).is_some_and(|row| row.update_to.as_deref() == Some("2.1.360") && row.notes.is_empty())
-    });
+    app.wait("the update's offer again", offered);
 }
 
 /// AC-PANEL-53: an update that the CLI asked for shows on the open page, and so does its end.
@@ -428,7 +429,8 @@ fn ac_panel_53_the_page_follows_an_update_from_elsewhere() {
     app.wait("the running update", |a| {
         claude(a).is_some_and(|row| row.progress == Some(Progress::Running))
     });
-    // The page looks again by itself; closed, nothing does.
+    // The page looks again by itself; closed, nothing does. Codex is what a look runs then: Claude Code is not, while it
+    // is updated.
     assert!(app.read(|r, cx| r.follows_an_update(cx)));
     app.driver.keys("escape");
     let looks = |fake: &FakeHarness| {

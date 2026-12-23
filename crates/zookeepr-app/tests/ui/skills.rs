@@ -13,6 +13,7 @@ use zookeepr_proto::setup::SetupState;
 
 mod host;
 mod real;
+mod tray;
 mod versions;
 
 use crate::harness::{Spec, case, fake_core::setup_rows, ids::Rect, probe::Edge, scenario::Fixture};

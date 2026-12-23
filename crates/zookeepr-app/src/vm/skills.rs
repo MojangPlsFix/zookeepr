@@ -206,6 +206,25 @@ impl Section {
         let offered = self.versions.offered();
         rows.iter().filter(move |row| offered.contains(&row.key))
     }
+
+    /// A harness its updater left broken is no longer found here, and why is told all the same: in a row of its own.
+    fn keep_failures(&mut self) {
+        let Body::Rows(rows) = &mut self.body else { return };
+        for failure in self.versions.failures() {
+            if !rows.iter().any(|row| row.key == failure.harness) {
+                rows.push(Row {
+                    key: failure.harness.clone(),
+                    name: failure.name.clone(),
+                    state: SetupState::Unknown,
+                    action: None,
+                    note: None,
+                    paths: Vec::new(),
+                    busy: false,
+                    error: None,
+                });
+            }
+        }
+    }
 }
 
 /// A keyboard stop, and what a click or Enter on it means.
@@ -402,6 +421,7 @@ impl Page {
         self.keeping_focus(|page| {
             if let Some(section) = page.section_mut(env) {
                 section.versions.clone_from(versions);
+                section.keep_failures();
             }
         });
     }
@@ -548,6 +568,7 @@ impl Page {
                 rows = old;
             }
             section.body = Body::Rows(rows);
+            section.keep_failures();
         });
     }
 

@@ -15,6 +15,7 @@ use zookeepr_proto::update::{
 use super::server::Shared;
 use crate::agent::harness::{ALL, Harness};
 use crate::agent::update::sys::{self, Found, Place};
+use crate::agent::update::version::Release;
 use crate::agent::update::{Step, named, outcome, running, state, step, still_running, too_old, wanted};
 
 /// What a harness runs with here, outside a terminal.
@@ -27,21 +28,33 @@ fn place(shared: &Shared) -> Place {
     )
 }
 
+/// Whether this core compares with what is published: `[agents] check_updates`.
+fn checks(shared: &Shared) -> bool {
+    shared.prefs_now().0.agents.check_updates
+}
+
+/// The newest version published for `found`, and when it was read; with the check off an earlier answer does not count.
+fn latest(shared: &Shared, found: &Found) -> Option<(Release, u64)> {
+    checks(shared).then(|| shared.updates.latest(found)).flatten()
+}
+
 /// The installed ones of `harnesses`, looked at side by side, their publishers asked when an answer is due.
 fn survey(shared: &Shared, harnesses: &[Harness], place: &Place) -> Vec<Found> {
     let roots = shared.setup.roots();
     let found: Vec<Found> = thread::scope(|scope| {
         let looks: Vec<_> = harnesses
             .iter()
-            .filter_map(|&harness| Some((harness, shared.agents.locate(harness)?)))
-            .map(|(harness, located)| {
+            .map(|&harness| {
                 let roots = roots.as_ref();
-                scope.spawn(move || sys::look(harness, located, roots, place, &shared.updates.stop))
+                scope.spawn(move || {
+                    let locate = || shared.agents.locate(harness);
+                    shared.updates.look(harness, locate, roots, place)
+                })
             })
             .collect();
-        looks.into_iter().filter_map(|look| look.join().ok()).collect()
+        looks.into_iter().filter_map(|look| look.join().ok()?).collect()
     });
-    if shared.prefs_now().0.agents.check_updates {
+    if checks(shared) {
         shared.updates.ask(&found, shared.clock.wall_ms());
     }
     found
@@ -67,7 +80,7 @@ pub fn versions(shared: &Shared, params: &VersionsParams) -> Result<AgentVersion
     let found = survey(shared, &wanted, &place(shared));
     let rows = found.iter().map(|found| {
         let harness = found.harness;
-        let latest = shared.updates.latest(found);
+        let latest = latest(shared, found);
         HarnessVersion {
             harness: harness.key().to_owned(),
             name: harness.name().to_owned(),
@@ -77,14 +90,14 @@ pub fn versions(shared: &Shared, params: &VersionsParams) -> Result<AgentVersion
             latest: latest.map(|(version, _)| version.to_string()),
             updatable: found.manual.is_none(),
             manual: found.manual.clone(),
-            updating: shared.updates.gate.updating(harness),
+            updating: found.updating || shared.updates.gate.updating(harness),
             running: in_terminals(shared, harness),
             warning: too_old(harness, found.version.as_ref()),
         }
     });
     Ok(AgentVersions {
         harnesses: rows.collect(),
-        check: shared.updates.online() && shared.prefs_now().0.agents.check_updates,
+        check: shared.updates.online() && checks(shared),
     })
 }
 
@@ -129,7 +142,7 @@ fn refused(row: UpdateResult, error: ErrorBody) -> UpdateResult {
 /// Updates `found` as far as [`step`] says.
 fn update_one(shared: &Shared, found: &Found, place: &Place, all: bool) -> UpdateResult {
     let harness = found.harness;
-    let latest = shared.updates.latest(found).map(|(version, _)| version);
+    let latest = latest(shared, found).map(|(version, _)| version);
     let row = UpdateResult {
         from: found.version.as_ref().map(ToString::to_string),
         ..row(harness)
@@ -199,7 +212,7 @@ impl Shared {
     /// it when it opens. No timer: an environment nobody looks at asks nothing.
     pub(crate) fn agents_viewed(self: &Arc<Self>) {
         let visible = self.hub.app_view().is_some_and(|view| view.visible);
-        if !visible || !self.updates.online() || !self.prefs_now().0.agents.check_updates {
+        if !visible || !self.updates.online() || !checks(self) {
             return;
         }
         if !self.updates.take_look(self.clock.wall_ms()) {

@@ -126,6 +126,7 @@ impl RootView {
         self.lists.jump.cancel();
         self.dialog = None;
         self.settings = None;
+        self.skills = None;
         self.errors.close();
         self.drop_edit_modal();
         self.drop_update_card();

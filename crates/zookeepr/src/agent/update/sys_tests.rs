@@ -64,6 +64,24 @@ mod unix {
         assert_eq!(look_at(home.path(), "echo soon").version, None);
     }
 
+    /// `--version` would run from the files its updater is replacing.
+    #[test]
+    fn a_harness_that_is_being_updated_is_not_run() {
+        let home = Scratch::new("updating");
+        let service = Service::default();
+        let place = place(home.path());
+        let look = |body: &str| service.look(Harness::Pi, || Some(installed(home.path(), body)), None, &place);
+        let shown = |found: Found| (found.version.unwrap().to_string(), found.updating);
+        assert_eq!(shown(look("echo 1.1.0").unwrap()), ("1.1.0".to_owned(), false));
+        let update = service.gate.update(Harness::Pi).unwrap();
+        let ran = home.path().join("ran");
+        let body = format!("touch '{}'; echo 1.2.0", ran.display());
+        assert_eq!(shown(look(&body).unwrap()), ("1.1.0".to_owned(), true));
+        assert!(!ran.exists());
+        drop(update);
+        assert_eq!(shown(look(&body).unwrap()), ("1.2.0".to_owned(), false));
+    }
+
     /// The install is judged by the file behind the link on `PATH`.
     #[test]
     fn a_link_into_a_package_managers_folder_is_its_install() {

@@ -1,6 +1,6 @@
-//! Which harnesses are being updated, and which are just being started. An updater replaces the files a running agent
-//! loads, so the two exclude each other: a start holds [`Starting`] until its terminal is listed as running, an update
-//! holds [`Updating`] until the version was read again.
+//! Which harnesses are being updated, and which are just being started or looked at. An updater replaces the files a
+//! running agent loads, so they exclude each other: a start holds [`Starting`] until its terminal is listed as running,
+//! a look [`Looking`] until the version was read, an update [`Updating`] until it was read again.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -14,6 +14,8 @@ struct State {
     updating: Vec<Harness>,
     /// One entry per start under way.
     starting: Vec<Harness>,
+    /// One entry per look under way.
+    looking: Vec<Harness>,
     closed: bool,
 }
 
@@ -27,6 +29,10 @@ pub struct Gate {
 /// A start under way.
 #[derive(Debug)]
 pub struct Starting(Arc<Gate>, Harness);
+
+/// A look at an installed harness under way, which runs its `--version`.
+#[derive(Debug)]
+pub struct Looking(Arc<Gate>, Harness);
 
 /// An update under way.
 #[derive(Debug)]
@@ -61,8 +67,19 @@ impl Gate {
         Ok(Starting(Arc::clone(self), harness))
     }
 
-    /// Takes the update of `harness`: no agent of it starts until the guard is gone. `busy` while another update of
-    /// it runs or an agent of it is being started, `unavailable` once closed.
+    /// Takes a look at `harness`: its update waits for the guard's end. `None` while it is being updated.
+    pub fn look(self: &Arc<Self>, harness: Harness) -> Option<Looking> {
+        let mut state = self.lock();
+        if state.updating.contains(&harness) {
+            return None;
+        }
+        state.looking.push(harness);
+        Some(Looking(Arc::clone(self), harness))
+    }
+
+    /// Takes the update of `harness`, once the looks at it that are under way have ended: no agent of it starts until
+    /// the guard is gone. `busy` while another update of it runs or an agent of it is being started, `unavailable`
+    /// once closed.
     pub fn update(self: &Arc<Self>, harness: Harness) -> Result<Updating, ErrorBody> {
         let name = harness.name();
         let mut state = self.lock();
@@ -82,6 +99,11 @@ impl Gate {
             ));
         }
         state.updating.push(harness);
+        drop(
+            self.freed
+                .wait_while(state, |state| state.looking.contains(&harness))
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         Ok(Updating(Arc::clone(self), harness))
     }
 
@@ -113,6 +135,13 @@ fn drop_one(list: &mut Vec<Harness>, harness: Harness) {
 impl Drop for Starting {
     fn drop(&mut self) {
         drop_one(&mut self.0.lock().starting, self.1);
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        drop_one(&mut self.0.lock().looking, self.1);
+        self.0.freed.notify_all();
     }
 }
 
@@ -150,6 +179,33 @@ mod tests {
         drop((gate.start(Harness::Codex).unwrap(), gate.update(Harness::Pi).unwrap()));
         drop(update);
         assert!(gate.check(H).is_ok() && gate.start(H).is_ok());
+    }
+
+    #[test]
+    fn an_update_waits_for_the_looks_under_way_and_lets_none_begin() {
+        let gate = Arc::new(Gate::default());
+        let (one, two) = (gate.look(H).unwrap(), gate.look(H).unwrap());
+        let _other = gate.look(Harness::Codex).unwrap();
+        let (began, begins) = std::sync::mpsc::channel();
+        let updating = Arc::clone(&gate);
+        let update = std::thread::spawn(move || {
+            let update = updating.update(H).unwrap();
+            began.send(()).unwrap();
+            update
+        });
+        while !gate.updating(H) {
+            std::thread::yield_now();
+        }
+        assert!(gate.look(H).is_none(), "its files are about to be replaced");
+        drop(one);
+        assert!(
+            begins.recv_timeout(Duration::from_millis(50)).is_err(),
+            "one still looks"
+        );
+        drop(two);
+        begins.recv_timeout(Duration::from_secs(30)).unwrap();
+        drop(update.join().unwrap());
+        assert!(gate.look(H).is_some());
     }
 
     #[test]

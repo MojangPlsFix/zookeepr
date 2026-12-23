@@ -527,6 +527,38 @@ fn a_rows_other_action_waits_for_its_update() {
     assert_eq!(page.activate(&update("native", "claude")), None);
 }
 
+/// Its updater took the program away and failed: the core lists the harness no more, and the page says why all the same.
+#[test]
+fn a_failed_update_is_told_of_a_harness_that_is_gone() {
+    let mut store = both();
+    store.update_asked("claude");
+    store.update_ended("claude", Err("no space left".into()));
+    let gone = status(&[("codex", NotInstalled, INSTALL)]);
+    // The page opens with what the connection knows; its rows come before or after that.
+    for rows_first in [false, true] {
+        let mut page = Page::open(&rail());
+        if rows_first {
+            answered(&mut page, "native", &gone);
+        }
+        page.set_versions("native", &store);
+        if !rows_first {
+            assert_eq!(body(&page, "native"), &Body::Loading);
+            answered(&mut page, "native", &gone);
+        }
+        let keys: Vec<_> = rows(&page, "native").iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys, ["codex", "claude"]);
+        assert!(
+            section(&page, "native")
+                .shown("claude")
+                .is_some_and(|shown| shown.notes[0].alert)
+        );
+    }
+    // It is there again: one row, its own.
+    let mut page = fixture_page();
+    page.set_versions("native", &store);
+    assert_eq!(rows(&page, "native").len(), 2);
+}
+
 #[test]
 fn a_managed_harness_offers_its_command() {
     let mut page = fixture_page();
