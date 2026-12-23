@@ -490,6 +490,19 @@ pub struct AgentStatus {
     pub since_ms: u64,
 }
 
+impl AgentStatus {
+    /// How the latest turn ended, seen or not, while nothing came after it. `idle` alone does not end it: a program that
+    /// never reports `done` says so instead, and one that comes back in its tab says that it runs.
+    pub fn result(&self) -> Option<Completion> {
+        match (self.word?, self.last_reason) {
+            (Word::Done, _) => Some(Completion::Done),
+            (Word::Error, _) => Some(Completion::Error),
+            (Word::Idle, Some(Reason::Done | Reason::Error)) => self.completion,
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Creator {

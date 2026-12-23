@@ -83,7 +83,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | # | Decision |
 |---|---|
 | D38 | Status comes from **OSC 7501 (Program Status Protocol) only**, parsed by libghostty-vt in the daemon, with the `OSC 7501;?` probe answered. No hooks are installed in v1 for status (**[user, 2026-12-19]** session hooks that only report a hand-typed agent's session for resume are installed; see User decisions 2026-12-19). Lifecycle follows the spec: working and blocked are cleared on process exit or OSC 133 A; done and error stay until seen (**[agent, 2026-12-20]** a shell tab's agent that ended, and a program lost with its terminal, take the rest of their status along; see Agent decisions 2026-12-20). An omp-specific OSC 133 deviation is allowed only if M3 testing proves it necessary. Only root records are shown; child `id` records are ignored. The sanitized `msg` is kept for tooltips and attention rows. The daemon tracks a **completion generation**, which advances only on an actual result (`done`, `error`, or `idle` after `working` from harnesses that never report done). It does not advance on `working → blocked`. `agent wait --until turn-end` waits on that generation and returns the reason (`done`, `error`, `interrupted`, `blocked`, `exited`). |
-| D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. There is no "Clear status" action. |
+| D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. An unseen result stays when its session is resumed (agent, 2026-12-23, "An unseen result outlives a resume"). There is no "Clear status" action. |
 | D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed (**[user, 2026-12-20]** amended: an authenticated OSC 7577 record of any program, Codex included, resumes its terminal with the reported argv and cwd, and the Codex id comes from that record's `codex resume <uuid>`; see User decisions 2026-12-20 "Programs resume through OSC 7577"). Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
 | D41 | **Auto-resume** (amended 2026-12-23: agents whose harness has a newer version may be updated first, see "Agents are updated before their sessions come back") happens on daemon start for terminals that were lost (reboot, a PTY holder that died; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** **[user, 2026-12-20]** A terminal whose program reported an authenticated OSC 7577 record resumes that command first, before the table and the hand-typed agent (User decisions 2026-12-20 "Programs resume through OSC 7577"). |
 | D42 | WSL after a reboot: when the app starts (normally at login, in the tray, per D12), it boots only the distros that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
@@ -823,7 +823,8 @@ From the wave20 review council; they refine the user decisions "Harness session 
   adds AC-RESUME-30): a shell resumed after a loss, plain or running its hand-typed agent's resume launch, and a
   command resumed as a shell, start with the status cleared as above; the relaunched harness reports again. An
   unseen result is dropped too (marked seen): D39 keeps a result until the user can look at it, and after a loss
-  its program and screen are gone, so there is nothing left to see. A resumed agent terminal (`claude --resume`)
+  its program and screen are gone, so there is nothing left to see. Amended (agent, 2026-12-23): not when the shell's
+  agent comes back with it, see "An unseen result outlives a resume". A resumed agent terminal (`claude --resume`)
   keeps its status as before, and an adopted terminal (PTY holder) keeps its program and so its status.
 - **Records left by older cores clear at the next core start** (accepted default, agent): a shell the next core
   adopts with no hand-typed agent session on its record runs no harness, as the adoption already decides for its
@@ -1646,6 +1647,11 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   connected environment count, as the rail's badges do. Never by a timer; names follow the rule for hidden characters.
 - **An agent's name is its program's**, as in a toast's last line: `Claude Code · zookeepr › ui-mockups` (agent, 2026-12-23).
   Outside every project the folder stands for both. Each of the three names is cut at 32 characters.
+- **Agents that wait for the answer to "Update agents before they resume?"** are the first row, `2 agents wait for your
+  answer` (agent, 2026-12-23; AC-TRAY-32). They need the user as a blocked one does, so they put the dot on the icon and
+  come first in the tooltip; before, the menu called them `resuming`, which nobody has to do anything about. It is one row
+  for all, since one question asks about all. A click opens the window and closes what covers the question there (a page,
+  a palette, the update card). Once answered they count as `resuming`.
 - **Idle agents are not mentioned** (agent, 2026-12-23): they are the normal state, the rail does not count them either, and with
   only idle agents there is no line. An agent that is coming back counts as `resuming`. The blocked ones, unseen errors
   included, are the rows above the line, so only the tooltip counts them: `zookeepr · 2 blocked · 3 working · 1 done`.
@@ -1671,6 +1677,20 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
 - **Sharp at every scale** (agent, 2026-12-23): the Windows tray thread is per-monitor DPI aware, so the system draws the menu
   at the taskbar's scale, and the icon is the shipped raster of that size (16, 20, 24 or 32 px; one in between is shrunk from
   the next larger). Before, it was the 16 px mark stretched.
+
+## An unseen result outlives a resume (agent, 2026-12-23)
+
+Amends D39 and "Agent decisions (2026-12-20): status of an agent that is gone" (AC-AGENT-55, AC-AGENT-09, AC-RESUME-30).
+
+- **A finished or failed turn nobody has seen stays what the tab shows** when its session comes back, after an update with
+  open sessions, a restart of the PC or `agent resume`. The program that comes back reports `idle`, which says that it runs,
+  not that somebody looked. Before, that report took the mark away and the tab left Attention.
+- **It ends as before**: it is seen, or the agent works again. A turn interrupted since shows idle, as D39 says. After it was
+  seen it can be marked unread again, also when the agent has come back meanwhile.
+- **Its age stays that of the result**, so Attention keeps its order.
+- **It is told once.** A notification needs a new result; the `idle` of a program that comes back is none.
+- **In a shell tab** the result stays only when the agent (or the program of an OSC 7577 record) comes back in it: its session
+  shows what it did. A shell that comes back alone has nothing left to see and still starts without a status.
 
 ## Agent decision (2026-12-23): ConPTY 1.25
 

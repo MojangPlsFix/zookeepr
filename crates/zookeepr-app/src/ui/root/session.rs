@@ -468,7 +468,10 @@ impl RootView {
                 self.read_setup(env);
             }
             Update::Usage => self.usage_changed(env, window, cx),
-            Update::Versions => self.versions_changed(env, cx),
+            Update::Versions => {
+                self.versions_changed(env, cx);
+                self.refresh_tray(&self.sessions_now(cx), cx);
+            }
             Update::Harnesses => {
                 if selected {
                     self.refresh_tabs(window, cx);

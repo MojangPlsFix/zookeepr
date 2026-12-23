@@ -112,7 +112,9 @@ fn report_root(status: &mut AgentStatus, report: &Report<'_>, reports_done: bool
     }
     status.msg = Some(sanitize(report.msg)).filter(|msg| !msg.is_empty());
     status.seq += 1;
-    if before != report.word {
+    // An unseen result stays as old as it is when its program comes back idle.
+    let stands = report.word == Some(Word::Idle) && matches!(before, Some(Word::Done | Word::Error)) && unseen(status);
+    if before != report.word && !stands {
         status.since_ms = now_ms;
     }
     true
@@ -149,14 +151,7 @@ pub fn agent_gone(prompt: bool, runs_harness: bool, names_harness: bool) -> bool
 /// `status`, `Some(false)` when it was unseen already, `None` while the agent works, is blocked or has finished no
 /// turn.
 pub fn mark_unread(status: &mut AgentStatus) -> Option<bool> {
-    let finished = match status.word {
-        Some(Word::Done | Word::Error) => true,
-        Some(Word::Idle) => status.completion == Some(Completion::IdleAfterWorking),
-        _ => false,
-    };
-    if !finished {
-        return None;
-    }
+    status.result()?;
     if unseen(status) {
         return Some(false);
     }
@@ -188,6 +183,14 @@ pub fn lost(status: &mut AgentStatus, now_ms: u64) -> bool {
     true
 }
 
+/// A shell comes back after a loss at `now_ms` with the agent it ran: an unseen result of that agent stays with it (D39);
+/// anything else goes, as in [`lost`].
+pub fn came_back(status: &mut AgentStatus, now_ms: u64) {
+    if unseen_result(status).is_none() {
+        lost(status, now_ms);
+    }
+}
+
 /// Whether `status` still holds anything a program reported (a block kind comes only with `blocked`).
 fn reported(status: &AgentStatus) -> bool {
     status.word.is_some() || status.app.is_some() || status.msg.is_some()
@@ -206,6 +209,12 @@ fn clear(status: &mut AgentStatus, now_ms: u64) {
 /// Whether the latest result is unseen.
 fn unseen(status: &AgentStatus) -> bool {
     status.completion_gen != status.seen_gen
+}
+
+/// The latest turn's result while the user has not seen it. A program that comes back in its tab and reports `idle` leaves
+/// it.
+fn unseen_result(status: &AgentStatus) -> Option<Completion> {
+    status.result().filter(|_| unseen(status))
 }
 
 /// Whether `after` tells no more than `before` but what the agent says about the turn it is in: its message, counted by
@@ -234,10 +243,11 @@ pub fn shown(status: &AgentStatus) -> Option<Shown> {
     Some(match status.word? {
         Word::Working => Shown::Working,
         Word::Blocked => Shown::Blocked,
-        Word::Error if unseen(status) => Shown::Blocked,
-        Word::Done if unseen(status) => Shown::Done,
-        Word::Idle if unseen(status) && status.completion == Some(Completion::IdleAfterWorking) => Shown::Done,
-        Word::Error | Word::Done | Word::Idle => Shown::Idle,
+        Word::Error | Word::Done | Word::Idle => match unseen_result(status) {
+            Some(Completion::Error) => Shown::Blocked,
+            Some(_) => Shown::Done,
+            None => Shown::Idle,
+        },
         Word::Unknown => return None,
     })
 }
@@ -251,7 +261,7 @@ pub fn view(status: &AgentStatus) -> StatusView {
             ..status.clone()
         },
         state: shown(status),
-        error: status.word == Some(Word::Error) && unseen(status),
+        error: unseen_result(status) == Some(Completion::Error),
         seen: !unseen(status),
     }
 }

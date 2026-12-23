@@ -85,7 +85,9 @@ fn the_question_names_harnesses_versions_and_environments() {
 fn an_answered_question_is_not_asked_again() {
     let (claude, pi) = (one("claude", "asking", 3), one("pi", "asking", 1));
     let mut sessions = told(&[claude, pi.clone()]);
+    assert_eq!(sessions.unanswered(), 4);
     sessions.answered(&[of("claude", 6)]);
+    assert_eq!(sessions.unanswered(), 1);
     let asked = |sessions: &SessionUpdates| {
         let dialog = question(&[env("native", "Linux", EnvState::Connected, sessions)]);
         dialog.map(|dialog| dialog.body.lines().skip(1).collect::<Vec<_>>().join("+"))
@@ -101,6 +103,7 @@ fn an_answered_question_is_not_asked_again() {
     sessions.told(std::slice::from_ref(&pi));
     sessions.answered(&[of("pi", 2)]);
     assert!(!sessions.asks());
+    assert_eq!(sessions.unanswered(), 0);
     let later = SessionUpdate {
         round: 9,
         ..one("claude", "asking", 3)

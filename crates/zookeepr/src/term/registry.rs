@@ -409,12 +409,17 @@ impl Terminals {
                 })?;
                 (worktree, None)
             }
-            Origin::Resume { rec, note, .. } => {
+            Origin::Resume { rec, note, run } => {
                 if self.is_live(&id) {
                     return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
                 }
+                let runs = match (&agent, &run.inside) {
+                    (Some(_), _) => Runs::Agent,
+                    (None, Some(_)) => Runs::Inside,
+                    (None, None) => Runs::Shell,
+                };
                 self.records.update(&id, &mut |stored| {
-                    taken = Taken::take(stored, &rec, &launched, (cols, rows), agent.is_some(), now);
+                    taken = Taken::take(stored, &rec, &launched, (cols, rows), runs, now);
                 })?;
                 let Some(taken) = &taken else {
                     return Err(ErrorBody::new(
@@ -697,7 +702,7 @@ fn flush_due(entry: &Entry, now: Option<Instant>) {
 /// The wire records: live, dormant, and their `upsert` event.
 #[path = "registry_resume.rs"]
 mod resume;
-use resume::Taken;
+use resume::{Runs, Taken};
 
 /// Seen results and the "unread" mark (D39).
 #[path = "registry_marks.rs"]

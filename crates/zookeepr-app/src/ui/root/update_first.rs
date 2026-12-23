@@ -35,8 +35,7 @@ impl RootView {
     /// nothing waits any more.
     pub(super) fn ask_update_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.asks_update_first(cx);
-        let waits = |s: &Session| s.envs.iter().any(|conn| conn.versions.sessions.asks());
-        if !asked && !self.session.as_ref().is_some_and(waits) {
+        if !asked && !self.has_unanswered() {
             self.update_first = None;
             return;
         }
@@ -86,18 +85,25 @@ impl RootView {
         }
     }
 
+    /// Whether sessions of any environment wait for the user's answer.
+    pub(super) fn has_unanswered(&self) -> bool {
+        let envs = self.session.iter().flat_map(|s| &s.envs);
+        envs.into_iter().any(|conn| conn.versions.sessions.asks())
+    }
+
     pub(super) fn asks_update_first(&self, cx: &gpui::App) -> bool {
         let dialog = self.dialog(cx);
         dialog.is_some_and(|dialog| matches!(dialog.action, Action::UpdateFirst { .. }))
     }
 
     /// The user's answer, for what the question named.
-    pub(super) fn update_first(&mut self, update: bool, named: Named) {
+    pub(super) fn update_first(&mut self, update: bool, named: Named, cx: &mut Context<Self>) {
         for (env, rounds) in named {
             if let Some(conn) = self.conn_at(&env) {
                 conn.answer_sessions(rounds, update);
             }
         }
+        self.refresh_tray(&self.sessions_now(cx), cx);
     }
 
     pub(super) fn conn_at(&mut self, env: &str) -> Option<&mut EnvConn> {

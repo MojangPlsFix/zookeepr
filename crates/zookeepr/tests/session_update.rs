@@ -429,6 +429,29 @@ fn an_updater_left_behind_that_hangs_is_stopped() {
     assert!(!alive(&left) && told(&mut app).is_empty());
 }
 
+/// AC-AGENT-55: a result nobody has seen is still there when its session comes back from the update.
+#[test]
+fn an_unseen_result_outlives_the_update_of_its_agent() {
+    let inst = plain("version 1.2.0\n");
+    let mut app = app(&inst, Some("ask"));
+    let agents = [spawn(&inst, KEY)];
+    idle(&inst, &agents);
+    report(&inst, &agents[0].0, "working");
+    report(&inst, &agents[0].0, "done");
+    answer(&mut app, true);
+    wait_started(&inst, KEY, &times(&[&agents[0].1], 2));
+    // The word is the program's own: it said `idle` again.
+    let back = wait_for("the agent back", PATIENCE, || {
+        let row = ok(&inst, &["agent", "list"])[0].clone();
+        (row["word"] == "idle").then_some(row)
+    });
+    assert_eq!(
+        (&back["state"], &back["seen"]),
+        (&json!("done"), &json!(false)),
+        "{back}"
+    );
+}
+
 /// Idle sessions end, their harness is updated and each comes back in its tab.
 #[test]
 fn open_sessions_end_and_come_back_in_their_tabs() {

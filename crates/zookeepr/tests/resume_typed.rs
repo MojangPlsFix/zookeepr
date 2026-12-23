@@ -323,6 +323,52 @@ fn an_agent_that_quit_or_was_lost_leaves_a_plain_shell() {
     stored_plain(&inst, &bare);
 }
 
+#[test]
+fn a_hand_typed_agents_unseen_result_comes_back_with_it() {
+    // AC-RESUME-30, AC-AGENT-55
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan(
+        "[default]\nscript = \"hold.zkfake\"\n[[launch]]\nharness = \"claude\"\nargv = []\nscript = \"typed.zkfake\"\n",
+    );
+    inst.fake().script(
+        "hold.zkfake",
+        "session hook\nemit 7501 state=idle app=claude-code\nwait ctl\n",
+    );
+    let turn = "emit 7501 state=working app=claude-code\nemit 7501 state=done app=claude-code";
+    inst.fake()
+        .script("typed.zkfake", &format!("session hook {U}\n{turn}\nwait ctl\n"));
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let program = inst.path("fakebin/claude");
+    ok(&inst, &["terminal", "send", &t, program.to_str().unwrap()]);
+    // Stored as reported: the word, and whether its result is unseen.
+    let stored = |word: &str| {
+        wait_for("the stored status", PATIENCE, || {
+            let rec = record(&inst, &t);
+            let status = &rec["status"];
+            let unseen = status["completion_gen"] != status["seen_gen"];
+            (rec["typed_agent"]["session_id"] == U && status["word"] == word).then_some(unseen)
+        })
+    };
+    assert!(stored("done"));
+
+    lose(&inst);
+    wait_for("the resumed agent", PATIENCE, || launches(&inst, &t).get(1).cloned());
+    assert!(stored("idle"), "its result is still unseen");
+    let status = listed(&inst, &t)["status"].clone();
+    assert_eq!(
+        (&status["state"], &status["seen"]),
+        (&json!("done"), &json!(false)),
+        "{status}"
+    );
+}
+
 /// Waits until terminal `t`'s stored record holds no agent status either.
 fn stored_plain(inst: &Instance, t: &str) {
     wait_for("the stored status cleared", PATIENCE, || {

@@ -142,15 +142,22 @@ fn a_stop_or_close_during_a_failing_resume_wins() {
     assert!(f.recs().is_empty(), "the close stays");
 }
 
-/// A start writes what its program begins with: a shell drops the status its last run's program reported; an
-/// agent, which reports again, keeps its turn.
+/// A start writes what its program begins with (AC-RESUME-30): a plain shell drops the status its last run's program
+/// reported; an agent keeps its turn, and a shell whose agent comes back a result nobody has seen.
 #[test]
-fn a_start_drops_a_shells_status_and_keeps_an_agents() {
-    let rec = lost_shell();
-    for (agent, word) in [(false, None), (true, Some(Word::Done))] {
+fn a_start_drops_a_plain_shells_status_only() {
+    for (runs, seen, word) in [
+        (Runs::Shell, false, None),
+        (Runs::Inside, false, Some(Word::Done)),
+        (Runs::Inside, true, None),
+        (Runs::Agent, true, Some(Word::Done)),
+    ] {
+        let mut rec = lost_shell();
+        rec.status.completion_gen = 1;
+        rec.status.seen_gen = u32::from(seen);
         let mut stored = rec.clone();
-        let taken = Taken::take(&mut stored, &rec, &["sh".to_owned()], (80, 24), agent, 9).expect("taken");
-        assert_eq!(stored.status.word, word, "agent: {agent}");
+        let taken = Taken::take(&mut stored, &rec, &["sh".to_owned()], (80, 24), runs, 9).expect("taken");
+        assert_eq!(stored.status.word, word, "{runs:?}, seen: {seen}");
         assert_eq!(taken.after, stored);
     }
 }
