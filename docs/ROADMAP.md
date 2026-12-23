@@ -662,6 +662,13 @@ criteria and mockup with it.
     its exe locked (seen twice with `core connect`; `win_job::spawn`, and by reading the core's `tree_windows.rs` and
     `pty/windows.rs`). Attaching as its debugger closes the window but may look like malware to an antivirus, so it was
     not taken; a start inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs std's unstable API.
+- [ ] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
+  used, the compatible updates are in, the rest of the duplicates come through GPUI.
+  - `rustls` stays at 0.23.46: from 0.23.48 its ring provider is deprecated for lacking post-quantum key exchange. Move to
+    aws-lc-rs (amends D51) after checking the musl build, the Windows build and the binary size.
+  - ConPTY 1.24 → 1.25 (stable 2026-12-22): it carries every Windows terminal, so it needs the native suites and a DEV
+    version of its own.
+  - `blocking` with smol-rs/blocking#84 has no release yet; the vendored copy stays (PATCHES.md).
 
 ### Later, after alpha 4 (user, 2026-12-22)
 
