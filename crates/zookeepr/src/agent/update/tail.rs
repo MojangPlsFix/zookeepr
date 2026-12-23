@@ -73,10 +73,10 @@ fn bound(line: &mut Vec<u8>) {
     if let Some(at) = drawn.iter().rposition(|&b| b == b'\r') {
         line.drain(..=at);
     }
-    if line.len() > LINE {
-        line.truncate(LINE);
+    line.truncate(LINE);
+    if returned && !line.ends_with(b"\r") {
         // What comes next is still drawn over it.
-        line.extend(returned.then_some(b'\r'));
+        line.push(b'\r');
     }
 }
 

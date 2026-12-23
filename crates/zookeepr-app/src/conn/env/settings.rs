@@ -20,15 +20,13 @@ impl EnvConn {
         if check {
             self.versions.unpublish();
         }
+        if self.state.accepts_input() {
+            self.send_settings();
+        }
         if hooks {
             self.setup = None;
             self.setup_from = self.next_id;
-        }
-        if self.state.accepts_input() {
-            self.send_settings();
-            if hooks {
-                self.read_setup();
-            }
+            self.read_setup();
         }
         hooks
     }
