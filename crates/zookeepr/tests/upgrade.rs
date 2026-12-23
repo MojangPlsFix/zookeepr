@@ -261,7 +261,8 @@ fn old_build(inst: &Instance) -> (PathBuf, String) {
     let build = version.trim().strip_prefix("zookeepr ").expect("a build").to_owned();
     let dir = inst.layout().core.join(build.replace('+', "-"));
     std::fs::create_dir_all(&inst.layout().core).expect("core dir");
-    std::fs::rename(&staging, &dir).expect("publish the old build");
+    // Copied, not renamed: Windows holds the exe that just ran a moment longer than its process.
+    copy_tree(&staging, &dir);
     (dir.join(name), build)
 }
 
