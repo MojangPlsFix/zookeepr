@@ -15,4 +15,5 @@ mod scratch;
 pub mod setup;
 pub mod sys;
 pub mod typed;
+pub mod update;
 pub mod wait;

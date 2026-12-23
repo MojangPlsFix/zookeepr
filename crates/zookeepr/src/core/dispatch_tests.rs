@@ -249,7 +249,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("errors.list"), Some(Method::ErrorsList));
     assert_eq!(Method::route("errors.clear"), Some(Method::ErrorsClear));
     assert_eq!(Method::route("errors.app"), Some(Method::ErrorsApp));
-    assert_eq!(METHODS.len(), 60);
+    assert_eq!(METHODS.len(), 62);
 }
 
 #[test]
@@ -348,6 +348,32 @@ fn worktree_mutations_are_long_operations_with_the_caller() {
             ..
         } => assert_eq!(caller, Caller::default()),
         other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn versions_are_read_and_updates_are_long_operations() {
+    use zookeepr_proto::update::{UpdateParams, VersionsParams};
+
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let harnesses = vec!["pi".to_owned()];
+    assert_eq!(
+        h.request(4, "agent.versions", json!({"harnesses": ["pi"]})),
+        Action::Versions {
+            id: 4,
+            params: VersionsParams {
+                harnesses: harnesses.clone()
+            }
+        }
+    );
+    let op = LongOp::AgentUpdate(UpdateParams { harnesses, all: false });
+    assert_eq!(op.method(), "agent.update");
+    let update = h.request(5, "agent.update", json!({"harnesses": ["pi"]}));
+    assert_eq!(update, Action::Long { id: 5, op });
+    for m in ["agent.versions", "agent.update"] {
+        let bad = h.request(6, m, json!({"harnesses": 1}));
+        assert_eq!(err(&bad, 6).code, ErrorCode::BadRequest, "{m}");
     }
 }
 

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::Value;
 use zookeepr::agent::hooks::owners;
 use zookeepr::agent::setup;
+use zookeepr::agent::update::store::{self as answers, VersionsFile};
 use zookeepr::core::startup::{CORE_VERSION, CoreRecord};
 use zookeepr::errors::Files;
 use zookeepr::ipc::holder;
@@ -136,6 +137,11 @@ fn next_write(file: StateFile, old: &[u8]) -> Vec<u8> {
             let path = dir.put(CORE_FILE, old);
             files.change(CORE_FILE, |_| {}).unwrap();
             fs::read(path).unwrap()
+        }
+        StateFile::AgentVersions => {
+            let path = dir.put("agent-versions.json", old);
+            let loaded = load::<VersionsFile>(&Env::system(), &path, &answers::SCHEMA).unwrap();
+            to_bytes(&loaded.value.expect("answers")).unwrap()
         }
         StateFile::Ui | StateFile::EnvSnapshot => unreachable!("the app's"),
     }

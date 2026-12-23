@@ -534,3 +534,30 @@ fn crash_window_boundaries() {
     let (class, _) = classify(Some(&prev(&[t0, t0 + 1_000], "a")), &boot("b", t0 + 1_500), t0 + 2_000);
     assert_eq!(class, StartClass::Reboot);
 }
+
+/// A terminal whose harness is being updated frees its slot, still counts as resuming and comes back when it is due.
+#[test]
+fn a_postponed_agent_frees_its_slot_and_returns() {
+    let mut sched = Sched::new(1);
+    sched.queue([], ids(&[1, 2]));
+    assert_eq!(sched.due(0), ids(&[1]));
+    sched.postpone(&id(1), 2_000, Lane::Agent);
+    assert_eq!(sched.resuming(), ids(&[2, 1]));
+    assert_eq!(sched.due(SPACING_MS), ids(&[2]), "the slot is free");
+    sched.cancel(&id(2));
+    assert!(sched.due(1_999).is_empty());
+    assert_eq!(sched.due(2_000), ids(&[1]));
+    sched.start(&id(1), Lane::Agent, 2_000);
+    sched.started(&id(1));
+    assert!(sched.resuming().is_empty(), "it is not kept twice");
+}
+
+/// Only the postponed one leaves the hand of its launch round.
+#[test]
+fn postponing_one_shell_keeps_the_others_resuming() {
+    let mut sched = Sched::new(1);
+    sched.queue(ids(&[1, 2]), []);
+    assert_eq!(sched.due(0), ids(&[1, 2]));
+    sched.postpone(&id(1), 1_000, Lane::Shell);
+    assert_eq!(sched.resuming(), ids(&[2, 1]));
+}

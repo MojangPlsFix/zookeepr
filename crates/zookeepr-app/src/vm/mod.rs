@@ -25,6 +25,7 @@ pub mod filter;
 pub mod frame_rate;
 pub mod grid_ops;
 pub mod groups;
+pub mod harness_versions;
 pub mod input_hold;
 pub mod jump;
 pub mod keymap;

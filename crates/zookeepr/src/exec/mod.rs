@@ -1,11 +1,13 @@
 //! Daemon-internal subprocess runner: capped output, timeout kill, bounded worker pool (M1.D10).
 //!
 //! No wire method exposes this; git (M2), `wslpath` and usage (M4) call [`run`] or [`submit`].
+//! [`tree`] is for what may take minutes: a run of its own, off the pool.
 //! Jobs queue to a 2-thread pool and additionally pass a process-global semaphore of the same size.
 
 pub mod cap;
 pub mod plan;
 mod sys;
+pub mod tree;
 
 use std::path::PathBuf;
 use std::time::Duration;

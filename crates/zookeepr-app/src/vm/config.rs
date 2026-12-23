@@ -228,12 +228,15 @@ impl Default for Resume {
 #[serde(default)]
 pub struct Agents {
     pub codex_no_daemon: CodexNoDaemon,
+    /// The cores ask the agents' publishers for their newest version, at most daily.
+    pub check_updates: bool,
 }
 
 impl Default for Agents {
     fn default() -> Self {
         Self {
             codex_no_daemon: CodexNoDaemon::Auto,
+            check_updates: true,
         }
     }
 }
@@ -458,6 +461,7 @@ impl Config {
                     CodexNoDaemon::On => AutoBool::Fixed(true),
                     CodexNoDaemon::Off => AutoBool::Fixed(false),
                 },
+                check_updates: self.agents.check_updates,
             },
             usage: UsageSwitches {
                 claude: ClaudeUsage {

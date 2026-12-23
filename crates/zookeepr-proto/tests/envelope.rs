@@ -152,6 +152,7 @@ fn request_response_shapes() {
         "spawn_failed",
         "input_overflow",
         "usage_disabled",
+        "update_failed",
         "timeout",
         "proto_mismatch",
         "breakaway_denied",

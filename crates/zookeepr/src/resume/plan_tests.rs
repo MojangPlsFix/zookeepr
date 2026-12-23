@@ -689,6 +689,16 @@ fn a_reported_command_comes_back_inside_its_shell_before_a_hand_typed_agent() {
             in_shell: true,
         })
     );
+    // The harness whose update it would have to wait for.
+    let starts = |rec: &TerminalRec, record: Reported| match decide(rec, &fake(record)) {
+        Decision::Respawn(respawn) => respawn.harness(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        starts(&shell, reported(&["/opt/bin/omp"], None, None)),
+        Some(Harness::Omp)
+    );
+    assert_eq!(starts(&shell, reported(&["nvim"], None, None)), None);
     // Without a reported cwd: the owner's, else the shell's own chain.
     let in_cwd = |record: Reported| match decide(&shell, &fake(record)) {
         Decision::Respawn(Respawn::Reported { cwd, harness, .. }) => (cwd, harness),

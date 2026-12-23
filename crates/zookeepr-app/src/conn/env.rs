@@ -34,6 +34,7 @@ use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
+use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
@@ -66,12 +67,14 @@ pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod exited;
 mod features;
+mod harnesses;
 mod incoming;
 mod kept;
 mod lenient;
 mod projects;
 mod refusal;
 mod setup;
+mod statuses;
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,6 +167,8 @@ enum Pending {
     CoreStatus,
     /// `core.resume_all`: its terminals come back as they are listed again.
     ResumeAll,
+    /// `agent.versions` or `agent.update`, answered as [`Update::Versions`].
+    Harness(harnesses::HarnessCall),
     /// A request about the agents' setup, answered as [`Update::Setup`].
     Setup(SetupCall),
     /// `usage.refresh {}` (a long operation), answered as [`Update::Usage`].
@@ -297,6 +302,8 @@ pub enum Update {
         call: SetupCall,
         result: Result<SetupStatus, String>,
     },
+    /// [`EnvConn::versions`] changed.
+    Versions,
     /// The image pasted into `terminal` was written on its machine (the path), or not (why); also when the link
     /// ended before the answer.
     FilePut {
@@ -359,6 +366,8 @@ pub struct EnvConn {
     pub display: Display,
     /// The core's usage readings (M4.U2).
     pub usage: UsageStore,
+    /// The harnesses' versions, once asked for ([`EnvConn::read_versions`]).
+    pub versions: HarnessVersions,
     /// What the core told of its agents' setup on this connection.
     setup: Option<SetupStatus>,
 }
@@ -393,6 +402,7 @@ impl EnvConn {
             settings: settings.into(),
             display,
             usage: UsageStore::default(),
+            versions: HarnessVersions::default(),
             setup: None,
         }
     }

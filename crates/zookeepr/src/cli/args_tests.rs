@@ -406,6 +406,22 @@ fn agent_verbs_map() {
         ("terminal.resume", json!({"id":"t_1"}))
     );
     assert_eq!(wired(&["agent", "resume", "--all"]), ("core.resume_all", json!({})));
+    // Only names or `--all` update; without them, and with `--check`, nothing changes.
+    for (argv, want) in [
+        (&["agent", "update"][..], json!({})),
+        (&["agent", "update", "--check", "--all"], json!({})),
+        (&["agent", "update", "pi", "--check"], json!({"harnesses": ["pi"]})),
+    ] {
+        assert_eq!(wired(argv), ("agent.versions", want), "{argv:?}");
+    }
+    assert_eq!(
+        wired(&["agent", "update", "claude", "pi"]),
+        ("agent.update", json!({"harnesses": ["claude", "pi"]}))
+    );
+    assert_eq!(
+        wired(&["agent", "update", "--all"]),
+        ("agent.update", json!({"all": true}))
+    );
 }
 
 #[test]
@@ -438,6 +454,8 @@ fn usage_errors_are_rejected_by_the_grammar() {
         &["agent", "wait", "--until", "turn-end"],
         &["agent", "wait", "t_1", "--until", "idle"],
         &["agent", "resume"],
+        &["agent", "update", "bash"],
+        &["agent", "update", "claude", "--all"],
         &["agent", "resume", "t_1", "--all"],
         &["worktree", "create", "x", "--branch", "a", "--existing", "b"],
         &["worktree", "create", "x", "--existing", "y", "--from", "z"],

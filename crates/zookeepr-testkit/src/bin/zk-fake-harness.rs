@@ -125,6 +125,11 @@ mod imp {
         Ok(Some(script))
     }
 
+    /// Where the script command `version` keeps what `<name> --version` reports.
+    fn updated(home: &Path, name: &str) -> PathBuf {
+        home.join("fake").join(format!("version.{name}"))
+    }
+
     fn cwd() -> PathBuf {
         std::env::current_dir().unwrap_or_default()
     }
@@ -307,6 +312,7 @@ mod imp {
                         .map_err(|e| format!("{program}: {e}"))?;
                 }
                 Cmd::Exit(code) => return Ok(Some(code)),
+                Cmd::Version(version) => fs::write(updated(&self.home, &self.name), version).map_err(err)?,
                 Cmd::KillSelf(name) => match sys::kill_self(&name)? {},
             }
             Ok(None)
@@ -396,7 +402,8 @@ mod imp {
                 return Ok(0);
             }
             Mode::Version => {
-                println!("{}", version_line(&name, plan().version(&name)));
+                let updated = fs::read_to_string(updated(&home, &name)).ok();
+                println!("{}", version_line(&name, updated.as_deref().or(plan().version(&name))));
                 return Ok(0);
             }
             Mode::Resume => {

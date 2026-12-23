@@ -577,12 +577,13 @@ criteria and mockup with it.
   - an install of alpha 2 has the hook without the skill: it keeps the hook and gets the same question once;
   - a harness installed while the core runs is noticed when the page opens, not only at the next core start
     (`ipc/server/hooks.rs` `reconcile` applies a switch once), and is offered the same way.
-- [ ] **Agent versions and updates in one place** (user, after Omarchy; amends D44, D50 and `docs/security.md`). The agents
-  page shows each harness's installed and latest version per environment, with Update and Update all; the CLI has
+- [x] **Agent versions and updates in one place** (user, after Omarchy; amends D44, D50 and `docs/security.md`). (agent: core,
+  CLI and the app's connection are done; the rows on the Agents page come with the page of "Skill and session hook are
+  one thing") The agents page shows each harness's installed and latest version per environment, with Update and Update all; the CLI has
   `zookeepr agent update [--check] [<harness>…|--all]` for its own environment (D43).
   - **One entry per harness in the harness table** (`agent/harness.rs` `Spec`): how to read the installed version, where
-    the latest one is published, and its own updater's argv (`claude update`, `codex update`, `omp update`; Pi's is to be
-    verified). `None`: no version check and no button. A new harness brings its entry and nothing else changes; the fake
+    the latest one is published, and its own updater's argv (`claude update`, `codex update`, `omp update`,
+    `pi update`). `None`: no version check and no button. A new harness brings its entry and nothing else changes; the fake
     harness proves that and `zk-add-harness` gets the step.
   - zookeepr runs the harness's own updater and never replaces its files itself. An install that needs root or belongs to
     a package manager gets the command to run, not a button.

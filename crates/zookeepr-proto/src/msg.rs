@@ -270,10 +270,22 @@ impl Default for ResumeSettings {
 }
 
 /// `[agents]` (D40).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSettings {
     pub codex_no_daemon: AutoBool,
+    /// `[agents] check_updates` (User decisions 2026-12-22): the daemon asks the harnesses' publishers, at most daily,
+    /// which version is the newest; `false` asks nothing.
+    pub check_updates: bool,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            codex_no_daemon: AutoBool::Auto,
+            check_updates: true,
+        }
+    }
 }
 
 /// A switch that is `"auto"` (decided by a probe), `true` or `false` on the wire.

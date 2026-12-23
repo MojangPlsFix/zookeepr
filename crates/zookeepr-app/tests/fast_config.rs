@@ -177,6 +177,7 @@ fn mutators() -> Vec<Mutator> {
         (Section::Resume, |c| c.resume.max_parallel_agents = 7),
         (Section::Agents, |c| c.agents.codex_no_daemon = CodexNoDaemon::On),
         (Section::Agents, |c| c.agents.codex_no_daemon = CodexNoDaemon::Off),
+        (Section::Agents, |c| c.agents.check_updates = false),
         (Section::Notify, |c| c.notify.os_toasts = false),
         (Section::Usage, |c| c.usage.show_remaining = true),
         (Section::Usage, |c| c.usage.claude.enabled = false),
@@ -719,6 +720,7 @@ fn core_settings_follow_config() {
         harness_hooks = false
         [agents]
         codex_no_daemon = true
+        check_updates = false
         [usage.claude]
         enabled = false
         poll = false
@@ -747,7 +749,8 @@ fn core_settings_follow_config() {
                 harness_hooks: false
             },
             agents: AgentSettings {
-                codex_no_daemon: AutoBool::Fixed(true)
+                codex_no_daemon: AutoBool::Fixed(true),
+                check_updates: false
             },
             usage: UsageSwitches {
                 claude: ClaudeUsage {

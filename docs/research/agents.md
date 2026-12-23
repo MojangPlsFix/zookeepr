@@ -205,6 +205,23 @@ pub struct AgentStatus {
 
 Each `--session-id` flag is documented in the CLI references linked above (Claude: "must be a valid UUID"; pi: letters, digits, `.`, `_`, `-`; omp: lowercase UUID). `--no-daemon` is probed once per environment (`codex --help` contains `--no-daemon`) and cached alongside the env probe.
 
+### 2a. Updates (checked 2026-12-22)
+
+What each harness's own updater installs, and where that version is published. Read from the updaters' sources and
+docs; the addresses were fetched on that day.
+
+| | Updater | Where it takes the version from | What zookeepr asks |
+|---|---|---|---|
+| Claude Code | `claude update` ([setup docs](https://code.claude.com/docs/en/setup#update-claude-code)); follows `autoUpdatesChannel` (`latest`, the default, or `stable`) of `settings.json`. Homebrew, WinGet, apt, dnf and apk installs update with their package manager | native: `downloads.claude.ai/claude-code-releases/{latest,stable}` (plain text, 7 bytes); npm: the package's dist-tags `latest` / `stable`. Both had 2.1.356 / 2.1.352 | the same, by install and channel |
+| Codex | `codex update` ([`update_action.rs`](https://github.com/openai/codex/blob/main/codex-rs/tui/src/update_action.rs)): the package manager that installed it (`npm install -g @openai/codex`, bun, pnpm, brew) or the [standalone installer](https://chatgpt.com/codex/install.sh) with `CODEX_NON_INTERACTIVE=1` | standalone: `releases.openai.com/codex/channels/latest` (`tag_name`, 58 KB), GitHub's latest release as the fallback; npm: `latest` | standalone: that channel file; under `node_modules`: `registry.npmjs.org/@openai/codex/latest`. A pre-release would be "updated" back to the last release, so an older published version is never offered |
+| omp | `omp update` ([`update-cli.ts`](https://github.com/can1357/oh-my-pi/blob/main/packages/coding-agent/src/cli/update-cli.ts)); `--check` only looks; `--canary` / `--stable` switch the channel | the npm dist-tag `latest` or `canary` for every kind of install, a registry of the user's `.npmrc` included | the dist-tags of `@oh-my-pi/pi-coding-agent`; `canary` when the installed version is one |
+| Pi | `pi update` ([`package-manager-cli.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/package-manager-cli.ts)): Pi alone, not its extensions; npm, pnpm, yarn, bun or its managed install | `pi.dev/api/latest-version` ([`version-check.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/utils/version-check.ts)) for every kind of install | the same (78 bytes) |
+
+- None of them asks a question on these paths [INFERENCE from the sources; no updater was run]. They get no input anyway.
+- Not known to zookeepr, so an offered update may end without a change, which is then reported: Claude Code's
+  `minimumVersion`, `DISABLE_UPDATES` and managed settings, an npm mirror that lags, omp's `update.channel` switched
+  without an update since.
+
 ### 3. Agent launch
 
 `HarnessSpec` is a static table in code, not user config in v1:

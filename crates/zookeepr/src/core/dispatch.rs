@@ -10,7 +10,7 @@
 //! (`project.add|list|remove|update`, M1.D11), worktree methods (`worktree.list|update|current`, M2.D1, M2.C1) and
 //! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
 //! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
-//! operations `worktree.create` and `worktree.remove` (M2.P1, P6) are decoded into a [`LongOp`] the IO shell runs
+//! operations `worktree.create`, `worktree.remove` (M2.P1, P6) and `agent.update` are decoded into a [`LongOp`] the IO shell runs
 //! off the connection, and `op.result` reads their state. The wire `status` and `notify` (M3.C1) are completed and
 //! routed by the IO shell. Feature methods join the table as their modules land.
 
@@ -40,6 +40,7 @@ use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
     TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
 };
+use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches};
 
@@ -199,10 +200,12 @@ pub enum Method {
     ErrorsList,
     ErrorsClear,
     ErrorsApp,
+    AgentVersions,
+    AgentUpdate,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 60] = [
+pub const METHODS: [(&str, Method); 62] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -263,6 +266,8 @@ pub const METHODS: [(&str, Method); 60] = [
     (ERRORS_LIST, Method::ErrorsList),
     (ERRORS_CLEAR, Method::ErrorsClear),
     (ERRORS_APP, Method::ErrorsApp),
+    (AGENT_VERSIONS, Method::AgentVersions),
+    (AGENT_UPDATE, Method::AgentUpdate),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -493,6 +498,11 @@ pub enum Action {
     OpResult {
         id: u64,
         op: zookeepr_proto::ids::OpId,
+    },
+    /// Read the installed harnesses' versions off the connection and answer request `id` (`agent.versions`).
+    Versions {
+        id: u64,
+        params: VersionsParams,
     },
     /// Perform `op` on the skill stub off the connection and answer request `id` with its result (M3.A14).
     Skill {
@@ -762,7 +772,11 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::GroupRename => project(req, |p| ProjectOp::GroupRename(p, caller(conn))),
         Method::GroupRemove => project(req, |p| ProjectOp::GroupRemove(p, caller(conn))),
         Method::WorktreeBranches => project(req, ProjectOp::WorktreeBranches),
-        Method::WorktreeCreate | Method::WorktreeRemove => long::on_request(method, conn, req),
+        Method::WorktreeCreate | Method::WorktreeRemove | Method::AgentUpdate => long::on_request(method, conn, req),
+        Method::AgentVersions => match req.params::<VersionsParams>() {
+            Ok(params) => Action::Versions { id: req.id, params },
+            Err(err) => send(req.id, Err(err)),
+        },
         Method::ErrorsList | Method::ErrorsClear | Method::ErrorsApp => errors::on_request(method, req),
         Method::OpResult => match req.params::<OpResultParams>() {
             Ok(params) => Action::OpResult {

@@ -45,6 +45,8 @@ pub enum ErrorCode {
     SpawnFailed,
     InputOverflow,
     UsageDisabled,
+    /// A harness's updater ran and its version is the old one, or several updates failed.
+    UpdateFailed,
     /// The op id goes in `hint` for long operations.
     Timeout,
     ProtoMismatch,
@@ -62,7 +64,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every code, in PLAN order.
-    pub const ALL: [ErrorCode; 37] = [
+    pub const ALL: [ErrorCode; 38] = [
         ErrorCode::BadRequest,
         ErrorCode::ProjectNotFound,
         ErrorCode::WorktreeNotFound,
@@ -94,6 +96,7 @@ impl ErrorCode {
         ErrorCode::SpawnFailed,
         ErrorCode::InputOverflow,
         ErrorCode::UsageDisabled,
+        ErrorCode::UpdateFailed,
         ErrorCode::Timeout,
         ErrorCode::ProtoMismatch,
         ErrorCode::BreakawayDenied,

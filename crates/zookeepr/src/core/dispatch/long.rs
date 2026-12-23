@@ -4,6 +4,7 @@ use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::Request;
+use zookeepr_proto::update::{AGENT_UPDATE, UpdateParams};
 use zookeepr_proto::worktree::{WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeCreate, WorktreeRemove};
 
 use super::{Action, Conn, Method, caller, send};
@@ -21,6 +22,7 @@ pub enum LongOp {
         params: WorktreeRemove,
         caller: Caller,
     },
+    AgentUpdate(UpdateParams),
 }
 
 impl LongOp {
@@ -29,6 +31,7 @@ impl LongOp {
         match self {
             LongOp::WorktreeCreate { .. } => WORKTREE_CREATE,
             LongOp::WorktreeRemove { .. } => WORKTREE_REMOVE,
+            LongOp::AgentUpdate(_) => AGENT_UPDATE,
         }
     }
 }
@@ -42,6 +45,7 @@ pub(super) fn on_request(method: Method, conn: &Conn, req: &Request) -> Action {
             caller,
             by: conn.creator(),
         }),
+        Method::AgentUpdate => req.params::<UpdateParams>().map(LongOp::AgentUpdate),
         _ => req
             .params::<WorktreeRemove>()
             .map(|params| LongOp::WorktreeRemove { params, caller }),

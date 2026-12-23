@@ -478,6 +478,8 @@ impl RootView {
                 self.read_setup(env);
             }
             Update::Usage => self.usage_changed(env, window, cx),
+            // The Agents page shows them; nothing else does.
+            Update::Versions => cx.notify(),
             Update::Harnesses => {
                 if selected {
                     self.refresh_tabs(window, cx);

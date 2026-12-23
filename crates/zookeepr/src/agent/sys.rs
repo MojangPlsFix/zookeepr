@@ -9,7 +9,7 @@ use std::time::Duration;
 use zookeepr_proto::msg::{AutoBool, ClaudeUsage};
 
 use super::harness::{self, Harness, Options};
-use super::launch::{self, Access, Fence, Kind, LaunchError, Plan, Target};
+use super::launch::{self, Access, Fence, Kind, LaunchError, Plan, Resolved, Target};
 use super::probe::CodexProbe;
 use crate::env::Probe;
 use crate::exec::{self, ExecRequest};
@@ -38,6 +38,63 @@ struct Search {
     pathext: String,
     /// Unix: the harness install folders appended to the user's `PATH` ([`launch::unix_install_dirs`]).
     installs: Vec<String>,
+}
+
+/// An installed harness, to run outside a terminal.
+#[derive(Clone, Debug)]
+pub struct Located {
+    harness: Harness,
+    target: Target,
+    /// The `PATH` it was found on.
+    path: String,
+}
+
+impl Located {
+    /// The program `file` found on `path`, launched without a login shell of its own.
+    #[cfg(all(test, unix))]
+    pub(super) fn at(harness: Harness, file: &Path, path: &str) -> Located {
+        Located {
+            harness,
+            target: Target::Unix {
+                program: file.to_string_lossy().into_owned(),
+                shell: None,
+                tail: String::new(),
+            },
+            path: path.to_owned(),
+        }
+    }
+
+    /// The file that is run (Windows: the entry script node runs).
+    pub fn file(&self) -> &str {
+        match &self.target {
+            Target::Unix { program, .. } => program,
+            Target::Windows(Resolved::Exe(file) | Resolved::Shim(file)) => file,
+            Target::Windows(Resolved::Node { entry, .. }) => entry,
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// `<harness> <args>` itself, to be run on [`Located::path`] (for a node shebang), so no shell startup file adds
+    /// to its output.
+    pub fn direct(&self, args: &[&str]) -> Vec<String> {
+        let argv = std::iter::once(self.harness.program())
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        launch::typed_resume(argv, &self.target)
+    }
+
+    /// `<harness> <args>` as an agent launch runs it: on Unix through the user's login shell.
+    pub fn launched(&self, args: &[&str]) -> Vec<String> {
+        let argv = self.direct(args);
+        match &self.target {
+            Target::Unix { shell, tail, .. } => launch::unix_wrap(shell.as_deref(), tail, argv),
+            Target::Windows(_) => argv,
+        }
+    }
 }
 
 /// One agent launch request.
@@ -162,6 +219,23 @@ impl Agents {
         harness::available(|h| self.find(h, &search).is_some())
     }
 
+    /// Where `harness` is installed now, for a run outside a terminal (it may wait for the login shell's `PATH`).
+    pub fn locate(&self, harness: Harness) -> Option<Located> {
+        let search = self.search(true);
+        Some(Located {
+            harness,
+            target: self.find(harness, &search)?,
+            path: search.path,
+        })
+    }
+
+    /// `harness` was updated: what was read from the old version is read again.
+    pub fn updated(&self, harness: Harness) {
+        if harness.spec().shared_daemon {
+            self.codex.forget();
+        }
+    }
+
     /// The harnesses installed now, looked up on the login shell's `PATH` even while that has to be waited for.
     pub fn found(&self) -> Vec<Harness> {
         let search = self.search(true);
@@ -197,14 +271,15 @@ impl Agents {
     /// The launch of `req`, or why there is none (no terminal may be created then).
     pub fn plan(&self, req: &Request<'_>) -> Result<Plan, LaunchError> {
         let search = self.search(true);
-        let path = &search.path;
-        let target = self
-            .find(req.harness, &search)
-            .ok_or(LaunchError::NotFound(req.harness))?;
-        let codex_no_daemon = req.harness.spec().shared_daemon
-            && self
-                .codex
-                .no_daemon(req.codex_no_daemon, || daemon_help(req.harness, &target, path));
+        let located = Located {
+            harness: req.harness,
+            target: self
+                .find(req.harness, &search)
+                .ok_or(LaunchError::NotFound(req.harness))?,
+            path: search.path,
+        };
+        let codex_no_daemon =
+            req.harness.spec().shared_daemon && self.codex.no_daemon(req.codex_no_daemon, || daemon_help(&located));
         let session = match req.kind {
             Kind::New { .. } if req.harness.owns_session_id() => Some(new_session_id()?),
             _ => None,
@@ -214,7 +289,7 @@ impl Agents {
             settings: req.settings,
             extra: req.extra,
         };
-        launch::plan(req.harness, req.kind, session.as_deref(), &opts, &target)
+        launch::plan(req.harness, req.kind, session.as_deref(), &opts, &located.target)
     }
 }
 
@@ -256,13 +331,10 @@ fn fence() -> Fence {
 }
 
 /// `<harness> --help`'s stdout, run as the launch would run it (Unix: on the login `PATH`, for its node shebang).
-fn daemon_help(harness: Harness, target: &Target, path: &str) -> Option<String> {
-    let help = "--help".to_owned();
-    let argv = match target {
-        Target::Unix { program, .. } => vec![program.clone(), help],
-        Target::Windows(resolved) => resolved.argv(vec![harness.program().to_owned(), help]),
-    };
-    let req = ExecRequest::new(argv).env("PATH", path).timeout(HELP_TIMEOUT);
+fn daemon_help(located: &Located) -> Option<String> {
+    let req = ExecRequest::new(located.direct(&["--help"]))
+        .env("PATH", located.path())
+        .timeout(HELP_TIMEOUT);
     exec::run(req)
         .inspect_err(|err| tracing::warn!(?err, "codex --help failed; launching Codex without --no-daemon"))
         .ok()

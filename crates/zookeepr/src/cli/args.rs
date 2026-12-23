@@ -12,6 +12,7 @@ use clap::builder::PossibleValuesParser;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
+use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, UpdateParams, VersionsParams};
 
 use crate::agent::harness;
 use crate::core::dispatch::{PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, ProjectAdd, ProjectRemove};
@@ -333,6 +334,17 @@ pub enum AgentCmd {
         /// Seconds before returning `timed_out:true` (at most 600).
         #[arg(long, default_value_t = WAIT_TIMEOUT_S)]
         timeout: u64,
+    },
+    /// Show the installed agents' versions, or update them with their own updaters (all of them with --all).
+    Update {
+        #[arg(value_parser = harness_keys(), conflicts_with = "all")]
+        harnesses: Vec<String>,
+        /// Update every installed agent that has a newer version.
+        #[arg(long)]
+        all: bool,
+        /// Change nothing: show the installed and the newest version. Also what it does without arguments.
+        #[arg(long)]
+        check: bool,
     },
     /// Resume a stopped agent, or every one with --all.
     #[command(group(ArgGroup::new("which").args(["terminal", "all"]).required(true)))]
@@ -689,6 +701,10 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
                 ("timeout_s", Some(Value::from(timeout))),
             ]),
         ),
+        AgentCmd::Update { harnesses, all, check } if check || (harnesses.is_empty() && !all) => {
+            wire(AGENT_VERSIONS, to_value(&VersionsParams { harnesses }))
+        }
+        AgentCmd::Update { harnesses, all, .. } => wire(AGENT_UPDATE, to_value(&UpdateParams { harnesses, all })),
         AgentCmd::Resume { terminal: Some(id), .. } => wire("terminal.resume", json!({"id": id})),
         AgentCmd::Resume { terminal: None, .. } => wire("core.resume_all", json!({})),
     }

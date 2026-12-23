@@ -5,7 +5,7 @@
 
 use zookeepr_proto::skill::SkillTarget;
 
-use super::{Spec, Unrecorded, Version, session_id_launch, words};
+use super::{Published, Spec, Unrecorded, Updates, Version, session_id_launch, words};
 
 pub(super) const SPEC: Spec = Spec {
     key: "zk-test-harness",
@@ -26,4 +26,12 @@ pub(super) const SPEC: Spec = Spec {
     shared_daemon: false,
     operand_commands: &[],
     at_prompt_is_file: false,
+    updates: Some(Updates {
+        source: |_| Published {
+            url: "https://zk-test-harness.invalid/latest",
+            field: None,
+        },
+        settings: None,
+        argv: &["update"],
+    }),
 };

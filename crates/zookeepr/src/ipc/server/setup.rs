@@ -15,6 +15,7 @@ use zookeepr_proto::skill::SkillStatus;
 
 use super::Shared;
 use crate::agent::harness::{self, Harness};
+use crate::agent::hooks::Roots;
 use crate::agent::setup::sys::{self, Place};
 use crate::agent::sys::Agents;
 use crate::core::dispatch::SetupOp;
@@ -93,8 +94,13 @@ impl Setup {
     /// wait for the login shell's environment); `None` when zookeepr cannot tell.
     pub(crate) fn transcript(&self, harness: Harness, cwd: &str, id: &str) -> Option<PathBuf> {
         let dir = harness.spec().transcript?.dir;
-        let roots = self.place.as_ref()?.roots();
-        harness::session_file(harness, dir(&roots), cwd, id)
+        harness::session_file(harness, dir(&self.roots()?), cwd, id)
+    }
+
+    /// The harness config dirs of this environment (it may wait for the login shell's environment); `None` for a
+    /// server that sets nothing up.
+    pub(crate) fn roots(&self) -> Option<Roots> {
+        Some(self.place.as_ref()?.roots())
     }
 
     /// `[resume] harness_hooks` is `on`: applied after everything asked before, unless it was the last thing done.

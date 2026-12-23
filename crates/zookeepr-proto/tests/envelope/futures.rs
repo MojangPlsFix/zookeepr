@@ -15,6 +15,7 @@ use zookeepr_proto::model::{ProjectView, TerminalRec};
 use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, TerminalInfo, decode_daemon_msg};
 use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
+use zookeepr_proto::update::{AgentUpdated, AgentVersions};
 use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
 use zookeepr_proto::worktree::WorktreeRemoved;
 
@@ -201,6 +202,17 @@ fn table() -> Vec<Message> {
         ),
         message::<UsageRefresh>(json!({"provider":"claude"}), &[("Provider", "/provider")]),
         message::<CloseReason>(json!({"reason":"lost"}), &[("CloseReason", "/reason")]),
+        message::<AgentVersions>(
+            json!({"harnesses":[{"harness":"x","name":"X","state":"newer"}],"check":true}),
+            &[("VersionState", "/harnesses/0/state")],
+        ),
+        message::<AgentUpdated>(
+            json!({"results":[{"harness":"x","name":"X","outcome":"failed","error":{"code":"busy","message":"m"}}]}),
+            &[
+                ("UpdateOutcome", "/results/0/outcome"),
+                ("ErrorCode", "/results/0/error/code"),
+            ],
+        ),
         message::<Settings>(
             json!({"agents":{"codex_no_daemon":"auto"}}),
             &[("AutoBool", "/agents/codex_no_daemon")],

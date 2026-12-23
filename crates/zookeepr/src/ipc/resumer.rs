@@ -60,6 +60,9 @@ const EXIT_GRACE: Duration = Duration::from_secs(2);
 /// How often it looks.
 const EXIT_POLL: Duration = Duration::from_millis(50);
 
+/// How often a terminal waiting to come back looks whether its harness's update is done.
+const UPDATE_POLL_MS: u64 = 1_000;
+
 /// The system facts of resume decisions.
 struct Real<'a> {
     terminals: &'a Terminals,
@@ -334,6 +337,17 @@ impl Resumer {
                 return;
             }
         };
+        let _starting = match respawn.harness().map(|harness| shared.updates.gate.start(harness)) {
+            // No failed attempt: it comes back once the update is done.
+            Some(Err(_)) => {
+                let lane = if respawn.is_agent() { Lane::Agent } else { Lane::Shell };
+                tracing::debug!(terminal = %id, "a resume waits for its harness's update");
+                self.change(|sched| sched.postpone(id, self.clock.mono_ms().saturating_add(UPDATE_POLL_MS), lane));
+                return;
+            }
+            Some(Ok(starting)) => Some(starting),
+            None => None,
+        };
         let (started, lane) = self.launch(shared, &rec, respawn, &|_| Ok(()));
         match started {
             Ok(_) => {}
@@ -415,7 +429,7 @@ impl Resumer {
     /// `terminal.resume`: starts agent `id` now through its harness's resume argv (its queue place or backoff timer
     /// is dropped, and earlier failed attempts no longer count). `not_an_agent` for a shell or a command, `conflict`
     /// while it runs or while another Codex pane of its worktree holds the guess it would make,
-    /// `worktree_not_found` when its worktree is gone. A failed launch is a failed attempt like any other: recorded,
+    /// `worktree_not_found` when its worktree is gone, `busy` while its harness is being updated. A failed launch is a failed attempt like any other: recorded,
     /// and retried after its backoff.
     pub(crate) fn resume_one(&self, shared: &Shared, id: &TerminalId) -> Result<TerminalInfo, ErrorBody> {
         let _round = lock(&self.launching);
@@ -467,6 +481,10 @@ impl Resumer {
             _ => Ok(()),
         };
         vet(&respawn)?;
+        let _starting = respawn
+            .harness()
+            .map(|harness| shared.updates.gate.start(harness))
+            .transpose()?;
         self.change(|sched| sched.cancel(id));
         rec.retry = None;
         let (started, _) = self.launch(shared, &rec, respawn, &vet);

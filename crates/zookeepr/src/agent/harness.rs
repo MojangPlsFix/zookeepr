@@ -10,6 +10,7 @@ use zookeepr_proto::handshake::HarnessDescriptor;
 use zookeepr_proto::skill::SkillTarget;
 
 use super::hooks::Roots;
+use super::update::version::Release;
 
 mod claude;
 mod codex;
@@ -87,6 +88,43 @@ pub struct Transcript {
     pub file: fn(dir: &Path, cwd: &str, id: &str) -> Option<PathBuf>,
 }
 
+/// What a harness's updates depend on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Setup<'a> {
+    /// The program's file with every link resolved (Windows: the entry script behind an npm shim).
+    pub file: &'a str,
+    /// The installed version, when it could be read.
+    pub version: Option<&'a Release>,
+    /// The text of [`Updates::settings`]' file, when it is there.
+    pub settings: Option<&'a str>,
+}
+
+impl Setup<'_> {
+    /// Whether an npm-style package manager installed it: its updater then takes the version from the npm registry.
+    pub fn from_npm(&self) -> bool {
+        self.file.split(['/', '\\']).any(|part| part == "node_modules")
+    }
+}
+
+/// Where the newest version is published: a fixed HTTPS address that answers with the version as text, or as the
+/// string `field` of a JSON object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Published {
+    pub url: &'static str,
+    pub field: Option<&'static str>,
+}
+
+/// How a harness is updated (User decisions 2026-12-22; sources in `docs/research/agents.md` §Updates).
+#[derive(Clone, Copy, Debug)]
+pub struct Updates {
+    /// The source its own updater takes the version from, so nothing is offered that the updater does not install.
+    pub source: fn(&Setup<'_>) -> Published,
+    /// The harness's settings file, when [`Updates::source`] depends on it (a release channel). Only read.
+    pub settings: Option<fn(&Roots) -> PathBuf>,
+    /// Its updater's arguments.
+    pub argv: &'static [&'static str],
+}
+
 /// Everything zookeepr knows about one harness: plain data and functions. How it takes a pasted image is in each
 /// file's doc: every one takes the file's path, so the app pastes a path for any program (DECISIONS "Image paste
 /// per harness").
@@ -130,6 +168,9 @@ pub struct Spec {
     pub operand_commands: &'static [&'static str],
     /// Whether it attaches a prompt that starts with `@` as a file, even after `--`.
     pub at_prompt_is_file: bool,
+    /// Its version check and updater; `None`: neither is offered. The installed version is the first `x.y.z` its
+    /// `--version` prints.
+    pub updates: Option<Updates>,
 }
 
 /// Ends the options before the prompt, so no prompt is read as an option, nor as a Codex or omp subcommand (clap

@@ -8,7 +8,8 @@
 //! ```json
 //! {"claude": [{"status": 200, "body": {"five_hour": {"utilization": 42}}},
 //!             {"status": 429, "retry_after": "120"}],
-//!  "codex":  [{"status": 401}, {"hang": true}, {"echo": true}]}
+//!  "codex":  [{"status": 401}, {"hang": true}, {"echo": true}],
+//!  "published": {"https://pi.dev/api/latest-version": [{"body": {"version": "1.11.0"}}]}}
 //! ```
 //!
 //! `body` is sent as is when it is a string, else as its JSON text; `echo` answers 200 with the request's headers as
@@ -46,6 +47,9 @@ struct Script {
     claude: Vec<Reply>,
     #[serde(default)]
     codex: Vec<Reply>,
+    /// By address: what the harnesses' publishers answer.
+    #[serde(default)]
+    published: BTreeMap<String, Vec<Reply>>,
 }
 
 /// One scripted answer.
@@ -75,6 +79,7 @@ impl Script {
         let replies = match endpoint {
             Endpoint::ClaudeUsage => &self.claude,
             Endpoint::CodexUsage => &self.codex,
+            Endpoint::Published(url) => self.published.get(url)?,
         };
         replies.get(n).or_else(|| replies.last())
     }

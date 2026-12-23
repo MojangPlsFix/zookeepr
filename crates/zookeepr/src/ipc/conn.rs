@@ -20,6 +20,7 @@ use zookeepr_proto::model::ProjectView;
 use zookeepr_proto::msg::{EventBody, Response, ResumedAll, TERMINAL_LIST};
 
 use super::agent_ops;
+use super::agent_update;
 use super::agent_verbs;
 use super::fs_list;
 use super::hub::{ClientId, Work};
@@ -418,6 +419,7 @@ fn perform(
             shared.terminals.viewed(&view);
             shared.git.view_changed(shared);
             shared.usage_view_changed();
+            shared.agents_viewed();
             reply(queue, done(request))
         }
         Action::Activate { id: request, target } => {
@@ -486,6 +488,9 @@ fn perform(
         }),
         Action::Setup { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.perform_setup(op))
+        }),
+        Action::Versions { id: request, params } => offload((id, request), queue, shared, work, move |shared| {
+            result(request, agent_update::versions(shared, &params))
         }),
         Action::Usage { id: request, op } => shared.usage_op((id, request), op, queue),
         Action::Errors { id: request, op } => offload((id, request), queue, shared, work, move |shared| {

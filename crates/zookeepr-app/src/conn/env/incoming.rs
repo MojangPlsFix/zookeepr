@@ -7,7 +7,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
 use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
-use zookeepr_proto::model::{ProjectView, StatusView, TermState, Worktree};
+use zookeepr_proto::model::{ProjectView, TermState, Worktree};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
@@ -120,6 +120,7 @@ impl EnvConn {
         self.ops.clear();
         self.streams.clear();
         self.attaching.clear();
+        self.versions.lost();
         self.state.lost(now);
         let mut updates = vec![
             Update::Lost {
@@ -278,6 +279,7 @@ impl EnvConn {
                         name,
                         message: err.message,
                     }],
+                    Pending::Harness(call) => self.harness_answer(call, Err(err.message)),
                     Pending::Setup(call) => self.setup_answered(call, Err(err.message)),
                     Pending::PutFile { terminal } => vec![Update::FilePut {
                         terminal,
@@ -493,6 +495,7 @@ impl EnvConn {
                     message: e.to_string(),
                 }],
             },
+            Pending::Harness(call) => self.harness_answer(call, Ok(value)),
             Pending::Setup(call) => self.setup_answered(call, Ok(value)),
             Pending::Errors => {
                 let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
@@ -548,45 +551,6 @@ impl EnvConn {
         self.skipped
             .rows("usage reading", readings)
             .is_some_and(|readings| self.usage.set(readings))
-    }
-
-    /// The held statuses whose window ended by `now` (after an [`Update::StatusDue`]): the terminals' glyphs change.
-    pub fn release_statuses(&mut self, now: u64) -> Vec<Update> {
-        let released = self.pace.release(now);
-        self.show_statuses(released)
-    }
-
-    /// Every held status at once: no window paints the glyphs (tray-only).
-    pub fn release_all_statuses(&mut self, now: u64) -> Vec<Update> {
-        let released = self.pace.release_all(now);
-        self.show_statuses(released)
-    }
-
-    fn show_statuses(&mut self, released: Vec<(String, StatusView)>) -> Vec<Update> {
-        let mut shown = false;
-        for (id, view) in released {
-            if let Some(info) = self.terminals.iter_mut().find(|t| t.id.as_str() == id) {
-                info.status = Some(view);
-                shown = true;
-            }
-        }
-        if shown { vec![Update::Terminals] } else { Vec::new() }
-    }
-
-    /// Terminal `id`'s latest status, held or shown: what the agent says now. The terminals' records show the
-    /// paced one (AC-STAT-13), which may still be the status before it.
-    pub fn status_now(&self, id: &str) -> Option<&StatusView> {
-        self.pace.held(id).or_else(|| {
-            self.terminals
-                .iter()
-                .find(|t| t.id.as_str() == id)
-                .and_then(|t| t.status.as_ref())
-        })
-    }
-
-    /// When the earliest held status is due (ms), if one is held.
-    pub fn next_status_due(&self) -> Option<u64> {
-        self.pace.next_due()
     }
 
     fn on_event(&mut self, body: EventBody, now: u64) -> Vec<Update> {

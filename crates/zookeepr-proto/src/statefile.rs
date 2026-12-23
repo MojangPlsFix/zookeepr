@@ -51,6 +51,8 @@ state_files! {
     Setup = 1,
     /// `<run>/h-<key>.json`: a PTY holder's token (core).
     Holder = 1,
+    /// `agent-versions.json`: what the harnesses' publishers answered last (core).
+    AgentVersions = 1,
     /// `ui.json`: the app's view state.
     Ui = 1,
     /// `envs/<env>.json`: the app's last snapshot of an environment.

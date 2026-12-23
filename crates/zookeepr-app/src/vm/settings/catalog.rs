@@ -156,6 +156,11 @@ pub const SECTIONS: [Section; 6] = [
                 "Codex without its daemon",
                 "Runs Codex on its own. Automatic does so where Codex can.",
             ),
+            entry(
+                "agents.check_updates",
+                "Look for new agent versions",
+                "Asks the makers of your agents, at most once a day, whether a newer version exists.",
+            ),
         ],
     },
     Section {

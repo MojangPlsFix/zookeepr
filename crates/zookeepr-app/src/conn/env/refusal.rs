@@ -9,9 +9,11 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
+use super::harnesses::HarnessCall;
 use super::{
     EVENTS_SUBSCRIBE, FS_COMPLETE, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, Pending, TERMINAL_UPDATE,
     Update, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_UPDATE,
@@ -74,6 +76,8 @@ fn method(pending: &Pending) -> &'static str {
         Pending::Hide { .. } => WORKTREE_HIDE,
         Pending::CoreStatus => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
+        Pending::Harness(HarnessCall::Versions) => AGENT_VERSIONS,
+        Pending::Harness(HarnessCall::Update(_)) => AGENT_UPDATE,
         Pending::Setup(SetupCall::Status) => SETUP_STATUS,
         Pending::Setup(SetupCall::Install(_)) => SETUP_INSTALL,
         Pending::Setup(SetupCall::Remove(_)) => SETUP_REMOVE,
@@ -95,6 +99,7 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::CloseCheck { .. }
         | Pending::RemovalCheck(_)
         | Pending::CoreStatus
+        | Pending::Harness(HarnessCall::Versions)
         | Pending::Setup(SetupCall::Status | SetupCall::Answer { .. })
         | Pending::Errors => true,
         Pending::Fire(method) => action(method).is_none(),

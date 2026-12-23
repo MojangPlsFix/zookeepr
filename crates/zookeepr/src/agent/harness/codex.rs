@@ -6,7 +6,7 @@ use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
 
-use super::{Hook, Options, Spec, Start, Unrecorded, Version, words};
+use super::{Hook, Options, Published, Setup, Spec, Start, Unrecorded, Updates, Version, words};
 use crate::agent::hooks::Roots;
 
 pub(super) const SPEC: Spec = Spec {
@@ -29,7 +29,28 @@ pub(super) const SPEC: Spec = Spec {
     shared_daemon: true,
     operand_commands: &[],
     at_prompt_is_file: false,
+    updates: Some(Updates {
+        source: published,
+        settings: None,
+        argv: &["update"],
+    }),
 };
+
+/// `codex update` runs the package manager that installed it, or the standalone installer, which takes the release
+/// its own channel file names.
+fn published(setup: &Setup<'_>) -> Published {
+    if setup.from_npm() {
+        Published {
+            url: "https://registry.npmjs.org/@openai/codex/latest",
+            field: Some("version"),
+        }
+    } else {
+        Published {
+            url: "https://releases.openai.com/codex/channels/latest",
+            field: Some("tag_name"),
+        }
+    }
+}
 
 fn launch(start: Start<'_>, opts: &Options<'_>) -> Vec<String> {
     let mut args = if opts.codex_no_daemon {

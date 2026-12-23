@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use zookeepr_proto::skill::SkillTarget;
 
-use super::{Hook, Options, Spec, Start, Transcript, Unrecorded, Version, words};
+use super::{Hook, Options, Published, Setup, Spec, Start, Transcript, Unrecorded, Updates, Version, words};
 use crate::agent::hooks::Roots;
 
 /// `--settings <json>`: the M4 statusline injection slot (D48).
@@ -70,7 +70,35 @@ pub(super) const SPEC: Spec = Spec {
         "upgrade",
     ],
     at_prompt_is_file: false,
+    updates: Some(Updates {
+        source: published,
+        settings: Some(|roots| config_dir(roots).join("settings.json")),
+        argv: &["update"],
+    }),
 };
+
+/// `claude update` follows `autoUpdatesChannel` (default `latest`): the native installer from its own release server,
+/// an npm install from the package's dist-tags.
+fn published(setup: &Setup<'_>) -> Published {
+    let stable = setup
+        .settings
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .is_some_and(|settings| settings["autoUpdatesChannel"] == "stable");
+    if setup.from_npm() {
+        return Published {
+            url: "https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags",
+            field: Some(if stable { "stable" } else { "latest" }),
+        };
+    }
+    Published {
+        url: if stable {
+            "https://downloads.claude.ai/claude-code-releases/stable"
+        } else {
+            "https://downloads.claude.ai/claude-code-releases/latest"
+        },
+        field: None,
+    }
+}
 
 fn launch(start: Start<'_>, opts: &Options<'_>) -> Vec<String> {
     let mut args = match start {

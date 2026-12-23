@@ -227,6 +227,34 @@ fn non_utf8_names_pass_through() {
     assert_eq!(env[0], (key, OsString::from("v")));
 }
 
+/// A harness's updater runs for the user, in no terminal: the same `PATH`, and nothing that names a tab.
+#[test]
+fn a_tool_outside_a_terminal_carries_no_terminal() {
+    let base = [
+        ("HOME", "/home/u"),
+        ("PATH", "/usr/bin"),
+        ("TERM", "xterm"),
+        ("TMUX", "x"),
+        ("ZOOKEEPR_SOCKET", "/outer.sock"),
+        ("ZOOKEEPR_TERMINAL_ID", "t_1"),
+    ];
+    let env = spawn::tool_env(vars(&base), Os::Unix, Path::new("/zk/bin"));
+    let mut names: Vec<_> = env
+        .iter()
+        .map(|(key, value)| format!("{}={}", key.to_string_lossy(), value.to_string_lossy()))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "HOME=/home/u",
+            "PATH=/zk/bin:/usr/bin",
+            "TERM=dumb",
+            "ZOOKEEPR_BIN_DIR=/zk/bin"
+        ]
+    );
+}
+
 #[test]
 fn stripped_names() {
     for name in [
