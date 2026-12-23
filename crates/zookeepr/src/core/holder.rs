@@ -60,6 +60,15 @@ impl Tail {
         let (a, b) = self.bytes.as_slices();
         [a, b].concat()
     }
+
+    /// Appends the `len` bytes from output position `from` on, which are kept, to `out`.
+    pub fn copy(&self, from: u64, len: usize, out: &mut Vec<u8>) {
+        let from = usize::try_from(from - self.start).unwrap_or(usize::MAX);
+        let to = from + len;
+        let (a, b) = self.bytes.as_slices();
+        out.extend_from_slice(&a[from.min(a.len())..to.min(a.len())]);
+        out.extend_from_slice(&b[from.saturating_sub(a.len())..to.saturating_sub(a.len())]);
+    }
 }
 
 /// What a holder remembers of a controller that left: a handover only once its screens were stored.

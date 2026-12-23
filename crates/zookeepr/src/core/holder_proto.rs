@@ -42,6 +42,9 @@ pub const SCREEN: u8 = 8;
 pub const DONE: u8 = 9;
 /// An older build: take no new terminals, exit once the last one is released.
 pub const DRAIN: u8 = 10;
+/// The core is done with this much of terminal `id`'s output (u32 LE, counted by [`cost`]): the holder keeps what it sent
+/// and got no credit for below [`Hello::window`].
+pub const CREDIT: u8 = 11;
 // holder → core
 /// [`Welcome`], then a `TAIL` (and a `SCREEN` when [`Held::screen`]) per held terminal.
 pub const WELCOME: u8 = 101;
@@ -80,13 +83,24 @@ impl Frame {
     }
 }
 
-/// The bytes of one frame.
-pub fn frame(kind: u8, id: u32, payload: &[u8]) -> Vec<u8> {
-    let len = u32::try_from(payload.len()).unwrap_or(u32::MAX);
-    let mut out = Vec::with_capacity(HEADER + payload.len());
+/// What an `output` frame with `len` bytes takes of the window: at least 1 KiB, so the window also bounds how many frames
+/// are under way.
+pub fn cost(len: usize) -> usize {
+    len.max(1 << 10)
+}
+
+/// Appends the header of a frame whose payload has `len` bytes.
+pub fn header(kind: u8, id: u32, len: usize, out: &mut Vec<u8>) {
+    out.reserve(HEADER + len);
     out.push(kind);
     out.extend_from_slice(&id.to_le_bytes());
-    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(len).unwrap_or(u32::MAX).to_le_bytes());
+}
+
+/// The bytes of one frame.
+pub fn frame(kind: u8, id: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    header(kind, id, payload.len(), &mut out);
     out.extend_from_slice(payload);
     out
 }
@@ -137,6 +151,10 @@ pub struct Hello {
     /// The core's build (`<ver>+<hash8>`), for the holder's log.
     #[serde(default)]
     pub build: String,
+    /// How much output of one terminal the core takes before it gives `credit` for it, so that a terminal it is slow
+    /// with never holds up the socket the others share. None: a core that gives no credit; it is sent everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
 }
 
 /// `spawn`: what to start. OS strings travel as their bytes ([`crate::pty::os_bytes`]).

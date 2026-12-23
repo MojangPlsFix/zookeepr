@@ -9,7 +9,7 @@ use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::Duration;
 
-use super::{CHANNEL, Held, Holders, Link, Msg, Slot, lock, spawn_thread};
+use super::{CHANNEL, Held, Holders, Link, Msg, Slot, WINDOW, lock, spawn_thread};
 use crate::core::holder_proto as proto;
 use crate::pty::{self, Exit, Size, Spawn};
 
@@ -174,6 +174,7 @@ impl Remote {
             // A panic of `output` (a hook) leaves nobody to parse this program: it is ended, as a local PTY whose
             // reader panicked, and only its end is delivered from then on.
             let mut parsing = true;
+            let mut done_with = 0;
             for msg in delivery.into_iter().flatten() {
                 match msg {
                     Msg::Output(bytes) => {
@@ -181,6 +182,11 @@ impl Remote {
                         if parsing && panic::catch_unwind(AssertUnwindSafe(|| output(&bytes))).is_err() {
                             parsing = false;
                             let _ = delivering.send(&proto::frame(proto::KILL, id, &[]));
+                        }
+                        done_with += proto::cost(bytes.len()) as u32;
+                        if done_with >= WINDOW / 4 {
+                            let _ = delivering.send(&proto::frame(proto::CREDIT, id, &done_with.to_le_bytes()));
+                            done_with = 0;
                         }
                     }
                     Msg::Barrier(ack) => {

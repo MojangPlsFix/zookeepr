@@ -41,6 +41,11 @@ pub fn sys_try_clone(stream: &Stream) -> io::Result<Stream> {
     stream.try_clone()
 }
 
+/// Lets at most about `bytes` wait in the kernel for the peer to read them.
+pub fn sys_send_buffer(stream: &Stream, bytes: usize) -> io::Result<()> {
+    Ok(rustix::net::sockopt::set_socket_send_buffer_size(stream, bytes)?)
+}
+
 /// Shuts both directions down: a writer blocked on a full socket buffer and a reader blocked in `read` wake up.
 pub fn sys_shutdown(stream: &Stream) -> io::Result<()> {
     stream.shutdown(Shutdown::Both)

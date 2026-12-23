@@ -1,8 +1,9 @@
 //! `zookeepr core holder <key>`: the PTY holder process. It spawns, pumps, resizes, hangs up and reaps; it never
-//! parses output or decides policy. Every terminal's output lands in its tail ([`Tail`]), and while a controller is
-//! connected (and not leaving) also in that controller's outbox, whose writer thread is the only one to touch its
-//! socket: a core that stops reading only makes the readers wait once [`OUT_LIMIT`] bytes are queued, never anyone
-//! holding the state lock. Between controllers output goes to the tails alone.
+//! parses output or decides policy. Every terminal's output lands in its tail, and while a controller is connected
+//! (and not leaving) that controller's writer thread sends it from there, the terminals in turn (`out`,
+//! [`crate::core::holder_lane`]); no other thread touches its socket. A core that stops reading only makes each
+//! terminal's own reader wait once it is too far behind, never anyone holding the state lock. Between controllers output
+//! goes to the tails alone.
 //!
 //! A `hello` with the token of the holder's record claims the controller role (the previous controller is cut
 //! off). A handover `goodbye` seals the controller's output with `bye`; the screens that follow are kept for the
@@ -21,7 +22,7 @@
 //! Derived from herdr-core crates/herdr-core/src/holder.rs, Apache-2.0; modified: no core supervision (the clients
 //! autostart cores), a token, the terminal's name, screens kept in memory, the PTY layer of `crate::pty`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
@@ -31,14 +32,18 @@ use std::time::{Duration, Instant};
 
 use super::super::daemon::{JOB_HOOK, hook};
 use super::super::platform::{self, Stream};
-use crate::core::holder::{self as rules, Tail};
+use crate::core::holder as rules;
 use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
 use crate::pty::{self, Exit, Pty, Size, Spawn};
 
+mod out;
 mod reach;
 
-/// Output queued for a controller before the readers wait for it to catch up.
-const OUT_LIMIT: usize = 4 << 20;
+use out::{Flow, Next, Outbox};
+
+/// What may wait in the socket, about two turns ([`crate::core::holder_lane::TURN_BYTES`]): the terminals share it in
+/// order, so what is in it delays whatever comes after.
+const SOCKET_QUEUE: usize = 32 << 10;
 /// How long a stopping holder waits for its programs after the hangup (their kill follows at `pty::KILL_GRACE`).
 const STOP_GRACE: Duration = Duration::from_millis(1500);
 /// How long a `bye` may take to reach a stopping holder's controller.
@@ -55,7 +60,8 @@ struct Term {
     pty: Option<Pty>,
     input: Option<Sender<Vec<u8>>>,
     size: Size,
-    tail: Tail,
+    /// Its output: the tail and the way to the controller.
+    flow: Arc<Flow>,
     exit: Option<Exit>,
     /// The handed-over screen, until the next welcome.
     screen: Option<Screen>,
@@ -65,87 +71,6 @@ struct Term {
     generation: u64,
     /// It started after its controller was gone: nobody knows it. Killed, and forgotten once it ended.
     orphan: bool,
-}
-
-/// The frames on their way to one controller.
-#[derive(Default)]
-struct Outbox {
-    state: Mutex<Out>,
-    changed: Condvar,
-}
-
-#[derive(Default)]
-struct Out {
-    frames: VecDeque<Vec<u8>>,
-    bytes: usize,
-    closed: bool,
-}
-
-impl Outbox {
-    fn lock(&self) -> MutexGuard<'_, Out> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Queues `frame` (never blocks); dropped once closed.
-    fn push(&self, frame: Vec<u8>) {
-        let mut out = self.lock();
-        if !out.closed {
-            out.bytes += frame.len();
-            out.frames.push_back(frame);
-            self.changed.notify_all();
-        }
-    }
-
-    /// The next frame to write; `None` once closed.
-    fn pop(&self) -> Option<Vec<u8>> {
-        let mut out = self.lock();
-        loop {
-            if out.closed {
-                return None;
-            }
-            if let Some(frame) = out.frames.pop_front() {
-                return Some(frame);
-            }
-            out = self.changed.wait(out).unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    /// A popped frame of `len` bytes was written.
-    fn written(&self, len: usize) {
-        let mut out = self.lock();
-        out.bytes = out.bytes.saturating_sub(len);
-        self.changed.notify_all();
-    }
-
-    /// Waits while more than `limit` bytes are queued (a slow controller holds its readers back).
-    fn wait_room(&self, limit: usize) {
-        let mut out = self.lock();
-        while !out.closed && out.bytes > limit {
-            out = self.changed.wait(out).unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    /// Waits until everything queued was written, at most until `deadline`; returns whether it was.
-    fn drained(&self, deadline: Instant) -> bool {
-        let mut out = self.lock();
-        while !out.closed && out.bytes > 0 {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return false;
-            }
-            out = self
-                .changed
-                .wait_timeout(out, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-        out.bytes == 0
-    }
-
-    fn close(&self) {
-        self.lock().closed = true;
-        self.changed.notify_all();
-    }
 }
 
 /// The connected controller.
@@ -352,16 +277,18 @@ impl Holder {
         if hello.version != proto::VERSION {
             return self.mismatch(&mut stream, &hello);
         }
-        let Some((generation, out)) = self.claim(&stream, &hello.build)? else {
+        let Some((generation, out)) = self.claim(&stream, &hello)? else {
             return Ok(());
         };
-        let writer = platform::sys_try_clone(&stream)?;
-        let (holder, out_w) = (Arc::clone(self), Arc::clone(&out));
-        thread::Builder::new()
-            .name("zk-hold-out".to_owned())
-            .stack_size(THREAD_STACK)
-            .spawn(move || holder.write_out(generation, writer, &out_w))?;
-        let result = self.commands(&mut stream, generation);
+        let holder = Arc::clone(self);
+        let writing = platform::sys_try_clone(&stream).and_then(|writer| {
+            platform::sys_send_buffer(&writer, SOCKET_QUEUE)?;
+            thread::Builder::new()
+                .name("zk-hold-out".to_owned())
+                .stack_size(THREAD_STACK)
+                .spawn(move || holder.write_out(generation, writer, &out))
+        });
+        let result = writing.and_then(|_| self.commands(&mut stream, generation));
         self.left(generation);
         result
     }
@@ -405,7 +332,8 @@ impl Holder {
 
     /// Makes the connection the controller: the previous one is cut off and remembered as crashed unless its
     /// screens were stored. Its outbox starts with the welcome, the tails and the kept screens.
-    fn claim(&self, stream: &Stream, build: &str) -> io::Result<Option<(u64, Arc<Outbox>)>> {
+    fn claim(&self, stream: &Stream, hello: &proto::Hello) -> io::Result<Option<(u64, Arc<Outbox>)>> {
+        let stream = platform::sys_try_clone(stream)?;
         let mut st = self.lock();
         if st.stopping {
             return Ok(None);
@@ -418,31 +346,36 @@ impl Holder {
         st.seen = true;
         st.foreign = false;
         self.changed.notify_all();
-        let mut ids: Vec<u32> = st
-            .terms
-            .iter()
-            .filter(|(_, t)| t.pid != 0 && !t.orphan)
-            .map(|(id, _)| *id)
-            .collect();
-        ids.sort_unstable();
-        let out = Arc::new(Outbox::default());
-        let held = ids
-            .iter()
-            .map(|id| {
-                let t = &st.terms[id];
-                proto::Held {
-                    id: *id,
-                    name: t.name.clone(),
-                    pid: t.pid,
-                    cols: t.size.cols,
-                    rows: t.size.rows,
-                    exit: t.exit.map(exit_msg),
-                    raw_offset: t.tail.start(),
-                    saved_offset: t.saved,
-                    screen: t.screen.is_some(),
-                }
-            })
-            .collect();
+        let out = Arc::new(Outbox::new(hello));
+        let mut listed: Vec<(&u32, &mut Term)> = Vec::new();
+        for (id, t) in &mut st.terms {
+            if t.pid != 0 && !t.orphan {
+                listed.push((id, t));
+            } else {
+                t.flow.close();
+            }
+        }
+        listed.sort_unstable_by_key(|(id, _)| **id);
+        let mut held = Vec::with_capacity(listed.len());
+        let mut frames = Vec::with_capacity(listed.len());
+        for (id, t) in listed {
+            let (raw_offset, tail) = t.flow.open(&out, t.exit.is_some());
+            frames.push(proto::frame(proto::TAIL, *id, &tail));
+            let screen = t.screen.take();
+            held.push(proto::Held {
+                id: *id,
+                name: t.name.clone(),
+                pid: t.pid,
+                cols: t.size.cols,
+                rows: t.size.rows,
+                exit: t.exit.map(exit_msg),
+                raw_offset,
+                saved_offset: t.saved,
+                screen: screen.is_some(),
+            });
+            frames.extend(screen.map(|screen| proto::frame(proto::SCREEN, *id, &screen.encode())));
+        }
+        let terminals = held.len();
         let welcome = proto::Welcome {
             version: proto::VERSION,
             build: crate::ipc::launch::own_build().to_owned(),
@@ -454,38 +387,40 @@ impl Holder {
             next_id: st.next_id,
         };
         out.push(proto::json(proto::WELCOME, 0, &welcome));
-        for id in &ids {
-            let Some(t) = st.terms.get_mut(id) else { continue };
-            out.push(proto::frame(proto::TAIL, *id, &t.tail.to_vec()));
-            if let Some(screen) = t.screen.take() {
-                out.push(proto::frame(proto::SCREEN, *id, &screen.encode()));
-            }
+        for frame in frames {
+            out.push(frame);
         }
         eprintln!(
-            "zookeepr core holder: controller {} ({build}) took over {} terminals",
-            st.generation,
-            ids.len()
+            "zookeepr core holder: controller {} ({}) took over {terminals} terminals",
+            st.generation, hello.build
         );
         let generation = st.generation;
         st.ctl = Some(Ctl {
             generation,
             out: Arc::clone(&out),
-            stream: platform::sys_try_clone(stream)?,
+            stream,
             leaving: false,
             stored: false,
         });
         Ok(Some((generation, out)))
     }
 
-    fn write_out(&self, generation: u64, mut stream: Stream, out: &Outbox) {
-        while let Some(frame) = out.pop() {
-            if stream.write_all(&frame).is_err() {
+    fn write_out(&self, generation: u64, mut stream: Stream, out: &Arc<Outbox>) {
+        let mut turn = Vec::new();
+        while let Some(next) = out.next() {
+            let written = match next {
+                Next::Frame(frame) => stream.write_all(&frame),
+                Next::Turn(flow) => {
+                    flow.turn(out, &mut turn);
+                    stream.write_all(&turn)
+                }
+            };
+            if written.is_err() {
                 out.close();
                 let _ = platform::sys_shutdown(&stream);
                 self.left(generation);
                 return;
             }
-            out.written(frame.len());
         }
     }
 
@@ -496,6 +431,9 @@ impl Holder {
             && let Some(ctl) = st.ctl.take()
         {
             ctl.cut();
+            for t in st.terms.values() {
+                t.flow.close();
+            }
             st.previous = rules::left(ctl.stored);
             eprintln!("zookeepr core holder: controller {generation} left ({:?})", st.previous);
             Self::release_ended(&mut st);
@@ -525,6 +463,12 @@ impl Holder {
                         let _ = input.send(frame.payload);
                     }
                 }
+                proto::CREDIT => {
+                    let flow = self.lock().terms.get(&frame.id).map(|t| Arc::clone(&t.flow));
+                    if let (Some(flow), Some(done)) = (flow, frame.payload.first_chunk()) {
+                        flow.credit(u32::from_le_bytes(*done) as usize);
+                    }
+                }
                 proto::RESIZE => {
                     let size: proto::Size = frame.parse()?;
                     if let Some(t) = self.lock().terms.get_mut(&frame.id) {
@@ -551,9 +495,14 @@ impl Holder {
                 proto::RELEASE => {
                     let mut st = self.lock();
                     // Dropping the PTY hangs up whatever still holds the terminal.
-                    st.terms.remove(&frame.id);
+                    let gone = st.terms.remove(&frame.id);
+                    if let Some(t) = &gone {
+                        t.flow.close();
+                    }
                     eprintln!("zookeepr core holder: terminal {} released", frame.id);
                     self.exit_if_done(&st);
+                    drop(st);
+                    drop(gone);
                 }
                 proto::DRAIN => {
                     let mut st = self.lock();
@@ -585,7 +534,7 @@ impl Holder {
         };
         ctl.leaving = true;
         for t in terms.values_mut() {
-            t.saved = t.tail.end();
+            t.saved = t.flow.seal();
             t.screen = None;
         }
         ctl.out.push(proto::frame(proto::BYE, 0, &[]));
@@ -634,6 +583,11 @@ impl Holder {
                 .0;
         }
         let out = generation.and_then(|generation| Self::outbox(&st, generation));
+        if out.is_some() {
+            for t in st.terms.values() {
+                t.flow.seal();
+            }
+        }
         drop(st);
         if let Some(out) = out {
             out.push(proto::frame(proto::BYE, 0, &[]));
@@ -650,7 +604,7 @@ impl Holder {
                 out.push(msg.frame(kind, id));
             }
         };
-        {
+        let flow = {
             let mut st = self.lock();
             if let Some(t) = st.terms.get(&id) {
                 let again = rules::spawned_again(t.name == spec.name, t.generation == generation, t.pid);
@@ -676,7 +630,12 @@ impl Holder {
                 cols: spec.cols,
                 rows: spec.rows,
             };
-            // In place before the program starts: its first output and a quick exit find it.
+            let taker = st
+                .ctl
+                .as_ref()
+                .filter(|ctl| ctl.generation == generation && !ctl.leaving);
+            let flow = Flow::new(id, taker.map(|ctl| Arc::clone(&ctl.out)));
+            // In place before the program starts: a quick exit finds it.
             st.next_id = st.next_id.max(id.saturating_add(1));
             st.terms.insert(
                 id,
@@ -686,7 +645,7 @@ impl Holder {
                     pty: None,
                     input: None,
                     size,
-                    tail: Tail::default(),
+                    flow: Arc::clone(&flow),
                     exit: None,
                     screen: None,
                     saved: 0,
@@ -694,7 +653,8 @@ impl Holder {
                     orphan: false,
                 },
             );
-        }
+            flow
+        };
         let pty_spec = Spawn {
             argv: spec.argv.into_iter().map(pty::os_string).collect(),
             cwd: PathBuf::from(pty::os_string(spec.cwd)),
@@ -709,10 +669,10 @@ impl Holder {
             },
         };
         let (input, queued) = mpsc::channel::<Vec<u8>>();
-        let (out_h, exit_h) = (Arc::clone(self), Arc::clone(self));
+        let exit_h = Arc::clone(self);
         let started = Pty::spawn(
             &pty_spec,
-            move |bytes: &[u8]| out_h.output(id, bytes),
+            move |bytes: &[u8]| flow.output(bytes),
             move |exit| exit_h.exited(id, exit),
             Acked {
                 holder: Arc::clone(self),
@@ -770,33 +730,11 @@ impl Holder {
         Ok(())
     }
 
-    /// A chunk of terminal `id`'s output (its PTY reader thread).
-    fn output(&self, id: u32, bytes: &[u8]) {
-        let out = {
-            let mut st = self.lock();
-            let State { terms, ctl, .. } = &mut *st;
-            let Some(t) = terms.get_mut(&id) else {
-                return;
-            };
-            t.tail.push(bytes);
-            match ctl.as_ref().filter(|ctl| !ctl.leaving) {
-                Some(ctl) if t.exit.is_none() => {
-                    ctl.out.push(proto::frame(proto::OUTPUT, id, bytes));
-                    Some(Arc::clone(&ctl.out))
-                }
-                _ => None,
-            }
-        };
-        if let Some(out) = out {
-            out.wait_room(OUT_LIMIT);
-        }
-    }
-
     /// Terminal `id`'s program ended (its PTY waiter thread, after the last output).
     fn exited(&self, id: u32, exit: Exit) {
         let mut st = self.lock();
         let released = rules::released_on_exit(st.foreign, st.ctl.is_some());
-        let State { terms, ctl, .. } = &mut *st;
+        let terms = &mut st.terms;
         let Some(t) = terms.get_mut(&id) else {
             self.changed.notify_all();
             return;
@@ -812,9 +750,7 @@ impl Holder {
             drop(gone);
             return;
         }
-        if let Some(ctl) = ctl.as_ref().filter(|ctl| !ctl.leaving) {
-            ctl.out.push(proto::json(proto::EXITED, id, &exit_msg(exit)));
-        }
+        t.flow.end(exit_msg(exit));
         self.changed.notify_all();
     }
 }

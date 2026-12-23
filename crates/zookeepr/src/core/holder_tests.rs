@@ -134,6 +134,14 @@ fn the_tail_survives_a_wrapped_ring() {
     }
     assert_eq!(tail.to_vec(), b"efg");
     assert_eq!(tail.start(), 4);
+    // Any part of it is copied by its output position, across the seam too.
+    for from in 4..=7 {
+        for to in from..=7 {
+            let mut out = b"-".to_vec();
+            tail.copy(from, (to - from) as usize, &mut out);
+            assert_eq!(out[1..], b"abcdefg"[from as usize..to as usize]);
+        }
+    }
 }
 
 #[test]

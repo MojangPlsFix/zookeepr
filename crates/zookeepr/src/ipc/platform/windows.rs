@@ -100,6 +100,11 @@ pub fn sys_try_clone(stream: &Stream) -> io::Result<Stream> {
     Ok(stream.clone())
 }
 
+/// Nothing: Winsock's default (64 KiB) is short enough.
+pub fn sys_send_buffer(_stream: &Stream, _bytes: usize) -> io::Result<()> {
+    Ok(())
+}
+
 /// Shuts both directions down, then cancels whatever `recv`/`send` is pending on the socket: unlike Linux,
 /// Winsock's `shutdown` does not wake a thread blocked in `recv` on it, which then waited for the peer to hang up
 /// (a 2 s drain with idle clients). The cancelled call fails, which the reader and writer treat as the end.
