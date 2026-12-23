@@ -188,6 +188,7 @@ impl TerminalView {
         if key == "escape" && !m.modified() {
             cx.stop_propagation();
             self.close_find(window, cx);
+            self.find_escape = true;
         } else if let Some(toward) = find::step(key, m.shift, m.control || m.alt || m.platform) {
             cx.stop_propagation();
             // Whether there is more to read shows only once the text was looked for.

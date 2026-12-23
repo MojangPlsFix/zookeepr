@@ -402,7 +402,7 @@ impl Terminal {
         }
     }
 
-    fn get<T>(&self, data: GhosttyTerminalData, out: &mut T) -> Result<(), Error> {
+    pub(crate) fn get<T>(&self, data: GhosttyTerminalData, out: &mut T) -> Result<(), Error> {
         // SAFETY: `raw` is live; every caller passes the output type terminal.h documents for `data`.
         check("ghostty_terminal_get", unsafe {
             ghostty_terminal_get(self.raw, data, (out as *mut T).cast())
@@ -528,21 +528,7 @@ impl Terminal {
         // The grid ref stays valid until the next mutation, which `&self` excludes.
         let width = width(&grid)?;
         let text = graphemes(&grid)?.into_iter().filter_map(char::from_u32).collect();
-        let none = GhosttyStyleColor {
-            tag: 0,
-            value: GhosttyStyleColorValue { palette: 0 },
-        };
-        let mut style = GhosttyStyle {
-            fg_color: none,
-            bg_color: none,
-            underline_color: none,
-            flags: 0,
-            reserved: 0,
-        };
-        // SAFETY: `grid` is a valid ref and `style` a valid out pointer.
-        check("ghostty_grid_ref_style", unsafe {
-            ghostty_grid_ref_style(&grid, &mut style)
-        })?;
+        let style = style(&grid)?;
         Ok(Cell {
             text,
             width,
@@ -588,6 +574,26 @@ pub(crate) fn width(grid: &GhosttyGridRef) -> Result<CellWidth, Error> {
     })
 }
 
+/// The style of the cell at `grid`, which must be current.
+pub(crate) fn style(grid: &GhosttyGridRef) -> Result<GhosttyStyle, Error> {
+    let none = GhosttyStyleColor {
+        tag: 0,
+        value: GhosttyStyleColorValue { palette: 0 },
+    };
+    let mut style = GhosttyStyle {
+        fg_color: none,
+        bg_color: none,
+        underline_color: none,
+        flags: 0,
+        reserved: 0,
+    };
+    // SAFETY: `grid` is a valid ref and `style` a valid out pointer.
+    check("ghostty_grid_ref_style", unsafe {
+        ghostty_grid_ref_style(grid, &mut style)
+    })?;
+    Ok(style)
+}
+
 /// The codepoints of the cell at `grid`.
 pub(crate) fn graphemes(grid: &GhosttyGridRef) -> Result<Vec<u32>, Error> {
     let mut buf = vec![0u32; 8];
@@ -604,7 +610,7 @@ pub(crate) fn graphemes(grid: &GhosttyGridRef) -> Result<Vec<u32>, Error> {
     Ok(buf)
 }
 
-fn color(c: GhosttyStyleColor) -> Color {
+pub(crate) fn color(c: GhosttyStyleColor) -> Color {
     match GhosttyStyleColorTag::from(c.tag) {
         // SAFETY: the tag says `palette` is the active union field (style.h).
         GhosttyStyleColorTag_GHOSTTY_STYLE_COLOR_PALETTE => Color::Palette(unsafe { c.value.palette }),

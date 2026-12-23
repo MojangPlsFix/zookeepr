@@ -2,7 +2,8 @@
 //!
 //! Which text is an address, and what a link may open, is the app's to decide; this only reads.
 
-use crate::terminal::{CellWidth, Error, Terminal, check, graphemes, width};
+use crate::render::Attrs;
+use crate::terminal::{CellWidth, Color, Error, Rgb, Terminal, check, color, graphemes, style, width};
 use crate::text::Pos;
 use ghostty_vt_sys::*;
 use std::ptr;
@@ -14,7 +15,8 @@ pub struct LineCell {
     /// Row of the screen and the scrollback together.
     pub y: u32,
     pub width: CellWidth,
-    /// The grapheme cluster; empty for a blank cell and the spacers of wide characters.
+    /// The grapheme cluster as it shows; empty for a blank cell, concealed text (SGR 8) and text that
+    /// cannot be told from its background.
     pub text: String,
 }
 
@@ -42,6 +44,7 @@ impl Terminal {
         while last - at.1 < rows && self.row_flag(last, WRAP)? {
             last += 1;
         }
+        let colors = self.shown_colors()?;
         let mut line = Line {
             cells: Vec::new(),
             at: 0,
@@ -53,7 +56,11 @@ impl Terminal {
                 };
                 let width = width(&grid)?;
                 if matches!(width, CellWidth::Narrow | CellWidth::Wide) {
-                    let text = graphemes(&grid)?.into_iter().filter_map(char::from_u32).collect();
+                    let text = if colors.hide(&style(&grid)?) {
+                        String::new()
+                    } else {
+                        graphemes(&grid)?.into_iter().filter_map(char::from_u32).collect()
+                    };
                     line.cells.push(LineCell { x, y, width, text });
                 }
                 if (x, y) == at {
@@ -86,6 +93,20 @@ impl Terminal {
         Ok(String::from_utf8(uri).ok())
     }
 
+    fn shown_colors(&self) -> Result<ShownColors, Error> {
+        let black = GhosttyColorRgb { r: 0, g: 0, b: 0 };
+        let (mut fg, mut bg, mut palette) = (black, black, [black; 256]);
+        self.get(GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND, &mut fg)?;
+        self.get(GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND, &mut bg)?;
+        self.get(GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, &mut palette)?;
+        let rgb = |c: GhosttyColorRgb| Rgb { r: c.r, g: c.g, b: c.b };
+        Ok(ShownColors {
+            fg: rgb(fg),
+            bg: rgb(bg),
+            palette: palette.map(rgb),
+        })
+    }
+
     fn cell_ref(&self, (x, y): (u16, u32)) -> Option<GhosttyGridRef> {
         self.grid_ref(Pos::screen(x, y)).ok()
     }
@@ -103,6 +124,37 @@ impl Terminal {
             ghostty_row_get(row, flag, (&raw mut on).cast())
         })?;
         Ok(on)
+    }
+}
+
+/// How far one channel of a text's colour is from its background's before the text counts as shown. Our black is
+/// `#1e1e1e` on `#000`, which nobody reads; our darkest readable grey is `#6b6b6b`, faint text of it included.
+const APART: u8 = 0x30;
+
+/// The colours the terminal draws with now.
+struct ShownColors {
+    fg: Rgb,
+    bg: Rgb,
+    palette: [Rgb; 256],
+}
+
+impl ShownColors {
+    /// Whether text in `style` cannot be seen. Reverse video swaps two colours, equal or not.
+    fn hide(&self, style: &GhosttyStyle) -> bool {
+        let shown = |c, default| match color(c) {
+            Color::Default => default,
+            Color::Palette(i) => self.palette[usize::from(i)],
+            Color::Rgb(rgb) => rgb,
+        };
+        let attrs = Attrs::from_style_flags(style.flags);
+        let (fg, bg) = (shown(style.fg_color, self.fg), shown(style.bg_color, self.bg));
+        let apart = [(fg.r, bg.r), (fg.g, bg.g), (fg.b, bg.b)]
+            .map(|(a, b)| a.abs_diff(b))
+            .into_iter()
+            .max();
+        // Faint text is drawn at about half strength.
+        let needed = if attrs.contains(Attrs::FAINT) { 2 * APART } else { APART };
+        attrs.contains(Attrs::INVISIBLE) || apart < Some(needed)
     }
 }
 

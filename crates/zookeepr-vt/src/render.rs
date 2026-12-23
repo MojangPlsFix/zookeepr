@@ -89,7 +89,7 @@ impl Attrs {
     }
 
     /// libghostty's `GhosttyStyleFlags` low byte (one `GHOSTTY_STYLE_FLAG_*` per bit) uses the same bit order.
-    const fn from_style_flags(flags: u16) -> Attrs {
+    pub(crate) const fn from_style_flags(flags: u16) -> Attrs {
         Attrs(flags as u8)
     }
 }
@@ -277,6 +277,13 @@ impl RenderState {
     /// When a hold that is in progress runs out, so the caller can schedule a frame then.
     pub fn hold_deadline(&self) -> Option<Instant> {
         self.hold.deadline().filter(|_| self.holding)
+    }
+
+    /// Whether an update now would show the last frame again: what the terminal holds is not on the screen then.
+    pub fn holds(&self, term: &Terminal, now: Instant) -> Result<bool, Error> {
+        let synchronized = term.mode(SYNCHRONIZED_OUTPUT)?;
+        let mut hold = Hold { since: self.hold.since };
+        Ok(hold.step(synchronized, self.last.is_some(), now) == HoldStep::Hold)
     }
 
     /// Captures the terminal's current screen, unless the program is holding it (then the last frame stays).
