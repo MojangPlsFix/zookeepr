@@ -588,7 +588,7 @@ fn parked_agents_wait_without_a_timer_until_their_harness_is_free() {
     sched.cancel(&id(5));
     assert_eq!(sched.resuming(), ids(&[1, 3, 4]), "closed meanwhile");
 
-    sched.unpark(Claude, 5_000);
+    sched.unpark(Claude);
     assert_eq!((sched.parked(Claude), sched.parked(Omp)), (0, 1));
     assert_eq!(sched.due(5_000), ids(&[1]));
     sched.start(&id(1), Lane::Agent, 5_000);

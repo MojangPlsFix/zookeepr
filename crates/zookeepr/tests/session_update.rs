@@ -208,6 +208,7 @@ fn an_outdated_harness_waits_for_the_answer_and_its_update() {
     ok(&inst, &["terminal", "new", "--cwd", &cwd]);
     let ours = [&first, &second];
     wait_started(&inst, KEY, &times(&ours, 1));
+    wait_started(&inst, "pi", &times(&[&other], 1));
     let asked = http_requests(&inst).len();
     reboot(&inst);
 
@@ -486,6 +487,14 @@ fn report(inst: &Instance, terminal: &str, state: &str) {
     });
 }
 
+/// The round that waits, once it has looked at the agents and names whom it waits for.
+fn waits_for_someone(app: &mut TestApp) -> Value {
+    wait_for("whom it waits for", PATIENCE, || {
+        let waits = phase(app, "waiting");
+        waits["waiting_for"].is_array().then_some(waits)
+    })
+}
+
 /// A working or blocked agent is never ended: the update waits, says for whom, can be cancelled, and begins once all have
 /// been idle for a while.
 #[test]
@@ -499,10 +508,7 @@ fn a_working_agent_is_waited_for_and_the_wait_can_be_cancelled() {
     for state in ["working", "blocked"] {
         report(&inst, busy, state);
         answer(&mut app, true);
-        let waits = wait_for("whom it waits for", PATIENCE, || {
-            let waits = phase(&mut app, "waiting");
-            waits["waiting_for"].is_array().then_some(waits)
-        });
+        let waits = waits_for_someone(&mut app);
         let named: Vec<&Value> = waits["waiting_for"]
             .as_array()
             .unwrap()
@@ -524,7 +530,7 @@ fn a_working_agent_is_waited_for_and_the_wait_can_be_cancelled() {
 
     report(&inst, busy, "working");
     answer(&mut app, true);
-    phase(&mut app, "waiting");
+    waits_for_someone(&mut app);
     report(&inst, busy, "idle");
     wait_for("nobody left to wait for", PATIENCE, || {
         phase(&mut app, "waiting")["waiting_for"].is_null().then_some(())

@@ -86,8 +86,7 @@ impl Resumer {
             match one {
                 Do::Resume(harness) => {
                     tracing::info!(harness = harness.key(), "its sessions come back");
-                    let now = self.clock.mono_ms();
-                    self.change(|sched| sched.unpark(harness, now));
+                    self.change(|sched| sched.unpark(harness));
                 }
                 Do::Look(harness) => spawn(shared, move |shared| look(shared, harness), not_looked, harness),
                 Do::Watch(harness) => spawn(shared, move |shared| watch(shared, harness), broke, harness),
@@ -189,8 +188,7 @@ impl Resumer {
         self.change(|sched| sched.park(id, harness, at));
         // It may have been over between the look and the parking.
         if !self.holds(harness) {
-            let now = self.clock.mono_ms();
-            self.change(|sched| sched.unpark(harness, now));
+            self.change(|sched| sched.unpark(harness));
         }
     }
 }

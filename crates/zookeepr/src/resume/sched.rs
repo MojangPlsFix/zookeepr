@@ -114,16 +114,12 @@ impl Sched {
         self.parked.push((id.clone(), harness, at));
     }
 
-    /// The parked agents of `harness` join the queue at `now`, in the order they were parked.
-    pub fn unpark(&mut self, harness: Harness, now: u64) {
+    /// The parked agents of `harness` join the queue at their time, in the order they were parked.
+    pub fn unpark(&mut self, harness: Harness) {
         let (freed, kept): (Vec<_>, Vec<_>) = self.parked.drain(..).partition(|(_, of, _)| *of == harness);
         self.parked = kept;
         for (id, _, at) in freed {
-            if at > now {
-                self.defer(id, at, Lane::Agent);
-            } else {
-                self.agents.push_back(id);
-            }
+            self.defer(id, at, Lane::Agent);
         }
     }
 
