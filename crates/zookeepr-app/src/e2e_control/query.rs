@@ -164,10 +164,11 @@ impl Driver {
                             Body::Rows(rows) => rows
                                 .iter()
                                 .map(|row| {
+                                    let shown = sec.shown(&row.key).unwrap_or_default();
                                     json!({"harness": row.key, "paths": row.paths,
                                            "status": status_label(row.state), "note": row.note,
                                            "action": row.action.map(|a| a.label()), "error": row.error,
-                                           "version": sec.shown(&row.key).and_then(|shown| shown.version)})
+                                           "version": shown.version, "update": shown.word()})
                                 })
                                 .collect(),
                             _ => Vec::new(),

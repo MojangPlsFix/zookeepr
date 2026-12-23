@@ -9,7 +9,8 @@
 //!
 //! Beside its name a row shows the harness's version and, where a newer one can be installed, `Update`, which is apart
 //! from the setup's action ([`HarnessVersions::shown`]); `Update agents` stands beside `Set up all`. While a harness
-//! is updated, its row's other action waits.
+//! is updated, its row's other action waits. With open sessions the word is `Update and resume`, which ends them and
+//! brings them back, and `Cancel` while that waits for one that works; `Update agents` leaves such a harness alone.
 //!
 //! The keyboard visits every row (its action, then `Update` or `Copy`), every stopped-environment line,
 //! `Update agents` and `Set up all`, in that order, and wraps ([`Page::step`]).
@@ -22,6 +23,7 @@ use crate::vm::env_chooser;
 use crate::vm::harness_versions::{HarnessVersions, Shown};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::rail::EnvState;
+use crate::vm::session_updates;
 use crate::vm::setup::{Run, SetupCall};
 use crate::vm::tabs::Harness;
 
@@ -51,6 +53,8 @@ pub fn status_label(state: SetupState) -> &'static str {
 /// `copy.skills_updates`: a row's version action, what it reads while the update waits or runs, the copy of a command,
 /// and the footer's.
 pub const UPDATE: &str = "Update";
+pub const UPDATE_SESSIONS: &str = session_updates::UPDATE;
+pub const CANCEL: &str = "Cancel";
 pub const WAITING: &str = "Waiting…";
 pub const UPDATING: &str = "Updating…";
 pub const COPY: &str = "Copy";
@@ -288,6 +292,8 @@ pub enum Command {
     Send { env: String, key: String, action: Action },
     /// Update these harnesses, by environment and key.
     Update(Vec<(String, String)>),
+    /// Update this harness of `env` together with its open sessions, or no longer wait for them to.
+    Sessions { env: String, key: String, update: bool },
     /// Copy this command.
     Copy(String),
     /// Ask to start the stopped distro `env` (the palette confirmation).
@@ -471,7 +477,7 @@ impl Page {
                             None => Stop::Row { env, key },
                         });
                         let shown = section.shown(&row.key).unwrap_or_default();
-                        if shown.update_to.is_some() || shown.progress.is_some() {
+                        if shown.update_to.is_some() || shown.waits || shown.progress.is_some() {
                             let (env, key) = at();
                             stops.push(Stop::Update { env, key });
                         }
@@ -674,6 +680,14 @@ impl Page {
                 .map(Command::Update),
             Stop::Update { env, key } => {
                 let section = self.sections.iter().find(|s| s.env == *env)?;
+                let shown = section.shown(key)?;
+                if shown.waits || shown.sessions > 0 {
+                    return Some(Command::Sessions {
+                        env: env.clone(),
+                        key: key.clone(),
+                        update: !shown.waits,
+                    });
+                }
                 let row = section.updatable().find(|row| row.key == *key)?;
                 (!row.busy).then(|| Command::Update(vec![(env.clone(), key.clone())]))
             }

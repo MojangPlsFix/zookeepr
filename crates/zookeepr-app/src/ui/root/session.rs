@@ -124,6 +124,7 @@ impl RootView {
             settings: None,
             settings_category: None,
             setup_run: None,
+            update_first: None,
             chooser: None,
             search: None,
             start_prompt: None,

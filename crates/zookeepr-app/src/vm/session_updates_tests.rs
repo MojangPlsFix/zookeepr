@@ -1,0 +1,280 @@
+use serde_json::{Value, json};
+
+use super::*;
+use crate::vm::close::{Button, DialogState, Resolution};
+use crate::vm::harness_versions::HarnessVersions;
+use crate::vm::skills::{Command, EnvInfo, Page, Stop};
+
+fn at(title: &str, change: Value) -> RunningIn {
+    let mut at = json!({"terminal": "t_00000001", "title": title, "returns": true});
+    at.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+    serde_json::from_value(at).unwrap()
+}
+
+fn one(harness: &str, phase: &str, sessions: u32) -> SessionUpdate {
+    let error = (phase == "failed").then(|| json!({"code": "timeout", "message": "it did not end within 10 min"}));
+    serde_json::from_value(json!({
+        "harness": harness, "name": harness.to_uppercase(), "phase": phase, "from": "1.0", "to": "1.1",
+        "sessions": sessions, "error": error
+    }))
+    .unwrap()
+}
+
+fn told(updates: &[SessionUpdate]) -> SessionUpdates {
+    let mut sessions = SessionUpdates::default();
+    sessions.told(updates);
+    sessions
+}
+
+fn env<'a>(id: &'a str, name: &'a str, state: EnvState, sessions: &'a SessionUpdates) -> Env<'a> {
+    Env {
+        id,
+        name,
+        state,
+        sessions,
+    }
+}
+
+#[test]
+fn the_question_names_harnesses_versions_and_environments() {
+    let (native, wsl) = (
+        told(&[one("claude", "asking", 3), one("pi", "updating", 1)]),
+        told(&[one("omp", "asking", 1), one("claude", "waiting", 2)]),
+    );
+    let alone = question(&[env("native", "Windows", EnvState::Connected, &native)]).unwrap();
+    assert_eq!(alone.body, format!("{BODY}\nCLAUDE: 1.0 → 1.1, 3 sessions"));
+
+    let envs = [
+        env("native", "Windows", EnvState::Connected, &native),
+        env("wsl:Ubuntu", "Ubuntu", EnvState::Connected, &wsl),
+        env("wsl:Arch", "Arch", EnvState::Stopped, &native),
+    ];
+    let both = question(&envs).unwrap();
+    assert_eq!(
+        both.body,
+        format!("{BODY}\nCLAUDE in Windows: 1.0 → 1.1, 3 sessions\nOMP in Ubuntu: 1.0 → 1.1, 1 session")
+    );
+    let named = vec![
+        ("native".to_owned(), vec!["claude".to_owned()]),
+        ("wsl:Ubuntu".to_owned(), vec!["omp".to_owned()]),
+    ];
+    let answer = |resolution| both.action_for(resolution, false);
+    for (resolution, update) in [(Resolution::Confirmed, true), (Resolution::Cancelled, false)] {
+        let named = named.clone();
+        assert_eq!(answer(resolution), Some(Action::UpdateFirst { update, named }));
+    }
+    assert_eq!(
+        (both.confirm.as_str(), both.decline.as_ref().unwrap().label.as_str()),
+        (UPDATE, RESUME)
+    );
+    // A key meant for the terminal agrees to nothing.
+    assert_eq!(DialogState::of(&both).focus(), Button::Cancel);
+
+    let quiet = told(&[one("claude", "failed", 0)]);
+    assert_eq!(question(&[env("native", "Windows", EnvState::Connected, &quiet)]), None);
+    assert!(native.asks() && !quiet.asks());
+}
+
+/// The core tells the question on until it has the answer: it is not asked again meanwhile, and one it asks later is new.
+#[test]
+fn an_answered_question_is_not_asked_again() {
+    let (claude, pi) = (one("claude", "asking", 3), one("pi", "asking", 1));
+    let mut sessions = told(&[claude.clone(), pi.clone()]);
+    sessions.answered(&["claude".to_owned()]);
+    let asked = |sessions: &SessionUpdates| {
+        let dialog = question(&[env("native", "Linux", EnvState::Connected, sessions)]);
+        dialog.map(|dialog| dialog.body.lines().skip(1).collect::<Vec<_>>().join("+"))
+    };
+    let only_pi = Some("PI: 1.0 → 1.1, 1 session".to_owned());
+    assert_eq!(asked(&sessions), only_pi);
+    sessions.told(&[one("claude", "asking", 2), pi.clone()]);
+    assert_eq!(asked(&sessions), only_pi, "a tab was closed before the answer came");
+    sessions.told(std::slice::from_ref(&pi));
+    sessions.answered(&["pi".to_owned()]);
+    assert!(!sessions.asks());
+    sessions.told(&[one("claude", "failed", 0), pi.clone()]);
+    sessions.answered(&["claude".to_owned()]);
+    sessions.told(&[one("claude", "asking", 3), pi]);
+    assert_eq!(asked(&sessions), Some("CLAUDE: 1.0 → 1.1, 3 sessions".to_owned()));
+    sessions.lost();
+    sessions.told(&[one("pi", "asking", 1)]);
+    assert!(sessions.asks(), "the answer may have been lost with the link");
+}
+
+#[test]
+fn a_starting_environment_is_waited_for_but_not_for_ever() {
+    let none = SessionUpdates::default();
+    let with = |state| {
+        [
+            env("native", "Windows", EnvState::Connected, &none),
+            env("wsl:Ubuntu", "Ubuntu", state, &none),
+        ]
+    };
+    assert_eq!(asked_at(&with(EnvState::Starting), 100, 100), Some(100 + WAIT_MS));
+    assert_eq!(
+        asked_at(&with(EnvState::Starting), 100, 99 + WAIT_MS),
+        Some(100 + WAIT_MS)
+    );
+    assert_eq!(asked_at(&with(EnvState::Starting), 100, 100 + WAIT_MS), None);
+    for state in [EnvState::Connected, EnvState::Stopped] {
+        assert_eq!(asked_at(&with(state), 100, 100), None, "{state:?}");
+    }
+}
+
+#[test]
+fn news_says_what_is_over_once() {
+    let mut sessions = SessionUpdates::default();
+    assert_eq!(sessions.told(&[]), None);
+    let (asking, updating) = (one("claude", "asking", 2), one("claude", "updating", 2));
+    assert_eq!(sessions.told(std::slice::from_ref(&asking)), Some(vec![]));
+    assert_eq!(sessions.told(std::slice::from_ref(&asking)), None, "no news");
+    assert!(sessions.holds("claude") && !sessions.updates("claude") && !sessions.holds("pi"));
+    assert_eq!(sessions.told(std::slice::from_ref(&updating)), Some(vec![]));
+    assert!(sessions.updates("claude"));
+    assert_eq!(sessions.told(&[]), Some(vec![updating.clone()]), "it went well");
+    assert!(sessions.take_failed().is_empty());
+
+    // Declined, or its tabs were closed: nothing was updated.
+    sessions.told(&[asking]);
+    assert_eq!(sessions.told(&[]), Some(vec![]));
+
+    let failed = one("claude", "failed", 0);
+    sessions.told(&[updating]);
+    assert_eq!(sessions.told(std::slice::from_ref(&failed)), Some(vec![failed.clone()]));
+    assert!(!sessions.holds("claude"), "it can be tried again");
+    let other = one("pi", "waiting", 0);
+    assert_eq!(sessions.told(&[failed.clone(), other]), Some(vec![]), "told before");
+    assert_eq!(sessions.waits("pi"), Some(&[][..]));
+    assert_eq!(sessions.waits("claude"), None);
+    assert_eq!(sessions.take_failed(), [failed]);
+    assert!(sessions.take_failed().is_empty(), "told once");
+    sessions.lost();
+    assert_eq!(sessions, SessionUpdates::default());
+}
+
+#[test]
+fn a_row_says_what_an_update_does_to_the_open_sessions() {
+    let idle = at("api", json!({}));
+    assert_eq!(
+        ends(std::slice::from_ref(&idle)),
+        "1 open session ends and comes back in its tab. Text not sent yet is lost."
+    );
+    let all = [
+        idle,
+        at("docs", json!({"busy": true, "in_shell": true})),
+        at("fix", json!({"busy": true})),
+    ];
+    assert_eq!(
+        ends(&all),
+        "3 open sessions end and come back in their tabs. Text not sent yet is lost. Anything else running in the same \
+         tab ends too. The update waits while “docs” and “fix” are busy."
+    );
+    assert!(ends(&all[..2]).ends_with("The update waits while “docs” is busy."));
+    assert_eq!(waits_for(&all[1..]), "Starts once “docs” and “fix” are done.");
+    assert_eq!(waits_for(&all[..1]), "Starts once “api” is done.");
+    assert_eq!(waits_for(&[]), "Starts in a moment.");
+}
+
+#[test]
+fn a_failure_is_told_with_its_reason() {
+    let failure = one("claude", "failed", 0);
+    assert_eq!(
+        failed(&failure, None),
+        "CLAUDE was not updated: It did not end within 10 min."
+    );
+    assert_eq!(
+        failed(&failure, Some("Ubuntu")),
+        "CLAUDE in Ubuntu was not updated: It did not end within 10 min."
+    );
+}
+
+/// AC-PANEL-57: the row's word asks for the update with its sessions, then for the end of the wait, and `Update agents`
+/// never for either.
+#[test]
+fn a_row_asks_for_its_sessions_and_calls_the_wait_off() {
+    let mut page = Page::open(&[EnvInfo {
+        id: "native".into(),
+        label: "Linux".into(),
+        state: EnvState::Connected,
+        home: "/home/u".into(),
+    }]);
+    let status = json!({"harnesses": [{"harness": "pi", "name": "Pi", "state": "installed", "action": "remove"}]});
+    let status = serde_json::from_value(status).unwrap();
+    page.answered("native", &status, false, &crate::vm::setup::SetupCall::Status);
+    let mut versions = HarnessVersions::default();
+    let mut press = |updates: &[SessionUpdate], running: Value| {
+        let rows = json!({"harnesses": [{"harness": "pi", "name": "Pi", "installed": "1.0", "latest": "1.1",
+                                         "state": "newer", "updatable": true, "running": running}]});
+        versions.answered(Ok(serde_json::from_value(rows).unwrap()));
+        versions.sessions_told(updates);
+        page.set_versions("native", &versions);
+        let stop = Stop::Update {
+            env: "native".into(),
+            key: "pi".into(),
+        };
+        let at = page.focus_on(&stop);
+        (at, page.activate(&stop), page.stops().contains(&Stop::UpdateAll))
+    };
+    let asks = |update| {
+        Some(Command::Sessions {
+            env: "native".into(),
+            key: "pi".into(),
+            update,
+        })
+    };
+    let open = json!([at("a", json!({}))]);
+    assert_eq!(press(&[], open.clone()), (true, asks(true), false));
+    assert_eq!(
+        press(&[one("pi", "waiting", 0)], open.clone()),
+        (true, asks(false), false)
+    );
+    assert_eq!(press(&[one("pi", "updating", 1)], json!([])), (true, None, false));
+    assert_eq!(press(&[one("pi", "failed", 0)], open), (true, asks(true), false));
+    let plain = Command::Update(vec![("native".into(), "pi".into())]);
+    assert_eq!(press(&[], json!([])), (true, Some(plain), true));
+}
+
+/// AC-COPY: the words are `docs/ui/ui-spec.toml`'s.
+#[test]
+fn copy_matches_the_ui_spec() {
+    let spec: toml::Table = include_str!("../../../../docs/ui/ui-spec.toml").parse().unwrap();
+    let copy = |key: &str| spec["copy"][key].as_str().unwrap_or_else(|| panic!("copy.{key}"));
+    assert_eq!((copy("update_first_title"), copy("update_first_body")), (TITLE, BODY));
+    let answers: Vec<_> = spec["copy"]["update_first_answers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!(answers, [&toml::Value::from(UPDATE), &toml::Value::from(RESUME)]);
+    let filled = |key: &str, values: &[(&str, &str)]| {
+        let fill = |text: String, (name, value): &(&str, &str)| text.replace(&format!("{{{name}}}"), value);
+        values.iter().fold(copy(key).to_owned(), fill)
+    };
+    let of = [
+        ("harness", "PI"),
+        ("env", "Ubuntu"),
+        ("from", "1.0"),
+        ("to", "1.1"),
+        ("count", "2"),
+    ];
+    assert_eq!(
+        line(&one("pi", "asking", 2), Some("Ubuntu")),
+        filled("update_first_line", &of)
+    );
+    let reason = ("reason", "It did not end within 10 min.");
+    let failed_line = filled("update_first_failed", &[of[0], of[1], reason]);
+    assert_eq!(failed(&one("pi", "failed", 0), Some("Ubuntu")), failed_line);
+    let busy = at("a", json!({"busy": true, "in_shell": true}));
+    let agents = [("agents", "“a”")];
+    let whole = [
+        filled("skills_sessions_end", &[("count", "2")]),
+        filled("skills_sessions_end_shell", &[]),
+        filled("skills_sessions_end_busy", &agents),
+    ];
+    assert_eq!(ends(&[at("b", json!({})), busy.clone()]), whole.join(" "));
+    assert_eq!(waits_for(&[busy]), filled("skills_waits_for", &agents));
+    assert_eq!(
+        spec["motion"]["update_first_wait_ms"].as_integer(),
+        i64::try_from(WAIT_MS).ok()
+    );
+}

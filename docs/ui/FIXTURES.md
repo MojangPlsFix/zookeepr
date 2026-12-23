@@ -1445,3 +1445,5 @@ focus_ids = ["skills.row.action:native:claude", "skills.row.action:native:codex"
 
 - `s-agent-updates` = `base-c3` with these rows, opened as `s4-skills`. `s-agent-updates-small` is the same at 420×420.
 - `s-agent-updating` = the same rows with updaters that wait, + `click "skills.update_all"`: Claude Code reads `Updating…` in both environments, Codex in Ubuntu `Waiting…`; nothing reaches `wsl:Arch`.
+- `s-agent-sessions` (AC-PANEL-57): the page over fake daemons (`tests/ui/skills/sessions.rs`). On `native` `claude` (2.1.356 → 2.1.360) has two idle sessions, `fix login` and `api`; `codex` (0.178.0 → 0.179.0) one that works in a shell, `docs`; `omp` (19.4.1 → 19.8.10) one without a session, `notes`.
+- `s-update-first` (AC-MODAL-39) = `base-c3` + a `core` event of `wsl:Ubuntu` that tells Claude Code (3 sessions) and Codex (1), both 2.1.356 → 2.1.360, as `asking`.

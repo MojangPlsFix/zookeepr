@@ -1,0 +1,214 @@
+//! The harnesses a core updates together with their sessions (User decisions 2026-12-22, "Update before the restore"), as
+//! its `core` event tells them: the question about the ones whose sessions wait for an answer, what the Agents page says
+//! of the ones with open sessions, and the notice about one that failed. The core decides and performs all of it.
+
+use zookeepr_proto::update::{RunningIn, SessionPhase, SessionUpdate};
+
+use crate::vm::close::{Action, Alternate, Dialog};
+use crate::vm::harness_versions::titles;
+use crate::vm::rail::EnvState;
+use crate::vm::remove::sentence;
+
+/// `copy.update_first_title`, `copy.update_first_body` and `copy.update_first_answers`.
+pub const TITLE: &str = "Update agents before they resume?";
+pub const BODY: &str = "A newer version is there. Their sessions wait for your answer; everything else is back.";
+pub const UPDATE: &str = "Update and resume";
+pub const RESUME: &str = "Resume without updating";
+
+/// `motion.update_first_wait_ms`: the question waits this long for an environment that is starting, so that one question
+/// names them all.
+pub const WAIT_MS: u64 = 8_000;
+
+/// One environment's word.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionUpdates {
+    updates: Vec<SessionUpdate>,
+    /// Failed ones the user was not told of yet.
+    untold: Vec<SessionUpdate>,
+    /// The harnesses the user answered for, until the core has taken the answer.
+    answered: Vec<String>,
+}
+
+impl SessionUpdates {
+    /// The core tells `updates` now. `None`: that is no news. Else the ones that are over: failed, or gone after their
+    /// updater ran.
+    pub fn told(&mut self, updates: &[SessionUpdate]) -> Option<Vec<SessionUpdate>> {
+        if self.updates == updates {
+            return None;
+        }
+        let before = std::mem::replace(&mut self.updates, updates.to_vec());
+        let failed = |one: &&SessionUpdate| one.phase == SessionPhase::Failed && !before.contains(one);
+        let failed: Vec<SessionUpdate> = updates.iter().filter(failed).cloned().collect();
+        self.untold.extend(failed.iter().cloned());
+        let gone = |one: &SessionUpdate| {
+            one.phase == SessionPhase::Updating && !updates.iter().any(|now| now.harness == one.harness)
+        };
+        let updated = before.into_iter().filter(gone);
+        self.answered.retain(|key| {
+            updates
+                .iter()
+                .any(|one| one.harness == *key && one.phase == SessionPhase::Asking)
+        });
+        Some(updated.chain(failed).collect())
+    }
+
+    /// The link is gone: the core tells everything again on the next one.
+    pub fn lost(&mut self) {
+        *self = SessionUpdates::default();
+    }
+
+    fn of(&self, harness: &str) -> Option<&SessionUpdate> {
+        self.updates.iter().find(|one| one.harness == harness)
+    }
+
+    /// Whether sessions of `harness` have ended and its updater runs.
+    pub fn updates(&self, harness: &str) -> bool {
+        self.of(harness).is_some_and(|one| one.phase == SessionPhase::Updating)
+    }
+
+    /// Whether it is asked about, waited for or being updated.
+    pub fn holds(&self, harness: &str) -> bool {
+        self.of(harness).is_some_and(|one| one.phase != SessionPhase::Failed)
+    }
+
+    /// The agents an update of `harness` waits for, while it waits.
+    pub fn waits(&self, harness: &str) -> Option<&[RunningIn]> {
+        let one = self.of(harness).filter(|one| one.phase == SessionPhase::Waiting)?;
+        Some(&one.waiting_for)
+    }
+
+    /// The user's answer for `harnesses` is on its way: they are not asked about again.
+    pub fn answered(&mut self, harnesses: &[String]) {
+        let asked: Vec<String> = self.asking().map(|one| one.harness.clone()).collect();
+        self.answered
+            .extend(asked.into_iter().filter(|key| harnesses.contains(key)));
+    }
+
+    fn asking(&self) -> impl Iterator<Item = &SessionUpdate> {
+        let asks = |one: &&SessionUpdate| one.phase == SessionPhase::Asking && !self.answered.contains(&one.harness);
+        self.updates.iter().filter(asks)
+    }
+
+    /// Whether sessions wait for the user's answer.
+    pub fn asks(&self) -> bool {
+        self.asking().next().is_some()
+    }
+
+    /// The failed ones the user is to be told of, once.
+    pub fn take_failed(&mut self) -> Vec<SessionUpdate> {
+        std::mem::take(&mut self.untold)
+    }
+}
+
+/// `copy.skills_sessions_end`: what Update does with the open sessions `at`.
+pub fn ends(at: &[RunningIn]) -> String {
+    let mut text = match at.len() {
+        1 => "1 open session ends and comes back in its tab. Text not sent yet is lost.".to_owned(),
+        count => format!("{count} open sessions end and come back in their tabs. Text not sent yet is lost."),
+    };
+    if at.iter().any(|at| at.in_shell) {
+        text.push_str(" Anything else running in the same tab ends too.");
+    }
+    let busy: Vec<&RunningIn> = at.iter().filter(|at| at.busy).collect();
+    if !busy.is_empty() {
+        let is = if busy.len() == 1 { "is" } else { "are" };
+        text.push_str(&format!(
+            " The update waits while {} {is} busy.",
+            titles(busy.into_iter())
+        ));
+    }
+    text
+}
+
+/// `copy.skills_waits_for`: whom an update waits for.
+pub fn waits_for(at: &[RunningIn]) -> String {
+    if at.is_empty() {
+        return "Starts in a moment.".to_owned();
+    }
+    format!(
+        "Starts once {} {} done.",
+        titles(at.iter()),
+        if at.len() == 1 { "is" } else { "are" }
+    )
+}
+
+/// One environment of the rail.
+#[derive(Clone, Copy, Debug)]
+pub struct Env<'a> {
+    pub id: &'a str,
+    /// As a sentence names it.
+    pub name: &'a str,
+    pub state: EnvState,
+    pub sessions: &'a SessionUpdates,
+}
+
+/// The harnesses an answer covers, by environment: those the question named.
+pub type Named = Vec<(String, Vec<String>)>;
+
+/// The question about every connected environment's waiting sessions; `None` while none waits.
+pub fn question(envs: &[Env<'_>]) -> Option<Dialog> {
+    let many = envs.len() > 1;
+    let mut lines = vec![BODY.to_owned()];
+    let mut named = Named::new();
+    for env in envs.iter().filter(|env| env.state == EnvState::Connected) {
+        let asking: Vec<&SessionUpdate> = env.sessions.asking().collect();
+        if asking.is_empty() {
+            continue;
+        }
+        lines.extend(asking.iter().map(|one| line(one, many.then_some(env.name))));
+        let keys = asking.iter().map(|one| one.harness.clone()).collect();
+        named.push((env.id.to_owned(), keys));
+    }
+    if named.is_empty() {
+        return None;
+    }
+    let answer = |update| Action::UpdateFirst {
+        update,
+        named: named.clone(),
+    };
+    Some(Dialog {
+        title: TITLE.to_owned(),
+        body: lines.join("\n"),
+        confirm: UPDATE.to_owned(),
+        action: answer(true),
+        alternate: None,
+        decline: Some(Box::new(Alternate {
+            label: RESUME.to_owned(),
+            action: answer(false),
+        })),
+        option: None,
+    })
+}
+
+/// `Claude Code in Ubuntu: 2.1.356 → 2.1.360, 3 sessions`.
+fn line(one: &SessionUpdate, env: Option<&str>) -> String {
+    let place = env.map(|env| format!(" in {env}")).unwrap_or_default();
+    let versions = match (&one.from, &one.to) {
+        (Some(from), Some(to)) => format!("{from} → {to}, "),
+        _ => String::new(),
+    };
+    let sessions = if one.sessions == 1 { "session" } else { "sessions" };
+    format!("{}{place}: {versions}{} {sessions}", one.name, one.sessions)
+}
+
+/// When the question, due since `since`, may be asked at `now`: `None` now, else at the time given. An environment that
+/// is starting may have something to ask too.
+pub fn asked_at(envs: &[Env<'_>], since: u64, now: u64) -> Option<u64> {
+    let starting = envs.iter().any(|env| env.state == EnvState::Starting);
+    Some(since.saturating_add(WAIT_MS)).filter(|&at| starting && now < at)
+}
+
+/// `copy.update_first_failed`: what the notice says of `one` that failed, in `env` when there are several.
+pub fn failed(one: &SessionUpdate, env: Option<&str>) -> String {
+    let place = env.map(|env| format!(" in {env}")).unwrap_or_default();
+    let why = one
+        .error
+        .as_ref()
+        .map(|error| sentence(&error.message))
+        .unwrap_or_default();
+    format!("{}{place} was not updated: {why}", one.name)
+}
+
+#[cfg(test)]
+#[path = "session_updates_tests.rs"]
+mod tests;

@@ -271,3 +271,26 @@ fn a_spawn_answer_names_its_request() {
     let updates = c.on_item(link, ok(request, json!({"nope": 1})), 4);
     assert!(matches!(updates[..], [Update::TerminalNewFailed { request: r, .. }] if r == request));
 }
+
+/// Right after a loss the app may show a tab again before its terminal runs: that is no error to tell, and the tab is
+/// attached once it runs.
+#[test]
+fn a_tab_shown_before_its_terminal_is_back_waits_for_it() {
+    for (waiting, told) in [(&["t_00000001"][..], 0), (&[][..], 1)] {
+        let (mut c, rx, link) = live(vec![record("t_00000001", json!({"type": "running"}))]);
+        c.on_item(link, core(false, waiting), 1);
+        requests(&rx);
+        c.show(Some("t_00000001"), (80, 24));
+        let attach = requests(&rx).pop().expect("an attach");
+        assert_eq!(attach.m, TERMINAL_ATTACH);
+        let gone = Item::Msg(DaemonMsg::Response(Response {
+            id: attach.id,
+            reply: Reply::Err(zookeepr_proto::error::ErrorBody::new(
+                ErrorCode::TerminalNotFound,
+                "no terminal",
+            )),
+        }));
+        assert_eq!(c.on_item(link, gone, 2).len(), told, "{waiting:?}");
+        assert!(!c.plan.is_attached("t_00000001"));
+    }
+}

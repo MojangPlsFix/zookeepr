@@ -713,12 +713,16 @@ fn boxed_fs_forwards_to_the_disk() {
 // ---------------------------------------------------------------------------------------------------------------
 // `core.settings` from the config (AC-PROTO-41)
 
-/// The daemon-relevant keys reach `core.settings`: defaults equal the wire defaults, each key maps to its field,
+/// The daemon-relevant keys reach `core.settings`: defaults equal the wire defaults (but this app can ask before the
+/// restore, which one that leaves `update_before_resume` out cannot), each key maps to its field,
 /// and `[shell]` follows the core's OS.
 #[test]
 fn core_settings_follow_config() {
     for os in [CoreOs::Windows, CoreOs::Unix] {
-        assert_eq!(Config::default().core_settings(os), Settings::default());
+        let mut wire = Settings::default();
+        assert_eq!(wire.agents.update_before_resume, None);
+        wire.agents.update_before_resume = Some(UpdateBeforeResume::Ask);
+        assert_eq!(Config::default().core_settings(os), wire);
     }
     let (config, warnings) = parse(
         r#"
