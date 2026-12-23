@@ -271,6 +271,50 @@ fn ac_panel_56_the_setup_and_the_update_stay_apart_in_the_smallest_window() {
     );
 }
 
+/// The longest line there is, a failure with its reason beside both buttons: all of it can be read, and the page stays in
+/// the window.
+#[test]
+fn ac_panel_56_a_long_summary_leaves_room_for_the_page() {
+    use zookeepr_app::vm::rail::EnvState;
+    use zookeepr_app::vm::setup::{Env, Known, Plan, Run};
+    case(
+        "ac_panel_56_a_long_summary_leaves_room_for_the_page",
+        Some("AC-PANEL-56"),
+        "s-agent-updates-small",
+        "layout",
+        || {
+            let envs = [("Ubuntu", EnvState::Connected), ("Arch", EnvState::Stopped)].map(|(name, state)| Env {
+                id: name.to_owned(),
+                name: name.to_owned(),
+                state,
+                known: Known::Nothing,
+            });
+            let (mut run, calls) = Run::start(&envs, &Plan::All);
+            let why = "/home/u/.claude/settings.json is not valid JSON: it ends in the middle of an object";
+            assert!(run.answered("Ubuntu", &calls[0].1, Err(why)));
+            for size in [(1280.0, 800.0), (420.0, 420.0)] {
+                let mut t = open_in(states(), size);
+                t.open_page();
+                for env in ["native", "wsl:Ubuntu"] {
+                    answer(&mut t, env, json!([newer("claude", json!({}))]));
+                }
+                t.ran(&run);
+                let shot = t.driver.capture();
+                let page = shot.bounds_of("skills.page");
+                assert!(page.y + page.h <= size.1 - 24.0, "{page:?}");
+                let ids = ["skills.summary", "skills.update_all", "skills.install_all"];
+                for id in ids {
+                    shot.assert_inside(id, "skills.page");
+                }
+                let [line, updates, setup] = ids.map(|id| shot.bounds_of(id));
+                assert!(line.w > 300.0 && updates.w == setup.w, "{line:?}");
+                let (below, beside) = (updates.y >= line.y + line.h, updates.x >= right(line));
+                assert_eq!((below, beside), (size.0 < 500.0, size.0 > 500.0));
+            }
+        },
+    );
+}
+
 #[test]
 fn ac_panel_53_the_rows_say_what_the_cores_know() {
     case(
@@ -400,6 +444,58 @@ fn ac_panel_53_55_the_page_follows_the_agents_that_run() {
     assert_eq!(claude(&mut app).and_then(|row| row.update_to), None);
     fake.ctl(agent).next();
     app.wait("the update's offer again", offered);
+}
+
+/// AC-PANEL-54: once every harness is current there is no `Update agents` any more, over a real core: one updated on its
+/// row, the other with the button, and a "Set up all" while the first updater runs.
+#[test]
+fn ac_panel_54_update_agents_goes_with_the_last_update() {
+    let (mut home, fake) = home_with_claude();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    open_page(&mut app);
+    let buttons = |a: &mut App| {
+        let shot = a.driver.capture();
+        ["update_all", "install_all"].map(|id| shot.has_id(&format!("skills.{id}")))
+    };
+    let updater = |name: &str| {
+        launched(&fake, |launch| {
+            launch["name"] == name && launch["argv"] == json!(["update"])
+        })
+    };
+    let version = |a: &mut App, key: &str| {
+        let row = shown(a, key).filter(|row| row.progress.is_none() && row.update_to.is_none())?;
+        row.version
+    };
+    app.wait("both offers", |a| {
+        let shot = a.driver.capture();
+        ["claude", "codex"].map(|key| shot.has_id(&format!("skills.row.update:native:{key}"))) == [true; 2]
+    });
+    assert_eq!(buttons(&mut app), [true, true]);
+    app.driver.click("skills.row.update:native:claude");
+    let claude = updater("claude");
+    app.driver.capture();
+    app.driver.click("skills.install_all");
+    app.wait("the setup", |a| buttons(a) == [true, false]);
+    fake.ctl(claude).next();
+    app.wait("the first update", |a| {
+        version(a, "claude").as_deref() == Some("2.1.360")
+    });
+    assert_eq!(buttons(&mut app), [true, false], "Codex is behind");
+    app.driver.click("skills.update_all");
+    fake.ctl(updater("codex")).next();
+    app.wait("the second update", |a| {
+        version(a, "codex").as_deref() == Some("0.179.0")
+    });
+    let read = |a: &mut App| {
+        a.read(|r, cx| {
+            r.skills_page(cx)
+                .is_some_and(|page| !page.sections()[0].versions.asking)
+        })
+    };
+    app.wait("the versions of now", read);
+    assert_eq!(buttons(&mut app), [false, false]);
+    assert_eq!(version(&mut app, "claude").as_deref(), Some("2.1.360"));
 }
 
 /// AC-PANEL-53: `[agents] check_updates` turned off under the open page takes the newest versions and their `Update` away
@@ -533,7 +629,7 @@ fn ac_panel_56_the_buttons_have_roles_and_names(cx: &mut gpui::TestAppContext) {
         "Set up all",
         "Update Claude Code in native to 2.1.360",
         "Update Claude Code in wsl:Ubuntu to 2.1.360",
-        "Update all",
+        "Update agents",
         "Update setup of Claude Code in native",
         "Update setup of Claude Code in wsl:Ubuntu",
     ];

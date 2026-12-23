@@ -1,4 +1,4 @@
-# docs/ui/FIXTURES.md §7.12 `s-agent-updating`: `s-agent-updates` during `Update all`; no updater ends.
+# docs/ui/FIXTURES.md §7.12 `s-agent-updating`: `s-agent-updates` during `Update agents`; no updater ends.
 id = "s-agent-updating"
 available = "M5"
 base = "base-c3"

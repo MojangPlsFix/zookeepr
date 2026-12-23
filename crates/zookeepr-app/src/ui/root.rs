@@ -476,6 +476,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// The notice that goes by itself, and the timer that ends it, while it shows.
+    passing: Option<(crate::vm::remove::Notice, Task<()>)>,
     /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).
     panel_slide: Option<PanelSlide>,
     /// Closed overlays while they slide out (`motion.close_slide_ms`).

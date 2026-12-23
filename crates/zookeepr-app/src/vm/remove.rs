@@ -236,6 +236,8 @@ pub fn project_dialog(id: &str, name: &str, tabs: usize) -> Dialog {
 pub enum NoticeKind {
     /// A create or remove runs.
     Progress,
+    /// A success that asks nothing of the user: it goes by itself after `vm::setup::SUMMARY_MS`.
+    Done,
     /// A result to read.
     Info,
     /// A refusal or failure (the error glyph).

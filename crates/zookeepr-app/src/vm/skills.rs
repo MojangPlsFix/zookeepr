@@ -4,14 +4,15 @@
 //! the one status of its setup (skill and session hook) and at most one action, as its core decided them. An alpha 2
 //! core knows only the skill: its section lists the two skill roots and says so. A stopped distro shows only the line
 //! `Start <distro> to set up its agents`, which opens the start confirmation: nothing is sent to it and no distro boots
-//! before that is confirmed (D37). `Set up all` stands under the sections with what the last one did.
+//! before that is confirmed (D37). `Set up all` stands under the sections with what the last one did:
+//! a line that goes by itself when everything was done, else with the next thing started here.
 //!
 //! Beside its name a row shows the harness's version and, where a newer one can be installed, `Update`, which is apart
-//! from the setup's action ([`HarnessVersions::shown`]); `Update all` stands beside `Set up all`. While a harness is
-//! updated, its row's other action waits.
+//! from the setup's action ([`HarnessVersions::shown`]); `Update agents` stands beside `Set up all`. While a harness
+//! is updated, its row's other action waits.
 //!
-//! The keyboard visits every row (its action, then `Update` or `Copy`), every stopped-environment line, `Update all`
-//! and `Set up all`, in that order, and wraps ([`Page::step`]).
+//! The keyboard visits every row (its action, then `Update` or `Copy`), every stopped-environment line,
+//! `Update agents` and `Set up all`, in that order, and wraps ([`Page::step`]).
 //!
 //! The model decides; `ui/skills.rs` paints it and `ui/root/skills.rs` sends what [`Page::activate`] asks for.
 
@@ -21,7 +22,7 @@ use crate::vm::env_chooser;
 use crate::vm::harness_versions::{HarnessVersions, Shown};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::rail::EnvState;
-use crate::vm::setup::SetupCall;
+use crate::vm::setup::{Run, SetupCall};
 use crate::vm::tabs::Harness;
 
 /// `copy.skills_title`: the page heading.
@@ -53,7 +54,7 @@ pub const UPDATE: &str = "Update";
 pub const WAITING: &str = "Waiting…";
 pub const UPDATING: &str = "Updating…";
 pub const COPY: &str = "Copy";
-pub const UPDATE_ALL: &str = "Update all";
+pub const UPDATE_ALL: &str = "Update agents";
 
 /// `copy.skills_start_env` for environment `env_id` (`Start Arch to set up its agents`).
 pub fn start_line(env_id: &str) -> String {
@@ -197,7 +198,7 @@ impl Section {
         self.versions.shown(key)
     }
 
-    /// The rows Update all covers.
+    /// The rows `Update agents` covers.
     fn updatable(&self) -> impl Iterator<Item = &Row> {
         let rows = match &self.body {
             Body::Rows(rows) => rows.as_slice(),
@@ -330,8 +331,10 @@ pub struct Page {
     focus: usize,
     /// The user moved the focus: until then it stays on the first stop, whichever section's answer arrives first.
     moved: bool,
-    /// What the last "Set up all" did, or that one runs.
+    /// What the last "Set up all" did, and whether that goes by itself.
     summary: Option<String>,
+    passes: bool,
+    /// A "Set up all" runs.
     running: bool,
 }
 
@@ -382,9 +385,18 @@ impl Page {
             .collect()
     }
 
-    /// `copy.setup_summary` of the last "Set up all" ([`crate::vm::setup::Run`]).
+    /// What the last "Set up all" did ([`Run::summary`]), while that is shown.
     pub fn summary(&self) -> Option<&str> {
         self.summary.as_deref()
+    }
+
+    /// Whether the summary shown goes by itself ([`Run::all_done`]); one to act on stays.
+    pub fn summary_passes(&self) -> bool {
+        self.passes && self.summary.is_some()
+    }
+
+    pub fn drop_summary(&mut self) {
+        self.summary = None;
     }
 
     /// Whether `Set up all` has something to do now, or is at it; it is not shown otherwise.
@@ -396,7 +408,7 @@ impl Page {
             })
     }
 
-    /// The harnesses `Update all` updates now, by environment and key.
+    /// The harnesses `Update agents` updates now, by environment and key.
     fn updatable(&self) -> Vec<(String, String)> {
         let rows = self.sections.iter().flat_map(|section| {
             let rows = section.updatable();
@@ -405,7 +417,7 @@ impl Page {
         rows.collect()
     }
 
-    /// Whether `Update all` is shown: there is something to update, or at it.
+    /// Whether `Update agents` is shown: there is something to update, or at it.
     pub fn offers_updates(&self) -> bool {
         self.updates_run() || self.sections.iter().any(|section| section.updatable().next().is_some())
     }
@@ -431,11 +443,12 @@ impl Page {
         self.running
     }
 
-    /// A "Set up all" started (`None`), or ended with this summary.
-    pub fn ran(&mut self, summary: Option<String>) {
+    /// A "Set up all" started (`None`), or ended.
+    pub fn ran(&mut self, ended: Option<&Run>) {
         self.keeping_focus(|page| {
-            page.running = summary.is_none();
-            page.summary = summary;
+            page.running = ended.is_none();
+            page.summary = ended.map(Run::summary);
+            page.passes = ended.is_some_and(Run::all_done);
         });
     }
 
@@ -639,8 +652,16 @@ impl Page {
 
     /// What activating `stop` asks for. An action sends once: its row is busy until the answer. Nothing for a
     /// stop that is not there, a row without an action, a row already busy or being updated, or a "Set up all" already
-    /// running.
+    /// running. Whatever starts something takes the last summary away.
     pub fn activate(&mut self, stop: &Stop) -> Option<Command> {
+        let command = self.command(stop)?;
+        if !matches!(command, Command::Copy(_)) {
+            self.drop_summary();
+        }
+        Some(command)
+    }
+
+    fn command(&mut self, stop: &Stop) -> Option<Command> {
         match stop {
             Stop::Notice { env } => {
                 let section = self.sections.iter().find(|s| s.env == *env)?;

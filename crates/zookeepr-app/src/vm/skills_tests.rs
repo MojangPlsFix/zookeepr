@@ -201,6 +201,71 @@ fn stops_follow_the_sections_and_end_with_install_all() {
     assert_eq!(focused(&page).as_deref(), Some(walk[4]));
 }
 
+/// A "Set up all" that is over: it set up Codex, and skipped a distro in another state than connected.
+fn ended(distro: EnvState) -> Run {
+    use crate::vm::setup::{Env, Known, Plan};
+    let env = |id: &str, state| Env {
+        id: id.into(),
+        name: id.into(),
+        state,
+        known: Known::Nothing,
+    };
+    let envs = [env("native", EnvState::Connected), env("Arch", distro)];
+    let envs = if distro == EnvState::Connected {
+        &envs[..1]
+    } else {
+        &envs
+    };
+    let (mut run, calls) = Run::start(envs, &Plan::All);
+    let mut done = status(&[("codex", Installed, REMOVE)]);
+    done.harnesses[0].outcome = Some(zookeepr_proto::setup::SetupOutcome::Done);
+    assert!(run.answered("native", &calls[0].1, Ok(&done)) && run.ended());
+    run
+}
+
+/// AC-PANEL-51: a summary with nothing to act on goes by itself; any goes with the next thing started on the page.
+#[test]
+fn a_summary_goes_by_itself_or_with_the_next_action() {
+    for (distro, passes) in [(EnvState::Connected, true), (EnvState::Stopped, false)] {
+        let mut page = fixture_page();
+        assert!(!page.summary_passes());
+        page.ran(Some(&ended(distro)));
+        assert_eq!((page.summary().is_some(), page.summary_passes()), (true, passes));
+        // Neither moving, nor a stop that does nothing, nor copying starts anything.
+        page.step(true);
+        assert_eq!(page.activate(&row("wsl:Ubuntu", "codex")), None);
+        let manual = json!([{"harness": "claude", "name": "x", "installed": "1", "latest": "2", "state": "newer",
+                             "manual": {"reason": "installed with Homebrew", "command": "brew upgrade claude"}}]);
+        let mut managed = HarnessVersions::default();
+        managed.answered(Ok(serde_json::from_value(json!({"harnesses": manual})).unwrap()));
+        page.set_versions("native", &managed);
+        let copy = Stop::Copy {
+            env: "native".into(),
+            key: "claude".into(),
+        };
+        assert!(page.activate(&copy).is_some() && page.summary().is_some());
+        page.set_versions("native", &both());
+        for stop in [
+            update("native", "claude"),
+            action("native", "codex"),
+            Stop::UpdateAll,
+            Stop::InstallAll,
+            Stop::Notice { env: "wsl:Arch".into() },
+        ] {
+            page.ran(Some(&ended(distro)));
+            assert!(page.activate(&stop).is_some(), "{stop:?}");
+            assert_eq!((page.summary(), page.summary_passes()), (None, false), "{stop:?}");
+        }
+        page.ran(Some(&ended(distro)));
+        page.ran(None);
+        assert_eq!(
+            (page.summary(), page.summary_passes()),
+            (None, false),
+            "the next one runs"
+        );
+    }
+}
+
 #[test]
 fn install_all_is_there_while_something_is_incomplete_and_runs_once() {
     let mut page = fixture_page();
@@ -213,8 +278,8 @@ fn install_all_is_there_while_something_is_incomplete_and_runs_once() {
         page.answered(env, &done, false, &SetupCall::Install(None));
     }
     assert!(page.offers_all(), "still running");
-    page.ran(Some("Set up 2 agents.".into()));
-    assert_eq!((page.running(), page.summary()), (false, Some("Set up 2 agents.")));
+    page.ran(Some(&ended(EnvState::Connected)));
+    assert_eq!((page.running(), page.summary()), (false, Some("Set up CODEX.")));
     assert!(!page.offers_all());
     assert_eq!(page.activate(&Stop::InstallAll), None);
     assert_eq!(ids(&page).len(), 5);

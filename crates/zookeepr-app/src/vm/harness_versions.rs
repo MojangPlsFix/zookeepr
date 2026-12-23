@@ -145,7 +145,13 @@ impl HarnessVersions {
                 .ok_or_else(|| "the core named no result".to_owned())
         });
         let mut rows = self.answer.iter_mut().flat_map(|answer| &mut answer.harnesses);
-        let known = rows.find(|row| row.harness == harness);
+        let mut known = rows.find(|row| row.harness == harness);
+        // A read during the update found it running; a refused one may have met another that still runs.
+        if let (Ok(row), Some(known)) = (&row, &mut known)
+            && row.outcome != UpdateOutcome::Refused
+        {
+            known.updating = false;
+        }
         let row = match (row, known) {
             (Ok(row), Some(known)) if row.outcome == UpdateOutcome::Refused && !row.running.is_empty() => {
                 known.running = row.running;
@@ -227,7 +233,7 @@ impl HarnessVersions {
         row.state == VersionState::Newer && row.updatable && row.running.is_empty() && self.progress(row).is_none()
     }
 
-    /// The harness keys Update all covers.
+    /// The harness keys `Update agents` covers.
     pub fn offered(&self) -> Vec<String> {
         let rows = self.answer.iter().flat_map(|answer| &answer.harnesses);
         rows.filter(|row| self.offers(row))
@@ -606,6 +612,26 @@ mod tests {
         assert_eq!(store.next(), None);
         store.update_asked("c");
         assert!(!store.updates_elsewhere());
+    }
+
+    /// The versions are read after the last update only, so a row read during its own must not say `Updating…` till then.
+    #[test]
+    fn a_row_read_during_its_update_is_done_with_it() {
+        let row = |key: &str| json!({"harness": key, "name": key, "installed": "1.0", "updating": key == "a"});
+        for (outcome, progress) in [
+            ("updated", None),
+            ("failed", None),
+            // Something else updates it.
+            ("refused", Some(Progress::Running)),
+        ] {
+            let mut store = store(json!([row("a"), row("b")]));
+            store.update_asked("a");
+            store.update_asked("b");
+            let done = json!({"results": [{"harness": "a", "name": "a", "outcome": outcome, "to": "1.1"}]});
+            store.update_ended("a", Ok(serde_json::from_value(done).unwrap()));
+            assert_eq!(store.shown("a").and_then(|shown| shown.progress), progress, "{outcome}");
+            assert_eq!(store.updates_elsewhere(), progress.is_some());
+        }
     }
 
     #[test]

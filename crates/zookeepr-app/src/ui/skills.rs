@@ -1,6 +1,7 @@
 //! The Agents page (M3.U12, D47; `docs/mockups/skills-page.html`): a modal over the dimmed window with one section per
 //! environment and, for a connected one, a row for each harness found there; under them `Set up all` and what it did,
-//! and `Update all`. In a narrow window a row's status and action go below its name.
+//! and `Update agents`. In a narrow window a row's status and action go below its name, and the footer's buttons below
+//! its line.
 //!
 //! Paints a [`Page`] and decides nothing: which stops exist, what Enter on one asks for and how the answers merge
 //! are in `vm/skills.rs`. The view emits [`SkillsEvent::Run`] for a click or Enter that asks for a request or for
@@ -8,6 +9,7 @@
 //! the requests and restores focus to the invoker.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use gpui::{
     ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
@@ -28,7 +30,7 @@ use crate::ui::{
     theme,
 };
 use crate::vm::harness_versions::{Progress, Shown};
-use crate::vm::setup::{RUNNING, SET_UP_ALL};
+use crate::vm::setup::{RUNNING, Run, SET_UP_ALL, SUMMARY_MS};
 use crate::vm::skills::{
     ABOUT, Body, COPY, Command, NONE, Page, PageKey, Row, Section, Stop, TITLE, UPDATE, UPDATE_ALL, UPDATING, WAITING,
     status_label,
@@ -55,7 +57,7 @@ const HEADER_HEIGHT: f32 = 24.0;
 const ROW_GAP: f32 = 8.0;
 const COLUMN_GAP: f32 = 8.0;
 const STATUS_WIDTH: f32 = 136.0;
-/// Fits the longest action, `Update setup`.
+/// Fits the longest labels, `Update setup` and `Update agents`.
 const ACTION_WIDTH: f32 = 104.0;
 const ACTION_HEIGHT: f32 = 28.0;
 const NOTICE_HEIGHT: f32 = 24.0;
@@ -63,13 +65,10 @@ const ICON_BOX: f32 = 14.0;
 const ICON_GAP: f32 = 4.0;
 /// Space kept below the modal.
 const BOTTOM_MARGIN: f32 = 24.0;
-/// The room the title, the intro and the paddings take above the sections.
-const CHROME_HEIGHT: f32 = 2.0 * PADDING + 28.0 + 24.0 + 16.0;
 /// Codicon `close`, `check`, `arrow-circle-up`-like `ebff`, `edit`-like `ea73` (skills-page.html `STATUS`).
 const LOADING: &str = "Reading agents";
-/// The room the footer takes under the sections while it shows.
-const FOOTER_HEIGHT: f32 = 12.0 + ACTION_HEIGHT;
-const ALL_WIDTH: f32 = 92.0;
+/// Between the sections and the footer.
+const FOOTER_GAP: f32 = 12.0;
 
 /// What the page tells its host.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +89,8 @@ pub struct SkillsView {
     reveal: bool,
     /// The next look at the versions of an environment that is updated from elsewhere.
     rereads: BTreeMap<usize, Task<()>>,
+    /// The end of a summary that goes by itself, while it shows.
+    passing: Option<Task<()>>,
 }
 
 impl SkillsView {
@@ -102,6 +103,7 @@ impl SkillsView {
             scroll: ScrollHandle::new(),
             reveal: false,
             rereads: BTreeMap::new(),
+            passing: None,
         }
     }
 
@@ -129,9 +131,41 @@ impl SkillsView {
         };
     }
 
-    /// The page closes: it still slides out, but reads nothing more.
-    pub fn end_rereads(&mut self) {
+    /// The page closes: it still slides out, but reads nothing more and changes no more.
+    pub fn end_timers(&mut self) {
         self.rereads.clear();
+        self.passing = None;
+    }
+
+    /// A "Set up all" started (`None`), or ended: what it did shows, for [`SUMMARY_MS`] when nothing in it needs the
+    /// user.
+    pub fn ran(&mut self, ended: Option<&Run>, cx: &mut Context<Self>) {
+        self.page.ran(ended);
+        self.passing = self.page.summary_passes().then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(SUMMARY_MS)).await;
+                // The page may be gone, and the summary with it.
+                let _ = this.update(cx, |this, cx| {
+                    this.page.drop_summary();
+                    this.passing = None;
+                    cx.notify();
+                });
+            })
+        });
+        cx.notify();
+    }
+
+    /// Whether a summary is about to go by itself, for tests.
+    pub fn summary_timed(&self) -> bool {
+        self.passing.is_some()
+    }
+
+    /// What the page asked for goes to the host; a summary it took away needs no timer.
+    fn run(&mut self, command: Command, cx: &mut Context<Self>) {
+        if self.page.summary().is_none() {
+            self.passing = None;
+        }
+        cx.emit(SkillsEvent::Run(command));
     }
 
     /// Whether the versions of an environment are read again on their own, for tests.
@@ -146,7 +180,7 @@ impl SkillsView {
             PageKey::Prev => self.page.step(false),
             PageKey::Activate => {
                 if let Some(command) = self.page.activate_focused() {
-                    cx.emit(SkillsEvent::Run(command));
+                    self.run(command, cx);
                 }
             }
             PageKey::Close => cx.emit(SkillsEvent::Close),
@@ -159,7 +193,7 @@ impl SkillsView {
     fn click(&mut self, stop: &Stop, cx: &mut Context<Self>) {
         self.page.focus_on(stop);
         if let Some(command) = self.page.activate(stop) {
-            cx.emit(SkillsEvent::Run(command));
+            self.run(command, cx);
         }
         cx.notify();
     }
@@ -583,9 +617,9 @@ impl SkillsView {
         (list, focused)
     }
 
-    /// Under the sections: what the last "Set up all" did, its button and `Update all`, each while there is something
-    /// to do.
-    fn footer(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// Under the sections: what the last "Set up all" did, its button and `Update agents`, each while there is
+    /// something to do.
+    fn footer(&self, narrow: bool, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let running = self.page.running();
         let summary = if running { Some(RUNNING) } else { self.page.summary() };
         if summary.is_none() && !self.page.offers_all() && !self.page.offers_updates() {
@@ -603,20 +637,24 @@ impl SkillsView {
             (Stop::InstallAll, SET_UP_ALL, self.page.offers_all(), running),
         ] {
             if offered {
-                buttons.push(self.button(stop, (label, label.to_owned()), (ALL_WIDTH, busy), window, cx));
+                buttons.push(self.button(stop, (label, label.to_owned()), (ACTION_WIDTH, busy), window, cx));
             }
         }
         Some(
             div()
-                .mt(px(FOOTER_HEIGHT - ACTION_HEIGHT))
+                .mt(px(FOOTER_GAP))
+                .flex_none()
                 .min_h(px(ACTION_HEIGHT))
                 .flex()
-                .items_center()
+                .map(|d| if narrow { d.flex_col() } else { d.items_center() })
                 .gap(px(COLUMN_GAP))
                 .text_size(px(BODY_SIZE))
                 .line_height(px(LINE_HEIGHT))
-                .child(div().flex_1().min_w_0().children(line))
-                .children(buttons),
+                .children(line.map(|line| div().min_w_0().when(!narrow, |d| d.flex_1()).child(line)))
+                .when(!buttons.is_empty(), |d| {
+                    let row = div().flex_none().ml_auto().flex().gap(px(COLUMN_GAP));
+                    d.child(row.children(buttons))
+                }),
         )
     }
 }
@@ -671,19 +709,19 @@ impl Render for SkillsView {
         let viewport = window.viewport_size();
         let width = (f32::from(viewport.width) - 2.0 * SIDE_MARGIN).min(WIDTH);
         let top = (f32::from(viewport.height) * TOP_SHARE).min(TOP);
-        let (list, focused) = self.list(width < NARROW, window, cx);
+        let narrow = width < NARROW;
+        let (list, focused) = self.list(narrow, window, cx);
         if std::mem::take(&mut self.reveal)
             && let Some(row) = focused
         {
             self.scroll.scroll_to_item(row);
         }
-        let footer = self.footer(window, cx);
-        let under = if footer.is_some() { FOOTER_HEIGHT } else { 0.0 };
-        let room = f32::from(viewport.height) - top - BOTTOM_MARGIN - CHROME_HEIGHT - under;
+        let footer = self.footer(narrow, window, cx);
+        let room = f32::from(viewport.height) - top - BOTTOM_MARGIN;
         let body = div()
             .id("skills.body")
             .mt(px(PADDING))
-            .max_h(px(room.max(HEADER_HEIGHT)))
+            .min_h(px(HEADER_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .flex()
@@ -693,6 +731,9 @@ impl Render for SkillsView {
             .id("skills.page")
             .relative()
             .w(px(width))
+            .max_h(px(room))
+            .flex()
+            .flex_col()
             .p(px(PADDING))
             .bg(theme::BG)
             .rounded(px(theme::RADIUS_MAX))

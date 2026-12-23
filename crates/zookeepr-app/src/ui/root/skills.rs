@@ -53,7 +53,7 @@ impl RootView {
     /// Escape, the close button or the scrim: the page closes and focus returns to its invoker.
     fn close_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.skills.take() {
-            view.update(cx, |view, _| view.end_rereads());
+            view.update(cx, |view, _| view.end_timers());
             self.leave(view, cx);
             self.restore_invoker(window, cx);
             cx.notify();
@@ -248,6 +248,11 @@ impl RootView {
     /// Whether the open page reads versions again on its own ([`SkillsView::rereads`]), for tests.
     pub fn follows_an_update(&self, cx: &gpui::App) -> bool {
         self.skills.as_ref().is_some_and(|view| view.read(cx).rereads())
+    }
+
+    /// Whether the open page's summary is about to go by itself, for tests.
+    pub fn times_summary(&self, cx: &gpui::App) -> bool {
+        self.skills.as_ref().is_some_and(|view| view.read(cx).summary_timed())
     }
 
     /// The open Agents page's model, for tests.
