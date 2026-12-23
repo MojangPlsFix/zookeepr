@@ -420,6 +420,12 @@ fn error_methods_decode() {
     );
     let e = err(&h.request(5, "errors.app", json!({"errors": 1})), 5);
     assert_eq!(e.code, ErrorCode::BadRequest);
+    // Another client reads and clears them, but does not speak for the app.
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let e = err(&h.request(2, "errors.app", json!({"errors": []})), 2);
+    assert_eq!(e.message, "errors.app is accepted only on an app connection");
+    assert_eq!(h.request(3, "errors.list", json!({})), errors(3, ErrorsOp::List));
 }
 
 #[test]

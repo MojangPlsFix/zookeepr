@@ -124,6 +124,36 @@ fn the_errors_come_with_their_log() {
     );
 }
 
+/// AC-ERR-04: whoever wrote the files and the log, nothing in them moves the cursor, sets the title or hides text.
+#[test]
+fn nothing_kept_controls_the_terminal() {
+    let home = Home::new("controls");
+    let evil = "\u{1b}]0;title\u{7}\u{9b}2J\r\nnext\u{202e}";
+    for file in [CORE_FILE, APP_FILE] {
+        home.keep(
+            file,
+            KeptError {
+                place: evil.into(),
+                build: evil.into(),
+                system: evil.into(),
+                ..error(evil, 1_738_324_860_000)
+            },
+        );
+        let log = format!("2025-01-31T12:01:00.000000Z ERROR main x: {evil}\n");
+        let name = if file == CORE_FILE { "core.log" } else { "app.log" };
+        fs::write(home.layout.state.join(name), log).unwrap();
+    }
+    let raw = fs::read_to_string(home.layout.state.join(APP_FILE)).unwrap();
+    assert!(raw.contains('\u{9b}'), "it is in the file: {raw}");
+    for printed in [home.text(false), home.json(false).to_string()] {
+        assert!(printed.contains("title"), "{printed}");
+        let acts = |c: char| c.is_control() && c != '\n' || c == '\u{202e}';
+        assert!(!printed.contains(acts), "{printed:?}");
+    }
+    // Its line breaks are gone too: none of it looks like an entry of its own.
+    assert!(home.text(false).lines().all(|line| !line.starts_with("next")));
+}
+
 /// AC-ERR-03: `--clear` empties the list also when no core runs.
 #[test]
 fn clearing_works_without_a_core() {

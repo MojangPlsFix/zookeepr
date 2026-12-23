@@ -2,9 +2,9 @@
 //! one instance, through [`crate::agent::hooks::sys`] and [`crate::skill::sys`]. The daemon runs these on one thread
 //! (`ipc/server/setup.rs`), so no two of them overlap. A record a newer build wrote is left alone and changes nothing.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::{fs, io, iter};
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::layout::{Layout, SkillRoots};
@@ -116,6 +116,22 @@ impl Place {
         }
         Ok(record)
     }
+
+    /// Forgets what the user chose; a newer build's record stays. The copy of its last version goes first: the next
+    /// start would read that one in its place.
+    fn forget(&self) -> Result<(), String> {
+        if self.record().is_err_and(|err| err.code == ErrorCode::Conflict) {
+            return Ok(());
+        }
+        let file = self.file();
+        for path in [store::bak_path(&file), file] {
+            match fs::remove_file(&path) {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(format!("{}: {err}", path.display())),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The skill roots beside the harness config dirs `roots` of the user whose home is `home`: Claude Code's where its
@@ -125,6 +141,15 @@ fn skill_roots(roots: &Roots, home: &Path) -> SkillRoots {
     SkillRoots {
         claude: at(&roots.claude),
         agents: at(&home.join(".agents")),
+    }
+}
+
+/// `op` on one of the skill roots `roots`: why it failed, if it did. A file the user edited is no failure: its row says
+/// so.
+fn skill_op_in(op: SkillOp, roots: &SkillRoots) -> Option<String> {
+    match skill::run(op, roots) {
+        Err(err) if err.code != ErrorCode::Conflict => Some(err.message),
+        _ => None,
     }
 }
 
@@ -151,12 +176,25 @@ impl Site<'_> {
         hooks::remove_hooks(&self.roots, self.real.as_ref(), self.id(), Os::HOST, harnesses)
     }
 
-    /// `op` on one skill root: why it failed, if it did. A file the user edited is no failure: its row says so.
-    fn skill(&self, op: SkillOp) -> Option<String> {
-        match skill::run(op, &self.skills) {
-            Err(err) if err.code != ErrorCode::Conflict => Some(err.message),
-            _ => None,
-        }
+    /// [`Place::change`]; where Claude Code's skill is kept goes on record too, unless the instance has skill roots of
+    /// its own, which no login environment moves.
+    fn change(&self, change: impl FnOnce(&mut Record)) -> Result<Record, ErrorBody> {
+        self.place.change(|record| {
+            change(record);
+            if self.place.own_skills.is_none() {
+                record.claude_skill_in(&self.skills.claude);
+            }
+        })
+    }
+
+    /// The skill roots a removal looks into: this start's, and those of `record`'s earlier ones.
+    fn skill_places(&self, record: &Record) -> Vec<SkillRoots> {
+        let earlier = record.claude_skills.iter().filter(|dir| **dir != self.skills.claude);
+        let earlier = earlier.map(|claude| SkillRoots {
+            claude: claude.clone(),
+            agents: self.skills.agents.clone(),
+        });
+        iter::once(self.skills.clone()).chain(earlier).collect()
     }
 
     /// The harnesses of `found` as they are on disk.
@@ -179,7 +217,8 @@ impl Site<'_> {
                     harness,
                     kept: hook
                         .as_ref()
-                        .is_some_and(|(_, file)| kept.iter().any(|dir| file.parent() == Some(dir))),
+                        .and_then(|(_, file)| file.parent())
+                        .is_some_and(|at| kept.iter().any(|dir| hooks::same_dir(dir, at))),
                     hook: hook.map_or(HookPart::Off, |(part, _)| part),
                     skill: skill.map_or(SkillState::NotInstalled, |row| row.state),
                     paths,
@@ -232,7 +271,7 @@ pub fn install(
     }
     let before = site.rows(&site.place.record()?, found, hooks_on, &[]);
     let chosen = super::to_install(&before, only);
-    let record = site.place.change(|record| record.install(&chosen, found))?;
+    let record = site.change(|record| record.install(&super::to_record(&before, only), found))?;
     let mut failed = if hooks_on {
         failures(&site.install_hooks(&chosen))
     } else {
@@ -245,7 +284,7 @@ pub fn install(
             .filter(|harness| harness.spec().skill == target)
             .collect();
         if !readers.is_empty()
-            && let Some(why) = site.skill(SkillOp::Install(Some(target)))
+            && let Some(why) = skill_op_in(SkillOp::Install(Some(target)), &site.skills)
         {
             failed.extend(readers.into_iter().map(|harness| (harness, why.clone())));
         }
@@ -257,10 +296,16 @@ pub fn install(
 /// `setup.remove`: `harness`'s hook, and its skill unless another harness that is set up reads the same root.
 pub fn remove(site: &Site<'_>, found: &[Harness], hooks_on: bool, harness: Harness) -> Result<SetupStatus, ErrorBody> {
     let shared = super::skill_shared(&site.place.record()?, &site.facts(found, hooks_on), harness);
-    let record = site.place.change(|record| record.remove(harness, !shared))?;
+    let record = site.change(|record| record.remove(harness, !shared))?;
     let mut failed = failures(&site.remove_hooks(&[harness]));
-    if !shared && let Some(why) = site.skill(SkillOp::Remove(Some(harness.spec().skill))) {
-        failed.push((harness, why));
+    if !shared {
+        let op = SkillOp::Remove(Some(harness.spec().skill));
+        let places = site.skill_places(&record);
+        failed.extend(
+            places
+                .iter()
+                .filter_map(|roots| Some((harness, skill_op_in(op, roots)?))),
+        );
     }
     let rows = site.rows(&record, found, hooks_on, &failed);
     Ok(reply(&record, rows, hooks_on))
@@ -277,7 +322,7 @@ pub fn answer(site: &Site<'_>, found: &[Harness], hooks_on: bool, answer: Answer
 /// start, an installed one follows the running build.
 pub fn skill_op(site: &Site<'_>, op: SkillOp) -> Result<SkillStatus, ErrorBody> {
     if op != SkillOp::Status {
-        site.place.change(|record| record.skill(op))?;
+        site.change(|record| record.skill(op))?;
     }
     skill::run(op, &site.skills)
 }
@@ -309,6 +354,10 @@ pub fn follow<'a>(
         let done = site.install_hooks(&record.hooks(&found));
         tracing::info!(on = true, ?done, "agent setup synced");
     }
+    if let Err(err) = site.change(|_| {}) {
+        tracing::warn!(why = %err.message, "skills not updated");
+        return;
+    }
     for target in record.skill_roots() {
         // A root none of the harnesses here reads gets no new file, but one it has stays current.
         let read = found.iter().any(|harness| harness.spec().skill == target);
@@ -320,7 +369,7 @@ pub fn follow<'a>(
             })
         };
         if (read || there())
-            && let Some(why) = site.skill(SkillOp::Install(Some(target)))
+            && let Some(why) = skill_op_in(SkillOp::Install(Some(target)), &site.skills)
         {
             tracing::warn!(?target, "skill not updated: {why}");
         }
@@ -361,12 +410,11 @@ pub fn remove_now() -> i32 {
 fn remove_all(site: &Site<'_>) -> (String, i32) {
     let place = site.place;
     let done = site.remove_hooks(&harness::ALL);
-    let mut skills = vec![site.skills.clone()];
-    // Beside another `CLAUDE_CONFIG_DIR` than the one the skill was installed under, the default one is looked at too.
-    skills.extend(site.real.as_ref().and_then(|real| {
-        let default = skill_roots(&real.defaults, &place.home);
-        (place.own_skills.is_none() && default != site.skills).then_some(default)
-    }));
+    let mut skills = site.skill_places(&place.record().unwrap_or_default());
+    // Alpha 2 kept no record of where it put the skill: the default folder is looked at too.
+    if let Some(real) = site.real.as_ref().filter(|_| place.own_skills.is_none()) {
+        skills.push(skill_roots(&real.defaults, &place.home));
+    }
     let mut files: Vec<(PathBuf, Done)> = Vec::new();
     for roots in &skills {
         let before = skill::run(SkillOp::Status, roots).unwrap_or_default();
@@ -384,13 +432,13 @@ fn remove_all(site: &Site<'_>) -> (String, i32) {
             files.push((path, done));
         }
     }
+    let (mut text, mut code) = removal_report(&done, &files);
     // Nothing comes back by itself, and an install that finds this state dir again asks again.
-    if place.record().is_ok_and(|record| record != Record::default())
-        && let Err(err) = fs::remove_file(place.file())
-    {
-        tracing::warn!(%err, "cannot forget what was set up");
+    if let Err(why) = place.forget() {
+        text.push_str(&format!("could not forget which agents were set up: {why}\n"));
+        code = 1;
     }
-    removal_report(&done, &files)
+    (text, code)
 }
 
 #[cfg(test)]

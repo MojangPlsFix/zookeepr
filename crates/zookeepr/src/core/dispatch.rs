@@ -777,7 +777,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(params) => Action::Versions { id: req.id, params },
             Err(err) => send(req.id, Err(err)),
         },
-        Method::ErrorsList | Method::ErrorsClear | Method::ErrorsApp => errors::on_request(method, req),
+        Method::ErrorsList | Method::ErrorsClear | Method::ErrorsApp => errors::on_request(method, conn.role(), req),
         Method::OpResult => match req.params::<OpResultParams>() {
             Ok(params) => Action::OpResult {
                 id: req.id,

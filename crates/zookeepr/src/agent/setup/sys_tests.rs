@@ -284,18 +284,41 @@ fn without_hooks_the_setup_is_the_skill() {
     assert!(place.site().skills.claude.join("SKILL.md").is_file());
 }
 
-/// Two instances in one home (`hooks/owners.rs`): one's Remove leaves the hook the other keeps, and stays removed.
+/// `dir`, which is there, by another name: through a symlink, or on Windows in other letter case.
+fn other_name(dir: &Path) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let link = dir.with_extension("link");
+        std::os::unix::fs::symlink(dir, &link).unwrap();
+        link
+    }
+    #[cfg(not(unix))]
+    PathBuf::from(dir.to_string_lossy().to_uppercase())
+}
+
+/// Two instances in one home (`hooks/owners.rs`): one's Remove leaves the hook the other keeps, also when that one was
+/// told of the folder by another name, and stays removed.
 #[test]
 fn a_remove_leaves_the_hook_another_instance_keeps() {
     let tmp = Scratch::new("setup-two");
     let (first, second) = (place(tmp.path(), "aaaaaaaa"), place(tmp.path(), "bbbbbbbb"));
-    let roots = crate::agent::hooks::roots(Some(&tmp.path().join("shared")), Path::new("/nowhere"), &|_| None);
+    let shared = tmp.path().join("shared");
+    fs::create_dir_all(&shared).unwrap();
+    let at_home = |home: &Path| crate::agent::hooks::roots(Some(home), Path::new("/nowhere"), &|_| None);
+    let (roots, other_roots) = (at_home(&shared), at_home(&other_name(&shared)));
+    let roots_of = |place: &Place| {
+        if place.instance8 == "aaaaaaaa" {
+            roots.clone()
+        } else {
+            other_roots.clone()
+        }
+    };
     let at = |place| Site {
         place,
-        roots: roots.clone(),
+        roots: roots_of(place),
         real: Some(RealHome {
             registry: tmp.path().join("registry"),
-            defaults: roots.clone(),
+            defaults: roots_of(place),
         }),
         skills: Place::site(place).skills,
     };
@@ -390,7 +413,10 @@ fn a_newer_builds_record_is_left_alone() {
 fn the_uninstall_takes_the_whole_setup() {
     let tmp = Scratch::new("setup-uninstall");
     let place = place(tmp.path(), "one");
+    // Two choices, so the first one is in the record's backup.
+    install(&place.site(), &ALL, true, Some(&[Harness::Claude])).unwrap();
     install(&place.site(), &ALL, true, None).unwrap();
+    assert!(store::bak_path(&place.file()).is_file());
     let skills = place.site().skills;
     fs::write(skills.agents.join("SKILL.md"), EDITED).unwrap();
     let (text, code) = remove_all(&place.site());
@@ -410,6 +436,119 @@ fn the_uninstall_takes_the_whole_setup() {
     assert_eq!(files(tmp.path()), before);
     let again = status(&place.site(), &ALL, true);
     assert!(offers(&again) && !again.answered);
+}
+
+/// An agreement that stays on disk would bring everything back: the uninstall says so and fails.
+#[test]
+fn an_agreement_that_cannot_be_forgotten_is_told() {
+    let tmp = Scratch::new("setup-unforgotten");
+    let place = place(tmp.path(), "one");
+    install(&place.site(), &ALL, true, None).unwrap();
+    let bak = store::bak_path(&place.file());
+    fs::create_dir_all(bak.join("in the way")).unwrap();
+    let (text, code) = remove_all(&place.site());
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(&format!("could not forget which agents were set up: {}", bak.display())),
+        "{text}"
+    );
+    assert!(!place.site().skills.claude.exists());
+}
+
+/// Codex and Pi read one skill: it stays for a Pi that is off the `PATH` for a while, which then is set up again.
+#[test]
+fn the_shared_skill_stays_for_a_harness_that_is_away() {
+    let tmp = Scratch::new("setup-away");
+    let place = place(tmp.path(), "one");
+    let both = [Harness::Codex, Harness::Pi];
+    install(&place.site(), &both, true, None).unwrap();
+    remove(&place.site(), &[Harness::Codex], true, Harness::Codex).unwrap();
+    start(&place, &both);
+    let back = status(&place.site(), &both, true);
+    assert_eq!(state_of(&back, Harness::Codex), SetupState::NotInstalled);
+    assert_eq!(state_of(&back, Harness::Pi), SetupState::Installed);
+}
+
+/// Each start may be told of another `CLAUDE_CONFIG_DIR`: a removal takes the skill out of every one it was put into.
+#[test]
+fn a_removal_finds_the_skills_of_earlier_claude_folders() {
+    let tmp = Scratch::new("setup-claude-dirs");
+    let place = Place {
+        isolated: None,
+        own_skills: None,
+        ..place(tmp.path(), "one")
+    };
+    let home = &place.home;
+    let at = |dir: &str| {
+        let var = tmp.path().join(dir).to_string_lossy().into_owned();
+        let roots = crate::agent::hooks::roots(None, home, &move |name| {
+            (name == "CLAUDE_CONFIG_DIR").then(|| var.clone())
+        });
+        Site {
+            place: &place,
+            skills: skill_roots(&roots, home),
+            roots,
+            real: Some(RealHome {
+                registry: tmp.path().join("registry"),
+                defaults: crate::agent::hooks::roots(None, home, &|_| None),
+            }),
+        }
+    };
+    let found = [Harness::Claude];
+    let skill = |dir: &str| at(dir).skills.claude.join("SKILL.md");
+    let set_up = || {
+        install(&at("first"), &found, true, None).unwrap();
+        follow(&place, || at("second"), || found.to_vec(), true);
+        follow(&place, || at("third"), || found.to_vec(), true);
+        assert!(["first", "second", "third"].iter().all(|dir| skill(dir).is_file()));
+    };
+    set_up();
+    remove(&at("third"), &found, true, Harness::Claude).unwrap();
+    assert!(!["first", "second", "third"].iter().any(|dir| skill(dir).exists()));
+
+    // The uninstall names each, and leaves the one the user edited.
+    set_up();
+    fs::write(skill("second"), EDITED).unwrap();
+    let (text, code) = remove_all(&at("fourth"));
+    assert_eq!(code, 0, "{text}");
+    for (dir, what) in [("first", "removed"), ("second", "left"), ("third", "removed")] {
+        let line = format!("{what} the zookeepr skill {}", skill(dir).display());
+        assert_eq!(text.matches(&line).count(), 1, "{line}: {text}");
+        assert_eq!(skill(dir).exists(), dir == "second");
+    }
+}
+
+/// A setup an earlier build completed has no record. Once the user agreed to "Install all" it follows the running
+/// build like any other, an edited skill aside.
+#[test]
+fn a_complete_setup_without_a_record_follows_the_build_once_agreed() {
+    let tmp = Scratch::new("setup-complete");
+    let place = place(tmp.path(), "one");
+    install(&place.site(), &ALL, true, None).unwrap();
+    fs::remove_file(place.file()).unwrap();
+    let site = place.site();
+    let extension = site.roots.pi.join(ext::FILE);
+    let (claude, agents) = (site.skills.claude.join("SKILL.md"), site.skills.agents.join("SKILL.md"));
+    fs::write(&agents, EDITED).unwrap();
+    let written = files(tmp.path());
+
+    let done = install(&place.site(), &ALL, true, None).unwrap();
+    assert_eq!(state_of(&done, Harness::Claude), SetupState::Installed);
+    assert_eq!(state_of(&done, Harness::Pi), SetupState::Modified);
+    let mut now = files(tmp.path());
+    now.retain(|(path, _)| !path.starts_with(&place.state));
+    assert_eq!(now, written, "all of it was there already");
+
+    fs::write(
+        &extension,
+        "// installed by zookeepr\n// ZOOKEEPR_INTEGRATION=pi\n// old\n",
+    )
+    .unwrap();
+    fs::write(&claude, seal("<!-- zookeepr:managed v1 -->\nold\n")).unwrap();
+    start(&place, &ALL);
+    assert_eq!(fs::read_to_string(&extension).unwrap(), ext::text(Harness::Pi));
+    assert_eq!(fs::read_to_string(&claude).unwrap(), stub());
+    assert_eq!(fs::read_to_string(&agents).unwrap(), EDITED);
 }
 
 #[test]

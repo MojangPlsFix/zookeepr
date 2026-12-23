@@ -277,19 +277,16 @@ fn secret<'a>(chunk: &str, after: &'a str) -> Option<(String, &'a str)> {
     if matches!(lower.as_str(), "bearer" | "basic") {
         return Some((format!("{chunk} {TOKEN}"), next(after)));
     }
-    for name in SECRETS {
-        let Some(at) = lower.find(name).map(|at| at + name.len()) else {
-            continue;
-        };
+    // Where the value of the first secret begins, so that none is in what is shown before it.
+    let value = SECRETS.iter().filter_map(|name| {
+        let at = lower.find(name)? + name.len();
         // `tokens:` and `api_key_id=` name one too; `crate::token::f` does not.
-        let Some(sign) = chunk[at..].find(['=', ':']).map(|i| at + i) else {
-            continue;
-        };
-        let value = &chunk[sign + 1..];
-        if value.starts_with(':') {
-            continue;
-        }
-        let shown = format!("{} {TOKEN}", &chunk[..=sign]);
+        let value = at + chunk[at..].find(['=', ':'])? + 1;
+        (!chunk[value..].starts_with(':')).then_some(value)
+    });
+    if let Some(at) = value.min() {
+        let (named, value) = chunk.split_at(at);
+        let shown = format!("{} {TOKEN}", address(named).map_or_else(|| word(named), str::to_owned));
         if !value.is_empty() {
             return Some((shown, after));
         }
@@ -304,11 +301,16 @@ fn secret<'a>(chunk: &str, after: &'a str) -> Option<(String, &'a str)> {
             },
         ));
     }
+    address(chunk).map(|shown| (shown.to_owned(), after))
+}
+
+/// What stands for `chunk` when it holds an address, which may name an account and its password.
+fn address(chunk: &str) -> Option<&'static str> {
     if chunk.contains("://") {
-        return Some(("<url>".to_owned(), after));
+        return Some("<url>");
     }
     let (user, host) = chunk.split_once('@')?;
-    (!user.is_empty() && !host.is_empty()).then(|| ("<address>".to_owned(), after))
+    (!user.is_empty() && !host.is_empty()).then_some("<address>")
 }
 
 /// One word as it is shown.

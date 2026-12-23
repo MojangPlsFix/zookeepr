@@ -6,13 +6,14 @@
 //! reads and writes.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::setup::{Answer, SetupAction, SetupOutcome, SetupRow, SetupState};
 use zookeepr_proto::skill::{SkillState, SkillTarget};
 use zookeepr_proto::statefile::{Schema, StateFile};
 
-use super::harness::Harness;
+use super::harness::{self, Harness};
 use crate::skill::Op as SkillOp;
 
 pub mod sys;
@@ -52,6 +53,10 @@ pub struct Record {
     /// Per skill root ([`skill_key`]): kept (`true`) or removed (`false`).
     #[serde(default)]
     pub skills: BTreeMap<String, bool>,
+    /// The folders Claude Code's skill was kept in, those of earlier starts under another `CLAUDE_CONFIG_DIR`
+    /// included, so a removal finds them. Empty for an instance with its own skill roots.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claude_skills: Vec<PathBuf>,
 }
 
 impl Default for Record {
@@ -62,6 +67,7 @@ impl Default for Record {
             offered: Vec::new(),
             harnesses: BTreeMap::new(),
             skills: BTreeMap::new(),
+            claude_skills: Vec::new(),
         }
     }
 }
@@ -127,6 +133,13 @@ impl Record {
         };
         for target in op.targets() {
             self.skills.insert(skill_key(*target).to_owned(), keep);
+        }
+    }
+
+    /// Claude Code's skill, while it is kept, goes to `dir` from now on.
+    pub fn claude_skill_in(&mut self, dir: &Path) {
+        if self.skill_roots().contains(&SkillTarget::Claude) && !self.claude_skills.iter().any(|known| known == dir) {
+            self.claude_skills.push(dir.to_path_buf());
         }
     }
 
@@ -207,11 +220,16 @@ fn set_up(record: &Record, facts: &Facts) -> bool {
     }
 }
 
-/// Whether another harness of `all` that is set up reads `harness`'s skill root.
+/// Whether another harness that is set up reads `harness`'s skill root: one of `all`, the harnesses found, or one the
+/// user set up that is not on the `PATH` right now.
 pub fn skill_shared(record: &Record, all: &[Facts], harness: Harness) -> bool {
-    all.iter().any(|other| {
-        other.harness != harness && other.harness.spec().skill == harness.spec().skill && set_up(record, other)
-    })
+    harness::ALL
+        .into_iter()
+        .filter(|other| *other != harness && other.spec().skill == harness.spec().skill)
+        .any(|other| match all.iter().find(|facts| facts.harness == other) {
+            Some(facts) => set_up(record, facts),
+            None => record.chosen(other) == Some(true),
+        })
 }
 
 /// The status, action and note of `facts`, one of `all` the harnesses found.
@@ -294,6 +312,16 @@ fn harness_of(row: &SetupRow) -> Option<Harness> {
 pub fn to_install(rows: &[SetupRow], only: Option<&[Harness]>) -> Vec<Harness> {
     rows.iter()
         .filter(|row| incomplete(row.action))
+        .filter_map(harness_of)
+        .filter(|harness| only.is_none_or(|only| only.contains(harness)))
+        .collect()
+}
+
+/// The harnesses an install of `only` sets up on the record: those it writes, and those that are complete already (an
+/// earlier build's, which kept no record), so that they follow the running build from now on too.
+pub fn to_record(rows: &[SetupRow], only: Option<&[Harness]>) -> Vec<Harness> {
+    rows.iter()
+        .filter(|row| incomplete(row.action) || matches!(row.state, SetupState::Installed | SetupState::Modified))
         .filter_map(harness_of)
         .filter(|harness| only.is_none_or(|only| only.contains(harness)))
         .collect()

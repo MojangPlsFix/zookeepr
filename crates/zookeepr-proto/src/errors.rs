@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::statefile::{Schema, StateFile};
+use crate::text::hidden;
 
 mod recorder;
 mod report;
@@ -63,6 +64,27 @@ pub struct KeptError {
     /// The app already said it where the user started the action, so it raises no count.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shown: bool,
+}
+
+impl KeptError {
+    /// Makes an entry another process wrote safe to keep and to print: each text is one line of at most
+    /// [`MAX_MESSAGE`] characters without control or hidden characters, which a terminal would act on.
+    fn tidy(&mut self) {
+        for text in [&mut self.message, &mut self.place, &mut self.build, &mut self.system] {
+            let unprintable = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || hidden(c);
+            if text.chars().nth(MAX_MESSAGE).is_some() || text.contains(unprintable) {
+                let plain: String = text.chars().map(|c| if unprintable(c) { ' ' } else { c }).collect();
+                *text = cut(&plain, MAX_MESSAGE);
+            }
+        }
+    }
+}
+
+/// `errors` as another process wrote them, safe to keep and to print, and no more than [`MAX_ERRORS`].
+pub fn tidy(mut errors: Vec<KeptError>) -> Vec<KeptError> {
+    errors.truncate(MAX_ERRORS);
+    errors.iter_mut().for_each(KeptError::tidy);
+    errors
 }
 
 /// The parts of `message` that tell which error it is: a long number, as a time or a process id, differs each time.

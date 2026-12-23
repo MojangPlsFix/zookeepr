@@ -3,10 +3,11 @@
 //! the whole way, so a harness needs only its table entry. Helpers come from `just e2e-build`.
 #![cfg(feature = "test-hooks")]
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use zookeepr_proto::msg::Reply;
+use zookeepr_testkit::script::base64;
 use zookeepr_testkit::usage::{http_requests, http_script};
 use zookeepr_testkit::{Instance, InstanceBuilder, PATIENCE, TestApp, procs, wait_for};
 
@@ -424,6 +425,88 @@ fn a_resume_due_during_an_update_waits_for_its_end() {
     wait_for("the agent back", PATIENCE, || {
         inst.clock().advance(Duration::from_secs(1));
         (agents() == 3).then_some(())
+    });
+}
+
+/// An agent whose reported program cannot start comes back through its harness instead. That start waits for the harness's
+/// update like any other, whoever asked for it.
+#[test]
+fn a_resume_without_its_reported_program_waits_for_the_update_too() {
+    let inst = instance(&[KEY], "wait ctl\nversion 1.2.0\n", json!({}), |builder| {
+        builder.virtual_clock().bootstrap_env("ZOOKEEPR_LOG", "debug")
+    });
+    // On Unix a login shell runs the program, which starts whatever becomes of it: there it is the folder that refuses.
+    let shut = inst.path("shut");
+    std::fs::create_dir_all(&shut).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&shut, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let encoded = |path: std::path::PathBuf| base64(path.to_string_lossy().as_bytes());
+    let (program, cwd) = (encoded(inst.path("gone/launcher")), encoded(shut));
+    inst.fake().script(
+        "7577.fixture",
+        &format!("pid={{pid}}:time={{time}}:argv={program}:cwd={cwd}:mac={{mac}}"),
+    );
+    let session = "0b4c5c1e-1111-4222-8333-444455556666";
+    inst.fake().script(
+        "agent.zkfake",
+        &format!("emit 7577 {session}\nemit 7501 state=idle app={KEY}\nprint ready\nwait ctl\n"),
+    );
+    let agents: Vec<String> = (0..2)
+        .map(|_| {
+            let spawned = spawn(&inst).assert_ok().clone();
+            spawned["terminal"]["id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    for agent in &agents {
+        wait_for("its report", PATIENCE, || {
+            let saved = std::fs::read_to_string(inst.state().join(format!("resume/programs/{agent}.json"))).ok()?;
+            saved.contains("launcher").then_some(())
+        });
+    }
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    // The third crash in a row: the next core brings nothing back until it is asked to.
+    let record = inst.state().join("core.json");
+    let mut core: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    core["unclean_starts_ms"] = json!([now, now]);
+    std::fs::write(&record, core.to_string()).unwrap();
+    inst.start_daemon_direct();
+    let running = || {
+        let launches = inst.fake().launches();
+        launches.iter().filter(|launch| launch["mode"] == "open").count() - agents.len()
+    };
+    let states = || -> Vec<Value> {
+        let workspace = inst.workspace_json().unwrap();
+        let terminals = workspace["terminals"].as_array().unwrap();
+        terminals
+            .iter()
+            .map(|terminal| terminal["state"]["type"].clone())
+            .collect()
+    };
+    assert_eq!(states(), ["stopped", "stopped"]);
+
+    let mut app = TestApp::connect(&inst);
+    let op = begin(&mut app, &inst);
+    let refused = inst.cli().args(["agent", "resume", &agents[0]]).run();
+    assert_eq!(
+        refused.assert_err("busy")["message"],
+        format!("{NAME} is being updated")
+    );
+    assert_eq!((states(), running()), (vec![json!("stopped"); 2], 0));
+    ok(&inst, &["agent", "resume", "--all"]);
+    let log = |what: &str| inst.core_log().matches(what).count();
+    wait_for("both wait for the update", PATIENCE, || {
+        inst.clock().advance(Duration::from_secs(1));
+        (log("the reported program cannot start") == 2 && log("waits for its harness's update") >= 2).then_some(())
+    });
+    assert_eq!((states(), running()), (vec![json!("pending"); 2], 0));
+
+    finish(&mut app, &inst, &op);
+    wait_for("both agents back", PATIENCE, || {
+        inst.clock().advance(Duration::from_secs(1));
+        (running() == 2).then_some(())
     });
 }
 
