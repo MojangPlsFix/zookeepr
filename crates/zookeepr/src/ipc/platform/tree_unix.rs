@@ -51,18 +51,35 @@ pub fn sys_session_runs(process: (u32, u64)) -> bool {
     session(process).is_some_and(|leader| leads(leader) || !members(leader).is_empty())
 }
 
-/// Ends the session that `pid`, started at `start`, leads or led; whether nothing of it runs any more. Once the leader is
-/// gone its id may name another session, so only what carries the [`MARK`] of this one is ended and counts.
+/// Ends the session that `pid`, started at `start`, leads or led; whether nothing of it runs any more. Its members are
+/// what it started and did not leave it, as in [`ProcessTree`]: a session is joined by birth alone. That holds while its
+/// leader lives, so the leader goes last. Once it is gone the id may name another session, and only what carries the
+/// [`MARK`] of this one is ended and counts.
 pub fn sys_end_session(process: (u32, u64)) -> bool {
     let Some(leader) = session(process) else { return true };
-    if leads(leader) {
-        ProcessTree(leader).end();
+    let session = leader.as_raw_nonzero().get();
+    let ours = |pid: Pid| {
+        stat(pid).is_some_and(|stat| runs_in(&stat, session))
+            && ((crate::pty::sys_pid_start(process.0) == Some(process) && leads(leader)) || marked(pid, leader))
+    };
+    for pid in members(leader).into_iter().chain([leader]) {
+        end_if(pid, &ours);
     }
-    let ours: Vec<Pid> = members(leader).into_iter().filter(|&pid| marked(pid, leader)).collect();
-    for &pid in &ours {
-        let _ = rustix::process::kill_process(pid, Signal::KILL);
+    !members(leader).into_iter().chain([leader]).any(ours)
+}
+
+/// Kills `pid` when it is one of `ours`: the process that was looked at, and none that got its id since.
+fn end_if(pid: Pid, ours: &dyn Fn(Pid) -> bool) {
+    use rustix::process::{PidfdFlags, pidfd_open, pidfd_send_signal};
+    let pinned = pidfd_open(pid, PidfdFlags::empty());
+    if !ours(pid) {
+        return;
     }
-    ours.is_empty() && !leads(leader)
+    let _ = match pinned {
+        Ok(pinned) => pidfd_send_signal(&pinned, Signal::KILL),
+        // A kernel without them (before 5.3).
+        Err(_) => rustix::process::kill_process(pid, Signal::KILL),
+    };
 }
 
 /// Whether `leader` runs and leads its session.
@@ -172,11 +189,28 @@ mod tests {
     fn what_an_ended_leader_left_is_ended_and_waited_for() {
         let (process, _) = orphaned(&sys_gated(&sh("sleep 60 & exit 0")).unwrap());
         assert!(sys_session_runs(process));
-        assert!(!sys_end_session(process), "it was still there");
         while !sys_end_session(process) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(!sys_session_runs(process));
+    }
+
+    /// While the leader lives, the session is its own: what it started ends with it, marked or not.
+    #[test]
+    fn a_session_whose_leader_runs_ends_whole() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "env -i sleep 60 & echo; wait"])
+            .stdout(std::process::Stdio::piped());
+        let (mut child, tree) = sys_spawn_tree(&mut command).unwrap();
+        let process = crate::pty::sys_pid_start(child.id()).unwrap();
+        std::io::Read::read_exact(&mut child.stdout.take().unwrap(), &mut [0]).unwrap();
+        assert_eq!(members(tree.0).len(), 1);
+        while !sys_end_session(process) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!child.wait().unwrap().success());
+        assert!(members(tree.0).is_empty());
     }
 
     /// Once the leader is gone its id may name a session of somebody else.

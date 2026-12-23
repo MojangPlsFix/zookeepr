@@ -41,6 +41,7 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         status: status_view(&info.status),
         state: info.state.clone(),
         last_active_ms: Some(info.last_active_ms),
+        session: info.session || info.typed.is_some(),
     }
 }
 
@@ -74,7 +75,13 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         status: status_view(&rec.status),
         state: Some(rec.state.clone()),
         last_active_ms: None,
+        session: rec.typed_agent.is_some() || holds_session(&rec.kind),
     }
+}
+
+/// Whether an agent's record names its session.
+pub(super) fn holds_session(kind: &TermKind) -> bool {
+    matches!(kind, TermKind::Agent { session_id, .. } if !session_id.is_empty())
 }
 
 /// The record's status: none until the program first reported one.

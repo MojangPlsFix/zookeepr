@@ -143,10 +143,11 @@ mod imp {
     /// gets its transcript (which a test removes to model a session quit before its first message).
     fn create_session(home: &Path, name: &str, id: &str) -> Result<(), String> {
         let path = home.join("fake").join("sessions").join(id);
-        if path.is_dir() {
+        if path.is_file() {
             return Ok(());
         }
-        fs::create_dir_all(&path).map_err(err)?;
+        fs::create_dir_all(home.join("fake").join("sessions")).map_err(err)?;
+        fs::write(&path, "{}\n").map_err(err)?;
         if name == "claude" {
             let file = transcript(home, id);
             if let Some(dir) = file.parent() {
@@ -161,7 +162,7 @@ mod imp {
     }
 
     fn session_exists(home: &Path, id: &str) -> bool {
-        home.join("fake").join("sessions").join(id).is_dir()
+        home.join("fake").join("sessions").join(id).is_file()
     }
 
     impl Fake {

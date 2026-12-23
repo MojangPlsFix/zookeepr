@@ -2,8 +2,6 @@ use serde_json::json;
 
 use super::*;
 
-const H: Harness = Harness::Claude;
-
 #[test]
 fn an_agent_that_does_not_tell_what_it_does_is_never_ended() {
     let info = |kind: &str, state: Option<&str>| -> TerminalInfo {
@@ -41,15 +39,16 @@ fn one_that_would_not_come_back_or_works_decides_for_all() {
         returns,
         in_shell: false,
     };
-    assert_eq!(seen(H, &[]), Seen::Idle);
-    assert_eq!(seen(H, &[at("a", false, true), at("b", false, true)]), Seen::Idle);
+    assert_eq!(seen(&[], 7), Seen::Idle(7));
+    assert_eq!(seen(&[at("a", false, true), at("b", false, true)], 7), Seen::Idle(7));
     let works = at("b", true, true);
-    assert_eq!(
-        seen(H, &[at("a", false, true), works.clone()]),
-        Seen::Busy(vec![works.clone()])
-    );
-    let Seen::Stuck(error) = seen(H, &[works, at("c", false, false), at("d", true, false)]) else {
-        panic!("a session would be lost");
+    let busy = Seen::Busy(vec![works.clone()]);
+    assert_eq!(seen(&[at("a", false, true), works.clone()], 7), busy);
+    let stuck = |running: &[RunningIn]| match seen(running, 7) {
+        Seen::Stuck(error) => error.message,
+        other => panic!("a session would be lost: {other:?}"),
     };
-    assert_eq!(error.message, "zookeepr cannot bring back Claude Code in “c”, “d”");
+    let several = [works, at("c", false, false), at("d", true, false)];
+    assert_eq!(stuck(&several), "“c”, “d” have no session to come back to");
+    assert_eq!(stuck(&several[..2]), "“c” has no session to come back to");
 }

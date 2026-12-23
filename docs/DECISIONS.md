@@ -1368,7 +1368,7 @@ job blocks the release.
     - **A core that is asked to restart into the app's build counts as starting** on the page and for `Set up all`, since
       it takes no request yet. The page reads it once it serves, also when it was busy and stays as it is.
     - `Update` is not offered while an agent of the harness is known to run that zookeepr cannot bring back: the row names
-      the terminals by their titles instead. With others it is `Update and resume` (2026-12-23). The open page reads the versions again when an agent starts or ends. It compares the terminals' records
+      those terminals by their titles instead, and what helps (2026-12-23). With others it is `Update and resume` (2026-12-23). The open page reads the versions again when an agent starts or ends. It compares the terminals' records
       with what they were when it asked, not with the answer: the core also finds agents typed into a shell that report
       no status, which no record shows. Such an agent's end shows when the page opens again.
     - The app asks one core for one update after the other, because two updaters may use one package manager; the later
@@ -1584,7 +1584,7 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
     with a download.
   - (agent, 2026-12-23) Resuming a session by hand while it waits starts it; `agent resume --all` answers "without
     updating", also for a question still to come.
-  - (agent, 2026-12-23, reviews of alpha 4) **The answer is for the lost sessions alone.** Each round has a number, and a word
+  - (agent, 2026-12-23, reviews of alpha 4) **The answer is for the lost sessions alone.** Each round has a number, which no other core gives out, and a word
     names the round and what it is (`update`, `resume`, `cancel`, `read`; `start` begins one from the Agents page). One that
     comes after its round is over does nothing: before, a late yes began an update that ends open sessions, which nobody had
     been asked about. If an agent of the harness runs again when the update would begin, it is not ended and not waited for:
@@ -1592,15 +1592,22 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
 - **Update with sessions open** (user, 2026-12-22). For a harness whose agents are all idle or done, `Update and resume` on
   the Agents page ends them, updates, and resumes them in the same tabs. The row says how many (user, 2026-12-23). A working
   or blocked agent is never interrupted: the update waits for it, says for whom, and `Cancel` calls it off.
-  - (agent, 2026-12-23) After a wait all of them must have been idle for 5 s: an agent that stops for a moment between two
-    tool calls is not done.
-  - (agent, 2026-12-23) The row says before the click what is lost: text not sent yet, and for an agent typed into a shell
-    whatever else runs in that tab, since its shell starts anew too. There is no second question.
+  - (agent, 2026-12-23) All of them must have been idle for 5 s, right after the click as well as after a wait: an agent that
+    stops for a moment between two tool calls is not done.
+  - (agent, 2026-12-23) A wait ends after 10 minutes, or as soon as no app is attached: nobody expects its end much later. No
+    session has ended then, and the row says why the update was not done.
+  - (agent, 2026-12-23) The row says before the click what is lost: unsent text, earlier output, and for an agent typed into a
+    shell whatever else runs in that tab, since its shell starts anew too. There is no second question.
+  - (agent, 2026-12-23) Once the updater runs there is no `Cancel`, and the row says that the sessions come back within
+    10 minutes. npm, pnpm and bun replace a package in place, and Claude Code, Codex, omp and Pi can all be installed so:
+    an updater stopped half-way can leave no program to resume with.
   - (agent, 2026-12-23) Nothing is ended that zookeepr could not bring back: an agent without a known session, or one that
-    does not tell what it does, keeps the update from starting, and the row names its tab. Whether it comes back is the
+    does not tell what it does, keeps the update from starting. The row names the tabs that stand in the way, no others, and
+    what helps: a message, which gives a new agent its session, or closing the tab. Whether it comes back is the
     resume's own answer (`resume/returns.rs` asks `resume/plan.rs` as if it were lost now, then for its transcript): a Claude
     session without a transcript, a worktree that is gone, a session two shells hold and `[resume] enabled = false` all keep it
-    open. It is asked when the page reads, and again right before the end.
+    open, and so does a shell that could not start a typed agent again. It is asked when the page reads, and again at the
+    moment each one ends, while nothing it reports can change the answer.
   - (agent, 2026-12-23) All sessions of the harness in that environment end, because agents may share files or a helper
     process (omp does): replacing them under one that runs breaks it. `Update agents` never ends a session.
   - (agent, 2026-12-23) `zookeepr agent update` still refuses while sessions are open and says where to update instead: an
@@ -1609,9 +1616,14 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
   (`agent/update/rounds.rs`); the app only asks and shows. Before a session is ended, `workspace.json` says on disk that it is to
   be resumed, so a core killed at any later point finds it as a lost one. The updater's process is recorded before it may run
   (`agent-versions.json`). A core that finds the updater of the one before it alive starts nothing of that harness until it
-  ends or its 10 minutes are over; then it is stopped, and only when nothing of it runs any more the version is read again.
-  What it started is known by a mark in its environment (`ZOOKEEPR_UPDATER`), also once the updater itself is gone; a process
-  without the mark may belong to somebody else, is left alone and, after the 10 minutes, no longer waited for. A core that
+  ends or its 10 minutes are over; then it is stopped, and once nothing of it runs any more the sessions resume. It was that
+  start's update, so nobody is asked again, whether or not it installed anything.
+  **An updater is its session**, the processes it started that did not leave it. That is what is waited for and stopped:
+  npm, `claude update` and the others replace files in the foreground, and what leaves the session has made itself a daemon,
+  as it would from a terminal. While the updater lives, everything in its session is its own, since a session is
+  joined by birth alone. Once it is gone, its number may name somebody else's session, so only a process with its mark
+  (`ZOOKEEPR_UPDATER` in the environment) is stopped; one without is left alone and, after the 10 minutes, no longer waited
+  for. A core that
   stops while it waits keeps the record for the next one, and one that cannot write the record (a file of a newer build) runs
   no updater. On Windows the updater ends with its core, so nothing is recorded.
 - **One harness once per environment, different ones at the same time** (user, 2026-12-22); each harness's sessions come back

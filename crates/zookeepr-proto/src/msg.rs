@@ -647,6 +647,9 @@ pub struct TerminalInfo {
     /// run and from a daemon that predates the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_active_ms: Option<u64>,
+    /// Its record holds the session of an agent, so a resume may bring that back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session: bool,
 }
 
 /// `terminal.kill` / `terminal.close` params.

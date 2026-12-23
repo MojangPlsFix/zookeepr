@@ -89,13 +89,14 @@ impl Report {
         let Some(harness) = harness else {
             return;
         };
-        if event == Event::PromptStart && info.typed.is_some() {
+        let held = info.typed.is_some();
+        if event == Event::PromptStart && held {
             match self.records.update(terminal, &mut |rec| rec.typed_agent = None) {
                 Ok(()) => info.typed = None,
                 Err(err) => tracing::warn!(%terminal, error = %err.message, "cannot forget the hand-typed agent"),
             }
         }
-        if harness != info.harness {
+        if harness != info.harness || held != info.typed.is_some() {
             info.harness = harness;
             self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
         }
@@ -145,8 +146,13 @@ impl Report {
 
     /// The pane reported its harness session id (Codex, M3.A7): stored durably unless the tab was removed.
     pub(super) fn session(&self, terminal: &TerminalId, session: &str) {
-        if !lock(&self.info).removed {
-            self.records.set_session(terminal, session);
+        let mut info = lock(&self.info);
+        if info.removed || info.suspended {
+            return;
+        }
+        self.records.set_session(terminal, session);
+        if !std::mem::replace(&mut info.session, true) {
+            self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
         }
     }
 }
@@ -406,6 +412,7 @@ mod tests {
             marks: Marks::default(),
             last_active_ms: 0,
             typed: None,
+            session: false,
             prompt_back: false,
         }
     }

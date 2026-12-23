@@ -71,20 +71,35 @@ impl Terminals {
     /// Ends the idle agent in terminal `id` so that it comes back: its record is `pending` (durably) with the session it
     /// holds now before anything of it ends, so whatever happens from here on, this core or the next one resumes it.
     /// `queued` runs in between: the terminal is pending work before it leaves the live ones. Refused with `busy`, and
-    /// nothing changed, when the agent works, is blocked or tells no status: decided under the lock its reports take.
-    /// `not_running` when it has ended, or ends for good, by itself.
-    pub fn suspend(&self, id: &TerminalId, queued: impl FnOnce()) -> Result<(), ErrorBody> {
+    /// nothing changed, when the agent works, is blocked, tells no status or has not been idle for `rested_ms`, and with `conflict` when it would not come
+    /// back (`returns`, asked of its record as it is then): decided under the lock its reports take, so what is decided on
+    /// is what comes back. `not_running` when it has ended, or ends for good, by itself.
+    pub fn suspend(
+        &self,
+        id: &TerminalId,
+        rested_ms: u64,
+        returns: impl FnOnce() -> bool,
+        queued: impl FnOnce(),
+    ) -> Result<(), ErrorBody> {
         let _life = lock(&self.lifecycle);
         let entry = self.find(id)?;
+        let thaw = entry.program.as_ref().map(|program| program.freeze());
         {
             let mut info = lock(&entry.info);
             if info.exit.is_some() {
                 return Err(not_running(id));
             }
-            if !matches!(status::shown(&info.status), Some(Shown::Idle | Shown::Done)) {
+            let rested = self.host.wall_ms().saturating_sub(info.status.since_ms) >= rested_ms;
+            if !rested || !matches!(status::shown(&info.status), Some(Shown::Idle | Shown::Done)) {
                 return Err(ErrorBody::new(
                     ErrorCode::Busy,
                     format!("the agent in {id} is not idle"),
+                ));
+            }
+            if !returns() {
+                return Err(ErrorBody::new(
+                    ErrorCode::Conflict,
+                    format!("the agent in {id} would not come back with its session"),
                 ));
             }
             let mut took = false;
@@ -102,9 +117,9 @@ impl Terminals {
                 return Err(not_running(id));
             }
             info.suspended = true;
-            if let Some(program) = &entry.program {
-                program.freeze();
-            }
+        }
+        if let Some(thaw) = thaw {
+            thaw.keep();
         }
         queued();
         kill(&entry.session);

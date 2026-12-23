@@ -883,7 +883,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   3. **Current.** After the next loss they resume without a question or another updater (AC-RESUME-37).
 - **Steps** (`e2e_37_update_with_sessions_open`):
   1. **The wait.** One agent works: `Update and resume` on the Agents page ends nothing, and `Cancel` calls it off (AC-AGENT-54, AC-PANEL-57).
-  2. **The update.** Both idle: they end, the updater runs alone, and both come back in the same tabs; the shell kept running (AC-AGENT-54, AC-PANEL-57).
+  2. **The update.** Both idle for 5 s: they end, the updater runs alone, and both come back in the same tabs; the shell kept running (AC-AGENT-54, AC-PANEL-57).
 - **ACs:** AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57.
 
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)

@@ -138,15 +138,21 @@ fn a_row_says_why_it_offers_no_update() {
         assert_eq!((row.update_to, row.command), (None, None));
         notes.join("|")
     };
-    assert_eq!(runs(&["fix login"]), "Runs in “fix login”. Quit it there to update.");
-    assert_eq!(runs(&["a", "b"]), "Runs in “a” and “b”. Quit them there to update.");
+    assert_eq!(
+        runs(&["fix login"]),
+        "“fix login” has no session to come back to. Send it a message or close it, then update."
+    );
+    assert_eq!(
+        runs(&["a", "b"]),
+        "“a” and “b” have no session to come back to. Send them a message or close them, then update."
+    );
     assert_eq!(
         runs(&["a", "b", "c"]),
-        "Runs in “a”, “b” and “c”. Quit them there to update."
+        "“a”, “b” and “c” have no session to come back to. Send them a message or close them, then update."
     );
     assert_eq!(
         runs(&["a", "b", "c", "d", "e"]),
-        "Runs in “a”, “b”, “c” and 2 more. Quit them there to update."
+        "“a”, “b”, “c” and 2 more have no session to come back to. Send them a message or close them, then update."
     );
     // Without a newer version neither the agents nor the installer matter.
     let managed = json!({"reason": "installed with npm for all users", "command": "sudo npm install -g x@latest"});
@@ -207,7 +213,10 @@ fn a_row_says_how_its_update_goes_and_ended() {
     let running = json!([{"terminal": "t_1", "title": "api"}]);
     let refused = json!({"outcome": "refused", "running": running, "error": {"code": "busy", "message": "runs"}});
     store.update_ended("claude", end(refused));
-    assert_eq!(shown(&store).1, ["Runs in “api”. Quit it there to update."]);
+    assert_eq!(
+        shown(&store).1,
+        ["“api” has no session to come back to. Send it a message or close it, then update."]
+    );
     assert!(store.ended("claude").is_none() && store.offered().is_empty());
     // Refused for anything else.
     let mut store = one(json!({}));
@@ -358,7 +367,11 @@ fn an_update_with_open_sessions_is_offered_when_each_comes_back() {
     assert!(store.offered().is_empty(), "`Update agents` ends no session");
     let (row, notes) = shown(&open([true, false]));
     assert_eq!((row.update_to, row.sessions), (None, 0));
-    assert_eq!(notes, ["Runs in “tab 0” and “tab 1”. Quit them there to update."]);
+    // Only what stands in the way is named, and what helps.
+    let one = "“tab 1” has no session to come back to. Send it a message or close it, then update.";
+    assert_eq!(notes, [one]);
+    let both = "“tab 0” and “tab 1” have no session to come back to. Send them a message or close them, then update.";
+    assert_eq!(shown(&open([false, false])).1, [both]);
 }
 
 #[test]
@@ -368,7 +381,7 @@ fn a_row_follows_the_update_of_its_sessions() {
     assert_eq!(store.sessions_told(&[round("waiting", busy)]), Some(false));
     let (row, notes) = shown(&store);
     assert_eq!((row.waits, row.update_to, row.progress), (true, None, None));
-    assert_eq!(notes, ["Starts once “api” is done."]);
+    assert_eq!(notes, ["Starts once “api” is done. Waits 10 minutes at most."]);
 
     assert_eq!(
         store.sessions_told(&[round("updating", json!({"sessions": 1}))]),
@@ -376,8 +389,12 @@ fn a_row_follows_the_update_of_its_sessions() {
     );
     let (row, notes) = shown(&store);
     assert_eq!(
-        (row.waits, row.progress, notes.len()),
-        (false, Some(Progress::Running), 0)
+        (row.waits, row.progress, notes),
+        (
+            false,
+            Some(Progress::Running),
+            vec![session_updates::COME_BACK.to_owned()]
+        )
     );
     assert_eq!(store.sessions_told(&[]), Some(true));
     let (row, notes) = shown(&store);
@@ -431,61 +448,120 @@ fn a_row_has_one_word_for_its_update() {
     assert_eq!(of(false, 0, false, Some(Progress::Running)), Some(UPDATING));
 }
 
-/// An open page follows what the agents do: who works is known at once, and one that could not be brought back is asked
-/// about again when its session may be there.
+/// `t_00000001` as it tells `state` after `turns` turns, its session known or not.
+fn agent(state: Option<&str>, turns: u32, session: bool) -> TerminalInfo {
+    let status = state.map(|state| json!({"seq": 1, "word": "x", "state": state, "completion_gen": turns}));
+    serde_json::from_value(json!({
+        "id": "t_00000001", "title": "api", "env": "native", "cwd": "/w", "kind": "command", "running": true,
+        "harness": "claude", "persistence": "durable", "status": status, "session": session
+    }))
+    .unwrap()
+}
+
+/// What was read while `then` ran, which `returns` or not.
+fn read(then: &TerminalInfo, returns: bool) -> HarnessVersions {
+    let at = json!({"terminal": "t_00000001", "title": "api", "returns": returns});
+    let mut store = one(json!({"running": [at]}));
+    let rows = store.answer.clone().unwrap();
+    store.ask(std::slice::from_ref(then));
+    store.answered(Ok(rows));
+    store
+}
+
+/// An open page knows at once who works, without a read.
 #[test]
-fn the_page_follows_what_the_agents_do() {
-    let terminal = |state: Option<&str>, harness: Option<&str>| -> TerminalInfo {
-        let status = state.map(|state| json!({"seq": 1, "word": "x", "state": state}));
-        serde_json::from_value(json!({
-            "id": "t_00000001", "title": "api", "env": "native", "cwd": "/w", "kind": "command", "running": true,
-            "harness": harness, "persistence": "durable", "status": status
-        }))
-        .unwrap()
-    };
-    let claude = Some("claude");
-    let store = |then: Option<&str>, returns: bool| {
-        let at = json!({"terminal": "t_00000001", "title": "api", "returns": returns});
-        let mut store = one(json!({"running": [at]}));
-        store.ask(&[terminal(then, claude)]);
-        store
-    };
-    let mut open = store(Some("idle"), true);
-    let mut now = |state, busy, changed| {
-        assert_eq!(open.follow(&[terminal(state, claude)]), changed, "{state:?}");
-        assert_eq!(
-            open.answer.as_ref().unwrap().harnesses[0].running[0].busy,
-            busy,
-            "{state:?}"
-        );
-        assert!(
-            !open.outdated(&[terminal(state, claude)]),
-            "{state:?} is known without a read"
-        );
-    };
-    now(Some("idle"), false, false);
-    now(Some("working"), true, true);
-    now(Some("blocked"), true, false);
-    now(None, true, false);
-    now(Some("done"), false, true);
-    for (then, state, again) in [
-        (None, Some("idle"), true),
-        (None, Some("working"), true),
-        (None, None, false),
-        (Some("working"), Some("done"), true),
-        (Some("idle"), Some("working"), false),
-        (Some("idle"), Some("idle"), false),
+fn the_page_follows_who_works() {
+    let mut open = read(&agent(Some("idle"), 0, true), true);
+    for (state, busy, changed) in [
+        (Some("idle"), false, false),
+        (Some("working"), true, true),
+        (Some("blocked"), true, false),
+        (None, true, false),
+        (Some("done"), false, true),
     ] {
-        let store = store(then, false);
-        assert_eq!(store.outdated(&[terminal(state, claude)]), again, "{then:?} {state:?}");
+        let now = [agent(state, 1, true)];
+        assert_eq!(open.follow(&now), changed, "{state:?}");
+        let running = &open.answer.as_ref().unwrap().harnesses[0].running;
+        assert_eq!((running[0].busy, open.outdated(&now)), (busy, false), "{state:?}");
     }
+}
+
+/// An agent that could not be brought back is asked about again when its session may be there: compared with what it told
+/// last, not with what it told when the page asked.
+#[test]
+fn the_page_asks_again_when_a_session_may_be_there() {
+    let idle = agent(Some("idle"), 3, false);
+    for (then, told, again, case) in [
+        (agent(None, 0, false), vec![idle.clone()], true, "its first word"),
+        (
+            agent(None, 0, false),
+            vec![agent(None, 0, false)],
+            false,
+            "nothing told",
+        ),
+        (idle.clone(), vec![idle.clone()], false, "no news"),
+        (
+            idle.clone(),
+            vec![agent(Some("working"), 3, false)],
+            false,
+            "a turn began",
+        ),
+        (
+            idle.clone(),
+            vec![agent(Some("working"), 3, false), idle.clone()],
+            true,
+            "a turn without a result",
+        ),
+        (
+            idle.clone(),
+            vec![agent(Some("idle"), 4, false)],
+            true,
+            "a whole turn between two looks",
+        ),
+        (
+            idle.clone(),
+            vec![agent(Some("idle"), 3, true)],
+            true,
+            "its session became known",
+        ),
+    ] {
+        for (returns, asks) in [(false, again), (true, false)] {
+            let mut store = read(&then, returns);
+            for now in &told {
+                store.follow(std::slice::from_ref(now));
+            }
+            assert_eq!(
+                store.outdated(&told[told.len() - 1..]),
+                asks,
+                "{case}, returns {returns}"
+            );
+        }
+    }
+    // While an answer is on its way nobody knows what it will say.
+    let mut store = read(&idle, true);
+    store.ask(std::slice::from_ref(&idle));
+    let later = [agent(Some("idle"), 4, false)];
+    store.follow(&later);
+    assert!(store.outdated(&later));
+    store.answered(Ok(AgentVersions::default()));
+    store.ask(&later);
+    assert!(!store.outdated(&later), "asked again");
+}
+
+#[test]
+fn versions_are_read_again_when_agents_come_and_go() {
+    let idle = agent(Some("idle"), 0, true);
     let another = TerminalInfo {
         id: "t_00000002".parse().unwrap(),
-        ..terminal(Some("idle"), claude)
+        ..idle.clone()
     };
     let mut two = one(json!({}));
-    two.ask(&[terminal(Some("idle"), claude), another.clone()]);
-    assert!(two.outdated(&[another]), "one of two ended");
-    let named = store(None, false);
-    assert!(named.outdated(&[]) && named.outdated(&[terminal(None, Some("pi"))]));
+    two.ask(&[idle.clone(), another.clone()]);
+    assert!(two.outdated(std::slice::from_ref(&another)), "one of two ended");
+    let named = read(&idle, true);
+    let other = TerminalInfo {
+        harness: Some("pi".into()),
+        ..idle.clone()
+    };
+    assert!(named.outdated(&[]) && named.outdated(&[other]) && named.outdated(&[idle, another]));
 }

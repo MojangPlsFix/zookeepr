@@ -354,15 +354,20 @@ impl Service {
         lock(&self.answers).file.outdated(harness.key())
     }
 
-    /// The version of `found` was read. A core that stops ends its reads, which then says nothing.
-    pub fn note_installed(&self, found: &Found, version: Option<&Release>) {
-        if self.stop.load(Ordering::Acquire) {
-            return;
-        }
-        let Some(published) = &found.published else { return };
+    /// Puts what was read of `found` into `file`; whether that is news. A core that stops ends its reads, and what they
+    /// did not find then says nothing.
+    fn installed(&self, file: &mut VersionsFile, found: &Found, version: Option<&Release>) -> bool {
+        let Some(published) = &found.published else {
+            return false;
+        };
         let ours = version.filter(|_| found.manual.is_none());
+        !self.stop.load(Ordering::Acquire) && file.installed(found.harness.key(), published, ours)
+    }
+
+    /// The version of `found` was read.
+    pub fn note_installed(&self, found: &Found, version: Option<&Release>) {
         let mut answers = lock(&self.answers);
-        if answers.file.installed(found.harness.key(), published, ours)
+        if self.installed(&mut answers.file, found, version)
             && let Err(err) = answers.save()
         {
             tracing::warn!(%err, "cannot save an installed version");
@@ -435,10 +440,7 @@ impl Service {
             answers.file.record(harness.key(), published, reply.as_ref(), now_ms);
         }
         for found in found.iter().filter(|found| !found.updating) {
-            if let Some(published) = &found.published {
-                let ours = found.version.as_ref().filter(|_| found.manual.is_none());
-                answers.file.installed(found.harness.key(), published, ours);
-            }
+            self.installed(&mut answers.file, found, found.version.as_ref());
         }
         if let Err(err) = answers.save() {
             tracing::warn!(%err, "cannot save the version answers");
