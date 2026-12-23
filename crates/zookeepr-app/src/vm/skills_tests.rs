@@ -620,6 +620,14 @@ fn copy_matches_the_ui_spec() {
     assert_eq!(list("skills_statuses"), statuses.map(status_label));
     let actions = [Action::Install, Action::Update, Action::Remove];
     assert_eq!(list("skills_actions"), actions.map(Action::label));
+    // What a screen reader says starts with the label.
+    let names = actions.map(|action| action.name("Pi in Ubuntu"));
+    let want = [
+        "Set up Pi in Ubuntu",
+        "Update setup of Pi in Ubuntu",
+        "Remove setup of Pi in Ubuntu",
+    ];
+    assert_eq!(names, want);
     assert_eq!(
         list("skills_updates"),
         [super::UPDATE, WAITING, UPDATING, COPY, UPDATE_ALL]

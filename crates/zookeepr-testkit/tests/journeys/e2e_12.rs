@@ -179,7 +179,7 @@ zk_journey! {
             std::fs::remove_dir_all(root.join("zookeepr")).must("remove the edited skill");
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).must("chmod 500");
             app.click("skills.install_all");
-            let failed = row(&mut app, "claude", "Failed");
+            let failed = row(&mut app, "claude", "Setup failed");
             row(&mut app, "codex", "Set up");
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).must("chmod 700");
             assert!(failed["note"].as_str().is_some_and(|note| !note.is_empty()), "{failed}");
