@@ -201,7 +201,7 @@ impl TrayApp {
                 // `ui.json` and the environment snapshots are written (PLAN §Atomic writes: flush on clean exit).
                 cx.on_app_quit(|this, cx| {
                     this.icon = None;
-                    this.root.update(cx, |root, _| root.flush());
+                    this.root.update(cx, |root, cx| root.quitting(cx));
                     async {}
                 }),
             ];

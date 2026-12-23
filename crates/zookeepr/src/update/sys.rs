@@ -83,9 +83,23 @@ fn fetch(version: &str, dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("cannot write in {}: {e}", dir.display()))
         .and_then(|_| download(&source, &version, dir));
     if fetched.is_err() {
-        let _ = fs::remove_dir_all(dir);
+        let _ = discard(dir);
     }
     fetched
+}
+
+/// Removes what a failed [`fetch`] left, the mark last: a folder that keeps a file (one a scanner holds open) is still
+/// known as the updater's, and the app clears it before the next one.
+fn discard(dir: &Path) -> io::Result<()> {
+    let mark = dir.join(MARK);
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path != mark {
+            fs::remove_file(path)?;
+        }
+    }
+    fs::remove_file(mark)?;
+    fs::remove_dir(dir)
 }
 
 fn download(source: &Source, version: &Version, dir: &Path) -> Result<(), String> {
@@ -154,5 +168,25 @@ impl Client {
             return Err(format!("{host} answered {status} for {file}"));
         }
         Ok(response.into_body().into_with_config().limit(limit.bytes).reader())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_keeps_a_file_keeps_its_mark() {
+        let dir = std::env::temp_dir().join(format!("zk-discard-{}", std::process::id()));
+        // A folder stands for a file that cannot be removed: `remove_file` refuses it everywhere.
+        let stuck = dir.join("a.zip");
+        fs::create_dir_all(&stuck).unwrap();
+        fs::write(dir.join(MARK), "").unwrap();
+        assert!(discard(&dir).is_err());
+        assert!(dir.join(MARK).exists());
+        fs::remove_dir(&stuck).unwrap();
+        fs::write(&stuck, "part").unwrap();
+        discard(&dir).unwrap();
+        assert!(!dir.exists());
     }
 }

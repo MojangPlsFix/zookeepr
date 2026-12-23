@@ -204,8 +204,12 @@ fn ac_config_11_a_typed_value_is_saved_when_the_page_goes() {
             d.click(FONT);
             d.type_text("26");
             let root = crate::tree::root_of(&mut d);
-            d.cx.update(|cx| root.update(cx, |root, cx| root.detach_window(cx)));
+            d.cx.update(|cx| root.update(cx, |root, cx| root.quitting(cx)));
             assert_eq!(config.text(), with_size("26"));
+            d.keys("backspace");
+            d.type_text("8");
+            d.cx.update(|cx| root.update(cx, |root, cx| root.detach_window(cx)));
+            assert_eq!(config.text(), with_size("28"));
         },
     );
 }

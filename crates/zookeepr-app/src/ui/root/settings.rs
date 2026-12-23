@@ -82,6 +82,16 @@ impl RootView {
         self.settings_shown(window, cx);
     }
 
+    /// The app quits, with the window open or not: what is being typed is saved like when the page goes, then the state
+    /// files are written.
+    pub fn quitting(&mut self, cx: &mut Context<Self>) {
+        let typed = self.settings.as_ref().and_then(|open| open.view.read(cx).typed(cx));
+        if let Some((path, value)) = typed {
+            self.change_setting(&path, value.as_ref(), cx);
+        }
+        self.flush();
+    }
+
     /// Escape, the close button or the gear again: the focus returns to where the page was opened from.
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.settings.take() else { return };
