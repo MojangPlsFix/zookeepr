@@ -6,11 +6,10 @@
 //!   quit. What has nothing to say has no row.
 //! - Only environments whose terminals are live count, as in the rail's badges.
 //! - [`Menu`] follows the app's lists and tells whether a change shows. The platform keeps only the [`View`] and sends
-//!   back a row's id. An agent's row keeps its id while it is remembered, so a click in a menu that was open while the
+//!   back a row's id. An agent's row keeps its id as long as its tab is there, so a click in a menu that was open while the
 //!   agents changed opens the tab it named.
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
 
 use crate::vm::agents::{DOT, Session, attention};
 use crate::vm::close::TrayCommand;
@@ -21,8 +20,6 @@ use crate::vm::tabs::{TabStatus, place_line, short_name};
 const AGENTS: usize = 3;
 /// `limits.tray_name_max_chars`: a longer program, project or worktree name is cut.
 const NAME_MAX_CHARS: usize = 32;
-/// The agent rows whose tab a click still finds; older ones have long left every open menu.
-const REMEMBERED: usize = 64;
 
 /// `copy.tray_open`.
 pub const OPEN: &str = "Open zookeepr";
@@ -126,8 +123,8 @@ pub struct Facts<'a> {
 #[derive(Clone, Debug)]
 pub struct Menu {
     view: View,
-    /// `(id, env, tab)` of the agent rows, the latest shown last.
-    agents: VecDeque<(i32, String, String)>,
+    /// `(id, env, tab)` of every agent row shown so far whose tab is still there: a menu that is open may show it.
+    agents: Vec<(i32, String, String)>,
     next: i32,
 }
 
@@ -139,7 +136,7 @@ impl Default for Menu {
                 counts: String::new(),
                 attention: false,
             },
-            agents: VecDeque::new(),
+            agents: Vec::new(),
             next: FIRST_AGENT_ID,
         };
         menu.follow(Facts::default());
@@ -159,6 +156,8 @@ impl Menu {
             .filter(|s| s.status.is_some_and(counts_blocked))
             .collect();
         let others = counts(facts.sessions);
+        let listed = |env: &str, tab: &str| facts.sessions.iter().any(|s| s.tab == tab && s.env == env);
+        self.agents.retain(|(_, env, tab)| listed(env, tab));
         let mut rows = Vec::new();
         for agent in waiting.iter().take(AGENTS) {
             rows.push(Row {
@@ -222,13 +221,15 @@ impl Menu {
             UPDATE_ID => Action::Update,
             QUIT_ID => Action::Command(TrayCommand::Quit),
             QUIT_STOP_ID => Action::Command(TrayCommand::QuitAndStop),
-            _ => {
-                let (_, env, tab) = self.agents.iter().find(|(agent, ..)| *agent == id)?;
-                Action::Tab {
+            _ => match self.agents.iter().find(|(agent, ..)| *agent == id) {
+                Some((_, env, tab)) => Action::Tab {
                     env: env.clone(),
                     tab: tab.clone(),
-                }
-            }
+                },
+                // Its tab is gone.
+                None if (FIRST_AGENT_ID..self.next).contains(&id) => Action::Command(TrayCommand::Open),
+                None => return None,
+            },
         })
     }
 
@@ -236,17 +237,13 @@ impl Menu {
         let known = self
             .agents
             .iter()
-            .position(|(_, env, tab)| *env == agent.env && *tab == agent.tab);
-        let entry = known.and_then(|at| self.agents.remove(at)).unwrap_or_else(|| {
-            let id = self.next;
-            self.next += 1;
-            (id, agent.env.clone(), agent.tab.clone())
-        });
-        if self.agents.len() == REMEMBERED {
-            self.agents.pop_front();
+            .find(|(_, env, tab)| *env == agent.env && *tab == agent.tab);
+        if let Some((id, ..)) = known {
+            return *id;
         }
-        let id = entry.0;
-        self.agents.push_back(entry);
+        let id = self.next;
+        self.next += 1;
+        self.agents.push((id, agent.env.clone(), agent.tab.clone()));
         id
     }
 }

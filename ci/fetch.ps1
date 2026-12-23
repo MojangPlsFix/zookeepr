@@ -81,7 +81,15 @@ Unpack $win $winSha "ghostty-vt-$ver-x86_64-windows-gnu\bin\ghostty-vt.dll" {
 }
 
 # third_party\conpty\conpty.dll and third_party\conpty\x64\OpenConsole.exe, the layout shipped beside zookeepr.exe.
-Unpack $nupkg "${cpSha}:${cpDllSha}:${cpConSha}" 'conpty\x64\OpenConsole.exe' {
+# Every version unpacks into the same folder, so only the files themselves say which one is there: after a switch of
+# branches they may be another pin's.
+$dest = Join-Path $tp 'conpty'
+$pinned = @{ 'conpty.dll' = $cpDllSha; 'x64\OpenConsole.exe' = $cpConSha }
+$stale = $pinned.Keys | Where-Object {
+    $f = Join-Path $dest $_
+    -not (Test-Path $f) -or (Sha256 $f) -ne $pinned[$_]
+}
+if ($stale) {
     $work = Join-Path ([IO.Path]::GetTempPath()) "zk-conpty-$cpVer"
     if (Test-Path $work) { Remove-Item -Recurse -Force $work }
     [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $tp $nupkg), $work)
@@ -89,7 +97,6 @@ Unpack $nupkg "${cpSha}:${cpDllSha}:${cpConSha}" 'conpty\x64\OpenConsole.exe' {
     $con = Join-Path $work 'build\native\runtimes\x64\OpenConsole.exe'
     Verify $dll $cpDllSha
     Verify $con $cpConSha
-    $dest = Join-Path $tp 'conpty'
     if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
     New-Item -ItemType Directory -Force (Join-Path $dest 'x64') | Out-Null
     Copy-Item -Force $dll (Join-Path $dest 'conpty.dll')
