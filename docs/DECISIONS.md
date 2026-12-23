@@ -1729,8 +1729,11 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   written within 400 ms as before: the word, what it waits for, a result, whether it was seen, the reason and the time. A
   core that crashes needs them: resume orders by the time, and a `done` counts as a result only after another word. The
   document is neither copied nor serialized for a status any more, only once a write is due. No schema change.
-  - The due bytes and their deadline are taken, and the timer is armed, under the model's lock: a status that arrives beside
-    a write or beside a message keeps its own 400 ms.
+  - **One rule: `workspace.json` holds what the core accepted, or a deadline runs for it**, whatever fails or races. The
+    writer keeps that deadline and no bytes; they are made from the model when they are written, so no copy can miss a
+    change. A write that fails or never happens puts the deadline back. So does a refused durable change; when its bytes
+    may have reached the file before it failed, the file is written again with what the core kept. The timer is armed as
+    the model's lock is released, for every caller alike.
   - Not taken: statuses in a file of their own without `fsync`. A reboot would then lose results of the last minute.
 - **A save writes only the snapshots whose own time has come** (`envs/*.json`): each environment has its own time, and a save
   of `ui.json` or of another environment no longer takes along what may wait 60 s. Losing a core, closing to the tray and

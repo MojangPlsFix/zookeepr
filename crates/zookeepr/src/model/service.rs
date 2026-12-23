@@ -85,8 +85,6 @@ enum Durability {
 pub struct Service<I> {
     ws: Workspace,
     writer: Arc<Writer>,
-    /// A status changed that the writer has no bytes of: they are made once they are due ([`Service::hand_over_due`]).
-    unwritten: bool,
     ids: I,
 }
 
@@ -114,12 +112,7 @@ impl<I: FnMut() -> u32> Service<I> {
             let bytes = to_bytes(&ws).map_err(OpenError::Serialize)?;
             writer.commit(&bytes).map_err(OpenError::Publish)?;
         }
-        let service = Self {
-            ws,
-            writer,
-            unwritten: false,
-            ids,
-        };
+        let service = Self { ws, writer, ids };
         Ok((service, loaded.report))
     }
 
@@ -152,46 +145,24 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(Outcome { value, events })
     }
 
-    /// Writes `next` whole, with every status that waited.
-    fn write(&mut self, durability: Durability, next: &Workspace) -> Result<(), ErrorBody> {
-        let bytes = to_bytes(next).map_err(internal)?;
+    /// Sees to it that the file follows `next`, which the caller adopts at once: durable ones are in it, with
+    /// everything that waited.
+    fn write(&self, durability: Durability, next: &Workspace) -> Result<(), ErrorBody> {
         match durability {
             Durability::Sync => {
-                if let Err(err) = self.writer.commit(&bytes) {
-                    if self.unwritten {
-                        // The commit took their place.
-                        self.writer.expect_within(DEBOUNCE_MS);
-                    }
-                    return Err(internal(err));
-                }
+                let bytes = to_bytes(next).map_err(internal)?;
+                self.writer.commit(&bytes).map_err(internal)
             }
-            Durability::Debounced => self.writer.schedule(bytes),
-        }
-        self.unwritten = false;
-        Ok(())
-    }
-
-    /// Hands the statuses that waited to the writer when it is due, which then has everything to publish.
-    pub fn hand_over_due(&mut self) {
-        if self.writer.is_due() {
-            self.hand_over();
-        }
-    }
-
-    fn hand_over(&mut self) {
-        if self.unwritten {
-            match to_bytes(&self.ws) {
-                Ok(bytes) => self.writer.schedule(bytes),
-                Err(err) => tracing::warn!(%err, "cannot serialize workspace.json"),
+            Durability::Debounced => {
+                self.writer.expect_within(DEBOUNCE_MS);
+                Ok(())
             }
-            self.unwritten = false;
         }
     }
 
-    /// Publishes everything that waits; the writer ends.
-    pub fn close(&mut self) -> Result<(), PublishError> {
-        self.hand_over();
-        self.writer.shutdown()
+    /// Publishes everything that waits.
+    pub fn flush(&self) -> Result<(), PublishError> {
+        self.writer.flush(|| to_bytes(&self.ws))
     }
 
     /// [`Workspace::resolve_path`] against the real filesystem.
@@ -553,7 +524,6 @@ impl<I: FnMut() -> u32> Service<I> {
             DEBOUNCE_MS
         };
         stored.clone_from(status);
-        self.unwritten = true;
         self.writer.expect_within(wait);
         Ok(true)
     }

@@ -1,16 +1,16 @@
-//! The write debouncer beyond its AC timing: deadlines, synchronous commits, flushes, retries after failed
-//! publications, and the flusher thread.
+//! The write debouncer beyond its AC timing: deadlines, synchronous commits, flushes and retries after
+//! failed publications.
 
 use super::*;
 
 #[test]
 fn later_changes_do_not_extend_the_deadline() {
     let (fs, clock, e) = setup();
-    let w = Writer::new(e, file());
-    w.schedule(bytes(&["a"]));
+    let w = Waiting::new(e);
+    w.change(bytes(&["a"]));
     clock.advance_ms(DEBOUNCE_MS - 1);
-    w.schedule(bytes(&["b"]));
-    assert_eq!(w.wait_ms(), Some(1));
+    w.change(bytes(&["b"]));
+    assert_eq!(w.writer.wait_ms(), Some(1));
     assert!(!w.poll());
     clock.advance_ms(1);
     assert!(w.poll());
@@ -20,11 +20,11 @@ fn later_changes_do_not_extend_the_deadline() {
 #[test]
 fn a_synchronous_commit_supersedes_pending_cosmetic_bytes() {
     let (fs, clock, e) = setup();
-    let w = Writer::new(e, file());
-    w.schedule(bytes(&["cosmetic"]));
-    w.commit(&bytes(&["committed"])).expect("commit");
+    let w = Waiting::new(e);
+    w.change(bytes(&["cosmetic"]));
+    w.writer.commit(&bytes(&["committed"])).expect("commit");
     assert_eq!(fs.get(&file()), Some(bytes(&["committed"])));
-    assert_eq!(w.wait_ms(), None);
+    assert_eq!(w.writer.wait_ms(), None);
     clock.advance_ms(1000);
     assert!(!w.poll());
     assert_eq!(publications(&fs), 1);
@@ -34,11 +34,11 @@ fn a_synchronous_commit_supersedes_pending_cosmetic_bytes() {
 #[test]
 fn flush_publishes_pending_bytes_once() {
     let (fs, _clock, e) = setup();
-    let w = Writer::new(e, file());
+    let w = Waiting::new(e);
     w.flush().expect("nothing pending");
     assert!(fs.log().is_empty());
-    w.schedule(bytes(&["x"]));
-    w.shutdown().expect("flush");
+    w.change(bytes(&["x"]));
+    w.flush().expect("flush");
     assert_eq!(fs.get(&file()), Some(bytes(&["x"])));
     w.flush().expect("nothing pending");
     assert_eq!(publications(&fs), 1);
@@ -48,15 +48,13 @@ fn flush_publishes_pending_bytes_once() {
 fn failed_background_publication_is_retried_after_another_window() {
     let (fs, clock, e) = setup();
     fs.put(&file(), &bytes(&["old"]));
-    let w = Writer::new(e, file());
-    w.schedule(bytes(&["new"]));
+    let w = Waiting::new(e);
+    w.change(bytes(&["new"]));
     fs.fault_at(FaultPoint::AfterTmp, FaultKind::Error);
     clock.advance_ms(DEBOUNCE_MS);
-    assert!(!w.poll());
-    assert_eq!(w.take_background_error().map(|e| e.stage), Some(Stage::Temp));
-    assert!(w.take_background_error().is_none());
+    assert_eq!(w.fire().unwrap().unwrap_err().stage, Stage::Temp);
     assert_eq!(fs.get(&file()), Some(bytes(&["old"])));
-    assert_eq!(w.wait_ms(), Some(DEBOUNCE_MS));
+    assert_eq!(w.writer.wait_ms(), Some(DEBOUNCE_MS));
     fs.reboot();
     clock.advance_ms(DEBOUNCE_MS);
     assert!(w.poll());
@@ -66,8 +64,8 @@ fn failed_background_publication_is_retried_after_another_window() {
 #[test]
 fn failed_flush_keeps_the_bytes_for_a_retry() {
     let (fs, _clock, e) = setup();
-    let w = Writer::new(e, file());
-    w.schedule(bytes(&["x"]));
+    let w = Waiting::new(e);
+    w.change(bytes(&["x"]));
     fs.fault_at(FaultPoint::AfterTmp, FaultKind::Error);
     assert!(w.flush().is_err());
     fs.reboot();
@@ -75,34 +73,47 @@ fn failed_flush_keeps_the_bytes_for_a_retry() {
     assert_eq!(fs.get(&file()), Some(bytes(&["x"])));
 }
 
-// ---- AC-PERSIST-17 ----
-
+/// Whatever fails, the file follows: a commit that fails leaves the wait there was, and one that fails after its bytes
+/// are in the file starts one, since the caller keeps the state before them.
 #[test]
-fn debouncer_reports_whether_a_change_is_pending() {
-    let mut d = Debouncer::new();
-    assert!(!d.is_pending());
-    d.mark(5);
-    assert!(d.is_pending());
-    d.clear();
-    assert!(!d.is_pending());
+fn a_failed_commit_leaves_a_deadline_while_the_file_may_be_behind() {
+    for (point, waits, left) in [
+        (FaultPoint::AfterTmp, false, None),
+        (FaultPoint::AfterTmp, true, Some(100)),
+        (FaultPoint::BeforeDirSync, false, Some(DEBOUNCE_MS)),
+        (FaultPoint::BeforeDirSync, true, Some(100)),
+    ] {
+        let (fs, clock, e) = setup();
+        let w = Waiting::new(e);
+        *w.state.borrow_mut() = bytes(&["kept"]);
+        if waits {
+            w.change(bytes(&["kept"]));
+            clock.advance_ms(DEBOUNCE_MS - 100);
+        }
+        fs.fault_at(point, FaultKind::Error);
+        assert!(w.writer.commit(&bytes(&["refused"])).is_err());
+        assert_eq!(w.writer.wait_ms(), left, "{point:?} {waits}");
+        fs.reboot();
+        clock.advance_ms(DEBOUNCE_MS);
+        assert_eq!(w.poll(), left.is_some());
+        assert_eq!(fs.get(&file()), left.map(|_| bytes(&["kept"])));
+        assert_eq!(w.writer.wait_ms(), None);
+    }
 }
 
 #[test]
-fn the_flusher_thread_publishes_debounced_writes_without_a_flush() {
-    use std::time::{Duration, Instant};
+fn a_state_taken_but_not_written_is_due_again() {
     let (fs, clock, e) = setup();
-    let w = Writer::new(e, file());
-    let flusher = w.run_flusher().expect("spawn");
-    w.schedule(bytes(&["cosmetic"]));
-    assert!(!fs.exists(&file()), "published before the debounce window");
+    let w = Waiting::new(e);
+    w.change(bytes(&["x"]));
     clock.advance_ms(DEBOUNCE_MS);
-    let start = Instant::now();
-    // Each iteration re-notifies the flusher (a no-op for the data) and waits a bounded step.
-    while !fs.exists(&file()) && start.elapsed() < Duration::from_secs(5) {
-        w.schedule(bytes(&["cosmetic"]));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(fs.get(&file()), Some(bytes(&["cosmetic"])));
-    w.shutdown().expect("shutdown");
-    flusher.join().expect("flusher exits");
+    drop(w.writer.take_due(|| Ok(bytes(&["x"]))));
+    assert_eq!(w.writer.wait_ms(), Some(DEBOUNCE_MS));
+    clock.advance_ms(DEBOUNCE_MS);
+    let broken = || Err(serde::ser::Error::custom("no bytes"));
+    assert!(w.writer.take_due(broken).unwrap().is_err());
+    assert_eq!(w.writer.wait_ms(), Some(DEBOUNCE_MS));
+    assert!(w.writer.flush(broken).is_err());
+    w.flush().unwrap();
+    assert_eq!((fs.get(&file()), w.writer.wait_ms()), (Some(bytes(&["x"])), None));
 }

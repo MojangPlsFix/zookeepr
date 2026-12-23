@@ -228,8 +228,8 @@ impl Quiet {
     /// The timer fires after `ms`: whether the file was written.
     fn after(&mut self, ms: u64) -> bool {
         self.clock.advance(ms);
-        self.svc.hand_over_due();
-        self.svc.writer().poll()
+        let due = self.svc.writer().take_due(|| to_bytes(self.svc.workspace()));
+        due.is_some_and(|due| due.unwrap().publish().is_ok())
     }
 
     /// The word and the message of terminal `n` in the file.
@@ -288,11 +288,10 @@ fn a_status_after_the_bytes_were_taken_has_its_own_deadline() {
     let mut q = Quiet::new();
     q.report(1, Working, "a");
     q.clock.advance(DEBOUNCE_MS);
-    q.svc.hand_over_due();
     let writer = Arc::clone(q.svc.writer());
-    let due = writer.take_due().unwrap();
+    let due = writer.take_due(|| to_bytes(q.svc.workspace())).unwrap().unwrap();
     q.report(2, Done, "");
-    assert!(due.publish());
+    due.publish().unwrap();
     assert_eq!((q.stored(2).0, writer.wait_ms()), (None, Some(DEBOUNCE_MS)));
     assert!(q.after(DEBOUNCE_MS));
     assert_eq!(q.stored(2).0, Some(Done));
@@ -312,7 +311,7 @@ fn messages_that_wait_survive_a_failed_write_and_the_end() {
     assert!(q.after(DEBOUNCE_MS));
     assert_eq!(q.stored(1).1.as_deref(), Some("a"));
     q.report(1, Working, "b");
-    q.svc.close().unwrap();
+    q.svc.flush().unwrap();
     assert_eq!(q.stored(1).1.as_deref(), Some("b"));
     // Without anything that waits, a failed write leaves no timer.
     q.fs.fail.store(true, std::sync::atomic::Ordering::SeqCst);
