@@ -39,7 +39,9 @@ cmd() { (cd /mnt/c && "$WIN_CMD" /d /c "set PATH=$win_path;%PATH%&& set PSModule
 # ps SCRIPT: run PowerShell source through -EncodedCommand (no quoting trouble across the WSL boundary).
 ps() {
     local b64
-    b64=$(printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+    # Its own modules, not those of a PowerShell 7 that started this terminal's app (as in `cmd`).
+    b64=$(printf '%s' "\$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+$1" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
     (cd /mnt/c && "$WIN_POWERSHELL" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$b64" 2>&1) | tr -d '\r'
 }
 
