@@ -1481,3 +1481,17 @@ job blocks the release.
   Windows registration of the AppUserModelID is one per user, and every instance wrote its own icon path there; a deleted
   test home left the installed app's notifications without an icon. An instance with its own `ZOOKEEPR_HOME` now writes it
   only where none is, and sends its icon with each notification.
+
+## Agent decision (2026-12-23): Windows work done once, and children that end with the app
+
+- **An early vblank is drawn** (agent, 2026-12-23; `PATCHES.md`). The rule is the time since the last wait, not whether
+  the thread parked: it parks before nearly every frame, so with a sleeping monitor "after a park" would let every frame
+  through and spin.
+- **`terminal.list` is answered off the connection's reader** (agent, 2026-12-23), as `worktree.list` is, and looks at the
+  machine's processes once. A later request of the same connection may be answered first; the reply keeps its place among
+  the events (AC-PROTO-47). `agent.list` and the start sweep of pasted files read no foreground program at all.
+- **The app debugs a helper until it is in the bridge job** (agent, 2026-12-23). A child created suspended and not yet in
+  the job outlived a force-stopped app for ever and kept its exe locked. Windows ends a debugged process with its
+  debugger, so `DEBUG_ONLY_THIS_PROCESS` covers that moment; the app lets go before the child runs. Creating the process
+  inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs an unstable std API, or an own copy of std's process start
+  (quoting, environment, pipes) and of its `Child`.

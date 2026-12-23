@@ -101,12 +101,13 @@ x11rb = { version = "0.13", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Lxss registry enumeration and WSL service probe for discovery without spawning a process (M1.W1).
-# `JobObjects` + `Security` + `Diagnostics_ToolHelp` (M1.T13, `win_job.rs`): the bridge job and resuming a suspended child.
+# `JobObjects` + `Security` + `Diagnostics_ToolHelp` + `Diagnostics_Debug` (M1.T13, `win_job.rs`): the bridge job, and
+# holding a new child until it is in it.
 # `UI_Shell` + `UI_WindowsAndMessaging` + `Graphics_Gdi` + `System_LibraryLoader` (M1.U23, M1.U24, `tray_sys/windows.rs`):
 # the `Shell_NotifyIconW` tray, its hidden window and menu, the icon bitmap, and the HKCU Run value.
 # `System_Console` + `Storage_FileSystem` (D13, `main.rs`): the GUI-subsystem app attaches to its parent's console
 # for `--version` and usage errors. `Storage_FileSystem` also has the folder notifications of `watch_sys.rs`.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Storage_FileSystem"] }
 # Toasts (M3.U9, `notify_sys/windows.rs`): the WinRT `ToastNotificationManager`, `XmlDocument` and the `Activated`
 # handler. windows-sys has no WinRT projection; this is the version GPUI's Windows platform already builds with these
 # features, so no crate enters the tree.
