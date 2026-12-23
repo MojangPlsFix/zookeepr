@@ -92,6 +92,48 @@ fn ac_config_08_a_change_on_the_page_reaches_the_core() {
     assert_eq!(std::fs::read_to_string(&path).expect("read"), by_hand);
 }
 
+/// AC-RAIL-24: after a failed check the window's focus asks again, and nothing else does: a save in the config folder
+/// is no focus.
+#[test]
+fn ac_rail_24_only_a_focus_repeats_a_failed_update_check() {
+    use zookeepr_app::ui::root::UpdateJobs;
+    use zookeepr_app::vm::update::RETRY_MS;
+    let mut home = Home::new();
+    let file = home.config_paths().file().to_path_buf();
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    t.tray(TrayCommand::Open);
+    t.wait("the window", |t| t.window().is_some());
+    let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = checks.clone();
+    let jobs = UpdateJobs {
+        check: Arc::new(move |()| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Err("offline".into())
+        }),
+        fetch: Arc::new(|_| Err("not in this test".into())),
+        install: Arc::new(|()| Err("not in this test".into())),
+    };
+    let running = zookeepr_proto::release::Version::parse("0.1.0-alpha.3").expect("a version");
+    let root = t.root();
+    t.cx.update(|cx| root.update(cx, |r, cx| r.start_updates(running, true, None, jobs, cx)));
+    // Due at some time: the check under way is over.
+    let failed = |t: &mut Tray| t.read(|r, _| r.updates().is_some_and(|u| u.due(u64::MAX)));
+    t.wait("the failed check", failed);
+    t.cx.advance_clock(Duration::from_millis(RETRY_MS));
+    std::fs::write(&file, "[terminal]\nscrollback_lines = 2000\n").expect("write");
+    t.wait("the save", |t| {
+        t.cx.advance_clock(zookeepr_app::ui::config_watch::SETTLE);
+        lines(&home) == Some(2000)
+    });
+    assert!(
+        failed(&mut t) && checks.load(Ordering::SeqCst) == 1,
+        "a save asked again"
+    );
+    t.focus();
+    t.wait("the focus's check", |_| checks.load(Ordering::SeqCst) == 2);
+}
+
 /// Saves as an editor does that writes a new file beside `path` and renames it over.
 fn save_by_rename(path: &Path, text: &str) {
     let new = path.with_file_name(".config.toml.swp");

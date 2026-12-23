@@ -34,13 +34,17 @@ pub struct DistroList {
     setting_up: Vec<String>,
 }
 
+/// Distros of which none is in its first-run setup.
+impl From<Vec<Distro>> for DistroList {
+    fn from(distros: Vec<Distro>) -> DistroList {
+        DistroList::new(distros, Vec::new())
+    }
+}
+
 impl DistroList {
-    /// The distros discovery found at start.
-    pub fn new(distros: Vec<Distro>) -> DistroList {
-        DistroList {
-            distros,
-            setting_up: Vec::new(),
-        }
+    /// The distros discovery found at start, and the names of those in their first-run setup.
+    pub fn new(distros: Vec<Distro>, setting_up: Vec<String>) -> DistroList {
+        DistroList { distros, setting_up }
     }
 
     pub fn distros(&self) -> &[Distro] {
@@ -129,7 +133,7 @@ mod tests {
     /// a gone one leaves; a known one keeps its state.
     #[test]
     fn distros_join_and_leave_as_registered() {
-        let mut list = DistroList::new(vec![known("Ubuntu", Some("{a}"), EnvState::Connected)]);
+        let mut list = DistroList::from(vec![known("Ubuntu", Some("{a}"), EnvState::Connected)]);
         assert_eq!(list.register(&[registered("Ubuntu", "{A}")]), Changes::default());
 
         let now = [registered("Debian", "{d}"), registered("Ubuntu", "{a}")];
@@ -151,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_later_query_sets_one_distros_state() {
-        let mut list = DistroList::new(vec![
+        let mut list = DistroList::from(vec![
             known("Ubuntu", None, EnvState::Connected),
             known("Arch", None, EnvState::Connected),
         ]);
@@ -169,7 +173,7 @@ mod tests {
     /// stopped. One found without a GUID is the same distro once the registry gives one.
     #[test]
     fn a_name_registered_again_is_a_new_distro() {
-        let mut list = DistroList::new(vec![
+        let mut list = DistroList::from(vec![
             known("Ubuntu", Some("{a}"), EnvState::Connected),
             known("Arch", None, EnvState::Connected),
         ]);
@@ -187,7 +191,7 @@ mod tests {
     /// AC-RAIL-23: a distro in its first-run setup is listed, and reported as set up once that ends, once.
     #[test]
     fn a_first_run_setup_ends_once() {
-        let mut list = DistroList::new(Vec::new());
+        let mut list = DistroList::default();
         let setting_up = Registered {
             setting_up: true,
             ..registered("Ubuntu", "{a}")

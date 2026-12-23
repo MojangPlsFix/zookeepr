@@ -131,7 +131,7 @@ impl Updates {
         let news = memory
             .offer
             .clone()
-            .filter(|offer| updated && offer.version == running && !offer.in_short.is_empty());
+            .filter(|offer| enabled && updated && offer.version == running && !offer.in_short.is_empty());
         let mut updates = Updates {
             news_wanted: updated && news.is_none() && enabled,
             news,
@@ -168,10 +168,16 @@ impl Updates {
             .filter(|offer| self.enabled && offer.version > self.running)
     }
 
-    /// `[app] check_updates` was read again; true when it was turned on, which asks at once.
+    /// `[app] check_updates` was read again; true when it was turned on, which asks at once. Turned off, the running
+    /// version's news go too, for good.
     pub fn enable(&mut self, on: bool) -> bool {
         let turned_on = on && !self.enabled;
         self.enabled = on;
+        if !on {
+            self.news = None;
+            self.news_wanted = false;
+            self.settle();
+        }
         turned_on
     }
 

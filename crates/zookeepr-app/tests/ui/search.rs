@@ -346,6 +346,48 @@ fn ac_pal_18_c_a_place_in_a_stopped_distro_waits_for_its_start() {
     }
 }
 
+/// AC-RAIL-23: a tab of a distro that was unregistered while the search was open goes nowhere: what is shown stays,
+/// here the settings page over the native environment.
+#[test]
+fn ac_rail_23_an_open_search_goes_to_no_unregistered_distro() {
+    let dir = state_dir("search-unregistered");
+    let (w, t) = (["w_000000a1", "w_000000a2"], ["t_00000001", "t_00000002", "t_00000003"]);
+    env_snapshot::seed_arch(&dir, env_snapshot::lists("wsl:Arch", "p_0000000a", w, t));
+    let arch = Distro {
+        name: "Arch".into(),
+        state: EnvState::Stopped,
+        guid: None,
+    };
+    let (mut d, root) = env_snapshot::open(Backend::NoGpu, &dir, Some(config(vec![arch])));
+    let envs = vec![
+        env_snapshot::spec("native", "native", None),
+        env_snapshot::spec("wsl:Arch", "Arch", None),
+    ];
+    env_snapshot::connect(&mut d, &root, envs);
+    d.capture();
+    d.click("rail.config");
+    d.keys("ctrl-shift-o").type_text(t[0]);
+    assert_eq!(found(&mut d), [format!("session:wsl:Arch/{}", t[0])]);
+    d.cx.update(|cx| root.update(cx, |r, cx| r.distros_registered(Vec::new(), cx)));
+    d.cx.run_until_parked();
+    d.keys("enter");
+    assert_eq!(env(&mut d).as_deref(), Some("native"));
+    assert!(d.cx.update(|cx| root.read(cx).settings().is_some()), "the page closed");
+}
+
+/// AC-RAIL-20, R16: with nothing to find the hidden panel leaves no magnifier on the rail; it comes with the first
+/// project.
+#[test]
+fn ac_rail_20_no_magnifier_before_there_is_anything_to_find() {
+    let mut home = Home::new();
+    let mut app = crate::conn::App::open(&home);
+    app.connected(&mut home);
+    app.driver.keys("ctrl-shift-b");
+    app.driver.capture().assert_absent(RAIL);
+    crate::conn::add_work_project(&home.env());
+    app.wait("the magnifier", |a| a.driver.capture().has_id(RAIL));
+}
+
 /// AC-RAIL-22: the projects and worktrees of a hidden environment are not found.
 #[test]
 fn ac_rail_22_a_hidden_environment_is_not_found() {

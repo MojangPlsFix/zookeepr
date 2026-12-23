@@ -334,7 +334,7 @@ impl Global for AppConfig {}
 
 impl AppConfig {
     /// Loads `config.toml` (writing the template on first run) through `fs` and keeps the discovered `distros`.
-    pub fn new(fs: Box<dyn ConfigFs>, paths: ConfigPaths, distros: Vec<Distro>) -> AppConfig {
+    pub fn new(fs: Box<dyn ConfigFs>, paths: ConfigPaths, distros: impl Into<DistroList>) -> AppConfig {
         let (loader, _, template_error) = ConfigLoader::start(fs, paths, crate::ui::actions::ids().collect());
         if let Some(e) = template_error {
             tracing::warn!("config.toml: could not write the default template: {e}");
@@ -342,7 +342,7 @@ impl AppConfig {
         log_problems(loader.problems());
         AppConfig {
             loader,
-            distros: DistroList::new(distros),
+            distros: distros.into(),
             generation: 0,
             on_applied: None,
             distro_launch: Box::new(wsl_launch),
@@ -352,7 +352,7 @@ impl AppConfig {
 
     /// This process's config: the layout's `config.toml` on disk. Without a config dir the defaults are in
     /// force and `config.open` reports why.
-    pub fn load(distros: Vec<Distro>) -> AppConfig {
+    pub fn load(distros: impl Into<DistroList>) -> AppConfig {
         match config_paths() {
             Ok(paths) => AppConfig::new(Box::new(StdFs), paths, distros),
             Err(e) => {
@@ -439,7 +439,7 @@ impl AppConfig {
         self.distros.register(now)
     }
 
-    /// Whether distro `name` is in its first-run setup, when it is not asked whether it runs.
+    /// Whether distro `name` is in its first-run setup, when it is neither asked whether it runs nor connected.
     pub fn setting_up(&self, name: &str) -> bool {
         self.distros.setting_up(name)
     }
@@ -656,7 +656,7 @@ pub fn environments(native: Launch, distros: &[Distro]) -> Vec<EnvSpec> {
 /// environments (tray-only for `background`, the login launch, when a tray host exists). A missing `ui.json`
 /// (first run) is written right away, so it exists after one start (AC-PERSIST-01). `discover` lists the WSL
 /// distros once the lock is held (M1.W1, `wsl::discover_app`; the UI never runs `wsl.exe` itself, D37).
-pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
+pub fn run(background: bool, discover: fn() -> DistroList) {
     let dir = state_dir();
     let lock = match &dir {
         Ok(dir) => match instance::acquire(dir) {

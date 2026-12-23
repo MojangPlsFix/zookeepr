@@ -32,12 +32,21 @@ pub fn installation() -> Option<Installation> {
     found.writes.iter().all(|dir| writable(dir)).then_some(found)
 }
 
-/// Whether a file can be made in `dir`: permissions, a read-only mount and ACLs at once.
+/// Whether a file can be made in `dir`: permissions, a read-only mount and ACLs at once. A name that is taken, by a link
+/// too, is left alone and the next one tried.
 fn writable(dir: &Path) -> bool {
-    let probe = dir.join(format!(".zookeepr-write-{}", std::process::id()));
-    let made = fs::File::create(&probe).is_ok();
-    let _ = fs::remove_file(&probe);
-    made
+    let made = (0u32..).find_map(|n| {
+        let probe = dir.join(format!(".zookeepr-write-{}-{n}", std::process::id()));
+        match fs::File::create_new(&probe).map(drop) {
+            Ok(()) => {
+                let _ = fs::remove_file(&probe);
+                Some(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+            Err(_) => Some(false),
+        }
+    });
+    made == Some(true)
 }
 
 /// `zookeepr update <args>`; what it printed, or the reason it gave.
@@ -198,5 +207,37 @@ pub fn restart(args: &[&str]) {
     if let Err(e) = cmd.spawn() {
         tracing::error!(error = %e, "the updated zookeepr-app does not start");
         crate::errors::flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The probe of the app's start leaves a file and a link's target of its own name as they are.
+    #[test]
+    fn the_write_probe_changes_no_file_it_finds() {
+        let dir = std::env::temp_dir().join(format!("zk-write-probe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let taken = |n: u32| dir.join(format!(".zookeepr-write-{}-{n}", std::process::id()));
+        fs::write(taken(0), "kept").unwrap();
+        let target = dir.join("target");
+        fs::write(&target, "kept").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, taken(1)).unwrap();
+        let names = || {
+            let mut names: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            names
+        };
+        let before = names();
+        assert!(writable(&dir));
+        assert_eq!(names(), before);
+        for file in [taken(0), target] {
+            assert_eq!(fs::read_to_string(file).unwrap(), "kept");
+        }
+        assert!(!writable(&dir.join("missing")));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

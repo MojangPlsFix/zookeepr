@@ -112,10 +112,8 @@ impl io::Write for Log {
     }
 }
 
-/// AC-ERR-01, AC-ERR-04: a failed request is in the log, its text in `detail`, which is not kept; a rule the user met
-/// is only a warning.
-#[test]
-fn a_refusal_is_logged_with_its_text_in_detail() {
+/// What `run` logs.
+fn logged(run: impl FnOnce()) -> String {
     let log = Log::default();
     let writer = log.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -123,8 +121,35 @@ fn a_refusal_is_logged_with_its_text_in_detail() {
         .without_time()
         .with_writer(move || writer.clone())
         .finish();
+    tracing::subscriber::with_default(subscriber, run);
+    let bytes = log.0.lock().unwrap().clone();
+    String::from_utf8(bytes).unwrap()
+}
+
+/// AC-ERR-07: a distro that cannot keep its copy of the app's errors adds none to them: an error there is sent to every
+/// distro, which would refuse it again, without end.
+#[test]
+fn a_copy_that_was_not_kept_is_no_new_error() {
     let (mut c, rx, link) = live();
-    tracing::subscriber::with_default(subscriber, || {
+    c.spec.id = "wsl:Ubuntu".to_owned();
+    keeps_errors(&mut c);
+    let text = logged(|| {
+        c.send_app_errors(&[kept("a")]);
+        let id = last_request(&rx).id;
+        let reply = Reply::Err(ErrorBody::new(ErrorCode::Internal, "disk full"));
+        let answer = Item::Msg(DaemonMsg::Response(Response { id, reply }));
+        assert_eq!(c.on_item(link, answer, 2), []);
+    });
+    assert!(text.contains("errors.app") && text.contains("disk full"), "{text}");
+    assert!(!text.contains("ERROR"), "{text}");
+}
+
+/// AC-ERR-01, AC-ERR-04: a failed request is in the log, its text in `detail`, which is not kept; a rule the user met
+/// is only a warning.
+#[test]
+fn a_refusal_is_logged_with_its_text_in_detail() {
+    let (mut c, rx, link) = live();
+    let text = logged(|| {
         for code in [ErrorCode::Internal, ErrorCode::Conflict] {
             assert!(c.resume_terminal("t_a"));
             let id = last_request(&rx).id;
@@ -132,7 +157,6 @@ fn a_refusal_is_logged_with_its_text_in_detail() {
             c.on_item(link, Item::Msg(DaemonMsg::Response(Response { id, reply })), 2);
         }
     });
-    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     let lines: Vec<&str> = text.lines().map(str::trim_start).collect();
     assert_eq!(lines.len(), 2, "{text}");
     for (line, start, message) in [

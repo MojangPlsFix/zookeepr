@@ -34,7 +34,8 @@ pub struct Jobs {
 }
 
 enum Event {
-    Checked(Result<Answer, String>),
+    /// The check of this number answered.
+    Checked(u64, Result<Answer, String>),
     Stepped(Result<(), String>),
 }
 
@@ -48,6 +49,8 @@ pub(super) struct UpdateNotice {
     vm: Updates,
     jobs: Jobs,
     events: Mailbox<Event>,
+    /// The number of the latest check: the answer of one it replaced is not news.
+    check: u64,
     /// Sleeps until the next check.
     next: Option<Task<()>>,
     card: Option<OpenCard>,
@@ -120,6 +123,7 @@ impl RootView {
             vm,
             jobs,
             events,
+            check: 0,
             next: None,
             card: None,
             _pump: pump,
@@ -159,8 +163,9 @@ impl RootView {
         let Some(updates) = self.updates.as_mut() else { return };
         updates.next = None;
         updates.vm.asked(now);
-        let (check, events) = (updates.jobs.check.clone(), updates.events.clone());
-        std::thread::spawn(move || events.push(Event::Checked(check(()))));
+        updates.check += 1;
+        let (number, check, events) = (updates.check, updates.jobs.check.clone(), updates.events.clone());
+        std::thread::spawn(move || events.push(Event::Checked(number, check(()))));
     }
 
     /// A window gained focus: asks again when the last check failed or the timer slept through the day.
@@ -188,7 +193,8 @@ impl RootView {
     fn update_event(&mut self, event: Event, cx: &mut Context<Self>) {
         let Some(updates) = self.updates.as_mut() else { return };
         match event {
-            Event::Checked(checked) => {
+            Event::Checked(number, _) if number != updates.check => return,
+            Event::Checked(_, checked) => {
                 let told = match checked {
                     Ok(answer) => updates.vm.answered(answer),
                     // Offline is no news: only the log says so.

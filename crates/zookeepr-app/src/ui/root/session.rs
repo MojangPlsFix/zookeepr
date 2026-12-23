@@ -11,6 +11,7 @@ use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::msg::{Activate, FocusRequested, Settings};
 
 use super::editing;
+use super::envs::setting_up;
 use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
@@ -285,7 +286,7 @@ impl RootView {
         for (env, conn) in s.envs.iter().enumerate() {
             let id = conn.spec.id.as_str();
             let live = s.snapshots.as_ref().is_some_and(|snaps| snaps.had_live_agents(id));
-            s.linked[env] = boot::connects_at_start(discovered(id, cx), live, env == selected);
+            s.linked[env] = boot::connects_at_start(discovered(id, cx), live, env == selected) && !setting_up(id, cx);
         }
         self.feed_tree(selected, cx);
         for env in 0..count {
@@ -739,7 +740,7 @@ impl RootView {
             done: self.done_per_env(),
             usage: self.usage_inputs(cx),
             host: super::native_host(cx),
-            search: self.rail_search(),
+            search: self.rail_search(cx),
             update: self.rail_update(),
             errors: self.errors.unseen(),
         };

@@ -368,8 +368,8 @@ pub struct EnvConn {
     pub usage: UsageStore,
     /// The harnesses' versions, once asked for ([`EnvConn::read_versions`]).
     pub versions: HarnessVersions,
-    /// What the core told of its agents' setup on this connection.
-    setup: Option<SetupStatus>,
+    /// What the core told of its agents' setup on this connection; `Err`: it could not.
+    setup: Option<Result<SetupStatus, String>>,
 }
 
 impl EnvConn {
@@ -693,10 +693,15 @@ impl EnvConn {
     }
 
     /// `core.settings` with `settings` after a config reload; a core that is not connected gets them when it is.
+    /// What the setup of its agents is made of follows `harness_hooks`, so a changed one reads that again.
     pub fn push_settings(&mut self, settings: Settings) {
-        self.settings = Some(settings);
+        let hooks = settings.resume.harness_hooks;
+        let old = self.settings.replace(settings);
         if self.state.accepts_input() {
             self.send_settings();
+            if self.sets_up() && old.is_none_or(|old| old.resume.harness_hooks != hooks) {
+                self.request_setup(SetupCall::Status);
+            }
         }
     }
 

@@ -61,9 +61,12 @@ fn tab(env: &str, id: &str, worktree: &str) -> TerminalInfo {
     .expect("tab")
 }
 
+/// An environment's projects, worktrees and tabs.
+pub(crate) type Lists = (Vec<ProjectView>, Vec<Worktree>, Vec<TerminalInfo>);
+
 /// One environment's cached lists: project `<p>` with its main checkout and `<p>.wt/x`; two tabs in `x`, one in
 /// the main checkout.
-fn lists(env: &str, p: &str, w: [&str; 2], t: [&str; 3]) -> (Vec<ProjectView>, Vec<Worktree>, Vec<TerminalInfo>) {
+pub(crate) fn lists(env: &str, p: &str, w: [&str; 2], t: [&str; 3]) -> Lists {
     let (main, x) = (format!("/src/{p}"), format!("/src/{p}.wt/x"));
     let projects = vec![project(env, p, "pkgbuilds")];
     let worktrees = vec![worktree(env, w[0], p, &main, true), worktree(env, w[1], p, &x, false)];
@@ -72,7 +75,7 @@ fn lists(env: &str, p: &str, w: [&str; 2], t: [&str; 3]) -> (Vec<ProjectView>, V
 }
 
 /// Writes environment `key`'s snapshot into state dir `dir`, as an earlier run of the app did.
-fn seed(dir: &Path, key: EnvKey, (projects, worktrees, tabs): (Vec<ProjectView>, Vec<Worktree>, Vec<TerminalInfo>)) {
+fn seed(dir: &Path, key: EnvKey, (projects, worktrees, tabs): Lists) {
     let store = UiStore::new(Box::new(StdUiFs), dir, std::process::id());
     let mut snapshots = Snapshots::default();
     snapshots.open(&store, key.clone(), 0);
@@ -81,7 +84,7 @@ fn seed(dir: &Path, key: EnvKey, (projects, worktrees, tabs): (Vec<ProjectView>,
 }
 
 /// The snapshot of the distro `Arch`.
-pub(crate) fn seed_arch(dir: &Path, lists: (Vec<ProjectView>, Vec<Worktree>, Vec<TerminalInfo>)) {
+pub(crate) fn seed_arch(dir: &Path, lists: Lists) {
     let arch = EnvKey {
         id: "wsl:Arch".into(),
         name: "Arch".into(),
@@ -182,6 +185,34 @@ fn current_worktree(driver: &mut Driver, root: &Entity<RootView>) -> Option<Stri
 
 fn active_tab(driver: &mut Driver, root: &Entity<RootView>) -> Option<String> {
     driver.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned))
+}
+
+/// AC-ERR-04: a file that holds another distro's list is an error whose kept part, which a report would send, names
+/// neither distro; the log says which.
+#[test]
+fn a_foreign_snapshot_names_its_distros_only_in_the_log() {
+    let dir = state_dir("env-snapshot-foreign");
+    seed_arch(&dir, (Vec::new(), Vec::new(), Vec::new()));
+    let mut files = std::fs::read_dir(dir.join("envs")).expect("envs").flatten();
+    let file = files.next().expect("Arch's file").path();
+    let text = std::fs::read_to_string(&file).expect("read");
+    std::fs::write(&file, text.replace("wsl:Arch", "wsl:Secret")).expect("write");
+
+    let log = dir.join("app.log");
+    let writer = std::fs::File::create(&log).expect("log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::sync::Mutex::new(writer))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let (mut driver, root) = open(Backend::NoGpu, &dir, None);
+        connect(&mut driver, &root, vec![spec("wsl:Arch", "Arch", None)]);
+    });
+    let log = std::fs::read_to_string(log).expect("log");
+    let line = log.lines().find(|line| line.contains("wsl:Secret")).expect(&log);
+    let (kept, detail) = line.split_once(" detail=").expect(line);
+    assert!(kept.contains("ERROR") && detail.contains("wsl:Arch"), "{line}");
+    assert!(!kept.contains("Secret") && !kept.contains("Arch"), "{line}");
 }
 
 /// The app starts while its core is stopped: the cached tree and tabs paint at once, stale (muted) under the

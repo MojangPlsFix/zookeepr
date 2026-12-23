@@ -2,7 +2,7 @@
 
 use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::errors::ERRORS_LIST;
+use zookeepr_proto::errors::{ERRORS_APP, ERRORS_LIST};
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
@@ -124,6 +124,8 @@ fn weigh(pending: &Pending, code: ErrorCode) -> Option<Weight> {
         pending if closed_already(method(pending), code) => None,
         // A core that is stopping.
         _ if code == ErrorCode::Busy => Some(Weight::Rule),
+        // Kept, it would be sent there next, and refused again.
+        Pending::Fire(ERRORS_APP) => Some(Weight::Rule),
         pending if in_background(pending) => Some(Weight::Error { shown: false }),
         _ if code == ErrorCode::Internal => Some(Weight::Error { shown: true }),
         _ => Some(Weight::Rule),

@@ -183,6 +183,13 @@ impl RootView {
         if s.envs[env].spec.launch.is_none() {
             tracing::warn!("cannot start {id}: its core is not deployed");
         }
+        if setting_up(id, cx) {
+            let name = &s.envs[env].spec.name;
+            let text = format!("{name} is still being set up. It connects once that is finished.");
+            self.notice = Some(Notice::new(NoticeKind::Info, text));
+            cx.notify();
+            return;
+        }
         s.linked[env] = true;
         self.spawn_link(env, cx);
         self.refresh_phase(window, cx);
@@ -306,6 +313,21 @@ impl RootView {
             }
         }
     }
+}
+
+/// Whether environment `id` is a distro in its first-run setup: until that ends its default user is root, so nothing
+/// connects it, at the app's start and when asked to start it either.
+pub(super) fn setting_up(id: &str, cx: &gpui::App) -> bool {
+    wsl_id::distro_of(id).is_some_and(|name| cx.try_global::<AppConfig>().is_some_and(|c| c.setting_up(name)))
+}
+
+/// Whether the rail lists environment `id`: the native one, or a registered distro that is not hidden.
+pub(super) fn on_rail(id: &str, cx: &gpui::App) -> bool {
+    let Some(name) = wsl_id::distro_of(id) else {
+        return id == NATIVE_ID;
+    };
+    cx.try_global::<AppConfig>()
+        .is_some_and(|c| !c.config().environments.is_hidden(id) && c.distros().iter().any(|d| d.name == name))
 }
 
 /// Whether `id` names a WSL distro that is no longer registered; false without an [`AppConfig`] (fixtures).

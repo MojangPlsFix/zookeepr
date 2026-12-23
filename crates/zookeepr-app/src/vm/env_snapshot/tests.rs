@@ -392,7 +392,8 @@ fn open_uses_the_primary_backup_or_nothing() {
     // A newer build's file: nothing cached, nothing written, no repeated problem.
     fs.put("envs/native.json", br#"{"version":2}"#);
     let mut s = Snapshots::default();
-    assert!(s.open(&ui(&fs), native(), NOW).cached.is_none());
+    let opened = s.open(&ui(&fs), native(), NOW);
+    assert_eq!((opened.cached, opened.problems.len()), (None, 1));
     s.update("native", &p, &w, &[], 0);
     assert!(s.flush(40).is_empty());
     assert_eq!(fs.get("envs/native.json").as_deref(), Some(&br#"{"version":2}"#[..]));
@@ -418,7 +419,9 @@ fn open_refuses_another_environments_file_and_bad_ids() {
     fs.put(file.to_str().expect("utf-8"), &crate::vm::ui_state::to_bytes(&doc));
     let opened = t.open(&ui(&fs), key, NOW);
     assert!(opened.cached.is_none());
-    assert_eq!(opened.problems.len(), 1, "{:?}", opened.problems);
+    // Another environment's name is for the log alone.
+    assert_eq!(opened.problems, Vec::<String>::new());
+    assert!(opened.misfit.is_some_and(|why| why.contains("wsl:Other")));
     t.flush(2);
     assert_eq!(saved(&fs, file.to_str().expect("utf-8")).content.env, "wsl:Ubuntu");
 
@@ -427,7 +430,8 @@ fn open_refuses_another_environments_file_and_bad_ids() {
         ..native()
     };
     let opened = t.open(&ui(&fs), bad, NOW);
-    assert_eq!((opened.cached, opened.problems.len()), (None, 1));
+    assert_eq!((opened.cached, opened.problems.len()), (None, 0));
+    assert!(opened.misfit.is_some());
 }
 
 #[test]

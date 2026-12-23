@@ -1,8 +1,86 @@
 //! Distros installed and unregistered while the app runs (AC-RAIL-23): registry readings through the
 //! root, with connect stand-ins that never answer.
 
+use zookeepr_app::vm::distro_list::DistroList;
+
 use super::through_root::{open_root, selected_env, silent};
 use super::*;
+
+/// AC-RAIL-23: a distro still in its first-run setup when the app starts is not connected although it runs, and neither
+/// is it when asked to start it, which says why; it connects once the setup ends.
+#[test]
+fn ac_rail_23_a_distro_being_set_up_waits_at_the_start_too() {
+    case(
+        "ac_rail_23_a_distro_being_set_up_waits_at_the_start_too",
+        Some("AC-RAIL-23"),
+        "s-wsl-stopped",
+        "interact",
+        || {
+            let dir = crate::harness::test_home(true);
+            let marker = dir.join("new-started");
+            let new = Distro {
+                name: "New".into(),
+                state: EnvState::Connected,
+                guid: Some("{n}".into()),
+            };
+            let mut config = AppConfig::new(
+                Box::new(MemConfig::new("")),
+                ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),
+                DistroList::new(vec![new], vec!["New".into()]),
+            );
+            config.set_distro_query(Arc::new(|_| Some(true)));
+            let spec = |id: &str, name: &str, marker| EnvSpec {
+                id: id.into(),
+                name: name.into(),
+                launch: Some(silent(name, marker)),
+            };
+            let envs = vec![spec("native", "native", None), spec("wsl:New", "New", Some(&marker))];
+            let (mut driver, root) = open_root("s-wsl-stopped", config);
+            driver
+                .cx
+                .update_window(driver.window, |_, window, cx| {
+                    root.update(cx, |r, cx| r.connect(envs, Settings::default(), window, cx))
+                })
+                .expect("connect");
+            let linked = |driver: &mut Driver| {
+                let pids = driver.cx.update(|cx| root.read(cx).bridge_pids());
+                pids.iter().any(|(env, _)| env == "wsl:New")
+            };
+            driver.capture();
+            assert!(!linked(&mut driver), "connected at the start");
+
+            driver.click("rail.env:wsl:New");
+            driver.capture();
+            driver.click("panel.notice.action:stopped");
+            driver.keys("enter");
+            driver.capture();
+            let stopped = Some(("wsl:New".to_owned(), EnvState::Stopped));
+            assert_eq!(selected_env(&mut driver, &root), stopped);
+            assert!(!linked(&mut driver), "connected when asked to start");
+            let notice = driver
+                .cx
+                .update(|cx| root.read(cx).notice().map(|n| n.text.clone()))
+                .expect("why nothing started");
+            assert!(notice.contains("New is still being set up"), "{notice}");
+
+            let ended = Registered {
+                name: "New".into(),
+                guid: "{n}".into(),
+                setting_up: false,
+            };
+            driver
+                .cx
+                .update(|cx| root.update(cx, |r, cx| r.distros_registered(vec![ended], cx)));
+            let start = Instant::now();
+            while !marker.exists() {
+                assert!(start.elapsed() < PATIENCE, "never connected");
+                std::thread::sleep(POLL);
+                driver.cx.run_until_parked();
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        },
+    );
+}
 
 /// AC-RAIL-23 through the root: a distro registered while the app runs joins the rail and connects only if
 /// it runs, never when hidden and not while it is being set up; an unregistered one leaves it, running or stopped,

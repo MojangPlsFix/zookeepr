@@ -72,7 +72,8 @@ impl EnvConn {
     pub fn setup(&self) -> Known<'_> {
         match &self.setup {
             _ if self.welcome.is_some() && !self.sets_up() => Known::SkillOnly,
-            Some(status) => Known::Status(status),
+            Some(Ok(status)) => Known::Status(status),
+            Some(Err(_)) => Known::Failed,
             None => Known::Nothing,
         }
     }
@@ -90,7 +91,7 @@ impl EnvConn {
         let sent = self.live_request(method, params, Pending::Setup(call));
         if sent
             && answers
-            && let Some(status) = &mut self.setup
+            && let Some(Ok(status)) = &mut self.setup
         {
             take_offer(status);
         }
@@ -107,19 +108,22 @@ impl EnvConn {
             }
             .map_err(|err| format!("the core's answer cannot be read: {err}"))
         });
-        if let Ok(status) = &result
-            && self.sets_up()
-        {
-            let mut status = status.clone();
-            // An answer still on its way was sent after this was asked: the core did not know it yet.
-            if self
-                .pending
-                .values()
-                .any(|p| matches!(p, Pending::Setup(call) if takes_offer(call)))
-            {
-                take_offer(&mut status);
+        match &result {
+            Ok(status) => {
+                let mut status = status.clone();
+                // An answer still on its way was sent after this was asked: the core did not know it yet.
+                if self
+                    .pending
+                    .values()
+                    .any(|p| matches!(p, Pending::Setup(call) if takes_offer(call)))
+                {
+                    take_offer(&mut status);
+                }
+                self.setup = Some(Ok(status));
             }
-            self.setup = Some(status);
+            // What was read before stays.
+            Err(why) if call == SetupCall::Status && self.setup.is_none() => self.setup = Some(Err(why.clone())),
+            _ => {}
         }
         vec![Update::Setup { call, result }]
     }

@@ -847,6 +847,7 @@ setup_body_no_hooks = "Agents can then use zookeepr commands. zookeepr adds a sk
 setup_answers = ["Set up all", "Choose", "Not now"]  # user 2026-12-22: the question's and the bar's (AC-PANEL-48, AC-PANEL-49)
 setup_running = "Setting up your agents…"      # while "Set up all" waits for its environments (AC-PANEL-51)
 setup_bar = "Not set up yet: {agents}. Set up, they come back after a restart and can use zookeepr commands."  # user 2026-12-22: what appears after the first answer (AC-PANEL-49)
+setup_bar_no_hooks = "Not set up yet: {agents}. Set up, they can use zookeepr commands."  # accepted default (2026-12-23): with harness_hooks = false there
 fixture_accounts = ["n.okafor@fastmail.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
 realism_forbidden = ["example.com", "alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
 forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 15, 18; R15; R16; R17

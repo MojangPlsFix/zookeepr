@@ -19,6 +19,9 @@ pub const CHOOSE: &str = "Choose";
 pub const NOT_NOW: &str = "Not now";
 /// `copy.setup_running`: while a "Set up all" waits for its environments.
 pub const RUNNING: &str = "Setting up your agents…";
+/// `copy.setup_bar`, and `copy.setup_bar_no_hooks` where `harness_hooks = false` leaves the restart out.
+const BAR: &str = "Not set up yet: {agents}. Set up, they come back after a restart and can use zookeepr commands.";
+const BAR_NO_HOOKS: &str = "Not set up yet: {agents}. Set up, they can use zookeepr commands.";
 /// `copy.setup_body`, and `copy.setup_body_no_hooks` where `harness_hooks = false` leaves the second use out.
 pub const BODY: &str = "Agents then come back after a restart, also those you type into a terminal, and can use zookeepr \
                         commands. zookeepr adds a session hook and a skill to each agent's own settings.";
@@ -120,6 +123,8 @@ pub fn skill_target(key: &str) -> Option<SkillTarget> {
 pub enum Known<'a> {
     /// Its core has not told yet.
     Nothing,
+    /// Its core could not tell: it is not waited for.
+    Failed,
     /// Its core knows only the skill.
     SkillOnly,
     Status(&'a SetupStatus),
@@ -190,18 +195,16 @@ pub fn offer(envs: &[Env<'_>], native: &str) -> Option<Offer> {
         return Some(Offer::Question { hooks });
     }
     let many = envs.len() > 1;
-    let names: Vec<String> = envs
-        .iter()
-        .filter_map(|env| Some((env, env.status()?)))
-        .flat_map(|(env, status)| {
-            let rows = status.harnesses.iter().filter(|row| row.offer);
-            rows.map(move |row| placed(&row.name, env, many))
-        })
-        .collect();
-    Some(Offer::Bar(format!(
-        "Not set up yet: {}. Set up, they come back after a restart and can use zookeepr commands.",
-        names.join(", ")
-    )))
+    let mut hooks = false;
+    let mut names = Vec::new();
+    for (env, status) in envs.iter().filter_map(|env| Some((env, env.status()?))) {
+        for row in status.harnesses.iter().filter(|row| row.offer) {
+            names.push(placed(&row.name, env, many));
+            hooks |= !status.hooks_off;
+        }
+    }
+    let text = if hooks { BAR } else { BAR_NO_HOOKS };
+    Some(Offer::Bar(text.replace("{agents}", &names.join(", "))))
 }
 
 /// `Claude Code in Ubuntu`; the name alone while there is one environment.

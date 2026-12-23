@@ -62,6 +62,10 @@ fn the_question_covers_what_is_connected_and_comes_only_before_the_first_answer(
     );
     let starting = env(NATIVE, "Windows", Starting, Known::Nothing);
     assert_eq!(asked(&[starting, ubuntu(Connected, Known::Status(&new))]), None);
+    // One that could not tell holds nothing up, the native one neither.
+    let new_there = ubuntu(Connected, Known::Status(&new));
+    assert_eq!(asked(&[windows(Known::Failed), new_there]), question);
+    assert_eq!(asked(&[windows(Known::Failed)]), None);
 
     // Answered anywhere: no question again, a bar names what is new.
     let later = [windows(Known::Status(&settled)), ubuntu(Connected, Known::Status(&new))];
@@ -83,6 +87,32 @@ fn the_question_covers_what_is_connected_and_comes_only_before_the_first_answer(
     assert_eq!(asked(&[windows(Known::Status(&settled))]), None);
     assert_eq!(asked(&[windows(Known::SkillOnly)]), None);
     assert_eq!(asked(&[]), None);
+}
+
+/// Without hooks an agent does not come back by itself, so the bar does not say so; the environments it offers nothing
+/// for do not count.
+#[test]
+fn the_bar_promises_a_return_only_with_hooks() {
+    let off = |status| SetupStatus {
+        hooks_off: true,
+        ..status
+    };
+    let settled = status(true, &[("claude", "Claude Code", false)]);
+    let (new, new_off) = (
+        status(false, &[("pi", "Pi", true)]),
+        off(status(false, &[("pi", "Pi", true)])),
+    );
+    for (offered, promised) in [(&new, true), (&new_off, false)] {
+        let envs = [
+            env(NATIVE, "Windows", Connected, Known::Status(&settled)),
+            env("wsl:Ubuntu", "Ubuntu", Connected, Known::Status(offered)),
+        ];
+        let Some(Offer::Bar(text)) = offer(&envs, NATIVE) else {
+            panic!("no bar");
+        };
+        assert!(text.contains("zookeepr commands"), "{text}");
+        assert_eq!(text.contains("restart"), promised, "{text}");
+    }
 }
 
 #[test]
@@ -300,9 +330,14 @@ fn copy_matches_the_ui_spec() {
     ] {
         assert_eq!(copy(key), text, "{key}");
     }
-    let pi = status(true, &[("pi", "Pi", true)]);
-    let bar = offer(&[env(NATIVE, "Linux", Connected, Known::Status(&pi))], NATIVE);
-    assert_eq!(bar, Some(Offer::Bar(copy("setup_bar").replace("{agents}", "Pi"))));
+    for (key, hooks_off) in [("setup_bar", false), ("setup_bar_no_hooks", true)] {
+        let pi = SetupStatus {
+            hooks_off,
+            ..status(true, &[("pi", "Pi", true)])
+        };
+        let bar = offer(&[env(NATIVE, "Linux", Connected, Known::Status(&pi))], NATIVE);
+        assert_eq!(bar, Some(Offer::Bar(copy(key).replace("{agents}", "Pi"))));
+    }
     let answers: Vec<&str> = spec["copy"]["setup_answers"]
         .as_array()
         .unwrap()
