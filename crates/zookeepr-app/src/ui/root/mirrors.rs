@@ -232,7 +232,7 @@ impl Mirrors {
         if !m.view.read(cx).focus_handle(cx).is_focused(window) {
             return false;
         }
-        m.view.update(cx, |v, cx| v.host_key_up(event, cx))
+        m.view.update(cx, |v, _| v.host_key_up(event))
     }
 
     pub fn element(&self, id: &str) -> Option<AnyElement> {

@@ -6,8 +6,10 @@
 //!
 //! Work comes in bounded turns. [`Terminal::find`] only sets the text; each [`Terminal::find_step`] reads at most one
 //! more page of the scrollback; [`Terminal::found`] reads the screen's pages again, and only after a change
-//! (a write, a resize, a scroll). libghostty matches bytes, ASCII letters in either case, across wrapped rows, and
-//! searches the screen the program shows: the alternate screen has no scrollback.
+//! (a write, a resize, a scroll). libghostty matches bytes, ASCII letters in either case, across wrapped rows.
+//!
+//! The alternate screen is all in the viewport, so its matches are the viewport's and the steps among them are ours:
+//! libghostty would read the hidden main screen's scrollback with it, and misses a match that ends in the first cell.
 
 use crate::terminal::{Error, Terminal, check};
 use crate::text::optional;
@@ -15,7 +17,8 @@ use ghostty_vt_sys::*;
 use std::ptr;
 
 /// The most matches a search collects before it leaves the older scrollback unread. Every refresh looks at every match
-/// found, so this bounds what a letter that is everywhere costs a frame; a full scrollback has 10,000 lines.
+/// found, so this bounds what a letter that is everywhere costs a frame; a full scrollback has 10,000 lines. Output that
+/// brings as many again starts the search over ([`Finder::overflows`]).
 pub const FIND_MAX: usize = 50_000;
 
 /// A match in cells of the viewport, `(column, row)` to `(column, row)`, both included, cut to what the viewport shows.
@@ -62,6 +65,11 @@ pub(crate) struct Finder {
     /// Selections read from the search, kept for their allocation. Their references are dead between calls.
     buffer: Vec<GhosttySelection>,
     found: Found,
+    needle: String,
+    /// The matches found when the scrollback was last read as far as it is.
+    settled: usize,
+    /// The match stepped to on the alternate screen.
+    on_alternate: Option<Match>,
 }
 
 impl Finder {
@@ -77,6 +85,9 @@ impl Finder {
             stale: true,
             buffer: Vec::new(),
             found: Found::default(),
+            needle: String::new(),
+            settled: 0,
+            on_alternate: None,
         };
         let scroll: GhosttySearchScroll = GhosttySearchScroll_GHOSTTY_SEARCH_SCROLL_NONE;
         // SAFETY: the search is live; SELECT_SCROLL takes a GhosttySearchScroll pointer and copies it.
@@ -90,7 +101,34 @@ impl Finder {
         Ok(finder)
     }
 
+    /// Searches for `needle` from the start; the same one again keeps what was found.
     fn set_needle(&mut self, needle: &str) -> Result<(), Error> {
+        self.send_needle(needle)?;
+        if self.needle != needle {
+            needle.clone_into(&mut self.needle);
+            self.settled = 0;
+            self.on_alternate = None;
+        }
+        Ok(())
+    }
+
+    /// Drops what was found and searches again.
+    fn restart(&mut self) -> Result<(), Error> {
+        self.send_needle("")?;
+        self.settled = 0;
+        let needle = std::mem::take(&mut self.needle);
+        self.send_needle(&needle)?;
+        self.needle = needle;
+        Ok(())
+    }
+
+    /// Whether output brought more matches than a search may keep: it reads the scrollback up to [`FIND_MAX`], and what
+    /// scrolls into it after that adds as many at most.
+    fn overflows(&self) -> bool {
+        self.found.total > self.settled.max(FIND_MAX) + FIND_MAX
+    }
+
+    fn send_needle(&mut self, needle: &str) -> Result<(), Error> {
         let needle = GhosttyString {
             ptr: needle.as_ptr(),
             len: needle.len(),
@@ -214,13 +252,20 @@ impl Terminal {
 
     /// One turn of the search: at most one more page of the scrollback. True while there is more to read ([`FIND_MAX`]).
     pub fn find_step(&mut self) -> Result<bool, Error> {
+        if self.shows_alternate()? {
+            return Ok(false);
+        }
         let Some(finder) = &mut self.finder else {
             return Ok(false);
         };
         finder.feed()?;
         finder.tick()?;
         finder.read_counts()?;
-        Ok(finder.found.reading())
+        let reading = finder.found.reading();
+        if !reading {
+            finder.settled = finder.found.total;
+        }
+        Ok(reading)
     }
 
     /// What was found, with the matches in the viewport as it is now; `None` without a search.
@@ -235,8 +280,16 @@ impl Terminal {
     }
 
     fn refresh(&self, finder: &mut Finder, rows: u16) -> Result<(), Error> {
+        let alternate = self.shows_alternate()?;
         if finder.stale {
             finder.feed()?;
+            if !alternate {
+                finder.read_counts()?;
+                if finder.overflows() {
+                    finder.restart()?;
+                    finder.feed()?;
+                }
+            }
             finder.read_viewport()?;
             let shown = |sel: &GhosttySelection| self.in_viewport(sel, rows);
             finder.found.matches.clear();
@@ -244,12 +297,42 @@ impl Terminal {
             finder.found.current = finder.selected()?.as_ref().and_then(shown);
             finder.stale = false;
         }
-        finder.read_counts()
+        if !alternate {
+            finder.on_alternate = None;
+            return finder.read_counts();
+        }
+        let matches = &finder.found.matches;
+        let selected = finder.on_alternate.and_then(|at| logic::keep(matches, at));
+        finder.on_alternate = selected.map(|i| matches[matches.len() - 1 - i]);
+        finder.found.total = matches.len();
+        finder.found.selected = selected;
+        finder.found.current = finder.on_alternate;
+        finder.found.complete = true;
+        Ok(())
+    }
+
+    /// Whether a full-screen program has the screen.
+    fn shows_alternate(&self) -> Result<bool, Error> {
+        let mut screen: GhosttyTerminalScreen = GhosttyTerminalScreen_GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+        self.get(GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &mut screen)?;
+        Ok(screen == GhosttyTerminalScreen_GHOSTTY_TERMINAL_SCREEN_ALTERNATE)
+    }
+
+    fn select_on_alternate(&mut self, toward: Toward) -> Result<Option<(u32, u32)>, Error> {
+        let Some(found) = self.found()? else { return Ok(None) };
+        let next = logic::step(found.total, found.selected, toward).map(|i| found.matches[found.total - 1 - i]);
+        if let Some(finder) = &mut self.finder {
+            finder.on_alternate = next;
+        }
+        Ok(next.map(|m| (u32::from(m.start.1), u32::from(m.end.1))))
     }
 
     /// Steps to the next match and says where it starts and ends (rows of the screen and scrollback together); `None`
     /// without a match. The viewport stays where it is.
     pub fn find_select(&mut self, toward: Toward) -> Result<Option<(u32, u32)>, Error> {
+        if self.shows_alternate()? {
+            return self.select_on_alternate(toward);
+        }
         let Some(finder) = &mut self.finder else {
             return Ok(None);
         };
@@ -294,7 +377,24 @@ impl Terminal {
 
 /// Pure decisions, kept apart from the FFI calls that use them.
 mod logic {
-    use super::Match;
+    use super::{Match, Toward};
+
+    /// The match after `selected` of `total`, both counted from the newest; around the ends.
+    pub fn step(total: usize, selected: Option<usize>, toward: Toward) -> Option<usize> {
+        let last = total.checked_sub(1)?;
+        Some(match (toward, selected) {
+            (Toward::Older, Some(i)) if i < last => i + 1,
+            (Toward::Older, _) => 0,
+            (Toward::Newer, Some(i)) if i > 0 => i - 1,
+            (Toward::Newer, _) => last,
+        })
+    }
+
+    /// Where the match `at` is among `matches` (from the top), counted from the newest; the newest when it is gone.
+    pub fn keep(matches: &[Match], at: Match) -> Option<usize> {
+        let place = matches.iter().rev().position(|m| *m == at);
+        place.or((!matches.is_empty()).then_some(0))
+    }
 
     /// The part of `start..=end` in the first `rows` rows; a cut end reaches the end of the last row.
     pub fn cut(start: (u16, u32), end: (u16, u32), rows: u16) -> Option<Match> {
@@ -323,6 +423,22 @@ mod logic {
             assert_eq!(cut((3, 4), (5, 4), 4), None);
             assert_eq!(cut((3, 70_000), (5, 70_000), 4), None);
             assert_eq!(cut((0, 0), (0, 0), 0), None);
+        }
+
+        #[test]
+        fn steps_go_around_both_ends() {
+            use Toward::{Newer, Older};
+            for (total, selected, toward, want) in [
+                (0, None, Older, None),
+                (3, None, Older, Some(0)),
+                (3, None, Newer, Some(2)),
+                (3, Some(0), Older, Some(1)),
+                (3, Some(2), Older, Some(0)),
+                (3, Some(1), Newer, Some(0)),
+                (3, Some(0), Newer, Some(2)),
+            ] {
+                assert_eq!(step(total, selected, toward), want, "{total} {selected:?} {toward:?}");
+            }
         }
     }
 }

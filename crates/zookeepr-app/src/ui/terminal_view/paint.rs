@@ -104,9 +104,8 @@ impl TerminalView {
             report(self.term.resize(grid.0, grid.1, c.metrics.advance, c.metrics.height));
             self.grid = grid;
             self.sink.resize(grid.0, grid.1);
-            // The marks and the link were read before the resize moved their cells.
+            // The marks were read before the resize moved their cells.
             self.refresh_find(cx);
-            self.refresh_link(cx);
         }
         self.origin = grid_paint::grid_origin(bounds, scale);
         if !self.visible {
@@ -131,12 +130,15 @@ impl TerminalView {
                 .map(|sel| terminal_input::selection_spans(&sel, scrollbar.offset, self.grid))
                 .unwrap_or_default(),
         );
-        let (marks, current) = self
-            .find
-            .as_mut()
-            .map(|line| (std::mem::take(&mut line.marks), std::mem::take(&mut line.current)))
-            .unwrap_or_default();
-        self.painter.set_marks(marks, current);
+        // A held frame keeps the marks it was painted with.
+        if !frame.held {
+            let (marks, current) = self
+                .find
+                .as_mut()
+                .map(|line| (std::mem::take(&mut line.marks), std::mem::take(&mut line.current)))
+                .unwrap_or_default();
+            self.painter.set_marks(marks, current);
+        }
         let view = GridView {
             focused: self.focus.is_focused(window),
             scroll: Some(Scrollback {
@@ -146,7 +148,7 @@ impl TerminalView {
             }),
         };
         self.painter.paint_grid(bounds, &frame, &c.grid, view, window, cx);
-        self.paint_link(&c, frame.colors.foreground, window);
+        self.paint_link(&c, frame.colors.foreground, frame.held, window, cx);
         if let (Some(text), Some((x, y))) = (self.marked.as_deref(), frame.cursor.position) {
             let at = self.origin + point(c.grid.cell.width * f32::from(x), c.grid.cell.height * f32::from(y));
             let (fg, bg) = (hsla(frame.colors.foreground), hsla(frame.colors.background));
