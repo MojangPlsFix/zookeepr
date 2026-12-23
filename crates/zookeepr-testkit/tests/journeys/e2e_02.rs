@@ -106,6 +106,10 @@ zk_journey! {
             let state = app.wait(json!({"path": "$.window_open", "eq": false}));
             assert_eq!((&state["window"], &state["ids"]), (&Value::Null, &json!([])), "{state:#}");
             assert!(app.wait_exit(Duration::ZERO).is_none(), "the app keeps running");
+            // The app tells its cores in a message of its own, after its state shows the closed window.
+            wait_for("the core to hear of it", PATIENCE, || {
+                (ok(&inst, &["status"])["app"]["focused"] == false).then_some(())
+            });
             let status = agent.ok("status");
             assert_eq!(status["core"]["app_attached"], true, "{status}");
             assert_eq!(status["app"]["focused"], false, "{status}");
