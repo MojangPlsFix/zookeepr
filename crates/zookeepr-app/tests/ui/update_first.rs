@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use zookeepr_app::conn::Item;
-use zookeepr_app::ui::root::RootView;
+use zookeepr_app::ui::root::{Errand, RootView};
 use zookeepr_app::vm::close::Action;
 use zookeepr_app::vm::session_updates::BODY;
 use zookeepr_proto::msg::{DaemonMsg, Event};
@@ -158,6 +158,38 @@ fn ac_modal_39_golden_s_update_first() {
             tell(&mut d, two());
             assert!(asked(&mut d).is_some());
             d.capture().golden();
+        },
+    );
+}
+
+/// AC-TRAY-30: Settings from the tray closes the question unanswered, so that the page has the keys; it is asked again once
+/// the page closes.
+#[test]
+fn ac_tray_30_settings_from_the_tray_come_before_the_question() {
+    case(
+        "ac_tray_30_settings_from_the_tray_come_before_the_question",
+        Some("AC-TRAY-30"),
+        SCENE,
+        "interact",
+        || {
+            let mut d = Scenario::new(SCENE).open();
+            tell(&mut d, two());
+            assert!(asked(&mut d).is_some());
+            let root = crate::tree::root_of(&mut d);
+            d.cx.update_window(d.window, |_, window, cx| {
+                root.update(cx, |root, cx| root.run_errand(Errand::Settings, window, cx))
+            })
+            .expect("the window");
+            d.cx.run_until_parked();
+            assert_eq!(asked(&mut d), None);
+            assert!(read(&mut d, |root, _| root.settings().is_some()));
+            // What the cores tell meanwhile does not bring it back over the page.
+            tell(&mut d, json!([round("claude", "Claude Code", "asking", 2)]));
+            assert_eq!(asked(&mut d), None);
+            // The page's own key, which the question would have taken as its answer.
+            d.keys("escape");
+            assert!(read(&mut d, |root, _| root.settings().is_none()));
+            assert!(asked(&mut d).is_some_and(|body| body.contains("2 sessions")));
         },
     );
 }

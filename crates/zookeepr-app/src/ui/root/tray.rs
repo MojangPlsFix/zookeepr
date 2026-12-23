@@ -79,6 +79,8 @@ impl RootView {
             Errand::Update => self.open_update_card(cx),
             Errand::Settings => {
                 self.close_pages(cx);
+                // Unanswered: it is asked again once the page closes.
+                self.withdraw_question(window, cx);
                 self.dismiss_overlays(cx);
                 self.open_settings(window, cx);
             }
