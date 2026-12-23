@@ -24,9 +24,46 @@ fn read(mut bytes: &[u8]) -> (Vec<u8>, Option<ExitMsg>) {
 
 fn turn(lane: &mut Lane) -> (Vec<u8>, Option<ExitMsg>, bool) {
     let mut out = Vec::new();
-    let again = lane.turn(7, &mut out);
+    let again = lane.turn(7, false, &mut out);
     let (output, end) = read(&out);
     (output, end, again)
+}
+
+#[test]
+fn who_had_nothing_to_send_goes_first_and_only_once_in_a_round() {
+    let mut turns = Turns::default();
+    turns.add("flood");
+    turns.add("flood 2");
+    assert_eq!(turns.next(), Some(("flood", true)));
+    turns.again("flood");
+    assert_eq!(turns.next(), Some(("flood 2", true)));
+    turns.again("flood 2");
+    turns.add("shell");
+    assert_eq!(turns.next(), Some(("shell", true)), "before the whole round");
+    turns.again("shell");
+    for who in ["flood", "flood 2", "shell"] {
+        assert_eq!(turns.next(), Some((who, false)));
+    }
+    assert_eq!(turns.next(), None);
+    turns.add("a");
+    turns.again("b");
+    turns.clear();
+    assert_eq!(turns.next(), None);
+}
+
+/// A flood that is sent as fast as it comes would else be new all the time and stop the round.
+#[test]
+fn a_lane_keeps_its_place_after_a_new_turn_until_the_round_finds_nothing() {
+    let mut lane = Lane::new(true, None);
+    let mut out = Vec::new();
+    assert!(lane.push(b"a"));
+    assert!(lane.turn(7, true, &mut out), "it joins the round with nothing left");
+    assert!(!lane.push(b"b"), "so what comes next waits there");
+    assert!(!lane.turn(7, false, &mut out));
+    assert_eq!(read(&out).0, b"ab");
+    assert!(lane.push(b"c"), "new again");
+    assert!(lane.turn(7, true, &mut out) && !lane.turn(7, false, &mut out));
+    assert!(lane.push(b"d"));
 }
 
 #[test]

@@ -6,14 +6,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use crate::core::holder_lane::Lane;
+use crate::core::holder_lane::{Lane, Turns};
 use crate::core::holder_proto::{self as proto, ExitMsg};
 
 /// What the writer sends next.
 pub(super) enum Next {
     Frame(Vec<u8>),
-    /// This terminal's turn ([`Flow::turn`]).
-    Turn(Arc<Flow>),
+    /// This terminal's turn, a new one or one of the round ([`Flow::turn`]).
+    Turn(Arc<Flow>, bool),
 }
 
 /// The frames on their way to one controller.
@@ -32,8 +32,8 @@ pub(super) struct Outbox {
 struct Out {
     /// Answers and whole screens: never more than the controller asked for. They go before any output.
     frames: VecDeque<Vec<u8>>,
-    /// The terminals with output, in the order of their turns.
-    ready: VecDeque<Arc<Flow>>,
+    /// The terminals with output.
+    ready: Turns<Arc<Flow>>,
     /// The writer has written everything and waits.
     waiting: bool,
     closed: bool,
@@ -67,9 +67,14 @@ impl Outbox {
         self.add(|out| out.frames.push_back(frame));
     }
 
-    /// Gives `flow` a turn after those that wait already.
+    /// `flow` has something to send.
     fn queue(&self, flow: Arc<Flow>) {
-        self.add(|out| out.ready.push_back(flow));
+        self.add(|out| out.ready.add(flow));
+    }
+
+    /// `flow` keeps its place in the round.
+    fn again(&self, flow: Arc<Flow>) {
+        self.add(|out| out.ready.again(flow));
     }
 
     /// What to write next, once what it returned before is written; `None` once closed.
@@ -82,8 +87,8 @@ impl Outbox {
             if let Some(frame) = out.frames.pop_front() {
                 return Some(Next::Frame(frame));
             }
-            if let Some(flow) = out.ready.pop_front() {
-                return Some(Next::Turn(flow));
+            if let Some((flow, new)) = out.ready.next() {
+                return Some(Next::Turn(flow, new));
             }
             out.waiting = true;
             self.idle.notify_all();
@@ -186,21 +191,21 @@ impl Flow {
         drop(self.change(|lane| lane.end(exit)));
     }
 
-    /// Its turn in `out`: fills `frames` with what the writer sends next, nothing when another controller took over.
-    pub(super) fn turn(self: &Arc<Self>, out: &Arc<Outbox>, frames: &mut Vec<u8>) {
+    /// Its turn in `out` (`new`: before the round): fills `frames` with what the writer sends next, nothing when another controller took over.
+    pub(super) fn turn(self: &Arc<Self>, new: bool, out: &Arc<Outbox>, frames: &mut Vec<u8>) {
         frames.clear();
         let mut way = self.lock();
         if !way.out.as_ref().is_some_and(|to| Arc::ptr_eq(to, out)) {
             return;
         }
         let waits = !way.lane.roomy();
-        let again = way.lane.turn(self.id, frames);
+        let again = way.lane.turn(self.id, new, frames);
         if waits && way.lane.roomy() {
             self.room.notify_all();
         }
         drop(way);
         if again {
-            out.queue(Arc::clone(self));
+            out.again(Arc::clone(self));
         }
     }
 

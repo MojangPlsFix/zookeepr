@@ -222,23 +222,28 @@ fn reachable(home: &Pair, terms: Vec<(u32, Term)>) -> Arc<Holder> {
 fn turn(out: &Arc<Outbox>) -> Vec<u8> {
     let mut frames = Vec::new();
     match out.next() {
-        Some(Next::Turn(flow)) => flow.turn(out, &mut frames),
+        Some(Next::Turn(flow, new)) => flow.turn(new, out, &mut frames),
         _ => panic!("no turn"),
     }
     frames
 }
 
 #[test]
-fn what_one_terminal_prints_waits_for_one_turn_of_a_flood() {
+fn what_a_quiet_terminal_prints_goes_before_every_flood() {
     let out = Arc::new(Outbox::default());
-    let flood = Flow::new(1, Some(Arc::clone(&out)));
-    let shell = Flow::new(2, Some(Arc::clone(&out)));
-    flood.output(&vec![b'x'; 200 << 10]);
-    turn(&out);
+    let floods = [1, 2].map(|id| Flow::new(id, Some(Arc::clone(&out))));
+    let shell = Flow::new(3, Some(Arc::clone(&out)));
+    for flood in &floods {
+        flood.output(&vec![b'x'; 100 << 10]);
+    }
+    assert_eq!([turn(&out), turn(&out)].map(|frames| parse(&frames).id), [1, 2]);
     shell.output(b"$ ");
-    assert_eq!(parse(&turn(&out)).id, 1);
     let echo = parse(&turn(&out));
-    assert_eq!((echo.id, echo.payload.as_slice()), (2, b"$ ".as_slice()));
+    assert_eq!((echo.id, echo.payload.as_slice()), (3, b"$ ".as_slice()));
+    // Once: what follows at once waits for its place in the round.
+    shell.output(b"ls");
+    let round: Vec<u32> = (0..4).map(|_| parse(&turn(&out)).id).collect();
+    assert_eq!(round, [1, 2, 3, 1]);
     // An answer goes before any output.
     out.push(proto::frame(proto::WRITTEN, 2, &[]));
     assert_eq!(answer(&out).kind, proto::WRITTEN);

@@ -413,8 +413,8 @@ impl Holder {
         while let Some(next) = out.next() {
             let written = match next {
                 Next::Frame(frame) => stream.write_all(&frame),
-                Next::Turn(flow) => {
-                    flow.turn(out, &mut turn);
+                Next::Turn(flow, new) => {
+                    flow.turn(new, out, &mut turn);
                     stream.write_all(&turn)
                 }
             };

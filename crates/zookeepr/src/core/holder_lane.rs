@@ -1,8 +1,10 @@
 //! One terminal's way from its PTY reader to the holder's controller (PLAN §PTY holder): the output is kept in its
 //! [`Tail`] alone, and the [`Lane`] knows up to where the controller was given it. The terminals take turns on the one
-//! socket, [`TURN_BYTES`] at a time, so what one prints never waits behind another's flood; a terminal whose controller
-//! is [`UNSENT_MAX`] behind waits by itself, and one whose output the core is slow with gets no turn until the core
+//! socket, [`TURN_BYTES`] at a time and in a round ([`Turns`]); one that had nothing to send goes before the round, so what
+//! it prints never waits behind another's flood. A terminal whose controller is [`UNSENT_MAX`] behind waits by itself, and one whose output the core is slow with gets no turn until the core
 //! gives credit ([`proto::CREDIT`]). Pure; the locks and the socket are in `ipc::holder::serve`.
+
+use std::collections::VecDeque;
 
 use super::holder::{TAIL_BYTES, Tail};
 use super::holder_proto::{self as proto, ExitMsg};
@@ -16,6 +18,47 @@ pub const UNSENT_MAX: usize = 256 << 10;
 // The reader waits after a chunk, so the tail never drops output that was not sent.
 const _: () = assert!(UNSENT_MAX + READ_BUFFER <= TAIL_BYTES);
 
+/// Whose turn it is. Whoever had nothing to send comes first, once: after that turn it takes its place at the end of the
+/// round, also with nothing left, and is new again only when a turn of the round finds nothing. So a flood that is sent
+/// as fast as it comes passes nobody, and the round always goes on.
+#[derive(Debug)]
+pub struct Turns<T> {
+    new: VecDeque<T>,
+    round: VecDeque<T>,
+}
+
+impl<T> Default for Turns<T> {
+    fn default() -> Turns<T> {
+        Turns {
+            new: VecDeque::new(),
+            round: VecDeque::new(),
+        }
+    }
+}
+
+impl<T> Turns<T> {
+    /// `who` has something to send and no place yet.
+    pub fn add(&mut self, who: T) {
+        self.new.push_back(who);
+    }
+
+    /// `who` had a turn and keeps its place ([`Lane::turn`]).
+    pub fn again(&mut self, who: T) {
+        self.round.push_back(who);
+    }
+
+    /// The next one, and whether it is new.
+    pub fn next(&mut self) -> Option<(T, bool)> {
+        let new = self.new.pop_front().map(|who| (who, true));
+        new.or_else(|| self.round.pop_front().map(|who| (who, false)))
+    }
+
+    pub fn clear(&mut self) {
+        self.new.clear();
+        self.round.clear();
+    }
+}
+
 /// A terminal's output, how much of it the controller was given, and its program's end until the controller heard it.
 #[derive(Debug, Default)]
 pub struct Lane {
@@ -24,7 +67,7 @@ pub struct Lane {
     sent: u64,
     /// A controller takes the output.
     open: bool,
-    /// It waits for its turn, or has it.
+    /// It has a place in the [`Turns`].
     queued: bool,
     /// How much the controller takes before it gives credit; `None`: no end.
     window: Option<usize>,
@@ -94,13 +137,13 @@ impl Lane {
         self.unsent() <= UNSENT_MAX / 2
     }
 
-    /// The lane's turn: writes terminal `id`'s next frames to `out`. Returns whether it needs another turn; without one
-    /// it is queued again by what comes next.
-    pub fn turn(&mut self, id: u32, out: &mut Vec<u8>) -> bool {
+    /// The lane's turn, a `new` one or one of the round: writes terminal `id`'s next frames to `out`. Returns whether it
+    /// keeps its place ([`Turns::again`]); without one it is queued again by what comes next.
+    pub fn turn(&mut self, id: u32, new: bool, out: &mut Vec<u8>) -> bool {
         if self.sends() {
             self.give(id, TURN_BYTES, out);
         }
-        self.queued = self.sends();
+        self.queued = new || self.sends();
         self.queued
     }
 
