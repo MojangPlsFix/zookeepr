@@ -2,8 +2,10 @@
 """The changelog, one small file per change (changes/README.md, AC-BUILD-30).
 
   python3 ci/release-changes.py check [--base REF]    every changes/*.md is one valid line; with REF, product code that
-                                                      differs from REF comes with one
-  python3 ci/release-changes.py collect VERSION DATE  put the lines into CHANGELOG.md as VERSION's section, delete the files
+                                                      differs from REF comes with a new or changed one, or with the
+                                                      release section that collected them
+  python3 ci/release-changes.py collect VERSION DATE  put the lines into CHANGELOG.md as VERSION's section, delete the
+                                                      files; refused while `check` finds a problem
   python3 ci/release-changes.py section VERSION       print VERSION's section, for ci/release-notes.sh
   python3 ci/release-changes.py --selftest
 
@@ -43,10 +45,13 @@ def line_problem(name: str, text: str) -> str | None:
     return None
 
 
-def missing_entry(changed: list[str]) -> bool:
-    """Whether the changed paths touch the product without a change line (or the release that collects them)."""
-    told = any(p == "CHANGELOG.md" or (p.startswith("changes/") and p != "changes/README.md") for p in changed)
-    return not told and any(PRODUCT.match(p) for p in changed)
+def missing_entry(changed: str, changelog: str) -> bool:
+    """Whether `changed` (`git diff --name-status --no-renames`) touches the product without a change line, and
+    `changelog` (the diff of CHANGELOG.md) adds no section of a release, which collects the lines."""
+    files = [line.split("\t", 1) for line in changed.splitlines()]
+    told = any(status != "D" and p.startswith("changes/") and p != "changes/README.md" for status, p in files)
+    sections = {sign: set(re.findall(rf"^\{sign}## \[(\d[^\]]*)\]", changelog, re.M)) for sign in "+-"}
+    return not told and not sections["+"] - sections["-"] and any(PRODUCT.match(p) for _, p in files)
 
 
 def collected(changelog: str, lines: list[str], version: str, date: str) -> str:
@@ -78,15 +83,19 @@ def section(changelog: str, version: str) -> str:
 def check(root: Path, base: str | None) -> list[str]:
     problems = [f"changes/{p.name}: {why}" for p in entries(root) if (why := line_problem(p.name, p.read_text()))]
     if base:
-        diff = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], cwd=root, check=True,
-                              capture_output=True, text=True).stdout.splitlines()
-        if missing_entry(diff):
+        def diff(*args: str) -> str:
+            return subprocess.run(["git", "diff", "--no-renames", f"{base}...HEAD", *args], cwd=root, check=True,
+                                  capture_output=True, text=True).stdout
+
+        if missing_entry(diff("--name-status"), diff("--", "CHANGELOG.md")):
             problems.append("product code changed without a line in changes/ (changes/README.md); when no user can notice "
                             f"it, say why: `{INTERNAL}: …`")
     return problems
 
 
 def collect(root: Path, version: str, date: str) -> None:
+    if problems := check(root, None):
+        raise ValueError("nothing was collected:\n  " + "\n  ".join(problems))
     files = entries(root)
     changelog = root / "CHANGELOG.md"
     changelog.write_text(collected(changelog.read_text(), [p.read_text().strip() for p in files], version, date))
@@ -120,14 +129,20 @@ def selftest() -> int:
         ("x.txt", "New: a\n", False),
     ]:
         expect(f"line {name} {text[:20]!r}", line_problem(name, text) is None, ok)
-    for paths, want in [
-        (["crates/zookeepr/src/main.rs"], True),
-        (["dist/install.ps1", "changes/README.md"], True),
-        (["crates/zookeepr/src/main.rs", "changes/x.md"], False),
-        (["crates/zookeepr/src/main.rs", "CHANGELOG.md"], False),
-        (["crates/zookeepr/tests/a.rs", "crates/zookeepr-testkit/src/a.rs", "dist/tests/a.sh", "docs/PLAN.md"], False),
+    product = "M\tcrates/zookeepr/src/main.rs\n"
+    for changed, changelog, want in [
+        (product, "", True),
+        ("D\tdist/install.ps1\nM\tchanges/README.md\n", "", True),
+        (product + "A\tchanges/x.md\n", "", False),
+        (product + "M\tchanges/x.md\n", "", False),
+        (product + "D\tchanges/x.md\n", "", True),
+        (product + "M\tCHANGELOG.md\n", "+- An older release, reworded.\n", True),
+        (product + "M\tCHANGELOG.md\n", "-## [0.1.0] - 2026-01-01\n+## [0.1.0] - 2026-01-02\n", True),
+        (product + "M\tCHANGELOG.md\nD\tchanges/x.md\n", "+## [0.2.0] - 2026-02-02\n", False),
+        ("M\tcrates/zookeepr/tests/a.rs\nM\tcrates/zookeepr-testkit/src/a.rs\nA\tdist/tests/a.sh\nM\tdocs/PLAN.md\n", "",
+         False),
     ]:
-        expect(f"missing entry for {paths}", missing_entry(paths), want)
+        expect(f"missing entry for {changed!r} {changelog!r}", missing_entry(changed, changelog), want)
 
     old = "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\nOld.\n"
     new = collected(old, ["Fixed: b", "Internal: c", "New: a", "New: d"], "0.2.0", "2026-02-02")
@@ -148,6 +163,12 @@ def selftest() -> int:
         (root / "changes/a.md").write_text("New: a\n")
         (root / "CHANGELOG.md").write_text(old)
         expect("a valid directory", check(root, None), [])
+        for name, text in [("b.md", "Fxied: b\n"), ("notes.txt", "New: b\n")]:
+            (root / "changes" / name).write_text(text)
+            fails(f"collecting {name}", lambda: collect(root, "0.2.0", "2026-02-02"))
+            expect(f"{name} and the others stay", len(entries(root)), 2)
+            expect(f"changelog after {name}", (root / "CHANGELOG.md").read_text(), old)
+            (root / "changes" / name).unlink(missing_ok=True)
         collect(root, "0.2.0", "2026-02-02")
         expect("files after collect", [p.name for p in (root / "changes").iterdir()], ["README.md"])
         expect("changelog after collect", "- a\n" in (root / "CHANGELOG.md").read_text(), True)

@@ -487,7 +487,7 @@ fn perform(
             result(request, shared.setup.skill(op))
         }),
         Action::Setup { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
-            result(request, shared.perform_setup(op))
+            result(request, shared.setup.perform(op))
         }),
         Action::Versions { id: request, params } => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_update::versions(shared, &params))

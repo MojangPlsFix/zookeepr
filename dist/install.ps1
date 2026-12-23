@@ -87,6 +87,7 @@ $RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 $AumidKey = 'Software\Classes\AppUserModelId\' + $Aumid   # vm::attention::AUMID_KEY
 $UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr'
 $OptionsFile = 'install-options.json'        # vm::update::OPTIONS_FILE
+$UpdateMark = '.zookeepr-update'             # zookeepr_proto::release::MARK
 if (-not $Wsl) { $Wsl = Join-Path $env:SystemRoot 'System32\wsl.exe' }
 # A zookeepr terminal's variables: they name the core hosting it.
 $TerminalVars = 'ZOOKEEPR_SOCKET', 'ZOOKEEPR_TERMINAL_ID', 'ZOOKEEPR_ENV', 'ZOOKEEPR_BIN_DIR'
@@ -522,6 +523,7 @@ function Wait-AppQuit($Loc) {
 function Save-Failure([string]$Message) {
     try {
         [IO.Directory]::CreateDirectory($Update) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $Update $UpdateMark), '')
         [IO.File]::WriteAllText((Join-Path $Update 'error.txt'), $Message)
     } catch { Write-Warning "cannot write error.txt: $($_.Exception.Message)" }
     Say $Message

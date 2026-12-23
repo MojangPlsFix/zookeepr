@@ -4,6 +4,8 @@
 //! main window) from the binaries under test; weston runs nested in the Xvfb, since its headless backend offers no
 //! `wl_seat`, which GPUI requires. X11 is read with a client that watches the root window, Wayland from the app's
 //! own `WAYLAND_DEBUG` trace. Linux only; the `xvfb` and `weston` capabilities (testing/E2E.md §2.7).
+//!
+//! AC-PKG-31: an app whose window does not open says so with its exit code.
 #![cfg(target_os = "linux")]
 
 use std::io::Read as _;
@@ -32,9 +34,9 @@ impl Drop for Server {
 struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Scratch {
+    fn new(name: &str) -> Scratch {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = std::env::temp_dir().join(format!("zk-smoke-identity-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zk-smoke-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("run")).expect("scratch dir");
         std::fs::set_permissions(dir.join("run"), std::fs::Permissions::from_mode(0o700)).expect("chmod");
@@ -67,8 +69,15 @@ fn desktop_id() -> String {
 
 /// `zookeepr-app --smoke` in `env`, with nothing of this process's display or home.
 fn smoke(scratch: &Scratch, env: &[(&str, &str)]) -> Command {
+    let mut cmd = app(scratch, env);
+    cmd.arg("--smoke");
+    cmd
+}
+
+/// `zookeepr-app` in `env`, with nothing of this process's display or home.
+fn app(scratch: &Scratch, env: &[(&str, &str)]) -> Command {
     let mut cmd = Command::new(zookeepr_testkit::bin_dir().join("zookeepr-app"));
-    cmd.arg("--smoke")
+    zookeepr_testkit::outside_terminal(&mut cmd)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env("ZOOKEEPR_HOME", scratch.0.join("home"))
@@ -220,10 +229,43 @@ fn wayland_app_ids(scratch: &Scratch) -> Vec<String> {
         .collect()
 }
 
+/// AC-PKG-31: `install.ps1 -Update` keeps a new version that ends with 0. One that found no GPU for its window does not.
+#[test]
+fn an_app_whose_window_does_not_open_ends_with_an_error() {
+    let scratch = Scratch::new("no-window");
+    let (_xvfb, display) = match xvfb() {
+        Ok(xvfb) => xvfb,
+        Err(why) => return zookeepr_testkit::skip_without("xvfb", &why),
+    };
+    let nothing = "/nonexistent";
+    let env = [
+        ("DISPLAY", display.as_str()),
+        ("VK_ICD_FILENAMES", nothing),
+        ("VK_DRIVER_FILES", nothing),
+        ("__EGL_VENDOR_LIBRARY_FILENAMES", nothing),
+        ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent"),
+    ];
+    let mut child = app(&scratch, &env).spawn().expect("spawn zookeepr-app");
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("try_wait") {
+            break status;
+        }
+        if started.elapsed() > DEADLINE {
+            let _ = child.kill();
+            panic!("zookeepr-app still runs after {DEADLINE:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let log = std::fs::read_to_string(scratch.0.join("home/state/app.log")).expect("app.log");
+    assert!(log.contains("cannot open the window"), "{log}");
+    assert_eq!(status.code(), Some(1), "{log}");
+}
+
 #[test]
 fn wm_class_and_app_id_match_desktop_id() {
     let id = desktop_id();
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("identity");
     let (_xvfb, display) = match xvfb() {
         Ok(xvfb) => xvfb,
         Err(why) => return zookeepr_testkit::skip_without("xvfb", &why),

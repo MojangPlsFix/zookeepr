@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 use std::future::poll_fn;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
 
@@ -28,7 +29,16 @@ use crate::vm::tray::{Effect, Event, Lifecycle};
 use crate::vm::ui_state::UiState;
 
 /// Whether this process logged its first presented frame (`zookeepr::perf`, AC-BUD-04): later windows never do.
-static FIRST_FRAME_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FIRST_FRAME_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app quits because its window did not open.
+static NO_WINDOW: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app ended because its window did not open, which no exit code of 0 may hide: an update that installed
+/// such an app is taken back (`install.ps1 -Update`).
+pub fn window_failed() -> bool {
+    NO_WINDOW.load(Ordering::Relaxed)
+}
 
 /// Events from another thread (the tray's, the WSL registration watch) to the UI thread: one wake per burst, no
 /// polling.
@@ -384,7 +394,7 @@ impl TrayApp {
                 });
             }
             // The second next-frame callback runs once the first frame was presented: the AC-BUD-04 trace point.
-            if !FIRST_FRAME_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if !FIRST_FRAME_LOGGED.swap(true, Ordering::Relaxed) {
                 window.on_next_frame(|window, _| {
                     window.on_next_frame(|_, _| tracing::info!(target: "zookeepr::perf", "first frame presented"));
                 });
@@ -408,6 +418,7 @@ impl TrayApp {
             }
             Err(e) => {
                 tracing::error!(error = %format_args!("{e:#}"), "cannot open the window");
+                NO_WINDOW.store(true, Ordering::Relaxed);
                 cx.update(|cx| cx.quit());
             }
         })

@@ -751,6 +751,9 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
     // Held until the app exits.
     drop(lock);
     crate::update_sys::restart(&[]);
+    if tray::window_failed() {
+        std::process::exit(1);
+    }
 }
 
 /// Another app holds `app.lock`: ask it to show itself through the native core, then exit (D9, AC-CORE-38).

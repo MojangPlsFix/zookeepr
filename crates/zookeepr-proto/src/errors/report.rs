@@ -13,6 +13,11 @@ pub const MAX_URL: usize = 2000;
 /// The longest issue title.
 const MAX_TITLE: usize = 80;
 
+/// The longest program, build, system or place in the address, in characters and as encoded there. Together they leave
+/// room for a message.
+const MAX_FACT: usize = 120;
+const MAX_FACT_ENCODED: usize = 300;
+
 /// The address of a new issue about `error`, which `program` (`app` or `core`) had; at most [`MAX_URL`] bytes, with the
 /// message cut when it must be.
 pub fn issue_url(program: &str, error: &KeptError) -> String {
@@ -40,7 +45,7 @@ fn url(program: &str, error: &KeptError, message: &str) -> String {
         ("Place in the code", &error.place),
     ] {
         if !value.is_empty() {
-            let _ = writeln!(body, "- {name}: {}", cut(value, 120));
+            let _ = writeln!(body, "- {name}: {}", fact(value));
         }
     }
     format!(
@@ -48,6 +53,18 @@ fn url(program: &str, error: &KeptError, message: &str) -> String {
         encode(&cut(message, MAX_TITLE)),
         encode(&body)
     )
+}
+
+/// `value` as long as [`MAX_FACT`] and [`MAX_FACT_ENCODED`] let it be.
+fn fact(value: &str) -> String {
+    let mut room = MAX_FACT;
+    loop {
+        let text = cut(value, room);
+        if encode(&text).len() <= MAX_FACT_ENCODED {
+            return text;
+        }
+        room -= 1;
+    }
 }
 
 /// `text` as the value of a query parameter.

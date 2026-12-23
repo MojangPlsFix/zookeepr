@@ -13,7 +13,6 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::skill::SkillStatus;
 
-use super::Shared;
 use crate::agent::harness::{self, Harness};
 use crate::agent::hooks::Roots;
 use crate::agent::setup::sys::{self, Place};
@@ -26,7 +25,8 @@ use crate::skill::Op as SkillOp;
 enum Job {
     /// `[resume] harness_hooks` as it is now.
     Switch(bool),
-    Request(Box<dyn FnOnce() + Send>),
+    /// Gets the switch as this thread last applied it: what the asker knew may be over by the time it runs.
+    Request(Box<dyn FnOnce(bool) + Send>),
 }
 
 /// The setup of one daemon's environment.
@@ -38,14 +38,15 @@ pub(crate) struct Setup {
 }
 
 /// The thread's loop: performs each request, and applies each switch except one a later switch already replaced or
-/// one equal to the last applied; returns when every sender is gone.
+/// one equal to the last applied; returns when every sender is gone. The first switch comes before any request
+/// (`Server::resume_start`); without one the hooks are off.
 fn work(jobs: &Receiver<Job>, mut apply: impl FnMut(bool)) {
     let mut applied = None;
     let mut next = None;
     while let Some(job) = next.take().or_else(|| jobs.recv().ok()) {
         let mut on = match job {
             Job::Request(perform) => {
-                perform();
+                perform(applied.unwrap_or(false));
                 continue;
             }
             Job::Switch(on) => on,
@@ -110,25 +111,26 @@ impl Setup {
         }
     }
 
-    /// Runs `perform` on the thread, after everything asked before, and waits for its answer.
+    /// Runs `perform` on the thread, after everything asked before, with `[resume] harness_hooks` as it is then, and
+    /// waits for its answer.
     fn run<T: Send + 'static>(
         &self,
-        perform: impl FnOnce(&Place) -> Result<T, ErrorBody> + Send + 'static,
+        perform: impl FnOnce(&Place, bool) -> Result<T, ErrorBody> + Send + 'static,
     ) -> Result<T, ErrorBody> {
         let gone = || ErrorBody::new(ErrorCode::Internal, "this core sets up no agents");
         let (place, worker) = self.place.clone().zip(self.worker.as_ref()).ok_or_else(gone)?;
         let (tx, rx) = mpsc::channel();
-        let job = Job::Request(Box::new(move || {
-            let _ = tx.send(perform(&place));
+        let job = Job::Request(Box::new(move |on| {
+            let _ = tx.send(perform(&place, on));
         }));
         worker.send(job).map_err(|_| gone())?;
         rx.recv().unwrap_or_else(|_| Err(gone()))
     }
 
-    /// Performs a `setup.*` request; `on` is `[resume] harness_hooks`.
-    fn perform(&self, op: SetupOp, on: bool) -> Result<SetupStatus, ErrorBody> {
+    /// Performs a `setup.*` request.
+    pub(crate) fn perform(&self, op: SetupOp) -> Result<SetupStatus, ErrorBody> {
         let agents = Arc::clone(&self.agents);
-        self.run(move |place| {
+        self.run(move |place, on| {
             let (site, found) = (place.site(), agents.found());
             match op {
                 SetupOp::Status => Ok(sys::status(&site, &found, on)),
@@ -141,14 +143,7 @@ impl Setup {
 
     /// Performs a `skill.*` request.
     pub(crate) fn skill(&self, op: SkillOp) -> Result<SkillStatus, ErrorBody> {
-        self.run(move |place| sys::skill_op(&place.site(), op))
-    }
-}
-
-impl Shared {
-    /// Performs a `setup.*` request under the settings in force.
-    pub(crate) fn perform_setup(&self, op: SetupOp) -> Result<SetupStatus, ErrorBody> {
-        self.setup.perform(op, self.prefs_now().0.resume.harness_hooks)
+        self.run(move |place, _| sys::skill_op(&place.site(), op))
     }
 }
 
@@ -157,7 +152,8 @@ mod tests {
     use super::*;
 
     /// An opt-out set while the startup update runs (waiting on the login probe) is applied after it, never before; a
-    /// request asked for meanwhile runs in its turn; switches a later one replaced and repeats are skipped.
+    /// request asked for meanwhile runs in its turn, under the switch set before it; switches a later one replaced and
+    /// repeats are skipped.
     #[test]
     fn jobs_run_in_order_and_the_last_switch_wins() {
         let (tx, rx) = mpsc::channel();
@@ -171,14 +167,14 @@ mod tests {
                     tx.send(Job::Switch(later)).unwrap();
                 }
                 let request = done.clone();
-                let perform = move || request.send("request".to_owned()).unwrap();
+                let perform = move |on| request.send(format!("request {on}")).unwrap();
                 tx.send(Job::Request(Box::new(perform))).unwrap();
                 tx.send(Job::Switch(false)).unwrap();
                 tx.send(Job::Switch(true)).unwrap();
             }
         });
         let seen: Vec<String> = seen.try_iter().collect();
-        assert_eq!(seen, ["true", "false", "request", "true"]);
+        assert_eq!(seen, ["true", "false", "request false", "true"]);
 
         let (tx, rx) = mpsc::channel();
         for on in [true, true] {

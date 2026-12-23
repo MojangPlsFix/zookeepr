@@ -47,9 +47,10 @@ new_home() {
     printf '#!/bin/sh\necho "$@" >>"%s/sudo.log"\nexit 1\n' "$home" >"$home/bin-stub/sudo"
     chmod +x "$home/bin-stub/sudo"
 }
-run() { # args… (HOME and XDG vars isolated; $zk_release and $zk_version set the download variables)
+run() { # args… (HOME and XDG vars isolated; $zk_release and $zk_version set the download variables, $zk_display DISPLAY)
     env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" \
-        ZOOKEEPR_RELEASE_URL="${zk_release:-file://$work/no-release}" ${zk_version:+ZOOKEEPR_VERSION="$zk_version"} bash "$@"
+        ZOOKEEPR_RELEASE_URL="${zk_release:-file://$work/no-release}" ${zk_version:+ZOOKEEPR_VERSION="$zk_version"} \
+        ${zk_display:+DISPLAY="$zk_display"} bash "$@"
 }
 # snapshot of everything under HOME outside .local/share (paths, modes, content hashes)
 outside() {
@@ -278,6 +279,12 @@ case_update_replaces_all_or_nothing() {
         repack
         refused "a $name that does not start here" 'does not run on this system: libnew.so.9'
     done
+    # An app that starts but opens no window is no better.
+    new_update v3
+    printf '#!/bin/sh\n[ "$1" = --smoke ] || exit 0\necho "zookeepr-app: smoke FAILED: no GPU" >&2\necho later >&2\nexit 1\n' \
+        >"$rel/$tree_name/bin/zookeepr-app"
+    repack
+    zk_display=:0 refused "an app without a window" 'cannot open its window on this system: no GPU$'
     # Half of the files cannot be written (the binaries can): none is replaced and no copy is left.
     new_update v3
     chmod 0555 "$home/$share/applications"

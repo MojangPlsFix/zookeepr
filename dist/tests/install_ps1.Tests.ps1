@@ -391,6 +391,7 @@ class Stub {
             # The new app ends right after its start; then also with a report that cannot be written.
             $dir = New-Update 'crash' $crash
             $u = Invoke-AppUpdate $dir
+            Assert-True (Test-Path (Join-Path $dir '.zookeepr-update')) 'crash: the app would not know the report as its own'
             Assert-True ((Get-Reason $dir) -match 'ended right after its start \(exit code 0x00000003\)') "crash: $($u.Out)"
             Assert-OldAgain 'crash' $u 'ended right after its start'
             $dir = New-Update 'report' $crash

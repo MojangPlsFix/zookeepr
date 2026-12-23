@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use ureq::tls::RootCerts;
-use zookeepr_proto::release::{Source, Version};
+use zookeepr_proto::release::{MARK, Source, Version};
 
 use super::{CHECK, FETCH, SUMS, answer, file_url, files, list_url, verify};
 use crate::core::info::VERSION;
@@ -70,8 +70,8 @@ fn check() -> Result<(), String> {
     Ok(())
 }
 
-/// Downloads what an install of `version` needs into the new folder `dir` and checks it. On any error `dir` is gone
-/// again; one that exists already is somebody's and refused.
+/// Downloads what an install of `version` needs into the new folder `dir`, marked as the updater's ([`MARK`]), and checks
+/// it. On any error `dir` is gone again; one that exists already is somebody's and refused.
 fn fetch(version: &str, dir: &Path) -> Result<(), String> {
     let source = source()?;
     let version = Version::parse(version).ok_or_else(|| format!("{version:?} is no version"))?;
@@ -79,7 +79,9 @@ fn fetch(version: &str, dir: &Path) -> Result<(), String> {
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::create_dir(dir))
         .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let fetched = download(&source, &version, dir);
+    let fetched = File::create(dir.join(MARK))
+        .map_err(|e| format!("cannot write in {}: {e}", dir.display()))
+        .and_then(|_| download(&source, &version, dir));
     if fetched.is_err() {
         let _ = fs::remove_dir_all(dir);
     }

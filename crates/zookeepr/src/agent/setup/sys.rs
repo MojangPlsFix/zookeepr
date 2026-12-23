@@ -187,9 +187,14 @@ impl Site<'_> {
         })
     }
 
-    /// The skill roots a removal looks into: this start's, and those of `record`'s earlier ones.
+    /// The skill roots a removal looks into: this start's, and those of `record`'s earlier ones. An instance with skill
+    /// roots of its own has no earlier ones: such a record came from another instance, whose skills they are.
     fn skill_places(&self, record: &Record) -> Vec<SkillRoots> {
-        let earlier = record.claude_skills.iter().filter(|dir| **dir != self.skills.claude);
+        let known = match self.place.own_skills {
+            Some(_) => &[][..],
+            None => &record.claude_skills,
+        };
+        let earlier = known.iter().filter(|dir| **dir != self.skills.claude);
         let earlier = earlier.map(|claude| SkillRoots {
             claude: claude.clone(),
             agents: self.skills.agents.clone(),
