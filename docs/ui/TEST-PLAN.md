@@ -477,7 +477,10 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
 - How the budget is met:
   - one test binary shares one wgpu device (`WgpuContext::new_headless` caches it, `src/wgpu_context.rs:188-204`);
   - shots are memoized (§2.2);
-  - libtest runs with `--test-threads 4`, as Herdr does on Linux;
+  - libtest runs with `--test-threads 8` on Linux, twice the runner's cores: most cases wait for a core's process or for their turn on a FakeCore (4 on Windows);
+  - one app is connected to a FakeCore at a time, so a data base many cases wait for gets up to three copies (`fake_core/pool.rs`); a case stays on one copy, whose ids it looks up;
+  - the text system, its glyph bounds and rasters, and the renderers' pipelines are kept from one context to the next (`render.rs`, `Kit`);
+  - the binaries the suite starts are stripped: every core start hashes and copies its own;
   - the UI recipes build the workspace crates with `opt-level = 1`;
   - a frame is read back only where its pixels are looked at: waits and element lookups lay out and paint;
   - 200 % scale renders are limited to the `s-scale-*` scenarios.
