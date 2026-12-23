@@ -791,13 +791,12 @@ fn kind_names() {
 
 #[test]
 fn only_a_seen_finished_turn_can_be_marked_unread() {
-    // AC-PANEL-47.
-    use zookeepr_proto::model::{AgentStatus, Completion, StatusView, Word};
-    let markable = |word, completion, seen| {
+    // AC-PANEL-47; which turn is finished: `AgentStatus::result`.
+    use zookeepr_proto::model::{AgentStatus, StatusView, Word};
+    let markable = |word, seen| {
         can_mark_unread(&StatusView {
             status: AgentStatus {
                 word,
-                completion,
                 ..AgentStatus::default()
             },
             state: None,
@@ -805,19 +804,12 @@ fn only_a_seen_finished_turn_can_be_marked_unread() {
             seen,
         })
     };
-    assert!(markable(Some(Word::Done), Some(Completion::Done), true));
-    assert!(markable(Some(Word::Error), Some(Completion::Error), true));
-    assert!(markable(Some(Word::Idle), Some(Completion::IdleAfterWorking), true));
-    assert!(
-        !markable(Some(Word::Done), Some(Completion::Done), false),
-        "unseen already"
-    );
-    assert!(
-        !markable(Some(Word::Idle), Some(Completion::Done), true),
-        "interrupted later"
-    );
-    for word in [None, Some(Word::Working), Some(Word::Blocked)] {
-        assert!(!markable(word, Some(Completion::Done), true), "{word:?}");
+    for word in [Word::Done, Word::Error] {
+        assert!(markable(Some(word), true));
+        assert!(!markable(Some(word), false), "unseen already");
+    }
+    for word in [None, Some(Word::Idle), Some(Word::Working), Some(Word::Blocked)] {
+        assert!(!markable(word, true), "{word:?}");
     }
 }
 

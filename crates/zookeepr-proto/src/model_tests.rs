@@ -325,3 +325,31 @@ fn env_path_displays_raw() {
     assert_eq!(EnvPath("/a b".into()).to_string(), "/a b");
     assert_eq!(EnvPath("/a".into()).as_str(), "/a");
 }
+
+/// AC-AGENT-55, AC-PANEL-47: which turn has a result to show: one that ended, until something came after it.
+#[test]
+fn a_result_stands_until_something_comes_after_it() {
+    use Completion::{Done, Error, IdleAfterWorking};
+    let result = |word, completion, last_reason| {
+        AgentStatus {
+            word,
+            completion: Some(completion),
+            last_reason: Some(last_reason),
+            ..AgentStatus::default()
+        }
+        .result()
+    };
+    assert_eq!(result(Some(Word::Done), Done, Reason::Done), Some(Done));
+    assert_eq!(result(Some(Word::Error), Error, Reason::Error), Some(Error));
+    let idle = Some(Word::Idle);
+    assert_eq!(result(idle, IdleAfterWorking, Reason::Done), Some(IdleAfterWorking));
+    // Back in its tab.
+    assert_eq!(result(idle, Done, Reason::Done), Some(Done));
+    assert_eq!(result(idle, Error, Reason::Error), Some(Error));
+    for later in [Reason::Interrupted, Reason::Blocked, Reason::Exited, Reason::Cleared] {
+        assert_eq!(result(idle, Done, later), None, "{later:?}");
+    }
+    for word in [None, Some(Word::Working), Some(Word::Blocked)] {
+        assert_eq!(result(word, Done, Reason::Done), None, "{word:?}");
+    }
+}

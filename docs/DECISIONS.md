@@ -823,7 +823,8 @@ From the wave20 review council; they refine the user decisions "Harness session 
   adds AC-RESUME-30): a shell resumed after a loss, plain or running its hand-typed agent's resume launch, and a
   command resumed as a shell, start with the status cleared as above; the relaunched harness reports again. An
   unseen result is dropped too (marked seen): D39 keeps a result until the user can look at it, and after a loss
-  its program and screen are gone, so there is nothing left to see. A resumed agent terminal (`claude --resume`)
+  its program and screen are gone, so there is nothing left to see. Amended (agent, 2026-12-23): not when the shell's
+  agent comes back with it, see "An unseen result outlives a resume". A resumed agent terminal (`claude --resume`)
   keeps its status as before, and an adopted terminal (PTY holder) keeps its program and so its status.
 - **Records left by older cores clear at the next core start** (accepted default, agent): a shell the next core
   adopts with no hand-typed agent session on its record runs no harness, as the adoption already decides for its
@@ -1657,6 +1658,20 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
 - **Sharp at every scale** (agent, 2026-12-23): the Windows tray thread is per-monitor DPI aware, so the system draws the menu
   at the taskbar's scale, and the icon is the shipped raster of that size (16, 20, 24 or 32 px; one in between is shrunk from
   the next larger). Before, it was the 16 px mark stretched.
+
+## An unseen result outlives a resume (agent, 2026-12-23)
+
+Amends D39 and "Agent decisions (2026-12-20): status of an agent that is gone" (AC-AGENT-55, AC-AGENT-09, AC-RESUME-30).
+
+- **A finished or failed turn nobody has seen stays what the tab shows** when its session comes back, after an update with
+  open sessions, a restart of the PC or `agent resume`. The program that comes back reports `idle`, which says that it runs,
+  not that somebody looked. Before, that report took the mark away and the tab left Attention.
+- **It ends as before**: it is seen, or the agent works again. A turn interrupted since shows idle, as D39 says. After it was
+  seen it can be marked unread again, also when the agent has come back meanwhile.
+- **Its age stays that of the result**, so Attention keeps its order.
+- **It is told once.** A notification needs a new result; the `idle` of a program that comes back is none.
+- **In a shell tab** the result stays only when the agent (or the program of an OSC 7577 record) comes back in it: its session
+  shows what it did. A shell that comes back alone has nothing left to see and still starts without a status.
 
 ## Agent decision (2026-12-23): ConPTY 1.25
 

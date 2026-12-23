@@ -393,6 +393,24 @@ fn a_quiet_agent_says_nothing_when_done() {
     assert_eq!(no_done.status.completion_gen, 1, "the result still counts");
 }
 
+/// AC-AGENT-55: an agent that comes back in its tab reports `idle`: its unseen result was told, and is not told again.
+#[test]
+fn a_result_that_outlives_a_resume_is_told_once() {
+    for (result, reason) in [(Word::Done, Done), (Word::Error, Error)] {
+        let mut agent = Agent::new("t_1");
+        agent.at(0.0, Word::Working);
+        assert_eq!(agent.at(10.0, result), Some(reason));
+        let result_gen = agent.status.completion_gen;
+        for s in [100.0, 200.0] {
+            assert_eq!(agent.at(s, Word::Idle), None);
+        }
+        assert_eq!(agent.status.completion_gen, result_gen);
+        assert_ne!(agent.status.seen_gen, result_gen, "nobody looked");
+        agent.at(300.0, Word::Working);
+        assert_eq!(agent.at(310.0, result), Some(reason), "a new one is told");
+    }
+}
+
 /// A done agent marked unread while its tab was the visible one.
 fn marked() -> Agent {
     let mut agent = Agent::new("t_1");
