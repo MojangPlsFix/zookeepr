@@ -22,7 +22,7 @@ use zookeepr_app::{
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
         rail::{Distro, EnvButton, EnvState, NativeOs, RailInput, RailModel, env_label},
-        setup::SetupCall,
+        setup::{Run, SetupCall},
         skills::{Body, Command, EnvInfo, Page, PageKey},
     },
 };
@@ -401,6 +401,16 @@ impl Opened {
         self.driver
             .cx
             .update(|cx| host.update(cx, |host, cx| host.change_versions(env, cx, change)));
+        self.driver.cx.run_until_parked();
+    }
+
+    /// The page's "Set up all" ended.
+    pub fn ran(&mut self, run: &Run) {
+        let host = self.host.clone();
+        self.driver.cx.update(|cx| {
+            let page = host.read(cx).page.clone().expect("the page is not open");
+            page.update(cx, |page, cx| page.ran(Some(run), cx));
+        });
         self.driver.cx.run_until_parked();
     }
 

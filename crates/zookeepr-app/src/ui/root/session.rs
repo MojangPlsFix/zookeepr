@@ -140,6 +140,7 @@ impl RootView {
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
+            passing: None,
             panel_slide: None,
             leaving: Vec::new(),
             panel_room: Some(crate::vm::panel::MAX_WIDTH),

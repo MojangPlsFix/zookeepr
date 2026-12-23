@@ -2,6 +2,8 @@
 //! your agents?` once nothing else is open, the bar that offers what came later, and "Set up all" with its summary.
 //! What is offered and how the summary reads is decided in `vm/setup.rs`.
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -14,7 +16,7 @@ use crate::ui::{tabs, test_ids::ui_id, theme};
 use crate::vm::close;
 use crate::vm::rail::{EnvState, NATIVE_ID};
 use crate::vm::remove::{Notice, NoticeKind};
-use crate::vm::setup::{self, Env, Known, Offer, Plan, RUNNING, Reply, Run, SetupCall};
+use crate::vm::setup::{self, Env, Known, Offer, Plan, RUNNING, Reply, Run, SUMMARY_MS, SetupCall};
 
 /// The state of an environment for what is asked of its core: a connected one that is being restarted into this app's
 /// build takes no request yet, so it is starting.
@@ -201,12 +203,11 @@ impl RootView {
         }
     }
 
-    /// A running "Set up all" (`None`) or what an ended one did: on the open page, else in the notice bar.
+    /// A running "Set up all" (`None`) or what an ended one did: on the open page, else in the notice bar. What needs
+    /// nothing from the user goes from there by itself.
     fn show_run(&mut self, ended: Option<&Run>, cx: &mut Context<Self>) {
         if let Some(view) = self.skills.clone() {
-            view.update(cx, |view, cx| {
-                view.update_page(cx, |page| page.ran(ended.map(Run::summary)))
-            });
+            view.update(cx, |view, cx| view.ran(ended, cx));
             // The bar may still say that it runs, from before the page opened.
             if self.notice.as_ref().is_some_and(|notice| notice.text == RUNNING) {
                 self.notice = None;
@@ -216,8 +217,32 @@ impl RootView {
         self.notice = Some(match ended {
             None => Notice::new(NoticeKind::Progress, RUNNING.to_owned()),
             Some(run) if run.has_failed() => Notice::new(NoticeKind::Error, run.summary()),
+            Some(run) if run.all_done() => Notice::new(NoticeKind::Done, run.summary()),
             Some(run) => Notice::new(NoticeKind::Info, run.summary()),
         });
+        self.passing = None;
+    }
+
+    /// The timer of a notice that goes by itself, before each frame: it runs from the first one that shows the notice
+    /// to its end, and goes with it.
+    pub(super) fn time_notice(&mut self, cx: &mut Context<Self>) {
+        let Some(notice) = self.notice.as_ref().filter(|notice| notice.kind == NoticeKind::Done) else {
+            self.passing = None;
+            return;
+        };
+        if self.passing.as_ref().is_some_and(|(timed, _)| timed == notice) {
+            return;
+        }
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(SUMMARY_MS)).await;
+            // The root may be gone, and the notice with it.
+            let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                this.passing = None;
+                cx.notify();
+            });
+        });
+        self.passing = Some((notice.clone(), timer));
     }
 
     /// Whether a "Set up all" runs.

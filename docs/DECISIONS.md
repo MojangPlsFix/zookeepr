@@ -1344,13 +1344,21 @@ job blocks the release.
   - An install of root or a package manager is recognised from the resolved path and gets the command as text; when in
     doubt, text. (agent) That is outcome `manual` and not a failure (exit 0). When one update failed or was refused, the
     envelope is the error with the rows beside it in `result` (exit 1). New error code `update_failed`.
-  - On the Agents page a row shows the version behind the harness's name, `Update` beside it, and `Update all` stands beside
-    `Set up all` (AC-PANEL-53 to 56). Details (agent, 2026-12-23):
+  - On the Agents page a row shows the version behind the harness's name, `Update` beside it, and `Update agents` stands
+    beside `Set up all` (AC-PANEL-53 to 56). Details (agent, 2026-12-23):
     - **The setup's words speak of the setup only.** Beside a version, `Codex 0.179.0 · Not installed` contradicted itself
       and `Update` stood twice in one row for two things. The states are `Set up`, `Not set up`, `Setup outdated`, `Edited
       by you` and `Setup failed`; the actions `Set up`, `Update setup` and `Remove`. The user's "Install all" is the same
       function under a clearer word: `Set up all` on the page, the question and the bar, `Set up all agents` in the palette
-      and the settings. `Update` and `Update all` are the versions'. CLI, wire and action ids keep their names.
+      and the settings. `Update` and `Update agents` are the versions'. CLI, wire and action ids keep their names.
+    - **The button names what it updates** (user, 2026-12-23: "why is there an update all even though the skills are
+      installed"). Next to agents that are set up, `Update all` read as an update of the setup. It is `Update agents`: the
+      programs. It is there only while one of them is behind or being updated.
+    - **What `Set up all` did does not stay for ever** (user, 2026-12-23: "the message is not going away"). (agent,
+      2026-12-23) A line that names neither a failure nor something skipped goes after 6 s, on the page and in the notice
+      bar. Any other stays: on the page until something else is started there, in the bar until it is dismissed, like
+      other notices with something to read. `Copy` starts nothing, so the line stays while a command is copied. The page
+      takes its line with it when it closes. The 6 s run only while the line is there (D15).
     - The setup keeps the row's one framed button; `Update` is a word without a frame next to the version it changes. It
       comes after the setup's action in the keyboard walk, so an answer that arrives late never moves the focus.
     - **What a core told under another preference is void** the moment `harness_hooks` or `[agents] check_updates` changes,

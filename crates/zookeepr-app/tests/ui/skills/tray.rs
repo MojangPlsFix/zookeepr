@@ -49,7 +49,7 @@ fn ac_panel_48_an_environment_that_connects_in_the_tray_is_still_asked_about() {
     app.wait("the question again", asks);
 }
 
-/// AC-PANEL-54: the updates of an `Update all` go on while the window is closed, each after the one before, and are over
+/// AC-PANEL-54: the updates of an `Update agents` go on while the window is closed, each after the one before, and are over
 /// on the page that is opened next.
 #[test]
 fn ac_panel_54_updates_go_on_and_end_in_the_tray() {

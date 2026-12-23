@@ -19,6 +19,8 @@ pub const CHOOSE: &str = "Choose";
 pub const NOT_NOW: &str = "Not now";
 /// `copy.setup_running`: while a "Set up all" waits for its environments.
 pub const RUNNING: &str = "Setting up your agents…";
+/// `motion.setup_summary_ms`: how long the summary of a run that did everything shows ([`Run::all_done`]).
+pub const SUMMARY_MS: u64 = 6000;
 /// `copy.setup_bar`, and `copy.setup_bar_no_hooks` where `harness_hooks = false` leaves the restart out.
 const BAR: &str = "Not set up yet: {agents}. Set up, they come back after a restart and can use zookeepr commands.";
 const BAR_NO_HOOKS: &str = "Not set up yet: {agents}. Set up, they can use zookeepr commands.";
@@ -378,6 +380,11 @@ impl Run {
     /// Whether something could not be set up.
     pub fn has_failed(&self) -> bool {
         !self.failed.0.is_empty()
+    }
+
+    /// Whether nothing failed and nothing was skipped: its summary asks nothing of the user and goes by itself.
+    pub fn all_done(&self) -> bool {
+        self.failed.0.is_empty() && self.skipped.0.is_empty()
     }
 
     /// What was done, what was skipped and what failed, with why, on one line.

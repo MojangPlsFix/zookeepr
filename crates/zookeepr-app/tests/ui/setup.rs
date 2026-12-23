@@ -278,6 +278,122 @@ fn ac_panel_48_choose_opens_the_page() {
     assert_eq!(notice(&mut app), "");
 }
 
+/// The page's line about the last "Set up all", as it is drawn.
+fn summary(app: &mut App) -> Option<String> {
+    let drawn = app.driver.capture().has_id("skills.summary");
+    let summary = app.read(|r, cx| r.skills_page(cx).and_then(|page| page.summary().map(str::to_owned)));
+    assert_eq!(drawn, summary.is_some());
+    summary
+}
+
+/// Takes the setup of `harness` away on the open page and lets `Set up all` bring it back; what that says.
+fn set_up_again(app: &mut App, harness: &str) -> Option<String> {
+    app.driver.click(&format!("skills.row.action:native:{harness}"));
+    app.wait("the removal", |a| {
+        page_states(a, "native").contains(&(harness.to_owned(), SetupState::NotInstalled))
+    });
+    app.driver.capture();
+    app.driver.click("skills.install_all");
+    page_states(app, "native");
+    summary(app)
+}
+
+const ALMOST: Duration = Duration::from_millis(5900);
+const REST: Duration = Duration::from_millis(200);
+
+/// AC-PANEL-51, AC-BUD-01: what a "Set up all" did goes by itself after `motion.setup_summary_ms` when nothing is left to
+/// act on, in the bar and on the page; no timer outlives it.
+#[test]
+fn ac_panel_51_a_success_goes_by_itself() {
+    let mut native = home(&["claude", "codex"]);
+    let mut app = App::open(&native);
+    app.connected(&mut native);
+    wait_question(&mut app);
+    app.driver.click("dialog.btn:action");
+    app.wait("the summary", |a| notice(a) == "Set up Claude Code, Codex.");
+    assert!(app.driver.capture().has_id("term.notice"));
+    app.driver.advance(ALMOST);
+    assert!(app.driver.capture().has_id("term.notice"));
+    app.driver.advance(REST);
+    assert!(!app.driver.capture().has_id("term.notice"));
+
+    run(&mut app, "skills.open");
+    page_states(&mut app, "native");
+    let done = Some("Set up Codex.".to_owned());
+    let timed = |app: &mut App| app.read(|r, cx| r.times_summary(cx));
+    assert_eq!(set_up_again(&mut app, "codex"), done);
+    app.driver.advance(ALMOST);
+    assert_eq!((summary(&mut app), timed(&mut app)), (done.clone(), true));
+    app.driver.advance(REST);
+    assert_eq!((summary(&mut app), timed(&mut app)), (None, false));
+    // The next run has its own time, and the one before does not cut it short.
+    assert_eq!(set_up_again(&mut app, "codex"), done);
+    app.driver.advance(ALMOST);
+    assert_eq!(set_up_again(&mut app, "codex"), done);
+    app.driver.advance(ALMOST);
+    assert_eq!(summary(&mut app), done);
+    // Anything else started here takes it away at once.
+    app.driver.click("skills.row.action:native:codex");
+    assert_eq!((summary(&mut app), timed(&mut app)), (None, false));
+    page_states(&mut app, "native");
+    app.driver.click("skills.install_all");
+    page_states(&mut app, "native");
+    assert_eq!(summary(&mut app), done);
+    app.driver.keys("escape");
+    run(&mut app, "skills.open");
+    page_states(&mut app, "native");
+    assert_eq!((summary(&mut app), timed(&mut app)), (None, false));
+    assert_eq!(notice(&mut app), "");
+}
+
+/// AC-PANEL-51: a failure or something skipped stays until something else is started or the page closes; in the bar until
+/// it is dismissed.
+#[test]
+fn ac_panel_51_what_needs_the_user_stays() {
+    const LONG: Duration = Duration::from_secs(600);
+    let mut native = home(&["claude", "codex"]);
+    let mut app = open(vec![native.spec()]);
+    app.connected(&mut native);
+    wait_question(&mut app);
+    app.driver.click("dialog.btn:action");
+    let skipped = format!("Set up Claude Code in {OS}, Codex in {OS}. Skipped: Off (stopped).");
+    app.wait("the summary", |a| notice(a) == skipped);
+    app.driver.capture();
+    app.driver.advance(LONG);
+    assert_eq!(notice(&mut app), skipped);
+    app.driver.capture();
+    app.driver.click("term.notice.action:Dismiss");
+    assert_eq!(notice(&mut app), "");
+
+    run(&mut app, "skills.open");
+    page_states(&mut app, "native");
+    app.driver.click("skills.row.action:native:claude");
+    page_states(&mut app, "native");
+    // Its hook has no place any more.
+    let settings = native.root.join("providers/claude/settings.json");
+    std::fs::write(&settings, "{").expect("a broken file");
+    app.driver.capture();
+    app.driver.click("skills.install_all");
+    page_states(&mut app, "native");
+    let failed = summary(&mut app).expect("a summary");
+    assert!(failed.contains("Failed: Claude Code in "), "{failed}");
+    app.driver.advance(LONG);
+    assert_eq!(summary(&mut app).as_ref(), Some(&failed));
+    // A new run replaces it.
+    std::fs::write(&settings, "{}").expect("a good file");
+    app.driver.capture();
+    app.driver.click("skills.install_all");
+    page_states(&mut app, "native");
+    let skipped = format!("Set up Claude Code in {OS}. Skipped: Off (stopped).");
+    assert_eq!(summary(&mut app), Some(skipped));
+    app.driver.advance(LONG);
+    assert!(summary(&mut app).is_some());
+    app.driver.keys("escape");
+    run(&mut app, "skills.open");
+    page_states(&mut app, "native");
+    assert_eq!((summary(&mut app), notice(&mut app)), (None, String::new()));
+}
+
 /// AC-PANEL-48: the open question says what its answer writes. Once `harness_hooks` changed under it nothing can be
 /// answered to it, and the core's next status asks the one that holds now, from the start.
 #[test]

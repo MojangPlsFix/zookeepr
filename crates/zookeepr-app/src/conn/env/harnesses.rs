@@ -274,4 +274,188 @@ mod tests {
         let asked: Vec<String> = requests(&rx).into_iter().map(|request| request.m).collect();
         assert_eq!(asked, ["setup.status", "agent.versions"]);
     }
+
+    /// A core of the walk below: which harnesses are current there, and the requests it has not answered.
+    struct Core {
+        id: &'static str,
+        conn: EnvConn,
+        rx: std::sync::mpsc::Receiver<Vec<u8>>,
+        link: u64,
+        rows: Vec<(&'static str, bool)>,
+        /// Each with what it told when it was asked: an answer may be older than what ended meanwhile.
+        open: Vec<(Request, Value)>,
+    }
+
+    impl Core {
+        fn new(id: &'static str, rows: &[(&'static str, bool)]) -> Core {
+            let (mut conn, rx, link) = live();
+            conn.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+            sent(&rx);
+            let rows = rows.to_vec();
+            let open = Vec::new();
+            Core {
+                id,
+                conn,
+                rx,
+                link,
+                rows,
+                open,
+            }
+        }
+
+        fn updating(&self, key: &str) -> bool {
+            self.open
+                .iter()
+                .any(|(request, _)| request.p == json!({"harnesses": [key]}))
+        }
+
+        /// Takes in what the app sent.
+        fn hear(&mut self) {
+            for request in requests(&self.rx) {
+                let row = |(key, current): &(&str, bool)| {
+                    json!({"harness": key, "name": key, "installed": if *current { "1.1" } else { "1.0" },
+                           "latest": "1.1", "state": if *current { "current" } else { "newer" }, "updatable": true,
+                           "updating": self.updating(key)})
+                };
+                let rows: Vec<Value> = self.rows.iter().map(row).collect();
+                self.open.push((request, json!({"check": true, "harnesses": rows})));
+            }
+        }
+
+        fn answer(&mut self, at: usize) {
+            let (request, told) = self.open.remove(at);
+            let told = if request.m == AGENT_UPDATE {
+                let key = request.p["harnesses"][0].as_str().unwrap();
+                self.rows.iter_mut().find(|row| row.0 == key).unwrap().1 = true;
+                json!({"results": [{"harness": key, "name": key, "outcome": "updated", "from": "1.0", "to": "1.1"}]})
+            } else {
+                told
+            };
+            assert_eq!(
+                self.conn.on_item(self.link, ok(request.id, told), 1),
+                [Update::Versions]
+            );
+            self.hear();
+        }
+    }
+
+    /// AC-PANEL-54: `Update agents` is there only while a harness is behind or being updated, in whatever order two
+    /// environments answer, whether the rows are updated one by one or together, with a "Set up all" at any moment.
+    #[test]
+    fn update_agents_goes_once_every_harness_is_current() {
+        use crate::vm::rail::EnvState;
+        use crate::vm::setup::{Env, Known, Plan, Run, SetupCall};
+        use crate::vm::skills::{Command, EnvInfo, Page, Stop};
+
+        let (behind, now) = (false, true);
+        let machines: [[&[(&str, bool)]; 2]; 3] = [
+            [
+                &[("claude", behind), ("omp", behind)],
+                &[("claude", now), ("codex", behind), ("omp", now)],
+            ],
+            [&[("claude", behind), ("omp", behind)], &[("codex", now)]],
+            [&[("claude", now)], &[("claude", behind), ("codex", behind)]],
+        ];
+        let status = |rows: &[(&str, bool)], state: &str, action: &str| {
+            let row = |(key, _): &(&str, bool)| json!({"harness": key, "name": key, "state": state, "action": action});
+            let rows: Vec<Value> = rows.iter().map(row).collect();
+            serde_json::from_value(json!({"harnesses": rows, "answered": true})).unwrap()
+        };
+        let walk = |machine: &[&[(&'static str, bool)]; 2], together: bool, setup_at: usize, order: usize| {
+            let mut cores = [Core::new("native", machine[0]), Core::new("wsl:Ubuntu", machine[1])];
+            let info = |core: &Core| EnvInfo {
+                id: core.id.to_owned(),
+                label: core.id.to_owned(),
+                state: EnvState::Connected,
+                home: String::new(),
+            };
+            let mut page = Page::open(&cores.each_ref().map(info));
+            for core in &mut cores {
+                let rows = status(&core.rows, "not_installed", "install");
+                page.answered(core.id, &rows, false, &SetupCall::Status);
+                assert!(core.conn.read_versions());
+                core.hear();
+            }
+            for step in 0..40 {
+                if step == setup_at {
+                    assert_eq!(page.activate(&Stop::InstallAll), Some(Command::InstallAll));
+                    page.ran(None);
+                }
+                if step == setup_at + 2 {
+                    let env = |core: &Core| Env {
+                        id: core.id.to_owned(),
+                        name: core.id.to_owned(),
+                        state: EnvState::Connected,
+                        known: Known::Nothing,
+                    };
+                    let (mut run, calls) = Run::start(&cores.each_ref().map(env), &Plan::All);
+                    for (core, (id, call)) in cores.iter().zip(&calls) {
+                        let done = status(&core.rows, "installed", "remove");
+                        page.answered(id, &done, false, call);
+                        assert!(run.answered(id, call, Ok(&done)));
+                    }
+                    page.ran(Some(&run));
+                }
+                // An agent starts somewhere: the versions are read again in the middle of it.
+                if step == 2 {
+                    cores.iter_mut().for_each(|core| {
+                        core.conn.read_versions();
+                        core.hear();
+                    });
+                }
+                let open: Vec<(usize, usize)> = (0..2)
+                    .flat_map(|core| (0..cores[core].open.len()).map(move |at| (core, at)))
+                    .collect();
+                let wanted = match open.len() {
+                    0 if !page.offers_updates() && step > setup_at + 2 => break,
+                    0 => true,
+                    count => {
+                        let (core, at) = open[(order >> (2 * (step % 4))) % count];
+                        cores[core].answer(at);
+                        !together
+                    }
+                };
+                for core in &cores {
+                    page.set_versions(core.id, &core.conn.versions);
+                }
+                let stops = page.stops();
+                let next = if together {
+                    stops.into_iter().find(|stop| *stop == Stop::UpdateAll)
+                } else {
+                    stops.into_iter().find(|stop| matches!(stop, Stop::Update { .. }))
+                };
+                if let Some(Command::Update(harnesses)) = next.filter(|_| wanted).and_then(|stop| page.activate(&stop))
+                {
+                    for (env, harness) in harnesses {
+                        let core = cores.iter_mut().find(|core| core.id == env).unwrap();
+                        assert!(core.conn.update_harness(&harness));
+                        core.hear();
+                        page.set_versions(core.id, &core.conn.versions);
+                    }
+                }
+                let left = |core: &Core| core.rows.iter().any(|(key, current)| !current || core.updating(key));
+                assert!(
+                    !page.offers_updates() || cores.iter().any(left),
+                    "nothing is left to update"
+                );
+            }
+            for core in &cores {
+                assert!(core.open.is_empty() && core.rows.iter().all(|(_, current)| *current));
+                for (key, _) in &core.rows {
+                    let shown = core.conn.versions.shown(key).unwrap();
+                    assert_eq!((shown.version.as_deref(), shown.progress), (Some("1.1"), None));
+                }
+            }
+            assert!(!page.offers_updates() && !page.stops().contains(&Stop::UpdateAll));
+        };
+        for machine in &machines {
+            for together in [false, true] {
+                for setup_at in [0, 1, 3, 20] {
+                    for order in 0..256 {
+                        walk(machine, together, setup_at, order);
+                    }
+                }
+            }
+        }
+    }
 }

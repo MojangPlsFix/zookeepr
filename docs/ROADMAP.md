@@ -578,7 +578,7 @@ criteria and mockup with it.
   - a harness installed while the core runs is noticed when the page opens, not only at the next core start
     (`ipc/server/hooks.rs` `reconcile` applies a switch once), and is offered the same way.
 - [x] **Agent versions and updates in one place** (user, after Omarchy; amends D44, D50 and `docs/security.md`).
-  The agents page shows each harness's installed and latest version per environment, with Update and Update all; the CLI has
+  The agents page shows each harness's installed and latest version per environment, with Update and Update agents; the CLI has
   `zookeepr agent update [--check] [<harness>…|--all]` for its own environment (D43).
   - **One entry per harness in the harness table** (`agent/harness.rs` `Spec`): how to read the installed version, where
     the latest one is published, and its own updater's argv (`claude update`, `codex update`, `omp update`,

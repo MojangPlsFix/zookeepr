@@ -201,7 +201,7 @@ fn install_all_says_what_it_did_and_what_it_skipped_and_why() {
         ("omp", Some("modified"), Some("Your edited skill stays as it is.")),
     ]);
     assert!(run.answered("wsl:Ubuntu", &all, Ok(&ubuntu)));
-    assert!(run.ended() && run.has_failed());
+    assert!(run.ended() && run.has_failed() && !run.all_done());
     assert_eq!(
         run.summary(),
         "Set up Claude Code in Windows. Skipped: omp in Ubuntu (you edited its skill), Arch (stopped), Fedora (still \
@@ -235,7 +235,10 @@ fn a_summary_counts_many_and_names_few() {
     let summary = |result: Result<&SetupStatus, &str>| {
         let (mut run, calls) = Run::start(&one, &Plan::All);
         assert!(run.answered(NATIVE, &calls[0].1, result));
-        run.summary()
+        let summary = run.summary();
+        let asks = ["Skipped", "Failed"].iter().any(|word| summary.contains(word));
+        assert_eq!(run.all_done(), !asks, "{summary}");
+        summary
     };
     let done = |names: &[&str]| -> SetupStatus {
         let rows: Vec<_> = names.iter().map(|name| (*name, Some("done"), None)).collect();
@@ -338,6 +341,10 @@ fn copy_matches_the_ui_spec() {
         let bar = offer(&[env(NATIVE, "Linux", Connected, Known::Status(&pi))], NATIVE);
         assert_eq!(bar, Some(Offer::Bar(copy(key).replace("{agents}", "Pi"))));
     }
+    assert_eq!(
+        spec["motion"]["setup_summary_ms"].as_integer(),
+        i64::try_from(SUMMARY_MS).ok()
+    );
     let answers: Vec<&str> = spec["copy"]["setup_answers"]
         .as_array()
         .unwrap()
