@@ -1,5 +1,5 @@
 //! The tray icon's pixels: the Huddle mark in the white or black variant ([`variant_for`], AC-TRAY-10), a dev build's
-//! cut out of a solid tile (AC-TRAY-27), and the dot of an agent that needs the user (AC-TRAY-29). 16 px is the
+//! cut out of a solid tile (AC-TRAY-27), and the amber dot of an agent that needs the user (AC-TRAY-29). 16 px is the
 //! hand-drawn grid (AC-TRAY-05); larger sizes are the shipped rasters of the full mark (AC-TRAY-06).
 
 use crate::vm::dev_mark::DevMark;
@@ -71,16 +71,26 @@ pub fn parse_grid(svg: &str) -> Result<Grid, String> {
 const STRIP: &[u8] = include_bytes!("../../../../../assets/icons/tray-dark.png");
 /// `metrics.logo.tray_sizes`.
 const SIZES: [usize; 4] = [ICON_SIZE, 20, 24, 32];
-/// `metrics.tray.attention_dot` and `attention_dot_gap`: the dot's diameter and the clear ring around it, in 16ths of
-/// the icon.
-const DOT: f32 = 5.0;
+/// `metrics.tray.attention_dot` and `attention_dot_gap`: the dot's diameter and the ground kept around it, in 16ths of
+/// the icon, in whole pixels at every size.
+const DOT: f32 = 4.0;
 const DOT_GAP: f32 = 1.0;
+/// `status.blocked.color`, as the same state has on the rail.
+const DOT_RGB: [u8; 3] = [0xff, 0xc0, 0x44];
 
-/// A square one-colour icon: the opacity of each pixel, row-major.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pixel {
+    /// The icon's own colour, this opaque.
+    Mark(u8),
+    /// The dot of an agent that needs the user.
+    Dot,
+}
+
+/// A square icon, row-major.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Raster {
     pub side: usize,
-    alpha: Vec<u8>,
+    pixels: Vec<Pixel>,
 }
 
 /// The shipped size for an icon shown `wanted` px wide: that or the next larger one, which the system then shrinks; the
@@ -108,47 +118,58 @@ fn huddle(side: usize) -> Result<Vec<u8>, String> {
 
 /// The tray icon for a place `wanted` px wide. A dev build's is the mark's negative: a solid tile with cut corners and
 /// the mark cut out, told apart at 16 px in either variant. While an agent needs the user (`attention`) a dot stands in
-/// the top left corner, the one the mark leaves free, set off by a clear ring.
+/// the top left corner, the one the mark leaves free, with clear ground around it, cut out of the tile too: amber on a
+/// white tile is hard to see.
 pub fn raster(mark: DevMark, attention: bool, wanted: usize) -> Result<Raster, String> {
     let side = shipped(wanted);
-    let mut alpha = huddle(side)?;
+    let huddle = huddle(side)?;
     let cell = side as f32 / ICON_SIZE as f32;
-    // A whole number of pixels, so that it is round.
-    let radius = (DOT * cell).round() / 2.0;
-    for (at, a) in alpha.iter_mut().enumerate() {
-        let (x, y) = ((at % side) as f32 + 0.5, (at / side) as f32 + 0.5);
-        if mark.0 {
-            let edge = |v: f32| v < cell || v > side as f32 - cell;
-            *a = if edge(x) && edge(y) { 0 } else { 0xff - *a };
+    let (dot, gap) = ((DOT * cell).round(), (DOT_GAP * cell).round() as usize);
+    let in_dot = |x: usize, y: usize| {
+        let from_centre = |v: usize| v as f32 + 0.5 - dot / 2.0;
+        attention && from_centre(x).hypot(from_centre(y)) <= dot / 2.0
+    };
+    let near_dot = |x: usize, y: usize| {
+        let near = |v: usize| v.saturating_sub(gap)..=v + gap;
+        near(y).any(|y| near(x).any(|x| in_dot(x, y)))
+    };
+    let edge = |v: usize| {
+        let centre = v as f32 + 0.5;
+        centre < cell || centre > side as f32 - cell
+    };
+    let pixel = |(at, alpha): (usize, u8)| {
+        let (x, y) = (at % side, at / side);
+        if in_dot(x, y) {
+            Pixel::Dot
+        } else if near_dot(x, y) || mark.0 && edge(x) && edge(y) {
+            Pixel::Mark(0)
+        } else {
+            Pixel::Mark(if mark.0 { 0xff - alpha } else { alpha })
         }
-        if attention {
-            let from_dot = (x - radius).hypot(y - radius);
-            if from_dot <= radius {
-                *a = 0xff;
-            } else if from_dot <= radius + DOT_GAP * cell {
-                *a = 0;
-            }
-        }
-    }
-    Ok(Raster { side, alpha })
+    };
+    let pixels = huddle.into_iter().enumerate().map(pixel).collect();
+    Ok(Raster { side, pixels })
 }
 
 impl Raster {
-    fn pixels(&self, pixel: impl Fn(u8) -> [u8; 4]) -> Vec<u8> {
-        let shown = |&a: &u8| if a == 0 { [0; 4] } else { pixel(a) };
-        self.alpha.iter().flat_map(shown).collect()
+    /// Each pixel's red, green, blue and opacity, not premultiplied.
+    fn rgba(&self, variant: Variant) -> impl Iterator<Item = [u8; 4]> {
+        let c = variant.rgb();
+        self.pixels.iter().map(move |pixel| match *pixel {
+            Pixel::Mark(0) => [0; 4],
+            Pixel::Mark(a) => [c, c, c, a],
+            Pixel::Dot => [DOT_RGB[0], DOT_RGB[1], DOT_RGB[2], 0xff],
+        })
     }
 
     /// ARGB32 in network byte order (`A R G B` per pixel), the StatusNotifierItem `IconPixmap`.
     pub fn argb(&self, variant: Variant) -> Vec<u8> {
-        let c = variant.rgb();
-        self.pixels(|a| [a, c, c, c])
+        self.rgba(variant).flat_map(|[r, g, b, a]| [a, r, g, b]).collect()
     }
 
     /// BGRA rows top to bottom, not premultiplied: the 32-bit colour bitmap `CreateIconIndirect` takes.
     pub fn bgra(&self, variant: Variant) -> Vec<u8> {
-        let c = variant.rgb();
-        self.pixels(|a| [c, c, c, a])
+        self.rgba(variant).flat_map(|[r, g, b, a]| [b, g, r, a]).collect()
     }
 }
 
@@ -161,18 +182,21 @@ mod tests {
         toml::from_str(&std::fs::read_to_string(path).expect("ui-spec")).expect("toml")
     }
 
-    /// `#` opaque, `.` clear, `+` in between.
+    /// `#` opaque, `.` clear, `+` in between, `o` the dot.
     fn drawn(raster: &Raster) -> Vec<String> {
-        let pixel = |a: &u8| match a {
-            0 => '.',
-            0xff => '#',
-            _ => '+',
+        let pixel = |pixel: &Pixel| match pixel {
+            Pixel::Mark(0) => '.',
+            Pixel::Mark(0xff) => '#',
+            Pixel::Mark(_) => '+',
+            Pixel::Dot => 'o',
         };
-        raster
-            .alpha
-            .chunks(raster.side)
-            .map(|row| row.iter().map(pixel).collect())
-            .collect()
+        let rows = raster.pixels.chunks(raster.side);
+        rows.map(|row| row.iter().map(pixel).collect()).collect()
+    }
+
+    /// The opacity of an icon without a dot.
+    fn alpha(raster: &Raster) -> Vec<u8> {
+        raster.bgra(Variant::White).chunks(4).map(|pixel| pixel[3]).collect()
     }
 
     /// AC-TRAY-06: the shipped sizes are taken as they are, one in between as the next larger; 16 px from the grid.
@@ -188,7 +212,7 @@ mod tests {
         assert_eq!(SIZES.to_vec(), sizes);
         let taken = [0, 16, 17, 20, 21, 24, 28, 32, 33, 48].map(|wanted| {
             let raster = raster(DevMark(false), false, wanted).expect("raster");
-            assert_eq!(raster.alpha.len(), raster.side * raster.side);
+            assert_eq!(raster.pixels.len(), raster.side * raster.side);
             raster.side
         });
         assert_eq!(taken, [16, 16, 20, 20, 24, 24, 32, 32, 32, 32]);
@@ -198,11 +222,11 @@ mod tests {
             let slice = image::imageops::crop_imm(&strip, left, 0, side, side).to_image();
             let want: Vec<u8> = slice.pixels().map(|p| p.0[3]).collect();
             let icon = raster(DevMark(false), false, side as usize).expect("raster");
-            assert!(icon.alpha == want, "{side}");
+            assert!(alpha(&icon) == want, "{side}");
         }
     }
 
-    /// AC-TRAY-29: the dot of `metrics.tray` in the corner the mark leaves free, with a clear ring, on both icons.
+    /// AC-TRAY-29: the dot of `metrics.tray` in the corner the mark leaves free. At 16 px the animals keep every pixel.
     #[test]
     fn ac_tray_29_attention_adds_a_dot_in_the_free_corner() {
         let tray = spec()["metrics"]["tray"].clone();
@@ -210,37 +234,81 @@ mod tests {
         assert_eq!(tray["attention_dot_gap"].as_integer(), Some(DOT_GAP as i64));
         let icon = drawn(&raster(DevMark(false), true, 16).expect("icon"));
         assert_eq!(
-            icon[..7],
+            icon[..6],
             [
-                ".###.......#.#..",
-                "#####......#.#..",
-                "#####....#######",
-                "#####.....#####.",
-                ".###.......###..",
-                "....####...###..",
-                ".##.###.##.###..",
+                ".oo........#.#..",
+                "oooo.......#.#..",
+                "oooo.....#######",
+                ".oo.......#####.",
+                "...........###..",
+                "...#####...###..",
             ]
         );
-        assert_eq!(icon[7..], drawn(&raster(DevMark(false), false, 16).expect("icon"))[7..]);
+        assert_eq!(icon[6..], drawn(&raster(DevMark(false), false, 16).expect("icon"))[6..]);
         let dev = drawn(&raster(DevMark(true), true, 16).expect("icon"));
         assert_eq!(
-            dev[..7],
+            dev[..6],
             [
-                ".###.######.#.#.",
-                "#####.#####.#.##",
-                "#####.###.......",
-                "#####.####.....#",
-                ".###.######...##",
-                "#.......###...##",
-                "#..#...#..#...##",
+                ".oo..######.#.#.",
+                "oooo.######.#.##",
+                "oooo.####.......",
+                ".oo..#####.....#",
+                "....#######...##",
+                "###.....###...##",
             ]
         );
-        // The dot and its ring grow with the icon.
-        for (side, dot, ring) in [(20, 6, 1), (24, 8, 1), (32, 10, 2)] {
-            let icon = raster(DevMark(true), true, side).expect("icon");
-            let row = &drawn(&icon)[dot / 2];
-            let want = format!("{}{}#", "#".repeat(dot), ".".repeat(ring));
-            assert!(row.starts_with(&want), "{side}: {row}");
+    }
+
+    /// AC-TRAY-29: at every size, on both icons and taskbars, the dot is `status.blocked.color`, grows with the icon and
+    /// has a whole pixel of clear ground on every side; without it nothing is coloured.
+    #[test]
+    fn ac_tray_29_the_dot_has_the_blocked_colour_and_clear_ground() {
+        let colour = spec()["status"]["blocked"]["color"]
+            .as_str()
+            .expect("colour")
+            .to_owned();
+        let [r, g, b] = DOT_RGB;
+        assert_eq!(colour, format!("#{r:02x}{g:02x}{b:02x}"));
+        for (side, dot, gap) in [(16, 4, 1), (20, 5, 1), (24, 6, 2), (32, 8, 2)] {
+            for (dev, variant, c) in [
+                (false, Variant::White, 0xff),
+                (true, Variant::White, 0xff),
+                (false, Variant::Black, 0),
+                (true, Variant::Black, 0),
+            ] {
+                let what = format!("{side} px, dev {dev}, {variant:?}");
+                let icon = raster(DevMark(dev), true, side).expect("icon");
+                let rows = drawn(&icon);
+                assert!(rows[dot / 2].starts_with(&"o".repeat(dot)), "{what}: {rows:#?}");
+                let is_dot = |x: usize, y: usize| rows[y].as_bytes()[x] == b'o';
+                let bgra = icon.bgra(variant);
+                let argb = icon.argb(variant);
+                for (at, pixel) in bgra.chunks(4).enumerate() {
+                    let (x, y) = (at % side, at / side);
+                    let mirrored = [pixel[3], pixel[2], pixel[1], pixel[0]];
+                    assert_eq!(argb[at * 4..at * 4 + 4], mirrored, "{what}: {x},{y}");
+                    if is_dot(x, y) {
+                        assert!(x < dot && y < dot, "{what}: {x},{y}");
+                        assert_eq!(pixel, [b, g, r, 0xff], "{what}: {x},{y}");
+                        continue;
+                    }
+                    let around = |v: usize| v.saturating_sub(gap)..=(v + gap).min(side - 1);
+                    let near = around(y).any(|y| around(x).any(|x| is_dot(x, y)));
+                    if near || pixel[3] == 0 {
+                        assert_eq!(pixel, [0; 4], "{what}: {x},{y}");
+                    } else {
+                        assert_eq!(pixel[..3], [c; 3], "{what}: {x},{y}");
+                    }
+                }
+                let quiet = raster(DevMark(dev), false, side).expect("icon");
+                assert!(!drawn(&quiet).concat().contains('o'), "{what}");
+                // Beyond the corner the icon is the same.
+                let corner = dot + gap;
+                for (y, (row, old)) in rows.iter().zip(drawn(&quiet)).enumerate() {
+                    let from = if y < corner { corner } else { 0 };
+                    assert_eq!(row[from..], old[from..], "{what}: row {y}");
+                }
+            }
         }
     }
 
@@ -294,19 +362,19 @@ mod tests {
     fn ac_tray_27_dev_icon_is_the_negative_of_the_mark() {
         let grid = parse_grid(TRAY_16_SVG).expect("tray_16");
         for (side, cell) in [(16, 1), (24, 1), (32, 2)] {
-            let normal = raster(DevMark(false), false, side).expect("icon");
-            let dev = raster(DevMark(true), false, side).expect("icon");
+            let normal = alpha(&raster(DevMark(false), false, side).expect("icon"));
+            let dev = alpha(&raster(DevMark(true), false, side).expect("icon"));
             for y in 0..side {
                 for x in 0..side {
                     let edge = |v: usize| v < cell || v >= side - cell;
                     let want = if edge(x) && edge(y) {
                         0
                     } else {
-                        255 - normal.alpha[y * side + x]
+                        255 - normal[y * side + x]
                     };
-                    assert_eq!(dev.alpha[y * side + x], want, "{side}: {x},{y}");
+                    assert_eq!(dev[y * side + x], want, "{side}: {x},{y}");
                     if side == 16 {
-                        assert_eq!(normal.alpha[y * side + x] == 255, grid[y][x], "{x},{y}");
+                        assert_eq!(normal[y * side + x] == 255, grid[y][x], "{x},{y}");
                     }
                 }
             }

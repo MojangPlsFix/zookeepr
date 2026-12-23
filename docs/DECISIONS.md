@@ -1540,9 +1540,12 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   that is open in the window as Cancel, as going to another environment does (agent, 2026-12-23).
 - **N is the number of running terminals** of the connected environments, which are what the item stops; without one the item
   has no number (agent, 2026-12-23).
-- **The mark is a dot in the top left corner**, the one the Huddle leaves free, in the icon's own white or black with a clear
-  ring around it, on the dev build's tile too (agent, 2026-12-23). No colour: Windows draws the other system icons in one,
-  and AC-TRAY-07 keeps ours so.
+- **The mark is a dot in `status.blocked.color`** in the top left corner, the one the Huddle leaves free (agent, 2026-12-23;
+  amends D28a and AC-TRAY-07 for the dot alone). First it had the icon's own white or black, but at 16 px, the size of a
+  taskbar at 100 %, it read as a part of the elephant. The rail shows the same state in the same colour, and the tooltip and
+  the menu say it in words, so colour is not alone. It is 4/16 of the icon wide, so that at 16 px the animals keep every
+  pixel, with at least one whole pixel of clear ground on every side. On the dev build's tile that ground is cut out of the
+  tile: amber on a white tile is hard to see.
 - **What costs something** (agent, 2026-12-23): the menu's text is made again with the lists it is read from, and handed to the
   icon only when a row, a count or the dot differs. Windows makes the menu itself when it is opened; Linux announces what
   changed and the desktop reads it when it needs it. A row keeps its id, so a click in a menu that was open while the agents
