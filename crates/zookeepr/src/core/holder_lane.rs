@@ -49,7 +49,7 @@ impl<T> Turns<T> {
     }
 
     /// The next one, and whether it is new.
-    pub fn next(&mut self) -> Option<(T, bool)> {
+    pub fn take(&mut self) -> Option<(T, bool)> {
         let new = self.new.pop_front().map(|who| (who, true));
         new.or_else(|| self.round.pop_front().map(|who| (who, false)))
     }

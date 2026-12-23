@@ -87,7 +87,7 @@ impl Outbox {
             if let Some(frame) = out.frames.pop_front() {
                 return Some(Next::Frame(frame));
             }
-            if let Some((flow, new)) = out.ready.next() {
+            if let Some((flow, new)) = out.ready.take() {
                 return Some(Next::Turn(flow, new));
             }
             out.waiting = true;

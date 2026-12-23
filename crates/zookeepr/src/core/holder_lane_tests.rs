@@ -34,21 +34,21 @@ fn who_had_nothing_to_send_goes_first_and_only_once_in_a_round() {
     let mut turns = Turns::default();
     turns.add("flood");
     turns.add("flood 2");
-    assert_eq!(turns.next(), Some(("flood", true)));
+    assert_eq!(turns.take(), Some(("flood", true)));
     turns.again("flood");
-    assert_eq!(turns.next(), Some(("flood 2", true)));
+    assert_eq!(turns.take(), Some(("flood 2", true)));
     turns.again("flood 2");
     turns.add("shell");
-    assert_eq!(turns.next(), Some(("shell", true)), "before the whole round");
+    assert_eq!(turns.take(), Some(("shell", true)), "before the whole round");
     turns.again("shell");
     for who in ["flood", "flood 2", "shell"] {
-        assert_eq!(turns.next(), Some((who, false)));
+        assert_eq!(turns.take(), Some((who, false)));
     }
-    assert_eq!(turns.next(), None);
+    assert_eq!(turns.take(), None);
     turns.add("a");
     turns.again("b");
     turns.clear();
-    assert_eq!(turns.next(), None);
+    assert_eq!(turns.take(), None);
 }
 
 /// A flood that is sent as fast as it comes would else be new all the time and stop the round.
