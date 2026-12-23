@@ -198,7 +198,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+PageUp`, `PageDown`, `Home`, `End` | Scroll the terminal by a page, to the top, to the bottom |
 | `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
 
-Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Next blocked agent`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agents`, `Install all agent setups`, `Open logs folder`.
+Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Next blocked agent`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agents`, `Set up all agents`, `Open logs folder`.
 
 ### Changing keys with `[keys]`
 
@@ -251,7 +251,7 @@ After a reboot, zookeepr starts at login (tray only) and resumes your agents wit
 
 ## Agents
 
-`zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Install all agent setups** in the palette, or `zookeepr skill install` for the skill alone.
+`zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Set up all agents** in the palette, or `zookeepr skill install` for the skill alone.
 
 Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at is blocked, fails or finishes; clicking one opens its tab. Turn them off with `os_toasts = false` under `[notify]`.
 

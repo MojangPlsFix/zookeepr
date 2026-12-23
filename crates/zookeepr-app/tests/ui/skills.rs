@@ -3,7 +3,7 @@
 //! The page's data is the fixture's `[[setup]]` rows (FIXTURES §7.12: `native` and `wsl:Ubuntu` connected, `wsl:Arch`
 //! stopped). Here the page is played by a [`host`] with a fake daemon per environment that answers from those rows;
 //! [`real`] runs it on the real root, whose cores have the same harnesses in the same states. The harnesses' versions
-//! and updates are [`versions`]; the question, the bar and "Install all" are `tests/ui/setup.rs`.
+//! and updates are [`versions`]; the question, the bar and "Set up all" are `tests/ui/setup.rs`.
 
 use zookeepr_app::vm::{
     rail::EnvState,
@@ -125,8 +125,8 @@ fn ac_panel_35_one_row_per_harness_with_one_status_and_one_action() {
             }
             // One line says what the setup is for; a failure and an edit say why; the files are not on the page.
             for word in [
-                "Install",
-                "Update",
+                "Set up",
+                "Update setup",
                 "Remove",
                 "WSL · Ubuntu",
                 "WSL · Arch",
@@ -155,7 +155,7 @@ fn ac_panel_36_status_once_per_environment_and_one_request_per_action() {
             t.open_page();
             // One read of each connected environment, none of the stopped one.
             assert_eq!(t.log(), [read("native"), read("wsl:Ubuntu")]);
-            // `s4-skills-installed`: down, Enter (Install on native/codex), down, Enter (Update on Ubuntu/claude).
+            // `s4-skills-installed`: down, Enter (Set up on native/codex), down, Enter (Update setup on Ubuntu/claude).
             t.driver.keys("down enter");
             assert_eq!(t.state("native", "codex"), SetupState::Installed);
             t.driver.keys("down enter");
@@ -273,7 +273,7 @@ fn ac_panel_39_keyboard_walk() {
                 Some(walk[0].as_str()),
                 "focus starts on the first row action"
             );
-            // Down visits every stop in section order, then `Install all`, then wraps; Tab does the same.
+            // Down visits every stop in section order, then `Set up all`, then wraps; Tab does the same.
             for key in ["down", "tab"] {
                 let mut visited = Vec::new();
                 for _ in 0..walk.len() {

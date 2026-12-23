@@ -1,5 +1,5 @@
 //! The agents' setup through the root against REAL cores with fake harnesses (User decisions 2026-12-22, AC-PANEL-48
-//! to AC-PANEL-51): the question and its three answers, the bar for an environment that comes later, and "Install
+//! to AC-PANEL-51): the question and its three answers, the bar for an environment that comes later, and "Set up
 //! all". `native` is one core and a second home's core is the distro `wsl:Fake`; `wsl:Off` is stopped. The rules are
 //! `src/vm/setup_tests.rs`; here they meet the wire, the window and the files.
 //!
@@ -188,7 +188,7 @@ fn ac_panel_48_51_install_all_answers_for_every_connected_environment() {
     let (mut app, mut native, fake) = two_envs();
     wait_question(&mut app);
     let dump = app.driver.text_dump();
-    for word in ["Set up your agents?", "Install all", "Choose", "Not now"] {
+    for word in ["Set up your agents?", "Set up all", "Choose", "Not now"] {
         assert!(dump.has(word), "{word}");
     }
     assert_eq!(
@@ -384,7 +384,7 @@ fn ac_panel_49_a_later_environment_gets_a_bar() {
         .any(|line| line.starts_with("Not set up yet: Pi in Fake. "));
     assert!(offer, "{lines:?}");
     assert!(terminal_focused(&mut app.driver));
-    app.driver.click("term.setup.action:Install all");
+    app.driver.click("term.setup.action:Set up all");
     app.wait("the summary", |a| notice(a) == "Set up Pi in Fake.");
     assert!(!app.driver.capture().has_id("term.setup"));
     assert!(!written(&fake).is_empty());

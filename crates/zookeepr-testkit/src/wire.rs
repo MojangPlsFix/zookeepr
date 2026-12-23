@@ -471,7 +471,7 @@ impl TestApp {
         }
     }
 
-    /// The user's `Install all` (AC-SKILL-22): skill and session hook of every fake harness, complete when this returns.
+    /// The user's `Set up all` (AC-SKILL-22): skill and session hook of every fake harness, complete when this returns.
     #[track_caller]
     pub fn set_up_agents(&mut self) {
         let done = self.ok("setup.install", json!({}));

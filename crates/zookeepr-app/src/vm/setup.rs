@@ -1,5 +1,5 @@
 //! The agents' setup as the app sees it (User decisions 2026-12-22; AC-PANEL-48 to AC-PANEL-52): the requests, when
-//! the app asks `Set up your agents?` and when it only says so in a bar, and what an "Install all" over every
+//! the app asks `Set up your agents?` and when it only says so in a bar, and what a "Set up all" over every
 //! environment did. The core of each environment owns the setup itself (`zookeepr_proto::setup`); a core of alpha 2
 //! has only the skill, whose rows [`skill_rows`] shows in the same form.
 //!
@@ -14,10 +14,10 @@ use crate::vm::rail::EnvState;
 
 /// `copy.setup_title`, and `copy.setup_answers`.
 pub const TITLE: &str = "Set up your agents?";
-pub const INSTALL_ALL: &str = "Install all";
+pub const SET_UP_ALL: &str = "Set up all";
 pub const CHOOSE: &str = "Choose";
 pub const NOT_NOW: &str = "Not now";
-/// `copy.setup_running`: while an "Install all" waits for its environments.
+/// `copy.setup_running`: while a "Set up all" waits for its environments.
 pub const RUNNING: &str = "Setting up your agents…";
 /// `copy.setup_body`, and `copy.setup_body_no_hooks` where `harness_hooks = false` leaves the second use out.
 pub const BODY: &str = "Agents then come back after a restart, also those you type into a terminal, and can use zookeepr \
@@ -64,7 +64,7 @@ impl Reply {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Reply::InstallAll => INSTALL_ALL,
+            Reply::InstallAll => SET_UP_ALL,
             Reply::Choose => CHOOSE,
             Reply::NotNow => NOT_NOW,
         }
@@ -219,7 +219,7 @@ pub fn question(hooks: bool) -> Dialog {
     Dialog {
         title: TITLE.to_owned(),
         body: if hooks { BODY } else { BODY_NO_HOOKS }.to_owned(),
-        confirm: INSTALL_ALL.to_owned(),
+        confirm: SET_UP_ALL.to_owned(),
         action: Action::Agents(Reply::InstallAll),
         alternate: Some(Box::new(Alternate {
             label: CHOOSE.to_owned(),
@@ -246,7 +246,7 @@ pub fn declined(envs: &[Env<'_>], plan: &Plan) -> Vec<String> {
     }
 }
 
-/// What an answer or an "Install all" covers.
+/// What an answer or a "Set up all" covers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Plan {
     /// Every environment, and there every harness without a complete setup: the question's and the page's.
@@ -258,7 +258,7 @@ pub enum Plan {
 /// How many harnesses the summary names; more are counted.
 const NAMED: usize = 3;
 
-/// A running "Install all".
+/// A running "Set up all".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Run {
     /// The environments whose answer is still out.

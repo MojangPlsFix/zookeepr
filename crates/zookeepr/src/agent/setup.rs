@@ -21,8 +21,8 @@ pub mod sys;
 pub const FILE: &str = "setup.json";
 pub const SCHEMA: Schema = Schema::new(StateFile::Setup.version());
 
-const MISSING_SKILL: &str = "Update adds the zookeepr commands.";
-const MISSING_HOOK: &str = "Update adds coming back after a restart.";
+const MISSING_SKILL: &str = "It cannot use zookeepr commands yet.";
+const MISSING_HOOK: &str = "It does not come back after a restart yet.";
 const EDITED: &str = "Your edited skill stays as it is.";
 const KEPT: &str = "Another zookeepr on this system still uses it.";
 

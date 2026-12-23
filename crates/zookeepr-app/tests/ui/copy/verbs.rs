@@ -6,7 +6,7 @@ use super::*;
 /// the other verbs the app's actions use. A new verb is added here; a noun never is.
 const VERBS: [&str; 31] = [
     "Close", "Open", "New", "Create", "Edit", "Rename", "Move", "Remove", "Next", "Previous", "Add", "Search",
-    "Reload", "Restart", "Resume", "Start", "Quit", "Save", "Cancel", "Choose", "Hide", "Show", "Reset", "Install",
+    "Reload", "Restart", "Resume", "Start", "Quit", "Save", "Cancel", "Choose", "Hide", "Show", "Reset", "Set up",
     "Update", "Manage", "Filter", "Focus", "Toggle", "Zoom", "Scroll",
 ];
 

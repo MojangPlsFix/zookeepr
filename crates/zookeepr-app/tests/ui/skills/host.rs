@@ -184,7 +184,7 @@ impl Host {
                 };
                 self.answer(&env, &call, cx);
             }
-            Command::InstallAll => panic!("Install all is the root's (tests/ui/setup.rs)"),
+            Command::InstallAll => panic!("Set up all is the root's (tests/ui/setup.rs)"),
             Command::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command)),
             Command::Update(harnesses) => {
                 for (env, harness) in harnesses {

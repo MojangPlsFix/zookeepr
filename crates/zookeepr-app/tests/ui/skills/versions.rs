@@ -428,12 +428,29 @@ fn ac_panel_53_the_page_follows_an_update_from_elsewhere() {
     app.wait("the running update", |a| {
         claude(a).is_some_and(|row| row.progress == Some(Progress::Running))
     });
+    // The page looks again by itself; closed, nothing does.
+    assert!(app.read(|r, cx| r.follows_an_update(cx)));
+    app.driver.keys("escape");
+    let looks = |fake: &FakeHarness| {
+        let launches = fake.launches();
+        launches.iter().filter(|launch| launch["mode"] == "version").count()
+    };
+    let before = looks(&fake);
+    assert!(before > 0, "the looks are counted");
+    for _ in 0..5 {
+        app.driver.advance(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(looks(&fake), before, "no version is read with the page closed");
+    open_page(&mut app);
+    app.wait("the running update again", |a| a.read(|r, cx| r.follows_an_update(cx)));
     fake.ctl(updater).next();
     assert!(update.wait().expect("the CLI").success());
     app.wait("the new version", |a| {
         a.driver.advance(Duration::from_secs(1));
         claude(a).is_some_and(|row| row.progress.is_none() && row.version.as_deref() == Some("2.1.360"))
     });
+    assert!(!app.read(|r, cx| r.follows_an_update(cx)), "it ended");
 }
 
 #[test]
@@ -486,12 +503,12 @@ fn ac_panel_56_the_buttons_have_roles_and_names(cx: &mut gpui::TestAppContext) {
     names.sort();
     let want = [
         "Close",
-        "Install all",
+        "Set up all",
         "Update Claude Code in native to 2.1.360",
         "Update Claude Code in wsl:Ubuntu to 2.1.360",
         "Update all",
-        "Update skill and session hook of Claude Code in native",
-        "Update skill and session hook of Claude Code in wsl:Ubuntu",
+        "Update setup of Claude Code in native",
+        "Update setup of Claude Code in wsl:Ubuntu",
     ];
     let names: Vec<String> = names.into_iter().flatten().collect();
     assert_eq!(names, want);

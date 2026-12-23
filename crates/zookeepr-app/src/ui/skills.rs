@@ -1,5 +1,5 @@
 //! The Agents page (M3.U12, D47; `docs/mockups/skills-page.html`): a modal over the dimmed window with one section per
-//! environment and, for a connected one, a row for each harness found there; under them `Install all` and what it did,
+//! environment and, for a connected one, a row for each harness found there; under them `Set up all` and what it did,
 //! and `Update all`. In a narrow window a row's status and action go below its name.
 //!
 //! Paints a [`Page`] and decides nothing: which stops exist, what Enter on one asks for and how the answers merge
@@ -28,7 +28,7 @@ use crate::ui::{
     theme,
 };
 use crate::vm::harness_versions::{Progress, Shown};
-use crate::vm::setup::{INSTALL_ALL, RUNNING};
+use crate::vm::setup::{RUNNING, SET_UP_ALL};
 use crate::vm::skills::{
     ABOUT, Body, COPY, Command, NONE, Page, PageKey, Row, Section, Stop, TITLE, UPDATE, UPDATE_ALL, UPDATING, WAITING,
     status_label,
@@ -55,7 +55,8 @@ const HEADER_HEIGHT: f32 = 24.0;
 const ROW_GAP: f32 = 8.0;
 const COLUMN_GAP: f32 = 8.0;
 const STATUS_WIDTH: f32 = 136.0;
-const ACTION_WIDTH: f32 = 76.0;
+/// Fits the longest action, `Update setup`.
+const ACTION_WIDTH: f32 = 104.0;
 const ACTION_HEIGHT: f32 = 28.0;
 const NOTICE_HEIGHT: f32 = 24.0;
 const ICON_BOX: f32 = 14.0;
@@ -120,9 +121,22 @@ impl SkillsView {
         result
     }
 
-    /// `task` reads the versions of environment `env` later, while the page is open; it replaces the one before.
-    pub fn reread(&mut self, env: usize, task: Task<()>) {
-        self.rereads.insert(env, task);
+    /// `task` reads the versions of environment `env` later; it replaces the one before, and `None` ends it.
+    pub fn reread(&mut self, env: usize, task: Option<Task<()>>) {
+        match task {
+            Some(task) => self.rereads.insert(env, task),
+            None => self.rereads.remove(&env),
+        };
+    }
+
+    /// The page closes: it still slides out, but reads nothing more.
+    pub fn end_rereads(&mut self) {
+        self.rereads.clear();
+    }
+
+    /// Whether the versions of an environment are read again on their own, for tests.
+    pub fn rereads(&self) -> bool {
+        !self.rereads.is_empty()
     }
 
     /// A key from the root dispatcher (see [`PageKey::from_chord`]).
@@ -217,7 +231,7 @@ impl SkillsView {
             key: row.key.clone(),
         };
         let label = action.label();
-        let name = format!("{label} skill and session hook of {} in {}", row.name, section.label);
+        let name = action.name(&format!("{} in {}", row.name, section.label));
         self.button(stop, (label, name), (ACTION_WIDTH, row.busy || updating), window, cx)
     }
 
@@ -569,7 +583,7 @@ impl SkillsView {
         (list, focused)
     }
 
-    /// Under the sections: what the last "Install all" did, its button and `Update all`, each while there is something
+    /// Under the sections: what the last "Set up all" did, its button and `Update all`, each while there is something
     /// to do.
     fn footer(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let running = self.page.running();
@@ -586,7 +600,7 @@ impl SkillsView {
                 self.page.offers_updates(),
                 self.page.updates_run(),
             ),
-            (Stop::InstallAll, INSTALL_ALL, self.page.offers_all(), running),
+            (Stop::InstallAll, SET_UP_ALL, self.page.offers_all(), running),
         ] {
             if offered {
                 buttons.push(self.button(stop, (label, label.to_owned()), (ALL_WIDTH, busy), window, cx));

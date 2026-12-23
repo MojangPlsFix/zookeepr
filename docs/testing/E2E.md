@@ -695,13 +695,13 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 - **Setup:** a git repo project (for the inertness check) and fake `claude`, `codex` and `pi`; the app starts with no answer on record (`AppDriver::launch_unasked`; every other journey starts after a "Not now").
 - **Steps:**
   1. **Nothing written before the answer.** The question `Set up your agents?` shows. Add the project, create a worktree with an agent, restart the core: no file under `<h>/skills/`, no hook under `<h>/providers/` (AC-SKILL-11, AC-SKILL-23, AC-PANEL-48).
-  2. **Choose.** The page opens with one row per harness, none for omp, all Not installed (AC-SKILL-18, AC-SKILL-22, AC-PANEL-35).
-  3. **Install.** On `claude`: skill and session hook of that agent alone; Installed (AC-SKILL-13). `zookeepr skill install` changes nothing then.
-  4. **Update.** The skill of an earlier build reads Update available; Update makes it current (AC-SKILL-14).
-  5. **Install all, Remove.** Codex and Pi get theirs; removing Codex keeps the skill they share, removing Pi takes it (AC-SKILL-15, AC-SKILL-24, AC-PANEL-51).
-  6. **Modified by you.** Append a line: the row reads Modified by you, the CLI verbs exit 1 with `conflict`, Remove and Install take and bring the hook alone, and the file is byte-identical (AC-SKILL-16, AC-SKILL-17, AC-SKILL-26).
+  2. **Choose.** The page opens with one row per harness, none for omp, all Not set up (AC-SKILL-18, AC-SKILL-22, AC-PANEL-35).
+  3. **Set up.** On `claude`: skill and session hook of that agent alone; Set up (AC-SKILL-13). `zookeepr skill install` changes nothing then.
+  4. **Update setup.** The skill of an earlier build reads Setup outdated; Update setup makes it current (AC-SKILL-14).
+  5. **Set up all, Remove.** Codex and Pi get theirs; removing Codex keeps the skill they share, removing Pi takes it (AC-SKILL-15, AC-SKILL-24, AC-PANEL-51).
+  6. **Edited by you.** Append a line: the row reads Edited by you, the CLI verbs exit 1 with `conflict`, Remove and Set up take and bring the hook alone, and the file is byte-identical (AC-SKILL-16, AC-SKILL-17, AC-SKILL-26).
   7. **Next core.** After a core restart what was removed stays removed and nothing is asked (AC-SKILL-23, AC-SKILL-24).
-  8. **Unwritable root.** `chmod 500 <h>/skills/claude`: Install all fails only that agent, with the reason (AC-SKILL-21, AC-SKILL-27).
+  8. **Unwritable root.** `chmod 500 <h>/skills/claude`: Set up all fails only that agent, with the reason (AC-SKILL-21, AC-SKILL-27).
   9. **Repo untouched.** The repo's `tree_digest` is unchanged throughout (AC-SKILL-08).
 - **Per-environment homes:** E2E-20.
 - **ACs:** AC-SKILL-08, AC-SKILL-11, AC-SKILL-13, AC-SKILL-14, AC-SKILL-15, AC-SKILL-16, AC-SKILL-17, AC-SKILL-18, AC-SKILL-21, AC-SKILL-22, AC-SKILL-23, AC-SKILL-24, AC-SKILL-26, AC-SKILL-27, AC-PANEL-35, AC-PANEL-48, AC-PANEL-51.

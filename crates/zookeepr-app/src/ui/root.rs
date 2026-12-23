@@ -93,7 +93,7 @@ mod search;
 mod session;
 /// The settings page (AC-CONFIG-07).
 mod settings;
-/// The agents' setup: the question, the bar and "Install all" (User decisions 2026-12-22).
+/// The agents' setup: the question, the bar and "Set up all" (User decisions 2026-12-22).
 mod setup;
 /// The Agents page (M3.U12).
 mod skills;
@@ -437,7 +437,7 @@ pub struct RootView {
     errors: errors::Errors,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
-    /// The "Install all" that waits for its environments.
+    /// The "Set up all" that waits for its environments.
     setup_run: Option<crate::vm::setup::Run>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,

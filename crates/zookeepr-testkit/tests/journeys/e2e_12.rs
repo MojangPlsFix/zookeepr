@@ -1,6 +1,6 @@
 //! E2E-12 · Agents page through the real app (`AppDriver`): nothing written before the question is answered, `Choose`
 //! to the page, one setup per agent installed, updated and removed there, the skill Codex and Pi share, a skill the
-//! user edited never touched, "Install all", an unwritable root failing only its agent, and the repository untouched
+//! user edited never touched, "Set up all", an unwritable root failing only its agent, and the repository untouched
 //! throughout.
 
 use std::path::{Path, PathBuf};
@@ -96,21 +96,21 @@ zk_journey! {
 
         // From here on (the setup steps) the repository and its worktree change no more.
         let repo_before = tree_digest(&repo.root);
-        j.step("Choose opens the page: a row per harness found, none for omp, all Not installed", &[
+        j.step("Choose opens the page: a row per harness found, none for omp, all Not set up", &[
             "AC-SKILL-18", "AC-SKILL-22", "AC-PANEL-35", "AC-PANEL-48",
         ], || {
             app.wait(json!({"path": "$.dialog.title", "eq": "Set up your agents?"}));
             app.click("dialog.btn:alternate");
             for harness in ["claude", "codex", "pi"] {
-                let r = row(&mut app, harness, "Not installed");
-                assert_eq!(r["action"], "Install", "{r}");
+                let r = row(&mut app, harness, "Not set up");
+                assert_eq!(r["action"], "Set up", "{r}");
             }
             assert_eq!(app.query()["skills"][0]["rows"].as_array().map(Vec::len), Some(3));
         });
 
         j.step("Install writes an agent's skill and session hook, and only its own", &["AC-SKILL-13", "AC-SKILL-22"], || {
             act(&mut app, "claude");
-            assert_eq!(row(&mut app, "claude", "Installed")["action"], "Remove");
+            assert_eq!(row(&mut app, "claude", "Set up")["action"], "Remove");
             assert!(stub(&inst, "claude").is_file() && names_hook(&settings));
             assert!(!stub(&inst, "agents").exists() && !codex_hook.exists());
             let text = std::fs::read_to_string(stub(&inst, "claude")).must("SKILL.md");
@@ -119,26 +119,26 @@ zk_journey! {
             assert_eq!(std::fs::read_to_string(stub(&inst, "claude")).must("SKILL.md"), text, "unchanged");
         });
 
-        j.step("an earlier build's skill reads Update available; Update makes it current", &["AC-SKILL-14"], || {
+        j.step("an earlier build's skill reads Setup outdated; Update setup makes it current", &["AC-SKILL-14"], || {
             std::fs::write(stub(&inst, "claude"), sealed(EARLIER)).must("write the earlier stub");
             reopen(&mut app);
-            assert_eq!(row(&mut app, "claude", "Update available")["action"], "Update");
+            assert_eq!(row(&mut app, "claude", "Setup outdated")["action"], "Update setup");
             act(&mut app, "claude");
-            row(&mut app, "claude", "Installed");
+            row(&mut app, "claude", "Set up");
         });
 
-        j.step("Install all, then Remove: the shared skill goes with the last agent that uses it", &[
+        j.step("Set up all, then Remove: the shared skill goes with the last agent that uses it", &[
             "AC-SKILL-15", "AC-SKILL-24", "AC-PANEL-51",
         ], || {
             app.click("skills.install_all");
             for harness in ["codex", "pi"] {
-                row(&mut app, harness, "Installed");
+                row(&mut app, harness, "Set up");
             }
             act(&mut app, "codex");
-            row(&mut app, "codex", "Not installed");
+            row(&mut app, "codex", "Not set up");
             assert!(stub(&inst, "agents").is_file() && !names_hook(&codex_hook));
             act(&mut app, "pi");
-            row(&mut app, "pi", "Not installed");
+            row(&mut app, "pi", "Not set up");
             assert!(!stub(&inst, "agents").exists() && stub(&inst, "claude").is_file());
         });
 
@@ -149,13 +149,13 @@ zk_journey! {
             let mine = format!("{}mine\n", std::fs::read_to_string(&file).must("SKILL.md"));
             std::fs::write(&file, &mine).must("edit SKILL.md");
             reopen(&mut app);
-            assert_eq!(row(&mut app, "claude", "Modified by you")["action"], "Remove");
+            assert_eq!(row(&mut app, "claude", "Edited by you")["action"], "Remove");
             for verb in ["install", "remove"] {
                 inst.cli().args(["skill", verb, "--target", "claude"]).run().assert_err("conflict");
             }
             act(&mut app, "claude");
             wait_for("the hook gone", PATIENCE, || (!names_hook(&settings)).then_some(()));
-            wait_for("its Install", PATIENCE, || (row(&mut app, "claude", "Modified by you")["action"] == "Install").then_some(()));
+            wait_for("its Set up", PATIENCE, || (row(&mut app, "claude", "Edited by you")["action"] == "Set up").then_some(()));
             act(&mut app, "claude");
             wait_for("the hook back", PATIENCE, || names_hook(&settings).then_some(()));
             assert_eq!(std::fs::read_to_string(&file).must("SKILL.md"), mine, "byte-identical");
@@ -166,8 +166,8 @@ zk_journey! {
             ok(&inst, &["core", "restart"]);
             connected(&mut app);
             app.action("skills.open");
-            row(&mut app, "codex", "Not installed");
-            row(&mut app, "pi", "Not installed");
+            row(&mut app, "codex", "Not set up");
+            row(&mut app, "pi", "Not set up");
             assert!(!stub(&inst, "agents").exists() && !names_hook(&codex_hook));
             assert_eq!(app.query()["dialog"], Value::Null);
         });
@@ -179,8 +179,8 @@ zk_journey! {
             std::fs::remove_dir_all(root.join("zookeepr")).must("remove the edited skill");
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).must("chmod 500");
             app.click("skills.install_all");
-            let failed = row(&mut app, "claude", "Failed");
-            row(&mut app, "codex", "Installed");
+            let failed = row(&mut app, "claude", "Setup failed");
+            row(&mut app, "codex", "Set up");
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).must("chmod 700");
             assert!(failed["note"].as_str().is_some_and(|note| !note.is_empty()), "{failed}");
             assert!(stub(&inst, "agents").exists(), "the agents root is still written");
