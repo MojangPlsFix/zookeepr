@@ -90,7 +90,7 @@ fn an_answered_question_is_not_asked_again() {
         let dialog = question(&[env("native", "Linux", EnvState::Connected, sessions)]);
         dialog.map(|dialog| dialog.body.lines().skip(1).collect::<Vec<_>>().join("+"))
     };
-    let mut alone = told(std::slice::from_ref(&claude));
+    let mut alone = told(&[one("claude", "asking", 3)]);
     alone.answered(&[of("claude", 6)]);
     alone.told(&[one("claude", "asking", 2)]);
     assert!(!alone.asks(), "still on its way");
