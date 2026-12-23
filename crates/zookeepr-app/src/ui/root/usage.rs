@@ -178,7 +178,7 @@ impl RootView {
 }
 
 /// `[usage] show_remaining`.
-fn show_remaining(cx: &gpui::App) -> bool {
+pub(super) fn show_remaining(cx: &gpui::App) -> bool {
     cx.try_global::<AppConfig>()
         .is_some_and(|c| c.config().usage.show_remaining)
 }

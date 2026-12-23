@@ -348,3 +348,52 @@ fn ac_state_27_news_open_once_without_taking_the_focus() {
         },
     );
 }
+
+/// AC-TRAY-30: the tray menu has the newer version, and its row opens the card, at once or in the window it opens; it asks
+/// before it updates, as the notification does.
+#[test]
+fn ac_tray_30_the_update_row_opens_the_card() {
+    case(
+        "ac_tray_30_the_update_row_opens_the_card",
+        Some("AC-TRAY-30"),
+        "s-update",
+        "interact",
+        || {
+            let (mut d, _script) = notice(offer(), None, true);
+            let (root, window) = (root_of(&mut d), d.window);
+            let label = copy("tray_update").replace("{version}", NEWER);
+            let row = |d: &mut Driver| {
+                d.cx.update(|cx| {
+                    let rows = &root.read(cx).tray_view().rows;
+                    rows.iter().find(|row| row.text == label).map(|row| row.id)
+                })
+            };
+            until(&mut d, "the row", |d| row(d).is_some());
+            let id = row(&mut d).expect("the row");
+            let errand = |d: &mut Driver| {
+                d.cx.update(|cx| {
+                    let root = root.read(cx);
+                    root.tray_errand(root.tray_action(id).expect("an action"), cx)
+                        .expect("an errand")
+                })
+            };
+            assert!(!card_open(&mut d));
+            let now = errand(&mut d);
+            d.cx.update_window(window, |_, window, cx| {
+                root.update(cx, |r, cx| r.run_errand(now, window, cx))
+            })
+            .expect("window");
+            assert!(card_open(&mut d));
+
+            d.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+            assert!(!card_open(&mut d));
+            let later = errand(&mut d);
+            d.cx.update(|cx| root.update(cx, |r, _| r.queue_errand(Some(later))));
+            d.cx.update_window(window, |_, window, cx| {
+                root.update(cx, |r, cx| r.attach_window(window, cx))
+            })
+            .expect("window");
+            assert!(card_open(&mut d));
+        },
+    );
+}

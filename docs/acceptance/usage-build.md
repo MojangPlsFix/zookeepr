@@ -1245,7 +1245,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Toast and hicolor.** The toast PNG comes from `zookeepr-tray.svg`. The hicolor PNGs come from the "On the terminal" mark.
   - **Monochrome.** Every pixel of every asset has R = G = B.
 - **Verify:** integration
-- **Test:** `justfile::icons-check`; `crates/zookeepr-app/src/vm/tray_assets_tests.rs::ac_tray_11_ico_and_hicolor_sizes`; `crates/zookeepr-app/src/vm/tray_assets_tests.rs::ac_tray_26_assets_come_from_the_right_mark`; `.github/workflows/ci.yml::deny/icons-check` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `justfile::icons-check`; `crates/zookeepr-app/src/vm/tray/assets_tests.rs::ac_tray_11_ico_and_hicolor_sizes`; `crates/zookeepr-app/src/vm/tray/assets_tests.rs::ac_tray_26_assets_come_from_the_right_mark`; `.github/workflows/ci.yml::deny/icons-check` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D28a; PLAN §Logo; M5.B5
 - **Milestone:** M5
 

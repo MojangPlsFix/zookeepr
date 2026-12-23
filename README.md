@@ -220,11 +220,13 @@ The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`
 |---|---|---|---|
 | Close the window (✕, `Alt+F4`) | closes | stays in the tray | keep running |
 | Tray › **Open zookeepr**, or start the app again | opens | — | as they were |
-| Tray › **Quit** | closes | exits | keep running; they are there next time |
+| Tray › **Quit (terminals keep running)** | closes | exits | keep running; they are there next time |
 | Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; **not** resumed next time |
 | No tray on this system, and you close the window | closes | exits | keep running |
 
 Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
+
+The tray menu also names the agents that need you, longest waiting first; a click opens that tab. Below them are the counts of the others and each provider's tightest usage limit. The tray icon has a dot while an agent waits for you.
 
 ## Auto-resume
 

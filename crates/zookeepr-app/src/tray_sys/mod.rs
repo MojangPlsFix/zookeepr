@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::vm::close::{TrayCommand, TrayHost};
 use crate::vm::dev_mark::DevMark;
+use crate::vm::tray::menu::View;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -21,8 +22,10 @@ pub mod windows;
 /// What the tray reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
-    /// A menu item, or the icon's activation (Open).
+    /// The icon's activation (Open).
     Command(TrayCommand),
+    /// A click on the menu row with this id (`vm::tray::menu`).
+    Menu(i32),
     /// The tray host appeared or went away.
     Host(TrayHost),
     /// The user clicked the OS notification with this id (`notify_sys`, M3.U9).
@@ -32,7 +35,13 @@ pub enum TrayEvent {
 /// Receives [`TrayEvent`]s on the tray's own thread.
 pub type Sink = Arc<dyn Fn(TrayEvent) + Send + Sync>;
 
-/// A shown tray icon; dropping it removes the icon.
+/// A shown tray icon; dropping it removes the icon. It starts with the menu of an app that knows nothing yet
+/// (`Menu::default`).
+pub trait Icon {
+    /// The icon, its tooltip and its menu say `view` from now on. What `view` leaves as it is costs nothing.
+    fn show(&self, view: &View);
+}
+
 #[cfg(target_os = "linux")]
 pub type Handle = linux::Tray;
 #[cfg(windows)]
@@ -41,10 +50,7 @@ pub type Handle = windows::Tray;
 /// Shows the tray icon. `Ok(None)`: no tray host (a bare Linux window manager); the app then quits on close.
 #[cfg(target_os = "linux")]
 pub fn start(mark: DevMark, sink: Sink) -> Result<Option<Handle>, String> {
-    use crate::vm::tray::{Variant, argb, icon_grid};
-    let grid = icon_grid(mark)?;
-    // SNI hosts draw on the panel, which GNOME, KDE and most bars keep dark.
-    linux::start(None, argb(&grid, Variant::White), mark.tray_title(), sink)
+    linux::start(None, mark, sink)
 }
 
 /// Shows the tray icon. The Windows notification area always exists.
