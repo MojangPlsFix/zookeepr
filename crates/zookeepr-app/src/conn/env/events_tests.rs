@@ -181,6 +181,7 @@ fn events_update_tabs_projects_and_banners() {
         resuming: Vec::new(),
         persistence: Persistence::Degraded,
         warnings: Vec::new(),
+        updates: Vec::new(),
     };
     c.on_item(link, event(EventBody::Core(core)), 6);
     assert_eq!(c.state.banner(6, "Linux").map(|b| b.key()), Some("degraded"));
@@ -403,6 +404,7 @@ fn what_arrives_equal_updates_nothing() {
             resuming: resuming.iter().map(|id| id.parse().unwrap()).collect(),
             persistence: Persistence::Durable,
             warnings: Vec::new(),
+            updates: Vec::new(),
         }))
     };
     assert_eq!(c.on_item(link, core(false, &[]), 20), []);

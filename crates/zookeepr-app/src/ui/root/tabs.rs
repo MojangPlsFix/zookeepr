@@ -350,7 +350,11 @@ impl RootView {
                     view.update(cx, |v, cx| v.paste_confirmed(text, cx));
                 }
             }
-            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) | Action::Agents(_) => {}
+            Action::RemoveWorktree(_)
+            | Action::RemoveProject { .. }
+            | Action::HideWorktree(_)
+            | Action::Agents(_)
+            | Action::UpdateFirst { .. } => {}
         }
     }
 
@@ -380,6 +384,7 @@ impl RootView {
             this.restore_invoker(window, cx);
             match action {
                 Some(Action::Agents(reply)) => this.setup_reply(reply, Plan::All, window, cx),
+                Some(Action::UpdateFirst { update, named }) => this.update_first(update, named),
                 Some(action) => this.perform(action, &env, cx),
                 None => {}
             }

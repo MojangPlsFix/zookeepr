@@ -221,8 +221,8 @@ impl Host {
             }
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
-            // This harness opens no paste confirmation.
-            Action::RemoveProject { .. } | Action::Paste { .. } | Action::Agents(_) => {}
+            // This harness opens none of these.
+            Action::RemoveProject { .. } | Action::Paste { .. } | Action::Agents(_) | Action::UpdateFirst { .. } => {}
         }
     }
 

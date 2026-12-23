@@ -45,6 +45,7 @@ pub mod scrollbar;
 pub mod search;
 pub mod sections;
 pub mod session;
+pub mod session_updates;
 pub mod settings;
 pub mod setup;
 pub mod skills;

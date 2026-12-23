@@ -194,6 +194,11 @@ pub const SECTIONS: [Section; 6] = [
                 "Look for new agent versions",
                 "Asks the makers of your agents, at most once a day, whether a newer version exists.",
             ),
+            entry(
+                "agents.update_before_resume",
+                "Update before resuming",
+                "When agents come back after a restart and a newer version of them is known.",
+            ),
         ],
     },
     Section {

@@ -112,6 +112,8 @@ mod tray;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
 mod tree;
+/// `Update agents before they resume?` (User decisions 2026-12-22).
+mod update_first;
 /// The app's own update (D55): the check, the notice and "Update now".
 mod updates;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
@@ -452,6 +454,8 @@ pub struct RootView {
     settings_category: Option<&'static str>,
     /// The "Set up all" that waits for its environments.
     setup_run: Option<crate::vm::setup::Run>,
+    /// Since when `Update agents before they resume?` is due, and whether a timer asks it.
+    update_first: Option<(u64, bool)>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
     /// Where the rows of the open search go.

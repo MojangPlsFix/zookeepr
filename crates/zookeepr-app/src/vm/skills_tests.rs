@@ -756,7 +756,15 @@ fn copy_matches_the_ui_spec() {
     assert_eq!(names, want);
     assert_eq!(
         list("skills_updates"),
-        [super::UPDATE, WAITING, UPDATING, COPY, UPDATE_ALL]
+        [
+            super::UPDATE,
+            WAITING,
+            UPDATING,
+            COPY,
+            UPDATE_ALL,
+            UPDATE_SESSIONS,
+            CANCEL
+        ]
     );
     let text = |key: &str| copy[key].as_str().unwrap_or_else(|| panic!("copy.{key}")).to_owned();
     assert_eq!(

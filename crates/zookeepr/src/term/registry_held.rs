@@ -97,6 +97,7 @@ impl Terminals {
             exit: None,
             state: None,
             removed: false,
+            suspended: false,
             flush: None,
             status: rec.status.clone(),
             marks: Marks {

@@ -170,7 +170,11 @@ impl RootView {
                 return;
             }
             Action::HideWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
-            Action::CloseTab { .. } | Action::QuitAndStop | Action::Paste { .. } | Action::Agents(_) => return,
+            Action::CloseTab { .. }
+            | Action::QuitAndStop
+            | Action::Paste { .. }
+            | Action::Agents(_)
+            | Action::UpdateFirst { .. } => return,
         };
         if selected {
             self.notice = Some(notice);

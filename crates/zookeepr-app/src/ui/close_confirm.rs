@@ -83,6 +83,12 @@ impl ConfirmView {
         &self.dialog
     }
 
+    /// The question is about `dialog` now, with the same buttons: the focus stays.
+    pub fn update_dialog(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        self.dialog = dialog;
+        cx.notify();
+    }
+
     pub fn state(&self) -> DialogState {
         self.state
     }

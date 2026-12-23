@@ -145,10 +145,10 @@ fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: P
 }
 
 /// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler, and the
-/// transport to the harnesses' version check, which keeps its answers in `agent-versions.json`. In a
+/// transport to the harnesses' version check, which has read its last answers before the resume was planned. In a
 /// `test-hooks` build an isolated instance with a `<h>/test/http.json` script uses the fixture transport instead,
 /// which reaches no network, so its providers are registered whatever `ZOOKEEPR_ALLOW_NETWORK` says.
-fn register_network(server: &Server, layout: &Layout, env: &store::Env) {
+fn register_network(server: &Server, layout: &Layout) {
     let mut plan = crate::usage::wire::Plan::of(
         layout,
         std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
@@ -162,10 +162,7 @@ fn register_network(server: &Server, layout: &Layout, env: &store::Env) {
         None => Arc::new(crate::usage::UreqTransport::new()),
     };
     server.register_usage(crate::usage::wire::providers(&plan, &transport));
-    let answers = layout.state.join("agent-versions.json");
-    server
-        .updates()
-        .attach(env, &answers, plan.network.then_some(transport));
+    server.updates().connect(plan.network.then_some(transport));
 }
 
 /// The usage fixture transport of an isolated instance whose home holds the script.
@@ -288,6 +285,8 @@ fn keeper_shell(layout: &Layout, info: &DaemonInfo, probe: &Probe, now: u64) -> 
 struct RealStart {
     env: store::Env,
     workspace: PathBuf,
+    /// `agent-versions.json`.
+    versions: PathBuf,
     core_path: PathBuf,
     core_writer: Arc<Writer>,
     /// The committed `core.json`, from bind on.
@@ -428,6 +427,8 @@ impl StartIo for RealStart {
             }
         }
         self.holders.finish_adoption();
+        // What is outdated, and an updater that still runs, decide what resumes.
+        server.updates().open(&self.env, &self.versions);
         // Before anything resumes: the launch files no adopted shell still needs go.
         server.terminals().sweep_launches();
         server.resume_start(safe_mode);
@@ -587,6 +588,8 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
     info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
+    info.features
+        .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());
     info.features.push(zookeepr_proto::setup::SETUP_STATUS.to_owned());
     if wsl_distro(&info.env).is_some() {
         info.env.automount_root = Some(probe.automount_root.clone());
@@ -604,6 +607,7 @@ fn serve() -> i32 {
     let mut io = RealStart {
         env,
         workspace: workspace_json(&layout),
+        versions: layout.state.join("agent-versions.json"),
         core_path,
         core_writer: Arc::clone(&core_writer),
         core_file: None,
@@ -631,7 +635,7 @@ fn serve() -> i32 {
     let server = started.bound;
     attach_usage(&server, &io.env, usage_json(&layout), layout.providers.claude.clone());
     server.tell_errors();
-    register_network(&server, &layout, &io.env);
+    register_network(&server, &layout);
     tracing::info!(
         pid = started.core.pid,
         class = ?started.class,

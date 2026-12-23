@@ -59,6 +59,11 @@ pub enum Action {
     Paste { terminal: String, text: String },
     /// The answer to `Set up your agents?`, for every connected environment (`vm/setup.rs`).
     Agents(crate::vm::setup::Reply),
+    /// The answer to `Update agents before they resume?`, for the harnesses it `named` (`vm/session_updates.rs`).
+    UpdateFirst {
+        update: bool,
+        named: crate::vm::session_updates::Named,
+    },
 }
 
 /// A second destructive action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`).
@@ -80,7 +85,8 @@ pub struct Dialog {
     /// The other action, when the dialog offers one.
     pub alternate: Option<Box<Alternate>>,
     /// A question rather than a destructive confirmation: its left button says this in place of `Cancel` and runs it, as
-    /// Escape and the scrim do, its confirm button is not red, and the focus starts on the alternate action.
+    /// Escape and the scrim do, its confirm button is not red, and the focus starts on the alternate action, or without one
+    /// on this.
     pub decline: Option<Box<Alternate>>,
     /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
     pub option: Option<String>,
@@ -110,7 +116,7 @@ impl Dialog {
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
-            Action::QuitAndStop | Action::Agents(_) => Subject::App,
+            Action::QuitAndStop | Action::Agents(_) | Action::UpdateFirst { .. } => Subject::App,
         }
     }
 }
@@ -121,7 +127,7 @@ pub enum Subject<'a> {
     Tab(&'a str),
     Worktree(&'a str),
     Project(&'a str),
-    /// Every environment (`Quit and stop all terminals`, `Set up your agents?`): never gone.
+    /// Every environment (`Quit and stop all terminals`, the questions about agents): never gone.
     App,
 }
 
@@ -336,7 +342,7 @@ impl DialogState {
     /// The state of `dialog`: three buttons when it has an alternate action.
     pub fn of(dialog: &Dialog) -> Self {
         DialogState {
-            focus: if dialog.decline.is_some() {
+            focus: if dialog.decline.is_some() && dialog.alternate.is_some() {
                 Button::Alternate
             } else {
                 Button::Cancel

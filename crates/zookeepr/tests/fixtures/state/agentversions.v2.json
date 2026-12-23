@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "checks": [
+    {
+      "harness": "claude",
+      "source": "https://downloads.claude.ai/claude-code-releases/latest",
+      "latest": "2.1.355",
+      "at_ms": 1797930000000,
+      "tried_ms": 1797930000000,
+      "installed": "2.1.350"
+    },
+    {
+      "harness": "omp",
+      "source": "https://registry.npmjs.org/-/package/@oh-my-pi/pi-coding-agent/dist-tags#latest",
+      "at_ms": 0,
+      "tried_ms": 1797930000000
+    }
+  ],
+  "updaters": [
+    {
+      "harness": "claude",
+      "pid": 4242,
+      "start": 987654,
+      "boot": "b7e0d1f2-0000-4000-8000-000000000001",
+      "until_ms": 1797930600000
+    }
+  ]
+}

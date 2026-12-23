@@ -623,7 +623,7 @@ criteria and mockup with it.
 
 ### Alpha 4: update agents before their sessions come back
 
-- [ ] **Ask before the restore** (user; amends D41). After a restart of the PC no agent runs, which is the safe moment to
+- [x] **Ask before the restore** (user; amends D41). After a restart of the PC no agent runs, which is the safe moment to
   update. When lost agent sessions are about to resume and a stored check says their harness has a newer version, the
   app asks once per start: **Update and resume** or **Resume without updating**, with the harnesses, versions and
   environments. Then the sessions come back as today.
@@ -634,7 +634,7 @@ criteria and mockup with it.
   - No app attached: nothing to ask, resume without updating. A core that dies while asking or updating asks again or
     resumes, and never loses or doubles a session.
   - A setting: ask (default), always update, never.
-- [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
+- [x] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
   them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
 
 - [x] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
