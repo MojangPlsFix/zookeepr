@@ -333,6 +333,24 @@ fn adding_a_project_on_a_windows_drive_in_a_distro_brings_the_drvfs_notice() {
     assert_eq!(notice(&mut c, "native", "C:\\src\\app", "git"), None);
 }
 
+/// The tabs are the core's own from its list until the link ends; what else it tells before leaves the cached ones old.
+#[test]
+fn the_terminals_are_live_once_listed_on_the_current_link() {
+    let (mut c, _rx, link) = conn();
+    let cached = serde_json::from_value(info("t_1")).expect("tab");
+    c.seed(Vec::new(), Vec::new(), vec![cached]);
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 1);
+    c.on_item(link, ok(5, json!([])), 1);
+    c.on_item(link, ok(6, json!([])), 1);
+    assert!(!c.terminals_live(), "only the projects are listed");
+    c.on_item(link, ok(4, json!([info("t_1")])), 1);
+    assert!(c.terminals_live());
+    c.on_item(link, Item::Ended("gone".into()), 2);
+    assert!(!c.terminals_live());
+    assert_eq!(c.terminals.len(), 1, "kept as the cache");
+}
+
 /// Records that arrive equal, and a status or banner told again, change nothing: no update, so nothing is rebuilt or
 /// drawn for them.
 #[test]

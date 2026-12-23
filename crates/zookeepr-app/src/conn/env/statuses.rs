@@ -3,13 +3,12 @@
 use zookeepr_proto::model::StatusView;
 
 use super::{EnvConn, Update};
-use crate::vm::conn_state::Phase;
 
 impl EnvConn {
-    /// Whether the tabs and their statuses are what the core says now: it is connected and listed them. Its projects say
-    /// nothing about that: they come in a list of their own.
+    /// Whether the tabs and their statuses are what the core says now: it listed them on the current link. Its projects
+    /// say nothing about that: they come in a list of their own.
     pub fn terminals_live(&self) -> bool {
-        self.terminals_listed && self.state.phase() == Phase::Connected
+        self.terminals_listed
     }
 
     /// The held statuses whose window ended by `now` (after an [`Update::StatusDue`]): the terminals' glyphs change.
