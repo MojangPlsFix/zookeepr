@@ -94,6 +94,9 @@ Unpack $nupkg "${cpSha}:${cpDllSha}:${cpConSha}" 'conpty\x64\OpenConsole.exe' {
     New-Item -ItemType Directory -Force (Join-Path $dest 'x64') | Out-Null
     Copy-Item -Force $dll (Join-Path $dest 'conpty.dll')
     Copy-Item -Force $con (Join-Path $dest 'x64\OpenConsole.exe')
+    # The nupkg's own dates are older than an existing build, whose `rerun-if-changed` (crates/zookeepr/build.rs) would
+    # then keep the previous version's files beside the binaries.
+    foreach ($f in 'conpty.dll', 'x64\OpenConsole.exe') { (Get-Item (Join-Path $dest $f)).LastWriteTime = Get-Date }
     Remove-Item -Recurse -Force $work
 }
 

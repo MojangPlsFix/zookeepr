@@ -44,7 +44,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.24.260710001** (Herdr's tested pin), confirmed by S4: OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". Newer upgrade candidates that also pass the same gate: 1.24.261001001 and 1.25.261109001 (not needed; the pin stays). See `docs/spikes/c-conpty.md`. |
+| D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.25.261221001** (since 2026-12-23, [below](#agent-decision-2026-12-23-conpty-125); before it 1.24.260710001, Herdr's tested pin, confirmed by S4): OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". See `docs/spikes/c-conpty.md`. |
 | D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a cwd prompt for cmd. Existing prompt hooks are preserved. |
 | D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
 | D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off, no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
@@ -1516,3 +1516,23 @@ settings now?").
 
 **A line between the usage and the buttons below it** (user, 2026-12-23): the usage tells something, the gear, the update and
 the errors are pressed. It stands in the space that was there, so nothing moves.
+
+## Agent decision (2026-12-23): ConPTY 1.25
+
+(user, 2026-12-23: newer versions of the libraries; the rest agent, 2026-12-23. Amends D20.)
+
+- **1.25.261221001 of Windows Terminal v1.25.3551.0 replaces 1.24.260710001.** 1.25.261218001, three days older and still
+  the newest on nuget.org, is not taken: its Terminal release was withdrawn from the Store for its AVX instructions.
+- **Checked against a second source.** The nupkg has the hash GitHub's release API states, `OpenConsole.exe` is
+  byte-identical to the one in the release's Terminal zip, and both files carry a valid Microsoft signature. The licence texts
+  are the same.
+- **What changes for a terminal**: the console host asks for the cursor's real place after a resize and after a sequence it
+  does not know, so programs using the console API (PowerShell) no longer draw at an old one; the start does not wait for the DA1
+  answer; scrolling through the console API and newlines after LNM are translated correctly; a wide character at a narrow edge no
+  longer hangs the host. Flags stay 0. Kitty keyboard sequences are not translated by the host under ConPTY.
+- **What it costs**: PowerShell waits for one more answer of the core per line that holds an unknown sequence such as OSC 7501
+  (about 0.1 ms). A core that does not answer delays that line by up to 0.5 s.
+- Every native suite passes on both, and start, echo, memory and throughput are the same (`docs/spikes/c-conpty.md`,
+  "1.24 against 1.25").
+- **A new pin reaches an existing Windows build.** `ci/fetch.ps1` kept the dates of the nupkg, older than the last build, so cargo
+  left the previous host beside the binaries and tests ran on it. The unpacked files now get the current date.

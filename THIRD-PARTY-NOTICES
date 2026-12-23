@@ -22,7 +22,7 @@ libghostty-vt 1.1.0 (MIT): licenses/libghostty-vt-MIT.txt
   - wuffs 0.4.0-alpha.10 (Apache-2.0 OR MIT): licenses/libghostty-vt-deps/wuffs-Apache-2.0.txt,
     licenses/libghostty-vt-deps/wuffs-MIT.txt
 
-Microsoft.Windows.Console.ConPTY 1.24.260710001 (MIT), Windows only (conpty.dll and OpenConsole.exe):
+Microsoft.Windows.Console.ConPTY 1.25.261221001 (MIT), Windows only (conpty.dll and OpenConsole.exe):
   licenses/ConPTY-MIT.txt, licenses/ConPTY-NOTICE.md (the third-party notices of the Windows Terminal repository that
   OpenConsole is built from)
 
