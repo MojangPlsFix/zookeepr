@@ -79,7 +79,7 @@ fn the_question_names_harnesses_versions_and_environments() {
 #[test]
 fn an_answered_question_is_not_asked_again() {
     let (claude, pi) = (one("claude", "asking", 3), one("pi", "asking", 1));
-    let mut sessions = told(&[claude.clone(), pi.clone()]);
+    let mut sessions = told(&[claude, pi.clone()]);
     sessions.answered(&["claude".to_owned()]);
     let asked = |sessions: &SessionUpdates| {
         let dialog = question(&[env("native", "Linux", EnvState::Connected, sessions)]);
