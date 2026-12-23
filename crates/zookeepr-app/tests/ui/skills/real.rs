@@ -102,14 +102,15 @@ fn ac_panel_34_real_root_from_the_settings_page() {
         || {
             let mut d = Scenario::new("s-rail-settings").open();
             assert!(page_of(&mut d).is_none());
-            d.click("settings.link:skills.open");
+            d.click("settings.category:Agents");
+            d.click("settings.control:skills.open");
             let page = settled_page(&mut d);
             assert_eq!(page.sections()[0].env, "native");
             assert!(d.capture().has_id("skills.page"));
             d.keys("escape");
             assert!(page_of(&mut d).is_none());
-            // The invoker (AC-TERM-08): the link on the settings page, which is still open.
-            assert_eq!(d.capture().focus(), Some("settings.link:skills.open"));
+            // The invoker (AC-TERM-08): the button on the settings page, which is still open.
+            assert_eq!(d.capture().focus(), Some("settings.control:skills.open"));
         },
     );
 }

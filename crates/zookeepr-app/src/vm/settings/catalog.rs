@@ -1,5 +1,5 @@
-//! What the settings page says about each key of `config.toml`, in page order. A key without an entry here fails
-//! `fast_settings` (AC-CONFIG-07).
+//! The settings page's categories: what it says about each key of `config.toml` and about the actions that belong
+//! beside them, in page order. A key without an entry here fails `fast_settings` (AC-CONFIG-07).
 
 /// When a change of a key shows, where that is not at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,39 +29,53 @@ pub struct Entry {
     pub from: From,
 }
 
-const fn entry(path: &'static str, title: &'static str, about: &'static str) -> Entry {
-    Entry {
-        path,
-        title,
-        about,
-        from: From::Now,
-    }
+/// A row that runs an action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub about: &'static str,
+    /// The button's text.
+    pub button: &'static str,
+    /// The button's accessible name.
+    pub name: &'static str,
 }
 
-const fn later(from: From, path: &'static str, title: &'static str, about: &'static str) -> Entry {
-    Entry {
+/// What a category lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Key(Entry),
+    Action(Action),
+}
+
+const fn entry(path: &'static str, title: &'static str, about: &'static str) -> Item {
+    later(From::Now, path, title, about)
+}
+
+const fn later(from: From, path: &'static str, title: &'static str, about: &'static str) -> Item {
+    Item::Key(Entry {
         path,
         title,
         about,
         from,
-    }
+    })
 }
 
-/// A section of the page.
+/// A category of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Section {
     pub title: &'static str,
-    pub entries: &'static [Entry],
+    pub items: &'static [Item],
 }
 
-/// The section of the shortcuts, which follows [`SECTIONS`].
+/// The category of the shortcuts, which follows [`SECTIONS`].
 pub const SHORTCUTS: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ABOUT: &str = "Choose a shortcut, then press the new keys. Escape cancels.";
 
 pub const SECTIONS: [Section; 6] = [
     Section {
         title: "General",
-        entries: &[
+        items: &[
             entry(
                 "app.start_at_login",
                 "Start at login",
@@ -82,11 +96,18 @@ pub const SECTIONS: [Section; 6] = [
                 "Check for updates",
                 "Asks GitHub for a newer zookeepr at the start and once a day.",
             ),
+            Item::Action(Action {
+                id: "config.open",
+                title: "Config file",
+                about: "Every setting is a line in config.toml, which you can also edit by hand.",
+                button: "Open",
+                name: "Open config file",
+            }),
         ],
     },
     Section {
         title: "Terminal",
-        entries: &[
+        items: &[
             entry(
                 "terminal.font_size",
                 "Font size",
@@ -131,7 +152,7 @@ pub const SECTIONS: [Section; 6] = [
     },
     Section {
         title: "Environments",
-        entries: &[entry(
+        items: &[entry(
             "environments.hidden",
             "Environments in the rail",
             "The WSL distros the rail shows.",
@@ -139,7 +160,14 @@ pub const SECTIONS: [Section; 6] = [
     },
     Section {
         title: "Agents",
-        entries: &[
+        items: &[
+            Item::Action(Action {
+                id: "skills.open",
+                title: "Agents page",
+                about: "Set up your agents and update them.",
+                button: "Open",
+                name: "Open Agents page",
+            }),
             entry(
                 "resume.enabled",
                 "Resume agents",
@@ -170,7 +198,7 @@ pub const SECTIONS: [Section; 6] = [
     },
     Section {
         title: "Usage",
-        entries: &[
+        items: &[
             entry(
                 "usage.show_remaining",
                 "Show what is left",
@@ -202,10 +230,26 @@ pub const SECTIONS: [Section; 6] = [
     },
     Section {
         title: "Log",
-        entries: &[entry(
-            "log.level",
-            "Log detail",
-            "How much the app writes to app.log. ZOOKEEPR_LOG wins over it.",
-        )],
+        items: &[
+            entry(
+                "log.level",
+                "Log detail",
+                "How much the app writes to app.log. ZOOKEEPR_LOG wins over it.",
+            ),
+            Item::Action(Action {
+                id: "errors.open",
+                title: "Errors",
+                about: "What went wrong lately, kept on this computer.",
+                button: "Show",
+                name: "Show errors",
+            }),
+            Item::Action(Action {
+                id: "logs.open",
+                title: "Logs folder",
+                about: "Holds the files zookeepr writes its log to.",
+                button: "Open",
+                name: "Open logs folder",
+            }),
+        ],
     },
 ];

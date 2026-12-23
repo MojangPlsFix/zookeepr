@@ -1179,10 +1179,21 @@ job blocks the release.
     limits (`font_size` 6 to 96), `line_height` stays clamped; the folder rests 100 ms before the file is read; a file that
     is gone or empty counts only on a focus or `Reload config`, since an editor may be saving; the banner's text wraps
     instead of being cut; `core.log` does not follow `[log] level`.
-- **A settings page** **[user]** (AC-CONFIG-07 to 14, AC-RAIL-15; amends D9, D26, D29, D47, D52 and PLAN's non-goals): the
+- **A settings page** **[user]** (AC-CONFIG-07 to 16, AC-RAIL-15; amends D9, D26, D29, D47, D52 and PLAN's non-goals): the
   rail's gear opens it in the work column, in the terminal's place, no longer the palette with three actions. Every key of
-  `config.toml` is on it in sections, with what it does, its default and a reset; it links to the config file, Agents
-  and the logs folder. `config.toml` stays the only store and can be edited by hand as before.
+  `config.toml` is on it in sections, with what it does, its default and a reset; the config file, Agents, the errors
+  and the logs folder open from it. `config.toml` stays the only store and can be edited by hand as before.
+  - Categories at the side, and a search (user, 2026-12-23: "why can't I search settings?"; the row of links under the title
+    "looks bad. That feels like categories and not actions, maybe on the side?"). The sections are categories in a list at
+    the page's left, one in view at a time; a search field above it finds settings of all of them. The row of links is
+    gone: what it opened are rows with a button in the category where they belong.
+  - Details (agent, 2026-12-23): `Config file` is the last row of General, `Agents page` the first of Agents, `Errors` and
+    `Logs folder` the last of Log. Opened again, also after the window was closed, the page starts at the category last
+    shown, until the app ends. The list is one Tab stop and its arrows show the next category at once. The search matches
+    as the project filter does, by title, explanation, category and a shortcut's keys; while it finds something no category
+    is marked, and choosing one ends it. A row it found stays while a change made there takes the text out of it. What is
+    not saved, and a key with a new problem, bring their category into view, the latter not while the user types or
+    records. Where a row's controls would no longer fit beside its name, the list is a wrapping line above the rows.
   - A change writes its own key and keeps every other byte; the file is read again first; the write is atomic, goes behind a
     symbolic link and keeps the permissions. A file that does not parse is never written: the page is read-only and says why.
   - Shortcuts are recorded by pressing them, only those D29 allows; a clash names the other action and saves nothing.
@@ -1192,7 +1203,7 @@ job blocks the release.
     goes when a tab, a worktree or an environment is shown; results under it do not count as seen. `Open settings`
     (`settings.open`) is a palette action without a default chord. `Reset` shows while the value is not the default or is
     wrong. Memory is in MiB. Leaving a field saves a right value. A clash is refused, not swapped: the other action is set
-    to `None` first. The page's link to the Agents page is `Agents`.
+    to `None` first.
   - What a control asks for is worked out on the file as it is at the write, and again when another program saves in
     between, also while Windows waits for one that holds the file (agent): hiding a distro changes the list as it is then,
     a clash of shortcuts is looked for there, and an edit from outside applies even when the page's own is refused. Distros

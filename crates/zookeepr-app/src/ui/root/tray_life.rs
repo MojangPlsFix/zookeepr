@@ -125,7 +125,7 @@ impl RootView {
         self.search = None;
         self.lists.jump.cancel();
         self.dialog = None;
-        self.settings = None;
+        self.take_settings(cx);
         self.skills = None;
         self.passing = None;
         self.errors.close();

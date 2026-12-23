@@ -1,14 +1,16 @@
-//! `vm/settings.rs`: the settings page (AC-CONFIG-07, AC-CONFIG-10 to 12): every key has its place, how values read
-//! and are typed, what a control asks for, where the keys move the focus, and the shortcuts.
+//! `vm/settings.rs`: the settings page (AC-CONFIG-07, AC-CONFIG-10 to 12, AC-CONFIG-15, AC-CONFIG-16): every key has
+//! its place, how values read and are typed, what a control asks for, which category shows, what a search finds, where
+//! the keys move the focus, and the shortcuts.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use toml::Value;
 use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, keys::SETTINGS};
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
-use zookeepr_app::vm::settings::catalog::SECTIONS;
+use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
 use zookeepr_app::vm::settings::shortcuts::{RECORDING, Shortcuts};
-use zookeepr_app::vm::settings::{Act, Cell, Input, LINKS, Look, Page, Row, Step, TITLE, cut_middle, entered, typed};
+use zookeepr_app::vm::settings::shown::{SEARCH_PLACEHOLDER, Shown};
+use zookeepr_app::vm::settings::{Act, Cell, Input, Look, Page, Row, Step, TITLE, cut_middle, entered, typed};
 
 const ACTIONS: [(&str, &str); 5] = [
     ("tab.new", "New tab…"),
@@ -74,14 +76,33 @@ fn the_page_says_what_the_spec_says() {
     let copy = |key: &str| spec["copy"][key].clone();
     assert_eq!(copy("settings_title"), Value::from(TITLE));
     assert_eq!(copy("settings_recording"), Value::from(RECORDING));
-    let links: Vec<&str> = LINKS.iter().map(|(_, label)| *label).collect();
-    assert_eq!(copy("settings_links"), Value::from(links));
+    assert_eq!(copy("settings_search"), Value::from(SEARCH_PLACEHOLDER));
+    let items = SECTIONS.iter().flat_map(|s| s.items);
+    let actions: Vec<Value> = items
+        .filter_map(|item| match item {
+            Item::Key(_) => None,
+            Item::Action(action) => Some(vec![action.title, action.button].into()),
+        })
+        .collect();
+    assert_eq!(copy("settings_actions"), Value::from(actions));
+}
+
+/// The ids of the rows in view.
+fn in_view(shown: &Shown) -> Vec<&str> {
+    let sections = shown.sections().into_iter();
+    sections.flat_map(|(_, rows)| rows).map(|row| row.id.as_str()).collect()
 }
 
 /// AC-CONFIG-07: a new key without a place on the page fails here.
 #[test]
 fn every_key_has_one_place_on_the_page() {
-    let mut on_page: Vec<&str> = SECTIONS.iter().flat_map(|s| s.entries).map(|e| e.path).collect();
+    let items = SECTIONS.iter().flat_map(|s| s.items);
+    let mut on_page: Vec<&str> = items
+        .filter_map(|item| match item {
+            Item::Key(entry) => Some(entry.path),
+            Item::Action(_) => None,
+        })
+        .collect();
     let mut in_file: Vec<&str> = SETTINGS.iter().map(|s| s.path).collect();
     on_page.sort_unstable();
     in_file.sort_unstable();
@@ -96,6 +117,145 @@ fn every_key_has_one_place_on_the_page() {
         assert!(row.reset.is_none(), "{path} is at its default");
     }
     assert_eq!(page.sections.last().map(|s| s.rows.len()), Some(ACTIONS.len()));
+}
+
+/// AC-CONFIG-15, AC-CONFIG-16: whatever is on the page is in one category, and a search for its title finds it.
+#[test]
+fn every_row_is_in_a_category_and_found_by_its_title() {
+    let page = page("");
+    let mut shown = Shown::new(page.clone(), None);
+    let mut seen = Vec::new();
+    for section in &page.sections {
+        shown.choose(section.title);
+        assert!(shown.is_chosen(section.title));
+        assert_eq!(shown.sections().len(), 1);
+        seen.extend(in_view(&shown).into_iter().map(str::to_owned));
+    }
+    assert!(page.rows().map(|row| &row.id).eq(&seen));
+    for row in page.rows() {
+        shown.search(&row.title);
+        assert!(in_view(&shown).contains(&row.id.as_str()), "{}", row.title);
+    }
+    let run: Vec<_> = page
+        .rows()
+        .filter_map(|row| match row.cells.first()?.act {
+            Some(Act::Run(action)) => Some((action, row.id.as_str(), row.cells[0].id.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        run,
+        [
+            ("config.open", "config.open", "settings.control:config.open"),
+            ("skills.open", "skills.open", "settings.control:skills.open"),
+            ("errors.open", "errors.open", "settings.control:errors.open"),
+            ("logs.open", "logs.open", "settings.control:logs.open"),
+        ]
+    );
+    assert_eq!(page.sections[3].rows[0].id, "skills.open", "first of Agents");
+}
+
+/// AC-CONFIG-16: a search goes by title, explanation, category, action and keys, in any case, as one run.
+#[test]
+fn a_search_finds_rows_of_every_category() {
+    let mut shown = Shown::new(page(""), Some("Log"));
+    let usage = [
+        "usage.show_remaining",
+        "usage.claude.enabled",
+        "usage.claude.poll",
+        "usage.claude.statusline",
+        "usage.codex.enabled",
+        "usage.copilot.enabled",
+    ];
+    let environments = [
+        "environments.hidden",
+        "environments.hidden:wsl:Ubuntu",
+        "environments.hidden:wsl:Arch",
+    ];
+    for (text, rows) in [
+        ("  FONT size ", &["terminal.font_size"][..]),
+        ("sizefont", &[]),
+        ("app.log", &["log.level"]),
+        ("usage", &usage),
+        ("ctrl+shift+t", &["keys.tab.new"]),
+        ("add proj", &["keys.project.add"]),
+        // The list and its switches belong together; one distro does not bring the others.
+        ("the rail shows", &environments),
+        ("arch", &["environments.hidden", "environments.hidden:wsl:Arch"]),
+    ] {
+        shown.search(text);
+        assert!(shown.searching() && !shown.is_chosen("Log"));
+        assert_eq!(in_view(&shown), rows, "{text}");
+    }
+    shown.search("resume");
+    let titles: Vec<&str> = shown.sections().iter().map(|(section, _)| section.title).collect();
+    assert_eq!(titles, ["Agents"]);
+    // Nothing to look for: the category again.
+    shown.search("  ");
+    assert!(!shown.searching() && shown.is_chosen("Log"));
+    assert_eq!(in_view(&shown), ["log.level", "errors.open", "logs.open"]);
+    shown.search("arch");
+    shown.choose("Usage");
+    assert_eq!((shown.query(), shown.category()), ("", "Usage"));
+    assert_eq!(in_view(&shown), usage);
+}
+
+/// AC-CONFIG-16: a shortcut found by its keys is still there once they are others.
+#[test]
+fn a_found_row_stays_when_its_change_takes_the_text_away() {
+    let mut shown = Shown::new(page(""), None);
+    shown.search("ctrl+shift+t");
+    assert!(!shown.set_page(
+        page("[keys]\n\"tab.new\" = \"none\"\n\"zoom.in\" = \"Ctrl+Shift+T\"\n"),
+        false
+    ));
+    assert_eq!(in_view(&shown), ["keys.tab.new", "keys.zoom.in"]);
+    shown.search("ctrl+shift+t");
+    assert_eq!(in_view(&shown), ["keys.tab.new", "keys.zoom.in"], "by its default");
+}
+
+/// AC-CONFIG-15: the page starts at the category last shown, and at one with a problem before that.
+#[test]
+fn a_problem_brings_its_category_into_view() {
+    const FONT: &str = "[terminal]\nfont_size = \"big\"\n";
+    let starts = |text: &str, last| Shown::new(page(text), last).category();
+    assert_eq!(starts("", None), "General");
+    assert_eq!(starts("", Some("Usage")), "Usage");
+    assert_eq!(starts(FONT, None), "Terminal");
+    assert_eq!(starts(FONT, Some("Usage")), "Terminal");
+    let two = "[terminal]\nfont_size = \"big\"\n[usage]\nshow_remaining = 3\n";
+    assert_eq!(starts(two, Some("Usage")), "Usage", "it has one itself");
+    assert_eq!(starts("[terminal\n", Some("Usage")), "General", "the file's own row");
+
+    let mut shown = Shown::new(page(""), Some("Usage"));
+    assert!(!shown.set_page(page(FONT), true), "not from under the user's hands");
+    assert_eq!(shown.category(), "Usage");
+    shown.set_page(page(""), false);
+    shown.search("claude");
+    assert_eq!(shown.problem(), None);
+    assert!(shown.set_page(page(FONT), false));
+    assert_eq!(shown.problem(), Some("terminal.font_size"));
+    assert_eq!((shown.query(), shown.category()), ("", "Terminal"));
+    // Known by now: the user may go on.
+    shown.choose("Log");
+    assert!(!shown.set_page(page(&format!("{FONT}[log]\nlevel = \"warn\"\n")), false));
+    // One of two new ones is in view already.
+    shown.choose("Usage");
+    shown.set_page(page(""), false);
+    assert!(!shown.set_page(page(two), false));
+    assert_eq!(shown.category(), "Usage");
+
+    assert!(!shown.reveal("usage.show_remaining") && !shown.reveal("no.such.row"));
+    shown.search("claude");
+    assert!(shown.reveal("usage.show_remaining"));
+    assert_eq!(shown.query(), "");
+    assert_eq!(shown.place(|row| row.id == "usage.show_remaining"), Some(1));
+    shown.search("font size");
+    shown.search("codex");
+    // Agents, its one row, Usage and its row: the headings are lines too.
+    assert_eq!(in_view(&shown), ["agents.codex_no_daemon", "usage.codex.enabled"]);
+    assert_eq!(shown.place(|row| row.id == "usage.codex.enabled"), Some(3));
+    assert_eq!(shown.place(|row| row.id == "terminal.font_size"), None);
 }
 
 #[test]
@@ -277,37 +437,34 @@ fn a_wrong_value_shows_at_its_row_and_can_be_reset() {
     assert_eq!(row(&page, "terminal.line_height").problem, None);
 }
 
-/// AC-CONFIG-10: with a broken file only the links and the way out are left.
+/// AC-CONFIG-10: with a broken file only the actions and the way out are left.
 #[test]
 fn a_broken_file_leaves_nothing_to_change() {
     let page = page("[terminal\n");
     let broken = page.broken.as_deref().expect("broken");
     assert!(broken.starts_with("config.toml, line 1: "), "{broken}");
-    assert_eq!(
-        page.stops(),
-        [
-            "settings.close",
-            "settings.link:config.open",
-            "settings.link:skills.open",
-            "settings.link:errors.open",
-            "settings.link:logs.open"
-        ]
-    );
-    assert_eq!(page.first_stop(), Some("settings.link:config.open"));
-    let links: Vec<_> = page
-        .links
-        .iter()
-        .map(|link| (link.label.as_str(), link.act.clone()))
-        .collect();
-    assert_eq!(
-        links,
-        [
-            ("Open config", Some(Act::Run("config.open"))),
-            ("Agents", Some(Act::Run("skills.open"))),
-            ("Errors", Some(Act::Run("errors.open"))),
-            ("Open logs folder", Some(Act::Run("logs.open"))),
-        ]
-    );
+    let mut shown = Shown::new(page.clone(), None);
+    for (title, controls) in [
+        ("General", &["settings.control:config.open", "settings.close"][..]),
+        ("Terminal", &["settings.close"]),
+        ("Agents", &["settings.control:skills.open", "settings.close"]),
+        (
+            "Log",
+            &[
+                "settings.control:errors.open",
+                "settings.control:logs.open",
+                "settings.close",
+            ],
+        ),
+        ("Keyboard shortcuts", &["settings.close"]),
+    ] {
+        shown.choose(title);
+        assert!(shown.controls().eq(controls.iter().copied()), "{title}");
+        assert_eq!(
+            shown.first_control(),
+            controls.first().filter(|id| **id != "settings.close").copied()
+        );
+    }
     assert_eq!(page.close.act, Some(Act::Close));
     assert_eq!(labels(row(&page, "app.start_at_login")), ["On"], "still readable");
 }
@@ -315,82 +472,75 @@ fn a_broken_file_leaves_nothing_to_change() {
 #[test]
 fn the_keys_move_by_line_and_within_one() {
     let page = page("[terminal]\nfont_size = 15\n[shell]\nwindows = \"C:\\\\a.exe\"\n");
-    assert_eq!(page.first_stop(), Some("settings.control:app.start_at_login"));
+    let mut shown = Shown::new(page.clone(), None);
+    assert_eq!(shown.first_control(), Some("settings.control:app.start_at_login"));
+    let font = "settings.control:terminal.font_size";
+    let reset = "settings.reset:terminal.font_size";
+    let integration = "settings.control:shell_integration.enabled";
+    shown.choose("Terminal");
     for (from, key, to) in [
-        ("settings.link:config.open", Step::Up, Some("settings.close")),
-        ("settings.close", Step::Up, None),
-        ("settings.link:config.open", Step::Left, None),
-        (
-            "settings.link:config.open",
-            Step::Right,
-            Some("settings.link:skills.open"),
-        ),
-        ("settings.close", Step::Right, None),
-        (
-            "settings.link:logs.open",
-            Step::Down,
-            Some("settings.control:app.start_at_login"),
-        ),
-        (
-            "settings.control:app.start_at_login",
-            Step::Up,
-            Some("settings.link:config.open"),
-        ),
-        (
-            "settings.control:terminal.font_size",
-            Step::Right,
-            Some("settings.reset:terminal.font_size"),
-        ),
-        (
-            "settings.reset:terminal.font_size",
-            Step::Left,
-            Some("settings.control:terminal.font_size"),
-        ),
-        (
-            "settings.reset:terminal.font_size",
-            Step::Down,
-            Some("settings.control:terminal.line_height"),
-        ),
+        (font, Step::Up, None),
+        (font, Step::Left, None),
+        (font, Step::Right, Some(reset)),
+        (reset, Step::Left, Some(font)),
+        (reset, Step::Right, None),
+        (reset, Step::Down, Some("settings.control:terminal.line_height")),
         (
             "settings.control:shell.windows",
             Step::Left,
             Some("settings.choice.0:shell.windows"),
         ),
-        // The list's own line has no control: its environments do.
-        (
-            "settings.control:shell_integration.enabled",
-            Step::Down,
-            Some("settings.control:environments.hidden:wsl:Ubuntu"),
-        ),
-        (
-            "settings.control:terminal.font_size",
-            Step::First,
-            Some("settings.close"),
-        ),
-        (
-            "settings.control:terminal.font_size",
-            Step::Last,
-            Some("settings.control:keys.zoom.in"),
-        ),
-        ("settings.none:keys.zoom.in", Step::Down, None),
+        (integration, Step::Up, Some("settings.choice.0:shell.unix")),
+        (integration, Step::Down, None),
+        (integration, Step::First, Some(font)),
+        (font, Step::Last, Some(integration)),
+        ("settings.close", Step::Down, None),
         ("nowhere", Step::Down, None),
     ] {
-        assert_eq!(page.moved(from, key), to, "{key:?} from {from}");
+        assert_eq!(shown.moved(from, key), to, "{key:?} from {from}");
     }
-    for (stop, stand_in) in [
+    // Through what a search found, from one category to the next.
+    shown.search("size");
+    shown.search("shell");
+    let paste = "settings.control:keys.edit.paste";
+    assert_eq!(shown.moved(paste, Step::Up), None, "not found");
+    let stops = shown.stops();
+    assert_eq!(stops[..2], ["settings.search", "settings.category:Terminal"]);
+    assert!(stops[2..].iter().map(String::as_str).eq(shown.controls()));
+    assert_eq!(stops.last().map(String::as_str), Some("settings.close"));
+
+    shown.choose("General");
+    for (key, to) in [
+        (Step::Up, None),
+        (Step::Left, None),
+        (Step::Down, Some("Terminal")),
+        (Step::Right, Some("Terminal")),
+        (Step::First, Some("General")),
+        (Step::Last, Some("Keyboard shortcuts")),
+    ] {
+        assert_eq!(shown.next_category(key), to, "{key:?}");
+    }
+    shown.choose("Keyboard shortcuts");
+    assert_eq!(shown.next_category(Step::Down), None);
+    assert_eq!(shown.next_category(Step::Up), Some("Log"));
+
+    for (title, stop, stand_in) in [
+        ("Terminal", reset, font),
         (
-            "settings.reset:terminal.font_size",
-            "settings.control:terminal.font_size",
+            "Keyboard shortcuts",
+            "settings.none:keys.tab.new",
+            "settings.control:keys.tab.new",
         ),
-        ("settings.none:keys.tab.new", "settings.control:keys.tab.new"),
         (
+            "Environments",
             "settings.reset:environments.hidden",
             "settings.control:environments.hidden:wsl:Ubuntu",
         ),
-        ("settings.reset:unknown", "settings.control:app.start_at_login"),
-        ("nowhere", "settings.control:app.start_at_login"),
+        ("General", reset, "settings.control:app.start_at_login"),
+        ("General", "nowhere", "settings.control:app.start_at_login"),
     ] {
-        assert_eq!(page.stand_in(stop), Some(stand_in), "{stop}");
+        shown.choose(title);
+        assert_eq!(shown.stand_in(stop), Some(stand_in), "{stop}");
     }
     let id = |stop| page.cell(stop).map(|cell: &Cell| cell.id.as_str());
     assert_eq!(id("settings.close"), Some("settings.close"));

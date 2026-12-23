@@ -1,4 +1,7 @@
-//! CONFIG area on the real root: the settings page over `config.toml` (AC-CONFIG-07 to 14).
+//! CONFIG area on the real root: the settings page over `config.toml` (AC-CONFIG-07 to 14); its categories and its
+//! search are in `settings/shown.rs`.
+
+mod shown;
 
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::config::TEMPLATE;
@@ -36,7 +39,7 @@ fn scene(id: &str) -> Driver {
 /// Whether the page's control `id` has the focus, asked without drawing.
 fn on(d: &mut Driver, id: &str) -> bool {
     pal::focus(d, |root, window, cx| {
-        let page = root.settings().map(|page| page.read(cx).focused_stop(window));
+        let page = root.settings().map(|page| page.read(cx).focused_stop(window, cx));
         page.flatten().as_deref() == Some(id)
     })
 }
@@ -45,9 +48,15 @@ fn focus(d: &mut Driver) -> Option<String> {
     d.capture().focus().map(str::to_owned)
 }
 
-/// The focus on the control `id`, by the keyboard.
-fn go_to(d: &mut Driver, id: &str) {
-    d.keys("home");
+/// The category `title`, by a click.
+fn show(d: &mut Driver, title: &str) {
+    d.click(&format!("settings.category:{title}"));
+}
+
+/// The focus on the control `id` of the category `title`, by the keyboard.
+fn go_to(d: &mut Driver, title: &str, id: &str) {
+    show(d, title);
+    d.keys("tab home");
     for _ in 0..200 {
         if on(d, id) {
             return;
@@ -144,6 +153,7 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
             assert_eq!(config.text(), off);
             // In force at once, for the keymap and the terminals as for the file.
             let cell = read(&mut d, |root, _| root.terminal_cell());
+            show(&mut d, "Terminal");
             d.click(FONT);
             d.type_text("26");
             d.keys("enter");
@@ -156,6 +166,7 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
             // The pressed Reset is gone; its row keeps the focus.
             assert_eq!(focus(&mut d).as_deref(), Some(FONT));
             assert_eq!(config.text(), off);
+            show(&mut d, "General");
             d.click("settings.reset:app.start_at_login");
             assert_eq!(config.text(), TEMPLATE);
             assert_eq!(label(&mut d, LOGIN), "On");
@@ -176,6 +187,8 @@ fn ac_config_11_a_typed_value_is_saved_when_the_page_goes() {
             let mut d = over_template();
             let config = file(&mut d);
             let with_size = |size: &str| TEMPLATE.replace("#font_size = 13", &format!("font_size = {size}"));
+            // Opened again, the page is where it was left.
+            show(&mut d, "Terminal");
             for (typed, keys, size) in [
                 ("20", "ctrl-tab", "20"),
                 ("200", "ctrl-tab", "20"),
@@ -248,7 +261,7 @@ fn ac_config_09_a_change_that_is_not_saved_says_why() {
 
             // The switch adds to the list as the file has it, not as the page last read it.
             let arch = "settings.control:environments.hidden:wsl:Arch";
-            go_to(&mut d, arch);
+            go_to(&mut d, "Environments", arch);
             config.put("[environments]\nhidden = [\"wsl:Other\"] # mine\n");
             d.keys("enter");
             assert_eq!(
@@ -272,9 +285,11 @@ fn ac_config_10_a_broken_file_makes_the_page_read_only() {
             let config = file(&mut d);
             let shot = d.capture();
             assert!(shot.has_id("settings.broken") && !shot.has_id("term.banner:config"));
-            assert_eq!(shot.focus(), Some("settings.link:config.open"));
+            assert_eq!(shot.focus(), Some("settings.control:config.open"));
             d.click(LOGIN);
+            show(&mut d, "Terminal");
             d.click(FONT);
+            show(&mut d, "General");
             assert_eq!(config.text(), "[terminal\n");
             edit(&mut d, "[terminal]\nfont_size = 20\n");
             assert!(!d.capture().has_id("settings.broken"));
@@ -300,7 +315,7 @@ fn ac_config_11_a_typed_value_is_checked_and_saved_by_enter_or_by_leaving() {
             let mut d = over_template();
             let config = file(&mut d);
             let error = "settings.error:terminal.font_size";
-            go_to(&mut d, FONT);
+            go_to(&mut d, "Terminal", FONT);
             d.keys("enter");
             d.type_text("200");
             d.keys("enter");
@@ -312,19 +327,20 @@ fn ac_config_11_a_typed_value_is_checked_and_saved_by_enter_or_by_leaving() {
             assert_eq!(focus(&mut d).as_deref(), Some(FONT));
             assert_eq!(label(&mut d, FONT), "13 px");
 
+            let integration = "settings.control:shell_integration.enabled";
             d.keys("space");
             d.type_text("20");
-            d.click(LOGIN);
+            d.click(integration);
             assert_eq!(label(&mut d, FONT), "20 px");
-            assert_eq!(label(&mut d, LOGIN), "Off");
+            assert_eq!(label(&mut d, integration), "Off");
             // Left with a wrong text: as it was.
             d.click(FONT);
             d.type_text("x");
-            d.click(LOGIN);
+            d.click(integration);
             assert_eq!(label(&mut d, FONT), "20 px");
 
             let shell = "settings.control:shell.unix";
-            go_to(&mut d, "settings.choice.0:shell.unix");
+            go_to(&mut d, "Terminal", "settings.choice.0:shell.unix");
             d.keys("right enter");
             d.type_text("/opt/a/very/long/way/to/bin/fish");
             d.keys("enter");
@@ -352,7 +368,7 @@ fn ac_config_12_a_shortcut_is_recorded_without_running_anything() {
             let config = file(&mut d);
             let palette = "settings.control:keys.palette.open";
             let error = "settings.error:keys.palette.open";
-            go_to(&mut d, palette);
+            go_to(&mut d, "Keyboard shortcuts", palette);
             let tabs = read(&mut d, |root, cx| root.tab_ids(cx).len());
             d.keys("enter");
             // Another action's chord names it; one no action may have says so. Neither runs nor is saved.
@@ -422,19 +438,23 @@ fn ac_config_13_every_control_is_reached_and_named() {
         || {
             let mut d = scene("s-settings-small");
             d.keys("escape");
-            let stops: Vec<String> = read(&mut d, |root, cx| {
+            let titles = read(&mut d, |root, cx| {
                 let page = root.settings().expect("the page").read(cx).page();
-                page.stops().into_iter().map(str::to_owned).collect()
+                page.sections.iter().map(|s| s.title).collect::<Vec<_>>()
             });
-            // Tab visits all of them in order, and the list follows the focus.
-            d.keys("home");
-            for (i, stop) in stops.iter().enumerate() {
-                assert!(on(&mut d, stop), "{stop}");
-                // Laying out for a look costs more than the key: every few rows are enough to see it follow.
-                if i % 8 == 0 && stop.starts_with("settings.") && !stop.starts_with("settings.close") {
-                    d.capture().assert_inside(stop, "settings.body");
+            for title in titles {
+                show(&mut d, title);
+                let stops = shown::stops(&mut d);
+                d.click("settings.search");
+                // Tab visits all of them in order, and the list follows the focus.
+                for (i, stop) in stops.iter().enumerate() {
+                    assert!(on(&mut d, stop), "{stop}");
+                    // Laying out for a look costs more than the key: every few rows are enough to see it follow.
+                    if i % 8 == 2 && stop != "settings.close" {
+                        d.capture().assert_inside(stop, "settings.body");
+                    }
+                    d.keys("tab");
                 }
-                d.keys("tab");
             }
         },
     );
@@ -456,41 +476,82 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         actions: &titles,
         keymap: &Keymap::defaults(),
     });
-    let (_, cx) = cx.add_window_view(|_, cx| SettingsView::new(page, cx));
-    cx.simulate_accessibility_activation();
-    cx.run_until_parked();
-    let json = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        window.debug_a11y_tree_json()
-    });
-    let tree = A11yTree::parse(&json.expect("a tree")).expect("parses");
-    for (name, role) in [
-        ("Start at login", "Switch"),
-        ("Font size: 13 px", "Button"),
-        ("Log detail: Info", "RadioButton"),
-        ("Show Arch", "Switch"),
-        ("New tab: Ctrl+Shift+T", "Button"),
-        ("No shortcut for New tab", "Button"),
-        ("Close settings", "Button"),
-        ("Usage", "Heading"),
-    ] {
-        let node = tree.find_label(name).unwrap_or_else(|| panic!("no node {name}"));
-        assert_eq!(node.role, role, "{name}");
-    }
-    let roles = ["Button", "Switch", "RadioButton"];
-    assert!(tree.unnamed(&roles).is_empty());
-    let names: Vec<_> = tree
-        .walk()
-        .iter()
-        .filter(|n| roles.contains(&n.role.as_str()))
-        .map(|n| n.label.clone())
-        .collect();
-    assert_eq!(
-        names.iter().collect::<BTreeSet<_>>().len(),
-        names.len(),
-        "each name once"
+    let named: [(&str, &[(&str, &str)]); 7] = [
+        (
+            "General",
+            &[("Start at login", "Switch"), ("Open config file", "Button")],
+        ),
+        ("Terminal", &[("Font size: 13 px", "Button")]),
+        ("Environments", &[("Show Arch", "Switch")]),
+        ("Agents", &[("Open Agents page", "Button")]),
+        ("Usage", &[("Claude", "Switch")]),
+        ("Log", &[("Log detail: Info", "RadioButton"), ("Show errors", "Button")]),
+        (
+            "Keyboard shortcuts",
+            &[
+                ("New tab: Ctrl+Shift+T", "Button"),
+                ("No shortcut for New tab", "Button"),
+            ],
+        ),
+    ];
+    assert!(
+        named
+            .iter()
+            .map(|(title, _)| *title)
+            .eq(page.sections.iter().map(|s| s.title))
     );
+    for (title, controls) in named {
+        let page = page.clone();
+        let (_, cx) = cx.add_window_view(|_, cx| SettingsView::new(page, Some(title), cx));
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let json = cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.debug_a11y_tree_json()
+        });
+        let tree = A11yTree::parse(&json.expect("a tree")).expect("parses");
+        let find = |name: &str, role: &str| {
+            tree.nodes
+                .values()
+                .any(|n| n.role == role && n.label.as_deref() == Some(name))
+        };
+        let page = [
+            (title, "Heading"),
+            ("Search settings", "TextInput"),
+            ("Categories", "ListBox"),
+            ("Close settings", "Button"),
+        ];
+        for (name, role) in controls.iter().copied().chain(page) {
+            assert!(find(name, role), "{title}: {role} {name}");
+        }
+        let options: Vec<_> = tree.walk().into_iter().filter(|n| n.role == "ListBoxOption").collect();
+        assert!(
+            options
+                .iter()
+                .filter_map(|n| n.label.as_deref())
+                .eq(named.map(|(title, _)| title))
+        );
+        let selected: Vec<_> = options
+            .iter()
+            .filter(|n| n.selected)
+            .map(|n| n.label.as_deref())
+            .collect();
+        assert_eq!(selected, [Some(title)]);
+        let roles = ["Button", "Switch", "RadioButton"];
+        assert!(tree.unnamed(&roles).is_empty());
+        let names: Vec<_> = tree
+            .walk()
+            .iter()
+            .filter(|n| roles.contains(&n.role.as_str()))
+            .map(|n| n.label.clone())
+            .collect();
+        assert_eq!(
+            names.iter().collect::<BTreeSet<_>>().len(),
+            names.len(),
+            "each name once"
+        );
+    }
 }
 
 fn golden(name: &str, scenario: &str) {
@@ -502,6 +563,11 @@ fn golden(name: &str, scenario: &str) {
 #[test]
 fn ac_config_14_golden_s_settings() {
     golden("ac_config_14_golden_s_settings", "s-settings");
+}
+
+#[test]
+fn ac_config_14_golden_s_settings_search() {
+    golden("ac_config_14_golden_s_settings_search", "s-settings-search");
 }
 
 #[test]

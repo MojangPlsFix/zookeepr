@@ -13,6 +13,7 @@ pub struct A11yNode {
     pub label: Option<String>,
     pub description: Option<String>,
     pub shortcut: Option<String>,
+    pub selected: bool,
     pub children: Vec<String>,
 }
 
@@ -53,6 +54,7 @@ impl A11yTree {
                     label: field("label"),
                     description: field("description"),
                     shortcut: field("keyboard_shortcut"),
+                    selected: aria.and_then(|a| a.get("selected")) == Some(&Value::Bool(true)),
                     children,
                 };
                 (key.clone(), node)

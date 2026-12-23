@@ -120,6 +120,7 @@ impl RootView {
             skills: None,
             errors: super::errors::Errors::watch(cx),
             settings: None,
+            settings_category: None,
             setup_run: None,
             chooser: None,
             search: None,

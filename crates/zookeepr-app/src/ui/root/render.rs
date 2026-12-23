@@ -400,6 +400,7 @@ impl Render for RootView {
         self.sync_spinner(window, cx);
         self.fit_panel(window, cx);
         self.time_notice(cx);
+        self.fit_settings(window, cx);
         let tree = self.render_tree(window, cx);
         // Linux client-side decorations resize from the window edges (M1.U5).
         titlebar::resize_frame(tree, window)
