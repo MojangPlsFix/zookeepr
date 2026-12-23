@@ -134,6 +134,13 @@ fn a_download_is_whole_and_checked_or_gone() {
     }
     assert!(dir.join("SHA256SUMS").is_file());
 
+    // A folder that is there already is somebody's: nothing in it is replaced or deleted.
+    std::fs::write(dir.join("SHA256SUMS"), "mine").expect("write");
+    let (code, err) = fetch();
+    assert!(code == 1 && err.contains("cannot create"), "{err}");
+    assert_eq!(std::fs::read_to_string(dir.join("SHA256SUMS")).expect("kept"), "mine");
+    std::fs::remove_dir_all(&dir).expect("remove");
+
     let refused = |reason: &str| {
         let (code, err) = fetch();
         assert_eq!(code, 1);

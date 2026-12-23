@@ -357,9 +357,18 @@ pub fn reason(output: &str) -> Option<String> {
     Some(super::status::sanitize_msg(line))
 }
 
-/// `text` as a PowerShell string literal.
+/// `text` as a PowerShell string literal. PowerShell also ends one at a typographic single quote.
 pub fn ps_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('\'');
+    for c in text.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(test)]
