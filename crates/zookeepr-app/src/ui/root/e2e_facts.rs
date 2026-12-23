@@ -144,6 +144,7 @@ impl RootView {
             "pending": s.pending.of_env(s.selected).map(|p| p.key.as_str()).collect::<Vec<_>>(),
             "terminals": terminals,
             "active": active,
+            "covered": self.terminal_covered(),
             "envs": envs,
             "dialog": dialog,
             "palette": palette,
