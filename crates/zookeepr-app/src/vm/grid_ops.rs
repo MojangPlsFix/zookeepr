@@ -44,6 +44,42 @@ pub enum RowOp {
     },
 }
 
+/// Faint (SGR 2) text opacity (Herdr's).
+pub const FAINT_ALPHA: f32 = 0.6;
+
+/// The least contrast (WCAG) at which text counts as seen. Our darkest text, faint `#6b6b6b` on `#000`, has a little
+/// more; our black, `#1e1e1e`, has 1.3.
+const SEEN_CONTRAST: f32 = 2.0;
+
+/// The text of a painted cell as a reader sees it, in a frame with `background`: empty when it is blank, concealed, or
+/// drawn in a colour that cannot be told from what is behind it.
+pub fn seen(c: &Cell, background: Rgb) -> &str {
+    let (behind, ink) = (c.bg.unwrap_or(background), ink(c));
+    let alpha = if ink.faint { FAINT_ALPHA } else { 1.0 };
+    let drawn = |ink: u8, behind: u8| f32::from(behind) + (f32::from(ink) - f32::from(behind)) * alpha;
+    let text = luminance([
+        drawn(ink.rgb.r, behind.r),
+        drawn(ink.rgb.g, behind.g),
+        drawn(ink.rgb.b, behind.b),
+    ]);
+    let behind = luminance([behind.r, behind.g, behind.b].map(f32::from));
+    let contrast = (text.max(behind) + 0.05) / (text.min(behind) + 0.05);
+    if contrast >= SEEN_CONTRAST { &c.text } else { "" }
+}
+
+/// WCAG relative luminance of sRGB channels in 0..=255.
+fn luminance(rgb: [f32; 3]) -> f32 {
+    let [r, g, b] = rgb.map(|c| {
+        let c = c / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
 /// A cell's text colour.
 fn ink(c: &Cell) -> Ink {
     Ink {
@@ -265,4 +301,55 @@ pub fn scroll_thumb(sb: Scrollback, track: f32, min: f32) -> Option<(f32, f32)> 
     let travel = track - thumb;
     let top = sb.offset as f32 / (sb.total - sb.len) as f32 * travel;
     Some((top, thumb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_seen_by_its_painted_contrast() {
+        let is_seen = |fg, bg: Option<u32>, background, attrs| {
+            let cell = Cell {
+                text: "x".into(),
+                width: CellWidth::Narrow,
+                fg: Rgb::hex(fg),
+                bg: bg.map(Rgb::hex),
+                attrs,
+                underline: Underline::None,
+                underline_color: None,
+            };
+            seen(&cell, Rgb::hex(background)) == "x"
+        };
+        let (plain, faint) = (Attrs::default(), Attrs::FAINT);
+        for (fg, bg, background, attrs, want) in [
+            (0xd0d0d0, None, 0x000000, plain, true),
+            (0x6b6b6b, None, 0x000000, plain, true),
+            (0x6b6b6b, None, 0x000000, faint, true),
+            (0x606060, None, 0x000000, faint, false),
+            (0x606060, None, 0x000000, plain, true),
+            (0x1e1e1e, None, 0x000000, plain, false),
+            // Full blue is dim but read; a dark one is not, although it is as far from black as a grey that is.
+            (0x0000ff, None, 0x000000, plain, true),
+            (0x000064, None, 0x000000, plain, false),
+            (0x00ff00, None, 0xffffff, plain, false),
+            (0xff0000, None, 0xffffff, plain, true),
+            // The cell's own background counts, else the frame's.
+            (0xd0d0d0, Some(0xd0d0d0), 0x000000, plain, false),
+            (0xd0d0d0, None, 0xd0d0d0, plain, false),
+            (0x000000, Some(0xd0d0d0), 0x000000, plain, true),
+            (0x000000, None, 0xd0d0d0, plain, true),
+        ] {
+            assert_eq!(
+                is_seen(fg, bg, background, attrs),
+                want,
+                "{fg:06x} on {bg:?} {background:06x} {attrs:?}"
+            );
+        }
+        // The values of WCAG 2.1: white, black, and mid grey.
+        assert_eq!((luminance([255.0; 3]), luminance([0.0; 3])), (1.0, 0.0));
+        assert!((luminance([119.0; 3]) - 0.1845).abs() < 0.0005);
+        assert!((luminance([255.0, 0.0, 0.0]) - 0.2126).abs() < 0.0005);
+        assert!((luminance([5.0; 3]) - 5.0 / 255.0 / 12.92).abs() < 1e-6);
+    }
 }

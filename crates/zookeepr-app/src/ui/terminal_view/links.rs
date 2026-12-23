@@ -3,7 +3,7 @@
 //! in `vm/links.rs`. Without Ctrl nothing is read, kept or painted.
 //!
 //! The mirror runs ahead of the screen: output waits for its frame, and synchronized output holds the frame for up to a
-//! second. A click means what the screen shows, so it opens only a link the last frame underlined ([`Shown`]).
+//! second. A click means what the screen shows, so links are read from the frame just painted, and it opens only one that frame underlined ([`Placed`]).
 
 use std::time::Instant;
 
@@ -11,12 +11,12 @@ use gpui::{
     AnyElement, AnyView, Bounds, Context, IntoElement as _, Modifiers, ModifiersChangedEvent, ParentElement as _,
     Pixels, Point, Window, anchored, deferred, div, fill, point, px, size,
 };
-use zookeepr_vt::Error;
+use zookeepr_vt::{Error, link::LineCell, render::RenderState};
 
 use super::{Cells, TerminalEvent, TerminalView, hsla, report};
 use crate::ui::{grid_paint::snap_box, tabs::address_tooltip};
-use crate::vm::links::{self, Link};
-use crate::vm::terminal_input::{self, Span};
+use crate::vm::links::{self, Placed};
+use crate::vm::terminal_input;
 
 /// Between the link's row and its tooltip.
 const TIP_GAP: f32 = 4.0;
@@ -24,27 +24,10 @@ const TIP_GAP: f32 = 4.0;
 /// The pointer while Ctrl is held.
 pub(super) struct Pointer {
     at: Point<Pixels>,
-    /// The screen cell it is over; `None` outside the grid.
-    cell: Option<(u16, u32)>,
-    link: Option<Link>,
+    /// The link under it as the last frame showed it. Held frames keep it as it is.
+    link: Option<Placed>,
+    /// Its tooltip, made for the first frame after the one that found the link.
     tip: Option<AnyView>,
-    /// The link on the screen, underlined and with its tooltip.
-    shown: Option<Shown>,
-}
-
-/// A link as a frame painted it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Shown {
-    url: String,
-    /// Its cells in the viewport of that frame.
-    spans: Vec<Span>,
-}
-
-impl Shown {
-    fn covers(&self, (col, row): (u16, u16)) -> bool {
-        let (col, row) = (usize::from(col), usize::from(row));
-        self.spans.iter().any(|s| s.row == row && (s.from..s.to).contains(&col))
-    }
 }
 
 fn wanted(m: Modifiers) -> bool {
@@ -59,31 +42,23 @@ impl TerminalView {
         }
     }
 
-    /// The pointer is at `at` with `modifiers`: asks for a frame only when the link under it changed.
+    /// The pointer is at `at` with `modifiers`: asks for a frame only when another link may be under it.
     pub(super) fn point(&mut self, at: Point<Pixels>, modifiers: Modifiers, cx: &mut Context<Self>) {
         if !wanted(modifiers) {
             self.leave_link(cx);
             return;
         }
-        let cell = self.cell_inside(at);
-        let before = self.pointer.take();
-        if let Some(mut pointer) = before {
-            pointer.at = at;
-            let moved = pointer.cell != cell;
-            self.pointer = Some(pointer);
-            if !moved {
-                return;
-            }
-        } else {
-            self.pointer = Some(Pointer {
-                at,
-                cell,
-                link: None,
-                tip: None,
-                shown: None,
-            });
+        let pointer = self.pointer.get_or_insert(Pointer {
+            at,
+            link: None,
+            tip: None,
+        });
+        pointer.at = at;
+        if self.link_on(at).is_some() {
+            return;
         }
-        if self.refresh_link(cx) {
+        let left = self.pointer.as_mut().and_then(|p| p.link.take());
+        if left.is_some() || self.find_link(at).is_some() {
             cx.notify();
         }
     }
@@ -95,40 +70,23 @@ impl TerminalView {
         }
     }
 
-    /// Reads the link under the pointer again (output, a scroll or a resize may have moved it); true when it changed.
-    /// While the program holds the screen there is only the link it shows.
-    pub(super) fn refresh_link(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(at) = self.pointer.as_ref().map(|p| p.at) else {
-            return false;
-        };
-        let cell = self.cell_inside(at);
-        let link = if self.holds_screen() {
-            let kept = self.shown_at(at).is_some();
-            self.pointer.as_ref().and_then(|p| p.link.clone()).filter(|_| kept)
-        } else {
-            self.link_at(cell)
-        };
-        let Some(pointer) = &mut self.pointer else { return false };
-        pointer.cell = cell;
-        if pointer.link == link {
-            return false;
-        }
-        pointer.tip = link.as_ref().filter(|l| l.tell).map(|l| address_tooltip(l.told(), cx));
-        pointer.link = link;
-        true
-    }
-
     /// Whether the next frame shows the last one again (synchronized output).
-    pub(super) fn holds_screen(&self) -> bool {
+    fn holds_screen(&self) -> bool {
         self.render
             .as_ref()
             .is_some_and(|r| r.holds(&self.term, Instant::now()).unwrap_or(false))
     }
 
-    /// The link the last frame underlined, if `at` is on it.
-    fn shown_at(&self, at: Point<Pixels>) -> Option<&Shown> {
+    /// The link of the last frame, if `at` is on it.
+    fn link_on(&self, at: Point<Pixels>) -> Option<&Placed> {
         let cell = self.viewport_cell(at)?;
-        self.pointer.as_ref()?.shown.as_ref().filter(|s| s.covers(cell))
+        self.pointer.as_ref()?.link.as_ref().filter(|l| l.covers(cell))
+    }
+
+    /// The link of the last frame at `at`, if the user could see where it leads: underlined, with its tooltip.
+    fn shown_at(&self, at: Point<Pixels>) -> Option<&Placed> {
+        let told = self.pointer.as_ref()?.tip.is_some();
+        self.link_on(at).filter(|l| told || !l.tell)
     }
 
     /// The viewport cell at `at`, `None` in the padding and outside the view.
@@ -146,33 +104,43 @@ impl TerminalView {
         Some(terminal_input::cell_at(f32::from(p.x), f32::from(p.y), cell, self.grid))
     }
 
-    /// The screen cell at `at`.
-    fn cell_inside(&self, at: Point<Pixels>) -> Option<(u16, u32)> {
-        let (col, row) = self.viewport_cell(at)?;
-        let offset = self.term.scrollbar().ok()?.offset;
-        Some((col, terminal_input::screen_row(offset, row)))
-    }
-
-    fn link_at(&self, cell: Option<(u16, u32)>) -> Option<Link> {
-        self.read_link(cell?).unwrap_or_else(|e| {
+    /// The link at `at` in the last frame, read from the mirror, which must not have changed since; what a hold keeps from
+    /// the screen has none.
+    fn find_link(&self, at: Point<Pixels>) -> Option<Placed> {
+        if self.holds_screen() {
+            return None;
+        }
+        self.read_link(self.viewport_cell(at)?).unwrap_or_else(|e| {
             report(Err(e));
             None
         })
     }
 
-    fn read_link(&self, cell: (u16, u32)) -> Result<Option<Link>, Error> {
+    fn read_link(&self, (col, row): (u16, u16)) -> Result<Option<Placed>, Error> {
+        let Some(frame) = self.render.as_ref().and_then(RenderState::last_frame) else {
+            return Ok(None);
+        };
+        let offset = self.term.scrollbar()?.offset;
+        let cell = (col, terminal_input::screen_row(offset, row));
         let Some(line) = self.term.line_around(cell, links::rows(self.grid.0))? else {
             return Ok(None);
         };
-        let bar = self.term.scrollbar()?;
+        let line = links::as_painted(line, frame, offset);
         let on = &line.cells[line.at];
         // An address longer than any that opens is a link all the same: its text is not taken instead.
-        let Some(url) = self.term.hyperlink((on.x, on.y), usize::MAX)? else {
-            return Ok(links::from_text(&line).map(|l| l.seen(bar.offset, self.grid.1)));
+        let link = match self.term.hyperlink((on.x, on.y), usize::MAX)? {
+            None => links::from_text(&line),
+            Some(url) => {
+                let target = url.clone();
+                let same = |c: &LineCell| {
+                    let url = self.term.hyperlink((c.x, c.y), target.len());
+                    matches!(url, Ok(Some(url)) if url == target)
+                };
+                links::from_osc8(&line, url, same)
+            }
         };
-        let target = url.clone();
-        let same = |c: &zookeepr_vt::link::LineCell| matches!(self.term.hyperlink((c.x, c.y), target.len()), Ok(Some(u)) if u == target);
-        Ok(links::from_osc8(&line, url, same).map(|l| l.seen(bar.offset, self.grid.1)))
+        let covered = if self.find.is_some() { self.find_covers } else { 0 };
+        Ok(link.map(|link| link.seen(offset, self.grid.1, covered)))
     }
 
     /// A press with Ctrl on a link, whatever program runs; false when it is not one. The click opens it on release, if
@@ -183,7 +151,7 @@ impl TerminalView {
             return false;
         }
         let shown = self.shown_at(at).cloned();
-        if shown.is_none() && self.link_at(self.cell_inside(at)).is_none() {
+        if shown.is_none() && self.link_on(at).is_none() && self.find_link(at).is_none() {
             return false;
         }
         // The second press of a double click belongs to the first.
@@ -210,36 +178,27 @@ impl TerminalView {
         self.pointer.as_ref().is_some_and(|p| p.link.is_some())
     }
 
-    fn link_spans(&self) -> Vec<Span> {
-        let Some(link) = self.pointer.as_ref().and_then(|p| p.link.as_ref()) else {
-            return Vec::new();
-        };
-        self.term
-            .scrollbar()
-            .map(|bar| link.spans(bar.offset, self.grid.1))
-            .unwrap_or_default()
-    }
-
-    /// The tooltip with the address of a link whose text is another one, right below the link.
-    pub(super) fn link_tip(&self) -> Option<AnyElement> {
-        let tip = self.pointer.as_ref()?.tip.clone()?;
+    /// The tooltip with the address of a link that does not show it, right below the link.
+    pub(super) fn link_tip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let cell = self.cells?.grid.cell;
-        let spans = self.link_spans();
-        let (first, last) = (spans.first()?, spans.last()?);
+        let pointer = self.pointer.as_mut()?;
+        let link = pointer.link.as_ref().filter(|l| l.tell)?;
+        let (first, last) = (link.spans.first()?, link.spans.last()?);
+        let tip = pointer.tip.get_or_insert_with(|| address_tooltip(link.told(), cx));
         let at = self.origin
             + point(
                 cell.width * first.from as f32,
                 cell.height * (last.row + 1) as f32 + px(TIP_GAP),
             );
         Some(
-            deferred(anchored().position(at).snap_to_window().child(div().child(tip)))
+            deferred(anchored().position(at).snap_to_window().child(div().child(tip.clone())))
                 .with_priority(1)
                 .into_any_element(),
         )
     }
 
-    /// Underlines the link under the pointer over the painted grid; from here on a click opens it. `held`: the frame
-    /// is the last one again. A link the frame's elements did not know (a resize, a hold that ended) waits for the next.
+    /// Finds the link under the pointer in the frame just painted and underlines it. One that must tell its address is
+    /// underlined with its tooltip, in the next frame. `held`: the frame is the last one again, and so is its link.
     pub(super) fn paint_link(
         &mut self,
         c: &Cells,
@@ -251,22 +210,20 @@ impl TerminalView {
         let Some(at) = self.pointer.as_ref().map(|p| p.at) else {
             return;
         };
-        let shown = if held {
-            self.shown_at(at).cloned()
+        let link = if held {
+            self.link_on(at).cloned()
         } else {
-            let link = self.link_at(self.cell_inside(at));
-            if link.as_ref() != self.pointer.as_ref().and_then(|p| p.link.as_ref()) {
-                cx.defer_in(window, |_, _, cx| cx.notify());
-                None
-            } else {
-                link.map(|link| Shown {
-                    spans: self.link_spans(),
-                    url: link.url,
-                })
-            }
+            self.find_link(at)
         };
+        let Some(pointer) = &mut self.pointer else { return };
+        if pointer.link != link {
+            pointer.link = link;
+            pointer.tip = None;
+            cx.defer_in(window, |_, _, cx| cx.notify());
+        }
         let scale = window.scale_factor();
-        for s in shown.iter().flat_map(|s| &s.spans) {
+        let spans = self.shown_at(at).map(|l| l.spans.as_slice()).unwrap_or_default();
+        for s in spans {
             let cell = c.grid.cell;
             let line = Bounds::new(
                 self.origin
@@ -277,9 +234,6 @@ impl TerminalView {
                 size(cell.width * (s.to - s.from) as f32, c.grid.underline_thickness),
             );
             window.paint_quad(fill(snap_box(line, scale), hsla(foreground)));
-        }
-        if let Some(pointer) = &mut self.pointer {
-            pointer.shown = shown;
         }
     }
 }

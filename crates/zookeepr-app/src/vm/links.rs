@@ -10,8 +10,10 @@ use zookeepr_proto::text::{hidden, joiner};
 use zookeepr_vt::{
     CellWidth,
     link::{Line, LineCell},
+    render::Frame,
 };
 
+use crate::vm::grid_ops;
 use crate::vm::terminal_input::Span;
 
 /// The longest address that opens, in bytes. Sign-in addresses of agents take a few hundred to two thousand.
@@ -41,7 +43,23 @@ pub struct Link {
     pub tell: bool,
 }
 
-impl Link {
+/// A link where a frame shows it: all that its underline, its tooltip and a click need, whatever the terminal does next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub url: String,
+    /// Its cells in the viewport, one span a row.
+    pub spans: Vec<Span>,
+    /// As [`Link::tell`], and also when part of it is out of sight.
+    pub tell: bool,
+}
+
+impl Placed {
+    /// Whether viewport cell (`col`, `row`) is on it.
+    pub fn covers(&self, (col, row): (u16, u16)) -> bool {
+        let (col, row) = (usize::from(col), usize::from(row));
+        self.spans.iter().any(|s| s.row == row && (s.from..s.to).contains(&col))
+    }
+
     /// The address as the tooltip shows it.
     pub fn told(&self) -> String {
         match self.url.char_indices().nth(TOLD_MAX) {
@@ -49,15 +67,23 @@ impl Link {
             None => self.url.clone(),
         }
     }
+}
 
-    /// The link as a viewport shows it: one that goes on above or below it tells its address too.
-    pub fn seen(mut self, offset: u64, rows: u16) -> Link {
-        self.tell |= self.spans(offset, rows).len() < self.reach.len();
-        self
+impl Link {
+    /// The link as a viewport shows it, its first `covered` rows partly under the find line: one that goes on there, or
+    /// above or below the viewport, tells its address too.
+    pub fn seen(mut self, offset: u64, rows: u16, covered: u64) -> Placed {
+        let spans = self.spans(offset, rows);
+        self.tell |= spans.len() < self.reach.len() || spans.iter().any(|s| (s.row as u64) < covered);
+        Placed {
+            url: self.url,
+            spans,
+            tell: self.tell,
+        }
     }
 
     /// The cells a `rows`-high viewport shows whose top is row `offset`.
-    pub fn spans(&self, offset: u64, rows: u16) -> Vec<Span> {
+    fn spans(&self, offset: u64, rows: u16) -> Vec<Span> {
         self.reach
             .iter()
             .filter_map(|(y, cols)| {
@@ -72,6 +98,25 @@ impl Link {
     }
 }
 
+/// `line` with the text a reader sees in `frame`, whose top is row `offset`: concealed text is gone. The text of rows out
+/// of view stays; a link that reaches there tells its address ([`Link::seen`]).
+pub fn as_painted(mut line: Line, frame: &Frame, offset: u64) -> Line {
+    for cell in &mut line.cells {
+        let Some(row) = u64::from(cell.y).checked_sub(offset) else {
+            continue;
+        };
+        let Some(row) = usize::try_from(row).ok().and_then(|y| frame.rows.get(y)) else {
+            continue;
+        };
+        let text = row.cells.get(usize::from(cell.x));
+        cell.text = text
+            .map(|c| grid_ops::seen(c, frame.colors.background))
+            .unwrap_or_default()
+            .to_owned();
+    }
+    line
+}
+
 /// Whether `url` may open: `http` or `https` with a host, not too long, and without a character that hides, splits or
 /// quotes. A name before the host (`https://good.example@evil.example`) only serves to mislead. The browser gets it as one argument, never through a shell.
 pub fn openable(url: &str) -> bool {
@@ -82,9 +127,13 @@ pub fn openable(url: &str) -> bool {
     url.len() <= MAX_LEN && is_host && !url.chars().any(refused)
 }
 
-/// Characters that end an address or hide in one.
+/// Characters that end an address or hide in one. The Hangul fillers are letters without a glyph.
 fn unseen(c: char) -> bool {
-    c.is_whitespace() || c.is_control() || hidden(c) || joiner(c)
+    matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}')
+        || c.is_whitespace()
+        || c.is_control()
+        || hidden(c)
+        || joiner(c)
 }
 
 /// What follows `http://` or `https://`.
@@ -147,11 +196,8 @@ pub fn from_text(line: &Line) -> Option<Link> {
 /// Whether a cell's text can be part of an address in running text: letters and digits of any script, and the ASCII
 /// marks addresses use.
 fn in_address(text: &str) -> bool {
-    let mut chars = text.chars();
-    let first = chars
-        .next()
-        .is_some_and(|c| c.is_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c));
-    first && !chars.any(unseen)
+    let first = text.chars().next();
+    first.is_some_and(|c| c.is_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c)) && !text.chars().any(unseen)
 }
 
 /// Whether an address starts at cell `i` of `cells`. One right behind `/` or `=` is part of the address around it
@@ -304,7 +350,19 @@ mod tests {
     #[test]
     fn a_character_that_hides_ends_an_address() {
         assert!(in_address("e\u{301}") && in_address("漢") && in_address("%"));
-        for no in ["", "、", "|", "a ", "a\u{1}", "a\u{202e}", "a\u{200d}"] {
+        for no in [
+            "",
+            "、",
+            "\u{115f}",
+            "\u{1160}",
+            "\u{3164}",
+            "\u{ffa0}",
+            "|",
+            "a ",
+            "a\u{1}",
+            "a\u{202e}",
+            "a\u{200d}",
+        ] {
             assert!(!in_address(no), "{no:?}");
         }
     }
@@ -361,9 +419,9 @@ mod tests {
 
     #[test]
     fn a_long_address_tells_its_whole_host() {
-        let link = |url: String| Link {
+        let link = |url: String| Placed {
             url,
-            reach: vec![],
+            spans: vec![],
             tell: true,
         };
         let host = |len: usize| format!("https://{}", "a".repeat(len));
@@ -378,10 +436,33 @@ mod tests {
     fn a_link_partly_out_of_view_tells_its_address() {
         let link = || from_text(&line("https://a.example/123456", 10, "ttps")).expect("a link");
         assert_eq!(link().reach.len(), 3);
-        for (offset, rows, tell) in [(7, 3, false), (6, 9, false), (8, 3, true), (7, 2, true)] {
-            assert_eq!(link().seen(offset, rows).tell, tell, "{offset} {rows}");
+        for (offset, rows, covered, tell) in [
+            (7, 3, 0, false),
+            (6, 9, 0, false),
+            (6, 9, 1, false),
+            (6, 9, 2, true),
+            (7, 3, 1, true),
+            (8, 3, 0, true),
+            (7, 2, 0, true),
+        ] {
+            assert_eq!(
+                link().seen(offset, rows, covered).tell,
+                tell,
+                "{offset} {rows} {covered}"
+            );
         }
-        assert!(Link { tell: true, ..link() }.seen(7, 3).tell);
+        let placed = Link { tell: true, ..link() }.seen(6, 9, 0);
+        assert!(placed.tell);
+        // Rows 1 to 3 of the viewport, the last one short.
+        for (cell, on) in [
+            ((0, 0), false),
+            ((0, 1), true),
+            ((9, 2), true),
+            ((3, 3), true),
+            ((4, 3), false),
+        ] {
+            assert_eq!(placed.covers(cell), on, "{cell:?}");
+        }
     }
 
     #[test]
