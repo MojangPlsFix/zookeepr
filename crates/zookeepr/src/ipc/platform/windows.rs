@@ -634,6 +634,8 @@ mod tests {
         use crate::ipc::launch::policy::{Failure, classify};
         use std::sync::atomic::{AtomicBool, Ordering};
 
+        /// A full queue: the callers here are never accepted, so it says that a listener is there.
+        const WSAENOBUFS: i32 = 10055;
         let path = std::env::temp_dir().join(format!("zk-bind-{}.sock", std::process::id()));
         let done = AtomicBool::new(false);
         let odd = std::thread::scope(|scope| {
@@ -644,6 +646,7 @@ mod tests {
                         while !done.load(Ordering::Acquire) {
                             if let Err(err) = sys_connect(&path)
                                 && classify(&err) == Failure::Other
+                                && err.raw_os_error() != Some(WSAENOBUFS)
                             {
                                 odd.push(err.to_string());
                             }
