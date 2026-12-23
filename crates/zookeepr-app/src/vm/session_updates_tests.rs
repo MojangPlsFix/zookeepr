@@ -90,6 +90,10 @@ fn an_answered_question_is_not_asked_again() {
         let dialog = question(&[env("native", "Linux", EnvState::Connected, sessions)]);
         dialog.map(|dialog| dialog.body.lines().skip(1).collect::<Vec<_>>().join("+"))
     };
+    let mut alone = told(std::slice::from_ref(&claude));
+    alone.answered(&[of("claude", 6)]);
+    alone.told(&[one("claude", "asking", 2)]);
+    assert!(!alone.asks(), "still on its way");
     let only_pi = Some("PI: 1.0 → 1.1, 1 session".to_owned());
     assert_eq!(asked(&sessions), only_pi);
     sessions.told(&[one("claude", "asking", 2), pi.clone()]);

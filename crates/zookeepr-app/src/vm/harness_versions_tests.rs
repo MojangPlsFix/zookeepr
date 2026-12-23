@@ -479,6 +479,13 @@ fn the_page_follows_what_the_agents_do() {
         let store = store(then, false);
         assert_eq!(store.outdated(&[terminal(state, claude)]), again, "{then:?} {state:?}");
     }
+    let another = TerminalInfo {
+        id: "t_00000002".parse().unwrap(),
+        ..terminal(Some("idle"), claude)
+    };
+    let mut two = one(json!({}));
+    two.ask(&[terminal(Some("idle"), claude), another.clone()]);
+    assert!(two.outdated(&[another]), "one of two ended");
     let named = store(None, false);
     assert!(named.outdated(&[]) && named.outdated(&[terminal(None, Some("pi"))]));
 }

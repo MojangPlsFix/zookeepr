@@ -334,7 +334,22 @@ mod tests {
             c.on_item(link, ok(last_request(&rx).id, rows), 1);
             c.terminals = terminals(now);
             assert_eq!(c.versions_outdated(), want, "{case}");
+            assert!(!c.follow_agents(), "{case}: nobody told a status");
         }
+    }
+
+    #[test]
+    fn the_page_hears_who_works_now() {
+        let (mut c, rx, link) = live();
+        c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+        assert!(c.read_versions());
+        let rows =
+            json!({"harnesses": [{"harness": "pi", "name": "Pi", "running": [{"terminal": "t_1", "title": "x"}]}]});
+        c.on_item(link, ok(last_request(&rx).id, rows), 1);
+        let info = json!({"id": "t_1", "title": "x", "env": "native", "cwd": "/w", "kind": "command", "running": true,
+                          "persistence": "durable", "status": {"seq": 1, "word": "x", "state": "working"}});
+        c.terminals = vec![serde_json::from_value(info).unwrap()];
+        assert!(c.follow_agents() && !c.follow_agents());
     }
 
     /// AC-PANEL-53: with another `[agents] check_updates` nothing that was published before counts, also not in an
