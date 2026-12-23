@@ -664,7 +664,7 @@ criteria and mockup with it.
     not taken; a start inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs std's unstable API.
 - [ ] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
   used, the compatible updates are in, the rest of the duplicates come through GPUI.
-  - `rustls` stays at 0.23.46: from 0.23.48 its ring provider is deprecated for lacking post-quantum key exchange. Move to
+  - `rustls` stays at 0.23.46 and `ureq`, which asks for a newer one, at 3.5.0: from 0.23.48 its ring provider is deprecated for lacking post-quantum key exchange. Move to
     aws-lc-rs (amends D51) after checking the musl build, the Windows build and the binary size.
   - ConPTY 1.24 → 1.25 (stable 2026-12-22): it carries every Windows terminal, so it needs the native suites and a DEV
     version of its own.
