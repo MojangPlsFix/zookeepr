@@ -128,7 +128,7 @@ fn store_counts_answers_and_keeps_the_last_throttle() {
 
 #[test]
 fn ac_rail_08_18_buttons_tooltips_and_short_lines_follow_the_readings() {
-    let inputs = rail_inputs(&c3(), None);
+    let inputs = rail_inputs(&c3(), None, false);
     let shown: Vec<(Provider, UsageReading, Option<&str>, &str)> = inputs
         .iter()
         .map(|u| (u.provider, u.reading, u.short.as_deref(), u.tooltip.title.as_str()))
@@ -157,7 +157,7 @@ fn ac_rail_08_18_buttons_tooltips_and_short_lines_follow_the_readings() {
         ]
     );
     assert!(inputs.iter().all(|u| !u.open && u.tooltip.note.is_none()));
-    let open: Vec<bool> = rail_inputs(&c3(), Some(Provider::Codex))
+    let open: Vec<bool> = rail_inputs(&c3(), Some(Provider::Codex), false)
         .iter()
         .map(|u| u.open)
         .collect();
@@ -166,7 +166,7 @@ fn ac_rail_08_18_buttons_tooltips_and_short_lines_follow_the_readings() {
 
 #[test]
 fn ac_usage_11_short_line_formatter() {
-    assert_eq!(short_line(&c3()[1]), "5h 42% · wk 18%");
+    assert_eq!(short_line(&c3()[1], false), "5h 42% · wk 18%");
     assert!(!fits("5h 42% · wk 18%", crate::vm::rail::USAGE_BUTTON_WIDTH));
     assert!(fits("42%", crate::vm::rail::USAGE_BUTTON_WIDTH));
     assert!(fits("abcd", 26.0), "4 × 6.5 px fits 26 px exactly");
@@ -177,7 +177,7 @@ fn ac_usage_11_short_line_formatter() {
 fn ac_rail_09_each_environment_shows_only_its_own_readings() {
     let (ubuntu, native) = (store_of(&c3()), store_of(&native()));
     let shown = |store: &UsageStore| -> Vec<(Provider, UsageReading)> {
-        rail_inputs(store.readings(), None)
+        rail_inputs(store.readings(), None, false)
             .iter()
             .map(|u| (u.provider, u.reading))
             .collect()
@@ -192,24 +192,27 @@ fn ac_rail_09_each_environment_shows_only_its_own_readings() {
 
 #[test]
 fn ac_rail_10_a_button_needs_a_reading_or_an_actionable_error() {
-    assert!(rail_inputs(&[], None).is_empty(), "first run: nothing");
+    assert!(rail_inputs(&[], None, false).is_empty(), "first run: nothing");
     let no_windows = reading(Provider::Claude, "a", Vec::new());
-    assert!(rail_inputs(std::slice::from_ref(&no_windows), None).is_empty());
+    assert!(rail_inputs(std::slice::from_ref(&no_windows), None, false).is_empty());
     let fetching = Reading {
         status: Status::Fetching,
         ..c3()[1].clone()
     };
-    assert_eq!(rail_inputs(&[fetching], None)[0].reading, UsageReading::Percent(42));
+    assert_eq!(
+        rail_inputs(&[fetching], None, false)[0].reading,
+        UsageReading::Percent(42)
+    );
     let fetching_empty = Reading {
         status: Status::Fetching,
         ..no_windows
     };
-    assert!(rail_inputs(&[fetching_empty], None).is_empty());
+    assert!(rail_inputs(&[fetching_empty], None, false).is_empty());
     let unavailable = Reading {
         status: Status::Unavailable,
         ..c3()[1].clone()
     };
-    assert!(rail_inputs(&[unavailable], None).is_empty(), "s-usage-none");
+    assert!(rail_inputs(&[unavailable], None, false).is_empty(), "s-usage-none");
     for failure in [
         Failure::MissingCredentials,
         Failure::NoSubscription,
@@ -217,7 +220,7 @@ fn ac_rail_10_a_button_needs_a_reading_or_an_actionable_error() {
         Failure::Unavailable,
     ] {
         assert!(
-            rail_inputs(&[error(Provider::Codex, Some(failure))], None).is_empty(),
+            rail_inputs(&[error(Provider::Codex, Some(failure))], None, false).is_empty(),
             "{failure:?}"
         );
     }
@@ -230,7 +233,7 @@ fn ac_rail_10_a_button_needs_a_reading_or_an_actionable_error() {
         Some(Failure::Parse),
         None,
     ] {
-        let inputs = rail_inputs(&[error(Provider::Codex, failure)], None);
+        let inputs = rail_inputs(&[error(Provider::Codex, failure)], None, false);
         assert_eq!(inputs[0].reading, UsageReading::Error, "{failure:?}");
     }
 }
@@ -241,7 +244,7 @@ fn ac_rail_11_an_error_hides_the_value_and_its_tooltip_says_why() {
     stale.message = Some("token expired".into());
     let mut readings = c3();
     readings[2] = stale;
-    let inputs = rail_inputs(&readings, None);
+    let inputs = rail_inputs(&readings, None, false);
     let codex = &inputs[1];
     assert_eq!(
         (codex.provider, codex.reading, codex.short.as_deref()),
@@ -251,7 +254,7 @@ fn ac_rail_11_an_error_hides_the_value_and_its_tooltip_says_why() {
     assert_eq!(codex.tooltip.note.as_deref(), Some("token expired"));
     // A second reading of a provider never shows: the first one that shows wins.
     readings.push(c3()[2].clone());
-    assert_eq!(rail_inputs(&readings, None)[1].reading, UsageReading::Error);
+    assert_eq!(rail_inputs(&readings, None, false)[1].reading, UsageReading::Error);
 }
 
 #[test]
@@ -294,7 +297,7 @@ fn labels_and_percentages() {
             win(WinKind::ModelWeekly("Opus".into()), 3.0, None),
         ],
     );
-    assert_eq!(short_line(&monthly), "mo 7%");
+    assert_eq!(short_line(&monthly, false), "mo 7%");
     let only_scoped = reading(
         Provider::Claude,
         "a",
@@ -304,7 +307,7 @@ fn labels_and_percentages() {
         ],
     );
     assert_eq!(
-        short_line(&only_scoped),
+        short_line(&only_scoped, false),
         "chat 9%",
         "no account-wide window: the headline one"
     );
@@ -313,52 +316,113 @@ fn labels_and_percentages() {
         "a",
         vec![win(WinKind::ModelWeekly("Opus".into()), 3.0, None)],
     );
-    assert_eq!(short_line(&scoped), "wk opus 3%");
+    assert_eq!(short_line(&scoped, false), "wk opus 3%");
     assert_eq!(percent(&win(WinKind::Weekly, 41.5, None)), 42);
     assert_eq!(percent(&win(WinKind::Weekly, 41.4, None)), 41);
     assert_eq!(percent(&win(WinKind::Weekly, 130.0, None)), 100);
     assert_eq!(percent(&win(WinKind::Weekly, -3.0, None)), 0);
 }
 
+fn of(readings: &[Reading], provider: Provider) -> Popover {
+    popover(readings, provider, NOW, UTC, false).expect("the provider shows")
+}
+
+fn popover_lines(reading: &Reading) -> Vec<Line> {
+    match of(std::slice::from_ref(reading), reading.provider).body {
+        Body::Lines(lines) => lines,
+        Body::Reason(r) => panic!("reason {r}"),
+    }
+}
+
 #[test]
 fn ac_usage_02_06_popover_content_matches_c3_usage() {
-    let shown = popover(&c3(), NOW, UTC).expect("readings show");
-    assert_eq!(shown.ago, "3m ago");
-    let line = |label: &str, value: &str, tone, reset: &str| Line {
+    let line = |label: &str, fill: u8, tone, reset: &str| Line {
         label: label.into(),
-        value: value.into(),
+        value: format!("{fill}%"),
+        fill,
         tone,
         reset: Some(reset.into()),
     };
     let account = Some("n.okafor@fastmail.com".to_owned());
-    assert_eq!(
-        shown.blocks,
-        [
-            Block {
-                provider: Provider::Claude,
-                account: account.clone(),
-                body: Body::Lines(vec![
-                    line("5-hour", "42%", Level::Normal, "resets in 2h 13m"),
-                    line("Weekly", "18%", Level::Normal, "resets Thu 09:00"),
-                    line("Weekly · Sonnet", "31%", Level::Normal, "resets Thu 09:00"),
-                ]),
-            },
-            Block {
-                provider: Provider::Codex,
+    let expected = [
+        (
+            Provider::Claude,
+            account.clone(),
+            vec![
+                line("5-hour", 42, Level::Normal, "resets in 2h 13m"),
+                line("Weekly", 18, Level::Normal, "resets Thu 09:00"),
+                line("Weekly · Sonnet", 31, Level::Normal, "resets Thu 09:00"),
+            ],
+        ),
+        (
+            Provider::Codex,
+            account,
+            vec![
+                line("5-hour", 82, Level::Warn, "resets in 38m"),
+                line("Weekly", 47, Level::Normal, "resets Mon 14:20"),
+            ],
+        ),
+        (
+            Provider::Copilot,
+            Some("mojangplsfix".into()),
+            vec![line("Premium requests", 93, Level::Critical, "resets Jan 1")],
+        ),
+    ];
+    for (provider, account, lines) in expected {
+        assert_eq!(
+            of(&c3(), provider),
+            Popover {
+                provider,
                 account,
-                body: Body::Lines(vec![
-                    line("5-hour", "82%", Level::Warn, "resets in 38m"),
-                    line("Weekly", "47%", Level::Normal, "resets Mon 14:20"),
-                ]),
-            },
-            Block {
-                provider: Provider::Copilot,
-                account: Some("mojangplsfix".into()),
-                body: Body::Lines(vec![line("Premium requests", "93%", Level::Critical, "resets Jan 1")]),
-            },
-        ]
+                ago: "3m ago".into(),
+                body: Body::Lines(lines),
+            }
+        );
+    }
+    assert!(popover(&[], Provider::Claude, NOW, UTC, false).is_none());
+    assert!(popover(&native(), Provider::Codex, NOW, UTC, false).is_none());
+}
+
+#[test]
+fn ac_usage_14_values_and_bars_show_the_used_or_remaining_share_in_the_used_tone() {
+    for (used, shown, left, tone) in [
+        (0.0, 0, 100, Level::Normal),
+        (79.0, 79, 21, Level::Normal),
+        (80.0, 80, 20, Level::Warn),
+        (90.0, 90, 10, Level::Critical),
+        (100.0, 100, 0, Level::Critical),
+        (130.0, 100, 0, Level::Critical),
+        (-3.0, 0, 100, Level::Normal),
+    ] {
+        let readings = [reading(Provider::Claude, "a", vec![win(WinKind::FiveHour, used, None)])];
+        for (remaining, want) in [(false, shown), (true, left)] {
+            let model = popover(&readings, Provider::Claude, NOW, UTC, remaining).expect("shows");
+            let Body::Lines(lines) = model.body else {
+                panic!("values")
+            };
+            assert_eq!(
+                (lines[0].value.clone(), lines[0].fill, lines[0].tone),
+                (format!("{want}%"), want, tone),
+                "{used} % used, remaining {remaining}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ac_usage_14_the_rail_tooltip_and_short_line_show_what_is_left_too() {
+    let inputs = rail_inputs(&c3(), None, true);
+    assert_eq!(inputs[1].short.as_deref(), Some("5h 18% · wk 53%"));
+    assert_eq!(inputs[1].tooltip.title, "Codex: 5-hour 18% · weekly 53%");
+    let button = &crate::vm::rail::RailModel::build(&crate::vm::rail::RailInput {
+        usage: inputs,
+        ..Default::default()
+    })
+    .usage[1];
+    assert_eq!(
+        (button.value.as_deref(), button.value_tone),
+        (Some("18%"), crate::vm::rail::Tone::Blocked)
     );
-    assert!(popover(&[], NOW, UTC).is_none());
 }
 
 #[test]
@@ -369,26 +433,29 @@ fn ac_usage_10_an_error_shows_its_reason_instead_of_values() {
         checked_at_ms: NOW - 5 * MIN,
         ..error(Provider::Codex, Some(Failure::StaleToken))
     };
-    let shown = popover(&readings, NOW, UTC).expect("readings show");
-    assert_eq!(shown.ago, "3m ago", "the newest check");
     assert_eq!(
-        shown.blocks[1],
-        Block {
+        of(&readings, Provider::Codex),
+        Popover {
             provider: Provider::Codex,
             account: Some("n.okafor@fastmail.com".into()),
+            ago: "5m ago".into(),
             body: Body::Reason("updates the next time Codex runs".into()),
         }
     );
     let no_reset = reading(Provider::Claude, "a", vec![win(WinKind::FiveHour, 5.0, None)]);
-    let lines = popover_lines(&no_reset);
-    assert_eq!(lines[0].reset, None);
+    assert_eq!(popover_lines(&no_reset)[0].reset, None);
 }
 
-fn popover_lines(reading: &Reading) -> Vec<Line> {
-    match &popover(std::slice::from_ref(reading), NOW, UTC).unwrap().blocks[0].body {
-        Body::Lines(lines) => lines.clone(),
-        Body::Reason(r) => panic!("reason {r}"),
-    }
+#[test]
+fn ac_usage_15_a_press_on_a_trigger_is_no_outside_click() {
+    // Two 40 px buttons, their bottoms 32 and 76 px above the bottom of an 800 px window.
+    let on = |x: f32, y: f32| on_trigger((x, y), 800.0, [76.0, 32.0], 40.0);
+    assert!(on(22.0, 800.0 - 33.0) && on(22.0, 800.0 - 116.0));
+    assert!(on(6.0, 750.0) && on(37.9, 750.0), "the button's width");
+    assert!(!on(5.9, 750.0) && !on(38.0, 750.0));
+    assert!(!on(22.0, 800.0 - 32.0), "below the lower button");
+    assert!(!on(22.0, 800.0 - 74.0), "the gap between them");
+    assert!(!on(22.0, 800.0 - 117.0), "above the upper one");
 }
 
 #[test]
@@ -449,8 +516,8 @@ fn windows_order_and_errors_follow_the_open_trigger() {
     let labels: Vec<String> = popover_lines(&copilot).into_iter().map(|l| l.label).collect();
     assert_eq!(labels, ["Premium requests", "Chat", "Completions"]);
     let failed = [error(Provider::Codex, Some(Failure::Network))];
-    assert!(rail_inputs(&failed, Some(Provider::Codex))[0].open);
-    assert!(!rail_inputs(&failed, Some(Provider::Claude))[0].open);
+    assert!(rail_inputs(&failed, Some(Provider::Codex), false)[0].open);
+    assert!(!rail_inputs(&failed, Some(Provider::Claude), false)[0].open);
 }
 
 #[test]
@@ -478,29 +545,37 @@ fn civil_dates() {
 #[test]
 fn ac_usage_08_the_tick_waits_for_the_next_text_change() {
     // Checked 3 min ago on the minute; the nearest reset is 38 min away on the minute: one minute.
-    assert_eq!(next_change_ms(&c3(), NOW), 60_000);
-    assert_eq!(next_change_ms(&c3(), NOW + 15_000), 45_000);
-    assert_eq!(next_change_ms(&[], NOW), 60_000);
+    assert_eq!(next_change_ms(&c3(), Provider::Codex, NOW), 60_000);
+    assert_eq!(next_change_ms(&c3(), Provider::Codex, NOW + 15_000), 45_000);
+    assert_eq!(next_change_ms(&[], Provider::Claude, NOW), 60_000);
     let mut odd = c3()[1].clone();
     odd.checked_at_ms = NOW - 50_000;
     odd.windows = vec![win(WinKind::FiveHour, 5.0, Some(NOW + 90_000 + 7_000))];
-    assert_eq!(next_change_ms(&[odd.clone()], NOW), 10_000, "the age turns 1m in 10 s");
+    assert_eq!(
+        next_change_ms(&[odd.clone()], Provider::Claude, NOW),
+        10_000,
+        "the age turns 1m in 10 s"
+    );
     odd.checked_at_ms = NOW;
     assert_eq!(
-        next_change_ms(&[odd.clone()], NOW),
+        next_change_ms(&[odd.clone()], Provider::Claude, NOW),
         37_000,
         "the countdown turns in 37 s"
     );
     odd.windows = vec![win(WinKind::FiveHour, 5.0, Some(NOW - 1))];
     assert_eq!(
-        next_change_ms(&[odd], NOW),
+        next_change_ms(&[odd], Provider::Claude, NOW),
         59_999,
         "a passed reset (the core drops it soon) ticks like an age"
     );
     let mut failed = error(Provider::Codex, Some(Failure::Network));
     failed.checked_at_ms = NOW - 20_000;
     failed.windows = vec![win(WinKind::FiveHour, 5.0, Some(NOW + 1_000))];
-    assert_eq!(next_change_ms(&[failed], NOW), 40_000, "an error shows no countdown");
+    assert_eq!(
+        next_change_ms(&[failed], Provider::Codex, NOW),
+        40_000,
+        "an error shows no countdown"
+    );
 }
 
 #[test]

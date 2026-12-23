@@ -408,6 +408,69 @@ fn terminal_methods_decode_their_params_for_the_registry() {
 }
 
 #[test]
+fn error_methods_decode() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let errors = |id, op| Action::Errors { id, op };
+    assert_eq!(h.request(2, "errors.list", json!({})), errors(2, ErrorsOp::List));
+    assert_eq!(h.request(3, "errors.clear", json!({})), errors(3, ErrorsOp::Clear));
+    assert_eq!(
+        h.request(4, "errors.app", json!({"errors": []})),
+        errors(4, ErrorsOp::App(Default::default()))
+    );
+    let e = err(&h.request(5, "errors.app", json!({"errors": 1})), 5);
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    // Another client reads and clears them, but does not speak for the app.
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let e = err(&h.request(2, "errors.app", json!({"errors": []})), 2);
+    assert_eq!(e.message, "errors.app is accepted only on an app connection");
+    assert_eq!(h.request(3, "errors.list", json!({})), errors(3, ErrorsOp::List));
+}
+
+#[test]
+fn setup_methods_decode_their_harness_and_answer() {
+    use zookeepr_proto::setup::Answer;
+
+    use crate::agent::harness::Harness as Agent;
+    use crate::core::dispatch::SetupOp;
+
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let setup = |id, op| Action::Setup { id, op };
+    assert_eq!(h.request(2, "setup.status", json!({})), setup(2, SetupOp::Status));
+    assert_eq!(
+        h.request(3, "setup.install", json!({})),
+        setup(3, SetupOp::Install(None))
+    );
+    assert_eq!(
+        h.request(4, "setup.install", json!({"harnesses":["codex"]})),
+        setup(4, SetupOp::Install(Some(vec![Agent::Codex])))
+    );
+    assert_eq!(
+        h.request(5, "setup.remove", json!({"harness":"pi"})),
+        setup(5, SetupOp::Remove(Agent::Pi))
+    );
+    assert_eq!(
+        h.request(6, "setup.answer", json!({"answer":"choose"})),
+        setup(6, SetupOp::Answer(Answer::Choose))
+    );
+    for (m, p) in [
+        ("setup.install", json!({"harnesses":["codex","gemini"]})),
+        ("setup.remove", json!({"harness":"gemini"})),
+        ("setup.remove", json!({})),
+        ("setup.answer", json!({"answer":"later"})),
+        ("setup.answer", json!({})),
+    ] {
+        assert_eq!(
+            err(&h.request(7, m, p.clone()), 7).code,
+            ErrorCode::BadRequest,
+            "{m} {p}"
+        );
+    }
+}
+
+#[test]
 fn skill_methods_decode_their_target() {
     use zookeepr_proto::skill::SkillTarget::{Agents, Claude};
 

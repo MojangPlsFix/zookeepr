@@ -25,21 +25,28 @@ Use a throwaway `HOME`, never the user's harness config. Record the answers and 
 - Does it run a shared daemon that keeps the first terminal's environment?
 - Session hook or extension: the file, the variables that move it, any trust step, what it sends.
 - Image paste: paste the path of a PNG. Does it attach the file?
+- Updates: the updater's arguments, whether it can ask a question, and where it reads the newest version, per kind of
+  install (npm, native) and channel. Read its source or docs; never run a real updater. An answer over 256 KiB or behind
+  a redirect does not work.
+- What `--version` prints: the first `x.y.z` in it is the version.
 - Windows: a real `.exe`, or an npm `.cmd` shim around a node entry point?
 
 ## 2. The table entry
 
 1. `crates/zookeepr/src/agent/harness/<name>.rs`: a `SPEC`, copied from the closest harness. The compiler asks for every
    field. The module doc says how it takes an image, with the source.
+   `updates` is the published source its own updater uses (fixed HTTPS address, text or one JSON field), the settings
+   file that names its channel, and the updater's arguments. `None`: no version check and no update.
 2. In `agent/harness.rs`: `mod <name>;` and one row in `table!` (the chooser order).
 
-That is enough for launch, status, `agent list`, resume, the CLI's accepted values and the app (neutral icon, the
+That is enough for launch, status, `agent list`, resume, versions and updates (`agent update`), the CLI's accepted values and the app (neutral icon, the
 `Spec`'s name, in the new-tab chooser).
 
 ## 3. Only where the program needs it
 
 - A session hook in a new config dir: a field in `hooks::Roots`, resolved in `hooks::roots`, its variable in
-  `hooks::CONFIG_VARS`. A new way to install one: a `Hook` variant and its arm in `hooks::sys::sync`. The hook input
+  `hooks::CONFIG_VARS`. A new way to install one: a `Hook` variant and its arms in `hooks::sys` (install, remove,
+  inspect). The setup (`agent/setup.rs`) then has it by itself. The hook input
   read by `agent/report.rs` is the Claude Code and Codex `SessionStart` JSON; the extension asset
   `crates/zookeepr/assets/hooks/zookeepr-session.ts` uses the omp and Pi extension API.
 - `owns_session_id: false`: the id is read from its OSC 7577 `resume <uuid>` command
@@ -52,6 +59,8 @@ That is enough for launch, status, `agent list`, resume, the CLI's accepted valu
 
 - Teach the fake how it reads its argv: `invocation`, `min_version` and `npm_entry` in
   `crates/zookeepr-testkit/src/fake_harness.rs`; its hook in `fake_hooks.rs`.
+- `crates/zookeepr/tests/agent_update.rs` is the same for its version and update; add the real one's sources to
+  `agent/update/tests.rs`.
 - `crates/zookeepr/tests/agent_seam.rs` is the whole path for a test-only fifth harness (launch, status, list, image
   path, resume). Add the real one's argv to `tests/agent_launch.rs`, `resume_e2e.rs` and, with a hook,
   `resume_typed.rs`, and its rows to the unit tests in `agent/harness_tests.rs` (they pin the real table).
@@ -60,7 +69,7 @@ That is enough for launch, status, `agent list`, resume, the CLI's accepted valu
 
 For its own icon and quick launch: a variant in `vm/tabs.rs` with its arms in `vm/tabs/harness.rs`, the glyph in
 `icons.rs`, the action in `ui/actions.rs` and `vm/keymap.rs`. The icon and name are `ui-spec` values, so they need a
-`docs/DECISIONS.md` entry. If it reads a skill root zookeepr installs to, list it in `vm/skills.rs`.
+`docs/DECISIONS.md` entry.
 
 ## 6. Also name it
 

@@ -1,4 +1,4 @@
-//! Windows IO behind WSL discovery (M1.W1): `Lxss` registry enumeration, WSL service probe and the
+//! Windows IO behind WSL discovery (M1.W1): `Lxss` registry enumeration and watch, WSL service probe and the
 //! `wsl.exe` list calls. No decisions live here; see the pure code in `wsl.rs`.
 //!
 //! Registry and service-manager access uses `windows-sys` only. Nothing here boots a distro: the registry and
@@ -12,17 +12,24 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, GetLastError, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, REG_SZ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_SZ,
+    RegCloseKey, RegEnumKeyExW, RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryValueExW,
 };
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS,
 };
+use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
 
-use super::{Lxss, LxssKey, WslHost};
+use super::{Lxss, LxssKey, WslHost, registered};
+use crate::vm::distro_list::Registered;
 
 const LXSS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+/// Watched instead while there is no `Lxss` key (WSL was never used by this account).
+const LXSS_PARENT: &str = r"Software\Microsoft\Windows\CurrentVersion";
+/// An install or unregister writes several values: they are read once, this long after the first.
+const SETTLE: Duration = Duration::from_millis(500);
 /// Current (`WslService`) and legacy inbox (`LxssManager`) WSL service names.
 const WSL_SERVICES: [&str; 2] = ["WslService", "LxssManager"];
 /// Registry key names are at most 255 characters.
@@ -196,6 +203,72 @@ fn run_wsl(args: &[&str]) -> Result<(bool, Vec<u8>), String> {
     }
 }
 
+/// Calls `report` with [`registered`] now and again after every change of the registrations, on a thread of its
+/// own for the life of the app. The thread blocks in the kernel between changes, so an idle app is never woken
+/// (D15).
+pub fn watch_app(report: impl Fn(Vec<Registered>) + Send + 'static) {
+    let spawned = std::thread::Builder::new()
+        .name("zk-wsl-watch".to_owned())
+        .spawn(move || {
+            let watching = watch_lxss(|| {
+                if let Some(now) = registered(&SystemHost) {
+                    report(now);
+                }
+            });
+            if let Err(code) = watching {
+                tracing::warn!("WSL registrations cannot be watched (error {code}): new distros show at next start");
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("WSL registration watch thread: {e}");
+    }
+}
+
+/// Runs `changed` once, then after every change under `Lxss`, the key's creation included. Blocks in between;
+/// returns only when watching is impossible.
+fn watch_lxss(mut changed: impl FnMut()) -> Result<(), u32> {
+    // SAFETY: no security attributes and no name; an auto-reset event, not signaled. It lives as long as the watch.
+    let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+    if event.is_null() {
+        // SAFETY: reads this thread's last error, set by the failed call above.
+        return Err(unsafe { GetLastError() });
+    }
+    loop {
+        let lxss = RegKey::open(HKEY_CURRENT_USER, LXSS_KEY).ok();
+        let below = i32::from(lxss.is_some());
+        let key = match lxss {
+            Some(key) => key,
+            None => RegKey::open(HKEY_CURRENT_USER, LXSS_PARENT)?,
+        };
+        // Armed before the read, so a change during it is not lost.
+        // SAFETY: `key` is an open key with notify access (`KEY_READ`), kept open until the wait returned; `event`
+        // is a live event handle; asynchronous, so the call returns at once.
+        let rc = unsafe {
+            RegNotifyChangeKeyValue(
+                key.0,
+                below,
+                REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
+                event,
+                1,
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return Err(rc);
+        }
+        // Created between the open and the watch of its parent: watch it instead.
+        if below == 0 && RegKey::open(HKEY_CURRENT_USER, LXSS_KEY).is_ok() {
+            continue;
+        }
+        changed();
+        // SAFETY: `event` is a live handle of this thread.
+        if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
+            // SAFETY: as above, the wait's error.
+            return Err(unsafe { GetLastError() });
+        }
+        std::thread::sleep(SETTLE);
+    }
+}
+
 impl WslHost for SystemHost {
     fn read_lxss(&self) -> Option<Lxss> {
         let lxss = RegKey::open(HKEY_CURRENT_USER, LXSS_KEY).ok()?;
@@ -207,6 +280,8 @@ impl WslHost for SystemHost {
                 LxssKey {
                     name: sub.as_ref().and_then(|k| k.string("DistributionName")),
                     version: sub.as_ref().and_then(|k| k.dword("Version")),
+                    state: sub.as_ref().and_then(|k| k.dword("State")),
+                    run_oobe: sub.as_ref().and_then(|k| k.dword("RunOOBE")),
                     guid,
                 }
             })

@@ -4,11 +4,11 @@
 //! and a normal start run the same session start (`RootView::connect_detached` / `connect`), so one decision covers
 //! both. Hermetic and part of the mutation suite (`fast_wsl_boot_policy`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 use zookeepr_app::vm::boot;
@@ -26,23 +26,27 @@ const DISTROS: [(&str, &str); 4] = [
     ("{D0000000-0000-4000-8000-00000000000D}", "Fedora"),
 ];
 
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().expect("held for one step")
+}
+
 /// Files in memory; every read is recorded.
 #[derive(Clone, Default)]
 struct Mem {
-    files: Rc<RefCell<BTreeMap<PathBuf, Vec<u8>>>>,
-    reads: Rc<RefCell<Vec<PathBuf>>>,
+    files: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
+    reads: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl UiFs for Mem {
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
-        self.reads.borrow_mut().push(path.to_path_buf());
-        Ok(self.files.borrow().get(path).cloned())
+        lock(&self.reads).push(path.to_path_buf());
+        Ok(lock(&self.files).get(path).cloned())
     }
     fn create_dir_all(&self, _: &Path) -> io::Result<()> {
         Ok(())
     }
     fn create_new_synced(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        let mut files = self.files.borrow_mut();
+        let mut files = lock(&self.files);
         if files.contains_key(path) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -50,13 +54,13 @@ impl UiFs for Mem {
         Ok(())
     }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        let mut files = self.files.borrow_mut();
+        let mut files = lock(&self.files);
         let bytes = files.remove(from).ok_or(io::ErrorKind::NotFound)?;
         files.insert(to.to_path_buf(), bytes);
         Ok(())
     }
     fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()> {
-        if self.files.borrow().contains_key(to) {
+        if lock(&self.files).contains_key(to) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         self.rename(from, to)
@@ -65,8 +69,7 @@ impl UiFs for Mem {
         Ok(())
     }
     fn remove(&self, path: &Path) -> io::Result<()> {
-        self.files
-            .borrow_mut()
+        lock(&self.files)
             .remove(path)
             .map(drop)
             .ok_or(io::ErrorKind::NotFound.into())
@@ -96,6 +99,8 @@ impl WslHost for Registry {
                     guid: (*guid).to_owned(),
                     name: Some((*name).to_owned()),
                     version: Some(2),
+                    state: Some(1),
+                    run_oobe: None,
                 })
                 .collect(),
         })
@@ -208,13 +213,13 @@ fn boots_live_agent_distros_and_selected_only() {
         "every distro is stopped"
     );
     let discovery = registry.spawns.get();
-    fs.reads.borrow_mut().clear();
+    lock(&fs.reads).clear();
 
     assert_eq!(start(&fs, &registry, "wsl:Arch"), ["native", "wsl:Ubuntu", "wsl:Arch"]);
     assert_eq!(start(&fs, &registry, "native"), ["native", "wsl:Ubuntu"]);
 
     assert_eq!(registry.spawns.get(), discovery, "the start runs no wsl.exe of its own");
-    for read in fs.reads.borrow().iter() {
+    for read in lock(&fs.reads).iter() {
         let text = read.to_string_lossy();
         assert!(read.starts_with(Path::new(STATE).join("envs")), "{text}");
         assert!(!text.contains("wsl$") && !text.contains("wsl.localhost"), "{text}");
@@ -233,7 +238,7 @@ fn snapshot_live_agent_flag() {
     let file = Path::new(STATE).join(ubuntu.relative().expect("a snapshot path"));
     let name = file.file_name().expect("file name").to_string_lossy().into_owned();
     assert!(!name.contains(':'), "{name}");
-    let saved = || -> Value { serde_json::from_slice(&fs.files.borrow()[&file]).expect("json") };
+    let saved = || -> Value { serde_json::from_slice(&lock(&fs.files)[&file]).expect("json") };
     let mut snapshots = Snapshots::default();
     snapshots.open(&ui(&fs), ubuntu, 0);
     let agent = |running| tab("wsl:Ubuntu", "t_00000001", Some("claude"), running);

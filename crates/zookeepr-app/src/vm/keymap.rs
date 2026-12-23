@@ -237,9 +237,12 @@ pub const GLOBAL_EXCEPTIONS: [Chord; 5] = [
     Chord::ctrl(Key::Char('v')),
 ];
 
+/// What D29 allows, as a reason after "… cannot be a shortcut".
+pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab and the zoom keys can";
+
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 30] = [
+pub const DEFAULT_KEYS: [(&str, &[&str]); 35] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
     // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
@@ -261,8 +264,14 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 30] = [
     ("sidebar.toggle", &["Ctrl+Shift+B"]),
     ("edit.copy", &["Ctrl+Shift+C"]),
     ("edit.paste", &["Ctrl+Shift+V", "Ctrl+V"]),
+    // Keyboard scrolling of the visible terminal (user decision 2026-12-22).
+    ("scroll.page_up", &["Ctrl+Shift+PageUp"]),
+    ("scroll.page_down", &["Ctrl+Shift+PageDown"]),
+    ("scroll.top", &["Ctrl+Shift+Home"]),
+    ("scroll.bottom", &["Ctrl+Shift+End"]),
+    ("scroll.prompt_prev", &[]),
+    ("scroll.prompt_next", &[]),
     ("project.add", &[]),
-    ("project.goto", &[]),
     ("tab.rename", &[]),
     ("agent.next_blocked", &[]),
     ("tab.move_left", &[]),
@@ -303,6 +312,20 @@ impl KeyLayout {
     pub fn arrival(&self, chord: Chord) -> Chord {
         match chord.key {
             Key::Char(c) if chord == Chord::ctrl_shift(chord.key) => self.arrivals.get(&c).copied().unwrap_or(chord),
+            _ => chord,
+        }
+    }
+
+    /// The chord to write for a key that arrived as `chord`: the inverse of [`KeyLayout::arrival`]. One of
+    /// [`GLOBAL_EXCEPTIONS`] stays itself.
+    pub fn written(&self, chord: Chord) -> Chord {
+        let key = self
+            .arrivals
+            .iter()
+            .find(|(_, arrival)| **arrival == chord)
+            .map(|(key, _)| *key);
+        match key {
+            Some(key) if !GLOBAL_EXCEPTIONS.contains(&chord) => Chord::ctrl_shift(Key::Char(key)),
             _ => chord,
         }
     }

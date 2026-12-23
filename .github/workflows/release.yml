@@ -13,8 +13,8 @@
 # timeout over caught + timeout + missed, >= 90 %) judges their results: all 16 readable with a successful baseline and
 # at least one mutant judged. `e2e-gate`: e2e-linux-full, e2e-windows-full, e2e-wsl (WSL1), int-linux-full,
 # int-windows-full, systemd-linux, offline-guard, git-matrix and shell-matrix are green, and a stable tag's commit has a passing WSL2 record (the note refs/notes/e2e-wsl2 of `just win-e2e-wsl2`); a pre-release
-# without one publishes and its release notes say so (DECISIONS 2026-12-17). The e2e-report.md goes into the release
-# body, not into the assets (AC-PKG-06: five assets). Builds are clean (no Rust cache) with the
+# without one publishes and its release notes say so (DECISIONS 2026-12-17). The e2e-report.md stays an artifact of the
+# run; the release body gets one line on it (AC-PKG-06). Builds are clean (no Rust cache) with the
 # real release profile. The archives are built by `just dist` (ci/dist.sh, ci/dist-win.ps1); `just ci-lint` guards
 # this file's shape (rules `release-shape`, `ui-smoke`, ci/ci_lint_release.py).
 name: release
@@ -354,7 +354,7 @@ jobs:
         with:
           name: release-windows
           path: release-assets
-      # Outside release-assets/ (which must not exist in the repository, ci-lint): the release has exactly five assets; the report goes into the body (AC-PKG-06).
+      # Outside release-assets/ (which must not exist in the repository, ci-lint): the release has exactly five assets (AC-PKG-06).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-gate
@@ -383,7 +383,7 @@ jobs:
         run: |
           set -euo pipefail
           ci/release-notes.sh "$VERSION" >notes.md
-          # The e2e-gate's test report (and its pre-release warning) under "Test report"; GitHub caps a body at 125 000 characters.
+          # The e2e-gate's line, with its pre-release warning; GitHub caps a body at 125 000 characters.
           printf '\n' >>notes.md
           cat gate/notes-e2e.md >>notes.md
           chars=$(wc -m <notes.md)

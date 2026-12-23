@@ -395,6 +395,16 @@ fn windows_netdown_is_a_missing_socket() {
 }
 
 #[test]
+fn windows_invalid_argument_is_a_core_that_starts_or_goes() {
+    // `core restart` on Windows 11 met it while the new core bound its socket.
+    assert_eq!(classify(&io::Error::from_raw_os_error(10022)), Failure::Refused);
+    let mut fake = Fake::new(io::ErrorKind::Other);
+    fake.refuse_raw = Some(10022);
+    assert_eq!(run(&mut fake, Caller::Unmanaged), Ok(Duration::from_millis(50)));
+    assert_eq!(fake.steps(), ["lock", "prepare", "gone?", "spawn"]);
+}
+
+#[test]
 fn classify_by_error_kind() {
     let kind = |kind: io::ErrorKind| classify(&io::Error::from(kind));
     assert_eq!(kind(io::ErrorKind::NotFound), Failure::Missing);

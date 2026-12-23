@@ -17,7 +17,11 @@ fn ac_copy_08_placeholders_are_the_copy_strings() {
             let mut empty = Scenario::new("f3-new-worktree");
             empty.fixture.step.truncate(1);
             let cases = [
-                (Scenario::new("c3-main").render(), copy("panel_filter_placeholder")),
+                (Scenario::new("c3-main").render(), copy("search_placeholder")),
+                (
+                    Scenario::new("s-filter-focus-empty").render(),
+                    copy("panel_filter_placeholder"),
+                ),
                 (empty.step("query empty", |_| {}).render(), copy("branch_placeholder")),
             ];
             for (shot, placeholder) in &cases {

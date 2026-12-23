@@ -171,13 +171,13 @@ impl App {
 
 /// A hard link (else a copy) of `zookeepr` beside it, so its DLLs resolve; renaming it away makes every bridge
 /// spawn fail while the core it started keeps running.
-struct Bridge {
-    path: PathBuf,
+pub(crate) struct Bridge {
+    pub(crate) path: PathBuf,
     off: PathBuf,
 }
 
 impl Bridge {
-    fn new() -> Bridge {
+    pub(crate) fn new() -> Bridge {
         static N: AtomicU32 = AtomicU32::new(0);
         let real = zookeepr_bin();
         let dir = real.parent().expect("bin dir");
@@ -196,11 +196,11 @@ impl Bridge {
         Bridge { path, off }
     }
 
-    fn cut(&self) {
+    pub(crate) fn cut(&self) {
         std::fs::rename(&self.path, &self.off).unwrap_or_else(|e| panic!("rename {}: {e}", self.path.display()));
     }
 
-    fn restore(&self) {
+    pub(crate) fn restore(&self) {
         std::fs::rename(&self.off, &self.path).unwrap_or_else(|e| panic!("rename {}: {e}", self.off.display()));
     }
 }
@@ -268,10 +268,8 @@ fn disconnected(scenario: &str) -> Lost {
 
 impl Drop for Lost {
     fn drop(&mut self) {
+        // `home` then stops what it started.
         self.app.kill_bridges();
-        for pid in &self.home.pids {
-            kill_pid(*pid);
-        }
     }
 }
 
@@ -464,7 +462,7 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
             assert_eq!(t.app.banner(), Some(Banner::Disconnected));
             let banner = "term.banner:disconnected";
             assert!(t.lost.has_id(banner), "the reconnect banner");
-            assert_eq!(t.app.read(|r, _| r.title()), Some(copy("window_title_reconnecting")));
+            assert_eq!(t.app.read(|r, cx| r.title(cx)), Some(copy("window_title_reconnecting")));
             let dump = t.app.driver.text_dump();
             assert!(dump.has("Core disconnected, reconnecting"), "{:?}", dump.strings());
             assert_eq!(
@@ -591,7 +589,7 @@ fn ac_state_10_reconnect_clears_the_banner_and_resyncs() {
                 "the mirror equals the core's screen:\nmirror {mirror:?}\ndaemon {daemon:?}"
             );
             assert_eq!(t.app.banner(), None, "the banner is gone");
-            assert_eq!(t.app.read(|r, _| r.title()), Some(copy("window_title")));
+            assert_eq!(t.app.read(|r, cx| r.title(cx)), Some(copy("window_title")));
             let shot = t.app.driver.capture();
             shot.assert_absent("term.banner:disconnected");
             if shot.backend.has_pixels() {

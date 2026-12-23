@@ -106,13 +106,17 @@ fn lines_of<'a>(noun: &str) -> Vec<&'a str> {
 #[test]
 fn guide_covers_verbs_codes_and_rules() {
     // AC-CLI-35.
-    let verbs: [(&str, &[&str]); 9] = [
+    let verbs: [(&str, &[&str]); 10] = [
         ("project", &["add", "list", "remove", "rename"]),
         ("worktree", &["list", "current", "create", "rename", "move", "remove"]),
         ("group", &["create", "rename", "remove"]),
         ("terminal", &["new", "list", "send", "read", "close"]),
-        ("agent", &["spawn", "list", "send", "output", "wait", "resume"]),
+        (
+            "agent",
+            &["spawn", "list", "send", "output", "wait", "resume", "update"],
+        ),
         ("notify", &[]),
+        ("errors", &["--json"]),
         ("skill", &["install", "remove"]),
         ("core", &["status", "stop", "restart"]),
         ("status", &[]),

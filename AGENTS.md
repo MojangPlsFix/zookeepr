@@ -42,7 +42,7 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
   `zookeepr core connect`. `src/vm/` and `src/conn/` import no `gpui`; `src/ui/` is rendering only.
 - `zookeepr-testkit`: test-only (`publish = false`). Only ever a `[dev-dependencies]` entry; drives the binaries,
   never their crates.
-- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/pty/windows/**`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`, `src/motion_sys.rs`) and the test-only Windows console probe and process/pipe module in `zookeepr-testkit` (`src/probe/windows.rs`, `src/sys_windows.rs`, `src/sys_windows/**`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
+- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/pty/windows/**`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`, `src/motion_sys.rs`, `src/watch_sys.rs`) and the test-only Windows console probe and process/pipe module in `zookeepr-testkit` (`src/probe/windows.rs`, `src/sys_windows.rs`, `src/sys_windows/**`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
 
 ## Code rules
 
@@ -53,7 +53,7 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 - No abstraction before a second caller. Keep files under 32 KB (`just lint` runs `ci/file-size-check.py`; files in `ci/file-size-allow.txt` may only shrink).
 - No new dependency without a stated reason (`docs/research/architecture.md` §12); `cargo-deny` must stay green.
 - Copied Herdr files carry a "Derived from herdr-… <path>, Apache-2.0; modified" header (D19).
-- Record user-visible changes in `CHANGELOG.md` (Keep a Changelog).
+- A change users notice adds one plain line in `changes/<name>.md` (format: `changes/README.md`), not in `CHANGELOG.md`.
 
 ## Tests
 

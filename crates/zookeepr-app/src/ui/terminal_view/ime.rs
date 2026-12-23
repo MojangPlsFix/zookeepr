@@ -71,11 +71,12 @@ impl EntityInputHandler for TerminalView {
             }
             return;
         }
-        self.marked = None;
-        if self.input_hold.admit(HeldInput::Text(text.to_owned())).is_some() {
-            report(self.send_typed(text.as_bytes()));
+        if self.marked.take().is_some() {
+            cx.notify();
         }
-        cx.notify();
+        if self.input_hold.admit(HeldInput::Text(text.to_owned())).is_some() {
+            report(self.send_typed(text.as_bytes(), cx));
+        }
     }
 
     fn replace_and_mark_text_in_range(

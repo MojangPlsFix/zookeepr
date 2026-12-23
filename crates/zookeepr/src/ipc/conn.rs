@@ -17,9 +17,10 @@ use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::ProjectView;
-use zookeepr_proto::msg::{EventBody, Response, ResumedAll, TERMINAL_LIST};
+use zookeepr_proto::msg::{EventBody, Response, ResumedAll};
 
 use super::agent_ops;
+use super::agent_update;
 use super::agent_verbs;
 use super::fs_list;
 use super::hub::{ClientId, Work};
@@ -413,18 +414,12 @@ fn perform(
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
         Action::View { id: request, view } => {
-            let watched = view
-                .visible_terminal
-                .clone()
-                .filter(|t| crate::status::watched(&view, t));
             // The view first: a completion arriving between the two judges the terminal watched, not unseen.
-            shared.hub.set_view(id, view);
-            if let Some(terminal) = watched {
-                shared.terminals.seen(&terminal);
-            }
+            shared.hub.set_view(id, view.clone());
+            shared.terminals.viewed(&view);
             shared.git.view_changed(shared);
             shared.usage_view_changed();
-            shared.hooks.app_viewed();
+            shared.agents_viewed();
             reply(queue, done(request))
         }
         Action::Activate { id: request, target } => {
@@ -488,10 +483,19 @@ fn perform(
                 fs_complete::plan(cfg!(windows), &home, &prefix).map(|listing| fs_list::complete(&listing)),
             )
         }),
-        Action::Skill { id: request, op } => offload((id, request), queue, shared, work, move |_| {
-            result(request, crate::skill::sys::perform(op))
+        Action::Skill { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.setup.skill(op))
+        }),
+        Action::Setup { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.setup.perform(op))
+        }),
+        Action::Versions { id: request, params } => offload((id, request), queue, shared, work, move |shared| {
+            result(request, agent_update::versions(shared, &params))
         }),
         Action::Usage { id: request, op } => shared.usage_op((id, request), op, queue),
+        Action::Errors { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
+            result(request, crate::errors::perform(op, &shared.hub))
+        }),
         Action::SessionReport { id: request, report } => reply(
             queue,
             result(
@@ -750,11 +754,8 @@ fn terminal(
             });
             shared.reply_record(id, RecordReply::NewTerminal, result(request, created), None)
         }
-        TermOp::List(scope, caller) => shared.hub.reply_list(id, List::Terminals, || {
-            let listed = result(request, term_ops::listed(shared, &scope, &caller));
-            shared.holds.listed(TERMINAL_LIST);
-            listed
-        }),
+        // On the reader: what the app asks next (an attach, a move, a new terminal) relies on this list's place.
+        TermOp::List(scope, caller) => term_ops::list(shared, (id, request), &scope, &caller),
         // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
         TermOp::Spawn { params, by, caller } => worker((id, request), queue, shared, move |shared, _| {
             let spawned = result(request, agent_ops::spawn(shared, params, by, &caller));
@@ -796,6 +797,7 @@ fn terminal(
             Err(err) => reply(queue, result::<Value>(request, Err(err))),
         },
         TermOp::Close(params) => reply(queue, result(request, terminals.close_guarded(&params))),
+        TermOp::MarkUnread(params) => reply(queue, result(request, terminals.mark_unread(&params.id))),
         TermOp::Update(params) => match terminals.update(&params) {
             Ok(()) => reply(queue, done(request)),
             Err(err) => reply(queue, result::<Value>(request, Err(err))),

@@ -1,10 +1,9 @@
 //! M2.U2 palette modes (TEST-PLAN §M2.U2; mockups f3-palette, f3-new-worktree, f3-reuse):
 //! - through a host playing the root dispatcher: the command palette's worktree jump rows and group headings
 //!   (AC-PAL-08, AC-PAL-09), the `New worktree ›` and `from ›` steps (AC-PAL-03, AC-PAL-14, AC-WT-01–04, AC-WT-06),
-//!   the new-tab chooser (AC-TABS-21, AC-PAL-14), the add-project completions (AC-STATE-24) and Go to project
-//!   (AC-PAL-19);
+//!   the new-tab chooser (AC-TABS-21, AC-PAL-14) and the add-project completions (AC-STATE-24);
 //! - through the real `RootView` against a REAL core: every listed palette row runs, `fs.complete` fills the
-//!   add-project step, a worktree jump and Go to project change the current project, `Ctrl+Shift+N` opens the
+//!   add-project step, a worktree jump and the search change the current project, `Ctrl+Shift+N` opens the
 //!   new-worktree step.
 
 #![allow(
@@ -25,7 +24,7 @@ use zookeepr_app::{
         theme,
     },
     vm::{
-        jump::{self, EnvProjects, GoToProject},
+        jump,
         keymap::{Focus, Keymap, Route, dispatch},
         new_worktree::{Branch, Checkout, Command, Source},
         palette::{Mode, Outcome, Palette, Step},
@@ -184,6 +183,7 @@ fn open(palette: Palette, select: bool, fs: fn(&str) -> Vec<String>) -> Opened {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
@@ -271,7 +271,7 @@ fn ac_pal_08_09_jump_rows_and_headings() {
             let mut t = open(Palette::open(Mode::Commands, items), false, no_paths);
             // One kind: no headings (AC-PAL-08).
             t.driver.type_text("previous");
-            assert_eq!(t.rows(), ["tab.prev", "worktree.prev"]);
+            assert_eq!(t.rows(), ["tab.prev", "worktree.prev", "scroll.prompt_prev"]);
             assert!(t.driver.capture().ids_matching("palette.group:").is_empty());
             t.driver
                 .keys("backspace backspace backspace backspace backspace backspace backspace backspace");
@@ -643,56 +643,6 @@ fn ac_state_24_tilde_paths() {
             t.driver.keys("ctrl-a backspace");
             assert_eq!(last_asked(&mut t).as_deref(), Some(""));
             assert_eq!(t.rows(), ["path:docs", "path:src", "path:test"]);
-        },
-    );
-}
-
-/// s-go-to-project: every environment's projects as `<env> › <project>`; Enter picks one.
-#[test]
-fn ac_pal_19_go_to_project_rows() {
-    case(
-        "ac_pal_19_go_to_project_rows",
-        Some("AC-PAL-19"),
-        "s-go-to-project",
-        "unit, interact",
-        || {
-            let native = [project("p_00000009", "mc-modpack", EnvId::Native)];
-            let wsl = [
-                project(ZOOKEEPR, "zookeepr", EnvId::Wsl("Ubuntu".into())),
-                project("p_00000002", "herdr-app", EnvId::Wsl("Ubuntu".into())),
-            ];
-            let go_to = GoToProject::new(&[
-                EnvProjects {
-                    env: "native",
-                    label: "Windows",
-                    projects: &native,
-                },
-                EnvProjects {
-                    env: "wsl:Ubuntu",
-                    label: "WSL · Ubuntu",
-                    projects: &wsl,
-                },
-            ]);
-            let mut t = open(Palette::open(Mode::GoToProject, go_to.items()), false, no_paths);
-            let titles: Vec<String> = t
-                .palette()
-                .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
-                .unwrap_or_default();
-            assert_eq!(
-                titles,
-                [
-                    "Windows › mc-modpack",
-                    "WSL · Ubuntu › zookeepr",
-                    "WSL · Ubuntu › herdr-app"
-                ]
-            );
-            t.driver.type_text("herdr");
-            t.driver.keys("enter");
-            let outcome = t.outcomes();
-            let [Outcome::Run(key)] = &outcome[..] else {
-                panic!("{outcome:?}");
-            };
-            assert_eq!(go_to.resolve(key), Some(("wsl:Ubuntu", "p_00000002")));
         },
     );
 }

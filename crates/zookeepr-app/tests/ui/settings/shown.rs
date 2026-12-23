@@ -1,0 +1,315 @@
+//! What of the page is in view: its categories and its search (AC-CONFIG-13, AC-CONFIG-15, AC-CONFIG-16).
+
+use zookeepr_app::ui::palette::NO_MATCHES;
+
+use super::*;
+use crate::harness::render::Shot;
+
+const SEARCH: &str = "settings.search";
+const PALETTE: &str = "settings.control:keys.palette.open";
+
+/// The focus stops in view, in Tab order.
+pub(super) fn stops(d: &mut Driver) -> Vec<String> {
+    read(d, |root, cx| {
+        root.settings().expect("the page").read(cx).shown().stops()
+    })
+}
+
+/// The keys after the prefix of the ids drawn.
+fn drawn(shot: &Shot, prefix: &str) -> Vec<String> {
+    let ids = shot.ids_matching(prefix).into_iter();
+    ids.map(|b| b.id[prefix.len()..].to_owned()).collect()
+}
+
+/// The category in view; none during a search.
+fn chosen(d: &mut Driver) -> Option<&'static str> {
+    read(d, |root, cx| {
+        let shown = root.settings().expect("the page").read(cx).shown();
+        shown.is_chosen(shown.category()).then(|| shown.category())
+    })
+}
+
+/// Whether the search field is empty: its placeholder shows.
+fn cleared(d: &mut Driver) -> bool {
+    d.text_dump().has("Search settings")
+}
+
+#[test]
+fn ac_config_15_one_category_is_in_view() {
+    case(
+        "ac_config_15_one_category_is_in_view",
+        Some("AC-CONFIG-15"),
+        "s-rail-settings",
+        "interact, layout",
+        || {
+            let mut d = scene("s-rail-settings");
+            let shot = d.capture();
+            let titles = drawn(&shot, "settings.category:");
+            assert_eq!(
+                titles,
+                [
+                    "General",
+                    "Terminal",
+                    "Environments",
+                    "Agents",
+                    "Usage",
+                    "Log",
+                    "Keyboard shortcuts"
+                ]
+            );
+            assert_eq!(drawn(&shot, "settings.section:"), ["General"]);
+            // The list stands beside the rows, which begin on its line.
+            let (list, body) = (shot.bounds_of("settings.categories"), shot.bounds_of("settings.body"));
+            assert!(list.right() <= body.x, "{list:?} {body:?}");
+            assert_eq!(shot.bounds_of(SEARCH).y, body.y);
+
+            show(&mut d, "Terminal");
+            let shot = d.capture();
+            assert_eq!(shot.focus(), Some("settings.category:Terminal"));
+            assert_eq!(drawn(&shot, "settings.section:"), ["Terminal"]);
+            assert!(shot.has_id(FONT) && shot.id(LOGIN).is_none(), "no other row is built");
+            // The keys go through the list, and only there.
+            for (keys, title) in [
+                ("down", "Environments"),
+                ("end", "Keyboard shortcuts"),
+                ("down", "Keyboard shortcuts"),
+                ("up", "Log"),
+                ("home", "General"),
+                ("right", "Terminal"),
+                ("left", "General"),
+                ("enter", "General"),
+            ] {
+                d.keys(keys);
+                assert_eq!(chosen(&mut d), Some(title), "{keys}");
+                assert!(on(&mut d, &format!("settings.category:{title}")), "{keys}");
+            }
+            d.keys("tab");
+            assert!(on(&mut d, LOGIN));
+            d.keys("up");
+            assert!(on(&mut d, LOGIN), "the rows are a list of their own");
+
+            // Opened again, it is where it was, however it was closed.
+            for close in ["escape", "ctrl-tab"] {
+                show(&mut d, "Log");
+                d.keys(close);
+                assert!(!open(&mut d));
+                d.click(GEAR);
+                assert_eq!(chosen(&mut d), Some("Log"), "{close}");
+                assert!(on(&mut d, "settings.choice.0:log.level"));
+            }
+            // An action's row runs it.
+            d.click("settings.control:errors.open");
+            assert!(d.capture().has_id("errors.page"));
+        },
+    );
+}
+
+/// AC-CONFIG-15: why a value is not saved, and what is wrong with a key, is never on a category out of view.
+#[test]
+fn ac_config_15_a_refused_value_brings_its_category_back() {
+    case(
+        "ac_config_15_a_refused_value_brings_its_category_back",
+        Some("AC-CONFIG-15"),
+        "s-settings-small",
+        "interact, layout",
+        || {
+            let mut d = scene("s-settings-small");
+            let config = file(&mut d);
+            edit(&mut d, TEMPLATE);
+            // Choosing a category leaves the field: a wrong text is dropped, a right one saved.
+            show(&mut d, "Usage");
+            assert_eq!(chosen(&mut d), Some("Usage"));
+            assert_eq!(config.text(), TEMPLATE);
+            show(&mut d, "Terminal");
+            d.click(FONT);
+            d.type_text("20");
+            show(&mut d, "Usage");
+            assert_eq!(label(&mut d, FONT), "20 px");
+            assert_eq!(chosen(&mut d), Some("Usage"));
+
+            show(&mut d, "Terminal");
+            go_to(&mut d, "Terminal", "settings.control:terminal.scrollback_max_bytes");
+            config.set_read_only(true);
+            d.keys("enter");
+            d.type_text("9");
+            show(&mut d, "Usage");
+            assert_eq!(chosen(&mut d), Some("Terminal"));
+            d.capture()
+                .assert_inside("settings.error:terminal.scrollback_max_bytes", "settings.body");
+            config.set_read_only(false);
+
+            // An edit from outside.
+            show(&mut d, "Usage");
+            edit(&mut d, "[log]\nlevel = \"loud\"\n");
+            assert_eq!(chosen(&mut d), Some("Log"));
+            d.capture().assert_inside("settings.error:log.level", "settings.body");
+            // Below the fold it scrolls to it.
+            let below = "settings.error:shell_integration.enabled";
+            edit(&mut d, "[shell_integration]\nenabled = 3\n");
+            assert_eq!(chosen(&mut d), Some("Terminal"));
+            d.capture().assert_inside(below, "settings.body");
+            // The next opening starts there too.
+            show(&mut d, "General");
+            d.keys("escape");
+            d.click(GEAR);
+            assert_eq!(chosen(&mut d), Some("Terminal"));
+            d.capture().assert_inside(below, "settings.body");
+        },
+    );
+}
+
+#[test]
+fn ac_config_16_the_search_finds_settings_of_every_category() {
+    case(
+        "ac_config_16_the_search_finds_settings_of_every_category",
+        Some("AC-CONFIG-16"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
+            d.click(SEARCH);
+            d.type_text("claude");
+            let shot = d.capture();
+            assert_eq!(shot.focus(), Some(SEARCH));
+            assert_eq!(drawn(&shot, "settings.section:"), ["Usage", "Keyboard shortcuts"]);
+            assert_eq!(
+                drawn(&shot, "settings.row:"),
+                [
+                    "usage.claude.enabled",
+                    "usage.claude.poll",
+                    "usage.claude.statusline",
+                    "keys.tab.new_claude"
+                ]
+            );
+            assert_eq!(chosen(&mut d), None);
+            // Down goes to what it found, whose controls work as ever; Space and the letters were the field's.
+            d.keys("down down enter");
+            assert_eq!(label(&mut d, "settings.control:usage.claude.poll"), "Off");
+            assert!(config.text().contains("\npoll = false\n"));
+
+            // A problem from outside does not take the search away.
+            edit(&mut d, "[terminal]\nfont_size = \"big\"\n");
+            assert!(!cleared(&mut d));
+
+            // Escape empties the field, from a row it found too, then closes the page.
+            d.keys("escape");
+            assert!(cleared(&mut d));
+            assert_eq!(chosen(&mut d), Some("General"));
+            assert!(open(&mut d) && on(&mut d, SEARCH));
+            d.type_text("no such thing");
+            let shot = d.capture();
+            assert!(shot.has_id("settings.no_matches") && drawn(&shot, "settings.row:").is_empty());
+            assert!(d.text_dump().has(NO_MATCHES));
+            d.keys("enter");
+            assert!(on(&mut d, SEARCH), "nothing to go to");
+            d.keys("escape escape");
+            assert!(!open(&mut d));
+
+            // A category takes the place of a search, and the field shows it.
+            d.click(GEAR);
+            d.click(SEARCH);
+            d.type_text("claude");
+            show(&mut d, "Log");
+            assert!(cleared(&mut d));
+            assert_eq!(chosen(&mut d), Some("Log"));
+
+            // The Agents page is found by what it sets up.
+            d.click(SEARCH);
+            d.type_text("skill");
+            assert_eq!(drawn(&d.capture(), "settings.row:"), ["skills.open"]);
+            d.keys("escape");
+
+            // A shortcut is found by its keys and stays while it gets others.
+            d.click(SEARCH);
+            d.type_text("ctrl+shift+p");
+            let found = ["keys.palette.open", "keys.scroll.page_up", "keys.scroll.page_down"];
+            assert_eq!(drawn(&d.capture(), "settings.row:"), found);
+            d.click(PALETTE);
+            d.keys("ctrl-shift-y");
+            assert_eq!(label(&mut d, PALETTE), "Ctrl+Shift+Y");
+            assert_eq!(focus(&mut d).as_deref(), Some(PALETTE));
+            assert_eq!(drawn(&d.capture(), "settings.row:"), found);
+        },
+    );
+}
+
+/// The parts of the page above the rows and the rows in view stay inside it, apart from each other.
+fn assert_apart(shot: &Shot, what: &str) {
+    let above = ["settings.title", "settings.broken", SEARCH];
+    let ids = shot
+        .ids
+        .iter()
+        .filter(|b| above.contains(&b.id.as_str()) || b.id.starts_with("settings.category:"));
+    let mut parts: Vec<_> = ids.collect();
+    parts.push(shot.id("settings.body").expect("the rows"));
+    let page = shot.bounds_of("settings.page");
+    for (i, a) in parts.iter().enumerate() {
+        assert!(a.visible && page.contains(&a.bounds), "{what}: {a:?} in {page:?}");
+        for b in &parts[i + 1..] {
+            let (a, b) = (a.bounds, b.bounds);
+            let apart = a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y;
+            assert!(apart, "{what}: {a:?} {b:?}");
+        }
+    }
+    let body = shot.bounds_of("settings.body");
+    for prefix in ["settings.row:", "settings.control:", "settings.choice."] {
+        for b in shot.ids_matching(prefix) {
+            assert!(
+                b.bounds.x >= body.x && b.bounds.right() <= body.right(),
+                "{what}: {b:?}"
+            );
+        }
+    }
+}
+
+/// AC-CONFIG-13: down to the smallest window the page is whole, the categories beside the rows while a row's controls
+/// fit beside its name, above them in a narrower one.
+/// `scenario` at every size: nothing overlaps, the list stands beside the rows or above them, and a whole row fits.
+fn fits_every_window(scenario: &str) {
+    let min = zookeepr_app::ui::titlebar::min_size();
+    let min = (f32::from(min.width), f32::from(min.height));
+    for (size, beside) in [
+        ((1280.0, 800.0), true),
+        ((1017.0, 500.0), true),
+        ((1016.0, 500.0), false),
+        (min, false),
+    ] {
+        let mut d = Scenario::new(scenario)
+            .size(size.0, size.1)
+            .backend(Backend::NoGpu)
+            .open();
+        for title in ["General", "Terminal", "Keyboard shortcuts"] {
+            show(&mut d, title);
+            let what = format!("{scenario} {title} {size:?}");
+            let shot = d.capture();
+            assert_apart(&shot, &what);
+            let (list, body) = (shot.bounds_of("settings.categories"), shot.bounds_of("settings.body"));
+            assert_eq!(list.right() <= body.x, beside, "{what}");
+            // Room for a whole row.
+            assert!(body.h >= 80.0, "{what}: {body:?}");
+        }
+    }
+}
+
+#[test]
+fn ac_config_13_the_page_fits_every_window() {
+    case(
+        "ac_config_13_the_page_fits_every_window",
+        Some("AC-CONFIG-13"),
+        "s-rail-settings",
+        "layout",
+        || fits_every_window("s-rail-settings"),
+    );
+}
+
+#[test]
+fn ac_config_13_the_page_fits_every_window_over_a_broken_file() {
+    case(
+        "ac_config_13_the_page_fits_every_window_over_a_broken_file",
+        Some("AC-CONFIG-13"),
+        "s-settings-broken",
+        "layout",
+        || fits_every_window("s-settings-broken"),
+    );
+}

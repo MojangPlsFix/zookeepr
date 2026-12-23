@@ -34,7 +34,7 @@ fn settings_default_to_the_config_defaults() {
         json!({"shell":"auto","shell_integration":true,
                "scrollback":{"lines":10000,"max_bytes":8388608},
                "resume":{"enabled":true,"max_parallel_agents":2,"harness_hooks":true},
-               "agents":{"codex_no_daemon":"auto"},
+               "agents":{"codex_no_daemon":"auto","check_updates":true},
                "usage":{"claude":{"enabled":true,"poll":true,"statusline":true},
                         "codex":{"enabled":true},"copilot":{"enabled":true}}})
     );
@@ -44,7 +44,7 @@ fn settings_default_to_the_config_defaults() {
 fn settings_keep_what_is_pushed() {
     let s: Settings = serde_json::from_value(json!({
         "shell":"/bin/fish","shell_integration":false,"scrollback":{"lines":1000},
-        "resume":{"max_parallel_agents":4},"agents":{"codex_no_daemon":true},
+        "resume":{"max_parallel_agents":4},"agents":{"codex_no_daemon":true,"check_updates":false},
         "usage":{"claude":{"poll":false},"copilot":{"enabled":false}},"unknown":1}))
     .unwrap();
     assert_eq!((s.shell.as_str(), s.shell_integration), ("/bin/fish", false));
@@ -63,7 +63,10 @@ fn settings_keep_what_is_pushed() {
             harness_hooks: true
         }
     );
-    assert_eq!(s.agents.codex_no_daemon, AutoBool::Fixed(true));
+    assert_eq!(
+        (s.agents.codex_no_daemon, s.agents.check_updates),
+        (AutoBool::Fixed(true), false)
+    );
     assert_eq!(
         s.usage.claude,
         ClaudeUsage {

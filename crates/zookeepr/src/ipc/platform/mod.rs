@@ -17,6 +17,10 @@ pub use unix::*;
 mod unix_file;
 #[cfg(unix)]
 pub use unix_file::*;
+#[cfg(unix)]
+mod tree_unix;
+#[cfg(unix)]
+pub use tree_unix::*;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -39,6 +43,10 @@ pub use windows_hand::*;
 mod windows_file;
 #[cfg(windows)]
 pub use windows_file::*;
+#[cfg(windows)]
+mod tree_windows;
+#[cfg(windows)]
+pub use tree_windows::*;
 
 /// Whether a Windows security descriptor in SDDL (owner and DACL) keeps an object to the user `user` (a SID
 /// string): the owner is that user, and every ACE that is not a deny allows that user, `SYSTEM` or the

@@ -10,7 +10,7 @@
 //! (`project.add|list|remove|update`, M1.D11), worktree methods (`worktree.list|update|current`, M2.D1, M2.C1) and
 //! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
 //! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
-//! operations `worktree.create` and `worktree.remove` (M2.P1, P6) are decoded into a [`LongOp`] the IO shell runs
+//! operations `worktree.create`, `worktree.remove` (M2.P1, P6) and `agent.update` are decoded into a [`LongOp`] the IO shell runs
 //! off the connection, and `op.result` reads their state. The wire `status` and `notify` (M3.C1) are completed and
 //! routed by the IO shell. Feature methods join the table as their modules land.
 
@@ -18,10 +18,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zookeepr_proto::agent::{
-    AGENT_LIST, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList, AgentSpawn,
-    AgentWait, SessionReport,
+    AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList,
+    AgentSpawn, AgentWait, SessionReport,
 };
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::mgmt::{
     CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreStatusParams, CoreStopParams, CoreStopResult,
@@ -34,14 +35,14 @@ use zookeepr_proto::msg::{
     TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
 use zookeepr_proto::notify::{NOTIFY, Notify};
-use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillTarget};
+use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
+use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
     TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
 };
+use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
-use zookeepr_proto::worktree::{
-    WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
-};
+use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches};
 
 use crate::core::app::{self, AppConn};
 use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
@@ -60,14 +61,20 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 pub const TEST_CLOCK: &str = "test.clock";
 
 mod admission;
+mod errors;
 mod known;
+mod long;
 mod replies;
 mod report;
+mod setup;
 mod term_update;
 mod usage;
 mod workspace;
 pub use admission::Admission;
+pub use errors::ErrorsOp;
+pub use long::LongOp;
 pub use replies::*;
+pub use setup::SetupOp;
 pub use term_update::*;
 pub use usage::UsageOp;
 pub use workspace::*;
@@ -173,7 +180,12 @@ pub enum Method {
     SkillStatus,
     SkillInstall,
     SkillRemove,
+    SetupStatus,
+    SetupInstall,
+    SetupRemove,
+    SetupAnswer,
     AgentSpawn,
+    AgentMarkUnread,
     AgentList,
     AgentSend,
     AgentOutput,
@@ -185,10 +197,15 @@ pub enum Method {
     UsageRefresh,
     UsageClaudeStatusline,
     AgentReportSession,
+    ErrorsList,
+    ErrorsClear,
+    ErrorsApp,
+    AgentVersions,
+    AgentUpdate,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 52] = [
+pub const METHODS: [(&str, Method); 62] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -229,7 +246,12 @@ pub const METHODS: [(&str, Method); 52] = [
     (SKILL_STATUS, Method::SkillStatus),
     (SKILL_INSTALL, Method::SkillInstall),
     (SKILL_REMOVE, Method::SkillRemove),
+    (SETUP_STATUS, Method::SetupStatus),
+    (SETUP_INSTALL, Method::SetupInstall),
+    (SETUP_REMOVE, Method::SetupRemove),
+    (SETUP_ANSWER, Method::SetupAnswer),
     (AGENT_SPAWN, Method::AgentSpawn),
+    (AGENT_MARK_UNREAD, Method::AgentMarkUnread),
     (AGENT_LIST, Method::AgentList),
     (AGENT_SEND, Method::AgentSend),
     (AGENT_OUTPUT, Method::AgentOutput),
@@ -241,6 +263,11 @@ pub const METHODS: [(&str, Method); 52] = [
     (USAGE_REFRESH, Method::UsageRefresh),
     (USAGE_CLAUDE_STATUSLINE, Method::UsageClaudeStatusline),
     (AGENT_REPORT_SESSION, Method::AgentReportSession),
+    (ERRORS_LIST, Method::ErrorsList),
+    (ERRORS_CLEAR, Method::ErrorsClear),
+    (ERRORS_APP, Method::ErrorsApp),
+    (AGENT_VERSIONS, Method::AgentVersions),
+    (AGENT_UPDATE, Method::AgentUpdate),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -362,6 +389,8 @@ pub enum TermOp {
     AgentOutput(TerminalRead),
     /// `agent.wait --until turn-end`.
     AgentWait(AgentWait),
+    /// `agent.mark_unread`.
+    MarkUnread(TerminalTarget),
     Attach(TerminalAttach),
     Update(TerminalUpdate),
     /// `terminal.resume`.
@@ -401,32 +430,6 @@ impl ProjectOp {
             ProjectOp::Add(params) => !params.folder,
             ProjectOp::Remove(_) | ProjectOp::WorktreeList(_) | ProjectOp::WorktreeBranches(_) => true,
             _ => false,
-        }
-    }
-}
-
-/// A long operation (PLAN §Requests): answered with an op id at once, its result later on the same request id.
-/// `caller` is the connection's `hello` caller (the default project, `caller_inside`); `by` records the agent
-/// terminal a create starts (M3.A12).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LongOp {
-    WorktreeCreate {
-        params: WorktreeCreate,
-        caller: Caller,
-        by: Creator,
-    },
-    WorktreeRemove {
-        params: WorktreeRemove,
-        caller: Caller,
-    },
-}
-
-impl LongOp {
-    /// The wire method.
-    pub fn method(&self) -> &'static str {
-        match self {
-            LongOp::WorktreeCreate { .. } => WORKTREE_CREATE,
-            LongOp::WorktreeRemove { .. } => WORKTREE_REMOVE,
         }
     }
 }
@@ -496,10 +499,20 @@ pub enum Action {
         id: u64,
         op: zookeepr_proto::ids::OpId,
     },
+    /// Read the installed harnesses' versions off the connection and answer request `id` (`agent.versions`).
+    Versions {
+        id: u64,
+        params: VersionsParams,
+    },
     /// Perform `op` on the skill stub off the connection and answer request `id` with its result (M3.A14).
     Skill {
         id: u64,
         op: SkillOp,
+    },
+    /// The same for an agent's whole setup.
+    Setup {
+        id: u64,
+        op: SetupOp,
     },
     /// Answer request `id` with the wire `status`: `status` with `caller.worktree`/`caller.project` resolved from
     /// `caller` (its terminal's worktree, else its cwd) and `ops` listed.
@@ -524,6 +537,11 @@ pub enum Action {
     SessionReport {
         id: u64,
         report: SessionReport,
+    },
+    /// Perform `op` on the kept errors off the connection and answer request `id`.
+    Errors {
+        id: u64,
+        op: ErrorsOp,
     },
     /// A protocol error: close this connection only.
     Close(String),
@@ -712,6 +730,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(err) => send(req.id, Err(err)),
         },
         Method::AgentSend => terminal(req, TermOp::AgentSend),
+        Method::AgentMarkUnread => terminal(req, TermOp::MarkUnread),
         Method::AgentOutput => terminal(req, TermOp::AgentOutput),
         Method::AgentWait => match req.params::<AgentWait>().and_then(known::agent_wait) {
             Ok(params) => Action::Terminal {
@@ -753,23 +772,12 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::GroupRename => project(req, |p| ProjectOp::GroupRename(p, caller(conn))),
         Method::GroupRemove => project(req, |p| ProjectOp::GroupRemove(p, caller(conn))),
         Method::WorktreeBranches => project(req, ProjectOp::WorktreeBranches),
-        Method::WorktreeCreate | Method::WorktreeRemove => {
-            let caller = caller(conn);
-            let op = if method == Method::WorktreeCreate {
-                req.params::<WorktreeCreate>().map(|params| LongOp::WorktreeCreate {
-                    params,
-                    caller,
-                    by: conn.creator(),
-                })
-            } else {
-                req.params::<WorktreeRemove>()
-                    .map(|params| LongOp::WorktreeRemove { params, caller })
-            };
-            match op {
-                Ok(op) => Action::Long { id: req.id, op },
-                Err(err) => send(req.id, Err(err)),
-            }
-        }
+        Method::WorktreeCreate | Method::WorktreeRemove | Method::AgentUpdate => long::on_request(method, conn, req),
+        Method::AgentVersions => match req.params::<VersionsParams>() {
+            Ok(params) => Action::Versions { id: req.id, params },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::ErrorsList | Method::ErrorsClear | Method::ErrorsApp => errors::on_request(method, conn.role(), req),
         Method::OpResult => match req.params::<OpResultParams>() {
             Ok(params) => Action::OpResult {
                 id: req.id,
@@ -789,19 +797,15 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             id: req.id,
             op: SkillOp::Status,
         },
-        Method::SkillInstall => skill(req, SkillOp::Install),
-        Method::SkillRemove => skill(req, SkillOp::Remove),
-    }
-}
-
-/// A `skill.install|remove` request: its target, or both when omitted; any other target is a `bad_request`.
-fn skill(req: &Request, op: fn(Option<SkillTarget>) -> SkillOp) -> Action {
-    match req.params::<SkillParams>().and_then(known::skill) {
-        Ok(params) => Action::Skill {
+        Method::SkillInstall => setup::skill(req, SkillOp::Install),
+        Method::SkillRemove => setup::skill(req, SkillOp::Remove),
+        Method::SetupStatus => Action::Setup {
             id: req.id,
-            op: op(params.target),
+            op: SetupOp::Status,
         },
-        Err(err) => send(req.id, Err(err)),
+        Method::SetupInstall => setup::install(req),
+        Method::SetupRemove => setup::remove(req),
+        Method::SetupAnswer => setup::answer(req),
     }
 }
 

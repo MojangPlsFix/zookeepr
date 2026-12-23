@@ -1,0 +1,16 @@
+# docs/ui/FIXTURES.md §7.12 `s-agent-updates-small`: `s-agent-updates` in the smallest window.
+id = "s-agent-updates-small"
+available = "M5"
+base = "s-agent-updates"
+scene = "app-root"
+size = [420.0, 420.0]
+scales = [1.0]
+
+[[step]]
+action = "palette.open"
+
+[[step]]
+type = "manage agents"
+
+[[step]]
+keys = "enter"

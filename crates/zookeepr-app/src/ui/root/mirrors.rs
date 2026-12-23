@@ -48,7 +48,10 @@ impl Mirrors {
         }
         let vt = match Vt::new() {
             Ok(vt) => vt,
-            Err(e) => return eprintln!("zookeepr-app: ERROR terminal mirror: {e}"),
+            Err(error) => {
+                tracing::error!(%error, "a terminal has no mirror to draw from");
+                return;
+            }
         };
         let port = StreamPort::new();
         let (source, sink) = (MirrorFeed(port.clone()), StreamSink(port.clone()));
@@ -90,9 +93,11 @@ impl Mirrors {
         }
     }
 
-    /// The paste targets of the terminals, replacing the last ones.
+    /// The paste targets of the terminals, in place of the last ones.
     pub fn set_targets(&self, targets: HashMap<String, PasteTarget>) {
-        *self.2.borrow_mut() = targets;
+        if *self.2.borrow() != targets {
+            *self.2.borrow_mut() = targets;
+        }
     }
 
     pub fn drop_ids(&mut self, ids: &[String]) {
@@ -129,13 +134,11 @@ impl Mirrors {
                 m.port.borrow_mut().paint_begin();
                 let begun = m.view.update(cx, |v, cx| v.begin_paint(paint.cols, paint.rows, cx));
                 if let Err(e) = begun {
-                    eprintln!("zookeepr-app: ERROR terminal mirror: {e}");
+                    tracing::error!(error = %e, "a terminal's paint did not start");
                 }
             }
-            StreamFrame::Data(bytes) => {
-                m.port.borrow_mut().data(bytes);
-                m.view.update(cx, |v, cx| v.queue_pump(cx));
-            }
+            // The mirror gets it at the end of the batch.
+            StreamFrame::Data(bytes) => m.port.borrow_mut().data(bytes),
             StreamFrame::PaintEnd => {
                 m.port.borrow_mut().paint_end();
                 m.view.update(cx, |v, cx| v.end_paint(cx));
@@ -143,6 +146,15 @@ impl Mirrors {
             // The view already fits its own bounds; the marker only orders the bytes around it.
             StreamFrame::SizeApplied(_) => {}
             StreamFrame::Close(_) => m.port.borrow_mut().detached(),
+        }
+    }
+
+    /// The end of a batch: the mirrors take the output it brought.
+    pub fn feed(&self, cx: &mut Context<RootView>) {
+        for m in self.0.values() {
+            if m.port.borrow().has_output() {
+                m.view.update(cx, |v, cx| v.take_output(cx));
+            }
         }
     }
 
@@ -220,7 +232,7 @@ impl Mirrors {
         if !m.view.read(cx).focus_handle(cx).is_focused(window) {
             return false;
         }
-        m.view.update(cx, |v, _| v.host_key_up(event))
+        m.view.update(cx, |v, cx| v.host_key_up(event, cx))
     }
 
     pub fn element(&self, id: &str) -> Option<AnyElement> {

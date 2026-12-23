@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::ErrorBody;
+use crate::errors::ErrorsChanged;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
@@ -134,6 +135,9 @@ pub enum EventBody {
     /// Banner state.
     #[serde(rename = "core")]
     Core(CoreEvent),
+    /// The kept errors changed; app-only. The app reads them with `errors.list`.
+    #[serde(rename = "errors")]
+    Errors(ErrorsChanged),
     /// An event this build does not know (additive within a `proto`); receivers ignore it. Never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -250,8 +254,8 @@ impl Default for Scrollback {
 pub struct ResumeSettings {
     pub enabled: bool,
     pub max_parallel_agents: u32,
-    /// `[resume] harness_hooks` (User decisions 2026-12-19): the daemon keeps its session hooks installed in the
-    /// harnesses' config dirs; `false` removes them.
+    /// `[resume] harness_hooks` (User decisions 2026-12-19): the daemon keeps the session hooks of the agents the user
+    /// set up; `false` removes them and lets none in.
     pub harness_hooks: bool,
 }
 
@@ -266,10 +270,22 @@ impl Default for ResumeSettings {
 }
 
 /// `[agents]` (D40).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSettings {
     pub codex_no_daemon: AutoBool,
+    /// `[agents] check_updates` (User decisions 2026-12-22): the daemon asks the harnesses' publishers, at most daily,
+    /// which version is the newest; `false` asks nothing.
+    pub check_updates: bool,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            codex_no_daemon: AutoBool::Auto,
+            check_updates: true,
+        }
+    }
 }
 
 /// A switch that is `"auto"` (decided by a probe), `true` or `false` on the wire.

@@ -22,7 +22,7 @@ use crate::tree::root_of;
 type Step = (&'static str, &'static str, fn(&mut Driver) -> bool);
 
 fn filter_focused(driver: &mut Driver) -> bool {
-    focus(driver, |r, window, cx| r.projects().read(cx).search_focused(window, cx))
+    focus(driver, |r, window, cx| r.projects().read(cx).filter_focused(window, cx))
 }
 
 /// AC-KEY-06: `Ctrl+Shift+P` opens the palette and `Ctrl+Shift+F` focuses the panel filter from the terminal, the
@@ -147,13 +147,17 @@ fn busy_tab(app: &mut App, home: &Home) -> String {
         })
     });
     let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("tab");
-    let busy = if cfg!(windows) {
-        "ping -n 600 127.0.0.1"
+    let (program, busy) = if cfg!(windows) {
+        ("ping", "ping -n 600 127.0.0.1")
     } else {
-        "sleep 600"
+        ("sleep", "sleep 600")
     };
     app.driver.type_text(busy).keys("enter");
-    app.wait("the foreground child", |_| foreground(home, &tab).is_some());
+    // That program, not any: a login shell's start-up files run programs of their own, and a close asked between
+    // two of them finds the shell idle and closes without the dialog.
+    app.wait(&format!("{program} in the foreground"), |_| {
+        foreground(home, &tab).is_some_and(|name| name.to_ascii_lowercase().starts_with(program))
+    });
     tab
 }
 
@@ -450,7 +454,7 @@ fn ac_key_14_f_no_stray_chords_in_f3_reuse() {
 
 /// AC-MODAL-29 (derived), AC-A11Y-06: the mouse works on the real root's overlays. A click on a palette row chooses
 /// it as Enter does (`Remove worktree…` opens its dialog), a dialog button resolves the dialog, and a press on a
-/// scrim only closes its overlay: `rail.search` under it does not open Go to session.
+/// scrim only closes its overlay: `panel.search` under it does not open the search.
 #[test]
 fn ac_modal_29_d_overlays_take_the_mouse() {
     case(
@@ -473,14 +477,14 @@ fn ac_modal_29_d_overlays_take_the_mouse() {
             d.click("dialog.btn:cancel");
             assert_eq!(overlays(&mut d), (false, false, false), "Cancel closed the dialog");
             d.keys("ctrl-shift-p");
-            d.click("rail.search");
+            d.click("panel.search");
             assert_eq!(
                 overlays(&mut d),
                 (false, false, false),
                 "the palette scrim took the press"
             );
             remove_dialog(&mut d);
-            d.click("rail.search");
+            d.click("panel.search");
             assert_eq!(
                 overlays(&mut d),
                 (false, false, false),

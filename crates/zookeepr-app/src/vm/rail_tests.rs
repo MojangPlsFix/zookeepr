@@ -43,6 +43,14 @@ fn c3() -> RailInput {
     }
 }
 
+/// c3-collapsed: the panel is hidden, so the rail has the search.
+fn collapsed() -> RailInput {
+    RailInput {
+        search: Some("Search everything  Ctrl+Shift+O".into()),
+        ..c3()
+    }
+}
+
 fn ids(model: &RailModel) -> Vec<&str> {
     model.envs.iter().map(|e| e.id.as_str()).collect()
 }
@@ -53,6 +61,7 @@ fn usage(provider: Provider, reading: UsageReading) -> UsageInput {
         reading,
         short: None,
         tooltip: Tooltip::plain(&format!("{} tooltip", provider_id(provider))),
+        remaining: false,
         open: false,
     }
 }
@@ -91,10 +100,7 @@ fn metrics_and_icons_equal_ui_spec() {
     for provider in Provider::ALL {
         assert_eq!(provider_icon(provider).key(), provider_id(provider), "{provider:?}");
     }
-    assert_eq!(
-        GROUP_SPACING, 12.0,
-        "c3-main.png: 12 px between search, usage and settings"
-    );
+    assert_eq!(GROUP_SPACING, 12.0, "c3-main.png: 12 px between two groups");
 }
 
 #[test]
@@ -139,17 +145,21 @@ fn ac_rail_03_stop_order_is_visual_order() {
             "rail.env:native",
             "rail.env:wsl:Ubuntu",
             "rail.env:wsl:Arch",
-            "rail.search",
             "rail.usage:claude",
             "rail.usage:codex",
             "rail.usage:copilot",
             "rail.config",
         ]
     );
+    // While the panel is hidden the search stands on top; nothing else changes (AC-RAIL-20).
+    input.search = collapsed().search;
+    let mut with_search = RailModel::build(&input).stops();
+    assert_eq!(with_search.remove(0), Stop::Search);
+    assert_eq!(with_search, model.stops());
     // The usage group is empty until a reading exists (AC-RAIL-10).
     let bare = RailModel::build(&c3());
     assert!(bare.usage.is_empty());
-    assert_eq!(bare.stops().len(), 5);
+    assert_eq!(bare.stops().len(), 4);
 }
 
 #[test]
@@ -260,8 +270,9 @@ fn ac_rail_13_tooltips() {
     let model = RailModel::build(&c3());
     assert_eq!(model.tooltip(&env("wsl:Arch")).title, "WSL · Arch (stopped)");
     assert_eq!(model.tooltip(&Stop::Config).title, "Settings");
-    assert_eq!(model.tooltip(&Stop::Search).title, "Go to session  Ctrl+Shift+O");
-    assert_eq!(model.tooltip(&Stop::Search).chord(), Some(15..27));
+    let search = RailModel::build(&collapsed()).tooltip(&Stop::Search);
+    assert_eq!(search.title, "Search everything  Ctrl+Shift+O");
+    assert_eq!(search.chord(), Some(19..31));
     assert_eq!(model.tooltip(&Stop::Config).chord(), None);
     assert_eq!(model.tooltip(&env("native")).chord(), None);
     let with_usage = with_usage();
@@ -434,6 +445,55 @@ fn ac_usage_01_popover_bottom_follows_its_trigger() {
         Some(base + h + 3.0 + GAP)
     );
     assert_eq!(model.usage_bottom_inset(Provider::Copilot, h), None);
+    // The count of new errors stands between the usage and the gear.
+    let errors = RailModel { errors: 3, ..model };
+    assert_eq!(errors.usage_bottom_inset(Provider::Codex, h), Some(base + h + GAP));
+    assert_eq!(
+        errors.usage_bottom_inset(Provider::Claude, h),
+        Some(base + 2.0 * (h + GAP))
+    );
+}
+
+/// AC-ERR-05: the count is a stop above the gear, and only while there is one.
+#[test]
+fn the_error_count_stands_above_the_gear() {
+    let model = with_usage();
+    assert!(!model.stops().contains(&Stop::Errors));
+    let errors = RailModel { errors: 1, ..model };
+    assert!(errors.stops().ends_with(&[Stop::Errors, Stop::Config]));
+    assert_eq!(Stop::Errors.action(), RailAction::OpenErrors);
+}
+
+/// AC-RAIL-24: a button of its own above the settings while there is an update, which moves the usage buttons up.
+#[test]
+fn ac_rail_24_the_update_button_stands_above_the_settings() {
+    let mut model = with_usage();
+    let (h, codex) = (USAGE_BUTTON_HEIGHT, Provider::Codex);
+    let below = model.usage_bottom_inset(codex, h).unwrap();
+    assert!(!model.stops().contains(&Stop::Update));
+    model.update = Some(UpdateButton {
+        tooltip: "zookeepr 0.2.0 is available".into(),
+        open: false,
+    });
+    assert_eq!(model.usage_bottom_inset(codex, h), Some(below + BUTTON + GAP));
+    let at = PADDING_BOTTOM + BUTTON + GAP;
+    assert_eq!(model.update_bottom_inset(h), at);
+    // The count of new errors stands between it and the settings.
+    let errors = RailModel {
+        errors: 2,
+        ..model.clone()
+    };
+    assert_eq!(errors.update_bottom_inset(h), at + h + GAP);
+    assert_eq!(
+        errors.usage_bottom_inset(codex, h),
+        Some(below + BUTTON + h + 2.0 * GAP)
+    );
+    assert!(errors.stops().ends_with(&[Stop::Update, Stop::Errors, Stop::Config]));
+    assert_eq!(model.tooltip(&Stop::Update).title, "zookeepr 0.2.0 is available");
+    let go = |from: Stop, key| model.navigate(&from, key);
+    assert_eq!(go(Stop::Usage(codex), NavKey::Down), Nav::Focus(Stop::Update));
+    assert_eq!(go(Stop::Config, NavKey::Up), Nav::Focus(Stop::Update));
+    assert_eq!(go(Stop::Update, NavKey::Activate), Nav::Act(RailAction::OpenUpdate));
 }
 
 #[test]
@@ -473,30 +533,32 @@ fn env(id: &str) -> Stop {
 
 #[test]
 fn keyboard_up_down_move_without_wrapping() {
-    let model = with_usage();
+    let mut model = with_usage();
+    model.search = collapsed().search;
     let go = |from: Stop, key| model.navigate(&from, key);
     assert_eq!(go(env("native"), NavKey::Down), Nav::Focus(env("wsl:Ubuntu")));
-    assert_eq!(go(env("wsl:Arch"), NavKey::Down), Nav::Focus(Stop::Search));
     assert_eq!(
-        go(Stop::Search, NavKey::Down),
+        go(env("wsl:Arch"), NavKey::Down),
         Nav::Focus(Stop::Usage(Provider::Claude))
     );
     assert_eq!(go(Stop::Usage(Provider::Codex), NavKey::Down), Nav::Focus(Stop::Config));
     assert_eq!(go(Stop::Config, NavKey::Down), Nav::Stay);
     assert_eq!(go(Stop::Config, NavKey::Up), Nav::Focus(Stop::Usage(Provider::Codex)));
-    assert_eq!(go(Stop::Search, NavKey::Up), Nav::Focus(env("wsl:Arch")));
-    assert_eq!(go(env("native"), NavKey::Up), Nav::Stay);
-    assert_eq!(go(Stop::Search, NavKey::Home), Nav::Focus(env("native")));
+    assert_eq!(go(Stop::Search, NavKey::Down), Nav::Focus(env("native")));
+    assert_eq!(go(env("native"), NavKey::Up), Nav::Focus(Stop::Search));
+    assert_eq!(go(Stop::Search, NavKey::Up), Nav::Stay);
+    assert_eq!(go(Stop::Config, NavKey::Home), Nav::Focus(Stop::Search));
     assert_eq!(go(Stop::Search, NavKey::End), Nav::Focus(Stop::Config));
-    // Without usage buttons the settings button follows search directly.
+    // With the panel shown the environments are first, and without usage buttons settings follows them.
     let bare = RailModel::build(&c3());
-    assert_eq!(bare.navigate(&Stop::Search, NavKey::Down), Nav::Focus(Stop::Config));
-    assert_eq!(bare.navigate(&Stop::Config, NavKey::Up), Nav::Focus(Stop::Search));
+    assert_eq!(bare.navigate(&env("native"), NavKey::Up), Nav::Stay);
+    assert_eq!(bare.navigate(&env("wsl:Arch"), NavKey::Down), Nav::Focus(Stop::Config));
 }
 
 #[test]
 fn keyboard_activate_runs_the_button_action() {
-    let model = with_usage();
+    let mut model = with_usage();
+    model.search = collapsed().search;
     assert_eq!(
         model.navigate(&env("wsl:Arch"), NavKey::Activate),
         Nav::Act(RailAction::SelectEnv("wsl:Arch".into()))
@@ -539,17 +601,17 @@ fn ac_rail_14_brackets_select_the_neighbouring_environment() {
     let mut input = c3();
     input.selected = Some("wsl:Arch".into());
     assert_eq!(
-        RailModel::build(&input).navigate(&Stop::Search, NavKey::EnvNext),
+        RailModel::build(&input).navigate(&Stop::Config, NavKey::EnvNext),
         Nav::Stay
     );
     input.selected = Some("native".into());
     assert_eq!(
-        RailModel::build(&input).navigate(&Stop::Search, NavKey::EnvPrev),
+        RailModel::build(&input).navigate(&Stop::Config, NavKey::EnvPrev),
         Nav::Stay
     );
     input.selected = None;
     assert_eq!(
-        RailModel::build(&input).navigate(&Stop::Search, NavKey::EnvNext),
+        RailModel::build(&input).navigate(&Stop::Config, NavKey::EnvNext),
         Nav::Stay
     );
 }

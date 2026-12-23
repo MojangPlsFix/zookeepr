@@ -85,8 +85,8 @@ zk_journey! {
                 assert!(std::time::Instant::now() < deadline, "missing state files: {:?}", missing());
                 std::thread::sleep(zookeepr_testkit::POLL);
             }
-            // `workspace.json` is at schema 2 since M2.D1 (git projects; version 1 documents are migrated).
-            for (name, version) in [("workspace.json", 2), ("core.json", 1), ("ui.json", 1)] {
+            // `workspace.json` is at schema 3 (older documents are migrated).
+            for (name, version) in [("workspace.json", 3), ("core.json", 1), ("ui.json", 1)] {
                 let text = std::fs::read_to_string(dir.join(name)).must(name);
                 let doc: Value = serde_json::from_str(&text).must(name);
                 assert_eq!(doc["version"], version, "{name}: {doc}");

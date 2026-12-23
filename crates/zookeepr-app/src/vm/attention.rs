@@ -18,6 +18,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use zookeepr_proto::model::{Completion, StatusView, Word};
 use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
 
 use crate::vm::agents::{DOT, Session};
@@ -38,8 +39,39 @@ pub const RATE_LIMIT_MS: u64 = 5_000;
 pub const KEPT: usize = 64;
 /// An `attention` for a terminal the app does not list yet waits this long (ms) for its listing.
 pub const DEFER_MS: u64 = 10_000;
+/// The `env` of a toast about zookeepr itself.
+const UPDATE_ENV: &str = "";
 /// At most this many unlisted terminals' `attention` events wait.
 const DEFERRED: usize = 16;
+
+/// Whether `agent.mark_unread` applies to the agent with status `view`: its latest turn ended done or failed
+/// (`idle` after a turn is the done of a harness that never reports it) and that result was seen.
+pub fn can_mark_unread(view: &StatusView) -> bool {
+    let status = &view.status;
+    let finished = match status.word {
+        Some(Word::Done | Word::Error) => true,
+        Some(Word::Idle) => status.completion == Some(Completion::IdleAfterWorking),
+        _ => false,
+    };
+    finished && view.seen
+}
+
+/// The session `agent.mark_unread` acts on: the one of the keyboard's Attention or Agents `row` (its tab), else of
+/// the `visible` tab (environment, tab). `None` unless its result can be marked and it is not drawn from a snapshot.
+pub fn mark_target<'a>(
+    sessions: &'a [Session],
+    row: Option<&str>,
+    visible: Option<(&str, &str)>,
+) -> Option<&'a Session> {
+    let found = match row {
+        Some(tab) => sessions.iter().find(|s| s.tab == tab),
+        None => {
+            let (env, tab) = visible?;
+            sessions.iter().find(|s| s.env == env && s.tab == tab)
+        }
+    };
+    found.filter(|s| s.markable && !s.stale)
+}
 
 /// What raised a toast.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +81,8 @@ pub enum Kind {
     Done,
     /// A `notify` event.
     Notify,
+    /// A newer zookeepr (D55).
+    Update,
 }
 
 impl Kind {
@@ -58,6 +92,7 @@ impl Kind {
             Kind::Error => "error",
             Kind::Done => "done",
             Kind::Notify => "notify",
+            Kind::Update => "update",
         }
     }
 }
@@ -90,6 +125,12 @@ pub const fn windows_route(icon_uri_verified: bool) -> Route {
     } else {
         Route::AppLogoOverride
     }
+}
+
+/// Whether this instance registers the AUMID, whose `IconUri` reads `read` now. The key is the user's, one for every
+/// instance: one with its own `ZOOKEEPR_HOME` (a dev build, a test) leaves what the installed app wrote there.
+pub fn registers_aumid(own_home: bool, read: Option<&str>) -> bool {
+    !own_home || read.is_none()
 }
 
 /// Whether the AUMID's `IconUri` is the Huddle image: the value read back (`read`) is `icon`, which exists.
@@ -167,6 +208,8 @@ pub struct Notifier {
     shown: VecDeque<(u64, String, Option<String>)>,
     /// `attention` events that arrived before their terminal was listed: `(env, event, arrival ms)`.
     deferred: Vec<(String, Attention, u64)>,
+    /// The last toast for a newer zookeepr.
+    update: Option<u64>,
 }
 
 impl Notifier {
@@ -177,6 +220,7 @@ impl Notifier {
             last: HashMap::new(),
             shown: VecDeque::new(),
             deferred: Vec::new(),
+            update: None,
         }
     }
 
@@ -262,6 +306,24 @@ impl Notifier {
             attribution: facts.session.map(attribution),
         };
         Some(self.raise(env, terminal, payload, facts.now_ms))
+    }
+
+    /// The toast for a newer zookeepr; it belongs to no environment.
+    pub fn on_update(&mut self, title: String, body: &str, now_ms: u64) -> Toast {
+        let payload = Payload {
+            kind: Kind::Update,
+            title,
+            body: body.to_owned(),
+            attribution: None,
+        };
+        let toast = self.raise(UPDATE_ENV, None, payload, now_ms);
+        self.update = Some(toast.id);
+        toast
+    }
+
+    /// Whether toast `id` is the one for a newer zookeepr.
+    pub fn is_update(&self, id: u64) -> bool {
+        self.update == Some(id)
     }
 
     fn raise(&mut self, env: &str, terminal: Option<&str>, payload: Payload, now_ms: u64) -> Toast {

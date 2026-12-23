@@ -40,17 +40,31 @@ pub fn cause(before: Before, after: &AgentStatus) -> Option<AttentionReason> {
     (after.word == Some(Word::Blocked) && before.word != Some(Word::Blocked)).then_some(AttentionReason::Blocked)
 }
 
+/// What a terminal's status steps keep besides the status.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// `agent spawn --quiet` (the record's `quiet`): a finished turn raises nothing.
+    pub quiet: bool,
+    /// The record's `unread_hold`: marked unread on the visible tab, which was not left yet.
+    pub unread_hold: bool,
+    /// When this terminal last raised attention (the rate limit), on the daemon's wall clock.
+    pub attention_ms: Option<u64>,
+}
+
 /// The attention to raise at `now_ms` for the change from `before` to `after`: none while the terminal is
-/// `watched`, nor within [`RATE_MS`] after `last_ms`, the last one raised (a clock that went back does not hold it
-/// up). Raising one moves `last_ms` to `now_ms`; a suppressed one does not.
+/// `watched`, none for a finished turn of a `quiet` agent (a failed or blocked one still asks), nor within
+/// [`RATE_MS`] after the last one raised (a clock that went back does not hold it up). Raising one moves
+/// `marks.attention_ms` to `now_ms`; a suppressed one does not.
 pub fn decide(
     before: Before,
     after: &AgentStatus,
     watched: bool,
-    last_ms: &mut Option<u64>,
+    marks: &mut Marks,
     now_ms: u64,
 ) -> Option<AttentionReason> {
-    let reason = cause(before, after).filter(|_| !watched)?;
+    let reason =
+        cause(before, after).filter(|&reason| !watched && !(marks.quiet && reason == AttentionReason::Done))?;
+    let last_ms = &mut marks.attention_ms;
     if last_ms
         .and_then(|at| now_ms.checked_sub(at))
         .is_some_and(|ago| ago < RATE_MS)
@@ -72,12 +86,14 @@ pub struct Applied {
 
 /// A terminal's status step: applies `event` ([`super::apply`]); a change in a terminal the user watches now
 /// (asked only after a change) is seen at once (D39) and raises nothing, otherwise [`decide`] picks the attention.
+/// A held "unread" mark keeps the result unseen while watched; a new turn (working, blocked or a new result) ends
+/// the mark.
 pub fn apply(
     status: &mut AgentStatus,
     event: Event<'_>,
     reports_done: bool,
     watched: impl FnOnce() -> bool,
-    last_ms: &mut Option<u64>,
+    marks: &mut Marks,
     now_ms: u64,
 ) -> Applied {
     let before = Before::of(status);
@@ -87,13 +103,20 @@ pub fn apply(
             attention: None,
         };
     }
+    let new_result = status.completion_gen != before.completion_gen;
+    if marks.unread_hold && (new_result || matches!(status.word, Some(Word::Working | Word::Blocked))) {
+        marks.unread_hold = false;
+        if !new_result {
+            status.seen_gen = status.completion_gen;
+        }
+    }
     let watched = watched();
-    if watched {
+    if watched && !marks.unread_hold {
         super::apply(status, Event::Seen, reports_done, now_ms);
     }
     Applied {
         changed: true,
-        attention: decide(before, status, watched, last_ms, now_ms),
+        attention: decide(before, status, watched, marks, now_ms),
     }
 }
 

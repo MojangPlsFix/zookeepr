@@ -7,8 +7,27 @@ fn roots(base: &Path) -> Roots {
     super::super::roots(Some(base), Path::new("/nowhere"), &|_| None)
 }
 
-fn done(results: &[(Harness, Done)]) -> Vec<Done> {
-    results.iter().map(|(_, done)| *done).collect()
+const ALL: &[Harness] = &harness::ALL;
+const CLAUDE: &[Harness] = &[Harness::Claude];
+const CODEX: &[Harness] = &[Harness::Codex];
+
+fn done(results: &[Synced]) -> Vec<Done> {
+    results.iter().map(|(_, _, done)| done.clone()).collect()
+}
+
+/// A removal from the dirs of `roots`, with no other instance around.
+fn remove(roots: &Roots) -> Vec<Synced> {
+    remove_all(&config_dirs(roots, ALL), Os::Unix, &[], ALL)
+}
+
+/// `who`, an instance in the real home, installs the hooks of `harnesses`.
+fn on(roots: &Roots, real: &RealHome, who: (&Path, &str), harnesses: &[Harness]) -> Vec<Synced> {
+    install_hooks(roots, Some(real), who, Os::Unix, harnesses)
+}
+
+/// `who` opts out.
+fn off(roots: &Roots, real: &RealHome, who: (&Path, &str)) -> Vec<Synced> {
+    remove_hooks(roots, Some(real), who, Os::Unix, ALL)
 }
 
 /// The `trusted_hash` recorded in `config` for `key`.
@@ -24,12 +43,16 @@ fn canonical_hooks(dir: &Path) -> PathBuf {
 }
 
 #[test]
-fn nothing_is_made_for_a_harness_never_run() {
+fn a_harness_never_run_gets_its_folder_and_only_when_asked() {
     let tmp = Scratch::new("hooks-absent");
     let roots = roots(tmp.path());
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[])), [Done::Absent; 4]);
+    let part = |harness| inspect(&roots, Os::Unix, harness).unwrap().0;
+    assert!(ALL.iter().all(|harness| part(*harness) == HookPart::Missing));
+    assert_eq!(remove(&roots), []);
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
-    assert_eq!(done(&sync(&roots, Os::Unix, false, &[])), [Done::Absent; 4]);
+    assert_eq!(done(&install_all(&roots, Os::Unix, CLAUDE)), [Done::Installed]);
+    assert_eq!(part(Harness::Claude), HookPart::Current);
+    assert!(!roots.codex.exists() && !roots.pi.exists());
 }
 
 #[test]
@@ -44,7 +67,7 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     fs::write(roots.claude.join("settings.json"), settings).unwrap();
     fs::write(roots.codex.join("config.toml"), "model = \"o4\" # mine\n").unwrap();
 
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[])), [Done::Installed; 4]);
+    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Installed; 4]);
     let claude = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
     assert!(
         claude.contains("// mine") && claude.contains("agent report-session claude"),
@@ -68,11 +91,11 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     );
 
     // Idempotent.
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[])), [Done::Kept; 4]);
+    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Kept; 4]);
     assert_eq!(fs::read_to_string(roots.codex.join("config.toml")).unwrap(), config);
 
     // Off: only ours goes.
-    assert_eq!(done(&sync(&roots, Os::Unix, false, &[])), [Done::Removed; 4]);
+    assert_eq!(done(&remove(&roots)), vec![Done::Removed; 4]);
     assert_eq!(
         fs::read_to_string(roots.claude.join("settings.json")).unwrap(),
         settings
@@ -85,7 +108,7 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
             .unwrap()
             .contains("report-session")
     );
-    assert_eq!(done(&sync(&roots, Os::Unix, false, &[])), [Done::Absent; 4]);
+    assert_eq!(remove(&roots), []);
 }
 
 #[test]
@@ -98,15 +121,22 @@ fn a_file_zookeepr_cannot_read_is_left_alone() {
     fs::write(roots.claude.join("settings.json"), "[1]").unwrap();
     fs::write(roots.codex.join("config.toml"), "= broken").unwrap();
     fs::write(roots.pi.join(ext::FILE), "// the user's own\n").unwrap();
-    let results = sync(&roots, Os::Unix, true, &[]);
-    assert_eq!(done(&results), [Done::Failed, Done::Failed, Done::Absent, Done::Failed]);
+    let results = install_all(&roots, Os::Unix, &[Harness::Claude, Harness::Codex, Harness::Pi]);
+    let failed = [
+        "settings.json is not a JSON object",
+        "config.toml cannot be read as Codex's settings",
+        "zookeepr-session.ts there is not zookeepr's",
+    ]
+    .map(|why| Done::Failed(why.to_owned()));
+    assert_eq!(done(&results), failed);
     assert_eq!(fs::read_to_string(roots.claude.join("settings.json")).unwrap(), "[1]");
     assert!(!roots.codex.join("hooks.json").exists(), "no hook without its trust");
     assert_eq!(
         fs::read_to_string(roots.pi.join(ext::FILE)).unwrap(),
         "// the user's own\n"
     );
-    assert_eq!(done(&sync(&roots, Os::Unix, false, &[]))[3], Done::Failed);
+    // Nothing of ours in any of them: a removal has nothing to do, and fails at nothing.
+    assert_eq!(remove(&roots), []);
 }
 
 #[test]
@@ -119,20 +149,13 @@ fn an_older_extension_of_ours_is_updated() {
         "// installed by zookeepr\n// ZOOKEEPR_INTEGRATION=pi\n// old\n",
     )
     .unwrap();
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[]))[3], Done::Installed);
+    let pi = &[Harness::Pi];
+    assert_eq!(inspect(&roots, Os::Unix, Harness::Pi).unwrap().0, HookPart::Outdated);
+    assert_eq!(done(&install_all(&roots, Os::Unix, pi)), [Done::Installed]);
     assert_eq!(
         fs::read_to_string(roots.pi.join(ext::FILE)).unwrap(),
         ext::text(Harness::Pi)
     );
-}
-
-#[test]
-fn the_notice_is_recorded_once() {
-    let tmp = Scratch::new("hooks-notice");
-    assert!(!noticed(tmp.path()));
-    set_noticed(tmp.path());
-    assert!(noticed(tmp.path()));
-    set_noticed(&tmp.path().join("missing").join("dir"));
 }
 
 /// Codex canonicalizes only `CODEX_HOME`: a `~/.codex` reached through a symlinked home is trusted by the path as
@@ -147,7 +170,7 @@ fn codex_trust_names_the_default_home_as_written() {
     std::os::unix::fs::symlink(&real, &home).unwrap();
     let roots = super::super::roots(None, &home, &|_| None);
     assert!(!roots.codex_canonical);
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[]))[1], Done::Installed);
+    assert_eq!(done(&install_all(&roots, Os::Unix, CODEX)), [Done::Installed]);
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
     let key = codex::key(&home.join(".codex").join("hooks.json"), (0, 0));
     assert!(trusted(&config, &key).is_some(), "{config}");
@@ -188,12 +211,13 @@ fn a_rewrite_keeps_the_symlink_and_the_files_mode() {
     fs::set_permissions(&config, fs::Permissions::from_mode(0o640)).unwrap();
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
 
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[]))[..2], [Done::Installed; 2]);
+    let both = &[Harness::Claude, Harness::Codex];
+    assert_eq!(done(&install_all(&roots, Os::Unix, both)), vec![Done::Installed; 2]);
     assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     assert!(fs::read_to_string(&real).unwrap().contains("report-session"));
     assert_eq!((mode(&real), mode(&config)), (0o600, 0o640));
     assert_eq!(mode(&roots.codex.join("hooks.json")), 0o600, "a new file is private");
-    assert_eq!(done(&sync(&roots, Os::Unix, false, &[]))[..2], [Done::Removed; 2]);
+    assert_eq!(done(&remove(&roots)), vec![Done::Removed; 2]);
     assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     assert_eq!(fs::read_to_string(&real).unwrap(), "{}\n");
     assert_eq!(mode(&real), 0o600);
@@ -203,10 +227,10 @@ fn a_rewrite_keeps_the_symlink_and_the_files_mode() {
         .collect();
     assert_eq!(names, ["settings.json"], "no temp file left");
     fs::remove_file(&real).unwrap();
-    assert_eq!(
-        done(&sync(&roots, Os::Unix, true, &[]))[0],
-        Done::Failed,
-        "a link to nothing"
+    let failed = done(&install_all(&roots, Os::Unix, CLAUDE));
+    assert!(
+        matches!(&failed[..], [Done::Failed(_)]),
+        "a link to nothing: {failed:?}"
     );
 }
 
@@ -234,56 +258,222 @@ fn the_users_codex_trust_follows_its_handler() {
     .unwrap();
     let trusted = |config: &str, at| trusted(config, &key(at));
 
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[]))[1], Done::Installed);
+    assert_eq!(done(&install_all(&roots, Os::Unix, CODEX)), [Done::Installed]);
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
     let ours = codex::hash(&super::super::command(Harness::Codex, Os::Unix));
     assert_eq!(trusted(&config, (0, 0)), Some(ours), "{config}");
     assert_eq!(trusted(&config, (1, 0)).as_deref(), Some(user_hash), "{config}");
 
-    assert_eq!(done(&sync(&roots, Os::Unix, false, &[]))[1], Done::Removed);
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
     assert_eq!(trusted(&config, (0, 0)).as_deref(), Some(user_hash), "{config}");
     assert_eq!(trusted(&config, (1, 0)), None, "{config}");
     assert!(fs::read_to_string(&hooks_path).unwrap().contains(theirs));
 }
 
+/// The shared registry of a test, with the harness dirs of `home` as the defaults.
+fn real(registry: &Path) -> RealHome {
+    let home = registry.parent().unwrap().join("harnesses");
+    RealHome {
+        registry: registry.to_path_buf(),
+        defaults: roots(&home),
+    }
+}
+
 /// Two instances keep the shared hook (dogfooding, DECISIONS 2026-12-20): the first one's opt-out leaves the entry
-/// the second still keeps, the second one's then removes it; a stale record (its home gone) keeps nothing.
+/// the second still keeps and says where, and takes its own from the folder only it used; the second one's then
+/// removes it; a stale record (its home gone) keeps nothing.
 #[test]
 fn an_opt_out_leaves_what_another_live_instance_keeps() {
     let tmp = Scratch::new("hooks-shared");
-    let roots = roots(&tmp.path().join("harnesses"));
-    fs::create_dir_all(&roots.claude).unwrap();
+    let shared = roots(&tmp.path().join("harnesses"));
+    let own = roots(&tmp.path().join("own"));
+    fs::create_dir_all(&shared.claude).unwrap();
+    fs::create_dir_all(&own.claude).unwrap();
     let registry = tmp.path().join("registry");
+    let real = real(&registry);
     let (alpha, dev) = (tmp.path().join("alpha"), tmp.path().join("dev"));
     fs::create_dir_all(&alpha).unwrap();
     fs::create_dir_all(&dev).unwrap();
-    for (name, home) in [("aaaaaaaa", &alpha), ("dddddddd", &dev)] {
-        set_record(&registry, name, Some(&Record::new(home, &roots)));
-    }
+    let alpha = (alpha.as_path(), "aaaaaaaa");
+    let dev = (dev.as_path(), "dddddddd");
+    on(&shared, &real, alpha, CLAUDE);
+    on(&own, &real, dev, CLAUDE);
+    on(&shared, &real, dev, CLAUDE);
     fs::write(registry.join("junk.json"), "not json").unwrap();
     fs::write(registry.join("notes.txt"), "{}").unwrap();
-    assert_eq!(records(&registry, "dddddddd", &roots), [Record::new(&alpha, &roots)]);
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[]))[0], Done::Installed);
 
-    // The dev instance opts out: the daily driver still keeps Claude's entry.
-    set_record(&registry, "dddddddd", None);
-    let kept = shared(&registry, "dddddddd", &roots);
-    assert_eq!(kept, [Harness::Claude, Harness::Codex, Harness::Omp, Harness::Pi]);
-    assert_eq!(done(&sync(&roots, Os::Unix, false, &kept))[0], Done::Shared);
-    let settings = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
+    // The dev instance opts out: the daily driver still keeps the shared folder's entry.
+    let gone = off(&shared, &real, dev);
+    assert_eq!(
+        gone,
+        [
+            (Harness::Claude, shared.claude.clone(), Done::Shared),
+            (Harness::Claude, own.claude, Done::Removed),
+        ]
+    );
+    let settings = fs::read_to_string(shared.claude.join("settings.json")).unwrap();
     assert!(settings.contains("agent report-session claude"), "{settings}");
 
     // Then the daily driver opts out: no one keeps it any more.
-    set_record(&registry, "aaaaaaaa", None);
-    set_record(&registry, "aaaaaaaa", None);
-    assert_eq!(shared(&registry, "aaaaaaaa", &roots), []);
-    assert_eq!(done(&sync(&roots, Os::Unix, false, &[]))[0], Done::Removed);
+    let gone = off(&shared, &real, alpha);
+    assert_eq!(gone, [(Harness::Claude, shared.claude.clone(), Done::Removed)]);
+    assert!(records(&registry, "none", &[]).is_empty());
 
     // A record whose instance home is gone is stale.
-    set_record(&registry, "dddddddd", Some(&Record::new(&dev, &roots)));
-    fs::remove_dir_all(&dev).unwrap();
-    assert_eq!(shared(&registry, "aaaaaaaa", &roots), []);
+    on(&shared, &real, dev, CLAUDE);
+    fs::remove_dir_all(dev.0).unwrap();
+    let gone = off(&shared, &real, alpha);
+    assert_eq!(done(&gone), [Done::Removed]);
+}
+
+/// AC-RESUME-36: a removal told of another `CODEX_HOME` (a terminal that sets its own, as Orca does) finds every
+/// folder the instance put the hook into, an earlier start's included, and names each.
+#[test]
+fn a_removal_finds_the_hooks_of_an_earlier_codex_home() {
+    let tmp = Scratch::new("hooks-codex-home");
+    let home = tmp.path().join("home");
+    let at = |codex: &str| {
+        let var = tmp.path().join(codex).to_string_lossy().into_owned();
+        super::super::roots(None, &home, &move |name| (name == "CODEX_HOME").then(|| var.clone()))
+    };
+    let (first, second, terminal) = (at("first"), at("second"), at("terminal"));
+    for roots in [&first, &second, &terminal] {
+        fs::create_dir_all(&roots.codex).unwrap();
+    }
+    let real = RealHome {
+        registry: tmp.path().join("registry"),
+        defaults: super::super::roots(None, &home, &|_| None),
+    };
+    let me = (tmp.path(), "aaaaaaaa");
+    on(&first, &real, me, CODEX);
+    on(&second, &real, me, CODEX);
+
+    let gone = off(&terminal, &real, me);
+    assert_eq!(
+        gone,
+        [
+            (Harness::Codex, second.codex.clone(), Done::Removed),
+            (Harness::Codex, first.codex.clone(), Done::Removed),
+        ]
+    );
+    for roots in [&first, &second] {
+        let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
+        assert!(!config.contains("trusted_hash"), "{config}");
+    }
+    assert!(records(&real.registry, "none", &[]).is_empty());
+    // A later start drops a folder whose hook is gone: only the current one is on record.
+    on(&terminal, &real, me, CODEX);
+    let kept = records(&real.registry, "none", &[]);
+    assert_eq!(kept[0].dirs, config_dirs(&terminal, CODEX));
+}
+
+/// One Codex home by two names, `~/.codex` and the `CODEX_HOME` it links to: its hook goes once, and the trust recorded
+/// under either name with it.
+#[cfg(unix)]
+#[test]
+fn a_folder_with_two_names_is_cleaned_once() {
+    let tmp = Scratch::new("hooks-two-names");
+    let (home, target) = (tmp.path().join("home"), tmp.path().join("dotfiles"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    std::os::unix::fs::symlink(&target, home.join(".codex")).unwrap();
+    let default = super::super::roots(None, &home, &|_| None);
+    let var = target.to_string_lossy().into_owned();
+    let named = super::super::roots(None, &home, &|name| (name == "CODEX_HOME").then(|| var.clone()));
+    let real = RealHome {
+        registry: tmp.path().join("registry"),
+        defaults: default.clone(),
+    };
+    let me = (tmp.path(), "aaaaaaaa");
+    on(&default, &real, me, CODEX);
+    on(&named, &real, me, CODEX);
+    let config = || fs::read_to_string(target.join("config.toml")).unwrap();
+    assert_eq!(config().matches("trusted_hash").count(), 2, "{}", config());
+    assert_eq!(
+        off(&named, &real, me),
+        [(Harness::Codex, named.codex.clone(), Done::Removed)]
+    );
+    assert!(!config().contains("trusted_hash"), "{}", config());
+}
+
+/// AC-RESUME-36: without a record (an install from alpha 2) the harnesses' default folders are covered, whatever
+/// the removing terminal names; a `~/.codex` trust written by the path as written goes too.
+#[test]
+fn a_removal_without_a_record_covers_the_default_folders() {
+    let tmp = Scratch::new("hooks-no-record");
+    let defaults = roots(&tmp.path().join("harnesses"));
+    for dir in [&defaults.claude, &defaults.codex] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    for dir in [defaults.omp.as_ref().unwrap(), &defaults.pi] {
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    }
+    install_all(&defaults, Os::Unix, ALL);
+    let elsewhere = roots(&tmp.path().join("orca"));
+    let real = RealHome {
+        registry: tmp.path().join("registry"),
+        defaults: roots(&tmp.path().join("harnesses")),
+    };
+    let gone = off(&elsewhere, &real, (tmp.path(), "aaaaaaaa"));
+    let expected: Vec<Synced> = owners::dirs(&defaults)
+        .into_iter()
+        .map(|(harness, dir)| (harness, dir, Done::Removed))
+        .collect();
+    assert_eq!(gone, expected);
+    assert!(records(&real.registry, "none", &[]).is_empty());
+    // An isolated instance looks only into its own.
+    install_all(&defaults, Os::Unix, ALL);
+    let gone = remove_hooks(&elsewhere, None, (tmp.path(), "aaaaaaaa"), Os::Unix, ALL);
+    assert_eq!(gone, []);
+}
+
+/// AC-RESUME-36: a read-only file is left as it is and reported; its folder stays on record, so a later removal,
+/// told of another folder, still finds it. A read-only `config.toml` keeps Codex's `hooks.json` as it is too.
+#[test]
+fn a_read_only_file_is_left_and_found_again() {
+    let tmp = Scratch::new("hooks-read-only");
+    let mine = roots(&tmp.path().join("mine"));
+    let other = roots(&tmp.path().join("other"));
+    fs::create_dir_all(&mine.claude).unwrap();
+    fs::create_dir_all(&mine.codex).unwrap();
+    let real = RealHome {
+        registry: tmp.path().join("registry"),
+        defaults: roots(&tmp.path().join("harnesses")),
+    };
+    let me = (tmp.path(), "aaaaaaaa");
+    on(&mine, &real, me, &[Harness::Claude, Harness::Codex]);
+    let files = [
+        mine.claude.join("settings.json"),
+        mine.codex.join("config.toml"),
+        mine.codex.join("hooks.json"),
+    ];
+    let read = || files.each_ref().map(|path| fs::read_to_string(path).unwrap());
+    let installed = read();
+    let set_read_only = |read_only: bool| {
+        for path in &files[..2] {
+            let mut permissions = fs::metadata(path).unwrap().permissions();
+            permissions.set_readonly(read_only);
+            fs::set_permissions(path, permissions).unwrap();
+        }
+    };
+
+    set_read_only(true);
+    let gone = off(&mine, &real, me);
+    let failed = ["settings.json is read-only", "config.toml is read-only"].map(|why| Done::Failed(why.to_owned()));
+    assert_eq!(done(&gone), failed);
+    assert_eq!(read(), installed);
+
+    set_read_only(false);
+    let gone = off(&other, &real, me);
+    assert_eq!(
+        gone,
+        [
+            (Harness::Claude, mine.claude, Done::Removed),
+            (Harness::Codex, mine.codex, Done::Removed),
+        ]
+    );
+    assert!(records(&real.registry, "none", &[]).is_empty());
 }
 
 /// AC-RESUME-31: an opt-out waits while another instance holds the records' lock to register and keep the entry,
@@ -301,7 +491,7 @@ fn an_opt_out_waits_for_a_registration_in_progress() {
     let (alpha, dev) = (tmp.path().join("alpha"), tmp.path().join("dev"));
     fs::create_dir_all(&alpha).unwrap();
     fs::create_dir_all(&dev).unwrap();
-    let dev_on = sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, true);
+    let dev_on = on(&roots, &real(&registry), (&dev, "dddddddd"), CLAUDE);
     assert_eq!(done(&dev_on)[0], Done::Installed);
 
     let held = lock(&registry).unwrap();
@@ -309,7 +499,7 @@ fn an_opt_out_waits_for_a_registration_in_progress() {
     let opt_out = std::thread::spawn({
         let (roots, registry) = (roots.clone(), registry.clone());
         move || {
-            let done = sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, false);
+            let done = off(&roots, &real(&registry), (&dev, "dddddddd"));
             let _ = tx.send(());
             done
         }
@@ -318,8 +508,12 @@ fn an_opt_out_waits_for_a_registration_in_progress() {
         rx.recv_timeout(Duration::from_millis(50)).is_err(),
         "the opt-out waits for the lock"
     );
-    set_record(&registry, "aaaaaaaa", Some(&Record::new(&alpha, &roots)));
-    assert_eq!(done(&sync(&roots, Os::Unix, true, &[]))[0], Done::Kept);
+    set_record(
+        &registry,
+        "aaaaaaaa",
+        Some(&Record::new(&alpha, config_dirs(&roots, CLAUDE))),
+    );
+    assert_eq!(done(&install_all(&roots, Os::Unix, CLAUDE))[0], Done::Kept);
     drop(held);
     assert_eq!(done(&opt_out.join().unwrap())[0], Done::Shared);
     let settings = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
@@ -339,16 +533,16 @@ fn a_concurrent_registration_and_opt_out_keep_the_entry() {
     fs::create_dir_all(&dev).unwrap();
     for round in 0..16 {
         set_record(&registry, "aaaaaaaa", None);
-        sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, true);
+        on(&roots, &real(&registry), (&dev, "dddddddd"), CLAUDE);
         let barrier = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 barrier.wait();
-                sync_instance(&roots, Some(&registry), (&alpha, "aaaaaaaa"), Os::Unix, true)
+                on(&roots, &real(&registry), (&alpha, "aaaaaaaa"), CLAUDE)
             });
             scope.spawn(|| {
                 barrier.wait();
-                sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, false)
+                off(&roots, &real(&registry), (&dev, "dddddddd"))
             });
         });
         let settings = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
@@ -370,17 +564,17 @@ fn a_newer_builds_record_keeps_the_hook_and_its_bytes() {
     let (alpha, dev) = (tmp.path().join("alpha"), tmp.path().join("dev"));
     fs::create_dir_all(&alpha).unwrap();
     fs::create_dir_all(&dev).unwrap();
-    let on = sync_instance(&roots, Some(&registry), (&alpha, "aaaaaaaa"), Os::Unix, true);
-    assert_eq!(done(&on)[0], Done::Installed);
+    let made = on(&roots, &real(&registry), (&alpha, "aaaaaaaa"), CLAUDE);
+    assert_eq!(done(&made)[0], Done::Installed);
     let home = serde_json::to_string(&alpha).unwrap();
     let newer = format!(r#"{{"version":2,"home":{home},"entries":{{}}}}"#);
     fs::write(registry.join("aaaaaaaa.json"), &newer).unwrap();
 
-    let off = sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, false);
-    assert_eq!(done(&off)[0], Done::Shared);
+    let gone = off(&roots, &real(&registry), (&dev, "dddddddd"));
+    assert_eq!(done(&gone)[0], Done::Shared);
     let settings = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
     assert!(settings.contains("agent report-session claude"), "{settings}");
 
-    sync_instance(&roots, Some(&registry), (&alpha, "aaaaaaaa"), Os::Unix, true);
+    on(&roots, &real(&registry), (&alpha, "aaaaaaaa"), CLAUDE);
     assert_eq!(fs::read_to_string(registry.join("aaaaaaaa.json")).unwrap(), newer);
 }

@@ -19,7 +19,7 @@ use super::term_ops;
 use crate::agent::rows::{self, Home};
 use crate::agent::wait::{Change, Watch, gone};
 use crate::status;
-use crate::term::registry::AgentState;
+use crate::term::registry::{AgentState, Terminals};
 
 /// Logged (debug) once a waiter watches its terminals: tests wait for it before they change them.
 const WATCHING: &str = "agent wait watching";
@@ -30,7 +30,7 @@ pub fn list(shared: &Shared, list: &AgentList, caller: &Caller) -> Result<Vec<Ag
         project: list.project.clone(),
         worktree: list.worktree.clone(),
     };
-    let terminals = term_ops::listed(shared, &scope, caller)?;
+    let terminals = term_ops::scoped(shared, &scope, caller, Terminals::list_without_foreground)?;
     let worktrees = {
         let guard = shared.projects.lock();
         guard
@@ -43,16 +43,24 @@ pub fn list(shared: &Shared, list: &AgentList, caller: &Caller) -> Result<Vec<Ag
     let mut agents = Vec::new();
     for info in terminals {
         let rec = records.iter().find(|rec| rec.id == info.id);
-        let (session, ambiguous) = match rec.map(|rec| &rec.kind) {
-            Some(TermKind::Agent { session_id, .. }) => (session_id.as_str(), rec.is_some_and(|r| r.session_ambiguous)),
-            _ => ("", false),
-        };
+        let stored = rec.map_or_else(rows::Stored::default, |rec| {
+            let (session_id, ambiguous) = match &rec.kind {
+                TermKind::Agent { session_id, .. } => (session_id.as_str(), rec.session_ambiguous),
+                _ => ("", false),
+            };
+            let quiet = rec.quiet;
+            rows::Stored {
+                session_id,
+                ambiguous,
+                quiet,
+            }
+        });
         let home = worktrees.iter().find(|w| w.path.as_str() == info.worktree);
         let home = home.map(|w| Home {
             project: w.project.as_str(),
             worktree: w.id.as_str(),
         });
-        agents.extend(rows::row(&info, session, ambiguous, home).filter(|agent| rows::in_state(agent, list.state)));
+        agents.extend(rows::row(&info, stored, home).filter(|agent| rows::in_state(agent, list.state)));
     }
     Ok(agents)
 }

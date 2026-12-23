@@ -183,14 +183,20 @@ pub fn window_title(blocked: u32) -> String {
     }
 }
 
-/// `copy.restart_core_action`.
+/// `copy.restart_core_action`, `copy.restart_core_action_one`.
 pub fn restart_core_action(live_terminals: u32) -> String {
-    format!("Restart core ({live_terminals} terminals keep running)")
+    match live_terminals {
+        1 => "Restart core (1 terminal keeps running)".to_owned(),
+        n => format!("Restart core ({n} terminals keep running)"),
+    }
 }
 
 /// `copy.restart_core_ends_action`: the action for a core that owns its PTYs (no [`PTY_HOLDER`]).
 pub fn restart_core_ends_action(live_terminals: u32) -> String {
-    format!("Restart core (ends {live_terminals} terminals)")
+    match live_terminals {
+        1 => "Restart core (ends 1 terminal)".to_owned(),
+        n => format!("Restart core (ends {n} terminals)"),
+    }
 }
 
 /// What the connection shows on this environment (`app.view`, connection-scoped).

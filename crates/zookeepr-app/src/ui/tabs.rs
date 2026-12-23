@@ -20,9 +20,9 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, EventEmitter, FocusHandle, HighlightStyle,
+    AnyElement, AppContext as _, ClickEvent, Context, DragMoveEvent, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, Role, ScrollEvent,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, TextRun, Window, container_query, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, container_query, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -41,24 +41,25 @@ use crate::{
     vm::{
         a11y::{Name, Rove, activates, rove_to, roving_stop},
         metrics::ZoomStep,
-        rail::{Tone, Tooltip},
+        rail::Tone,
         status as status_vm,
         tabs::{
-            ADD_BUTTON, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT,
-            COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL, Move, RenamePrompt, Scroll, Span,
-            StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
-            TOOLTIP_SHOW_PANEL, TabRequests, TabStrip, label_width,
+            ADD_BUTTON, CAPTION_NAMES, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT,
+            COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL,
+            Move, RenamePrompt, Scroll, Span, StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE,
+            TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL, TabRequests, TabStrip, label_width,
         },
         zoom_indicator,
     },
 };
 
 pub use crate::vm::tabs::TabsEvent;
+use tooltip::tab_tooltip;
+pub(crate) use tooltip::{note_tooltip, tooltip};
 
+mod tooltip;
 mod zoom_label;
 
-/// Tooltip text (`type.roles.secondary` size) and padding (spacing scale 4/8), as the rail's.
-const TOOLTIP_SIZE: f32 = 12.0;
 /// The least right padding of a hovered tab showing its close (`metrics.spacing` first step).
 const HOVER_PADDING_MIN: f32 = 4.0;
 /// Flex weight that makes the right padding shrink before the title.
@@ -70,7 +71,7 @@ const AFTER_TABS: isize = 1;
 /// A press on a strip stop leaves keyboard focus where it was (GPUI would focus a pressed `track_focus` element):
 /// a click on a tab, `+` or a caption button never takes the terminal's keys, and an overlay it opens returns focus
 /// to the terminal when cancelled (AC-TERM-08).
-fn keep_focus<E: gpui::InteractiveElement>(el: E) -> E {
+pub(crate) fn keep_focus<E: gpui::InteractiveElement>(el: E) -> E {
     el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
@@ -165,6 +166,8 @@ pub struct Tabs {
     /// The terminal zoom level; the label shows while it is not 100 % (`vm::zoom_indicator`).
     zoom: ZoomStep,
     zoom_focus: FocusHandle,
+    /// The pointer is on a status glyph or a close button: the tab's own tooltip stays away from theirs.
+    over_control: bool,
 }
 
 impl EventEmitter<TabsEvent> for Tabs {}
@@ -183,6 +186,7 @@ impl Tabs {
             caption_focus: [after(cx), after(cx), after(cx)],
             zoom: ZoomStep::DEFAULT,
             zoom_focus: after(cx),
+            over_control: false,
         }
     }
 
@@ -217,6 +221,11 @@ impl Tabs {
             .collect()
     }
 
+    fn hover_control(&mut self, over: &bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.over_control = *over;
+        cx.notify();
+    }
+
     /// A key on the focused tab `id`: arrows move the focus along the strip, `Enter`/`Space` activates it.
     fn tab_key(&mut self, id: &str, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let plain = !event.keystroke.modifiers.modified();
@@ -244,7 +253,9 @@ impl Tabs {
 
     /// A new daemon snapshot of the current worktree's tabs, or a chrome change.
     pub fn set_input(&mut self, input: StripInput, cx: &mut Context<Self>) {
-        self.model.set_input(input);
+        if !self.model.set_input(input) {
+            return;
+        }
         let tabs = self.model.tabs();
         self.focus.retain(|id, _| tabs.iter().any(|t| t.id == *id));
         cx.notify();
@@ -336,7 +347,8 @@ impl Tabs {
                         cx.stop_propagation();
                         cx.emit(TabsEvent::Close(close_id.clone()));
                     }))
-                    .tooltip(|_, cx| tooltip(TOOLTIP_CLOSE_TAB, cx)),
+                    .tooltip(|_, cx| tooltip(TOOLTIP_CLOSE_TAB, cx))
+                    .on_hover(cx.listener(Self::hover_control)),
                 format!("tabs.tab.close:{id}"),
             )
         });
@@ -345,18 +357,23 @@ impl Tabs {
             ui_id(
                 status::glyph(status, SharedString::from(format!("tabs.tab.glyph:{id}")), cx)
                     .ml(px(TAB_GAP))
-                    .tooltip(move |_, cx| note_tooltip(tip.clone(), cx)),
+                    .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
+                    .on_hover(cx.listener(Self::hover_control)),
                 format!("tabs.tab.glyph:{id}"),
             )
         });
         let (click_id, aux_id, hover_id, drag_id) = (id.clone(), id.clone(), id.clone(), id.clone());
         let weak = cx.entity().downgrade();
+        let tip = self.model.tooltip(tab);
         let el = div()
             .id(SharedString::from(element_id.clone()))
             .role(Role::Tab)
             .aria_label(tab.title.clone())
             .aria_selected(tab.active)
             .track_focus(&handle)
+            .when(!self.over_control, |d| {
+                d.tooltip(move |_, cx| tab_tooltip(tip.clone(), cx))
+            })
             .absolute()
             .top_0()
             .left(px(span.x))
@@ -443,6 +460,10 @@ impl Tabs {
                 }
             }))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                // A close button that goes away with the hover reports no leave of its own.
+                if !*hovered {
+                    this.over_control = false;
+                }
                 if this.model.hover(&hover_id, *hovered) {
                     cx.notify();
                 }
@@ -535,15 +556,15 @@ impl Tabs {
                 .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
                 .overflow_hidden()
                 .children(show_panel)
-                .child(
+                .children((!text.is_empty()).then(|| {
                     div()
                         .flex_none()
                         .whitespace_nowrap()
                         .font(ui_font(400))
                         .text_size(px(zoom.scaled(TITLE_SIZE)))
                         .text_color(theme::MUTED)
-                        .child(text.to_string()),
-                )
+                        .child(text.to_string())
+                }))
                 .hairlines(theme::Sides::RIGHT, theme::LINE, window),
             "tabs.worktree",
         )
@@ -621,21 +642,19 @@ impl Render for Tabs {
         let zoom_label = zoom_text.map(|text| self.zoom_label(&text, height, title_size, window, cx));
         let drag = ui_id(self.caption.region(div().size_full(), chrome), "tabs.drag").into_any_element();
         let caption: Vec<AnyElement> = if chrome.caption_buttons() {
-            let tooltips = TabStrip::caption_tooltips();
             [
                 (Hit::Min, Icon::Minimize),
                 (Hit::Max, Icon::Maximize),
                 (Hit::Close, Icon::WindowClose),
             ]
             .into_iter()
-            .zip(tooltips)
+            .zip(CAPTION_NAMES)
             .zip(self.caption_focus.clone())
-            .map(|(((hit, glyph), tip), handle)| {
+            .map(|(((hit, glyph), name), handle)| {
                 let weak = cx.entity().downgrade();
                 let key = titlebar::caption_key(hit);
                 let id = SharedString::from(format!("tabs.ctl:{key}"));
                 let focused = handle.is_focused(window);
-                let name = tip.title.clone();
                 let button = titlebar::caption_button(hit, glyph, chrome, height, move |_, cx| {
                     let _ = weak.update(cx, |_, cx| cx.emit(TabsEvent::CloseWindow));
                 })
@@ -658,8 +677,7 @@ impl Render for Tabs {
                         Hit::Max => window.zoom_window(),
                         _ => cx.emit(TabsEvent::CloseWindow),
                     }
-                }))
-                .tooltip(move |_, cx| cx.new(|_| StripTooltip(tip.clone())).into());
+                }));
                 ui_focus_id(keep_focus(button), id, focused).into_any_element()
             })
             .collect()
@@ -761,59 +779,6 @@ impl Render for Tabs {
                 .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_drag(cx)))
                 .child(strip),
             "tabs",
-        )
-    }
-}
-
-pub(crate) fn tooltip(text: &str, cx: &mut App) -> gpui::AnyView {
-    let tip = Tooltip {
-        title: text.to_string(),
-        note: None,
-    };
-    note_tooltip(tip, cx)
-}
-
-/// A tooltip with an optional `muted` second line (a status glyph's message, AC-STAT-16).
-pub(crate) fn note_tooltip(tip: Tooltip, cx: &mut App) -> gpui::AnyView {
-    cx.new(|_| StripTooltip(tip)).into()
-}
-
-/// The hover surface (R12 edge, R15 chord), as the rail's: `#000`, a 1 px `line_strong` edge, 12 px text with the
-/// chord and the optional note line in `muted`.
-struct StripTooltip(Tooltip);
-
-impl Render for StripTooltip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
-            (
-                range,
-                HighlightStyle {
-                    color: Some(theme::MUTED.into()),
-                    ..HighlightStyle::default()
-                },
-            )
-        }));
-        ui_id(
-            div()
-                .flex()
-                .flex_col()
-                .px(px(8.0))
-                .py(px(4.0))
-                .relative()
-                .bg(theme::BG)
-                .rounded(px(theme::RADIUS_MAX))
-                .font(ui_font(400))
-                .text_size(UiZoom::px(cx, TOOLTIP_SIZE))
-                .text_color(theme::FG)
-                .child(title)
-                .children(
-                    self.0
-                        .note
-                        .clone()
-                        .map(|note| div().text_color(theme::MUTED).child(note)),
-                )
-                .hairline_frame(theme::LINE_STRONG, window),
-            "tooltip",
         )
     }
 }

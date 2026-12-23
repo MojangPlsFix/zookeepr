@@ -36,9 +36,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::{Sink, TrayEvent};
 use crate::vm::autostart::{RUN_KEY, RUN_VALUE};
 use crate::vm::close::TrayCommand;
-use crate::vm::tray::{
-    ICON_SIZE, MENU, MenuItem, TITLE, TRAY_16_SVG, Variant, bgra, command_for, menu_id, parse_grid, variant_for,
-};
+use crate::vm::dev_mark::DevMark;
+use crate::vm::tray::{ICON_SIZE, MENU, MenuItem, TITLE, Variant, bgra, command_for, icon_grid, menu_id, variant_for};
 
 /// `NIN_KEYSELECT` (`NIN_SELECT | NINF_KEY`, shellapi.h), which windows-sys does not export.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
@@ -57,6 +56,8 @@ fn wide(s: &str) -> Vec<u16> {
 struct State {
     sink: Sink,
     grid: crate::vm::tray::Grid,
+    /// The tooltip.
+    tip: &'static str,
     icon: HICON,
     variant: Variant,
     taskbar_created: u32,
@@ -130,7 +131,7 @@ fn sys_icon(grid: &crate::vm::tray::Grid, variant: Variant) -> HICON {
     }
 }
 
-fn notify_data(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
+fn notify_data(hwnd: HWND, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
@@ -140,14 +141,14 @@ fn notify_data(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
         hIcon: icon,
         ..Default::default()
     };
-    for (slot, unit) in data.szTip.iter_mut().zip(TITLE.encode_utf16().take(127)) {
+    for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16().take(127)) {
         *slot = unit;
     }
     data
 }
 
-fn sys_add_icon(hwnd: HWND, icon: HICON) -> bool {
-    let mut data = notify_data(hwnd, icon);
+fn sys_add_icon(hwnd: HWND, icon: HICON, tip: &str) -> bool {
+    let mut data = notify_data(hwnd, icon, tip);
     // SAFETY: `data` is a fully initialised NOTIFYICONDATAW for a window of this thread.
     let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0;
     data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
@@ -231,9 +232,9 @@ fn refresh(hwnd: HWND, readd: bool) {
             }
         }
         if readd {
-            sys_add_icon(hwnd, state.icon);
+            sys_add_icon(hwnd, state.icon, state.tip);
         } else {
-            let data = notify_data(hwnd, state.icon);
+            let data = notify_data(hwnd, state.icon, state.tip);
             // SAFETY: `data` is a fully initialised NOTIFYICONDATAW for the icon this window added.
             unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
         }
@@ -263,7 +264,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_CLOSE => {
-            let data = notify_data(hwnd, std::ptr::null_mut());
+            let data = notify_data(hwnd, std::ptr::null_mut(), "");
             // SAFETY: removes this window's icon; then the window (of this thread) is destroyed.
             unsafe {
                 Shell_NotifyIconW(NIM_DELETE, &data);
@@ -292,8 +293,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 /// Creates the hidden window and the icon on a new thread and runs its message loop.
-pub fn start(sink: Sink) -> Result<Tray, String> {
-    let grid = parse_grid(TRAY_16_SVG)?;
+pub fn start(mark: DevMark, sink: Sink) -> Result<Tray, String> {
+    let grid = icon_grid(mark)?;
+    let tip = mark.tray_title();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<usize, String>>();
     let thread = std::thread::Builder::new()
         .name("tray".into())
@@ -338,12 +340,13 @@ pub fn start(sink: Sink) -> Result<Tray, String> {
                     *s.borrow_mut() = Some(State {
                         sink,
                         grid,
+                        tip,
                         icon,
                         variant,
                         taskbar_created,
                     })
                 });
-                if !sys_add_icon(hwnd, icon) {
+                if !sys_add_icon(hwnd, icon, tip) {
                     let _ = ready_tx.send(Err(format!("Shell_NotifyIconW: {}", io::Error::last_os_error())));
                     DestroyWindow(hwnd);
                     return;
@@ -542,9 +545,10 @@ mod tests {
         }
         let events = Arc::new(Mutex::new(Vec::new()));
         let seen = events.clone();
-        let tray = start(Arc::new(move |e| {
-            seen.lock().unwrap_or_else(|p| p.into_inner()).push(e)
-        }))
+        let tray = start(
+            DevMark::default(),
+            Arc::new(move |e| seen.lock().unwrap_or_else(|p| p.into_inner()).push(e)),
+        )
         .expect("tray");
         assert_ne!(tray.hwnd, 0);
         drop(tray);

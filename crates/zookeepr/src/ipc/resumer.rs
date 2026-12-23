@@ -28,6 +28,7 @@ use super::server::Shared;
 use crate::agent::harness::{Harness, Unrecorded};
 use crate::agent::launch::Kind;
 use crate::agent::sys::{Request, launch_settings};
+use crate::agent::update::gate::Starting;
 use crate::core::info::DaemonInfo;
 use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
 use crate::resume::program::Proc;
@@ -59,6 +60,9 @@ const EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// How often it looks.
 const EXIT_POLL: Duration = Duration::from_millis(50);
+
+/// How often a terminal waiting to come back looks whether its harness's update is done.
+const UPDATE_POLL_MS: u64 = 1_000;
 
 /// The system facts of resume decisions.
 struct Real<'a> {
@@ -127,6 +131,14 @@ impl World for Real<'_> {
     fn home(&self) -> &str {
         &self.home
     }
+}
+
+/// How [`Resumer::launch`] ended, with its last attempt and that one's lane.
+struct Launched {
+    started: Result<TerminalInfo, ErrorBody>,
+    lane: Lane,
+    /// `started` is the refusal of the update gate: that attempt's harness is being updated.
+    updating: bool,
 }
 
 /// Whether a failed start means the terminal is no longer to be launched (stopped, closed or started meanwhile, or
@@ -334,29 +346,50 @@ impl Resumer {
                 return;
             }
         };
-        let (started, lane) = self.launch(shared, &rec, respawn, &|_| Ok(()));
-        match started {
+        let launched = self.launch(shared, &rec, respawn, &|_| Ok(()));
+        self.settle_launch(shared, &rec, &launched);
+    }
+
+    /// The schedule and the record after `launched`, an attempt to bring `rec` back.
+    fn settle_launch(&self, shared: &Shared, rec: &TerminalRec, launched: &Launched) {
+        let id = &rec.id;
+        match &launched.started {
             Ok(_) => {}
-            Err(err) if superseded(&err) => self.change(|sched| sched.cancel(id)),
-            Err(err) => self.failed(shared, &rec, lane, &err),
+            // No failed attempt: one that waits to come back does so once the update is done.
+            Err(_) if launched.updating && matches!(rec.state, TermState::Pending | TermState::Backoff) => {
+                tracing::debug!(terminal = %id, "a resume waits for its harness's update");
+                let at = self.clock.mono_ms().saturating_add(UPDATE_POLL_MS);
+                self.change(|sched| sched.postpone(id, at, launched.lane));
+            }
+            Err(err) if launched.updating || superseded(err) => self.change(|sched| sched.cancel(id)),
+            Err(err) => self.failed(shared, rec, launched.lane, err),
         }
     }
 
     /// Starts `rec` as `respawn`, once `vet` lets it. An agent terminal's reported program that cannot start (its
     /// executable is gone) loses its OSC 7577 record, and `rec` is decided again without it (its harness's resume),
-    /// so a later attempt never picks it again. Returns the last attempt and its lane.
+    /// so a later attempt never picks it again. Each attempt holds its own harness's update off, or does not start.
     fn launch(
         &self,
         shared: &Shared,
         rec: &TerminalRec,
         mut respawn: Respawn,
         vet: &dyn Fn(&Respawn) -> Result<(), ErrorBody>,
-    ) -> (Result<TerminalInfo, ErrorBody>, Lane) {
+    ) -> Launched {
         loop {
             let lane = if respawn.is_agent() { Lane::Agent } else { Lane::Shell };
+            let ended = |started, updating| Launched {
+                started,
+                lane,
+                updating,
+            };
             if let Err(err) = vet(&respawn) {
-                return (Err(err), lane);
+                return ended(Err(err), false);
             }
+            let _starting = match starting(shared, &respawn) {
+                Ok(starting) => starting,
+                Err(err) => return ended(Err(err), true),
+            };
             let owner = match &respawn {
                 Respawn::Reported {
                     owner, in_shell: false, ..
@@ -365,15 +398,15 @@ impl Resumer {
             };
             let started = self.spawn(shared, rec.clone(), respawn);
             let (Err(err), Some(owner)) = (&started, owner) else {
-                return (started, lane);
+                return ended(started, false);
             };
             if superseded(err) || !shared.terminals.invalidate_program(&rec.id, owner) {
-                return (started, lane);
+                return ended(started, false);
             }
             tracing::warn!(terminal = %rec.id, error = %err.message, "the reported program cannot start; resuming without its record");
             respawn = match plan::decide(rec, &Real::of(shared)) {
                 Decision::Respawn(respawn) => respawn,
-                Decision::Stop(_) => return (started, lane),
+                Decision::Stop(_) => return ended(started, false),
             };
         }
     }
@@ -415,7 +448,7 @@ impl Resumer {
     /// `terminal.resume`: starts agent `id` now through its harness's resume argv (its queue place or backoff timer
     /// is dropped, and earlier failed attempts no longer count). `not_an_agent` for a shell or a command, `conflict`
     /// while it runs or while another Codex pane of its worktree holds the guess it would make,
-    /// `worktree_not_found` when its worktree is gone. A failed launch is a failed attempt like any other: recorded,
+    /// `worktree_not_found` when its worktree is gone, `busy` while its harness is being updated. A failed launch is a failed attempt like any other: recorded,
     /// and retried after its backoff.
     pub(crate) fn resume_one(&self, shared: &Shared, id: &TerminalId) -> Result<TerminalInfo, ErrorBody> {
         let _round = lock(&self.launching);
@@ -467,15 +500,13 @@ impl Resumer {
             _ => Ok(()),
         };
         vet(&respawn)?;
+        // Refused before its place in the schedule goes.
+        let _starting = starting(shared, &respawn)?;
         self.change(|sched| sched.cancel(id));
         rec.retry = None;
-        let (started, _) = self.launch(shared, &rec, respawn, &vet);
-        match &started {
-            Ok(_) => {}
-            Err(err) if superseded(err) => self.change(|sched| sched.cancel(id)),
-            Err(err) => self.failed(shared, &rec, Lane::Agent, err),
-        }
-        started
+        let launched = self.launch(shared, &rec, respawn, &vet);
+        self.settle_launch(shared, &rec, &launched);
+        launched.started
     }
 
     /// Starts `rec`'s program as `respawn` says, at its stored size. From just before its program starts until
@@ -496,7 +527,7 @@ impl Resumer {
                     || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
                         Some(path) => std::path::Path::new(path).is_file(),
                         None => shared
-                            .hooks
+                            .setup
                             .transcript(harness, &cwd, &typed.session_id)
                             .is_some_and(|file| file.is_file()),
                     });
@@ -538,7 +569,7 @@ impl Resumer {
             }
             Respawn::Agent { harness, session, cwd } => {
                 let on_disk = session.as_deref().and_then(|id| {
-                    let file = shared.hooks.transcript(harness, &cwd, id)?;
+                    let file = shared.setup.transcript(harness, &cwd, id)?;
                     match file.metadata() {
                         Ok(metadata) => Some(metadata.is_file()),
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(false),
@@ -597,6 +628,12 @@ impl Resumer {
         self.closed.store(true, Ordering::Release);
         self.sync(&lock(&self.sched), false);
     }
+}
+
+/// Holds updates of the harness `respawn` starts off until its program is listed as running; `busy` during one.
+fn starting(shared: &Shared, respawn: &Respawn) -> Result<Option<Starting>, ErrorBody> {
+    let harness = respawn.harness();
+    harness.map(|harness| shared.updates.gate.start(harness)).transpose()
 }
 
 /// Agent `id`'s resume outlived its early window: its consecutive failures are over, and a hand-typed agent it

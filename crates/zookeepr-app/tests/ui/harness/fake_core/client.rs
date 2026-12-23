@@ -1,4 +1,4 @@
-//! The seeding link to a FakeCore core ([`Client`]) and the reaper that kills each core once the test process is
+//! The seeding link to a FakeCore core ([`Client`]) and the reaper that stops each core once the test process is
 //! gone.
 
 use std::{
@@ -16,6 +16,7 @@ use zookeepr_proto::{
 };
 
 use super::{PATIENCE, POLL, lock};
+use crate::harness::zookeepr_bin;
 
 /// The reapers, whose piped stdin stays open while this process lives.
 static REAPERS: Mutex<Vec<Child>> = Mutex::new(Vec::new());
@@ -104,24 +105,30 @@ fn wait_for<T>(inbox: &Inbox, log: &Path, what: &str, mut pick: impl FnMut(&Daem
     }
 }
 
-/// Once this process is gone (however it ends), kills core `pid` by pid (its terminals go with it) and removes
-/// `home`: a shell blocked reading a pipe whose only writer this process holds.
-pub(super) fn reap_at_exit(pid: u32, home: &Path) {
+/// Once this process is gone (however it ends), stops the core `launch` started, its terminals and PTY holders
+/// included, and removes `home`: a shell blocked reading a pipe whose only writer this process holds. A core that
+/// does not stop is killed by its id `pid`.
+pub(super) fn reap_at_exit(launch: &Launch, pid: u32, home: &Path) {
     let mut reaper = Command::new(if cfg!(windows) { "cmd" } else { "/bin/sh" });
     #[cfg(unix)]
     reaper
-        .args(["-c", r#"read _; kill -9 "$1"; rm -rf "$2""#, "sh", &pid.to_string()])
+        .args(["-c", r#"read _; "$1" core stop || kill -9 "$2"; rm -rf "$3""#, "sh"])
+        .arg(zookeepr_bin())
+        .arg(pid.to_string())
         .arg(home);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
         // `cmd /c "…"` strips the outer quotes; `set /p` returns at EOF.
         reaper.raw_arg(format!(
-            r#"/d /c "set /p _= & taskkill /F /T /PID {pid} >nul 2>&1 & rmdir /s /q "{}" >nul 2>&1""#,
+            r#"/d /c "set /p _= & ("{}" core stop || taskkill /F /T /PID {pid}) >nul 2>&1 & rmdir /s /q "{}" >nul 2>&1""#,
+            zookeepr_bin().display(),
             home.display()
         ));
     }
     let reaper = reaper
+        .env_clear()
+        .envs(launch.env.iter().cloned())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

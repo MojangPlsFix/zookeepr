@@ -99,6 +99,10 @@ jobs:
           else
             printf 'code=true\nwsl=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
+      # Every change a user can notice has its line in changes/ (AC-BUILD-30).
+      - name: changelog lines
+        if: github.event_name == 'pull_request'
+        run: python3 ci/release-changes.py check --base HEAD^1
 
   # `linux` is the critical path of the PR budget (E2E.md §1.3): it builds the test binaries once, hands them to
   # int-e2e-linux and runs the unit tier and the doctests itself. The checks that need other builds run beside it:
@@ -891,6 +895,8 @@ jobs:
       # AGENTS.md's line budget, and the project skills' frontmatter, links and references (docs/RULES.md).
       - name: agent docs
         run: just agent-docs
+      - name: changelog tool
+        run: python3 ci/release-changes.py --selftest
       - name: testkit boundary rule
         run: just boundary-check
       # Recipes run without a zookeepr terminal's instance variables (AC-ENV-22, docs/dogfooding.md).

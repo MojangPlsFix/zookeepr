@@ -10,7 +10,7 @@ use zookeepr_app::{
     vm::{
         agents::{Session, by_recency},
         palette::{Mode, Palette, PaletteItem},
-        session::{item as session_item, rank},
+        search::{item as session_item, rank},
         tabs::{Harness, TabStatus},
     },
 };
@@ -85,6 +85,7 @@ fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
                 harness: Harness::from_id(&id("harness")).expect("a harness"),
                 agent: id("kind") == "agent",
                 status,
+                markable: false,
                 msg: field(tab, "msg"),
                 since_ms: field(tab, "since")
                     .or_else(|| field(tab, "last_active"))
@@ -123,6 +124,7 @@ fn dump_of<V: gpui::Render + 'static>(
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
@@ -131,12 +133,11 @@ fn dump_of<V: gpui::Render + 'static>(
 }
 
 /// AC-COPY-09: relative times read the fixed clock (`2026-12-13T14:32`). The Agents list of `c3-main` shows its
-/// agents' times `2m`, `11m`, `4m`, `38m`, `2h` against their fixture `since`; the Go to session rows of
-/// `f3-go-to-session` (query `plan`) `2m`, `6m`, `25m` and, for the shell `nvim docs/PLAN.md`, `1d` (its
-/// `last_active`); `f3-reuse` paints `5d` and `1w` from the branches' commit dates. The `2d` the criterion lists
+/// agents' times `2m`, `11m`, `4m`, `38m`, `2h` against their fixture `since`; the search's rows of
+/// `f3-go-to-session` (query `plan`) `2m`, `6m`, for the shell `nvim docs/PLAN.md` `1d` (its `last_active`), and `25m`; `f3-reuse` paints `5d` and `1w` from the branches' commit dates. The `2d` the criterion lists
 /// for `f3-reuse` is the row `origin/hotfix/login-fix` of `f3-new-worktree` (`f3-reuse`'s query does not match it).
 ///
-/// `c3-main` is the root's (FakeCore seeds each status at its `since` on the core's clock). The Go to session rows
+/// `c3-main` is the root's (FakeCore seeds each status at its `since` on the core's clock). The search's rows
 /// are fed the fixture's sessions at the fixed clock: a core stamps a shell's `last_active` itself. The branch ages
 /// are the root's.
 #[test]
@@ -172,7 +173,7 @@ fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
             let dump = shot.text();
             assert_eq!(ages(dump), listed, "c3-main Agents list: {:?}", dump.flow());
 
-            // f3-go-to-session: the rows the query `plan` leaves, most recent first.
+            // f3-go-to-session: the rows the query `plan` leaves, titles first, each most recent first.
             let (sessions, now) = fixture_sessions("base-f3");
             let go_to = |now: u64| -> Vec<PaletteItem> {
                 let items: Vec<PaletteItem> = by_recency(&sessions).iter().map(|s| session_item(s, now)).collect();
@@ -184,18 +185,18 @@ fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
                 [
                     "Update PLAN.md",
                     "Plan split-pane layout",
-                    "Upgrade to 1.21.4",
-                    "nvim docs/PLAN.md"
+                    "nvim docs/PLAN.md",
+                    "Upgrade to 1.21.4"
                 ],
                 "the rows of f3-go-to-session"
             );
             let dump = dump_of("f3-go-to-session", |_, cx| {
                 let rows = go_to(fixed_now(cx, now));
-                cx.new(|cx| PaletteView::new(Palette::open(Mode::GoToSession, rows), cx))
+                cx.new(|cx| PaletteView::new(Palette::open(Mode::Search, rows), cx))
             });
             assert_eq!(
                 ages(&dump),
-                ["2m", "6m", "25m", "1d"],
+                ["2m", "6m", "1d", "25m"],
                 "f3-go-to-session: {:?}",
                 dump.flow()
             );

@@ -72,6 +72,15 @@ impl Respawn {
             Respawn::Agent { .. } | Respawn::Typed { .. } | Respawn::Reported { .. }
         )
     }
+
+    /// The harness whose program it starts, when it is a known one.
+    pub fn harness(&self) -> Option<Harness> {
+        match self {
+            Respawn::Shell { .. } | Respawn::Command { .. } => None,
+            Respawn::Agent { harness, .. } | Respawn::Typed { harness, .. } => Some(*harness),
+            Respawn::Reported { harness, .. } => *harness,
+        }
+    }
 }
 
 /// How a [`Respawn::Agent`] with the stored `session` starts (Agent decisions 2026-12-21, retest 5): through its harness's

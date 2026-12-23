@@ -1,12 +1,14 @@
 //! What `agent send|output|wait` (M3.C3) ask of one terminal: whether it is an agent, its status and whether its
 //! program runs. The decisions are `agent::wait`'s and `agent::rows`'.
 
+use std::ffi::{OsStr, OsString};
 use std::sync::{Arc, MutexGuard};
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec};
 
+use super::super::spawn::{self, Os};
 use super::{Entry, Info, Terminals, lock, not_found};
 
 /// An agent terminal as the agent verbs see it.
@@ -18,6 +20,14 @@ pub struct AgentState {
 }
 
 impl Terminals {
+    /// The environment of a program run for the user outside a terminal, with the login shell's `PATH` (waiting for
+    /// it): what an agent launch starts from ([`spawn::tool_env`]).
+    pub fn tool_env(&self) -> Vec<(OsString, OsString)> {
+        let login_path = self.facts.probe.as_deref().and_then(|probe| probe.login_path());
+        let base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), login_path.map(OsStr::new));
+        spawn::tool_env(base, Os::HOST, &self.facts.bin_dir)
+    }
+
     /// The persisted records, in list order.
     pub fn records(&self) -> Vec<TerminalRec> {
         self.records.terminals()

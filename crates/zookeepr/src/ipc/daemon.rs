@@ -144,10 +144,11 @@ fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: P
     server.attach_usage(saves, file, Some(claude_root));
 }
 
-/// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler. In a
+/// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler, and the
+/// transport to the harnesses' version check, which keeps its answers in `agent-versions.json`. In a
 /// `test-hooks` build an isolated instance with a `<h>/test/http.json` script uses the fixture transport instead,
 /// which reaches no network, so its providers are registered whatever `ZOOKEEPR_ALLOW_NETWORK` says.
-fn register_usage(server: &Server, layout: &Layout) {
+fn register_network(server: &Server, layout: &Layout, env: &store::Env) {
     let mut plan = crate::usage::wire::Plan::of(
         layout,
         std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
@@ -161,6 +162,10 @@ fn register_usage(server: &Server, layout: &Layout) {
         None => Arc::new(crate::usage::UreqTransport::new()),
     };
     server.register_usage(crate::usage::wire::providers(&plan, &transport));
+    let answers = layout.state.join("agent-versions.json");
+    server
+        .updates()
+        .attach(env, &answers, plan.network.then_some(transport));
 }
 
 /// The usage fixture transport of an isolated instance whose home holds the script.
@@ -500,6 +505,12 @@ impl Drain for RealDrain<'_> {
 
 /// `zookeepr core serve`: the process exit code. A busy `core.lock` means another daemon serves: exit 0.
 pub fn run() -> i32 {
+    let code = serve();
+    crate::errors::flush();
+    code
+}
+
+fn serve() -> i32 {
     if let Some(name) = hook(JOB_HOOK)
         && let Err(err) = platform::sys_join_job(&name)
     {
@@ -535,7 +546,7 @@ pub fn run() -> i32 {
             return 1;
         }
     };
-    if let Err(err) = crate::log::init_daemon(&layout.state) {
+    if let Err(err) = crate::log::init_daemon(&layout.state, Some(crate::errors::start(&layout))) {
         eprintln!("zookeepr core serve: logging disabled: {err}");
     }
     if let Err(msg) = elevation_check(elevation(), std::env::var("ZOOKEEPR_ALLOW_ELEVATED").ok().as_deref()) {
@@ -573,6 +584,10 @@ pub fn run() -> i32 {
     info.features
         .push(zookeepr_proto::terminal::TERMINAL_PUT_FILE.to_owned());
     info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
+    info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
+    info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
+    info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
+    info.features.push(zookeepr_proto::setup::SETUP_STATUS.to_owned());
     if wsl_distro(&info.env).is_some() {
         info.env.automount_root = Some(probe.automount_root.clone());
     }
@@ -615,7 +630,8 @@ pub fn run() -> i32 {
     };
     let server = started.bound;
     attach_usage(&server, &io.env, usage_json(&layout), layout.providers.claude.clone());
-    register_usage(&server, &layout);
+    server.tell_errors();
+    register_network(&server, &layout, &io.env);
     tracing::info!(
         pid = started.core.pid,
         class = ?started.class,

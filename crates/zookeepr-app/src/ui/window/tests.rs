@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use super::*;
+use crate::vm::config::FileStamp;
 use crate::wsl::{self, Lxss, LxssKey, WslHost};
 
 /// `config.toml` in memory, with a settable mtime.
@@ -16,8 +17,12 @@ impl MemFs {
 }
 
 impl ConfigFs for MemFs {
-    fn mtime(&self, _: &Path) -> io::Result<Stamp> {
-        Ok(self.0.borrow().as_ref().map(|(m, _)| *m))
+    fn stamp(&self, path: &Path) -> io::Result<Stamp> {
+        Ok(self.0.borrow().as_ref().map(|(modified, text)| FileStamp {
+            modified: *modified,
+            len: text.len() as u64,
+            at: path.to_path_buf(),
+        }))
     }
 
     fn read(&self, _: &Path) -> io::Result<Option<String>> {
@@ -26,6 +31,12 @@ impl ConfigFs for MemFs {
 
     fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::AlreadyExists))
+    }
+
+    fn replace(&self, _: &Path, read: &Stamp, contents: &str) -> io::Result<bool> {
+        let written = read.as_ref().map_or(SystemTime::UNIX_EPOCH, |s| s.modified) + Duration::from_secs(1);
+        *self.0.borrow_mut() = Some((written, contents.to_owned()));
+        Ok(true)
     }
 }
 
@@ -38,6 +49,8 @@ impl WslHost for Registry {
             guid: guid.to_owned(),
             name: Some(name.to_owned()),
             version: Some(2),
+            state: Some(1),
+            run_oobe: None,
         };
         Some(Lxss {
             default_guid: Some("{1}".to_owned()),
@@ -152,9 +165,35 @@ fn settings_follow_the_core_os() {
     let paths = ConfigPaths::new(Path::new("/h/config"), Path::new("/h/state"));
     let config = AppConfig::new(Box::new(fs), paths, Vec::new());
     let native = if cfg!(windows) { "pwsh.exe" } else { "/bin/fish" };
-    assert_eq!(config.settings_for(NATIVE_ID).shell, native);
-    assert_eq!(config.settings_for("wsl:Ubuntu").shell, "/bin/fish");
-    assert_eq!(config.settings_for(NATIVE_ID).scrollback.lines, 100);
+    let settings = |env| config.settings_for(env).expect("a usable file");
+    assert_eq!(settings(NATIVE_ID).shell, native);
+    assert_eq!(settings("wsl:Ubuntu").shell, "/bin/fish");
+    assert_eq!(settings(NATIVE_ID).scrollback.lines, 100);
+}
+
+/// AC-CONFIG-03: a file that is unusable at the app's start gives no core settings and follows nothing; once fixed,
+/// all of it counts as new, also what equals the defaults that stood in for it.
+#[test]
+fn an_unusable_file_at_start_gives_no_settings_until_it_is_fixed() {
+    let fs = MemFs::default();
+    fs.put(1, "[app\nstart_at_login = false\n");
+    let paths = ConfigPaths::new(Path::new("/h/config"), Path::new("/h/state"));
+    let mut config = AppConfig::new(Box::new(fs.clone()), paths, Vec::new());
+    assert_eq!(config.settings_for(NATIVE_ID), None);
+    assert_eq!(config.settings_for("wsl:Ubuntu"), None);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    config.set_on_applied(Box::new(move |_, diff| log.borrow_mut().push(diff.clone())));
+    assert!(!config.check(Trigger::Action), "still broken");
+    assert_eq!(config.settings_for(NATIVE_ID), None);
+    fs.put(2, "[terminal]\nscrollback_lines = 100\n");
+    assert!(config.check(Trigger::Focus));
+    assert_eq!(*seen.borrow(), [ConfigDiff::all()]);
+    assert_eq!(config.settings_for(NATIVE_ID).map(|s| s.scrollback.lines), Some(100));
+    // Broken again later: the settings of the last good file stay, for the cores too.
+    fs.put(3, "[terminal");
+    assert!(!config.check(Trigger::Focus));
+    assert_eq!(config.settings_for(NATIVE_ID).map(|s| s.scrollback.lines), Some(100));
 }
 
 /// An applied reload runs the hook with the changed sections (the login registration follows `[app]`); a

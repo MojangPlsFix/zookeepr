@@ -56,13 +56,13 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D25 | UI framework: **GPUI**, the official `gpui`/`gpui_platform` pinned exactly, with no vendored patches until a bug forces one (then record it in `PATCHES.md`; see D25a). This depends on the **M0 gate**: idle with no app-owned wakeups; first frame < 300 ms; RSS targets measured; it renders on WSLg, Linux llvmpipe and Windows without a GPU driver (WARP). If the gate fails, fall back to winit + wgpu + glyphon/cosmic-text/swash with hand-written chrome. |
 | D25a | **GPUI gate outcome (M0.S3, Linux/WSLg half: PASS with fallback, user signed off 2026-12-14).** **[user]** (1) **Pins:** `gpui =0.3.0` and `gpui_platform =0.3.0` with explicit `x11` and `wayland` features (the published crate enables neither Linux backend by default). (2) **Three backend fixes**, two of them vendored crate patches under `vendor/` (`[patch.crates-io]`, logged in `PATCHES.md`): `blocking` 1.7.0 (idle pool threads never exit; upstream smol-rs/blocking#84, merged, unreleased) and `gpui_platform_linux` 0.3.0 (demand-driven X11 refresh loop, 69 code lines, same design as upstream zed#67766); the third is the re-exec in (3). Each patch is dropped once an upstream release contains the fix. (3) **Dozen:** the app re-execs itself once, on WSL only, with `VK_LOADER_DRIVERS_DISABLE='*dzn*'` (≈ 2 ms, no `unsafe`). (4) **Memory metric:** private memory, as in Herdr's FPS HUD: Linux `RssAnon` (`/proc/self/status`), Windows `PrivateUsage`, macOS `ri_phys_footprint`, never total RSS, which counts shared-library code the app cannot release. Budgets: ≤ 120 MB with a window, ≤ 40 MB tray-only after settling. (5) **No `malloc_trim`.** The llvmpipe-GL tray-only case (41.7 MiB `RssAnon`) is an accepted exception for the software-rendering P2 profile; default and hardware paths keep 40 MB. **(2026-12-15, orchestrator; S3 Windows)** (6) **Windows patches:** vendored `gpui_platform_windows` 0.3.0 (`PATCHES.md`): demand-driven vsync thread (idle wakeups 776/s → 0 on the app's threads once settled); the GPU device is created on a thread at a windowed start, and the first window is shown black (class brush) before the device is ready; fallback fonts resolve in the app's registered fonts. Tray-only runs GPUI headless, so it holds no D3D device (10.8 MB from `--background`). The adapter stays upstream's (primary output): the minimum-power iGPU was measured and reverted, because cross-adapter presents made it worse. (7) **Idle-wakeup gate counts the app's own threads.** GPU driver threads, identified by the start-address module (`nvwgf2umx.dll`, `d3d10warp.dll` …), are a separate ungated `docs/perf.md` row; the NVIDIA one wakes 66–77/s while a device exists. The app's own threads measure max 0.10/s (NVIDIA) and 0.00/s (WARP). (8) **Measured hardware exception, for user review:** the first content frame on the dev box's RTX 5080 is p95 356 ms against 300 ms. `D3D11CreateDevice` alone takes 200–250 ms there. The window is visible and black at p95 189 ms, and WARP's content frame passes at 273 ms. The gate is unchanged and that row stays FAIL until the user accepts or rejects the exception. The Windows IME and dead-key rows are still open. |
-| D26 | Layout **C · Rail** (`docs/mockups/layout-c3.html`), chosen by the user from four mockups. **[user]** From left to right: a 44 px **environment rail** (one icon button per environment with an attention badge; stopped environments dimmed; at the bottom, search, settings and the usage icons), then a **resizable panel** (default 220 px, dragged by its edge, width persisted in `ui.json`) **[user]** for the selected environment, then the work column. The panel holds a search field, the Attention block, the PROJECTS tree and a compact AGENTS list. The work column is a **boxed tab strip** (option 02; on Windows it doubles as the titlebar) over **one terminal**. No splits, no right panel. The panel collapses; the rail stays. Mockup v2 reflects the user's second-round feedback. |
+| D26 | Layout **C · Rail** (`docs/mockups/layout-c3.html`), chosen by the user from four mockups. **[user]** From left to right: a 44 px **environment rail** (one icon button per environment with an attention badge; stopped environments dimmed; at the bottom, settings and the usage icons; on top, the search while the panel is hidden, user 2026-12-22), then a **resizable panel** (default 220 px, dragged by its edge, width persisted in `ui.json`) **[user]** for the selected environment, then the work column. The panel holds the search row, the Attention block, the PROJECTS tree and a compact AGENTS list. The work column is a **boxed tab strip** (option 02; on Windows it doubles as the titlebar) over **one terminal**. No splits, no right panel. The panel collapses; the rail stays. Mockup v2 reflects the user's second-round feedback. |
 | D27 | Theme: OLED, true `#000` everywhere, 1 px hairlines. Colour only marks state, always paired with a codicon glyph (set 01). **[user]** The status colours use the **"Signal" palette** **[user]**: working `#55c7ff`, blocked `#ffc044`, done `#65de9a`, idle `#a4a4a4`, error `#ff727c`, resuming `#c89aff`. Each is ≥ 7.9:1 on black, and every state is also distinguishable by its glyph. The idle glyph is the **thin circle** (U+EBB5). Worktrees with no agent show **no status glyph**. **[user]** **Working is animated** **[user]**: a **smoothly spinning arc** (codicon `loading`, one turn per second; amended 2026-12-17 **[user]**, was 8 positions per second). It turns only while visible, so a hidden or minimized window costs nothing. It respects the OS reduced-motion setting and `ui.reduce_motion`, and it is the only animation (amended 2026-12-17 **[user]**: plus minimal slides, see User decisions 2026-12-17). Otherwise: no gradients, shadows or decorative motion. Modals and the palette **dim the background** (a black scrim). **[user]** No left accent bars on selected rows and no tinted block highlights in inputs or search results. **[user]** Selection and match styles follow `docs/mockups/DESIGN-NOTES.md`. |
 | D28a | **Logo.** **[user]** A very minimal black-and-white mark (zebra or zookeeper theme). It must stay legible as a 16 px monochrome tray icon on dark and light taskbars, and it is also used for the app icon, the toast's app icon and the `.desktop` icon. **Chosen** **[user]**: **"On the terminal"** (giraffe, elephant and zebra standing on a terminal window with `>_`) is **the logo itself**: the app icon, `.desktop`/Start-menu icon, installer and README (`docs/mockups/logo/zookeepr-mark.svg`, plus the hand-drawn 16 px version `zookeepr-mark-16.svg`). **"Huddle"** (the three animals as a group portrait) is the **contextual mark**: the tray icon and the toast app icon (`zookeepr-tray.svg`, `zookeepr-tray-16.svg`). On Windows, the toast header icon comes from the AUMID registration. M3 verifies whether a registry AUMID `IconUri` can set Huddle while the Start-menu shortcut keeps "On the terminal". If it can't, Huddle is sent as the toast's `appLogoOverride` image (`icons\zookeepr-toast.png`). On Linux, Huddle is the notification `app_icon`. Other concepts (zebra Herd/Striped head/Zoo sign, Ark) were not chosen. Object marks (key, lantern, birdcage) were rejected: "they don't feel like a zoo". **[user]** The mark must read as zoo **animals**, with zebra the favoured element. The preferred idea **[user]**: the zoo as a metaphor for the app, many agents and projects kept in one place like animals in a zoo. The curated project and group icon set leads with an **animal** section (Nerd Font `md-*` animals), so each project can be "an animal in your zoo". |
 | D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal, **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both (*amended 2026-12-17* **[user]**: chrome icons are SVG assets, and the font is only the fallback for text programs produce; see User decisions 2026-12-17). The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
 | D29 | Keyboard-first. Global chords are limited to `Ctrl+Shift+<key>` and `Ctrl+Tab`/`Ctrl+Shift+Tab` (**positional**, left to right like a browser; no MRU and no second tab-switch scheme); everything else goes to the terminal. **Exception [user, 2026-12-14]:** the zoom chords `Ctrl+=` (and `Ctrl++`), `Ctrl+-` and `Ctrl+0` are app-global like in any app, zoom the terminal font, and can be rebound or unbound (`"none"`) under `[keys]` for programs that need them; `Ctrl+Shift+-` stays the terminal's. **Exception [user, 2026-12-18]:** `Ctrl+V` pastes (`edit.paste`, beside `Ctrl+Shift+V`), like Windows Terminal; see User decisions (2026-12-18). **No `Alt+<digit>` bindings in v1.** **[user]** A command palette (`Ctrl+Shift+P`) is the only menu, prompt and chooser. Its action IDs match CLI verbs. Settings live in `config.toml`, opened with "Open config"; there is no settings UI in v1. Every chord can be rebound under `[keys]`; that is the only fix for harness collisions (e.g. Pi uses `Ctrl+Shift+P`/`O` on Linux). Worktree next/previous on `Ctrl+Shift+]` / `[`. No "jump to most urgent agent" chord. Settings are limited to what the plan needs; there are no theme, harness-icon, font-family, cursor-blink, ligature, kitty-graphics, line-height or fps switches. `config.toml` is opened with "Open config" and reloaded on window focus; "Open logs folder" is a palette action. |
 | D30a | **Accessibility, minimal but real.** **[user]** Text contrast meets WCAG AA on `#000`. A visible 1 px focus ring is drawn on every focusable element. Everything is reachable by keyboard. Status is never shown by colour alone. UI and terminal font sizes are adjustable (zoom). Reduced-motion is respected. Controls have accessible names where the UI toolkit exposes them; GPUI's screen-reader support is a known risk, checked in M0 S3. |
-| D30b | **Search.** **[user]** The panel's search field filters the PROJECTS tree (projects, groups, worktrees, by name, alias or branch). The palette has "Go to project…" and "Go to session…": a session is any terminal or agent tab across all environments, matched by title, harness, worktree or the agent's status message. Keyboard: `Ctrl+Shift+F` focuses the panel search, `Ctrl+Shift+O` opens "Go to session" (rebindable; Pi collision per D29). |
+| D30b | **Search.** **[user]** One search over all environments (amended 2026-12-22, see its end): open tabs (agents and plain terminals, matched by title, harness, worktree or the agent's status message), projects and worktrees (name, alias, branch). The row on top of the panel, the rail's magnifier while the panel is hidden, and `Ctrl+Shift+O` (`session.goto`; rebindable; Pi collision per D29) open it in the palette. The PROJECTS tree has its own filter (projects, groups, worktrees, by name, alias or branch), opened from the Projects header or with `Ctrl+Shift+F`. |
 | D30 | Attention: window title `(N) zookeepr` (on Windows the custom titlebar shows nothing, but the count still appears in the taskbar and Alt-Tab title), badges, and **OS notifications on by default** (`notify.os_toasts = true`). There is no taskbar flash or urgency hint, and BEL does not raise attention (scope review). **[user]** Notifications are raised by the app process, including while it sits in the tray with no window. They fire when an agent enters blocked or error, or finishes while its tab isn't focused. They are rate-limited to one per terminal per 5 s, and clicking one opens that exact tab. Windows uses toast notifications with an AppUserModelID (set via the Start-menu shortcut that `install.ps1` creates); Linux uses `org.freedesktop.Notifications`. |
 
 ## Projects and worktrees
@@ -93,10 +93,10 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | # | Decision |
 |---|---|
 | D43 | The `zookeepr <noun> <verb>` CLI talks JSON over the **local socket of its own environment's daemon**, so it works with the window closed. Inside WSL it talks to the in-distro daemon directly, with no relay. v1 commands address only the caller's own environment. Responses: `{ok:true,result}` / `{ok:false,error:{code,message,hint?}}`. Exit codes: 0 ok, 1 command error, 2 usage error, 3 transport error. IDs are opaque `p_…`, `w_…` and `t_…`. Inside a managed terminal (`ZOOKEEPR_SOCKET` is set), the CLI **never autostarts a daemon**. If the socket is unreachable (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM`, as a sandbox would cause), it exits 3 with `sandbox_denied` and a hint to retry with escalated permissions. This stops a sandboxed agent from starting a second daemon. |
-| D44 | v1 commands: `status`, `project add\|list\|remove\|rename`, `worktree list\|current\|create\|remove\|rename\|move`, `group create\|rename\|remove`, `terminal new\|list\|send\|read\|close`, `agent spawn\|list\|send\|output\|wait\|resume [<id>\|--all]` (`wait` has one mode: `--until turn-end`, which returns the reason), `notify`, the hidden internal `usage report-claude` (the statusline reporter: reads stdin, forwards to the daemon, prints the chained statusline), `skill`, and `core serve\|connect\|keepalive\|stop\|restart\|status`. CLI-created tabs never steal focus unless `--focus` is given. `worktree create` takes `--branch` (new), `--from <ref>`, `--existing <local|remote branch>`, `--agent` and `--prompt`. It returns at once. If the branch is already checked out somewhere, it returns that worktree (D33a). Cross-process UI requests (`app.activate`, `focus_requested`) go through the native core to the attached app and are dropped if none is attached. **OSC 52 clipboard writes are disabled in v1.** |
+| D44 | v1 commands: `status`, `project add\|list\|remove\|rename`, `worktree list\|current\|create\|remove\|rename\|move`, `group create\|rename\|remove`, `terminal new\|list\|send\|read\|close`, `agent spawn\|list\|send\|output\|wait\|resume [<id>\|--all]\|update [--check] [<harness>…\|--all]` (`wait` has one mode: `--until turn-end`, which returns the reason), `notify`, the hidden internal `usage report-claude` (the statusline reporter: reads stdin, forwards to the daemon, prints the chained statusline), `skill`, and `core serve\|connect\|keepalive\|stop\|restart\|status`. CLI-created tabs never steal focus unless `--focus` is given. `worktree create` takes `--branch` (new), `--from <ref>`, `--existing <local|remote branch>`, `--agent` and `--prompt`. It returns at once. If the branch is already checked out somewhere, it returns that worktree (D33a). Cross-process UI requests (`app.activate`, `focus_requested`) go through the native core to the attached app and are dropped if none is attached. **OSC 52 clipboard writes are disabled in v1.** |
 | D45 | Socket: Linux/WSL uses `$ZOOKEEPR_SOCKET`; else `$XDG_RUNTIME_DIR/zookeepr/core.sock`, but only if that dir is owned by us, mode 0700, and **not under `/mnt/wslg`** (WSLg shares it across distros); else an owner-checked 0700 dir under `$XDG_STATE_HOME/zookeepr/run/`. Windows uses AF_UNIX via `uds_windows =1.2.1` (confirmed by S6) at `%LOCALAPPDATA%\zookeepr\run\core.sock`. The longest supported `%LOCALAPPDATA%` is **84 bytes** (83 under the 106-byte path margin). On Windows a missing or stale socket file returns `ConnectionRefused` (10061, never `NotFound`), and binding over an existing file returns `AddrInUse` (10048); M1.D5 must handle both. Trust is same-user only (0700 dir + `SO_PEERCRED` on Unix, user-only ACL on Windows created with the directory and compared by SID), never TCP, no token. See `docs/spikes/e-uds.md`. |
 | D46 | Wire frame `[u32 stream LE][u8 kind][u32 len LE][payload]` (Herdr's), payload ≤ 16 MiB. Stream 0 carries JSON messages and events; attach streams carry DATA with byte credits. Protocol version goes in the handshake. A repaint is a **first-class ordered operation** (`PAINT_BEGIN` … `PAINT_END`). The mirror is replaced fresh, and input is held until `PAINT_END`. A recovery repaint has no history. Only one repaint is outstanding at a time, and it doesn't count toward the live-backlog limit. The daemon enables libghostty-vt **continuation tracking**, captures the repaint and parser continuation at the same byte boundary, and appends the continuation last, so a split escape or UTF-8 sequence is never orphaned. **Only the active GUI attachment sets a terminal's size.** A resize is serialized with VT writes and followed by an ordered size-applied marker before any post-resize DATA. CLI reads never resize. Logical input (paste, `terminal send`) is admitted all-or-nothing up to a size cap, with an explicit rejection event. When either end of a bridge closes, the bridge shuts down both directions. |
-| D47 | Agents learn the commands from a stub `SKILL.md` in `~/.claude/skills/zookeepr/` and `~/.agents/skills/zookeepr/`. **Nothing is written automatically.** **[user]** An **Agent skills page** (Orca-style; opened from the rail's settings button or the palette action "Manage agent skills"; the settings button opens the palette filtered to settings actions: Open config, Manage agent skills, Open logs folder) lists, per environment, each target (Claude Code → `~/.claude/skills`, Codex / Pi / omp → `~/.agents/skills`). For each target it shows a status (Not installed / Installed / Update available / Modified by you) and Install / Update / Remove actions. The selected environment's daemon writes the files (marker-managed), and files it didn't write are never overwritten. CLI: `zookeepr skill install\|remove [--target claude\|agents]` acts on the caller's environment. The stub tells the agent to run `zookeepr skill`, which prints the version-matched guide. Repos are never touched. No MCP. |
+| D47 | Agents learn the commands from a stub `SKILL.md` in `~/.claude/skills/zookeepr/` and `~/.agents/skills/zookeepr/`. **Nothing is written before the user agrees.** **[user, 2026-12-22]** The stub and the session hook (User decisions 2026-12-19) are one setup per agent: the **Agents page** (opened from the rail's settings button or the palette action "Manage agents"; the settings button opens the palette filtered to settings actions: Open config, Manage agents, Open logs folder) lists, per environment, each harness found there with one status (Not set up / Set up / Setup outdated / Edited by you / Setup failed) and one action, Set up, Update setup or Remove; see "Skill and session hook are one thing" in User decisions 2026-12-22. Each environment's daemon writes its files (marker-managed), and files it didn't write are never overwritten. CLI: `zookeepr skill install\|remove [--target claude\|agents]` acts on the caller's environment. The stub tells the agent to run `zookeepr skill`, which prints the version-matched guide. Repos are never touched. No MCP. |
 
 ## Usage
 
@@ -104,7 +104,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D48 | **Match Orca, plus a manual reload.** **[user]** Sources: Claude uses the live `rate_limits` from a launch-scoped statusline injected via `--settings`. It chains only a **user-scoped** statusline. If the repo's project or local settings define one, zookeepr doesn't inject (it never runs repo commands, D34), and polling covers that project. plus `GET api.anthropic.com/api/oauth/usage`. Codex uses `GET chatgpt.com/backend-api/wham/usage` with the existing token. We deliberately differ from Orca here: no automatic `codex app-server` fallback, because app-server may refresh tokens, which would break D51. Copilot uses `gh api /copilot_internal/user`, falling back to Copilot CLI's `copilot-user-cache.json`. |
 | D49 | Usage runs in **each environment's daemon**, which reads that environment's credentials locally, so no UNC paths are used. Only token-free readings reach the app. The app shows the selected environment's accounts. |
-| D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. |
+| D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22). |
 | D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the ring provider. |
 
 ## Persistence and paths
@@ -119,7 +119,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. |
+| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. The app looks for a newer release and updates itself on a click, never by itself ("Update notice", 2026-12-22). |
 
 ## Deferred past v1 (scope discipline)
 
@@ -360,8 +360,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   tests against freshly imported WSL2 distros and records the result for the commit (`refs/notes/e2e-wsl2`, pushed with
   the tag), plus the manual checklist M5.X4. The `e2e-gate` requires a green `e2e-wsl` for every tag and, for a stable
   tag, a passing WSL2 record of the tagged commit; a pre-release without one publishes with a warning in its release
-  notes. A failed record blocks every tag. The e2e report goes into the release body, so the release keeps its three
-  assets.
+  notes. A failed record blocks every tag. The e2e report went into the release body until 2026-12-22 (user): one line
+  with a link and the warning replaces it.
 - **Chrome icons are SVG, not icon-font glyphs** **[user]** (amends D28): the rail's Windows and Tux icons looked
   pixelated at 125–150 % display scaling because icon-font glyphs went through text rasterization. Every icon the
   chrome draws is an SVG asset painted with GPUI `svg()`, which rasterizes it at the device scale (anti-aliased),
@@ -437,8 +437,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 
 ## User decisions (2026-12-19)
 
-- **Harness session hooks, installed automatically** **[user]** (after sessions typed into shell tabs kept coming back
-  as bare shells: the daemon read Claude Code's `sessions/<pid>.json` in the instance's config dir, which under the
+- **Harness session hooks, installed automatically** **[user]** (installed only after the user's agreement, with the
+  skill, and without the one-time notice since 2026-12-22, "Skill and session hook are one thing"; after sessions typed
+  into shell tabs kept coming back as bare shells: the daemon read Claude Code's `sessions/<pid>.json` in the instance's config dir, which under the
   dev launcher's isolated `ZOOKEEPR_HOME` was never Claude's; amends D38 "no hooks in v1", D41 and the 2026-12-18
   hand-typed decision, whose session source and typed resume line it replaces; like Herdr TUI). Each environment's
   `core serve` keeps one session hook per harness in that environment's config dirs, from the user's login
@@ -1137,3 +1138,381 @@ job blocks the release.
   desktop shell's help, which is not worth it for one click.
 - **The terminals' `zookeepr` never takes itself for another build** when the OS does not tell it its own path, and on
   Windows runs the serving build without a job when the caller's job allows none inside it.
+
+## User decisions (2026-12-22)
+
+- **Release notes are short** **[user]**: they start with "In short", at most six plain bullets, then one line per change
+  (AC-BUILD-30, AC-PKG-06). Changes collect as one file each in `changes/`, so parallel branches never conflict in
+  `CHANGELOG.md` (agent). The test report is no longer part of the notes; a pre-release still says what was not tested.
+- **Claude usage stays as it is** **[user]**: status line first, plus polling with the saved login, on by default as in Orca
+  (confirms D48, D50, D51). Checked 2026-12-22: https://code.claude.com/docs/en/legal-and-compliance says developers may not
+  "collect, store, or intermediate" Claude sign-ins, and `/api/oauth/usage` is undocumented, so this is a grey area; no
+  report of a ban for reading usage was found. `[usage.claude] poll = false` stops it, the reload button included. The
+  alternative, asking the installed Claude Code (`IDEAS.md`), was tried and not taken.
+- **The keyboard scrolls the visible terminal** (extends D29). `Ctrl+Shift+PageUp`/`PageDown` by a page,
+  `Ctrl+Shift+Home`/`End` to the top and bottom; `Previous prompt` and `Next prompt` (OSC 133) are palette actions
+  without a chord. On the alternate screen there is no scrollback, so the program scrolls itself: it gets the plain
+  `PageUp`, `PageDown`, `Ctrl+Home` or `Ctrl+End`, which fullscreen Claude Code and omp scroll by (first built to do
+  nothing there; the user found it broken in the test version, 2026-12-22). Prompt jumps do nothing there. Rebinding
+  or `"none"` under `[keys]` gives the program the chord itself. (agent) A page is the height less one line,
+  at least one. A program that tracks the mouse gets the wheel but not these chords: they scroll the scrollback and
+  send nothing, the only way to read it there. The selection stays. Prompt marks are not part of a repaint, so the
+  jumps reach the prompts written since the terminal was last attached.
+- **A dev build is recognizable** (amends D30 for such an instance, D52). An app running with its own
+  `ZOOKEEPR_HOME` (`just dev`, `ci/win.sh launch`) puts `DEV · ` before its window title, `zookeepr DEV` in the tray,
+  a mark on the tray icon and `DEV` in the panel head after the environment name. An installed app in its normal home
+  never does. Single instance and notifications are unchanged. On Windows the taskbar icon is marked too **[user]**: the
+  app icon inverted, built into the program by `just build-win` only (agent), so it goes by the build, not the home.
+  (agent) The tray mark is the normal mark cut out of a
+  solid tile, in the same white or black; the label uses the secondary text role. The app's own start decides it,
+  so test harnesses with isolated homes are unmarked.
+- **Problems in `config.toml` show in the window** **[user]** (AC-CONFIG-01 to 06; amends D52): a banner under the tabs in
+  the dress of AC-STATE-20 names the first one with its line, what is wrong and what applies instead, then `+N more`, with
+  `Open config` and `Dismiss`. It goes when the file is right; dismissed, only a different problem brings it back.
+  - A wrong value falls back alone, to the value in force before; only a file that does not parse keeps everything.
+  - A file that is unusable when the app starts sends no `core.settings` and leaves start at login alone. Once fixed, all
+    of it applies.
+  - A saved change applies while the window has focus: the file's folders are watched while a window is open (inotify,
+    `FindFirstChangeNotificationW`), no timer runs while the file rests (D15). Tray-only nothing is watched, as before.
+  - `[log] level` works, for `app.log` and also on a reload; `ZOOKEEPR_LOG` wins over it.
+  - Details (agent): a clash of shortcuts is a problem too, also of an own one with another action's default; numbers have
+    limits (`font_size` 6 to 96), `line_height` stays clamped; the folder rests 100 ms before the file is read; a file that
+    is gone or empty counts only on a focus or `Reload config`, since an editor may be saving; the banner's text wraps
+    instead of being cut; `core.log` does not follow `[log] level`.
+- **A settings page** **[user]** (AC-CONFIG-07 to 16, AC-RAIL-15; amends D9, D26, D29, D47, D52 and PLAN's non-goals): the
+  rail's gear opens it in the work column, in the terminal's place, no longer the palette with three actions. Every key of
+  `config.toml` is on it in sections, with what it does, its default and a reset; the config file, Agents, the errors
+  and the logs folder open from it. `config.toml` stays the only store and can be edited by hand as before.
+  - Categories at the side, and a search (user, 2026-12-23: "why can't I search settings?"; the row of links under the title
+    "looks bad. That feels like categories and not actions, maybe on the side?"). The sections are categories in a list at
+    the page's left, one in view at a time; a search field above it finds settings of all of them. The row of links is
+    gone: what it opened are rows with a button in the category where they belong.
+  - Details (agent, 2026-12-23): `Config file` is the last row of General, `Agents page` the first of Agents, `Errors` and
+    `Logs folder` the last of Log. Opened again, also after the window was closed, the page starts at the category last
+    shown, until the app ends. The list is one Tab stop and its arrows show the next category at once. The search matches
+    as the project filter does, by title, explanation, category and a shortcut's keys; while it finds something no category
+    is marked, and choosing one ends it. A row it found stays while a change made there takes the text out of it. What is
+    not saved, and a key with a new problem, bring their category into view, the latter not while the user types,
+    records or searches: the banner names the problem anyway. Escape first empties the search, wherever the focus is.
+    Where a row's controls would no longer fit beside its name, the list is a wrapping line above the rows.
+  - A change writes its own key and keeps every other byte; the file is read again first; the write is atomic, goes behind a
+    symbolic link and keeps the permissions. A file that does not parse is never written: the page is read-only and says why.
+  - Shortcuts are recorded by pressing them, only those D29 allows; a clash names the other action and saves nothing.
+  - `[usage.claude] poll` says that it asks Anthropic with the saved Claude login; its default stays on.
+  - Details (agent): `toml_edit` says where a key stands and the text is cut there, since printing its document would change
+    line endings; what was written is read again, and refused when more than the one key changed. The page is not modal and
+    goes when a tab, a worktree or an environment is shown; results under it do not count as seen. `Open settings`
+    (`settings.open`) is a palette action without a default chord. `Reset` shows while the value is not the default or is
+    wrong. Memory is in MiB. Leaving a field saves a right value. A clash is refused, not swapped: the other action is set
+    to `None` first.
+  - What a control asks for is worked out on the file as it is at the write, and again when another program saves in
+    between, also while Windows waits for one that holds the file (agent): hiding a distro changes the list as it is then,
+    a clash of shortcuts is looked for there, and an edit from outside applies even when the page's own is refused. Distros
+    in `hidden` match in any case, as in the rail. The first one hidden goes below the comments in an empty list. The write
+    stays on the UI thread: a program that holds the file can keep it waiting for 195 ms, which is rare and costs less
+    than a queue of edits behind the page.
+  - (agent) One answer to "which terminal does the user see" (`ui/root/view.rs`) decides what counts as seen and which
+    tab raises no notification. A tab under the settings page, the Agents page or the error list is not seen: they stand
+    in its place or over most of it. Dialogs, the palette and the popovers leave it readable, so it is. `app.view` goes out
+    once a change of place is complete, never for a tab on the way. A click on a notification closes the Agents page and
+    the error list, which would hide the tab it opens.
+  - (agent) A value being typed is saved when the page goes for any reason, a chord or the closed window too, like leaving
+    its field. When it cannot be saved then, the notice bar says why.
+  - (agent) Taking an item out of a list keeps the comments between it and its neighbours: one about the next item must
+    not go, and one about the item itself on the same line then stays too.
+
+## User decisions (2026-12-22): mark as unread, quiet helpers
+
+(user; amends D30, D39, D44 and D53's `workspace.json`.)
+
+- **Mark as unread.** An agent whose latest turn ended done or failed, and was seen, can be marked unread: palette
+  action `agent.mark_unread` (`Mark as unread`, no default chord) on the focused Attention or Agents row, else on
+  the visible tab's agent. It returns to Attention and the badges, and stays until its tab is left and entered
+  again, also while its tab is still the visible one. A new turn ends the mark. Marking raises no notification.
+  The core owns it, as it owns "seen": `agent.mark_unread {id}` (`conflict` while there is no finished turn), and
+  the mark survives a core restart. (agent) The mark is `seen_gen` behind `completion_gen`; only a mark made on
+  the app's visible tab is stored besides (`unread_hold`). "Left" is an `app.view` that no longer shows the tab
+  (another tab or environment, or the window closed to the tray); losing and regaining focus is not. A core
+  without the feature (`welcome.features`) is not offered the action.
+- **Quiet helpers.** `agent spawn --quiet`: no notification when that agent's turn is done; blocked and failed
+  still notify, and Attention, badges, the Agents list and `agent wait` are unchanged. The flag is on the
+  terminal's record, survives a restart and a resume, and `agent list` shows `quiet: true`. (agent) It goes when
+  the agent quits to a shell.
+- (agent) Both are `workspace.json` fields, so the file is version 3: an older core refuses it and leaves it
+  untouched (PLAN §State files).
+- **WSL distros installed or unregistered while the app runs appear in or leave the rail** **[user]**, without a
+  restart and without being booted by the check (D37). The app watches the registration
+  (`HKCU\…\Lxss`) with a registry change notification, which costs nothing while idle (D15) (agent). A new distro
+  behaves as one a config reload shows again: asked whether it runs, connected only on a positive answer. A gone one
+  takes its cached tree, tabs and agent rows with it; its `envs/` file stays on disk, unused, and a name registered
+  again has a new GUID and starts empty (agent). Registrations still installing or uninstalling are not listed, also
+  at app start. One whose first-run setup of `wsl --install` has not ended is listed stopped and asked once the setup
+  ends, so its core is never started as root (agent); the app's start does not connect it either, and a start asked for
+  by hand only says so.
+- **Uninstall finds the session hook in the user's own folders** **[user]**: run from a terminal that names another
+  `CODEX_HOME` (Orca does), `zookeepr agent hooks remove` and the uninstall left the hook in the user's real Codex
+  folder and said nothing. An instance's record (`hooks/<instance8>.json`, same version) now keeps every folder it put
+  the hook into, those of earlier starts while the hook is still there; a removal (the opt-out too) covers those, the
+  current ones and the harnesses' default ones, and names each folder it changed, could not change, or left to another
+  instance; a folder it could not change stays on record for the next run (agent). A read-only config file is not
+  rewritten, at install or removal (agent).
+- **One provider per usage popover, with bars** **[user]** (amends D51, AC-USAGE-01 to 13): a provider's rail icon
+  opens its popover alone (icon, name, age, ↻, then account and windows; no "Usage" title); another icon switches to it,
+  the same one closes it. Each window has a 4 px bar: `colors.line` track, `muted` fill below 80 %, the blocked colour
+  from 80 %, the error colour from 90 %; an error shows no bar; no animation. With `[usage] show_remaining` bars and
+  numbers show what is left, in the tone of the used share (agent: the account gets its own line; the rail, its tooltip
+  and short line follow `show_remaining` too, which nothing did before). AC-USAGE-14, 15.
+- **Tab tooltip** **[user]**: hovering a tab (not its glyph or close button) shows the whole title, cleaned as in the
+  strip but cut at 200 characters, over `project › worktree`; the strip is unchanged (agent: wraps at 360 px).
+  AC-TABS-28.
+- **One search on top, the filter at its list** **[user]** (amends D26, D30b; AC-PANEL-03, AC-PANEL-45, AC-PANEL-46,
+  AC-RAIL-20, AC-PAL-15 to 19, AC-PAL-27). The row on top of the panel reads `Search everything` and opens the one search
+  over the open tabs, projects and worktrees of every environment; "Go to project…" and "Go to session…" are gone as
+  separate modes. The action id stays `session.goto`; `project.goto` is removed. The project filter is a line under the
+  Projects header, opened from the header's glyph or with `Ctrl+Shift+F`. The rail's magnifier stands on top of the rail,
+  only while the panel is hidden. The mockups are not redrawn. Details (agent):
+  - Order: rows the query names (a tab's title or harness, a project's or worktree's name, alias or branch), then tabs
+    found only by their place or message; within each, tabs by recency, then projects, each followed by its worktrees.
+    A project's name does not list all its worktrees, and a folder project is one row.
+  - Choosing a project or worktree of a stopped distro asks to start it first, as a tab there does; Go to project only
+    showed the cached tree.
+  - The filter line shows while it has focus or a text; left empty in any way, a palette opened from it included, it
+    closes. A second click on the glyph closes an empty line and never drops a text. The glyph is not repeated in it.
+  - The search row is drawn once any environment has a project or a tab; the very first run keeps its plain empty panel
+    (R16) and has no magnifier either.
+  - The Attention `+N` entry opens the search listing the items not shown; typing searches everything.
+  - A click on the search row leaves the focus in the terminal, so Escape goes back there.
+- **Terminals on Windows do not inherit `PSModulePath`** (agent; amends D22). Started from PowerShell 7, as the one-line
+  install does, the app passed that version's module path to every program: Windows PowerShell then found neither
+  `Get-FileHash` nor a PSReadLine it can load, so zookeepr's prompt marks failed there too.
+- **Skill and session hook are one thing** **[user]** (amends D47, "Harness session hooks, installed automatically" of
+  2026-12-19 and AC-PANEL-34 to 41). An agent has one setup: the skill, with which it can use zookeepr commands, and the
+  session hook, with which one typed by hand comes back after a restart. The `Agents` page has one row per harness found
+  in each environment, with one status and one action. Install writes both parts, Remove takes both and removed stays
+  removed, a set-up agent follows the running build at the core's start, and an edited skill is never overwritten while
+  its hook is still updated. "Install all" (now `Set up all`, see the words below) covers every connected
+  environment, starts no distro, and says what it did, skipped and why. Nothing is written before the user agrees, once: `Set up your agents?` with Install all, Choose and
+  Not now names both uses. An install of alpha 2 keeps its hooks and is asked the same once.
+  AC-SKILL-22 to 27, AC-PANEL-48 to 52. Details (agent):
+  - The core keeps the choice in `setup.json` of its state dir: the answer, what was offered, and per harness and per
+    skill root whether it is set up or removed. What it does not list was never chosen, so it is left as it is. A newer
+    build's record is not changed; the page shows the state and refuses a change.
+  - `setup.status`, `setup.install`, `setup.remove` and `setup.answer` are new on the wire, listed as `setup.status` in
+    `welcome.features`. With an alpha 2 core the page shows the two skill folders under a line that says so, nothing is
+    offered for it, and `Set up all` skips it.
+  - The question is asked while no connected environment was ever answered for, only with a window and with nothing else
+    open; it covers every environment connected then. What appears later (an environment, a harness) is offered in a bar
+    above the terminal with the same three answers. `Not now` holds until the page is opened.
+  - An environment whose core cannot tell its setup is not waited for; the others are offered without it.
+  - Its focus starts on `Choose`, which writes nothing, so a key meant for the terminal agrees to nothing. Escape and a
+    click beside it are `Not now`.
+  - A setup with a part missing reads `Setup outdated` with a line that says what is missing. A hook that another
+    instance keeps in a shared config folder is not this one's: the row reads `Not set up` and says so.
+  - Install creates the config folder of a harness that is on `PATH` but never ran. A file of a set-up agent that was
+    deleted by hand comes back at the core's next start; Remove is the way to take it away.
+  - `[resume] harness_hooks = false` still means no hooks at all: the setup is then the skill alone, and the page says so.
+    The bar then names no restart (`copy.setup_bar_no_hooks`), like the question.
+  - `zookeepr skill install|remove` act on the skill alone, and that choice holds across restarts.
+    `zookeepr agent hooks remove` (the uninstaller's) takes the whole setup but an edited skill, and the record, so a
+    reinstall asks again.
+  - Without `ZOOKEEPR_HOME` Claude Code's skill folder follows the login shell's `CLAUDE_CONFIG_DIR`, as its hook does.
+    `setup.json` keeps every such folder, so Remove and the uninstall find the skill of an earlier start too.
+  - "Install all" puts a setup an earlier build completed on record without writing it, so it follows the running build
+    too. Installing one harness by name decides nothing for the others.
+- **Agent versions and updates in one place** **[user]** (amends D44, D50 and `docs/security.md`; AC-AGENT-51 to 53,
+  AC-CLI-46, AC-SEC-18, AC-PERSIST-29). Each environment's core reads the installed version of every harness, asks its
+  publisher for the newest one, and runs the harness's own updater when the user asks (`agent.versions`, `agent.update`,
+  `zookeepr agent update`). It never replaces a harness's files itself.
+  - One table entry per harness (`Spec::updates`): the published source, the settings file that names its channel, the
+    updater's arguments. `None`: neither check nor update. The source is the one the harness's updater reads
+    (`docs/research/agents.md` §Updates), so nothing is offered that the updater does not install.
+  - The check is on by default (`[agents] check_updates`, user): one HTTPS request per installed harness, at most daily,
+    without anything about the user. An app that shows the environment starts it; there is no timer, and no stopped
+    distro is started for it. (agent) A publisher that did not answer is asked again after an hour at the earliest; the
+    last answer stays. With the key off nothing is asked, by `--check` neither, and an update still runs; (agent) an
+    answer from before does not count then, neither for a row nor for what `--all` leaves alone.
+  - **No update while an agent of that harness runs in that environment**, typed ones included; the answer names the
+    terminals. (agent) One zookeepr cannot see (outside its terminals, or typed, started by `node`, and reporting neither
+    status nor session) does not count.
+  - (agent) A spawn, `worktree create --agent` and `agent resume` **fail** with `busy` while their harness is updated
+    instead of waiting: an update may take ten minutes, a caller gives up after ten seconds, and the agent would then
+    start when nobody expects it. An automatic resume has no caller: it waits, without counting as a failed attempt.
+  - (agent) A changed version is an update, whatever the exit code; an unchanged one is an error when a newer version is
+    published or the updater failed. An updater has 10 min, no terminal and no input, and all it started ends with it.
+    `--all` leaves alone what the day's answer calls current; a named harness always runs its updater.
+  - (agent) While a harness is updated its `--version` is not run, since that starts the files being replaced: it is
+    told as it was last read, with `updating`. An update waits for the reads already under way.
+  - An install of root or a package manager is recognised from the resolved path and gets the command as text; when in
+    doubt, text. (agent) That is outcome `manual` and not a failure (exit 0). When one update failed or was refused, the
+    envelope is the error with the rows beside it in `result` (exit 1). New error code `update_failed`.
+  - On the Agents page a row shows the version behind the harness's name, `Update` beside it, and `Update agents` stands
+    beside `Set up all` (AC-PANEL-53 to 56). Details (agent, 2026-12-23):
+    - **The setup's words speak of the setup only.** Beside a version, `Codex 0.179.0 · Not installed` contradicted itself
+      and `Update` stood twice in one row for two things. The states are `Set up`, `Not set up`, `Setup outdated`, `Edited
+      by you` and `Setup failed`; the actions `Set up`, `Update setup` and `Remove`. The user's "Install all" is the same
+      function under a clearer word: `Set up all` on the page, the question and the bar, `Set up all agents` in the palette
+      and the settings. `Update` and `Update agents` are the versions'. CLI, wire and action ids keep their names.
+    - **The button names what it updates** (user, 2026-12-23: "why is there an update all even though the skills are
+      installed"). Next to agents that are set up, `Update all` read as an update of the setup. It is `Update agents`: the
+      programs. It is there only while one of them is behind or being updated.
+    - **What `Set up all` did does not stay for ever** (user, 2026-12-23: "the message is not going away"). (agent,
+      2026-12-23) A line that names neither a failure nor something skipped goes after 6 s, on the page and in the notice
+      bar. Any other stays: on the page until something else is started there, in the bar until it is dismissed, like
+      other notices with something to read. `Copy` starts nothing, so the line stays while a command is copied. The page
+      takes its line with it when it closes. The 6 s run only while the line is there (D15).
+    - The setup keeps the row's one framed button; `Update` is a word without a frame next to the version it changes. It
+      comes after the setup's action in the keyboard walk, so an answer that arrives late never moves the focus.
+    - **What a core told under another preference is void** the moment `harness_hooks` or `[agents] check_updates` changes,
+      an answer still on its way too. The open question closes unanswered and is asked anew from the core's next status;
+      the page's rows offer nothing until then. The question also closes, unanswered, when an environment that was
+      answered for joins: the bar then offers what is left.
+    - **A core that is asked to restart into the app's build counts as starting** on the page and for `Set up all`, since
+      it takes no request yet. The page reads it once it serves, also when it was busy and stays as it is.
+    - `Update` is not offered while an agent of the harness is known to run: the row names the terminals by their titles
+      instead. The open page reads the versions again when an agent starts or ends. It compares the terminals' records
+      with what they were when it asked, not with the answer: the core also finds agents typed into a shell that report
+      no status, which no record shows. Such an agent's end shows when the page opens again.
+    - The app asks one core for one update after the other, because two updaters may use one package manager; the later
+      rows read `Waiting…`, and the versions are read again once, after the last one. An update asked for
+      elsewhere (the CLI) is followed by reading the versions every 5 s, only while it runs and the page is open: its end
+      or closing the page ends that, and nothing else reads them on a timer.
+    - A failure stays on the row until the next try, also when the page was closed meanwhile, and when the updater left
+      no harness behind: the row then has the state `Unknown` and no action. A success is said until the page opens
+      again. The updater's last lines are in the tooltip.
+    - The page closes with its window when the app goes to the tray, as the settings do: open, it would answer the setup
+      question of an environment that connects meanwhile.
+    - The core's warning about a version that is too old no longer names the CLI command: the page has its button, and
+      `core.log` still names it.
+    - The page now fits the smallest window: narrower than its 736 px it puts a row's status and action below the name.
+- **Update notice** **[user]** (amends D55, D50's network rule and `docs/security.md`; AC-PKG-30 to 32, AC-PKG-08,
+  AC-RAIL-24, AC-STATE-27). The app asks GitHub for the newest release at its start and once a day, tells about a newer one
+  once as a notification, and shows it on the rail until it runs, with the release's "In short" and **Update now**.
+  Nothing is installed without that click; after an update the app shows "In short" once. `[app] check_updates = false`
+  (`Check for updates` on the settings page) turns the check, and with it the notice, off.
+  - The request is a plain `GET` of the public release list with `User-Agent: zookeepr/<version>`: no account, no id,
+    nothing about the machine. It is silent when it fails. The next one is 24 hours after the last answer: one timer, no
+    polling in between (D15). (agent) A window that gains focus asks as well when the last check failed at least 5 minutes
+    ago (an app started at login is often there before the network) or the timer slept through the day. A pre-release
+    is offered only to a pre-release.
+  - An instance with its own `ZOOKEEPR_HOME` never asks, unless `ZOOKEEPR_UPDATE_URL` names a server (tests, trying a
+    release before it is published); that variable also replaces GitHub for an installed app.
+  - **What `SHA256SUMS` proves.** It comes from the same release as the files, so it catches a damaged or incomplete
+    download, not a release published by somebody else. An update trusts the GitHub account as the first install did; a
+    signature waits for signing (D55).
+  - (agent) **The release's own installer does the work** (`install.sh --update DIR`, `install.ps1 -Update DIR`), as in an
+    update by hand, so there is one place that knows the layout. The app only downloads and checks, through
+    `zookeepr update check|fetch` (hidden): the HTTP client stays in the `zookeepr` crate (D14).
+  - (agent) **Linux installs before the app quits**: running files can be replaced, so a failure shows in the window that
+    asked, and the app then restarts itself. `install.sh` now copies every file beside its target first and renames them
+    only once all are there, so a full disk leaves the old version whole; an update also refuses programs that do not
+    start on this system. The replaced files keep a second name until the last rename, the manifest's, and are put back
+    when one fails.
+  - (agent) **Windows installs after the app has quit**: `install.ps1` checks and unpacks the release while the app is
+    open, waits for it to quit, swaps the folder, and starts the app that is there then, the old one after a failure,
+    which shows the reason. It runs as text, not as a script file, so an execution policy that forbids those does not
+    leave the user without an app.
+  - (agent) **Whatever step fails, a version that works is installed and runs again.** On Windows the new programs must
+    answer `--version` before the app is told to quit, and the old folder is deleted only after the new app has run for
+    10 seconds or was quit; one that ends with an error in that time is an update that failed. A shortcut or Installed
+    apps entry that cannot be written fails the update too, instead of leaving half of a new version. If the old folder
+    cannot be put back, the app starts from where it is. A report that cannot be written does not keep the app closed.
+    An app whose window does not open ends with exit code 1, so Windows takes it back. Linux replaces the files while the
+    app is open and keeps no old version, so `install.sh --update` asks first: on a display it runs the new app's
+    `--smoke`, which shows its window for one frame.
+  - (agent) **The updater deletes only a folder it made**: the download goes to `update` in the state dir, which may be a
+    folder of the user's (`ZOOKEEPR_STATE_DIR`). The file `.zookeepr-update` in it says it is ours. With a foreign
+    `update` there, an update fails and says so. `install.ps1` leaves its reason in the folder it was given, but marks
+    only an empty one.
+  - (agent) **Only an installation one of our installers made is replaced**: `install.sh`'s manifest, and on Windows a new
+    `install-options.json` in the install dir with the Start-menu folder and registry root it used, which an update keeps.
+    Everything else (a package, an unpacked archive, a folder without write access) gets the install command to copy.
+  - (agent) The notice's memory (the release found, the version told, the version whose "In short" was seen) is in
+    `ui.json`, so it stays visible offline. A release withdrawn from GitHub goes at the next check. The running version's
+    own release stays until there is a newer one: a new version that ran for a moment may be taken back, and the old one
+    then says why on that release's card. A first install shows no
+    "In short"; neither does the first version with this feature.
+  - (agent) "In short" and the reason of a failed update open the card on their own, without the focus, and only while
+    nothing else is open: `Set up your agents?` and the card take turns. With the check off there is no "In short", also
+    not one found before, and turning the check on again brings none back.
+- **The window buttons have no tooltips** **[user, 2026-12-23]** (amends R15 for `tabs.ctl:*`). Over maximize Windows opens
+  its snap layouts, and the tooltip lay on top of them. Minimize and close lose theirs too (agent), on Linux as well: the
+  three signs are known. The names stay for screen readers.
+- **The UI suite's time goes down by doing less, not by a larger budget** (agent). The recipes build the workspace crates
+  with `opt-level = 1`, FakeCore seeds its environments side by side, element lookups read no pixels, and
+  AC-A11Y-06 has one case per keyboard path. `--test-threads` stays 4: with 8, cases exceeded `max_test_ms` on a busy
+  machine. A real core's test home ends its processes with `core stop`, which also ends the PTY holders of a core the
+  case killed.
+
+## Agent decision (2026-12-22): how errors are kept, shown and reported
+
+(agent; carries out "Errors are seen and can be worked through" of the Alpha 3 roadmap. Amends D43, D44, D53 and
+`docs/security.md`.)
+
+- **`zookeepr errors` prints text**, like `skill`: it is read, by a user or an agent. `--json` gives the envelope;
+  failures always do. It reads the state files itself, so it also works when the core is what is broken, and starts none.
+  `--clear` goes through a running core, which then tells the app.
+- **Two files, one per writer**: `errors.json` (core) and `app-errors.json` (app). Every change is a read and an atomic
+  write under `errors.lock`, as the CLI and, in a distro, the core change the app's file too. At most 100 errors of 300
+  characters each.
+- **What is kept is a short allowlist**: the event's message and the few fields zookeepr itself fills with a reason
+  (`err`, `error`, `problem`, `step`, `ended`), then cleaned: paths, addresses, quoted values, long tokens and the account
+  name go. Text of git, an agent, another program or the user is logged as `detail`, which is never kept and is cut from
+  the shown log lines. A list of what to remove would miss the next secret; this one has to name what may stay.
+- **The files are not trusted when they are printed.** Any process of the user can write them, so control and hidden
+  characters go and each text is cut to 300 characters when they are read, and when `errors.app` stores the app's, which
+  only an app connection may send. The core does not clean the app's text of secrets a second time: the app did, and a
+  second pass would take out what stands for the first one's finds (`<state>/core.json`).
+- **Equal** means the same message; numbers of six digits and more (times, process ids) may differ.
+- **A refusal is no error.** A dirty worktree or a busy agent is a warning in the log and a notice in the window. An
+  `internal` answer, or any failure of what the app does on its own, is an error. One already told in a notice is in the
+  list but raises no count.
+- **A crash** is a run whose note is still in `app-errors.json` at the next start, in the same login session and build. A
+  shutdown, a logout or an update that ends the app is therefore none. A panic also says where it was.
+- **The count is its own button above the gear**, there only while something is new, so the gear keeps its one meaning. A
+  look at the list marks its errors seen, and that is stored. Without a new error the settings page and the palette
+  lead to the list.
+- **The WSL side**: the Windows app sends its errors to the core of each connected distro, else an agent in WSL would
+  only ever see half of them. Clearing the list there empties the app's own. A distro that cannot keep its copy is a
+  warning: as an error it would be sent to that distro at once, and refused again.
+- **A report is a prefilled URL** of at most 2000 bytes, which Windows can still open; a longer text is cut. It does not
+  name the distro.
+- **`print_stderr` and `print_stdout` of clippy** keep the app from printing instead of logging; a rule of our own in
+  `ci/test-policy.py` would say the same.
+- **A dev build or a test leaves the installed app's notification entry alone** (agent, 2026-12-23; amends D28a). The
+  Windows registration of the AppUserModelID is one per user, and every instance wrote its own icon path there; a deleted
+  test home left the installed app's notifications without an icon. An instance with its own `ZOOKEEPR_HOME` now writes it
+  only where none is, and sends its icon with each notification.
+
+## Agent decision (2026-12-23): what the cores send costs only what it changes
+
+(agent, 2026-12-23; carries out findings 1 to 3 of the performance review of alpha 3. Amends D53 and PLAN §Atomic writes for
+the app's own files.)
+
+- **The window is drawn again only for what it shows.** A record or status that arrives equal is no update, a list or view
+  that would draw the same asks for no frame, and the lists are rebuilt once per batch of events. `activity`, the output of
+  hidden tabs and the titles of tabs in other worktrees draw nothing.
+- **Output of the visible terminal is parsed with its batch** when the terminal was quiet for a frame's time, for at most
+  the 6 ms of one turn, so the one frame that follows shows it. In a flow of output, and for what is left, it waits for turns
+  of its own as before, and input and painting come between two batches. A typed key asks for no frame unless it ends a
+  selection or leaves the scrollback: that frame came before the echo and held it up.
+- **`ui.json` and `envs/*.json` are written off the UI thread**, one writer at a time for each file, always the newest state.
+  A renamed distro keeps its registration and so its file: the new name takes over the writer and what it had not written yet.
+  Quitting and the restart into an update write what is left on the UI thread, after a write still under way.
+- **A snapshot waits up to 60 s for what the next start does not need**: a tab's title, status, directory and last activity,
+  which the core tells again on connect. Everything else in it (projects, worktrees, tabs, whether a terminal runs, its
+  harness) is still written within 400 ms and takes the waiting changes with it. Losing the core, closing to the tray and
+  quitting write at once, so only a crash of the app loses anything: at most that minute of titles and statuses, seen only
+  while a core does not answer. These writes hold the newest status, also one the strip was still to show (AC-STAT-13).
+- **Cached agents are old news until the core has listed its terminals**: listed projects alone say nothing about them. Until
+  then none is in Attention or counted on the rail and in the title, and a jump to a tab waits.
+
+## Without a project the hidden panel leaves a way on (user report, 2026-12-23)
+
+With no project and the panel hidden the window was black, and the button that shows the panel was missing. The button
+now stands in the strip without a worktree name too, and while the panel is hidden the work column says `No projects added.`
+with `Add project…` (agent). With the panel shown it stays black, as the user chose on 2026-12-14. The settings row of the
+Agents page names the skill and the session hook, so that a search for "skill" finds it (user: "where is the skills in
+settings now?").
+
+**A line between the usage and the buttons below it** (user, 2026-12-23): the usage tells something, the gear, the update and
+the errors are pressed. It stands in the space that was there, so nothing moves.

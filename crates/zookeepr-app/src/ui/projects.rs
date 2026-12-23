@@ -8,8 +8,9 @@
 //! fills `fill_hover` (R2), and the keyboard cursor is a 1 px inset `muted` outline drawn only while the tree has
 //! keyboard focus from the keyboard (R3); no bars, no tinted blocks. The hovered row and the keyboard cursor row show
 //! their actions right-aligned over their end (`+` new worktree in its project, `⋯` its palette actions, also opened by
-//! a right-click on the row; R2, AC-TREE-11/12, DECISIONS 2026-12-16 hover states), and the header its
-//! `+` (Add project) while hovered or keyboard-focused (R9, AC-PANEL-16). Text sizes and row heights follow the UI zoom
+//! a right-click on the row; R2, AC-TREE-11/12, DECISIONS 2026-12-16 hover states), and the header its filter glyph
+//! and `+` (Add project) while hovered or keyboard-focused (R9, AC-PANEL-16). The filter's line stands under the
+//! header while it is in use (AC-PANEL-46). Text sizes and row heights follow the UI zoom
 //! ([`UiZoom`]); widths, indents and icons do not. It emits [`ProjectsEvent`]s; the root view decides what they
 //! do. What a key or click does to the tree is decided in `vm/tree.rs`. A tree drawn from an environment's cached
 //! snapshot (M2.D2) is stale until its core answers: every row's text is `muted` (AC-STATE-25).
@@ -30,14 +31,15 @@ use crate::{
         actions::chord_from_keystroke,
         fonts::{mono_font, ui_font},
         icons,
-        panel_search::{PanelSearch, SearchEvent},
+        panel_filter::{self, FilterEvent, PanelFilter},
         root::UiZoom,
         status,
-        tabs::{note_tooltip, tooltip},
+        tabs::{keep_focus, note_tooltip, tooltip},
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
     },
     vm::{
+        a11y,
         filter::Marks,
         keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
@@ -51,11 +53,9 @@ use zookeepr_proto::model::{ProjectView, Worktree};
 const ROW_HEIGHT: f32 = 24.0;
 /// `metrics.panel_side_padding`.
 const SIDE_PADDING: f32 = 12.0;
-/// `metrics.panel.section_header_height` and `section_header_gap`; the header sits `filter_margin_bottom` below
-/// the head until the filter row arrives (M2.U4), as f3-empty draws it.
+/// `metrics.panel.section_header_height` and `section_header_gap`.
 const HEADER_HEIGHT: f32 = 24.0;
 const HEADER_GAP: f32 = 4.0;
-const HEADER_MARGIN_TOP: f32 = 8.0;
 /// `type.roles.section_header` size and weight.
 const HEADER_SIZE: f32 = 12.0;
 const HEADER_WEIGHT: u16 = 500;
@@ -99,10 +99,11 @@ const COUNT_WEIGHT: u16 = 500;
 const MATCH_WEIGHT: f32 = 600.0;
 /// `type.roles.ancestor`: a filtered row shown only for its matches (AC-PANEL-08).
 const ANCESTOR_WEIGHT: u16 = 400;
-/// The action that focuses the filter; its chord goes in the filter's tooltip (`copy.tooltip_filter`).
+/// The action that opens the filter; its chord goes in the header glyph's tooltip (`copy.tooltip_filter`).
 const PANEL_SEARCH: &str = "panel.search";
 
 mod cells;
+mod header;
 
 use cells::{folder_cells, project_count, worktree_cells};
 
@@ -138,17 +139,19 @@ pub struct ProjectsView {
     /// The header's `+` (Add project): focusable but no Tab stop, drawn while it has keyboard focus or the header
     /// is hovered.
     header_add: FocusHandle,
+    /// The header's filter glyph, drawn like the `+` and while a filter is on.
+    header_filter: FocusHandle,
     header_hovered: bool,
     scroll: UniformListScrollHandle,
     /// Which chords are global and so pass the focused tree by (D29).
     keymap: Keymap,
-    /// The panel filter (M2.U4), above the tree while there are projects.
-    search: Entity<PanelSearch>,
+    /// The project filter (M2.U4), under the header while it is in use ([`ProjectsView::filter_shown`]).
+    filter: Entity<PanelFilter>,
     /// The rows come from a cached snapshot, not (yet) from the core.
     stale: bool,
     /// Worktree glyphs and collapsed-project counts (M3.U3).
     status: TreeStatus,
-    /// The Attention strip (M3.U2), between the filter and the header while there are projects.
+    /// The Attention strip (M3.U2), above the header while there are projects.
     attention: Option<gpui::AnyView>,
 }
 
@@ -156,30 +159,29 @@ impl EventEmitter<ProjectsEvent> for ProjectsView {}
 
 impl ProjectsView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let search = cx.new(PanelSearch::new);
-        cx.subscribe(&search, |this, _, event: &SearchEvent, cx| match event {
-            SearchEvent::Changed(query) => {
+        let filter = cx.new(PanelFilter::new);
+        cx.subscribe(&filter, |this, _, event: &FilterEvent, cx| match event {
+            FilterEvent::Changed(query) => {
                 this.tree.set_query(query);
                 this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             }
-            SearchEvent::Leave => cx.emit(ProjectsEvent::Leave),
+            FilterEvent::Leave => cx.emit(ProjectsEvent::Leave),
         })
         .detach();
-        let keymap = Keymap::defaults();
-        let chord = keymap.chord_for(PANEL_SEARCH).map(|c| c.to_string());
-        search.update(cx, |s, _| s.set_chord(chord));
         Self {
             tree: Tree::default(),
             focus: cx.focus_handle().tab_stop(true),
             add_focus: cx.focus_handle().tab_stop(true),
             // Focusable (a screen reader can focus it) but off the Tab cycle, which goes Attention → tree
-            // (FIXTURES §7.2.1); the keyboard reaches Add project from the palette (`project.add`).
+            // (FIXTURES §7.2.1); the keyboard reaches Add project from the palette (`project.add`) and the filter by
+            // its chord.
             header_add: cx.focus_handle(),
+            header_filter: cx.focus_handle(),
             header_hovered: false,
             scroll: UniformListScrollHandle::new(),
-            keymap,
-            search,
+            keymap: Keymap::defaults(),
+            filter,
             stale: false,
             status: TreeStatus::default(),
             attention: None,
@@ -217,17 +219,22 @@ impl ProjectsView {
         self.stale
     }
 
-    /// `panel.search` (`Ctrl+Shift+F`, AC-PANEL-06): keyboard focus in the filter, when it is shown.
-    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `panel.search` (`Ctrl+Shift+F`, AC-PANEL-06): the filter line opens with keyboard focus, when there are projects.
+    pub fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tree.count().is_some() {
-            window.focus(&self.search.focus_handle(cx), cx);
+            window.focus(&self.filter.focus_handle(cx), cx);
         }
         cx.notify();
     }
 
     /// Whether the filter has keyboard focus.
-    pub fn search_focused(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.search.focus_handle(cx).is_focused(window)
+    pub fn filter_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.filter.focus_handle(cx).is_focused(window)
+    }
+
+    /// Whether the filter line is drawn: while it has keyboard focus or a text (AC-PANEL-46).
+    pub fn filter_shown(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.tree.count().is_some() && (!self.tree.query().is_empty() || self.filter_focused(window, cx))
     }
 
     pub fn tree(&self) -> &Tree {
@@ -235,9 +242,8 @@ impl ProjectsView {
     }
 
     pub fn set_keymap(&mut self, keymap: Keymap, cx: &mut Context<Self>) {
-        let chord = keymap.chord_for(PANEL_SEARCH).map(|c| c.to_string());
-        self.search.update(cx, |s, _| s.set_chord(chord));
         self.keymap = keymap;
+        cx.notify();
     }
 
     /// Restores the folded projects and groups (`ui.json` `collapsed_projects`).
@@ -246,8 +252,12 @@ impl ProjectsView {
         cx.notify();
     }
 
-    /// Replaces the data; a current worktree that moved because its worktree went away is announced.
+    /// Replaces the data; a current worktree that moved because its worktree went away is announced. Equal data changes
+    /// nothing.
     pub fn refresh(&mut self, projects: &[ProjectView], worktrees: &[Worktree], cx: &mut Context<Self>) {
+        if self.tree.projects() == projects && self.tree.worktrees() == worktrees {
+            return;
+        }
         if self.tree.refresh(projects, worktrees)
             && let Some(id) = self.tree.selected_id()
         {
@@ -371,72 +381,6 @@ impl ProjectsView {
         } else if let Some(project) = self.tree.project_of(key) {
             cx.emit(ProjectsEvent::NewWorktree(project.to_owned()));
         }
-    }
-
-    /// The `Projects` header: the title, once there are projects their count, and its `+` (Add project), drawn
-    /// only while the header is hovered or the `+` has keyboard focus (it stays laid out, so it stays focusable).
-    /// Below the filter it needs no margin of its own (the filter's `filter_margin_bottom` is the gap); without it,
-    /// it keeps that gap itself.
-    fn header(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let margin_top = if self.tree.count().is_some() {
-            0.0
-        } else {
-            HEADER_MARGIN_TOP
-        };
-        let count = self
-            .tree
-            .count()
-            .map(|n| ui_id(div().child(n.to_string()), "panel.tree.header.count"));
-        let has_focus = self.header_add.is_focused(window);
-        let focused = has_focus && window.last_input_was_keyboard();
-        let add = div()
-            .id("panel.tree.header.add")
-            .role(Role::Button)
-            .aria_label(HEADER_ADD_NAME)
-            .track_focus(&self.header_add)
-            .ml_auto()
-            .relative()
-            .w(px(LEAD))
-            .h(px(LEAD))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .opacity(if focused || self.header_hovered { 1.0 } else { 0.0 })
-            .child(icons::icon(Icon::Add, ICON_SMALL, theme::MUTED))
-            .when(focused, |d| d.child(outline(theme::MUTED, window)))
-            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                let stroke = &event.keystroke;
-                if stroke.key == "enter" && !stroke.modifiers.modified() {
-                    cx.stop_propagation();
-                    cx.emit(ProjectsEvent::AddRequested);
-                }
-            }));
-        ui_id(
-            div()
-                .id("panel.tree.header")
-                .h(px(zoom.scaled(HEADER_HEIGHT)))
-                .mt(px(zoom.scaled(margin_top)))
-                .px(px(SIDE_PADDING))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(HEADER_GAP))
-                .font(ui_font(HEADER_WEIGHT))
-                .text_size(px(zoom.scaled(HEADER_SIZE)))
-                .text_color(theme::MUTED)
-                .child(HEADER_TITLE)
-                .children(count)
-                .child(ui_focus_id(add, "panel.tree.header.add", has_focus))
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    if this.header_hovered != *hovered {
-                        this.header_hovered = *hovered;
-                        cx.notify();
-                    }
-                })),
-            "panel.tree.header",
-        )
     }
 
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -687,10 +631,9 @@ impl Render for ProjectsView {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(self.tree.count().is_some(), |d| {
-                d.child(self.search.clone()).children(self.attention.clone())
-            })
-            .child(self.header(zoom, window, cx));
+            .when(self.tree.count().is_some(), |d| d.children(self.attention.clone()))
+            .child(self.header(zoom, window, cx))
+            .when(self.filter_shown(window, cx), |d| d.child(self.filter.clone()));
         if self.tree.count().is_none() {
             tree = tree.child(self.empty(zoom, window, cx));
         } else if self.tree.rows().is_empty() && !self.tree.query().is_empty() {

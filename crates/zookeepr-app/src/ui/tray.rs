@@ -8,16 +8,18 @@
 
 use std::collections::VecDeque;
 use std::future::poll_fn;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, GraphicalEnvironment, QuitMode, Subscription, Window,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, GraphicalEnvironment, QuitMode, Subscription, Task, Window,
     WindowHandle, WindowOptions, WindowingRequest,
 };
 
 use crate::conn::env::EnvSpec;
 use crate::tray_sys::TrayEvent;
+use crate::ui::config_watch;
 use crate::ui::root::{RootEvent, RootView};
 use crate::ui::window::AppConfig;
 use crate::vm::close::TrayHost;
@@ -27,14 +29,35 @@ use crate::vm::tray::{Effect, Event, Lifecycle};
 use crate::vm::ui_state::UiState;
 
 /// Whether this process logged its first presented frame (`zookeepr::perf`, AC-BUD-04): later windows never do.
-static FIRST_FRAME_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FIRST_FRAME_LOGGED: AtomicBool = AtomicBool::new(false);
 
-/// Tray events from the tray's thread to the UI thread: one wake per burst, no polling.
-#[derive(Clone, Default)]
-pub struct Mailbox(Arc<Mutex<(VecDeque<TrayEvent>, Option<Waker>)>>);
+/// Whether the app quits because its window did not open.
+static NO_WINDOW: AtomicBool = AtomicBool::new(false);
 
-impl Mailbox {
-    pub fn push(&self, event: TrayEvent) {
+/// Whether the app ended because its window did not open, which no exit code of 0 may hide: an update that installed
+/// such an app is taken back (`install.ps1 -Update`).
+pub fn window_failed() -> bool {
+    NO_WINDOW.load(Ordering::Relaxed)
+}
+
+/// Events from another thread (the tray's, the WSL registration watch) to the UI thread: one wake per burst, no
+/// polling.
+pub struct Mailbox<T = TrayEvent>(Arc<Mutex<(VecDeque<T>, Option<Waker>)>>);
+
+impl<T> Clone for Mailbox<T> {
+    fn clone(&self) -> Self {
+        Mailbox(self.0.clone())
+    }
+}
+
+impl<T> Default for Mailbox<T> {
+    fn default() -> Self {
+        Mailbox(Arc::new(Mutex::new((VecDeque::new(), None))))
+    }
+}
+
+impl<T> Mailbox<T> {
+    pub fn push(&self, event: T) {
         let waker = {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             state.0.push_back(event);
@@ -45,7 +68,7 @@ impl Mailbox {
         }
     }
 
-    async fn next(&self) -> Vec<TrayEvent> {
+    pub(crate) async fn next(&self) -> Vec<T> {
         poll_fn(|cx| {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             if state.0.is_empty() {
@@ -57,7 +80,9 @@ impl Mailbox {
         })
         .await
     }
+}
 
+impl Mailbox {
     /// The [`crate::tray_sys::Sink`] that feeds this mailbox.
     pub fn sink(&self) -> crate::tray_sys::Sink {
         let mailbox = self.clone();
@@ -97,6 +122,8 @@ pub struct TrayApp {
     /// begins headless (`window::run`); closing the window returns to it; opening one leaves it.
     headless: bool,
     window_subs: Vec<Subscription>,
+    /// Applies a saved `config.toml` while the window is open.
+    config_watch: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -141,7 +168,7 @@ impl TrayApp {
         let root = cx.new(|cx| {
             let mut root = RootView::detached(ui, store, cx);
             if first_run {
-                root.flush();
+                root.save(cx);
             }
             root
         });
@@ -155,16 +182,17 @@ impl TrayApp {
         cx.new(|cx| {
             let weak = cx.entity().downgrade();
             let subs = vec![
-                cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| {
-                    if *event == RootEvent::ShowWindow {
-                        this.handle(Event::Activate, cx);
-                    }
+                cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| match event {
+                    RootEvent::ShowWindow => this.handle(Event::Activate, cx),
+                    RootEvent::Quit => this.perform(&[Effect::Exit], cx),
+                    _ => {}
                 }),
                 cx.on_window_closed(move |cx, id| {
                     let _ = weak.update(cx, |this, cx| {
                         if this.window.is_some_and(|w| w.window_id() == id) {
                             this.window = None;
                             this.window_subs.clear();
+                            this.config_watch = None;
                             this.handle(Event::WindowClosed, cx);
                         }
                     });
@@ -173,7 +201,7 @@ impl TrayApp {
                 // `ui.json` and the environment snapshots are written (PLAN §Atomic writes: flush on clean exit).
                 cx.on_app_quit(|this, cx| {
                     this.icon = None;
-                    this.root.update(cx, |root, _| root.flush());
+                    this.root.update(cx, |root, cx| root.quitting(cx));
                     async {}
                 }),
             ];
@@ -186,6 +214,7 @@ impl TrayApp {
                 icon,
                 headless: tray_only,
                 window_subs: Vec::new(),
+                config_watch: None,
                 _subs: subs,
             };
             this.perform(&effects, cx);
@@ -247,12 +276,18 @@ impl TrayApp {
         self.lifecycle
     }
 
-    /// A window gained focus: reload `config.toml` when its mtime changed since the last load, and then push
-    /// `core.settings` once to every core (AC-PROTO-46, AC-STATE-26).
+    /// A window gained focus: reload `config.toml` when it changed since the last load (AC-PROTO-46, AC-STATE-26), and
+    /// look for a newer zookeepr when that is due (AC-PKG-30).
     pub fn on_window_focus(&mut self, cx: &mut Context<Self>) {
         follow_os_motion(cx);
-        if AppConfig::reload(cx, Trigger::Focus) {
-            self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
+        self.check_config(Trigger::Focus, cx);
+        self.root.update(cx, |root, cx| root.check_updates_when_due(cx));
+    }
+
+    /// Checks `config.toml` for `trigger`; new settings are pushed once to every core.
+    pub(super) fn check_config(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
+        if AppConfig::reload(cx, trigger) {
+            self.root.update(cx, |root, cx| root.push_settings(cx));
         }
     }
 
@@ -359,7 +394,7 @@ impl TrayApp {
                 });
             }
             // The second next-frame callback runs once the first frame was presented: the AC-BUD-04 trace point.
-            if !FIRST_FRAME_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if !FIRST_FRAME_LOGGED.swap(true, Ordering::Relaxed) {
                 window.on_next_frame(|window, _| {
                     window.on_next_frame(|_, _| tracing::info!(target: "zookeepr::perf", "first frame presented"));
                 });
@@ -375,10 +410,15 @@ impl TrayApp {
         });
         cx.spawn(async move |this, cx| match opening.await {
             Ok(handle) => {
-                let _ = this.update(cx, |this, _| this.window = Some(handle));
+                let _ = this.update(cx, |this, cx| {
+                    this.window = Some(handle);
+                    let file = AppConfig::get(cx).paths().file().to_path_buf();
+                    this.config_watch = Some(config_watch::watch(file, cx));
+                });
             }
             Err(e) => {
-                eprintln!("zookeepr-app: cannot open the window: {e:#}");
+                tracing::error!(error = %format_args!("{e:#}"), "cannot open the window");
+                NO_WINDOW.store(true, Ordering::Relaxed);
                 cx.update(|cx| cx.quit());
             }
         })

@@ -49,7 +49,6 @@ use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::ui::window::{self, AppConfig};
 use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
-use crate::vm::config::Section;
 use crate::vm::e2e_control::{
     Backend, KEYBOARD_LAYOUT, Layout, MirrorFacts, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp,
     centre, event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry,
@@ -72,6 +71,10 @@ const INPUT_SHARE: Duration = Duration::from_millis(8);
 const SCREEN_LINES: usize = 200;
 
 /// Runs the app under the control channel until it quits or stdin closes; never returns.
+#[expect(
+    clippy::print_stderr,
+    reason = "what the caller passed wrongly, told like any command"
+)]
 pub fn run(background: bool) -> ! {
     if std::env::var_os("ZOOKEEPR_HOME").is_none_or(|v| v.is_empty()) {
         eprintln!("zookeepr-app: {FLAG} needs an isolated ZOOKEEPR_HOME");
@@ -92,22 +95,25 @@ pub fn run(background: bool) -> ! {
                 let code = match instance::activate(&window::native_launch(), instance::ACTIVATE_TIMEOUT) {
                     Ok(_) => 0,
                     Err(e) => {
-                        eprintln!("zookeepr-app: ERROR another zookeepr-app runs and was not activated: {e}");
+                        tracing::error!(error = %e, "another zookeepr-app runs and was not activated");
                         1
                     }
                 };
                 std::process::exit(code);
             }
             Err(e) => {
-                eprintln!("zookeepr-app: ERROR {}: {e}; no single-instance lock", dir.display());
+                tracing::error!(error = %e, "no single-instance lock");
                 None
             }
         },
         Err(e) => {
-            eprintln!("zookeepr-app: ERROR no state dir: {e}");
+            tracing::error!(error = e, "no state dir");
             None
         }
     };
+    if lock.is_some() {
+        crate::errors::begin_run(crate::run_sys::session());
+    }
     let pseudo = match test_envs(std::env::var(TEST_ENVS).ok().as_deref()) {
         Ok(pseudo) => pseudo,
         Err(e) => {
@@ -126,9 +132,9 @@ pub fn run(background: bool) -> ! {
     let found = if pseudo.iter().any(|t| t.real) {
         crate::wsl::discover_app()
     } else {
-        Vec::new()
+        Default::default()
     };
-    let distros = match listed_distros(&pseudo, &found) {
+    let distros = match listed_distros(&pseudo, found.distros()) {
         Ok(distros) => distros,
         Err(e) => {
             eprintln!("zookeepr-app: {e}");
@@ -136,12 +142,7 @@ pub fn run(background: bool) -> ! {
         }
     };
     let mut config = AppConfig::load(distros);
-    window::reconcile_login(config.config().app.start_at_login);
-    config.set_on_applied(Box::new(|config, diff| {
-        if diff.contains(Section::App) {
-            window::reconcile_login(config.app.start_at_login);
-        }
-    }));
+    config.follow();
     let mut envs = config.environments(window::native_launch());
     for spec in &mut envs {
         if let Some(t) = pseudo.iter().find(|t| t.id == spec.id && !t.real) {
@@ -156,7 +157,9 @@ pub fn run(background: bool) -> ! {
     let reason = driver.serve();
     driver.say(&event("exit", json!({"reason": reason})));
     drop(driver);
+    crate::errors::end_run();
     drop(lock);
+    crate::update_sys::restart(&[FLAG, STDIO]);
     std::process::exit(0)
 }
 
@@ -196,7 +199,7 @@ fn read_stdin() -> Receiver<String> {
 fn real_tray(mailbox: &Mailbox) -> Option<Result<Option<crate::tray_sys::Handle>, String>> {
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS")
         .filter(|v| !v.is_empty())
-        .map(|_| crate::tray_sys::start(mailbox.sink()))
+        .map(|_| crate::tray_sys::start(crate::vm::dev_mark::DevMark::default(), mailbox.sink()))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -210,7 +213,7 @@ fn real_toasts(mailbox: &Mailbox) -> Option<crate::notify_sys::Handle> {
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS").filter(|v| !v.is_empty())?;
     let dir = window::state_dir().ok()?;
     crate::notify_sys::start(&dir, mailbox.sink())
-        .map_err(|e| eprintln!("zookeepr-app: ERROR notifications: {e}"))
+        .map_err(|e| tracing::error!(error = %e, "no notifications"))
         .ok()
 }
 
@@ -341,7 +344,7 @@ impl Driver {
             Some(Ok(Some(handle))) => (TrayHost::Present, "sni", Box::new((handle, Icon(exited.clone())))),
             Some(Ok(None)) => (TrayHost::Absent, "sni", Box::new(Icon(exited.clone()))),
             Some(Err(e)) => {
-                eprintln!("zookeepr-app: ERROR tray icon: {e}; closing the window quits");
+                tracing::error!(error = e, "no tray icon, closing the window quits");
                 (TrayHost::Absent, "sni", Box::new(Icon(exited.clone())))
             }
             None => (TrayHost::Present, "recorded", Box::new(Icon(exited.clone()))),
@@ -352,7 +355,7 @@ impl Driver {
         let real = real_toasts(&mailbox);
         let app = cx.update(move |cx: &mut App| {
             if let Err(e) = fonts::register(cx) {
-                eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
+                tracing::error!(error = %format_args!("{e:#}"), "the embedded fonts did not load");
             }
             // The recorded platform has no registry: Windows toasts carry the image themselves.
             let route = match &real {
@@ -386,6 +389,8 @@ impl Driver {
                 },
             );
             TrayApp::listen(&app, listen, cx);
+            let root = app.read(cx).root().clone();
+            crate::ui::root::follow_updates(&root, cx);
             app
         });
         let mut driver = Driver {

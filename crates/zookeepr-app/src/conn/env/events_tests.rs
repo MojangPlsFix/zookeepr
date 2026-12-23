@@ -1,6 +1,7 @@
 //! Events from the core (upserts, removals, banners) as updates to the tab and project lists.
 
 use zookeepr_proto::model::Shown;
+use zookeepr_proto::msg::CoreEvent;
 
 use super::*;
 
@@ -209,10 +210,7 @@ fn a_failed_worktree_list_shows_the_projects() {
         id: list,
         reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("nope")),
     }));
-    assert_eq!(
-        c.on_item(link, err, 3),
-        [Update::Projects, Update::Failed("nope".into())]
-    );
+    assert_eq!(c.on_item(link, err, 3), [Update::Projects]);
     assert_eq!(c.projects().len(), 1);
 }
 
@@ -333,4 +331,81 @@ fn adding_a_project_on_a_windows_drive_in_a_distro_brings_the_drvfs_notice() {
     assert_eq!(notice(&mut c, "wsl:Ubuntu", "/home/u/app", "git"), None);
     assert_eq!(notice(&mut c, "wsl:Ubuntu", "/mnt/c/Users/u", "folder"), None);
     assert_eq!(notice(&mut c, "native", "C:\\src\\app", "git"), None);
+}
+
+/// The tabs are the core's own from its list until the link ends; what else it tells before leaves the cached ones old.
+#[test]
+fn the_terminals_are_live_once_listed_on_the_current_link() {
+    let (mut c, _rx, link) = conn();
+    let cached = serde_json::from_value(info("t_1")).expect("tab");
+    c.seed(Vec::new(), Vec::new(), vec![cached]);
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 1);
+    c.on_item(link, ok(5, json!([])), 1);
+    c.on_item(link, ok(6, json!([])), 1);
+    assert!(!c.terminals_live(), "only the projects are listed");
+    c.on_item(link, ok(4, json!([info("t_1")])), 1);
+    assert!(c.terminals_live());
+    c.on_item(link, Item::Ended("gone".into()), 2);
+    assert!(!c.terminals_live());
+    assert_eq!(c.terminals.len(), 1, "kept as the cache");
+}
+
+/// Records that arrive equal, and a status or banner told again, change nothing: no update, so nothing is rebuilt or
+/// drawn for them.
+#[test]
+fn what_arrives_equal_updates_nothing() {
+    let (mut c, _rx, link) = live();
+    let upsert = |kind, value: Value| event(EventBody::Upsert { kind, value });
+    let project = json!({"env": "native", "id": "p_a", "name": "a", "root": "/a", "kind": "git", "order": 0});
+    let worktree = json!({"id": "w_a", "project": "p_a", "env": "native", "name": "a", "path": "/a", "main": true,
+                          "order": 0, "branch": "main"});
+    for (kind, record, field, update) in [
+        (RecordKind::Terminal, info("t_1"), "title", Update::Terminals),
+        (RecordKind::Project, project, "name", Update::Projects),
+        (RecordKind::Worktree, worktree, "branch", Update::Projects),
+    ] {
+        assert_eq!(
+            c.on_item(link, upsert(kind, record.clone()), 1),
+            std::slice::from_ref(&update),
+            "new"
+        );
+        assert_eq!(c.on_item(link, upsert(kind, record.clone()), 1), [], "{kind:?} again");
+        let mut changed = record;
+        changed[field] = json!("changed");
+        assert_eq!(c.on_item(link, upsert(kind, changed.clone()), 1), [update], "{field}");
+        assert_eq!(c.on_item(link, upsert(kind, changed), 1), []);
+    }
+    let activity = event(EventBody::Activity {
+        terminal: "t_1".parse().unwrap(),
+    });
+    assert_eq!(c.on_item(link, activity, 1), []);
+
+    let status = |state: &str| {
+        event(EventBody::Status {
+            terminal: "t_1".parse().unwrap(),
+            status: json!({"word": state, "seq": 1, "since_ms": 5, "state": state}),
+        })
+    };
+    assert_eq!(c.on_item(link, status("working"), 10), [Update::Terminals]);
+    assert_eq!(c.on_item(link, status("working"), 11), [], "shown already");
+    let due = 10 + crate::vm::status_pace::WINDOW_MS;
+    assert_eq!(c.on_item(link, status("done"), 12), [Update::StatusDue(due)]);
+    assert_eq!(c.on_item(link, status("done"), 13), [], "held already");
+    // Back to what shows before the held one did: nothing is left to show.
+    assert_eq!(c.on_item(link, status("working"), 14), []);
+    assert_eq!(c.release_statuses(due), []);
+    assert_eq!(c.next_status_due(), None);
+
+    let core = |safe_mode, resuming: &[&str]| {
+        event(EventBody::Core(CoreEvent {
+            safe_mode,
+            resuming: resuming.iter().map(|id| id.parse().unwrap()).collect(),
+            persistence: Persistence::Durable,
+            warnings: Vec::new(),
+        }))
+    };
+    assert_eq!(c.on_item(link, core(false, &[]), 20), []);
+    assert_eq!(c.on_item(link, core(true, &[]), 20), [Update::Phase]);
+    assert_eq!(c.on_item(link, core(true, &[]), 20), []);
 }

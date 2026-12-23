@@ -1,33 +1,13 @@
 //! PAL area, the palette as the only chooser and prompt (AC-PAL-13), stacked choices (AC-PAL-14), the command
 //! placeholder (AC-PAL-21) and the f3-palette golden (AC-PAL-22), through the real root.
 
-use std::io;
-use std::path::Path;
-use std::time::{Duration, SystemTime};
-
 use gpui::Entity;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::palette::{Mode, Step};
 
-use crate::harness::{Scenario, Spec, case, render::Driver};
+use crate::harness::{Scenario, Spec, case, config::MemConfig, render::Driver};
 use crate::pal::{metric, new_worktree_from, overlays, palette, rows};
 use crate::tree::root_of;
-
-/// `config.toml` that never changes.
-#[derive(Clone)]
-struct Fixed;
-
-impl zookeepr_app::vm::config::ConfigFs for Fixed {
-    fn mtime(&self, _: &Path) -> io::Result<zookeepr_app::vm::config::Stamp> {
-        Ok(Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1)))
-    }
-    fn read(&self, _: &Path) -> io::Result<Option<String>> {
-        Ok(Some(String::new()))
-    }
-    fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
-        Err(io::ErrorKind::AlreadyExists.into())
-    }
-}
 
 fn run(driver: &mut Driver, root: &Entity<RootView>, id: &str) {
     let ran = driver
@@ -40,24 +20,18 @@ fn run(driver: &mut Driver, root: &Entity<RootView>, id: &str) {
     driver.cx.run_until_parked();
 }
 
-/// AC-PAL-13: add project, move to group, the ref picker, Go to project and starting a stopped distro all open
+/// AC-PAL-13: add project, move to group, the ref picker and starting a stopped distro all open
 /// palette steps; no other surface opens for them.
 #[test]
-fn ac_pal_13_a_go_to_add_and_move_are_palette_steps() {
+fn ac_pal_13_a_add_and_move_are_palette_steps() {
     case(
-        "ac_pal_13_a_go_to_add_and_move_are_palette_steps",
+        "ac_pal_13_a_add_and_move_are_palette_steps",
         Some("AC-PAL-13"),
-        "s-go-to-project",
+        "c3-main",
         "interact",
         || {
-            let mut d = Scenario::new("s-go-to-project").open();
+            let mut d = Scenario::new("c3-main").open();
             let root = root_of(&mut d);
-            assert!(matches!(
-                palette(&mut d).map(|p| p.mode().clone()),
-                Some(Mode::GoToProject)
-            ));
-            assert_eq!(overlays(&mut d), (true, false, false), "Go to project");
-            d.keys("escape");
             for (id, what) in [("project.add", "add project"), ("worktree.move", "move to group")] {
                 run(&mut d, &root, id);
                 let p = palette(&mut d).unwrap_or_else(|| panic!("{what}: a palette step"));
@@ -112,7 +86,7 @@ fn stopped_distro_asks_in_the_palette() {
 
     let dir = crate::panel::state_dir("ac-pal-13-stopped");
     let config = AppConfig::new(
-        Box::new(Fixed),
+        Box::new(MemConfig::default()),
         ConfigPaths::new(&dir.join("cfg"), &dir.join("state")),
         vec![Distro {
             name: "Arch".into(),
@@ -147,7 +121,7 @@ fn stopped_distro_asks_in_the_palette() {
     app.driver
         .cx
         .update_window(app.driver.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.connect(envs, Default::default(), window, cx))
+            root.update(cx, |r, cx| r.connect(envs, None, window, cx))
         })
         .expect("connect");
     app.driver.frame();

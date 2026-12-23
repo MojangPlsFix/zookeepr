@@ -261,7 +261,8 @@ fn old_build(inst: &Instance) -> (PathBuf, String) {
     let build = version.trim().strip_prefix("zookeepr ").expect("a build").to_owned();
     let dir = inst.layout().core.join(build.replace('+', "-"));
     std::fs::create_dir_all(&inst.layout().core).expect("core dir");
-    std::fs::rename(&staging, &dir).expect("publish the old build");
+    // Copied, not renamed: Windows holds the exe that just ran a moment longer than its process.
+    copy_tree(&staging, &dir);
     (dir.join(name), build)
 }
 
@@ -293,7 +294,6 @@ fn old_terminals_use_the_serving_build() {
     // reporter of the new core's build, and `core restart` typed in it keeps that build.
     const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
     let inst = Instance::builder().fake_harnesses(&["claude"]).build();
-    std::fs::create_dir_all(inst.path("providers/claude")).expect("claude config dir");
     inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
     inst.fake().script("hold.zkfake", "wait ctl\n");
     let (old_exe, old_build) = old_build(&inst);
@@ -338,6 +338,7 @@ fn old_terminals_use_the_serving_build() {
     let version = in_terminal(&inst, typed, "--version");
     assert_eq!(version["stdout"].as_str().map(str::trim), Some(serving.as_str()));
 
+    TestApp::connect(&inst).set_up_agents();
     inst.fake().ctl(typed).send(&format!("session hook {U}"));
     wait_for("the session the old terminal's hook reports", PATIENCE, || {
         let records = inst.workspace_json()?;

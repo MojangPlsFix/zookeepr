@@ -1,5 +1,5 @@
 //! The project tree's wiring (M1.U22, M1.U25): feeding it from the environments' snapshots, its events (open,
-//! reorder, row actions) and its focus and search.
+//! reorder, row actions), its focus and its filter.
 
 use gpui::{Context, Window};
 use zookeepr_proto::model::{ProjectView, Worktree};
@@ -33,7 +33,7 @@ impl RootView {
     }
 
     /// The selected environment's current worktree is `worktree` now: `ui.json` remembers it and its project.
-    fn remember_worktree(&mut self, worktree: &str, cx: &mut Context<Self>) {
+    pub(super) fn remember_worktree(&mut self, worktree: &str, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
         let tree = self.projects.read(cx).tree();
         let Some(project) = tree
@@ -55,6 +55,7 @@ impl RootView {
         // Remembered now, not only once the tree's `Selected` event is delivered: a `feed_tree` from a later update
         // of the same batch would otherwise make the previous worktree current again.
         self.remember_worktree(worktree, cx);
+        self.leave_settings(window, cx);
         self.focus_terminal(window, cx);
     }
 
@@ -70,7 +71,11 @@ impl RootView {
                     self.push_views(window, cx);
                 }
             }
-            ProjectsEvent::Opened(_) | ProjectsEvent::Leave => self.focus_terminal(window, cx),
+            ProjectsEvent::Opened(_) => {
+                self.leave_settings(window, cx);
+                self.focus_terminal(window, cx);
+            }
+            ProjectsEvent::Leave => self.focus_terminal(window, cx),
             ProjectsEvent::Remove(key) => {
                 let action = if matches!(key, RowKey::Project(_)) {
                     PROJECT_REMOVE
@@ -126,15 +131,15 @@ impl RootView {
         self.projects.update(cx, |p, cx| p.focus_tree(window, cx));
     }
 
-    /// `panel.search` (AC-PANEL-06): shows the panel when hidden and focuses its filter.
-    pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `panel.search` (AC-PANEL-06): shows the panel when hidden and opens the project filter with focus.
+    pub(super) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.squeezed() {
             return;
         }
         if !self.ui.panel.visible {
             self.toggle_panel(cx);
         }
-        self.projects.update(cx, |p, cx| p.focus_search(window, cx));
+        self.projects.update(cx, |p, cx| p.focus_filter(window, cx));
     }
 
     /// The palette's move actions: the cursor row of that kind, else the current worktree or its project.

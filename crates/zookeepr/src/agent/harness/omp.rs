@@ -4,7 +4,9 @@
 
 use std::path::Path;
 
-use super::{Hook, Spec, Unrecorded, Version, session_id_launch};
+use zookeepr_proto::skill::SkillTarget;
+
+use super::{Hook, Published, Setup, Spec, Unrecorded, Updates, Version, session_id_launch};
 use crate::agent::hooks::Roots;
 
 pub(super) const SPEC: Spec = Spec {
@@ -22,12 +24,31 @@ pub(super) const SPEC: Spec = Spec {
     transcript: None,
     // No dir when it shares Pi's: one extension dir cannot tell the two apart.
     hook: Some((Hook::Extension, hook_dir)),
+    skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,
     shared_daemon: false,
     operand_commands: &[],
     at_prompt_is_file: false,
+    updates: Some(Updates {
+        source: published,
+        settings: None,
+        argv: &["update"],
+    }),
 };
+
+/// `omp update` resolves every install's version from the npm registry, by its channel's dist-tag. A canary build is
+/// on the canary channel.
+fn published(setup: &Setup<'_>) -> Published {
+    let canary = setup
+        .version
+        .and_then(|version| version.pre())
+        .is_some_and(|pre| pre.starts_with("canary"));
+    Published {
+        url: "https://registry.npmjs.org/-/package/@oh-my-pi/pi-coding-agent/dist-tags",
+        field: Some(if canary { "canary" } else { "latest" }),
+    }
+}
 
 fn hook_dir(roots: &Roots) -> Option<&Path> {
     roots.omp.as_deref()

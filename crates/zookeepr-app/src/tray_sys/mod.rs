@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use crate::vm::close::{TrayCommand, TrayHost};
+use crate::vm::dev_mark::DevMark;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -39,15 +40,15 @@ pub type Handle = windows::Tray;
 
 /// Shows the tray icon. `Ok(None)`: no tray host (a bare Linux window manager); the app then quits on close.
 #[cfg(target_os = "linux")]
-pub fn start(sink: Sink) -> Result<Option<Handle>, String> {
-    use crate::vm::tray::{TRAY_16_SVG, Variant, argb, parse_grid};
-    let grid = parse_grid(TRAY_16_SVG)?;
+pub fn start(mark: DevMark, sink: Sink) -> Result<Option<Handle>, String> {
+    use crate::vm::tray::{Variant, argb, icon_grid};
+    let grid = icon_grid(mark)?;
     // SNI hosts draw on the panel, which GNOME, KDE and most bars keep dark.
-    linux::start(None, argb(&grid, Variant::White), sink)
+    linux::start(None, argb(&grid, Variant::White), mark.tray_title(), sink)
 }
 
 /// Shows the tray icon. The Windows notification area always exists.
 #[cfg(windows)]
-pub fn start(sink: Sink) -> Result<Option<Handle>, String> {
-    windows::start(sink).map(Some)
+pub fn start(mark: DevMark, sink: Sink) -> Result<Option<Handle>, String> {
+    windows::start(mark, sink).map(Some)
 }

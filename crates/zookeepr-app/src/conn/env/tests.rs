@@ -4,12 +4,12 @@ use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::frame::{Decoder, Frame, Kind, Origin, Payload};
 use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence};
 use zookeepr_proto::msg::{
-    ClientMsg, DISPLAY_SET, DaemonMsg, Event, EventBody, RecordKind, Reply, Response, decode_client_msg,
+    CORE_SETTINGS, ClientMsg, DISPLAY_SET, DaemonMsg, Event, EventBody, RecordKind, Reply, Response, decode_client_msg,
 };
 
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
-use crate::vm::remove::HideWorktree;
+use crate::vm::remove::{HideWorktree, NoticeKind};
 
 pub(super) fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     let spec = EnvSpec {
@@ -185,6 +185,19 @@ fn connect_sequence() {
     c.on_item(link, welcome(Persistence::Durable), 5);
     let names: Vec<String> = methods(&sent(&rx)).into_iter().map(|(_, m)| m).collect();
     assert_eq!(names, ["hello", CORE_SETTINGS, DISPLAY_SET, EVENTS_SUBSCRIBE]);
+}
+
+/// AC-CONFIG-03: without the user's settings (an unusable `config.toml` since the app's start) no connect sends any;
+/// they go out once they are there, and with every connect from then on.
+#[test]
+fn a_core_keeps_its_settings_while_the_app_has_none() {
+    let (mut c, rx, link) = conn();
+    c.settings = None;
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    let names = || -> Vec<String> { methods(&sent(&rx)).into_iter().map(|(_, m)| m).collect() };
+    assert_eq!(names(), ["hello", DISPLAY_SET, EVENTS_SUBSCRIBE]);
+    c.push_settings(Settings::default());
+    assert_eq!(names(), [CORE_SETTINGS]);
 }
 
 /// AC-AGENT-34 (app part): the grid the app attaches at is what `display.set` reports: a changed grid is sent
@@ -587,7 +600,8 @@ fn an_unconfirmed_close_is_unforced_and_a_busy_answer_comes_back() {
     assert_eq!(close(&mut c, guard), [Update::CloseRefused("t_1".into())]);
     // A core that is stopping is `busy` too: nothing works in the tab because of it.
     for code in [ErrorCode::Busy, ErrorCode::Internal] {
-        assert_eq!(close(&mut c, ErrorBody::new(code, "no")), [Update::Failed("no".into())]);
+        let notice = Notice::new(NoticeKind::Error, "Could not close the tab: no".into());
+        assert_eq!(close(&mut c, ErrorBody::new(code, "no")), [Update::Refused(notice)]);
     }
 }
 
@@ -869,8 +883,5 @@ fn hide_checks_programs_then_hides_and_shows_again() {
     );
     assert!(c.hide_worktree("w_00000009", "login-fix", true, true));
     let req = last_request(&rx);
-    assert!(matches!(
-        &c.on_item(link, ok(req.id, json!(null)), 6)[..],
-        [Update::Failed(_)]
-    ));
+    assert_eq!(c.on_item(link, ok(req.id, json!(null)), 6), []);
 }

@@ -3,7 +3,9 @@
 //!
 //! Images: it takes a pasted image path.
 
-use super::{Spec, Unrecorded, Version, session_id_launch, words};
+use zookeepr_proto::skill::SkillTarget;
+
+use super::{Published, Spec, Unrecorded, Updates, Version, session_id_launch, words};
 
 pub(super) const SPEC: Spec = Spec {
     key: "zk-test-harness",
@@ -18,9 +20,18 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Fresh,
     transcript: None,
     hook: None,
+    skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,
     shared_daemon: false,
     operand_commands: &[],
     at_prompt_is_file: false,
+    updates: Some(Updates {
+        source: |_| Published {
+            url: "https://zk-test-harness.invalid/latest",
+            field: None,
+        },
+        settings: None,
+        argv: &["update"],
+    }),
 };

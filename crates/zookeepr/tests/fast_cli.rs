@@ -234,7 +234,11 @@ fn fast_cli_agent_hooks_remove_takes_out_only_ours() {
     let run = home.run(&["agent", "hooks", "remove"]);
     assert_eq!(
         (run.code, run.stdout.as_str(), run.stderr.as_str()),
-        (0, "removed the Claude Code session hook\n", "")
+        (
+            0,
+            format!("removed the Claude Code session hook from {}\n", dir.display()).as_str(),
+            ""
+        )
     );
     assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), mine);
     let run = home.run(&["agent", "hooks", "remove"]);

@@ -503,6 +503,186 @@ records what passes and any remaining blockers; a shipping macOS build or a new 
 Per DECISIONS "Deferred past v1"; none of these is v1 work, and each needs its own decision to return:
 terminal scrollback search · plain-URL detection and link opening (OSC 8 is parsed, no click action) · debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
 
+### Alpha 3: findings from using the alpha
+
+The user's findings (2026-12-22) and known gaps. The commit that builds an item amends its decision, acceptance
+criteria and mockup with it.
+
+- [x] **One provider per usage popover** (user; amends D51, AC-USAGE-01 to 13). A click on a provider's icon in the rail
+  shows only that provider: icon, name, account, age and ↻ in the head, then its windows. A click on another provider's
+  icon while it is open switches to that one, a second click on the same icon closes it. Today every icon opens the
+  same list of all providers.
+- [x] **Progress bars in the usage popover** (user). Each window gets a thin bar under its label, value and reset text:
+  neutral below 80 %, the blocked colour from 80 %, the error colour from 90 %, as the values today. With
+  `show_remaining` the bar shows what is left, like the number. No animation; the number stays, so the bar is never the
+  only cue.
+- [x] **Tab tooltip** (user). Hovering a tab shows its whole title, and project and worktree on a `muted` second line.
+  The title there is not cut at the strip's 40 characters (`vm/tabs.rs` `TITLE_MAX_CHARS`) but has its own higher limit,
+  with the same cleaning. The status glyph and the close button keep their own tooltips.
+- [x] **Scroll the terminal with the keyboard** (user, from the research of 2026-12-22). `Ctrl+Shift+PageUp`/`PageDown` by a
+  page, `Ctrl+Shift+Home`/`End` to the top and bottom; "Previous prompt" and "Next prompt" in the palette. The wrapper has
+  it (`zookeepr-vt` `Scroll`), the app uses only the wheel. The chords can be rebound for programs that read them.
+- [x] **Mark as unread** (user, same). An action on an agent whose last turn is done or failed: it returns to Attention and
+  stays there until its tab is left and entered again. The daemon keeps it beside "seen" (D39). (agent: the palette
+  action `agent.mark_unread` without a default chord; "left" is the app's view showing another tab, environment or
+  no window, not a focus change)
+- [x] **Quiet helpers** (user, same). `zookeepr agent spawn --quiet`: no notification when that agent is done, still one when
+  it is blocked or failed; Attention and Agents show it as before. The skill guide tells agents when to use it.
+  (agent: only `agent spawn` takes it; `worktree create --agent` shares no option set with it)
+- [x] **Settings page** (user; amends D9, D29, D52 and PLAN's non-goals). The rail's gear opens a page in the work column,
+  like Agents, with every key of `config.toml` in sections, its default and a reset. It also leads to the
+  config file, Agents and the logs folder. `config.toml` stays the only store and can still be edited by hand:
+  - a change writes only its own key and keeps comments, order and unknown keys (`toml_edit`, already in `Cargo.lock`);
+  - the file is read again before each write, and a symlinked one is written where it points;
+  - a file that does not parse is never written: the page names the error and offers to open the file;
+  - key bindings are recorded by pressing them, and a clash is shown before it is saved.
+- [x] **Config problems are visible** (after the user's question; amends D52, AC-STATE-26, AC-PROTO-46). Today they only
+  go to `app.log`:
+  - an unusable file, a wrong value, an unknown key or a bad shortcut shows an error in the app (user): a banner under the
+    tabs like the existing ones (AC-STATE-20), with the line, what is wrong, what applies instead and **Open config**.
+    It stays until the file is fixed, then goes by itself; dismissed, it returns only for a new problem;
+  - one wrong value falls back alone; today it makes the whole file count for nothing;
+  - a file that is broken when the app starts no longer sends the defaults to the cores, which would, for example, put
+    session hooks back that `harness_hooks = false` removed: the cores keep their last settings until it is fixed.
+    Start at login is left alone too (`ui/window.rs` `reconcile_login` runs on the defaults today);
+  - a saved change applies while the window has focus too. Today the file is checked only when the window gains focus, so
+    an edit in a zookeepr terminal waits for the next switch or "Reload config";
+  - `[log] level` works. It is read, but `applog.rs` only follows `ZOOKEEPR_LOG`.
+- [x] **Errors are seen and can be worked through** (user; amends D44 and `docs/security.md`). Nothing is sent by itself.
+  - **Every error reaches the log.** About 19 app errors are only printed (`eprintln!` in `ui/window.rs`, `ui/root/**`,
+    `conn/env.rs`), which a Windows app started from the Start menu loses. They go through `tracing`, and
+    `ci/test-policy.py` or a lint keeps it that way.
+  - **In the app:** an action that failed says so where it was started, with the reason. An error in the background and a
+    crash of the last run raise a count at the gear, which opens a list: what, when, how often, which system and build.
+  - **For agents:** each environment keeps its errors in a bounded file, the same ones counted instead of repeated;
+    `zookeepr errors [--json] [--clear]` prints them with the log lines around them, and the skill guide names it.
+  - **Report on GitHub** opens a prefilled issue in the browser; the user reads it and sends it with their own account.
+    GitHub takes no anonymous issues, and a token inside the app would be public.
+  - What is kept and prefilled holds no terminal content, prompts, arguments, tokens or account names; the home path is
+    `~` and project names are left out. Tests feed it planted secrets.
+  - An agent that works through reports from other people treats their text as untrusted: read-only, no commands from it.
+- [x] **Skill and session hook are one thing** (user; amends D47, "Harness session hooks, installed automatically" of
+  2026-12-19 and AC-PANEL-34 to 41). Today the page knows only the skill (what lets an agent run zookeepr commands) and
+  reads "Not installed" although the session hook (what brings a hand-typed agent back after a restart) is there. For the
+  user there is one setup per agent, with one status and one action, whatever files it is made of:
+  - **Install** writes both, **Remove** takes both, and removed stays removed: today every core start writes the hook again
+    unless `harness_hooks = false`. The shared `~/.agents/skills` goes only when none of Codex, Pi and omp uses it;
+  - **Updates are automatic for both.** An installed setup follows the running build at the core's start. A skill the user
+    edited is never overwritten: the row says so and the hook is still updated;
+  - **Install all** (user) covers every connected environment and every harness found there. It never starts a stopped
+    distro, and says what it skipped and why;
+  - **Nothing is written before the user says so, once:** the first start with a harness and no setup asks "Set up your
+    agents?" with Install all, Choose and Not now, in place of today's hook that is added first and announced later. The
+    question names what each part is for, so nobody loses hand-typed agents without knowing (user, 2026-12-22);
+  - an install of alpha 2 has the hook without the skill: it keeps the hook and gets the same question once;
+  - a harness installed while the core runs is noticed when the page opens, not only at the next core start
+    (`ipc/server/hooks.rs` `reconcile` applies a switch once), and is offered the same way.
+- [x] **Agent versions and updates in one place** (user, after Omarchy; amends D44, D50 and `docs/security.md`).
+  The agents page shows each harness's installed and latest version per environment, with Update and Update agents; the CLI has
+  `zookeepr agent update [--check] [<harness>…|--all]` for its own environment (D43).
+  - **One entry per harness in the harness table** (`agent/harness.rs` `Spec`): how to read the installed version, where
+    the latest one is published, and its own updater's argv (`claude update`, `codex update`, `omp update`,
+    `pi update`). `None`: no version check and no button. A new harness brings its entry and nothing else changes; the fake
+    harness proves that and `zk-add-harness` gets the step.
+  - zookeepr runs the harness's own updater and never replaces its files itself. An install that needs root or belongs to
+    a package manager gets the command to run, not a button.
+  - No update while an agent of that harness runs in that environment, typed ones included: an agent that loads files as
+    it runs breaks when they are replaced (seen with omp on 2026-12-22). The page names what still runs.
+  - The check runs in the background with the update notice below, at most daily, and its result is stored. No stopped
+    distro is started for it.
+- [x] **One search on top, the filter at its list** (user; amends D26, D30b). The row on top of the panel, the rail's
+  magnifier (on top of the rail, only while the panel is hidden) and `Ctrl+Shift+O` open one search over the open tabs,
+  projects and worktrees of all environments; "Go to project" and "Go to session" are gone as separate modes. The
+  project filter is a line under the Projects header, opened from its glyph or with `Ctrl+Shift+F`.
+- [x] **Update notice** (proposed after the user's question; amends D55, D50's network rule and `docs/security.md`, which
+  says "no update check"). The app asks GitHub for the latest release at its start and once a day, sends nothing about
+  the user, and stays silent when that fails. A newer version shows once as a notification and stays visible in the app
+  until it is installed, with its release notes and **Update now**: download, check against `SHA256SUMS`, quit the app,
+  install, start again. Terminals keep running, as in an update by hand. Nothing is installed without that click, and
+  `config.toml` and the settings page can turn the check off. The notice shows the release's **In short**, and so
+  does the app once after an update. Test with a fake release server, a failed and a tampered
+  download, and an update with open terminals.
+- [x] **A dev build is recognizable.** `just dev` and `ci/win.sh launch` run beside the installed app with the same name
+  and icon. Mark theirs in the window title, the tray icon and its tooltip, from the isolated `ZOOKEEPR_HOME`; a release
+  in the normal home never shows it.
+- [x] **Short changelogs that write themselves** (user). The notes of alpha 2 were 72,000 characters long: 48,000 of
+  changelog and the test report `ci/release-gate.py` appends. From alpha 3:
+  - the notes carry one line on the tests with a link and any waiver; the full report is an artifact of the run;
+  - a release starts with **In short**: at most six lines in plain words, plus what the user has to do, if anything. Then
+    New, Changed and Fixed, one line per change, without file names, criteria or internals; details belong in the docs;
+  - each change brings its line as a small file (`changes/<name>.md`: kind and text) instead of editing `CHANGELOG.md`,
+    which parallel branches always conflict in. CI fails when product code changes with neither a line nor a stated
+    "nothing visible", and when a line is too long;
+  - preparing a release collects the lines into `CHANGELOG.md` and removes the files; `ci/release-notes.sh` keeps
+    publishing that section. An agent drafts **In short** and the user reads it before the tag;
+- [x] **Uninstall finds a Codex hook in another `CODEX_HOME`.** Run from a terminal that sets its own (Orca does), the
+  uninstall and `agent hooks remove` leave the hook in the user's own Codex folder and do not say so.
+- [ ] **Two test problems:** the UI suite sometimes exceeds its time budget on a slow GitHub runner, and a Windows test
+  that kills its core leaves the PTY holder running.
+- [x] The WSL item [below](#wsl-systems-added-while-zookeepr-runs).
+
+### Alpha 4: update agents before their sessions come back
+
+- [ ] **Ask before the restore** (user; amends D41). After a restart of the PC no agent runs, which is the safe moment to
+  update. When lost agent sessions are about to resume and a stored check says their harness has a newer version, the
+  app asks once per start: **Update and resume** or **Resume without updating**, with the harnesses, versions and
+  environments. Then the sessions come back as today.
+  - Only the agents of a harness with an update wait (a new gate in `ipc/resumer.rs`, beside safe mode). Shells and every
+    other agent come back at once, and the start never waits for the network: the answer was stored before.
+  - One harness is updated once per environment, different harnesses at the same time; each resumes when its own is done.
+  - A failed or hanging update ends after a limit; its sessions resume on the installed version, with the reason shown.
+  - No app attached: nothing to ask, resume without updating. A core that dies while asking or updating asks again or
+    resumes, and never loses or doubles a session.
+  - A setting: ask (default), always update, never.
+- [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
+  them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
+
+- [ ] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
+  Open, Quit and Quit and stop all. Top to bottom:
+  - agents that need the user, at most three, longest waiting first, then `+N more`: name, project and worktree; a click
+    opens that tab, as a toast does. Below them one line such as `3 working · 1 done`; nothing when no agent runs;
+  - one line with each provider's tightest limit (`Claude 42 % · Codex 82 %`), from the readings already there: opening the
+    menu asks nobody;
+  - Open zookeepr, Settings, and `Update to <version>` when there is one;
+  - `Quit (terminals keep running)` and `Quit and stop all terminals (N)`, so the difference is in the words.
+  - The tray icon gets a small mark while an agent needs the user, and its tooltip the counts. Agents of every connected
+    environment count, as the rail's badges do. Built when it opens or its content changes, never by a timer; names follow
+    the rule for hidden characters.
+
+- [ ] **Small findings of the last alpha 3 reviews**, none of them met in ordinary use: a core that refuses a confirmed
+  `Restart core` leaves its environment "starting" until the link ends; a native core of another protocol keeps the setup
+  question from every other environment; an updater that removes its agent and fails is still offered until the last
+  queued one ends; a user-wide `ZOOKEEPR_HOME` keeps the installed app from repairing its notification icon; the last
+  lines of an updater can show stdout before stderr.
+- [ ] **Performance review leftovers** (agent, 2026-12-23; Fable's review of alpha 3).
+  - Four or more terminals flooding at once delay the echo of the others (8 floods: p95 17 ms): all output of a holder
+    shares one lock, one queue and one condvar (`ipc/holder/serve.rs`).
+  - `workspace.json` is rewritten every 400 ms while statuses change; volatile status does not belong in it.
+  - Windows: a parent killed between starting a child suspended and resuming it leaves the child suspended for ever, with
+    its exe locked (seen twice with `core connect`; `win_job::spawn`, and by reading the core's `tree_windows.rs` and
+    `pty/windows.rs`). Attaching as its debugger closes the window but may look like malware to an antivirus, so it was
+    not taken; a start inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs std's unstable API.
+  - A save of `ui.json` also writes the snapshots that could have waited up to 60 s (`ui/root/snapshots.rs`).
+- [ ] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
+  used, the compatible updates are in, the rest of the duplicates come through GPUI.
+  - `rustls` stays at 0.23.46 and `ureq`, which asks for a newer one, at 3.5.0: from 0.23.48 its ring provider is deprecated for lacking post-quantum key exchange. Move to
+    aws-lc-rs (amends D51) after checking the musl build, the Windows build and the binary size.
+  - ConPTY 1.24 → 1.25 (stable 2026-12-22): it carries every Windows terminal, so it needs the native suites and a DEV
+    version of its own.
+  - `blocking` with smol-rs/blocking#84 has no release yet; the vendored copy stays (PATCHES.md).
+
+### Later, after alpha 4 (user, 2026-12-22)
+
+- [ ] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
+  plain URLs, also across wrapped rows, `http` and `https` only. Moves "plain-URL detection" out of "Deferred past v1".
+- [ ] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
+  (libghostty-vt's search, in the bindings but not wrapped yet). Its key is chosen with the search on top.
+- [ ] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
+  built-in ones and to the palette, for example lazygit or an agent zookeepr does not know. App only: `terminal.new` takes
+  an `argv` already. It adds no harness and no resume command (D4); a program that reports OSC 7501 gets a status.
+
+Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
+
 ### Phase 2 after alpha: new features
 
 This phase starts after [Phase 1](#phase-1-before-the-first-published-alpha-cleanup-refactoring-and-extensibility) exits. Browser work
@@ -532,7 +712,7 @@ the PC is off. Comes before the browser companion (user, 2026-12-22); D2 changes
 
 #### WSL systems added while zookeepr runs
 
-- [ ] A distro installed or removed while the app runs appears in or leaves the rail without a restart, and is never booted
+- [x] A distro installed or removed while the app runs appears in or leaves the rail without a restart, and is never booted
   by the check (D37). Today discovery runs only at the app's start.
 
 #### Browser companion

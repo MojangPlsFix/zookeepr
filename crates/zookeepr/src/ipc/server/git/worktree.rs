@@ -28,6 +28,7 @@ use crate::git::porcelain;
 use crate::git::run::GitIo;
 use crate::git::{Runner, list};
 use crate::ipc::agent_ops;
+use crate::ipc::agent_update;
 use crate::ipc::conn::{ClientQueue, encode};
 use crate::ipc::hub::{ClientId, Work};
 use crate::ipc::server::Shared;
@@ -203,7 +204,7 @@ impl Git {
                     cwd: Some(path.to_owned()),
                     ..TerminalNew::default()
                 };
-                Some(agent_ops::start(shared, harness, &plan, new, by.clone())?.id)
+                Some(agent_ops::start(shared, harness, &plan, new, false, by.clone())?.id)
             }
             _ => None,
         };
@@ -392,6 +393,7 @@ impl Git {
             let outcome = match &op {
                 LongOp::WorktreeCreate { params, caller, by } => worker.git.create(&worker, params, caller, by),
                 LongOp::WorktreeRemove { params, caller } => worker.git.remove(&worker, params, caller),
+                LongOp::AgentUpdate(params) => agent_update::update(&worker, params).and_then(|done| value(&done)),
             };
             drop(work);
             match outcome {

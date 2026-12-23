@@ -9,6 +9,7 @@
 
 pub mod args;
 pub mod deadline;
+mod errors;
 pub mod outcome;
 mod session;
 pub mod terminal;
@@ -27,8 +28,17 @@ use outcome::{EXIT_OK, EXIT_TRANSPORT, EXIT_USAGE};
 
 /// Writes the envelope of `outcome` to stdout and returns its exit code.
 fn print(outcome: &Result<Value, ErrorBody>) -> i32 {
+    print_with(outcome, None)
+}
+
+/// [`print`], an error with the `result` it still has (the rows of `agent update` when one failed).
+fn print_with(outcome: &Result<Value, ErrorBody>, result: Option<&Value>) -> i32 {
+    let mut envelope = outcome::envelope(outcome);
+    if let Some(result) = result {
+        envelope["result"] = result.clone();
+    }
     let stdout = std::io::stdout();
-    let text = outcome::render(&outcome::envelope(outcome), stdout.is_terminal());
+    let text = outcome::render(&envelope, stdout.is_terminal());
     // A closed stdout leaves only the exit code to report with.
     let _ = stdout.lock().write_all(text.as_bytes());
     outcome::exit_code(outcome)
@@ -57,11 +67,14 @@ fn usage(err: &clap::Error) -> i32 {
     EXIT_USAGE
 }
 
-/// Whether the public command `args` (with the program name) answers with a JSON envelope: all but help, the version
-/// and the guide, so also a command this build does not know (a newer build's, or a usage error).
+/// Whether the public command `args` (with the program name) answers with a JSON envelope: all but help, the version,
+/// the guide and the errors as text, so also a command this build does not know (a newer build's, or a usage error).
 fn answers_json(args: &[OsString]) -> bool {
     match Cli::try_parse_from(args) {
-        Ok(cli) => args::plan(cli.noun, Path::new("")) != Plan::Guide,
+        Ok(cli) => !matches!(
+            args::plan(cli.noun, Path::new("")),
+            Plan::Guide | Plan::Errors { json: false, .. }
+        ),
         Err(err) => err.exit_code() != EXIT_OK,
     }
 }
@@ -112,6 +125,15 @@ where
             tracing::debug!(socket = %layout.socket.display(), "core stop");
             client::run(&layout, client::CoreCmd::Stop)
         }
+        Plan::Errors { json, clear } => match errors::run(&layout, json, clear) {
+            Ok(errors::Printed::Json(result)) => print(&Ok(result)),
+            Ok(errors::Printed::Text(text)) => {
+                // A closed stdout leaves only the exit code to report with.
+                let _ = std::io::stdout().lock().write_all(text.as_bytes());
+                EXIT_OK
+            }
+            Err(err) => print(&Err(err)),
+        },
         Plan::Wire(mut call) => {
             tracing::debug!(method = call.method, socket = %layout.socket.display(), "request");
             let terminal = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();
@@ -123,6 +145,11 @@ where
             let outcome = crate::serving::own_exe(std::env::current_exe(), argv0.as_ref(), None)
                 .ok_or_else(|| ErrorBody::new(ErrorCode::Unavailable, "cannot locate zookeepr's executable"))
                 .and_then(|exe| session::call(&layout, &call, caller, &exe));
+            if let Ok(result) = &outcome
+                && let Some(failed) = outcome::failed_updates(call.method, result)
+            {
+                return print_with(&Err(failed), Some(result));
+            }
             print(&outcome)
         }
         Plan::Guide => EXIT_OK,
@@ -150,6 +177,7 @@ mod tests {
             &["zookeepr", "status"][..],
             &["zookeepr", "core", "restart"],
             &["zookeepr", "agent", "a-newer-builds-verb"],
+            &["zookeepr", "errors", "--json"],
             &["zookeepr"],
         ] {
             assert!(json(args), "{args:?}");
@@ -159,6 +187,7 @@ mod tests {
             &["zookeepr", "--help"],
             &["zookeepr", "agent", "--help"],
             &["zookeepr", "skill"],
+            &["zookeepr", "errors"],
         ] {
             assert!(!json(args), "{args:?}");
         }
@@ -204,6 +233,24 @@ mod tests {
             Duration::from_secs(12)
         );
         assert_eq!(deadline_for(&call("agent.wait", json!({}))), Duration::from_secs(115));
+        // The daemon runs one updater after the other, each at most 10 min.
+        for (params, updates) in [
+            (json!({"harnesses": ["pi"]}), 1),
+            (json!({"harnesses": ["pi", "omp"]}), 2),
+            (
+                json!({"all": true}),
+                u64::try_from(crate::agent::harness::ALL.len()).unwrap(),
+            ),
+        ] {
+            assert_eq!(
+                deadline_for(&call("agent.update", params)),
+                Duration::from_secs(45 + updates * 630)
+            );
+        }
+        assert_eq!(
+            deadline_for(&call("agent.versions", json!({}))),
+            Duration::from_secs(45)
+        );
         // The daemon cuts a longer timeout to 600 s.
         assert_eq!(
             deadline_for(&call("agent.wait", json!({"timeout_s": 600}))),

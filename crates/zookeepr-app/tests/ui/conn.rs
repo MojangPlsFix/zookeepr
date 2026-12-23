@@ -29,11 +29,11 @@ use zookeepr_proto::frame::{Decoder, Kind, Origin};
 use zookeepr_proto::msg::Settings;
 
 use crate::harness::{
-    Backend, case, core_env, kill_pid, remove_home,
+    Backend, case, core_env, fake_harnesses, kill_pid, remove_home,
     render::{Driver, new_context},
     report::untimed,
     scenario::Fixture,
-    test_home, zookeepr_bin,
+    test_home, with_fakebin, zookeepr_bin,
 };
 use crate::term_view::{SMALL, Term};
 
@@ -172,11 +172,12 @@ fn fixture(id: &str) -> Fixture {
         size: Some([1280.0, 800.0]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     }
 }
 
-/// A temp `ZOOKEEPR_HOME` (short, for the socket path limit) with a fake `HOME`; its core is killed on drop.
+/// A temp `ZOOKEEPR_HOME` (short, for the socket path limit) with a fake `HOME`; what runs for it ends on drop.
 pub(crate) struct Home {
     pub(crate) root: PathBuf,
     pub(crate) pids: Vec<u32>,
@@ -240,6 +241,18 @@ impl Home {
         }
     }
 
+    /// Ends every process this home started. `core stop` stops the core, its terminals and their PTY holders, which
+    /// outlive a core a case killed: the CLI finds them by the home's records and starts a core to stop them. Only
+    /// when it fails (nothing runs, or the core hangs) are the recorded cores killed by id.
+    fn end_processes(&self) {
+        let stop = starts_a_core(command(&self.env(), &["core", "stop"], &[]));
+        if !stop.is_ok_and(|out| out.status.success()) {
+            for pid in &self.pids {
+                kill_pid(*pid);
+            }
+        }
+    }
+
     pub(crate) fn state(&self) -> PathBuf {
         self.root.join("state")
     }
@@ -264,17 +277,15 @@ impl Home {
     /// The child environment: this home only ([`core_env`]), with `<root>/fakebin` (the fake harnesses of
     /// [`Home::fake_claude`]) first on `PATH`.
     pub(crate) fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-        let mut env = core_env(&self.root, &self.root.join("fakehome"));
-        if let Some((_, path)) = env.iter_mut().find(|(key, _)| key == "PATH") {
-            let dirs =
-                std::iter::once(self.root.join("fakebin")).chain(std::env::split_paths(path).collect::<Vec<_>>());
-            *path = std::env::join_paths(dirs).expect("core PATH");
-        }
-        env
+        with_fakebin(core_env(&self.root, &self.root.join("fakehome")), &self.root)
     }
 
-    /// Installs the testkit's fake `claude` into `<root>/fakebin/` (before the core starts, which finds it on its
-    /// `PATH`, on Unix the login shell's: the fake home's `.profile` puts it first): a launch prints `up` and exits
+    /// The fake harnesses `names`, not set up yet, for a core that has not started ([`fake_harnesses`]).
+    pub(crate) fn harnesses(&self, names: &[&str]) -> zookeepr_testkit::FakeHarness {
+        fake_harnesses(&self.root, &self.root.join("fakehome"), names)
+    }
+
+    /// Installs a fake `claude` ([`Self::harnesses`]), whose setup the user declined: a launch prints `up` and exits
     /// 1 once `exit 1` is typed; a resume prints `resumed` when it starts and `fresh` once `echo fresh` is typed,
     /// then stays.
     pub(crate) fn fake_claude(&self) {
@@ -283,17 +294,9 @@ impl Home {
 
     /// [`Self::fake_claude`] with `launch` as the script of a fresh launch.
     pub(crate) fn fake_claude_launch(&self, launch: &str) {
-        #[cfg(unix)]
-        std::fs::write(
-            self.root.join("fakehome/.profile"),
-            format!("PATH=\"{}:$PATH\"\nexport PATH\n", self.root.join("fakebin").display()),
-        )
-        .expect("write .profile");
-        let fake = zookeepr_testkit::FakeHarness::install_at(
-            &self.root,
-            &crate::harness::test_bin("zk-fake-harness"),
-            &["claude"],
-        );
+        std::fs::create_dir_all(self.state()).expect("state dir");
+        std::fs::write(self.state().join("setup.json"), r#"{"version":1,"answer":"not_now"}"#).expect("setup.json");
+        let fake = self.harnesses(&["claude"]);
         fake.plan(
             "[default]\nscript = \"up.zkfake\"\n\n[[launch]]\nharness = \"claude\"\nargv = [\"--resume\", \"*\"]\n\
              script = \"fresh.zkfake\"\n",
@@ -335,23 +338,27 @@ impl Home {
         cli(&self.env(), args, extra)
     }
 
-    /// `zookeepr core restart`: the CLI stops this home's core and starts the new one itself, breaking it away from
-    /// the caller's job (D10). A job that forbids breakaway refuses that (`breakaway_denied`), and the CI runner
-    /// runs this test binary in one. On Windows the CLI therefore runs as the app runs its helpers: in a kill-on-close
-    /// job of its own that allows breakaway (`win_job`), so the new core leaves it and stays only in the jobs
-    /// around this process, as every core the app starts does.
+    /// `zookeepr core restart`: the CLI stops this home's core and starts the new one itself ([`starts_a_core`]).
     pub(crate) fn restart_core(&self) {
         let args = ["core", "restart"];
-        let mut cmd = command(&self.env(), &args, &[]);
-        #[cfg(windows)]
-        let out = zookeepr_app::win_job::bridge_job().and_then(|job| {
-            let child = zookeepr_app::win_job::spawn_in(&job, cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
-            child.wait_with_output()
-        });
-        #[cfg(not(windows))]
-        let out = cmd.output();
-        reply(&args, out);
+        reply(&args, starts_a_core(command(&self.env(), &args, &[])));
     }
+}
+
+/// The output of `cmd`, a CLI run that may start a core itself, breaking it away from the caller's job (D10). A job
+/// that forbids breakaway refuses that (`breakaway_denied`), and the CI runner runs this test binary in one. On
+/// Windows the CLI therefore runs as the app runs its helpers: in a kill-on-close job of its own that allows
+/// breakaway (`win_job`), so the new core leaves it and stays only in the jobs around this process, as every core the
+/// app starts does.
+fn starts_a_core(mut cmd: Command) -> std::io::Result<std::process::Output> {
+    #[cfg(windows)]
+    {
+        let job = zookeepr_app::win_job::bridge_job()?;
+        let child = zookeepr_app::win_job::spawn_in(&job, cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+        child.wait_with_output()
+    }
+    #[cfg(not(windows))]
+    cmd.output()
 }
 
 pub(crate) type CoreEnv = Vec<(std::ffi::OsString, std::ffi::OsString)>;
@@ -406,10 +413,9 @@ fn reply(args: &[&str], out: std::io::Result<std::process::Output>) -> serde_jso
 }
 
 impl Drop for Home {
+    /// Also after a panic.
     fn drop(&mut self) {
-        for pid in &self.pids {
-            kill_pid(*pid);
-        }
+        self.end_processes();
         remove_home(&self.root);
     }
 }
@@ -626,6 +632,8 @@ fn real_daemon_new_tab_with_the_cursor_on_a_project_row() {
 
 #[path = "conn/real_daemon.rs"]
 mod real_daemon;
+#[path = "conn/teardown.rs"]
+mod teardown;
 
 /// AC-TRAY-25 (with AC-CORE-38's exit): a second `zookeepr-app` in the same home finds `app.lock` held, sends
 /// `app.activate` through the native core, and exits 0 within 2 s; this app raises its window once.

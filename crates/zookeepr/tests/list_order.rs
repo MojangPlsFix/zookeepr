@@ -135,6 +135,34 @@ fn a_terminal_change_during_a_list_is_not_lost() {
     assert_eq!(row.unwrap()["title"], "after");
 }
 
+/// What a client asks after a list happens after it: an attach relies on the terminals the list told of, and an older
+/// list never undoes a later change.
+#[test]
+fn a_terminal_list_is_answered_before_the_next_request() {
+    let (inst, mut app) = held("terminal.list", Instance::builder());
+    let id = app.terminal(&[], None);
+    let mut conn = RawConn::connect(inst.socket()).unwrap();
+    let list = conn.send("terminal.list", json!({})).unwrap();
+    wait_for("the held reply", PATIENCE, || {
+        inst.core_log()
+            .contains("test hold: terminal.list waits for its release")
+            .then_some(())
+    });
+    let update = conn
+        .send("terminal.update", json!({"id": id, "title": "after"}))
+        .unwrap();
+    let released = app.ok("test.release", json!({"point": "terminal.list"}));
+    assert_eq!(released["released"], true);
+    let Reply::Ok(rows) = conn.reply(list).unwrap() else {
+        panic!("no list");
+    };
+    assert_ne!(
+        rows[0]["title"], "after",
+        "the list tells of a request that came after it"
+    );
+    assert!(matches!(conn.reply(update).unwrap(), Reply::Ok(_)));
+}
+
 #[test]
 fn a_project_change_during_a_list_is_not_lost() {
     let (inst, mut app) = held("project.list", Instance::builder());

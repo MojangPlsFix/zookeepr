@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:zbus", "dep:windows"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:zbus", "dep:windows", "dep:rustix"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -43,6 +43,10 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # vm/config.rs (M1.U20): the config.toml schema and parser; also the UI harness's scenario fixtures and ui-spec.toml (TEST-PLAN §2.1).
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+# vm/config/edit.rs: the settings page changes one key of config.toml and keeps the rest of the file as it is: where a key,
+# its value and its section stand in the text, and how a new one is written. Already in the tree (the core uses this
+# version), so nothing new is vendored.
+toml_edit = "0.25"
 
 # vm/text_edit.rs (M1.U18): grapheme-cluster and word boundaries for the single-line input.
 unicode-segmentation = "1"
@@ -86,6 +90,9 @@ gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional
 # The StatusNotifierItem tray (M1.U23, `tray_sys/linux.rs`) in blocking mode: already in the tree through GPUI's
 # accesskit (same version, same `async-io` executor); `ksni` was not taken because it pulls tokio by default.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"], optional = true }
+# `watch_sys.rs`: inotify, so a saved `config.toml` applies while the window has focus. Already in the tree (the core
+# and GPUI use this version), so nothing new is vendored; `notify` would add a crate family for one folder.
+rustix = { version = "1.1", features = ["fs"], optional = true }
 
 # `tests/smoke_identity.rs` (AC-PKG-16): reads the app window's WM_CLASS from Xvfb. The pure-Rust connection of the
 # version GPUI's X11 backend already builds with, so no crate enters the tree.
@@ -98,7 +105,7 @@ x11rb = { version = "0.13", default-features = false }
 # `UI_Shell` + `UI_WindowsAndMessaging` + `Graphics_Gdi` + `System_LibraryLoader` (M1.U23, M1.U24, `tray_sys/windows.rs`):
 # the `Shell_NotifyIconW` tray, its hidden window and menu, the icon bitmap, and the HKCU Run value.
 # `System_Console` + `Storage_FileSystem` (D13, `main.rs`): the GUI-subsystem app attaches to its parent's console
-# for `--version` and usage errors.
+# for `--version` and usage errors. `Storage_FileSystem` also has the folder notifications of `watch_sys.rs`.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Storage_FileSystem"] }
 # Toasts (M3.U9, `notify_sys/windows.rs`): the WinRT `ToastNotificationManager`, `XmlDocument` and the `Activated`
 # handler. windows-sys has no WinRT projection; this is the version GPUI's Windows platform already builds with these
@@ -145,6 +152,12 @@ path = "tests/wsl_boot_policy.rs"
 [[test]]
 name = "fast_config"
 path = "tests/fast_config.rs"
+
+# `vm/settings.rs` (alpha 3): the settings page's rows, values, focus moves and shortcuts; hermetic, so it joins the
+# mutation suite.
+[[test]]
+name = "fast_settings"
+path = "tests/fast_settings.rs"
 
 # `vm/text_edit.rs` (M1.U18): graphemes, word jumps, selection and IME edits; hermetic, so it joins the mutation suite.
 [[test]]
@@ -193,6 +206,12 @@ path = "tests/fast_applog.rs"
 [[test]]
 name = "app_log"
 path = "tests/app_log.rs"
+
+# The app's kept errors (AC-ERR-01, 02, 05): real log, file and process ends in re-executed children.
+[[test]]
+name = "app_errors"
+path = "tests/app_errors.rs"
+required-features = ["gui"]
 
 # The bridge job (M1.T13, AC-CORE-34, Windows): flags, bridges die with the app, the daemon survives.
 [[test]]

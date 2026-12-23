@@ -41,7 +41,7 @@ zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, 
 
 ### Non-goals (D2)
 
-Chat view, ACP, remoting (SSH, mobile, cloud, bots), MCP server, split panes, mods/plugins, in-app diff/review, $-cost estimates, automatic worktree cleanup. Also out of v1: settings UI (D29), arm64 (D3), signing and package managers (D55), and everything in [Deferred past v1](#deferred-past-v1).
+Chat view, ACP, remoting (SSH, mobile, cloud, bots), MCP server, split panes, mods/plugins, in-app diff/review, $-cost estimates, automatic worktree cleanup. Also out of v1: arm64 (D3), signing and package managers (D55), and everything in [Deferred past v1](#deferred-past-v1).
 
 ### Priorities (D5)
 
@@ -103,7 +103,7 @@ flowchart LR
 | Single-instance lock | app | `app.lock` | D9 |
 | Cached per-env snapshot (projects, agent rows, live-agent flag) for stopped distros | app | `envs/native.json`, `envs/wsl-<hash8>.json` | lazy connect, D42 boot rule (D9) |
 | Mirror VTs, render state, fonts | app | — | visible tab + LRU 2 (D8) |
-| `config.toml` | user (app reads) | `config.toml` | D29, D52 |
+| `config.toml` | user; the app's settings page changes one key at a time | `config.toml` | D29, D52 |
 
 ### Tray and login lifecycle (D12, D42)
 
@@ -251,6 +251,8 @@ stateDiagram-v2
 
 Discovery (app): registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss\{GUID}` (`DistributionName`, `Version`, `DefaultDistribution`), never boots WSL or triggers the installer; fallback `wsl.exe -l -q` with `WSL_UTF8=1` + UTF-16LE detection; `docker-desktop*` filtered; running state via `wsl.exe -l --running -q` at app start and when the switcher opens, never polled (D37, `research/terminal-core.md §E`).
 
+While the app runs it watches `HKCU\…\Lxss` (a registry change notification; its parent key while WSL was never used) and reads the registrations again after each change (`wsl::watch_app`, `vm/distro_list.rs`): registrations installing or uninstalling (`State` 3 or 4) are not listed; a new one is asked whether it runs like one a config reload shows again, one in its first-run setup (`RunOOBE` 1) once that ends; a gone one is dropped with its lists.
+
 Connect sequence for `wsl:<D>`, run only when the distro is already running (`wsl.exe -l --running -q` never boots), the user selects or starts it, or at app start its cached snapshot had live agent terminals (D42):
 
 1. Check (D54): `wsl.exe -d D --exec /bin/sh -c '<deploy script>' sh check <root> <ver>-<hash8> <N> <S>` (`CREATE_NO_WINDOW`, 45 s timeout, nothing on stdin), where `N` and `S` are the byte length and SHA-256 of the bundled `linux/zookeepr`, `<bin>` = `<root>/core/<ver>-<hash8>/zookeepr`, `<link>` = `<root>/bin/zookeepr`, `<root>` = `$HOME/.local/share/zookeepr` (or the isolated instance root, below; a relative `<root>` is taken under `$HOME`). It prints `ok` when `<bin>` is a regular executable file of exactly `N` bytes whose SHA-256 is `S` (and then reconciles the link), else `missing` or `corrupt`. Every app start and reconnect runs it: a same-size corrupt binary that still executes is caught, which neither `test -x` nor a `core --version` handshake does. S5 measured ≈ 100 ms per call, of which `sha256sum` of the 5 MB binary is ≈ 5 ms.
@@ -352,7 +354,7 @@ it nor a newer core later resumes the earlier run's command.
 | `agent` | harness resume argv with stored session id, via login-shell wrapper; resume argv comes **only** from the built-in harness table (D41) | worktree path (Codex resume is cwd-scoped) |
 | `command` | fresh login shell with a `colors.muted` line "Previous command … ended; not re-run" (`copy.resumed_command_note`) | `last_cwd` |
 
-**Hand-typed agents** (D41, User decisions 2026-12-18 and 2026-12-19). A shell tab's record keeps `typed_agent {harness, session_id, path, seq}` while an agent the user typed runs in it, as the harness's own session hook reported it: each environment's `core serve` keeps a `SessionStart` hook in Claude Code's `settings.json` and Codex's `hooks.json` (trusted in its `config.toml`), and an extension in omp's and Pi's `extensions/` dir, in the config dirs the user's login environment names (an isolated instance only under `<h>/providers/`); each runs `zookeepr agent report-session <harness>` from the terminal's `ZOOKEEPR_BIN_DIR`, which sends `agent.report_session` on a reporter connection. A valid report (canonical UUID for Claude Code and Codex, a plain word or a clean absolute session file for omp and Pi, a `seq` above the last) replaces the record at once (durably: `/clear` and forks follow); the prompt's return (OSC 133 A) clears it, a loss keeps it. `[resume] harness_hooks = false` removes the hooks; a one-time notification says they were added. On resume the shell runs `zookeepr __resume`, which claims the private launch file `{argv, cwd}` named by `ZOOKEEPR_RESUME` once and becomes the harness table's resume argv (`claude --resume <id>`, `codex resume <id>`, `omp --resume=<file>`, `pi --session <file>`); quitting the agent leaves the shell, integrated as usual. A record that no longer validates, whose session file is gone, that was relaunched and lost again within 10 s, or whose session another shell of the same start resumes, comes back as a plain shell.
+**Hand-typed agents** (D41, User decisions 2026-12-18, 2026-12-19 and 2026-12-22). A shell tab's record keeps `typed_agent {harness, session_id, path, seq}` while an agent the user typed runs in it, as the harness's own session hook reported it: where the user set the agent up ([Agent setup](#agent-setup-d47)), each environment's `core serve` keeps a `SessionStart` hook in Claude Code's `settings.json` and Codex's `hooks.json` (trusted in its `config.toml`), and an extension in omp's and Pi's `extensions/` dir, in the config dirs the user's login environment names (an isolated instance only under `<h>/providers/`; a removal also covers every dir on the instance's record and the harnesses' default ones, and names each); each runs `zookeepr agent report-session <harness>` from the terminal's `ZOOKEEPR_BIN_DIR`, which sends `agent.report_session` on a reporter connection. A valid report (canonical UUID for Claude Code and Codex, a plain word or a clean absolute session file for omp and Pi, a `seq` above the last) replaces the record at once (durably: `/clear` and forks follow); the prompt's return (OSC 133 A) clears it, a loss keeps it. `[resume] harness_hooks = false` removes the hooks and lets none in. On resume the shell runs `zookeepr __resume`, which claims the private launch file `{argv, cwd}` named by `ZOOKEEPR_RESUME` once and becomes the harness table's resume argv (`claude --resume <id>`, `codex resume <id>`, `omp --resume=<file>`, `pi --session <file>`); quitting the agent leaves the shell, integrated as usual. A record that no longer validates, whose session file is gone, that was relaunched and lost again within 10 s, or whose session another shell of the same start resumes, comes back as a plain shell.
 
 Order: all shells, then agents (and shells with a hand-typed agent) most-recently-active first, `max_parallel_agents = 2` at once; the next starts after the previous emits output or after 3 s. A missing worktree → `Stopped{worktree_missing}`. Only `Lost` terminals resume; `Exited` never auto-resume (D41). Agents spawned from the CLI while no app is attached use the last grid the app reported for that env (`core.json` `display.grid`), else 120×32 (M3.A10); other CLI terminals follow §Spawn size.
 
@@ -443,9 +445,16 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `core.stop` | management envelope → `{stopped, terminals}` (terminals `Stopped{user}`) | `core stop`, "Quit and stop all terminals" (D12) |
 | `core.restart` | management envelope, `{if_idle}` → ok (draining; terminals `Lost`) \| `busy {live_terminals, pending}` | app upgrade flow (`if_idle:true`), `core restart`, restart banner (`if_idle:false`) (D11) |
 | `core.settings` | `{shell, shell_integration, scrollback, resume, agents, usage}` → ok | app on connect and on change (D9, D50) |
-| `skill.status` | `{}` → `{targets:[{target:"claude"\|"agents", path, state:"not_installed"\|"installed"\|"update_available"\|"modified"}]}` for the daemon's own environment; read-only | Agent skills page, `skill install\|remove` (D47) |
-| `skill.install` | `{target?:"claude"\|"agents"}` (omitted = both) → the `skill.status` shape after the write; installs or updates; `conflict` for a `modified` target | Agent skills page Install / Update, `skill install` (D47) |
-| `skill.remove` | `{target?}` → the `skill.status` shape after the delete; removes only marker-managed files, `conflict` for a `modified` target | Agent skills page Remove, `skill remove` (D47) |
+| `skill.status` | `{}` → `{targets:[{target:"claude"\|"agents", path, state:"not_installed"\|"installed"\|"update_available"\|"modified"}]}` for the daemon's own environment; read-only | `skill install\|remove`; the Agents page with a core that has no `setup.status` (D47) |
+| `skill.install` | `{target?:"claude"\|"agents"}` (omitted = both) → the `skill.status` shape after the write; installs or updates; `conflict` for a `modified` target | `skill install`; as `skill.status` (D47) |
+| `skill.remove` | `{target?}` → the `skill.status` shape after the delete; removes only marker-managed files, `conflict` for a `modified` target | `skill remove`; as `skill.status` (D47) |
+| `setup.status` | `{}` → `{harnesses:[{harness, name, state, action?, note?, paths, outcome?, offer?}], answered, hooks_off}`: the skill and the session hook of each harness found in the daemon's own environment as one setup; read-only. Listed in `welcome.features` as `setup.status`, for all four | Agents page, the question and the bar (D47) |
+| `setup.install` | `{harnesses?:[key]}` (omitted = every incomplete one) → the `setup.status` shape afterwards, with the `outcome` of each harness it changed or tried; `harness_not_found` for one that is not here, `conflict` while a newer build's record is there | Set up, Update setup, Set up all |
+| `setup.remove` | `{harness}` → the `setup.status` shape afterwards | Remove |
+| `setup.answer` | `{answer:"choose"\|"not_now"}` → the `setup.status` shape; records that the user saw the offer | the question, the bar, opening the page |
+| `errors.list` | `{}` → `{errors:[…]}`, the core's kept errors. A core that keeps them lists the method in `welcome.features` | the app's list |
+| `errors.clear` | `{}` → `{cleared}`: empties `errors.json` and `app-errors.json` of the environment; clients get the event `errors {cleared:true}` (`{cleared:false}` after a new error) | the app's list, `zookeepr errors --clear` |
+| `errors.app` | `{errors:[…]}` → ok: the Windows app's errors, stored as `app-errors.json` of a WSL distro, each text cut to 300 characters and without control characters; `bad_request` from a connection that is no app | app |
 | `core.resume_all` | → ok, leaves safe mode, resumes every `Lost`/`Stopped{safe_mode}` terminal | app banner, `agent resume --all` |
 | `op.result` | `{op}` → final result or `pending` | CLI after a timeout |
 | `display.set` | `{fg, bg, cursor, palette, cell:[w,h], grid:[cols,rows]}` → ok | app on connect / theme / font change |
@@ -461,6 +470,9 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.new` / `terminal.list` / `terminal.send` / `terminal.read` / `terminal.close` | see CLI | CLI, app |
 | `terminal.attach` | `{id, cols, rows, owner}` → `{stream}` | app |
 | `terminal.update` | `{id, title?, order?, seen?}` → record | app (rename, reorder, seen) |
+| `agent.mark_unread` | `{id}` → ok; the agent's seen result is unseen again until its tab is left and entered (D39); `conflict` without a finished turn. A core that takes it lists it in `welcome.features` | app |
+| `agent.versions` | `{harnesses?}` → `{harnesses:[{harness, name, installed?, latest?, checked_ms?, state:"current"\|"newer"\|"unknown", updatable, manual?:{reason, command?}, updating?, running?:[{terminal, title}], warning?}], check}`: the installed harnesses; asks a publisher whose answer is a day old first. A core that takes it lists `agent.update` in `welcome.features` | Agents page, `agent update --check` |
+| `agent.update` | `{harnesses}` or `{all:true}` → `op`, then `{results:[{harness, name, outcome:"updated"\|"current"\|"manual"\|"refused"\|"failed", from?, to?, manual?, running?, error?, log?}]}`; one harness after the other ([Agent versions and updates](#agent-versions-and-updates)) | Agents page, `agent update` |
 | `terminal.resume` | `{id}` of an agent → record (`conflict` if running, `not_an_agent` for a shell or command) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
@@ -560,11 +572,11 @@ Scrollback 10,000 lines / 8 MiB per terminal in the daemon; kitty graphics off; 
 
 ### Layout
 
-Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal; on Windows the tab strip doubles as titlebar. No splits or right panel. Panel width and visibility are persisted; the rail remains when the panel collapses.
+Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal, or the settings page in its place (AC-CONFIG-07); on Windows the tab strip doubles as titlebar. No splits or right panel. Panel width and visibility are persisted; the rail remains when the panel collapses.
 
 ### Panel and rail (D26, D30b, D31)
 
-The panel search filters projects, groups and worktrees by name, alias or branch. Attention shows blocked and done-unseen agents, with click or Enter jumping to the target. PROJECTS is a keyboard-navigable virtualized tree: projects contain optional manual folders, one level deep, and worktrees. Rows show alias or name, status glyph, branch, dirty and ahead/behind information. Project and worktree order is user-controlled and persisted. AGENTS lists terminal agents across environments in stable order, including cached stopped-environment data, with urgency in Attention. The panel's right edge is a drag handle: width is clamped to 180–400 px, defaults to 220 px, is written to `ui.json` (`panel.width`) on drag end and restored at start; double-click on the handle resets it to 220. The panel sections are split the same way (user, 2026-12-14): the space between Attention and Projects and the hairline between Projects and Agents are drag handles (hit area the gap's centre line or the hairline ± 4 px, row-resize cursor, nothing drawn, not focus stops). Dragging sets that section's height cap, stored in `ui.json` (`panel.attention_height`, `panel.agents_height`, logical px, `null` = default) on drag end and restored at start; a section stays content-sized up to its cap. Defaults: Attention shows at most 2 rows plus a `+N` entry, Agents at most 40 % of the panel height. A section is never dragged below its header plus one row, and Projects never below its header plus 3 rows; when the window shrinks, Agents gives way first, then Attention, and the stored caps are kept for when there is room again. Double-click on a splitter, or the palette action "Reset panel sections", restores the defaults. A splitter exists only between two visible sections (Attention hidden when empty, Agents folded). The rail's selected-environment usage icons open detail popovers. The rail's settings button and the palette action "Agent skills" open the **Agent skills page** (D47): for the selected environment it lists the Claude Code target (`~/.claude/skills`) and the Codex / Pi / omp target (`~/.agents/skills`), shows each target's state from `skill.status` (Not installed / Installed / Update available / Modified by you) and offers Install, Update and Remove (`skill.install`, `skill.remove`); Modified targets offer no write action. A stopped WSL environment is listed dimmed with its actions disabled until it is started; the page never boots a distro. At short heights preserve accessible search and project navigation, and scroll the panel rather than hiding controls.
+The search row on top opens the search over all environments (D30b); the project filter, a line under the Projects header opened from its glyph or with `Ctrl+Shift+F`, filters projects, groups and worktrees by name, alias or branch. With the panel hidden the rail has the search on top. Attention shows blocked and done-unseen agents, with click or Enter jumping to the target. PROJECTS is a keyboard-navigable virtualized tree: projects contain optional manual folders, one level deep, and worktrees. Rows show alias or name, status glyph, branch, dirty and ahead/behind information. Project and worktree order is user-controlled and persisted. AGENTS lists terminal agents across environments in stable order, including cached stopped-environment data, with urgency in Attention. The panel's right edge is a drag handle: width is clamped to 180–400 px, defaults to 220 px, is written to `ui.json` (`panel.width`) on drag end and restored at start; double-click on the handle resets it to 220. The panel sections are split the same way (user, 2026-12-14): the space between Attention and Projects and the hairline between Projects and Agents are drag handles (hit area the gap's centre line or the hairline ± 4 px, row-resize cursor, nothing drawn, not focus stops). Dragging sets that section's height cap, stored in `ui.json` (`panel.attention_height`, `panel.agents_height`, logical px, `null` = default) on drag end and restored at start; a section stays content-sized up to its cap. Defaults: Attention shows at most 2 rows plus a `+N` entry, Agents at most 40 % of the panel height. A section is never dragged below its header plus one row, and Projects never below its header plus 3 rows; when the window shrinks, Agents gives way first, then Attention, and the stored caps are kept for when there is room again. Double-click on a splitter, or the palette action "Reset panel sections", restores the defaults. A splitter exists only between two visible sections (Attention hidden when empty, Agents folded). The rail's selected-environment usage icons open detail popovers. The rail's settings button and the palette action "Manage agents" open the **Agents page** (D47): per environment one row for each harness found there, with the one status and the one action of its setup ([Agent setup](#agent-setup-d47)), and `Set up all`. A stopped WSL environment has only the line that offers to start it; the page never boots a distro. Before the first answer the app asks `Set up your agents?`; what appears later is offered in a bar above the terminal. At short heights preserve accessible search and project navigation, and scroll the panel rather than hiding controls.
 
 ### Edit modal (D31; design notes R6)
 
@@ -578,19 +590,19 @@ Logo (D28a, chosen): **"On the terminal"** (`mockups/logo/zookeepr-mark.svg` wit
 
 ### Tab strip
 
-32 px, boxed option 02; on Windows also the custom titlebar: 46×32 caption buttons with GPUI window-control areas (Snap Layouts), drag in gaps (port of Herdr `titlebar.rs`); Linux requests SSD, CSD fallback draws buttons. Tab = harness icon (14 px Symbols NF span) · title (user rename > sanitized OSC title without spinner glyphs, ≤ 40 chars > harness/shell name) · status glyph · `✕` on hover/active. Width 88–200 px; overflow scrolls horizontally, keeping the active tab in view (Go to session reaches the rest). `+` (`Ctrl+Shift+T`) opens the new-tab chooser in the palette: Shell, Claude Code, Codex, omp, Pi, in that order, each with its quick-launch chord right-aligned; programs the environment's daemon does not report in `harnesses` (not on PATH) are not listed at all (user, 2026-12-14); the last-used kind is preselected, else Shell. **Quick launch** (user, 2026-12-14): `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp` and `tab.new_pi` (`Ctrl+Shift+1` … `Ctrl+Shift+5`, also palette actions "New shell tab", "New Claude Code tab" …) open that program in a new tab of the current worktree at once, focused, with no palette step; the chord is fixed per program, so hiding one never moves the others, and a chord for a hidden program opens the chooser instead. A new worktree opens with one shell tab; agents start from here. Reorder by drag or `tab.move_left/right`; order lives in the daemon. Close (`✕`, middle-click, `Ctrl+Shift+W`) kills the terminal; confirmation only for an agent in working/blocked or a shell with a foreground child (D12). Exit 0 closes the tab; non-zero keeps `[exited N] · Enter restart · Ctrl+Shift+W close`.
+32 px, boxed option 02; on Windows also the custom titlebar: 46×32 caption buttons with GPUI window-control areas (Snap Layouts), drag in gaps (port of Herdr `titlebar.rs`); Linux requests SSD, CSD fallback draws buttons. Tab = harness icon (14 px Symbols NF span) · title (user rename > sanitized OSC title without spinner glyphs, ≤ 40 chars > harness/shell name) · status glyph · `✕` on hover/active. Hovering a tab shows its whole title (≤ 200 chars, same cleaning) over `project › worktree`. Width 88–200 px; overflow scrolls horizontally, keeping the active tab in view (the search reaches the rest). `+` (`Ctrl+Shift+T`) opens the new-tab chooser in the palette: Shell, Claude Code, Codex, omp, Pi, in that order, each with its quick-launch chord right-aligned; programs the environment's daemon does not report in `harnesses` (not on PATH) are not listed at all (user, 2026-12-14); the last-used kind is preselected, else Shell. **Quick launch** (user, 2026-12-14): `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp` and `tab.new_pi` (`Ctrl+Shift+1` … `Ctrl+Shift+5`, also palette actions "New shell tab", "New Claude Code tab" …) open that program in a new tab of the current worktree at once, focused, with no palette step; the chord is fixed per program, so hiding one never moves the others, and a chord for a hidden program opens the chooser instead. A new worktree opens with one shell tab; agents start from here. Reorder by drag or `tab.move_left/right`; order lives in the daemon. Close (`✕`, middle-click, `Ctrl+Shift+W`) kills the terminal; confirmation only for an agent in working/blocked or a shell with a foreground child (D12). Exit 0 closes the tab; non-zero keeps `[exited N] · Enter restart · Ctrl+Shift+W close`.
 
 ### Palette and action registry (D29)
 
-`Ctrl+Shift+P`, 560 px, top-centred, with a black modal scrim: actions (with key hints), jump (`env › project › worktree › tab`, agents, attention items), prompts (new worktree source and name, add project with path completion via `fs.complete`, rename tab, confirmations, start stopped distro), new-tab chooser, usage details, reorder project/worktree, `Open config`, `Reload config`, `Open logs folder`, `Quit and stop all terminals`. Registry: `struct ActionDef { id: &'static str, title, keys: &'static [&'static str], ctx: Global|Terminal|List|Palette }`; ids equal CLI method names where a CLI verb exists (`worktree.create`, `agent.wait`, `usage.refresh`); keys rebindable or `"none"` in `[keys]`. Dispatch: palette → global → focused list → terminal; one root `on_key_down` matcher (avoid GPUI keymap pitfalls, Herdr G11).
+`Ctrl+Shift+P`, 560 px, top-centred, with a black modal scrim: actions (with key hints), jump (`env › project › worktree › tab`, agents, attention items), prompts (new worktree source and name, add project with path completion via `fs.complete`, rename tab, confirmations, start stopped distro), new-tab chooser, usage details, reorder project/worktree, `Open settings`, `Open config`, `Reload config`, `Open logs folder`, `Quit and stop all terminals`. Registry: `struct ActionDef { id: &'static str, title, keys: &'static [&'static str], ctx: Global|Terminal|List|Palette }`; ids equal CLI method names where a CLI verb exists (`worktree.create`, `agent.wait`, `usage.refresh`); keys rebindable or `"none"` in `[keys]`. Dispatch: palette → global → focused list → terminal; one root `on_key_down` matcher (avoid GPUI keymap pitfalls, Herdr G11).
 
-**Search views (D30b):** Go to project matches projects across environments; Go to session matches terminal and agent tabs across all environments by title, harness, worktree or agent status message. `Ctrl+Shift+F` focuses panel search; `Ctrl+Shift+O` opens Go to session. The palette and new-worktree flow expose new, local and remote branch sources and reuse existing checkouts.
+**Search (D30b):** one palette mode over all environments the rail shows. Nothing typed: the open tabs by recency. A query matches tabs by title, harness, worktree or agent status message, projects by name or alias, and worktrees by name, alias or branch; rows it names come before tabs found only by place or message, and tabs before projects and worktrees. `Ctrl+Shift+O` opens it; `Ctrl+Shift+F` opens the project filter. The palette and new-worktree flow expose new, local and remote branch sources and reuse existing checkouts.
 
 ### Keybindings
 
 This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, the zoom chords (`Ctrl+=`/`Ctrl++`, `Ctrl+-`, `Ctrl+0`) and `Ctrl+V` (paste) are global (D29 exceptions); never other bare `Ctrl+<key>`, `Alt+<letter>`, `Esc`, `Shift+Tab`, F-keys or `Ctrl+Shift+-` (= `Ctrl+_` undo). Every chord is rebindable or disabled (`"none"`) under `[keys]` (D29).
 
-**Known harness collisions.** Pi on native Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session shortcuts. Rebind the affected action under `[keys]`; that is the only fix. Claude's `Shift+Tab` and `Ctrl+_` undo, readline digit arguments and Codex/omp defaults are checked in M1/M3 manual tests. With legacy key encoding, `Ctrl+Shift+2` on US layouts is `Ctrl+@` (NUL, an Emacs set-mark key); quick launch takes it, so users who need it rebind `tab.new_claude`.
+**Known harness collisions.** Pi on native Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and search shortcuts. Rebind the affected action under `[keys]`; that is the only fix. Claude's `Shift+Tab` and `Ctrl+_` undo, readline digit arguments and Codex/omp defaults are checked in M1/M3 manual tests. With legacy key encoding, `Ctrl+Shift+2` on US layouts is `Ctrl+@` (NUL, an Emacs set-mark key); quick launch takes it, so users who need it rebind `tab.new_claude`.
 
 **Keyboard layouts.** GPUI reports the character a key types, drops Shift from a symbol and carries no physical key. The keymap matches each chord as follows; `[keys]` values follow the same rule, and labels keep the US names:
 - **Letters by character.** `Ctrl+Shift+Z` is the key labelled Z, also on German QWERTZ, where it sits at the US `Y`.
@@ -610,13 +622,14 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `worktree.next` / `worktree.prev` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | visible tree order; German `Ctrl+Shift++` / `Ctrl+Shift+Ü` |
 | `worktree.create` | `Ctrl+Shift+N` | palette prompt |
 | `project.add` | palette only | path prompt with completion |
-| `panel.search` | `Ctrl+Shift+F` | focus PROJECTS filter |
-| `session.goto` | `Ctrl+Shift+O` | Go to session across environments |
-| `project.goto` | palette only | Go to project |
+| `panel.search` | `Ctrl+Shift+F` | open the PROJECTS filter |
+| `session.goto` | `Ctrl+Shift+O` | search over all environments: tabs, projects, worktrees |
 | `sidebar.focus` / `agents.focus` | `Ctrl+Shift+E` / `Ctrl+Shift+A` | list keys: ↑↓ ←→ Enter Esc, `[`/`]` env, Delete remove |
 | `sidebar.toggle` | `Ctrl+Shift+B` | layout C |
 | `project.move_up` / `project.move_down`, `worktree.move_up` / `worktree.move_down` | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` in a focused list | persisted user order (D26) |
 | `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) | no right-click copy/paste; `Shift+Insert`/`Ctrl+Insert` follow the actions; `Ctrl+V` is a D29 exception (user, 2026-12-18) like Windows Terminal: `"edit.paste" = "none"` or `"Ctrl+Shift+V"` gives `^V` back to programs; a paste chord pastes text, else copied files (quoted, WSL paths translated), else the image as a file put on the terminal's core and its path pasted (`^V` with nothing pasteable or an older core); dropped files paste like copied ones; a middle click pastes when the program does not take the mouse (DECISIONS 2026-12-19) |
+| `scroll.page_up` / `scroll.page_down` / `scroll.top` / `scroll.bottom` | `Ctrl+Shift+PageUp` / `PageDown` / `Home` / `End` | the visible terminal's scrollback by a page (height less one line) or to an end; nothing is sent to the program. The alternate screen has no scrollback: its program gets plain `PageUp` / `PageDown` / `Ctrl+Home` / `Ctrl+End`. Rebind or `"none"` to give a program the chord itself |
+| `scroll.prompt_prev` / `scroll.prompt_next` | palette only | the previous / next OSC 133 prompt |
 | `zoom.in/out/reset` | `Ctrl+=` (also `Ctrl++`) / `Ctrl+-` / `Ctrl+0`; `Ctrl+wheel` over the terminal; palette | terminal font zoom, like Windows Terminal; D29 exception (user, 2026-12-14): global, rebindable, `"none"` gives `Ctrl+-` back to programs. Palette rows `Zoom: N %` (terminal) and `UI zoom: N %` (rail, panel and tab strip text) pick a step of 50–300 % (browser set); both levels persist in `ui.json` |
 
 ### Theme tokens
@@ -654,7 +667,7 @@ Embedded unmodified with `include_bytes!` and registered via `add_fonts` (D28): 
 
 | State | UI |
 |---|---|
-| Empty | panel shows `Projects` (no count), the `muted` line `No projects added.` and the text action `Add project…`, which opens the palette's add-project path prompt; no filter, Attention or Agents; the work column stays black (R16, user 2026-12-14) |
+| Empty | panel shows `Projects` (no count), the `muted` line `No projects added.` and the text action `Add project…`, which opens the palette's add-project path prompt; no search row, Attention or Agents; the work column stays black (R16, user 2026-12-14) |
 | Worktree without tabs | strip shows `+`; centre `New tab Ctrl+Shift+T` |
 | WSL distro stopped | rail icon dimmed; cached tree from `envs/wsl-<hash8>.json` uses accessible muted text, no git counts; notice `Ubuntu is stopped · Enter to start`. Nothing boots implicitly (D37, D42) |
 | Persistence degraded | segment tooltip and banner `⚠ terminals in Ubuntu won't survive closing WSL windows (no keepalive: interop unavailable)` (D7) |
@@ -708,6 +721,7 @@ pub struct TerminalRec {
     pub argv: Vec<String>, pub start_cwd: EnvPath, pub last_cwd: Option<EnvPath>,
     pub title_user: Option<String>, pub size: (u16, u16),
     pub state: TermState,                                  // Pending | Running | Backoff | Exited{code} | Lost | Stopped{reason}
+    pub quiet: bool, pub unread_hold: bool,               // `agent spawn --quiet`; a held "unread" mark (D39)
     pub status: AgentStatus, pub created_by: Creator,      // App | Cli{caller: Option<TermId>}
     pub pid_start: Option<(u32, u64)>,                     // the run's direct child pid + start time: duplicate check (Unix), and whose 7577 record resumes
     pub retry: Option<Retry>,                              // { failures, next_at_ms, eligible } (D41), persisted synchronously
@@ -793,13 +807,13 @@ flowchart LR
   E --> C["CLI agent wait and agent list"]
 ```
 
-- Source: **OSC 7501 only** (D38), parsed in the daemon; no hooks, no screen scraping, no process inspection. (The one exception is not status: a hand-typed agent's session for resume comes from a session hook the daemon installs, [Persistence](#persistence-and-auto-resume-d41).) libghostty answers `OSC 7501;?` because the callback is registered (needed by Claude and pi).
+- Source: **OSC 7501 only** (D38), parsed in the daemon; no hooks, no screen scraping, no process inspection. (The one exception is not status: a hand-typed agent's session for resume comes from the session hook of the agent's setup, [Persistence](#persistence-and-auto-resume-d41).) libghostty answers `OSC 7501;?` because the callback is registered (needed by Claude and pi).
 - Record: `AgentStatus { word: Option<Word /*idle|working|done|blocked|error*/>, kind: Option<Kind /*permission|question|auth*/>, app: Option<SmolStr>, msg: Option<String /*≤ 2 KiB, bidi/invisible chars stripped*/>, seq: u64, completion_gen: u32, completion: Option<Completion /*done|error|idle_after_working*/>, seen_gen: u32, last_reason: Option<Reason>, since_ms: u64 }`.
   - `seq` advances on every accepted report (change sequence).
   - `completion_gen` advances **only on an actual result** (D38): `done`; `error`; or `idle` after `working` for harnesses that never report `done` (a per-harness flag in the harness table). It does **not** advance on `working → blocked`, `blocked → working`, a repeated identical report, or `working → idle` from a harness that does report `done` (that is an **interruption**).
   - `last_reason` ∈ `done | error | interrupted | blocked | exited`, the reason of the latest turn-ending transition.
 - Lifetime (spec + D38): `working`/`blocked` cleared on process exit or OSC 133 A; `done`/`error` survive until seen; `state=clear` with no id clears root. An omp-only 133 exemption is added only if M3 testing shows omp's own prompt marks wipe `working`.
-- Display (D39): `working` → working; `blocked` → blocked; `error` with `completion_gen > seen_gen` → blocked (counted as blocked, drawn as the error glyph `✗` in the `error` colour; user, 2026-12-14); `done` (or `idle_after_working` for no-done harnesses) with `completion_gen > seen_gen` → done; everything else, including an interrupted run and a **seen** `done`/`error`, → idle (thin circle U+EBB5, D27); `None` → no badge (a worktree with no agent shows no glyph). Seen (`seen_gen = completion_gen`) is set by the daemon when `app.view` reports the tab visible in a focused window (or `terminal.update {seen}`), so CLI and app agree. There is no "Clear status" action (D39).
+- Display (D39): `working` → working; `blocked` → blocked; `error` with `completion_gen > seen_gen` → blocked (counted as blocked, drawn as the error glyph `✗` in the `error` colour; user, 2026-12-14); `done` (or `idle_after_working` for no-done harnesses) with `completion_gen > seen_gen` → done; everything else, including an interrupted run and a **seen** `done`/`error`, → idle (thin circle U+EBB5, D27); `None` → no badge (a worktree with no agent shows no glyph). Seen (`seen_gen = completion_gen`) is set by the daemon when `app.view` reports the tab visible in a focused window (or `terminal.update {seen}`), so CLI and app agree. The palette's `Mark as unread` (`agent.mark_unread`) puts `seen_gen` behind `completion_gen` again; a mark on the visible tab is held (the record's `unread_hold`) until an `app.view` no longer shows that tab, and a new turn ends it (user, 2026-12-22). There is no "Clear status" action (D39).
 - `agent wait --until turn-end` waits until `completion_gen` advances past its value at call time, **or** the agent becomes blocked, is interrupted, or exits, and returns `{reason}` (`done`, `error`, `interrupted`, `blocked`, `exited`) so a supervising agent can tell a permission prompt from a completed turn. `turn-end` is the only mode (D44). The daemon judges every status and record change published after the call, in order, so a transition already over when the waiter looks (a short blocked spell, an exit followed by a resume) still ends the wait, and an earlier interrupt or clear the record still names never does; a record waiting to be resumed (`pending`, `backoff`) has not exited. A waiter whose client disconnects is dropped. Tested with recorded real transitions for all four harnesses, incl. `working → blocked → working → done`, `blocked → done` after the blocked state was seen, cancellation, seen error and repeated identical reports.
 - 7501 `app` → harness for hand-typed agents: `claude-code`→claude, `codex`→codex, `pi`→pi, `omp`/`oh-my-pi`→omp; others shown as generic.
 
@@ -824,15 +838,30 @@ The table is code (`agent/harness.rs`), not config. Session ids are generated by
 
 Agents resume through the harness resume argv with the stored id (D41), with the statusline `--settings` re-applied (a hand-typed agent's resume inside its shell carries none). When a Claude Code transcript cannot be established, a dedicated agent starts fresh and a hand-typed agent leaves a shell. A spawned agent that exits 0 becomes a login shell in the same tab and cwd, with its status and session cleared. A nonzero exit retains the exited agent and its actions; an early failed resume still follows backoff (AC-STATE-16). A tab close or user stop ends it immediately. `agent resume <id>` (`terminal.resume`) and `agent resume --all` (`core.resume_all`) are the CLI forms of the Resume buttons. WSL after reboot: the app boots only distros whose cached snapshot had live agent terminals, plus the selected environment (D42).
 
-### Skill installation (D47)
+### Agent setup (D47)
 
-- **Nothing is written automatically**: not at daemon start, first run, settings change or harness launch. Files appear only through an explicit action: Install or Update on the Agent skills page (`skill.install`) or `zookeepr skill install [--target claude|agents]`; Remove is `skill.remove` or `zookeepr skill remove [--target …]`. Each acts on the daemon of the environment it was issued in (the page: the selected environment; the CLI: the caller's). The daemon writes the files for **its own** environment: a marker-managed stub at `~/.claude/skills/zookeepr/SKILL.md` (respecting `$CLAUDE_CONFIG_DIR/skills` when set; Claude Code target) and `~/.agents/skills/zookeepr/SKILL.md` (Codex / Pi / omp target) in that environment's home. With `ZOOKEEPR_HOME` set these roots resolve under the instance layout (`<h>/skills/{claude,agents}/…`, D52) and the real homes are never touched. `skill.status` classifies each target: `not_installed` (no file), `installed` (marker present, content equals the current stub), `update_available` (marker present, content equals an earlier shipped stub), `modified` (no marker, or marker with unrecognised content). Install writes a missing file or updates an `update_available` one (temp + rename; idempotent, an `installed` target is not rewritten); Remove deletes only marker-managed files that are not `modified` (idempotent on a missing file). A `modified` target is never overwritten or deleted and returns `conflict`; with both targets selected, each is processed independently (the other is still written or removed) and the call then returns `conflict`. A target whose directory cannot be written fails with `internal` (`hint` names the path) without affecting the other. `skill.status` never writes. Repos are never touched. WSL homes are handled by their own daemons, so nothing boots a distro: a stopped WSL environment cannot be managed until it is started.
+- **One setup per agent** (User decisions 2026-12-22): the skill, with which it can run zookeepr commands, and the session hook, with which one typed by hand comes back after a restart ([Persistence](#persistence-and-auto-resume-d41)). `agent/setup.rs` decides, pure, from the record, the harnesses found on the login shell's `PATH` and the state of both files, the one status (`not_installed`, `installed`, `update_available`: one part missing or of an earlier build, `modified`: the user edited the skill, `failed` with the reason) and the one action of each harness; `agent/setup/sys.rs` does the IO. A harness that is not found has no row.
+- **Nothing is written before the user agrees.** While no connected environment was ever answered for, the app asks `Set up your agents?` once, with `Set up all`, `Choose` (the Agents page) and `Not now`, for every environment connected then; never without a window and never over an open dialog, page or palette. What appears later is offered in a bar with the same answers. The choice is `setup.json` of each environment's state dir ([State files](#state-files)); an install of alpha 2 has none, so its hooks stay as they are and it is asked too.
+- **What is set up follows the build** at the core's start, both parts, and nothing else is written then; removed stays removed. An edited skill is never overwritten while its hook is still updated. Codex, Pi and omp read one skill, which goes with the last of them that is set up. `[resume] harness_hooks = false`: no hooks at all, the setup is the skill.
+- **Set up all** covers the environments whose core is connected, starts no distro, and ends with one line: what was set up, what was skipped and why, what failed and why.
+- **The skill alone** is `zookeepr skill install|remove [--target claude|agents]` (`skill.install`, `skill.remove`) on the caller's environment, and that choice holds too. The daemon writes the files for **its own** environment: a marker-managed stub at `~/.claude/skills/zookeepr/SKILL.md` (respecting `$CLAUDE_CONFIG_DIR/skills` when set; Claude Code target) and `~/.agents/skills/zookeepr/SKILL.md` (Codex / Pi / omp target) in that environment's home. With `ZOOKEEPR_HOME` set these roots resolve under the instance layout (`<h>/skills/{claude,agents}/…`, D52) and the real homes are never touched. `skill.status` classifies each target: `not_installed` (no file), `installed` (marker present, content equals the current stub), `update_available` (marker present, content equals an earlier shipped stub), `modified` (no marker, or marker with unrecognised content). Install writes a missing file or updates an `update_available` one (temp + rename; idempotent, an `installed` target is not rewritten); Remove deletes only marker-managed files that are not `modified` (idempotent on a missing file). A `modified` target is never overwritten or deleted and returns `conflict`; with both targets selected, each is processed independently (the other is still written or removed) and the call then returns `conflict`. A target whose directory cannot be written fails with `internal` (`hint` names the path) without affecting the other. `skill.status` never writes. Repos are never touched. WSL homes are handled by their own daemons, so nothing boots a distro: a stopped WSL environment cannot be managed until it is started.
 - Stub: name/description frontmatter (mentions worktrees, terminals, starting/checking agents, `ZOOKEEPR_TERMINAL_ID`), then: if `ZOOKEEPR_TERMINAL_ID` is unset, say you are not inside zookeepr; run `zookeepr skill` once and follow it; on `sandbox_denied`, re-run with escalated permissions.
 - `zookeepr skill` prints `agent/GUIDE.md` (`include_str!`, ~120 lines, version-matched): concepts, inspect-first commands, flows below, rules (no focus unless asked, never answer another agent's permission prompt, `agent wait` not sleep loops, close/remove only what you created, prompt via `--prompt`), error codes, WSL note (paths are in your own environment).
 
 ---
 
 ## Agent control CLI
+
+### Agent versions and updates
+
+`agent/update/` decides, `agent/update/sys.rs` does the IO, `ipc/agent_update.rs` connects both to the terminals (User decisions 2026-12-22).
+
+- **Installed:** the first `x.y.z[-pre]` that `<harness> --version` prints (10 s, no shell startup files). Ordered as semver, so a pre-release is older than its release. A version below the table's `min_version` carries a warning; `core.log` adds `zookeepr agent update <harness>`.
+- **Published:** `Spec::updates.source` picks a fixed address from the install (npm or not), its version and its channel setting. One `GET` through the usage transport (its host rules, 10 s, 256 KiB, no redirects, `User-Agent` only), at most daily per harness, kept in `agent-versions.json`; off with `[agents] check_updates = false` and in an isolated instance without `ZOOKEEPR_ALLOW_NETWORK=1`. Due answers are fetched by `agent.versions`, `agent.update` and, in the background, an `app.view` that shows the environment.
+- **Update:** the harness's gate is taken, then the running agents are read (a start holds the same gate until its terminal is listed, so neither slips past the other; a read of `--version` holds it too, and during an update the last one read is told). The updater runs as an agent launch does (login shell, its `PATH`), without a terminal's variables, a terminal or input, for at most 10 min, in a session (Unix) or Job Object (Windows) of its own that ends with it, with the core's stop too. Its last 8 lines are kept without escape sequences and secrets. Then the version is read again.
+- **Managed installs** (`install.rs`): Homebrew, Nix, Scoop, WinGet, Chocolatey, mise, asdf, Volta, npm under a system prefix, a distro package, or anything whose file or folder is not the user's own: text, never a run.
+- The updater is not run for a harness being started, and a start is refused while it runs; a due auto-resume is postponed by 1 s until the update is done.
+- **Agents page:** `conn/env/harnesses.rs` sends the requests, one update at a time per core; `vm/harness_versions.rs` keeps the answers and decides what a row says and offers (AC-PANEL-53 to 56).
 
 ### Conventions (D43, D44)
 
@@ -870,15 +899,18 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) | `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
 | `terminal read <t>` | `[--lines N=60, max 2000]` | `{terminal, cols, rows, alt_screen, cursor:[x,y], text}` from the daemon VT | `terminal_not_found` |
 | `terminal close <t>` | `[--force]` | `{closed}` (kills the process tree, removes the tab) | `busy` (agent working/blocked, needs `--force`) |
-| `agent spawn <harness>` | `[--worktree W \| --project P \| --cwd DIR] [--prompt TEXT \| --prompt-file F] [--title T] [--focus] [-- extra…]` | `{terminal:Terminal, harness, session_id?, prompt:"argv"\|"none", persistence}`; success = process started | `harness_not_found`, `prompt_too_long`, `prompt_unencodable` |
-| `agent list` | `[--project P \| --worktree W] [--state working\|blocked\|done\|idle]` | `[Agent {terminal, harness, app?, state, word?, kind?, msg?, since_ms, seq, completion_gen, seen_gen, last_reason?, seen, session_id?, project, worktree}]` | — |
+| `agent spawn <harness>` | `[--worktree W \| --project P \| --cwd DIR] [--prompt TEXT \| --prompt-file F] [--title T] [--focus] [--quiet] [-- extra…]` | `{terminal:Terminal, harness, session_id?, prompt:"argv"\|"none", persistence}`; success = process started; `--quiet`: no notification when its turn is done | `harness_not_found`, `prompt_too_long`, `prompt_unencodable` |
+| `agent list` | `[--project P \| --worktree W] [--state working\|blocked\|done\|idle]` | `[Agent {terminal, harness, app?, state, word?, kind?, msg?, since_ms, seq, completion_gen, seen_gen, last_reason?, seen, session_id?, quiet?, project, worktree}]` | — |
 | `agent send <t> <text>` | `[--no-enter] [--force]` | as `terminal send`; target must be an agent | + `not_an_agent` |
 | `agent output <t>` | `[--lines N]` | as `terminal read` | + `not_an_agent` |
 | `agent wait <t>…` | `--until turn-end` (the only mode) `[--timeout S=110]` (at most 600; a larger value is cut to it) | `{terminal, state, reason?:"done"\|"error"\|"interrupted"\|"blocked"\|"exited", msg?, completion_gen, timed_out}`; conditions per [Status](#status-pipeline-and-lifecycle); first match wins; 110 s stays under Claude's 2-min Bash default; `timed_out` is a check-in, not a failure | `terminal_not_found` |
-| `agent resume <t>` / `agent resume --all` | — | `<t>` → `terminal.resume` → `Terminal`; `--all` → `core.resume_all` → `{resumed:[t]}` (leaves safe mode) | `conflict` (running), `not_an_agent`, `worktree_not_found` |
+| `agent resume <t>` / `agent resume --all` | — | `<t>` → `terminal.resume` → `Terminal`; `--all` → `core.resume_all` → `{resumed:[t]}` (leaves safe mode) | `conflict` (running), `not_an_agent`, `worktree_not_found`, `busy` (its harness is being updated) |
+| `agent update` / `agent update --check [<harness>…]` | — | `agent.versions` | — |
+| `agent update <harness>…` / `agent update --all` | — | `agent.update`; when one was refused or failed, the error envelope also carries `result` | `busy` (an agent of it runs, or another update), `update_failed`, `timeout`, `harness_not_found` |
 | `notify <text>` | `[--title T]` | `{shown:bool}`; app attention row tagged with the caller; no app → false | — |
+| `errors` | `[--json] [--clear]` | plain text (not JSON): the kept errors of the environment's core and of the app, the latest first, each with the log lines around it. `--json` → `{errors:[{program, message, crash?, place?, count, first_ms, last_ms, build, system, log}]}`; `--clear` → `{cleared}`. Reads the state files, never starts a core; `--clear` goes through a running one | `internal` (a file cannot be read or written) |
 | `skill` | — | guide text (not JSON); never contacts the daemon | — |
-| `skill install` | `[--target claude\|agents]` | `skill.install` → `{targets:[{target, path, state}]}` for the caller's environment; both targets when omitted | `conflict` (target `modified`) |
+| `skill install` | `[--target claude\|agents]` | `skill.install` → `{targets:[{target, path, state}]}` for the caller's environment, the skill alone; both targets when omitted | `conflict` (target `modified`) |
 | `skill remove` | `[--target claude\|agents]` | `skill.remove` → `{targets:[{target, path, state}]}` | `conflict` (target `modified`) |
 | `core serve` | — | (daemon; internal) | — |
 | `core connect` | — | (stdio⇄socket pump; autostarts) | exit 3 |
@@ -887,11 +919,11 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `core restart` | `[--if-idle]` | `{restarted, terminals}` → `core.restart {if_idle}` via the management envelope, then autostarts the CLI's own build; terminals `Lost` and auto-resumed; `--if-idle` returns `busy` instead | `busy`; exit 3 if not running |
 | `core status` | — | running: as `status.core` with `running:true`; no daemon: **exactly** `{"ok":true,"result":{"running":false}}`, exit 0, never autostarts | — |
 
-Hidden internal: `zookeepr usage report-claude [--chain <b64 cmd>]`, the statusline reporter (D44, D48): reads stdin, forwards `rate_limits` to the daemon as `client:"reporter"`, prints the chained statusline. Not listed in `--help` or the skill guide.
+Hidden internal: `zookeepr usage report-claude [--chain <b64 cmd>]`, the statusline reporter (D44, D48): reads stdin, forwards `rate_limits` to the daemon as `client:"reporter"`, prints the chained statusline. Not listed in `--help` or the skill guide. `zookeepr agent hooks remove`, for the uninstallers: takes the whole agent setup of the instance, session hooks and unedited skills, and its record, and names what it changed or could not change.
 
 ### Error codes
 
-`bad_request`, `not_found` family (`project_not_found`, `worktree_not_found`, `group_not_found`, `terminal_not_found`, `not_in_worktree`, `not_in_project`), `ambiguous` (`hint` lists candidates), `conflict`, `busy`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo`, `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`, `locked_worktree`, `is_main_worktree`, `caller_inside`, `git_missing`, `git_too_old`, `git_failed` (stderr ≤ 4 KiB in `message`), `harness_not_found`, `prompt_too_long`, `prompt_unencodable`, `spawn_failed`, `input_overflow`, `usage_disabled`, `timeout` (with op id in `hint` for long operations), `proto_mismatch`, `breakaway_denied`, `internal`; client-side: `unavailable` (no daemon and autostart failed), `sandbox_denied` (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM` on connect inside a managed terminal, D43; exit 3; hint: re-run with escalated permissions).
+`bad_request`, `not_found` family (`project_not_found`, `worktree_not_found`, `group_not_found`, `terminal_not_found`, `not_in_worktree`, `not_in_project`), `ambiguous` (`hint` lists candidates), `conflict`, `busy`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo`, `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`, `locked_worktree`, `is_main_worktree`, `caller_inside`, `git_missing`, `git_too_old`, `git_failed` (stderr ≤ 4 KiB in `message`), `harness_not_found`, `prompt_too_long`, `prompt_unencodable`, `spawn_failed`, `input_overflow`, `usage_disabled`, `update_failed`, `timeout` (with op id in `hint` for long operations), `proto_mismatch`, `breakaway_denied`, `internal`; client-side: `unavailable` (no daemon and autostart failed), `sandbox_denied` (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM` on connect inside a managed terminal, D43; exit 3; hint: re-run with escalated permissions).
 
 ### Examples
 
@@ -964,7 +996,7 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 
 ### Display spec
 
-For each selected-environment account, show its provider icon and the percentage of its most constrained window. When space permits, show a short line such as `5h 42% · wk 18%` instead. Clicking opens a detail popover with every window, reset times, account, last update and ↻ reload. Warn at ≥ 80 %, critical at ≥ 90 %. Errors hide the value and explain the reason in the tooltip. Keep-through-error: 30 min, or 24 h for `rate_limited`/`stale_token`; `unavailable`/signed-out clears. Never substitute another environment's readings. Countdown updates run only while visible and focused (D49–D51).
+For each selected-environment account, show its provider icon and the percentage of its most constrained window. When space permits, show a short line such as `5h 42% · wk 18%` instead. Clicking a provider's icon opens a popover of that provider alone: account, every window with its reset time and a bar, last update and ↻ reload; another icon switches to it, the same one closes it. Warn at ≥ 80 %, critical at ≥ 90 %. Errors hide the value and explain the reason in the tooltip. Keep-through-error: 30 min, or 24 h for `rate_limited`/`stale_token`; `unavailable`/signed-out clears. Never substitute another environment's readings. Countdown updates run only while visible and focused (D49–D51).
 
 ### Data structs (`zookeepr-proto::usage`)
 
@@ -1002,8 +1034,8 @@ pub struct Reading {
 | Item | Linux native | WSL distro | Windows | `ZOOKEEPR_HOME=<h>` |
 |---|---|---|---|---|
 | `config.toml` (app) | `$XDG_CONFIG_HOME/zookeepr/` | — | `%APPDATA%\zookeepr\` | `<h>/config/` |
-| `ui.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
-| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `ui.json`, `app-errors.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `core.sock`, reporter stamps `sl-<terminal>` | `$ZOOKEEPR_SOCKET` › `$XDG_RUNTIME_DIR/zookeepr/` (owned by us, 0700, **not under `/mnt/wslg`**) › `$XDG_STATE_HOME/zookeepr/run/` (owner-checked 0700); a running core or PTY holder keeps the instance in the run dir it was started with (`core.json.run_dir`) | same rule; anything under `/mnt/wslg` is rejected even if owner/mode checks pass (D45) | `%LOCALAPPDATA%\zookeepr\run\` | `<h>/run/` |
 | versioned core | `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/` | `~/.local/share/zookeepr/core/<ver>-<hash8>/` + `bin/zookeepr` link (D54) | `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` | `<h>/core/` (WSL: `$HOME/.zookeepr-home/<hash8 of full Windows path>/core/`) |
 | skill stubs (D47) | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | same, distro home | `%USERPROFILE%\.claude\…`, `%USERPROFILE%\.agents\…` | `<h>/skills/{claude,agents}/` |
@@ -1017,7 +1049,8 @@ Sockets never on drvfs. The socket path must be **at most 106 encoded bytes plus
 ### `config.toml` (all keys, defaults shown)
 
 ```toml
-# Read by zookeepr-app; reloaded on window focus when mtime changes and via "Reload config".
+# Read by zookeepr-app; a save applies at once while a window is open (its folders are watched), else on the
+# next window focus, and via "Reload config".
 # Daemon-relevant keys are pushed to every core with core.settings (D9).
 
 [terminal]
@@ -1039,13 +1072,15 @@ hidden = []                        # env ids not shown; docker-desktop* always h
 [resume]
 enabled = true                     # D41
 max_parallel_agents = 2            # D41
-harness_hooks = true               # User decisions 2026-12-19: session hooks in Claude Code, Codex, omp, Pi
+harness_hooks = true               # User decisions 2026-12-19: false = no session hooks, whatever is set up
 
 [agents]
 codex_no_daemon = "auto"           # D40: "auto" probes `codex --help`; true | false
+check_updates = true               # User decisions 2026-12-22: ask the harnesses' publishers daily for their newest version
 
 [app]
 start_at_login = true              # D12: background tray client at login
+check_updates = true               # D55: ask GitHub for a newer zookeepr at the start and once a day
 
 [notify]
 os_toasts = true                   # D30, M3
@@ -1068,16 +1103,16 @@ reduce_motion = false              # D27: also honour OS reduced-motion setting
                                    # Pi on Linux: rebind "palette.open" and "session.goto" as needed
 
 [log]
-level = "info"                     # overridden by ZOOKEEPR_LOG
+level = "info"                     # app.log only; overridden by ZOOKEEPR_LOG
 ```
 
-Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a commented template once on first run and never rewrites the file.
+A wrong value falls back alone, to the one in force before; it and an unknown key show in a banner (AC-CONFIG-01, 02). Missing keys default (`#[serde(default)]`). A file that is unusable at the app's start sends nothing to the cores (AC-CONFIG-03). The app writes a commented template once on first run. After that only the settings page writes to the file, one key at a time, everything else in it kept to the byte (AC-CONFIG-08, 09).
 
 ### State shapes
 
 ```jsonc
 // workspace.json (per env, daemon-owned, D52)
-{ "version": 2, "env": "wsl:Ubuntu",
+{ "version": 3, "env": "wsl:Ubuntu",
   "projects": [ { "id": "p_9f0c11aa", "name": "app", "alias": "My app", "root": "/home/u/src/app", "kind": "git", "order": 0,
                   "groups": [ { "name": "Features" } ],
                   "worktrees": [ { "path": "/home/u/src/app.worktrees/login-fix", "alias": "Login rework", "group": "Features",
@@ -1098,7 +1133,7 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
   "run_dir": "/run/user/1000/zookeepr",
   "settings": { "shell": "auto", "scrollback_lines": 10000, "resume": { "enabled": true, "max_parallel_agents": 2 },
                 "shell_integration": true,
-                "agents": { "codex_no_daemon": "auto" },
+                "agents": { "codex_no_daemon": "auto", "check_updates": true },
                 "usage": { "claude": { "poll": true } } },
   "display": { "fg": "#d0d0d0", "bg": "#000000", "cursor": "#d0d0d0", "cell": [8, 17], "grid": [130, 48] } }
 
@@ -1109,7 +1144,8 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
   "selection": { "wsl:Ubuntu": { "project": "p_9f0c11aa", "worktree": "w_5d1c9a07",
                                  "tab_per_worktree": { "w_5d1c9a07": "t_7a01c3e2" } } },
   "collapsed_projects": ["p_1c2d3e4f"],
-  "zoom": 0, "terminal_zoom": 0, "last_new_tab_kind": "claude" }
+  "zoom": 0, "terminal_zoom": 0, "last_new_tab_kind": "claude",
+  "updates": { "offer": { "version": "0.4.1", "in_short": ["…"] }, "notified": "0.4.1", "seen": "0.4.0" } }
 ```
 
 `envs/wsl-<hash8>.json` (app): `{ "version": 1, "env": "wsl:Ubuntu", "name": "Ubuntu", "guid": "{…}", "saved_ms": …, "had_live_agents": true, "projects": […], "agents": […] }`.
@@ -1120,12 +1156,16 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 
 | File | Version | Written by → read by | An older build meets a newer file | A newer build meets an older file |
 |---|---|---|---|---|
-| `workspace.json` (+`.bak`) | 2 | core → core | the core refuses to start; both files untouched | the ladder (1 → 2) migrates it and publishes it, the old bytes in `.bak` |
+| `workspace.json` (+`.bak`) | 3 | core → core | the core refuses to start; both files untouched | the ladder (1 → 2 → 3) migrates it and publishes it, the old bytes in `.bak` |
 | `core.json` (+`.bak`) | 1 | core → next core | refuses to start on a higher version or unknown value; unknown top-level keys (another feature's) are carried over, and under `settings` and `display` a push replaces only what it changes: keys and words this build does not know stay, at any depth | ladder |
 | `usage.json` (+`.bak`) | 1 | core → next core | starts without readings and never writes the file | ladder |
+| `agent-versions.json` (+`.bak`) | 1 | core → next core | starts without answers, keeps new ones in memory and never writes the file | ladder |
+| `setup.json` | 1 | core → next core | the page shows the state and offers nothing; every change is refused (`conflict`), and the start writes nothing | ladder |
 | `resume/programs/<terminal>.json` | 1 (none: 1) | core → the same core, or one adopting the terminal | not read and not replaced: that run keeps its records in memory; the start sweep removes it once no record names the terminal | ladder |
-| `<default state dir>/hooks/<instance8>.json` | 1 (none: 1) | core → every instance of the user, of any build | counts as keeping every config dir while its `home` exists (every version keeps `home`); the same instance's older build does not write over it; that instance's own opt-out removes it | ladder |
+| `<default state dir>/hooks/<instance8>.json` | 1 (none: 1) | core → every instance of the user, of any build | counts as keeping every config dir while its `home` exists (every version keeps `home`); the same instance's older build does not write over it; that instance's own opt-out removes it, or keeps in it the dirs it could not change | ladder |
 | `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |
+| `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
+| `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
 | `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 
@@ -1137,18 +1177,18 @@ Other files zookeepr writes and reads back carry no state across builds, so they
 |---|---|
 | `resume/<terminal>-<nonce>.json` (launch file, 0600) | written by a core, read once and removed by the `__resume` helper of the same executable |
 | `core.lock`, `spawn.lock`, `app.lock`, `hooks/lock` | OS locks; the contents are not read |
-| `sl-<terminal>` stamps, `harness-hooks-noticed` | only their mtime or existence |
+| `sl-<terminal>` stamps | only their mtime |
 | `core/<ver>-<hash8>/` (the binary and shell-integration scripts), WSL `bin/zookeepr` | one directory per build; no build rewrites another's |
-| skill stubs (`SKILL.md`: `v1` marker and digest) | an unedited stub of another build reads as outdated; `skill install`, asked by the user, replaces it with the running build's; an edited one is never touched |
-| harness hook entries and `zookeepr-session.ts` | each build writes its own form at start; only our entry is replaced, the rest of the user's file is kept |
+| skill stubs (`SKILL.md`: `v1` marker and digest) | an unedited stub of another build reads as outdated; the start of a core whose user set it up, or an install, replaces it with the running build's; an edited one is never touched |
+| harness hook entries and `zookeepr-session.ts` | each build writes its own form at start where the agent is set up; only our entry is replaced, the rest of the user's file is kept |
 | `zookeepr-toast.png`, `zookeepr.desktop` / `zookeepr.run`, `HKCU` `Run` and `AppUserModelId` values | rewritten to the running build's |
-| `config.toml` | the user's; the app writes the template once and never rewrites it; unknown keys warn |
+| `config.toml` | the user's; the app writes the template once, then only the key changed on its settings page; unknown keys show in a banner |
 
 Logs and `files/` copies are written and never read back by zookeepr.
 
 ### Atomic writes (D53)
 
-Timing: lifecycle/resume-relevant writes are synchronous ([write discipline](#persistence-and-auto-resume-d41)); cosmetic changes are debounced 300–500 ms; `usage.json` 5 min; everything flushes on clean exit.
+Timing: lifecycle/resume-relevant writes are synchronous ([write discipline](#persistence-and-auto-resume-d41)); cosmetic changes are debounced 300–500 ms, but titles, statuses and activity in `envs/*.json` up to 60 s; `usage.json` 5 min; everything flushes on clean exit. The app writes `ui.json` and `envs/*.json` off its UI thread, each file by one writer at a time.
 
 Publication procedure (the canonical file always exists):
 

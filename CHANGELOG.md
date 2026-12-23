@@ -7,7 +7,69 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0-alpha.3] - 2026-12-23
+
+### In short
+
+- To update from alpha 2: quit zookeepr in the tray, run the install command again, then click "Restart core". Your terminals keep running.
+- From now on zookeepr tells you about new versions, and "Update now" installs them.
+- New settings page behind the gear, keyboard shortcuts included.
+- New Agents page: set up all your agents and update them in one place.
+- One search on top finds open tabs, projects and worktrees everywhere.
+- Errors now show in the app, and you can report them on GitHub. Nothing is sent by itself.
+
+### New
+
+- zookeepr looks once a day for newer versions of your installed agents; Settings, Agents turns it off.
+- The Agents page and `zookeepr agent update` show which of your agents have a newer version and update them with their own updaters.
+- `Set up all` sets up every agent in every running environment at once and says what it skipped and why.
+- Agents page: skill and session hook are one setup per agent, with one status and one button to set it up or remove it.
+- A mistake in config.toml shows in the window with its line; the other settings still apply.
+- A development build says DEV in its window title, panel and tray and has a white taskbar icon, unlike the installed app.
+- Errors are counted at the gear and listed, for agents with `zookeepr errors`, and can be reported on GitHub. Nothing is sent by itself.
+- Ctrl+Shift+PageUp, PageDown, Home and End scroll the terminal, full-screen agents included; the palette jumps between prompts.
+- Mark a finished agent as unread from the palette; it stays in Attention until you leave its tab and come back.
+- One search on top of the panel finds open tabs, projects and worktrees in every environment (Ctrl+Shift+O).
+- `agent spawn --quiet` starts a helper that notifies you only when it is blocked or fails.
+- A settings page behind the gear: every setting with its default and a reset; config.toml keeps your comments and order.
+- Change keyboard shortcuts in the settings by pressing them; a clash names the other action.
+- Hovering a tab shows its whole title and its project and worktree.
+- zookeepr tells you about a newer version and what is in it; "Update now" installs it, and your terminals keep running.
+- Clicking a provider's usage icon shows only that provider, with a progress bar for each limit.
+- A WSL distro you install or remove while zookeepr runs appears in or leaves the rail, without a restart.
+
+### Changed
+
+- zookeepr asks once before it adds anything to your agents, instead of adding session hooks on its own.
+- A saved change to config.toml applies at once, also while zookeepr has the focus.
+- With the panel hidden and no project yet, the window offers "Add project…" instead of staying black.
+- The project filter now sits at the Projects header; click its icon or press Ctrl+Shift+F.
+- A line in the rail separates the usage from the buttons below it.
+- Release notes start with a short summary and use one line per change.
+
+### Fixed
+
+- The log level in config.toml now works for the app's log.
+- Windows PowerShell works fully in zookeepr when zookeepr was started from PowerShell 7.
+- The button that shows the panel again no longer goes missing when there is no project.
+- While agents work, zookeepr no longer redraws or saves for changes you can't see, and typed characters show a frame sooner on Linux.
+- Uninstalling also removes the session hook from your own Codex folder when the terminal names another one.
+- Minimize, maximize and close no longer show a tooltip over the Windows snap layouts.
+- On Windows, a change on the screen no longer sometimes shows one screen refresh late.
+- On Windows, "Restart core" no longer fails now and then with "An invalid argument was supplied".
+- A WSL distro still in its first-run setup is no longer connected when zookeepr starts.
+
 ## [0.1.0-alpha.2] - 2026-12-22
+
+### In short
+
+- First public version, for Windows with WSL and for Linux.
+- Run Claude Code, Codex, omp and Pi side by side, sorted by project and git worktree, and see which one needs you.
+- Close the window or update zookeepr: your terminals keep running.
+- After a reboot, your agents come back in the same conversation.
+- See your Claude, Codex and Copilot limits.
+
+### Details
 
 First public alpha for Windows x64 (with WSL) and Linux x86_64. zookeepr groups Claude Code, Codex, omp
 and Pi by project and git worktree, shows which agents need input, and keeps terminals running across core updates.

@@ -628,6 +628,44 @@ pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
 mod tests {
     use super::*;
 
+    /// Whatever moment of a core's coming and going a connect meets, a launcher may start or wait for one.
+    #[test]
+    fn a_connect_while_a_listener_comes_and_goes_reads_as_no_core() {
+        use crate::ipc::launch::policy::{Failure, classify};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        /// A full queue: the callers here are never accepted, so it says that a listener is there.
+        const WSAENOBUFS: i32 = 10055;
+        let path = std::env::temp_dir().join(format!("zk-bind-{}.sock", std::process::id()));
+        let done = AtomicBool::new(false);
+        let odd = std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut odd = Vec::new();
+                        while !done.load(Ordering::Acquire) {
+                            if let Err(err) = sys_connect(&path)
+                                && classify(&err) == Failure::Other
+                                && err.raw_os_error() != Some(WSAENOBUFS)
+                            {
+                                odd.push(err.to_string());
+                            }
+                        }
+                        odd
+                    })
+                })
+                .collect();
+            for _ in 0..500 {
+                drop(Listener::bind(&path));
+                let _ = std::fs::remove_file(&path);
+            }
+            done.store(true, Ordering::Release);
+            let all = callers.into_iter().flat_map(|caller| caller.join().unwrap());
+            all.collect::<std::collections::BTreeSet<_>>()
+        });
+        assert!(odd.is_empty(), "{odd:?}");
+    }
+
     #[test]
     fn daemon_env_block_carries_the_session_essentials() {
         // The block an autostarted daemon gets: this process's environment plus the instance overrides.

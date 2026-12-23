@@ -1,8 +1,10 @@
 //! The template and the defaults: the template parses to the defaults, documents every setting, and the sections
 //! are the top-level keys.
 
-use zookeepr_app::vm::config::{CodexNoDaemon, Config, Section, TEMPLATE, parse};
+use zookeepr_app::vm::config::{CodexNoDaemon, Config, Section, TEMPLATE, keys};
 use zookeepr_app::vm::metrics::TerminalFont;
+
+use super::parse;
 
 /// Dotted paths of every non-table value, skipping the free-form `[keys]` table.
 fn leaves(table: &toml::Table, prefix: &str, out: &mut Vec<String>) {
@@ -59,6 +61,26 @@ fn template_with_every_setting_uncommented_is_the_defaults_and_covers_every_key(
     assert_eq!(in_template, in_defaults);
 }
 
+/// Every key has the values it takes: a new one without an entry is accepted whatever it holds, and is no setting of
+/// the page.
+#[test]
+fn every_key_has_its_entry() {
+    let mut in_defaults = Vec::new();
+    let defaults = toml::Table::try_from(Config::default()).expect("serialise defaults");
+    leaves(&defaults, "", &mut in_defaults);
+    in_defaults.sort();
+    let mut listed: Vec<&str> = keys::SETTINGS.iter().map(|s| s.path).collect();
+    listed.sort();
+    assert_eq!(listed, in_defaults);
+    for setting in keys::SETTINGS {
+        let value = setting
+            .path
+            .split('.')
+            .fold(toml::Value::Table(defaults.clone()), |value, name| value[name].clone());
+        assert_eq!(setting.kind.wrong(Some(&value)), None, "{}'s default", setting.path);
+    }
+}
+
 #[test]
 fn template_has_every_section_header_and_comments_the_settings() {
     for s in Section::ALL {
@@ -78,7 +100,7 @@ fn template_has_every_section_header_and_comments_the_settings() {
 #[test]
 fn defaults_match_plan_sketch() {
     let c = Config::default();
-    assert!(c.app.start_at_login);
+    assert!(c.app.start_at_login && c.app.check_updates);
     assert_eq!(
         (
             c.terminal.font_size,
@@ -96,6 +118,7 @@ fn defaults_match_plan_sketch() {
     assert_eq!(c.resume.max_parallel_agents, 2);
     assert!(c.resume.harness_hooks);
     assert_eq!(c.agents.codex_no_daemon, CodexNoDaemon::Auto);
+    assert!(c.agents.check_updates);
     assert!(c.notify.os_toasts);
     assert!(!c.usage.show_remaining);
     assert!(c.usage.claude.enabled && c.usage.claude.poll && c.usage.claude.statusline);

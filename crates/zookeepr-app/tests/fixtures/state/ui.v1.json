@@ -33,5 +33,15 @@
       }
     }
   },
-  "last_new_tab_kind": "claude"
+  "last_new_tab_kind": "claude",
+  "updates": {
+    "offer": {
+      "version": "0.1.0-alpha.4",
+      "in_short": [
+        "Tabs keep their order."
+      ]
+    },
+    "notified": "0.1.0-alpha.4",
+    "seen": "0.1.0-alpha.3"
+  }
 }

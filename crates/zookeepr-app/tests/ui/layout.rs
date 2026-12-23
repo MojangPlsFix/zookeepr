@@ -258,11 +258,13 @@ fn ac_rail_21_collapsed_panel_keeps_the_usage_buttons() {
                     "{id} moved with the panel collapsed"
                 );
             }
-            // The values and tones are the same pixels: the whole rail column is unchanged.
+            // The values and tones are the same pixels: the rail is unchanged from the usage group down.
             if let (Some(a), Some(b)) = (&open.image, &collapsed.image) {
                 let width = ((metric("rail", "width") + 1.0) * open.scale) as u32;
-                let column =
-                    |image: &image::RgbaImage| image::imageops::crop_imm(image, 0, 0, width, image.height()).to_image();
+                let top = (open.bounds_of("rail.usage:claude").y * open.scale) as u32;
+                let column = |image: &image::RgbaImage| {
+                    image::imageops::crop_imm(image, 0, top, width, image.height() - top).to_image()
+                };
                 assert!(
                     column(a) == column(b),
                     "the rail's pixels changed with the panel collapsed"
@@ -334,6 +336,45 @@ fn open_persisted(dir: &Path) -> (Driver, Source) {
 fn saved(dir: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(dir.join("ui.json")).expect("ui.json written");
     serde_json::from_str(&text).expect("ui.json is JSON")
+}
+
+/// The way back stands in the strip also while there is no worktree to name beside it.
+#[test]
+fn ac_panel_29_the_panel_comes_back_without_a_project() {
+    case(
+        "ac_panel_29_the_panel_comes_back_without_a_project",
+        Some("AC-PANEL-29"),
+        "f3-empty",
+        "interact, layout",
+        || {
+            let mut driver = Scenario::new("f3-empty").open();
+            driver.click("panel.head.hide");
+            let shot = driver.capture();
+            shot.assert_absent("panel");
+            shot.assert_inside("tabs.show_panel", "tabs.worktree");
+            let (label, tool) = (shot.bounds_of("tabs.worktree"), shot.bounds_of("tabs.show_panel"));
+            let around =
+                metric("strip", "collapsed_label_padding_left") + metric("strip", "collapsed_label_padding_right");
+            assert_eq!(label.w, tool.w + around + 1.0, "no gap for a name");
+            // The work column has the panel's way to a first project meanwhile.
+            shot.assert_inside("term.empty", "term");
+            driver.click("term.add_project");
+            let root = crate::tree::root_of(&mut driver);
+            assert!(driver.cx.update(|cx| root.read(cx).palette().is_some()));
+            driver.keys("escape");
+            driver.click("tabs.show_panel");
+            let shot = driver.capture();
+            assert!(shot.has_id("panel") && shot.has_id("panel.tree.add_project"));
+            shot.assert_absent("term.add_project");
+            drop(driver);
+
+            // Too narrow for the panel there is no tool, so nothing stands before the tabs.
+            let mut narrow = Scenario::new("f3-empty").size(420.0, 400.0).open();
+            let shot = narrow.capture();
+            shot.assert_absent("tabs.worktree");
+            shot.assert_inside("term.add_project", "term");
+        },
+    );
 }
 
 #[test]

@@ -393,7 +393,7 @@ impl Tree {
         true
     }
 
-    /// Makes the first worktree of project `id` (in tree order) current (`focus_requested`, Go to project); false
+    /// Makes the first worktree of project `id` (in tree order) current (`focus_requested`, the search); false
     /// when the project has no worktree or that one already is current.
     pub fn select_project(&mut self, id: &str) -> bool {
         let first = self.ordered().into_iter().find(|w| w.project.as_str() == id);

@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Bounds, Global, GraphicalEnvironment, SharedString, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    App, Bounds, Global, GraphicalEnvironment, WindowBackgroundAppearance, WindowBounds, WindowOptions,
     WindowingRequest, point, px, size,
 };
 use zookeepr_proto::layout::{self, ENV_KEYS, Platform};
@@ -45,9 +45,11 @@ use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
 use crate::vm::close::TrayHost;
 use crate::vm::config::{
-    Config, ConfigDiff, ConfigError, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Reload, Section, Stamp, StdFs,
-    Trigger,
+    ChangeError, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Edit, Problem, Reload, Section,
+    Stamp, StdFs, Trigger,
 };
+use crate::vm::dev_mark::DevMark;
+use crate::vm::distro_list::{Changes, DistroList, Registered};
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
@@ -167,6 +169,13 @@ pub fn config_paths() -> Result<ConfigPaths, String> {
     Ok(ConfigPaths::new(&config, &state))
 }
 
+/// Starts keeping this process's errors beside its log in `state`.
+pub fn keep_errors(state: &Path) -> crate::errors::KeepLayer {
+    let config = config_paths().ok();
+    let config = config.as_ref().and_then(|paths| paths.file().parent());
+    crate::errors::start(state, config.unwrap_or(Path::new("")), || Box::new(StdUiFs))
+}
+
 fn unix_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -176,7 +185,7 @@ pub fn load_ui_state(state_dir: &Path) -> (UiState, UiStore, Source) {
     let mut store = UiStore::new(Box::new(StdUiFs), state_dir, std::process::id());
     let loaded = store.load(unix_secs());
     for problem in &loaded.problems {
-        eprintln!("zookeepr-app: ERROR {problem}");
+        tracing::error!(problem, "the window state was not loaded whole");
     }
     (loaded.state, store, loaded.source)
 }
@@ -255,22 +264,22 @@ pub fn login_location() -> Option<Location> {
 /// Makes the login registration follow `want` for the running executable; problems are logged.
 pub fn reconcile_login(want: bool) {
     let Some(at) = login_location() else {
-        eprintln!("zookeepr-app: ERROR start at login: no HOME to place the autostart entry in");
+        tracing::error!("start at login: no HOME to place the autostart entry in");
         return;
     };
     let exe = match std::env::current_exe().map(|p| p.into_os_string().into_string()) {
         Ok(Ok(exe)) => exe,
         _ => {
-            eprintln!("zookeepr-app: ERROR start at login: the executable path is not valid Unicode");
+            tracing::error!("start at login: the executable path is not valid Unicode");
             return;
         }
     };
     match autostart::reconcile(&mut LoginStore, OS, &at, want, &exe) {
         Ok(Step::Foreign) => {
-            eprintln!("zookeepr-app: WARN start at login: {at:?} is not zookeepr's own entry; left unchanged")
+            tracing::warn!("start at login: {at:?} is not zookeepr's own entry; left unchanged")
         }
         Ok(_) => {}
-        Err(e) => eprintln!("zookeepr-app: ERROR start at login ({at:?}): {e}"),
+        Err(error) => tracing::error!(%error, ?at, "start at login could not be set"),
     }
 }
 
@@ -281,23 +290,26 @@ pub type OnApplied = Box<dyn FnMut(&Config, &ConfigDiff)>;
 
 /// `config.toml` and the WSL distros for the life of the app, as a gpui [`Global`] (set by [`TrayApp::start`]
 /// from [`tray::Launch::config`], so it exists before the root view is created). The distros come from M1.W1
-/// discovery at start, run outside the UI (`wsl::discover_app`, D37): this module never runs `wsl.exe`.
+/// discovery at start (`wsl::discover_app`, D37) and from the registry readings while the app runs
+/// (`wsl::watch_app`): this module never runs `wsl.exe`.
 ///
 /// API for the views (read it with `cx.global::<AppConfig>()` or [`AppConfig::get`]):
 /// - [`AppConfig::config`]: the settings in force. They change only through [`AppConfig::reload`].
+/// - [`AppConfig::problems`]: what is wrong with the file, for the banner; also logged.
 /// - [`AppConfig::keymap`]: the keymap from `[keys]` over the defaults (`Keymap::from_config`), given the
-///   registry's action ids; bad entries are logged and skipped.
-/// - [`AppConfig::distros`]: every registered WSL distro discovery reported at start (`docker-desktop*` already
-///   removed, `[environments] hidden` NOT applied), with its state (`Connected` when running, else `Stopped`):
-///   the `RailInput::distros` input, alongside [`AppConfig::hidden`] for `RailInput::hidden`.
+///   registry's action ids.
+/// - [`AppConfig::distros`]: every registered WSL distro (`docker-desktop*` already removed,
+///   `[environments] hidden` NOT applied), with its state (`Connected` when running, else `Stopped`): the
+///   `RailInput::distros` input, alongside [`AppConfig::hidden`] for `RailInput::hidden`.
 ///   [`AppConfig::visible_distros`] applies `hidden`.
 /// - [`AppConfig::environments`]: the environments to connect to: native first, then the visible distros
 ///   (no launch until their core is deployed, M1.W2).
-/// - [`AppConfig::settings_for`]: the `core.settings` for one environment id (its `[shell]` entry by OS).
+/// - [`AppConfig::settings_for`]: the `core.settings` for one environment id (its `[shell]` entry by OS); none
+///   while the file was unusable since the app's start, so the cores keep theirs.
 /// - [`AppConfig::config_path`]: the file for `config.open` (recreated from the template when deleted);
 ///   [`AppConfig::logs_dir`]: the folder for "Open logs folder".
-/// - [`AppConfig::reload`]: `config.reload` ([`Trigger::Action`]) and the window-focus check
-///   ([`Trigger::Focus`]). Warnings and errors are logged. It returns true when new settings are in force: the
+/// - [`AppConfig::reload`]: `config.reload` ([`Trigger::Action`]), the window-focus check ([`Trigger::Focus`]) and
+///   a change in the file's folder ([`Trigger::Change`]). It returns true when new settings are in force: the
 ///   caller then pushes `core.settings` once to every core with `RootView::push_settings`. An unusable file keeps
 ///   the previous settings and returns false.
 /// - [`AppConfig::generation`]: bumped by every applied reload. Observers registered with
@@ -305,8 +317,8 @@ pub type OnApplied = Box<dyn FnMut(&Config, &ConfigDiff)>;
 ///   generation to rebuild the keymap and the rail only after a real reload.
 pub struct AppConfig {
     loader: ConfigLoader<Box<dyn ConfigFs>>,
-    /// Discovery's list at start: `docker-desktop*` removed, `hidden` kept so a reload can change it.
-    distros: Vec<Distro>,
+    /// `docker-desktop*` removed, `hidden` kept so a reload can change it.
+    distros: DistroList,
     generation: u64,
     on_applied: Option<OnApplied>,
     /// How a distro's core is launched ([`wsl_launch`]; a test names its stand-in).
@@ -322,13 +334,15 @@ impl Global for AppConfig {}
 
 impl AppConfig {
     /// Loads `config.toml` (writing the template on first run) through `fs` and keeps the discovered `distros`.
-    /// Warnings and a failed load (defaults in force) are logged.
-    pub fn new(fs: Box<dyn ConfigFs>, paths: ConfigPaths, distros: Vec<Distro>) -> AppConfig {
-        let (loader, reload) = ConfigLoader::start(fs, paths);
-        log_reload(&reload);
+    pub fn new(fs: Box<dyn ConfigFs>, paths: ConfigPaths, distros: impl Into<DistroList>) -> AppConfig {
+        let (loader, _, template_error) = ConfigLoader::start(fs, paths, crate::ui::actions::ids().collect());
+        if let Some(e) = template_error {
+            tracing::warn!("config.toml: could not write the default template: {e}");
+        }
+        log_problems(loader.problems());
         AppConfig {
             loader,
-            distros,
+            distros: distros.into(),
             generation: 0,
             on_applied: None,
             distro_launch: Box::new(wsl_launch),
@@ -338,7 +352,7 @@ impl AppConfig {
 
     /// This process's config: the layout's `config.toml` on disk. Without a config dir the defaults are in
     /// force and `config.open` reports why.
-    pub fn load(distros: Vec<Distro>) -> AppConfig {
+    pub fn load(distros: impl Into<DistroList>) -> AppConfig {
         match config_paths() {
             Ok(paths) => AppConfig::new(Box::new(StdFs), paths, distros),
             Err(e) => {
@@ -388,6 +402,16 @@ impl AppConfig {
         self.loader.config()
     }
 
+    /// What is wrong with the file as last read, in file order.
+    pub fn problems(&self) -> &[Problem] {
+        self.loader.problems()
+    }
+
+    /// The config file and the logs folder.
+    pub fn paths(&self) -> &ConfigPaths {
+        self.loader.paths()
+    }
+
     /// How many reloads have put new settings in force since start.
     pub fn generation(&self) -> u64 {
         self.generation
@@ -395,24 +419,29 @@ impl AppConfig {
 
     /// `[keys]` over the default bindings; `known` is every action id of the registry.
     pub fn keymap(&self, known: impl IntoIterator<Item = &'static str>) -> Keymap {
-        let (keymap, warnings) = Keymap::from_config(&self.config().keys, known);
-        for warning in warnings {
-            tracing::warn!("config.toml [keys]: {warning:?}");
-        }
-        keymap
+        // What it warns about is among the problems of the load.
+        Keymap::from_config(&self.config().keys, known).0
     }
 
     /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start, or as a
     /// later running-state query found it ([`AppConfig::set_distro_state`]).
     pub fn distros(&self) -> &[Distro] {
-        &self.distros
+        self.distros.distros()
     }
 
     /// Records that distro `name` was found in `state` (its bridge ended and it no longer runs).
     pub fn set_distro_state(&mut self, name: &str, state: crate::vm::rail::EnvState) {
-        if let Some(d) = self.distros.iter_mut().find(|d| d.name == name) {
-            d.state = state;
-        }
+        self.distros.set_state(name, state);
+    }
+
+    /// Takes over the registrations as the watcher read them ([`DistroList::register`]).
+    pub fn register_distros(&mut self, now: &[Registered]) -> Changes {
+        self.distros.register(now)
+    }
+
+    /// Whether distro `name` is in its first-run setup, when it is neither asked whether it runs nor connected.
+    pub fn setting_up(&self, name: &str) -> bool {
+        self.distros.setting_up(name)
     }
 
     /// `[environments] hidden`: environment ids (`wsl:Arch`).
@@ -423,7 +452,7 @@ impl AppConfig {
     /// The distros shown: [`AppConfig::distros`] without the hidden ones (AC-RAIL-22).
     pub fn visible_distros(&self) -> Vec<Distro> {
         let environments = &self.config().environments;
-        self.distros
+        self.distros()
             .iter()
             .filter(|d| !environments.is_hidden(&wsl_env_id(&d.name)))
             .cloned()
@@ -436,57 +465,91 @@ impl AppConfig {
     }
 
     /// `core.settings` for environment `env_id`: the native core uses this OS's `[shell]` entry, a distro `unix`.
-    pub fn settings_for(&self, env_id: &str) -> Settings {
+    /// `None` from a start with an unusable file until it is fixed (AC-CONFIG-03).
+    pub fn settings_for(&self, env_id: &str) -> Option<Settings> {
         let os = match NativeOs::CURRENT {
             NativeOs::Windows if env_id == NATIVE_ID => CoreOs::Windows,
             _ => CoreOs::Unix,
         };
-        self.config().core_settings(os)
+        self.loader.usable().then(|| self.config().core_settings(os))
     }
 
     /// `config.open`: the file to hand to the opener, recreated from the template when it was deleted.
-    pub fn config_path(&self) -> Result<PathBuf, ConfigError> {
+    pub fn config_path(&self) -> Result<PathBuf, String> {
         self.loader.open_config_path()
     }
 
     /// "Open logs folder": the folder to hand to the opener.
     pub fn logs_dir(&self) -> &Path {
-        self.loader.logs_dir()
+        self.loader.paths().logs_dir()
     }
 
-    /// Checks `config.toml` for `trigger` (logging warnings and errors); true when new settings are in force,
+    /// Checks `config.toml` for `trigger` (logging its problems); true when new settings are in force,
     /// and the caller pushes `core.settings` once to every core.
     pub fn reload(cx: &mut App, trigger: Trigger) -> bool {
         cx.global_mut::<AppConfig>().check(trigger)
     }
 
+    /// The settings page's change of the key at `path` ([`ConfigLoader::change`]), in force at once like an edit by
+    /// hand. True when new settings are in force, as from [`AppConfig::reload`]: also when nothing was written, since
+    /// what stopped it may be an edit from outside.
+    pub fn change(
+        cx: &mut App,
+        path: &str,
+        edit: impl Fn(&Config) -> Result<Edit, String>,
+    ) -> (bool, Result<(), ChangeError>) {
+        let config = cx.global_mut::<AppConfig>();
+        let result = config.loader.change(path, edit);
+        let applied = config.check(if result == Ok(true) {
+            Trigger::Action
+        } else {
+            Trigger::Focus
+        });
+        (applied, result.map(|_| ()))
+    }
+
+    /// The file as last read, for the settings page.
+    pub fn loader(&self) -> &ConfigLoader<Box<dyn ConfigFs>> {
+        &self.loader
+    }
+
     fn check(&mut self, trigger: Trigger) -> bool {
-        let reload = match trigger {
-            Trigger::Focus => self.loader.on_focus(),
-            Trigger::Action => self.loader.reload(),
-        };
-        log_reload(&reload);
-        let Reload::Applied(applied) = reload else {
+        let reload = self.loader.check(trigger);
+        if reload == Reload::Skipped {
+            return false;
+        }
+        log_problems(self.loader.problems());
+        let Reload::Applied(diff) = reload else {
             return false;
         };
         self.generation += 1;
         if let Some(hook) = self.on_applied.as_mut() {
-            hook(self.loader.config(), &applied.diff);
+            hook(self.loader.config(), &diff);
         }
         true
     }
+
+    /// Makes the login registration and the app's log follow the config, now and after every reload. A file that is
+    /// unusable at the app's start leaves both as they are until it is fixed (AC-CONFIG-03).
+    pub fn follow(&mut self) {
+        let follow = |config: &Config, diff: &ConfigDiff| {
+            if diff.contains(Section::App) {
+                reconcile_login(config.app.start_at_login);
+            }
+            if diff.contains(Section::Log) {
+                crate::applog::set_level(&config.log.level);
+            }
+        };
+        if self.loader.usable() {
+            follow(self.loader.config(), &ConfigDiff::all());
+        }
+        self.set_on_applied(Box::new(follow));
+    }
 }
 
-/// Logs a load's warnings, or why the previous settings stay in force.
-fn log_reload(reload: &Reload) {
-    match reload {
-        Reload::Skipped => {}
-        Reload::Applied(applied) => {
-            for warning in &applied.warnings {
-                tracing::warn!("{warning}");
-            }
-        }
-        Reload::Failed(e) => tracing::error!("{e}; the previous settings stay in force"),
+fn log_problems(problems: &[Problem]) {
+    for problem in problems {
+        tracing::warn!("{problem}");
     }
 }
 
@@ -494,7 +557,7 @@ fn log_reload(reload: &Reload) {
 struct NoConfigDir(String);
 
 impl ConfigFs for NoConfigDir {
-    fn mtime(&self, _: &Path) -> io::Result<Stamp> {
+    fn stamp(&self, _: &Path) -> io::Result<Stamp> {
         Ok(None)
     }
 
@@ -505,6 +568,18 @@ impl ConfigFs for NoConfigDir {
     fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
         Err(io::Error::other(format!("no config dir: {}", self.0)))
     }
+
+    fn replace(&self, path: &Path, _: &Stamp, contents: &str) -> io::Result<bool> {
+        self.create_new(path, contents).map(|()| true)
+    }
+}
+
+impl Global for DevMark {}
+
+/// The app's [`DevMark`]: set by [`run`] from the instance layout; unmarked where nothing set it (tests, the e2e
+/// app), whatever their `ZOOKEEPR_HOME`.
+pub fn dev_mark(cx: &App) -> DevMark {
+    cx.try_global::<DevMark>().copied().unwrap_or_default()
 }
 
 /// Keeps the app's [`TrayApp`] alive for the life of the process.
@@ -540,7 +615,9 @@ pub fn window_options(ui: &UiState, cx: &App) -> WindowOptions {
     };
     WindowOptions {
         window_bounds: Some(window_bounds),
-        titlebar: Some(titlebar_options(SharedString::new_static(WINDOW_TITLE))),
+        titlebar: Some(titlebar_options(
+            dev_mark(cx).window_title(WINDOW_TITLE.to_owned()).into(),
+        )),
         window_decorations: Some(REQUESTED_DECORATIONS),
         window_background: WindowBackgroundAppearance::Opaque,
         app_id: Some(APP_ID.to_string()),
@@ -579,7 +656,7 @@ pub fn environments(native: Launch, distros: &[Distro]) -> Vec<EnvSpec> {
 /// environments (tray-only for `background`, the login launch, when a tray host exists). A missing `ui.json`
 /// (first run) is written right away, so it exists after one start (AC-PERSIST-01). `discover` lists the WSL
 /// distros once the lock is held (M1.W1, `wsl::discover_app`; the UI never runs `wsl.exe` itself, D37).
-pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
+pub fn run(background: bool, discover: fn() -> DistroList) {
     let dir = state_dir();
     let lock = match &dir {
         Ok(dir) => match instance::acquire(dir) {
@@ -588,15 +665,15 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
             Ok(Instance::Secondary) if background => std::process::exit(0),
             Ok(Instance::Secondary) => second_launch(),
             Err(e) => {
-                eprintln!(
-                    "zookeepr-app: ERROR {}: {e}; running without the single-instance lock",
-                    dir.display()
-                );
+                tracing::error!(error = %e, "running without the single-instance lock");
                 None
             }
         },
         Err(_) => None,
     };
+    if lock.is_some() {
+        crate::errors::begin_run(crate::run_sys::session());
+    }
     // A launch that opens the window creates GPUI first and asks for windowed explicitly: the platform then
     // creates the GPU device on a thread (~250 ms on NVIDIA, D25a) while the app loads its state below.
     let early = (!background).then(|| {
@@ -605,23 +682,19 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     let loaded = match &dir {
         Ok(dir) => Some(load_ui_state(dir)),
         Err(e) => {
-            eprintln!("zookeepr-app: ERROR no state dir, window state is not persisted: {e}");
+            tracing::error!(error = e, "no state dir, the window state is not kept");
             None
         }
     };
     let mut config = AppConfig::load(discover());
-    reconcile_login(config.config().app.start_at_login);
-    config.set_on_applied(Box::new(|config, diff| {
-        if diff.contains(Section::App) {
-            reconcile_login(config.app.start_at_login);
-        }
-    }));
+    config.follow();
     let envs = config.environments(native_launch());
     let mailbox = Mailbox::default();
-    let icon = match tray_sys::start(mailbox.sink()) {
+    let mark = layout_inputs().map_or_else(|_| DevMark::default(), |(_, env, _)| DevMark::of(&env));
+    let icon = match tray_sys::start(mark, mailbox.sink()) {
         Ok(icon) => icon,
         Err(e) => {
-            eprintln!("zookeepr-app: ERROR tray icon: {e}; closing the window quits");
+            tracing::error!(error = %e, "no tray icon, closing the window quits");
             None
         }
     };
@@ -643,8 +716,9 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         crate::ui::icons::application().with_windowing(windowing)
     });
     application.run(move |cx: &mut App| {
+        cx.set_global(mark);
         if let Err(e) = fonts::register(cx) {
-            eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
+            tracing::error!(error = %format_args!("{e:#}"), "the embedded fonts did not load");
         }
         if let Some(toasts) = toasts {
             Toasts::install_platform(cx, toasts);
@@ -668,10 +742,18 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
             },
         );
         TrayApp::listen(&app, mailbox, cx);
+        let root = app.read(cx).root().clone();
+        crate::ui::root::follow_distros(&root, cx);
+        crate::ui::root::follow_updates(&root, cx);
         cx.set_global(Main(app));
     });
+    crate::errors::end_run();
     // Held until the app exits.
     drop(lock);
+    crate::update_sys::restart(&[]);
+    if tray::window_failed() {
+        std::process::exit(1);
+    }
 }
 
 /// Another app holds `app.lock`: ask it to show itself through the native core, then exit (D9, AC-CORE-38).
@@ -679,7 +761,8 @@ fn second_launch() -> ! {
     match instance::activate(&native_launch(), instance::ACTIVATE_TIMEOUT) {
         Ok(_) => std::process::exit(0),
         Err(e) => {
-            eprintln!("zookeepr-app: ERROR another zookeepr-app is running and could not be activated: {e}");
+            tracing::error!(error = %e, "another zookeepr-app is running and could not be activated");
+            crate::errors::flush();
             std::process::exit(1)
         }
     }

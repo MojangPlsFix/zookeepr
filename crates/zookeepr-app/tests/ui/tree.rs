@@ -614,7 +614,7 @@ fn m2_u1_folding_is_stored_in_ui_json_and_restored() {
             app.driver.click(&row(GROUP));
             app.driver.capture().assert_absent(&row(W_SPIKE));
             let root = app.root.clone();
-            app.driver.cx.update(|cx| root.update(cx, |root, _| root.flush()));
+            app.driver.cx.update(|cx| root.update(cx, |root, cx| root.flush(cx)));
             assert_eq!(saved(&dir)["collapsed_projects"], json!([GROUP]));
             drop(app);
 

@@ -73,7 +73,7 @@ impl Terminals {
     /// At start: removes the files dirs of terminals this daemon has no record of.
     pub fn sweep_files(&self) {
         if let Some(root) = self.facts.files.as_deref() {
-            let keep: Vec<TerminalId> = self.list().into_iter().map(|t| t.id).collect();
+            let keep: Vec<TerminalId> = self.list_without_foreground().into_iter().map(|t| t.id).collect();
             files::sweep(root, &keep);
         }
     }

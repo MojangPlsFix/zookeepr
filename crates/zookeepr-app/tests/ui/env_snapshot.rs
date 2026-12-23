@@ -10,17 +10,19 @@ use std::time::Duration;
 
 use gpui::{AppContext as _, Entity};
 use serde_json::json;
-use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::env::EnvSpec;
+use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::{AppConfig, StdUiFs};
 use zookeepr_app::vm::conn_state::Phase;
+use zookeepr_app::vm::distro_list::Registered;
 use zookeepr_app::vm::env_snapshot::{EnvKey, Snapshots};
 use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState};
-use zookeepr_app::vm::ui_state::UiStore;
+use zookeepr_app::vm::ui_state::{UiFs, UiStore};
+use zookeepr_proto::handshake::{Handshake, Persistence};
 use zookeepr_proto::model::{ProjectView, Worktree};
-use zookeepr_proto::msg::{Settings, TerminalInfo};
+use zookeepr_proto::msg::{DaemonMsg, Event, EventBody, RecordKind, Reply, Response, Settings, TerminalInfo};
 
 use crate::harness::{
     Backend, Spec, case,
@@ -30,6 +32,7 @@ use crate::harness::{
 };
 use crate::panel::state_dir;
 use crate::root_wiring::through_root::silent;
+use crate::state_banner::welcome;
 use crate::tree::{has_ink, part, row};
 
 const WINDOW: (f32, f32) = (1280.0, 800.0);
@@ -52,7 +55,7 @@ fn worktree(env: &str, id: &str, project: &str, path: &str, main: bool) -> Workt
     .expect("worktree")
 }
 
-fn tab(env: &str, id: &str, worktree: &str) -> TerminalInfo {
+pub(crate) fn tab(env: &str, id: &str, worktree: &str) -> TerminalInfo {
     serde_json::from_value(
         json!({"id": id, "title": format!("tab {id}"), "env": env, "cwd": worktree,
                                   "worktree": worktree, "kind": "shell", "running": true,
@@ -61,9 +64,12 @@ fn tab(env: &str, id: &str, worktree: &str) -> TerminalInfo {
     .expect("tab")
 }
 
+/// An environment's projects, worktrees and tabs.
+pub(crate) type Lists = (Vec<ProjectView>, Vec<Worktree>, Vec<TerminalInfo>);
+
 /// One environment's cached lists: project `<p>` with its main checkout and `<p>.wt/x`; two tabs in `x`, one in
 /// the main checkout.
-fn lists(env: &str, p: &str, w: [&str; 2], t: [&str; 3]) -> (Vec<ProjectView>, Vec<Worktree>, Vec<TerminalInfo>) {
+pub(crate) fn lists(env: &str, p: &str, w: [&str; 2], t: [&str; 3]) -> Lists {
     let (main, x) = (format!("/src/{p}"), format!("/src/{p}.wt/x"));
     let projects = vec![project(env, p, "pkgbuilds")];
     let worktrees = vec![worktree(env, w[0], p, &main, true), worktree(env, w[1], p, &x, false)];
@@ -72,12 +78,22 @@ fn lists(env: &str, p: &str, w: [&str; 2], t: [&str; 3]) -> (Vec<ProjectView>, V
 }
 
 /// Writes environment `key`'s snapshot into state dir `dir`, as an earlier run of the app did.
-fn seed(dir: &Path, key: EnvKey, (projects, worktrees, tabs): (Vec<ProjectView>, Vec<Worktree>, Vec<TerminalInfo>)) {
+fn seed(dir: &Path, key: EnvKey, (projects, worktrees, tabs): Lists) {
     let store = UiStore::new(Box::new(StdUiFs), dir, std::process::id());
     let mut snapshots = Snapshots::default();
     snapshots.open(&store, key.clone(), 0);
     snapshots.update(&key.id, &projects, &worktrees, &tabs, 0);
     assert!(snapshots.flush(1_000).is_empty());
+}
+
+/// The snapshot of the distro `Arch`.
+pub(crate) fn seed_arch(dir: &Path, lists: Lists) {
+    let arch = EnvKey {
+        id: "wsl:Arch".into(),
+        name: "Arch".into(),
+        guid: None,
+    };
+    seed(dir, arch, lists);
 }
 
 fn native_key() -> EnvKey {
@@ -89,9 +105,19 @@ fn native_key() -> EnvKey {
 }
 
 /// The app root over the persisted state in `dir` (`ui.json`, `envs/`), with `config` as its [`AppConfig`].
-fn open(backend: Backend, dir: &Path, config: Option<AppConfig>) -> (Driver, Entity<RootView>) {
+pub(crate) fn open(backend: Backend, dir: &Path, config: Option<AppConfig>) -> (Driver, Entity<RootView>) {
+    open_on(Box::new(StdUiFs), backend, dir, config)
+}
+
+/// [`open`] with the app's state files on `fs`.
+pub(crate) fn open_on(
+    fs: Box<dyn UiFs>,
+    backend: Backend,
+    dir: &Path,
+    config: Option<AppConfig>,
+) -> (Driver, Entity<RootView>) {
     let (mut cx, missing) = new_context(backend);
-    let mut store = UiStore::new(Box::new(StdUiFs), dir, std::process::id());
+    let mut store = UiStore::new(fs, dir, std::process::id());
     let loaded = store.load(0);
     let notifies = Rc::new(Cell::new(0));
     let slot = Rc::new(RefCell::new(None));
@@ -117,13 +143,14 @@ fn open(backend: Backend, dir: &Path, config: Option<AppConfig>) -> (Driver, Ent
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     let driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
     (driver, root)
 }
 
-fn connect(driver: &mut Driver, root: &Entity<RootView>, envs: Vec<EnvSpec>) {
+pub(crate) fn connect(driver: &mut Driver, root: &Entity<RootView>, envs: Vec<EnvSpec>) {
     driver
         .cx
         .update_window(driver.window, |_, window, cx| {
@@ -146,7 +173,7 @@ fn stopped_core(dir: &Path) -> Launch {
     }
 }
 
-fn spec(id: &str, name: &str, launch: Option<Launch>) -> EnvSpec {
+pub(crate) fn spec(id: &str, name: &str, launch: Option<Launch>) -> EnvSpec {
     EnvSpec {
         id: id.into(),
         name: name.into(),
@@ -171,6 +198,34 @@ fn current_worktree(driver: &mut Driver, root: &Entity<RootView>) -> Option<Stri
 
 fn active_tab(driver: &mut Driver, root: &Entity<RootView>) -> Option<String> {
     driver.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned))
+}
+
+/// AC-ERR-04: a file that holds another distro's list is an error whose kept part, which a report would send, names
+/// neither distro; the log says which.
+#[test]
+fn a_foreign_snapshot_names_its_distros_only_in_the_log() {
+    let dir = state_dir("env-snapshot-foreign");
+    seed_arch(&dir, (Vec::new(), Vec::new(), Vec::new()));
+    let mut files = std::fs::read_dir(dir.join("envs")).expect("envs").flatten();
+    let file = files.next().expect("Arch's file").path();
+    let text = std::fs::read_to_string(&file).expect("read");
+    std::fs::write(&file, text.replace("wsl:Arch", "wsl:Secret")).expect("write");
+
+    let log = dir.join("app.log");
+    let writer = std::fs::File::create(&log).expect("log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::sync::Mutex::new(writer))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let (mut driver, root) = open(Backend::NoGpu, &dir, None);
+        connect(&mut driver, &root, vec![spec("wsl:Arch", "Arch", None)]);
+    });
+    let log = std::fs::read_to_string(log).expect("log");
+    let line = log.lines().find(|line| line.contains("wsl:Secret")).expect(&log);
+    let (kept, detail) = line.split_once(" detail=").expect(line);
+    assert!(kept.contains("ERROR") && detail.contains("wsl:Arch"), "{line}");
+    assert!(!kept.contains("Secret") && !kept.contains("Arch"), "{line}");
 }
 
 /// The app starts while its core is stopped: the cached tree and tabs paint at once, stale (muted) under the
@@ -315,7 +370,7 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
     );
 }
 
-/// AC-PAL-18 through the root against a real core: Go to session on a tab of a stopped distro (listed from its
+/// AC-PAL-18 through the root against a real core: the search on a tab of a stopped distro (listed from its
 /// snapshot) selects the distro and asks to start it; confirming starts its core, and once its lists arrive the
 /// jump is made to the chosen tab, not the distro's first one.
 #[test]
@@ -359,14 +414,8 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
         .expect("id")
         .to_owned();
     let dir = state_dir("env-snapshot-goto-stopped");
-    let arch = EnvKey {
-        id: "wsl:Arch".into(),
-        name: "Arch".into(),
-        guid: None,
-    };
-    seed(
+    seed_arch(
         &dir,
-        arch,
         (
             Vec::new(),
             Vec::new(),
@@ -416,7 +465,7 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
             "the jump never reached {target} (first {first}): active {:?}",
             active_tab(&mut driver, &root)
         );
-        driver.capture();
+        driver.frame();
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -543,7 +592,7 @@ fn ac_rail_19_selection_per_environment_survives_a_restart() {
                 Some(ut[2]),
                 "the worktree's tab"
             );
-            driver.cx.update(|cx| root.update(cx, |r, _| r.flush()));
+            driver.cx.update(|cx| root.update(cx, |r, cx| r.flush(cx)));
             let ui: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(dir.join("ui.json")).expect("ui.json")).expect("json");
             assert_eq!(ui["selected_env"].as_str(), Some("wsl:Ubuntu"));
@@ -565,6 +614,154 @@ fn ac_rail_19_selection_per_environment_survives_a_restart() {
             driver.click("rail.env:native");
             assert_eq!(current_worktree(&mut driver, &root).as_deref(), Some(nw[1]));
             assert_eq!(active_tab(&mut driver, &root).as_deref(), Some(nt[2]));
+        },
+    );
+}
+
+/// A connected core has listed its projects but not yet its terminals: the cached agents are old news still. None asks
+/// for attention or is counted, and a jump to a tab waits for the list that says whether the tab exists.
+#[test]
+fn cached_agents_are_old_news_until_the_terminals_are_listed() {
+    case(
+        "cached_agents_are_old_news_until_the_terminals_are_listed",
+        None,
+        "c3-main",
+        "interact",
+        || {
+            let dir = state_dir("env-snapshot-terminals-late");
+            let (w, t) = (["w_000000a1", "w_000000a2"], ["t_00000001", "t_00000002", "t_00000003"]);
+            let (projects, worktrees, mut tabs) = lists("native", "p_0000000a", w, t);
+            let state = |state: &str| {
+                serde_json::from_value(json!({"word": state, "state": state, "seq": 1, "since_ms": 1})).expect("status")
+            };
+            tabs[1].harness = Some("claude".into());
+            tabs[1].status = Some(state("blocked"));
+            seed(&dir, native_key(), (projects, worktrees, tabs.clone()));
+            let (mut driver, root) = open(Backend::NoGpu, &dir, None);
+            connect(
+                &mut driver,
+                &root,
+                vec![spec("native", "native", Some(silent("native", None)))],
+            );
+            let send = |driver: &mut Driver, items: Vec<Item>| {
+                driver
+                    .cx
+                    .update(|cx| root.update(cx, |root, _| items.into_iter().for_each(|item| root.deliver(0, item))));
+                driver.cx.run_until_parked();
+            };
+            let ok = |id, value| {
+                Item::Msg(DaemonMsg::Response(Response {
+                    id,
+                    reply: Reply::Ok(value),
+                }))
+            };
+            let row = format!("panel.attention.row:{}", t[1]);
+            let blocked = |driver: &mut Driver| driver.cx.update(|cx| root.read(cx).rail_envs(cx)[0].blocked);
+
+            // Asked for while the core still starts: the jump waits.
+            driver.keys("ctrl-shift-o");
+            driver.type_text(&format!("tab {}", t[2]));
+            driver.keys("enter");
+            assert_eq!(active_tab(&mut driver, &root).as_deref(), Some(t[0]));
+
+            let Handshake::Welcome(welcome) = welcome(Persistence::Durable, false) else {
+                unreachable!("a welcome")
+            };
+            let build = Item::Build(welcome.build.clone());
+            send(&mut driver, vec![build, Item::Msg(DaemonMsg::Welcome(welcome))]);
+            // The third request is `events.subscribe` (after `core.settings` and `display.set`), the fourth the list.
+            send(&mut driver, vec![ok(3, json!({"seq": 0}))]);
+            let project = EventBody::Upsert {
+                kind: RecordKind::Project,
+                value: json!(project("native", "p_0000000a", "renamed")),
+            };
+            send(
+                &mut driver,
+                vec![Item::Msg(DaemonMsg::Event(Event { seq: 1, body: project }))],
+            );
+            assert!(!stale(&mut driver, &root), "the tree is the core's");
+            assert!(!driver.capture().has_id(&row), "an old result asks for nothing");
+            assert_eq!(blocked(&mut driver), 0);
+            assert_eq!(active_tab(&mut driver, &root).as_deref(), Some(t[0]), "the jump waits");
+
+            send(&mut driver, vec![ok(4, json!(tabs))]);
+            assert!(driver.capture().has_id(&row), "the core says it is blocked");
+            assert_eq!(blocked(&mut driver), 1);
+            assert_eq!(
+                active_tab(&mut driver, &root).as_deref(),
+                Some(t[2]),
+                "the jump is made"
+            );
+        },
+    );
+}
+
+/// A distro renamed while its newest state is not on disk yet: the new name goes on with that state, in the one file of
+/// the registration.
+#[test]
+fn a_renamed_distro_keeps_what_was_not_written_yet() {
+    case(
+        "a_renamed_distro_keeps_what_was_not_written_yet",
+        None,
+        "s-wsl-stopped",
+        "interact",
+        || {
+            let dir = state_dir("env-snapshot-rename");
+            let key = |name: &str| EnvKey {
+                id: format!("wsl:{name}"),
+                name: name.into(),
+                guid: Some(ARCH_GUID.into()),
+            };
+            let (w, t) = (["w_000000b1", "w_000000b2"], ["t_00000011", "t_00000012", "t_00000013"]);
+            let (projects, worktrees, tabs) = lists("wsl:Arch", "p_0000000b", w, t);
+            let mut renamed = tabs[0].clone();
+            seed(&dir, key("Arch"), (projects, worktrees, tabs));
+            let mut config = config(vec![Distro {
+                name: "Arch".into(),
+                state: EnvState::Connected,
+                guid: Some(ARCH_GUID.into()),
+            }]);
+            config.set_distro_query(std::sync::Arc::new(|_| Some(false)));
+            let (mut driver, root) = open(Backend::NoGpu, &dir, Some(config));
+            connect(
+                &mut driver,
+                &root,
+                vec![
+                    spec("native", "native", None),
+                    spec("wsl:Arch", "Arch", Some(silent("Arch", None))),
+                ],
+            );
+            renamed.title = "newest".into();
+            let upsert = Item::Msg(DaemonMsg::Event(Event {
+                seq: 1,
+                body: EventBody::Upsert {
+                    kind: RecordKind::Terminal,
+                    value: json!(renamed),
+                },
+            }));
+            driver
+                .cx
+                .update(|cx| root.update(cx, |root, _| root.deliver(1, upsert)));
+            driver.cx.run_until_parked();
+            let now = vec![Registered {
+                name: "Arch-Work".into(),
+                guid: ARCH_GUID.into(),
+                setting_up: false,
+            }];
+            driver
+                .cx
+                .update(|cx| root.update(cx, |root, cx| root.distros_registered(now, cx)));
+            driver.cx.run_until_parked();
+
+            driver.click("rail.env:wsl:Arch-Work");
+            let shown = driver.cx.update(|cx| root.read(cx).terminals()[0].title.clone());
+            assert_eq!(shown, "newest", "shown under the new name");
+            let file = dir.join(key("Arch").relative().expect("a file"));
+            let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(file).expect("written")).expect("json");
+            assert_eq!(
+                (&doc["name"], &doc["tabs"][0]["title"]),
+                (&json!("Arch-Work"), &json!("newest"))
+            );
         },
     );
 }

@@ -131,6 +131,7 @@ pub fn worktree_dialog(facts: &WorktreeFacts<'_>) -> Dialog {
                 ..HideWorktree::default()
             }),
         })),
+        decline: None,
         option,
     }
 }
@@ -160,6 +161,7 @@ fn stop_dialog(name: &str, tabs: &[RunningTab<'_>], stops: &str, confirm: &str, 
         confirm: confirm.to_owned(),
         action,
         alternate: None,
+        decline: None,
         option: None,
     })
 }
@@ -224,6 +226,7 @@ pub fn project_dialog(id: &str, name: &str, tabs: usize) -> Dialog {
             name: name.to_owned(),
         },
         alternate: None,
+        decline: None,
         option: None,
     }
 }
@@ -233,6 +236,8 @@ pub fn project_dialog(id: &str, name: &str, tabs: usize) -> Dialog {
 pub enum NoticeKind {
     /// A create or remove runs.
     Progress,
+    /// A success that asks nothing of the user: it goes by itself after `vm::setup::SUMMARY_MS`.
+    Done,
     /// A result to read.
     Info,
     /// A refusal or failure (the error glyph).
@@ -285,9 +290,17 @@ pub fn create_failed(branch: &str, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not create {branch}: {message}"))
 }
 
-/// An `agent.spawn` the core refused (a quick launch, or Start fresh, which then keeps the failed tab).
-pub fn spawn_failed(message: &str) -> Notice {
-    Notice::new(NoticeKind::Error, format!("Could not start the agent: {message}"))
+/// A new tab the core refused: an `agent.spawn` (a quick launch, or Start fresh, which then keeps the failed tab) or
+/// a shell.
+pub fn spawn_failed(agent: bool, message: &str) -> Notice {
+    let what = if agent { "start the agent" } else { "open the terminal" };
+    Notice::new(NoticeKind::Error, format!("Could not {what}: {message}"))
+}
+
+/// "Quit and stop all terminals" stays open: these cores did not stop, each with the reason.
+pub fn not_stopped(failed: &[(String, String)]) -> Notice {
+    let failed: Vec<String> = failed.iter().map(|(env, why)| format!("{env}: {why}")).collect();
+    Notice::new(NoticeKind::Error, format!("Could not stop {}", failed.join("; ")))
 }
 
 /// `copy.notice_remove_failed`: a project or worktree the core did not remove.
@@ -317,6 +330,7 @@ pub fn on_remove_error(request: &RemoveWorktree, code: ErrorCode, message: &str)
                 ..request.clone()
             }),
             alternate: None,
+            decline: None,
             option: None,
         }),
         ErrorCode::IsMainWorktree => notice(format!("{name} is the main checkout and stays.")),
@@ -326,7 +340,7 @@ pub fn on_remove_error(request: &RemoveWorktree, code: ErrorCode, message: &str)
 }
 
 /// Capitalised, ending in a full stop (the core's warnings are clauses).
-fn sentence(text: &str) -> String {
+pub(crate) fn sentence(text: &str) -> String {
     let mut chars = text.trim().chars();
     let mut out: String = chars.next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     out.extend(chars);
@@ -726,9 +740,19 @@ mod tests {
         assert_eq!(failed.text, "Could not create login-fix: path exists");
         assert_eq!(failed.kind, NoticeKind::Error);
         assert_eq!(remove_failed("zookeepr", "busy").kind, NoticeKind::Error);
-        let spawn = spawn_failed("harness_not_found");
+        let spawn = spawn_failed(true, "harness_not_found");
         assert_eq!(spawn.text, "Could not start the agent: harness_not_found");
         assert_eq!(spawn.kind, NoticeKind::Error);
+        assert_eq!(spawn.text, "Could not start the agent: harness_not_found");
+        assert_eq!(
+            spawn_failed(false, "no pty").text,
+            "Could not open the terminal: no pty"
+        );
+        let stopped = not_stopped(&[("native".into(), "busy".into()), ("wsl:A".into(), "gone".into())]);
+        assert_eq!(
+            (stopped.kind, stopped.text.as_str()),
+            (NoticeKind::Error, "Could not stop native: busy; wsl:A: gone")
+        );
     }
 
     #[test]

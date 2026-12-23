@@ -96,6 +96,14 @@ impl Sched {
         self.backoff.push((id, at, lane));
     }
 
+    /// `id`, handed out by [`Sched::due`], cannot start yet through no fault of its own (its harness is being
+    /// updated): its slot is free and it joins `lane` again at `at`.
+    pub fn postpone(&mut self, id: &TerminalId, at: u64, lane: Lane) {
+        self.taken.retain(|other| other != id);
+        drop_id(&mut self.gated, id);
+        self.defer(id.clone(), at, lane);
+    }
+
     /// The terminals to launch at `now`, in order: the retries whose delay has passed join the back of their
     /// queues, then every queued shell, then agents while a slot is free. Each agent returned holds a slot from
     /// `now` (until [`Sched::start`] says when it started); each terminal returned is still resuming until it

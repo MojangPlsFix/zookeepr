@@ -8,8 +8,8 @@ use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
+use super::batch::Changes;
 use crate::ui::status::Spinner;
-use crate::vm::conn_state::Phase;
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume;
 use crate::vm::status::{self as status_vm, TreeStatus};
@@ -83,17 +83,16 @@ impl RootView {
         };
         let updates = conn.release_statuses(now);
         let next = conn.next_status_due();
-        for update in updates {
-            self.apply(env, update, window, cx);
-        }
+        let mut changes = Changes::default();
+        self.apply_updates(env, updates, &mut changes, window, cx);
+        self.settle(changes, window, cx);
         if let Some(due) = next {
             self.arm_status_release(env, due, cx);
         }
-        cx.notify();
     }
 
-    /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped
-    /// one shows none, so the title is their sum.
+    /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped one, or
+    /// one that has not listed its terminals yet, shows none, so the title is their sum.
     pub(super) fn blocked_per_env(&self) -> BTreeMap<String, u32> {
         self.count_per_env(|statuses| status_vm::blocked_count(statuses))
     }
@@ -112,10 +111,7 @@ impl RootView {
             .map(|e| {
                 (
                     e.spec.id.clone(),
-                    status_vm::badge_count(
-                        e.state.phase() == Phase::Connected,
-                        count(&mut e.terminals.iter().map(tab_status)),
-                    ),
+                    status_vm::badge_count(e.terminals_live(), count(&mut e.terminals.iter().map(tab_status))),
                 )
             })
             .filter(|(_, n)| *n > 0)
@@ -127,7 +123,7 @@ impl RootView {
         self.session.as_ref().map_or(0, |s| {
             status_vm::title_count(s.envs.iter().map(|e| {
                 (
-                    e.state.phase() == Phase::Connected,
+                    e.terminals_live(),
                     status_vm::blocked_count(e.terminals.iter().map(tab_status)),
                 )
             }))
@@ -135,9 +131,13 @@ impl RootView {
     }
 
     /// The OS window's title follows the selected environment's connection and the blocked count.
-    pub(super) fn refresh_title(&self, window: &mut Window) {
-        if let Some(s) = self.session.as_ref() {
-            window.set_window_title(&s.env().state.title(self.title_count()));
+    pub(super) fn refresh_title(&mut self, window: &mut Window, cx: &gpui::App) {
+        let title = self.title(cx);
+        if title != self.os_title
+            && let Some(title) = title
+        {
+            window.set_window_title(&title);
+            self.os_title = Some(title);
         }
     }
 

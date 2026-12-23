@@ -1,6 +1,6 @@
-//! M3.U1 Agents list, M3.U2 Attention strip, M3.U13 section splitters and M3.U11 Go to session through the root
+//! M3.U1 Agents list, M3.U2 Attention strip, M3.U13 section splitters and M3.U11 the search through the root
 //! against FakeCore (statuses seeded as OSC 7501 reports): section order and gaps, the stable Agents order, the
-//! `+N` and `+n idle` entries, rows that jump to their tab, `Ctrl+Shift+A`, `Ctrl+Shift+O` and the rail search, the
+//! `+N` and `+n idle` entries, rows that jump to their tab, `Ctrl+Shift+A`, `Ctrl+Shift+O`, the
 //! splitter drags with double-click and palette resets, and the short window.
 
 use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, px};
@@ -22,7 +22,7 @@ fn agent(key: &str, tab: &str) -> String {
     format!("panel.agents.row:{}", real_id(key, tab))
 }
 
-/// The Go to session row key of fixture tab `tab` (FakeCore's environment is the selected one).
+/// The search's row key of fixture tab `tab` (FakeCore's environment is the selected one).
 fn session_key(driver: &mut Driver, key: &str, tab: &str) -> String {
     let root = root_of(driver);
     let env = driver
@@ -39,11 +39,13 @@ fn mode(driver: &mut Driver) -> Option<Mode> {
         .update(|cx| root.read(cx).palette().map(|p| p.read(cx).palette().mode().clone()))
 }
 
+/// The keys of the open palette's listed rows.
 fn palette_keys(driver: &mut Driver) -> Vec<String> {
     let root = root_of(driver);
     driver.cx.update(|cx| {
         root.read(cx).palette().map_or_else(Vec::new, |p| {
-            p.read(cx).palette().items().iter().map(|i| i.id.to_string()).collect()
+            let p = p.read(cx).palette();
+            p.results().iter().map(|r| p.items()[r.index].id.to_string()).collect()
         })
     })
 }
@@ -139,7 +141,7 @@ fn double_click(driver: &mut Driver, id: &str) {
     }
 }
 
-/// AC-PANEL-17, AC-PANEL-19, AC-PANEL-24 (c3-main): Attention under the filter with its blocked then done row, a
+/// AC-PANEL-17, AC-PANEL-19, AC-PANEL-24 (c3-main): Attention under the search with its blocked then done row, a
 /// `section_gap` above the Projects header; Agents at the bottom in environment → project → worktree → tab order,
 /// each row glyph · harness icon · label · time.
 #[test]
@@ -154,7 +156,7 @@ fn ac_panel_17_19_24_c3_main_sections() {
             let shot = driver.capture();
             let (plan, zk) = (att(&key, "t_update_ui_plan"), att(&key, "t_zk_codex"));
             shot.assert_vertical_order(&[
-                "panel.filter",
+                "panel.search",
                 "panel.attention.header",
                 &plan,
                 &zk,
@@ -184,7 +186,7 @@ fn ac_panel_17_19_24_c3_main_sections() {
 }
 
 /// AC-PANEL-18 (s-attention-empty): no blocked or done-unseen agent, so no Attention header or rows; the Projects
-/// header takes the place the Attention header has in c3-main, right under the filter.
+/// header takes the place the Attention header has in c3-main, right under the search.
 #[test]
 fn ac_panel_18_no_attention_moves_projects_up() {
     case(
@@ -200,7 +202,7 @@ fn ac_panel_18_no_attention_moves_projects_up() {
                 "{:?}",
                 shot.ids_matching("panel.attention")
             );
-            shot.assert_vertical_order(&["panel.filter", "panel.tree.header"]);
+            shot.assert_vertical_order(&["panel.search", "panel.tree.header"]);
             // One connected app at a time.
             drop(driver);
             let (mut main, _) = open("c3-main");
@@ -217,7 +219,7 @@ fn ac_panel_18_no_attention_moves_projects_up() {
     );
 }
 
-/// AC-PANEL-21 (s-attention-overflow): two rows, then `+2`, which opens Go to session over the other two items.
+/// AC-PANEL-21 (s-attention-overflow): two rows, then `+2`, which opens the search on the other two items.
 #[test]
 fn ac_panel_21_two_rows_and_more() {
     case(
@@ -235,7 +237,7 @@ fn ac_panel_21_two_rows_and_more() {
             ]);
             shot.assert_absent(&att(&key, "t_zk_codex"));
             driver.click("panel.attention.more");
-            assert_eq!(mode(&mut driver), Some(Mode::GoToSession));
+            assert_eq!(mode(&mut driver), Some(Mode::Search));
             let keys = palette_keys(&mut driver);
             let want = ["t_zk_codex", "t_herdr_omp"].map(|t| session_key(&mut driver, &key, t));
             assert_eq!(keys, want);
@@ -275,19 +277,19 @@ fn ac_panel_27_ctrl_shift_a_then_enter() {
     );
 }
 
-/// AC-KEY-15, AC-PAL-24 (Go to session half): `Ctrl+Shift+O` opens Go to session as a palette step, from the
-/// terminal and from the focused tree.
+/// AC-KEY-15, AC-PAL-24 (search half): `Ctrl+Shift+O` opens the search as a palette step, from the terminal and from
+/// the focused tree.
 #[test]
-fn ac_key_15_ctrl_shift_o_opens_go_to_session() {
+fn ac_key_15_ctrl_shift_o_opens_the_search() {
     case(
-        "ac_key_15_ctrl_shift_o_opens_go_to_session",
+        "ac_key_15_ctrl_shift_o_opens_the_search",
         Some("AC-KEY-15"),
         "c3-main",
         "interact",
         || {
             let (mut driver, key) = open("c3-main");
             driver.keys("ctrl-shift-o");
-            assert_eq!(mode(&mut driver), Some(Mode::GoToSession));
+            assert_eq!(mode(&mut driver), Some(Mode::Search));
             // Every terminal of the connected environments: WSL · Ubuntu's seven and Windows' `pwsh`.
             let keys = palette_keys(&mut driver);
             assert_eq!(keys.len(), 8, "{keys:?}");
@@ -297,32 +299,7 @@ fn ac_key_15_ctrl_shift_o_opens_go_to_session() {
             assert_eq!(mode(&mut driver), None);
             // From the focused tree too.
             driver.keys("ctrl-shift-e ctrl-shift-o");
-            assert_eq!(mode(&mut driver), Some(Mode::GoToSession));
-        },
-    );
-}
-
-/// AC-RAIL-20 (c3-main): `rail.search` reads `copy.tooltip_go_to_session` on hover and opens Go to session.
-#[test]
-fn ac_rail_20_search_opens_go_to_session() {
-    case(
-        "ac_rail_20_search_opens_go_to_session",
-        Some("AC-RAIL-20"),
-        "c3-main",
-        "interact",
-        || {
-            let (mut driver, _) = open("c3-main");
-            driver.hover("rail.search");
-            driver.advance(std::time::Duration::from_millis(600));
-            assert!(driver.capture().has_id("tooltip"), "no tooltip over rail.search");
-            let want = crate::harness::Spec::get().raw["copy"]["tooltip_go_to_session"]
-                .as_str()
-                .expect("copy.tooltip_go_to_session")
-                .to_owned();
-            let text = driver.text_dump();
-            assert!(text.has(&want), "{:?}", text.strings());
-            driver.click("rail.search");
-            assert_eq!(mode(&mut driver), Some(Mode::GoToSession));
+            assert_eq!(mode(&mut driver), Some(Mode::Search));
         },
     );
 }
@@ -430,7 +407,7 @@ fn ac_panel_28_short_window() {
         || {
             let (mut driver, _) = open("s-short-window");
             let shot = driver.capture();
-            assert!(shot.has_id("panel.filter") && shot.has_id("panel.tree.header"));
+            assert!(shot.has_id("panel.search") && shot.has_id("panel.tree.header"));
             assert!(shot.ids_matching("panel.attention.row:").len() <= 2);
             assert!(shot.ids_matching("panel.tree.row:").len() >= 3);
         },
@@ -520,7 +497,7 @@ fn ac_tray_23_window_title_counts_blocked_agents() {
                 let (mut driver, _) = open(id);
                 crate::harness::fake_core::settle(&mut driver);
                 let root = root_of(&mut driver);
-                driver.cx.update(|cx| root.read(cx).title())
+                driver.cx.update(|cx| root.read(cx).title(cx))
             };
             assert_eq!(title("c3-main").as_deref(), Some("(1) zookeepr"));
             assert_eq!(title("s-attention-empty").as_deref(), Some("zookeepr"));

@@ -13,7 +13,7 @@
 //! code, over a PTY on Linux and ConPTY on Windows. Each core runs on the virtual clock (`test-hooks`), moved to
 //! each tab's `since` before the tab reports its status and to `[clock] now` once seeded, so ages read as in
 //! FIXTURES. The core lives as long as the test process: a reaper blocked on a pipe that only this process holds
-//! open kills it once the process is gone.
+//! open stops it, its PTY holders included, once the process is gone.
 //!
 //! Fixture ids (`p_zookeepr`, `w_ui_mockups`, `g_experiments`) map to the core's ids ([`real_id`]): `p_`/`w_` and
 //! eight hex digits, and `<project id>/<name>` for a group (D31: groups are keyed by name).
@@ -48,10 +48,12 @@ mod envs;
 mod extra;
 mod quiet;
 mod seed;
+mod setup;
 mod start;
 
 pub use client::Client;
-pub use envs::{config, prepare};
+pub use envs::{config, config_over, config_with, prepare};
+pub use setup::rows as setup_rows;
 
 /// Deadline for core start-up, each seeding request and the app's first paint: generous, it only bounds a failure
 /// (a Windows `git worktree list` under the suite's load takes seconds).
@@ -207,6 +209,10 @@ struct Env {
 
 /// A real core holding one environment's state.
 struct EnvCore {
+    /// Its `ZOOKEEPR_HOME`, which is its `HOME` too.
+    home: PathBuf,
+    /// Where its fake harnesses are, when the scenario has any.
+    fakes: Option<PathBuf>,
     launch: Launch,
     expect: Expect,
     /// The fixture's selection in the environment (`[app] selected`): project, worktree and tab, as the core's ids.
@@ -329,6 +335,9 @@ pub fn connect(driver: &mut Driver, base: &str) {
     // Seeded and started once per process for every case of the base; then queued behind the app connected to it.
     let core = super::report::untimed(|| FakeCore::get(base));
     let turn = super::report::untimed(|| AppTurn::take(base));
+    if let (_, Some(scenario)) = split_key(base) {
+        super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
+    }
     let specs = core.specs();
     let root = driver
         .cx
@@ -416,6 +425,11 @@ impl Driver {
     /// pump's waker may not have scheduled the pump yet when the scheduler parks. A push after it finds no waker
     /// (the pump is due to run), so `item` would wait for that thread, past the steps that read its effect.
     pub fn deliver(&mut self, item: Item) {
+        self.deliver_batch(vec![item]);
+    }
+
+    /// [`Driver::deliver`] for items that come together.
+    pub fn deliver_batch(&mut self, items: Vec<Item>) {
         let connected = self
             .core
             .as_ref()
@@ -427,7 +441,7 @@ impl Driver {
                 .selected_env()
                 .and_then(|id| core.envs.iter().position(|e| e.id == id));
             let env = env.unwrap_or_else(|| panic!("FakeCore: the root shows no environment of its own"));
-            root.update(cx, |root, _| root.deliver(env, item));
+            root.update(cx, |root, _| items.into_iter().for_each(|item| root.deliver(env, item)));
         });
         let start = Instant::now();
         loop {
@@ -485,12 +499,15 @@ pub fn settle(driver: &mut Driver) {
             // A `tab.close` step is decided once its `terminal.list` read answered (slower on Windows).
             let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending()) || r.close_checking();
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
-            // An open Agent skills page has its answers: no section reading, no action in flight.
+            // An open Agents page has its answers: no section reading, no action in flight, the versions known.
             let skills = r.skills_page(cx).is_none_or(|page| {
-                page.sections().iter().all(|s| match &s.body {
-                    Body::Loading => false,
-                    Body::Rows(rows) => rows.iter().all(|row| !row.busy),
-                    _ => true,
+                page.sections().iter().all(|s| {
+                    !s.versions.asking
+                        && match &s.body {
+                            Body::Loading => false,
+                            Body::Rows(rows) => rows.iter().all(|row| !row.busy),
+                            _ => true,
+                        }
                 })
             });
             // The tabs of the worktree the active tab belongs to; the current worktree's before one is active.

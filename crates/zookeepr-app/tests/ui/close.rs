@@ -152,6 +152,9 @@ fn envs() -> Vec<EnvButton> {
         done: Default::default(),
         notes: Default::default(),
         usage: Vec::new(),
+        search: None,
+        update: None,
+        errors: 0,
     })
     .envs
 }
@@ -219,7 +222,7 @@ impl Host {
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
             // This harness opens no paste confirmation.
-            Action::RemoveProject { .. } | Action::Paste { .. } => {}
+            Action::RemoveProject { .. } | Action::Paste { .. } | Action::Agents(_) => {}
         }
     }
 
@@ -369,6 +372,7 @@ fn open(scenario: &str, active: &str) -> Opened {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        config: String::new(),
         step: Vec::new(),
     };
     let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);

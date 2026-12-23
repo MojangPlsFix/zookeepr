@@ -90,7 +90,7 @@ impl RootView {
     }
 
     /// Before each frame: the panel gives way to the work column's minimum, narrowing down to its minimum width,
-    /// then collapsing; the strip's label follows when that changes. A drag under it ends.
+    /// then collapsing; the strip and the rail follow when that changes. A drag under it ends.
     pub(super) fn fit_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
         let work_min = panel_vm::work_min_width(crate::ui::titlebar::chrome(window, cx));
         let room = panel_vm::room(f32::from(window.viewport_size().width), work_min);
@@ -101,11 +101,12 @@ impl RootView {
         self.panel_room = room;
         self.resize.cancel();
         self.cancel_section_drag(cx);
-        self.sync_strip_label(cx);
+        self.panel_changed(cx);
     }
 
-    /// The strip's collapsed-panel label as the panel is now drawn.
-    fn sync_strip_label(&mut self, cx: &mut Context<Self>) {
+    /// The panel came or went: the strip's collapsed-panel label and the rail's search button follow.
+    fn panel_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_rail_search(cx);
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
         if let Some(s) = self.session.as_mut() {
@@ -197,6 +198,8 @@ impl RootView {
         }
         self.projects.update(cx, |p, cx| p.set_keymap(keymap.clone(), cx));
         self.keymap = keymap;
+        self.sync_rail_search(cx);
+        cx.notify();
     }
 
     /// `sidebar.toggle` / `panel.head.hide` / `tabs.show_panel`: collapses or restores the panel; the rail stays.
@@ -210,20 +213,19 @@ impl RootView {
         let opening = self.ui.panel.visible;
         self.panel_slide = Slide::start(PANEL_SLIDE_MS, cx).map(|slide| super::PanelSlide { opening, slide });
         self.changed(cx);
-        self.sync_strip_label(cx);
+        self.panel_changed(cx);
         cx.notify();
     }
 
-    /// The current worktree's name, shown before the tabs while the panel is collapsed.
+    /// The current worktree's name, shown before the tabs while the panel is collapsed. Without one the show-panel tool
+    /// still stands there: it is the way back.
     pub(super) fn worktree_label(&self, cx: &gpui::App) -> Option<String> {
         if self.panel_shown() {
             return None;
         }
-        self.projects
-            .read(cx)
-            .tree()
-            .selected()
-            .map(|w| w.display_name().to_owned())
+        let projects = self.projects.read(cx);
+        let name = projects.tree().selected().map(|w| w.display_name().to_owned());
+        name.or_else(|| (!self.squeezed()).then(String::new))
     }
 
     /// Takes the window's current restore bounds into the state (on open and on every move or resize).
@@ -257,26 +259,12 @@ impl RootView {
             cx.background_executor()
                 .timer(Duration::from_millis(SAVE_DEBOUNCE_MS))
                 .await;
-            // The view may be gone (window closed); its close handler already flushed.
-            let _ = this.update(cx, |this, _| {
+            // The root may be gone; it saved everything when the app quit.
+            let _ = this.update(cx, |this, cx| {
                 this.save_task = None;
-                this.flush();
+                this.save(cx);
             });
         }));
-    }
-
-    /// Writes `ui.json` and the environment snapshots now when they changed since their last write.
-    pub fn flush(&mut self) {
-        self.flush_snapshots();
-        if self.ui == self.saved {
-            return;
-        }
-        let Some(store) = &self.store else { return };
-        let now = self.clock.unix_secs();
-        match store.save(&self.ui, now) {
-            Ok(()) => self.saved = self.ui.clone(),
-            Err(e) => eprintln!("zookeepr-app: {}: {e}", store.file().display()),
-        }
     }
 }
 

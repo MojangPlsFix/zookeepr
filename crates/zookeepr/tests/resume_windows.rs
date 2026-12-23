@@ -4,7 +4,7 @@
 #![cfg(all(feature = "test-hooks", windows))]
 
 use serde_json::Value;
-use zookeepr_testkit::{Instance, PATIENCE, procs, wait_for};
+use zookeepr_testkit::{Instance, PATIENCE, TestApp, procs, wait_for};
 
 fn launches(inst: &Instance, t: &str) -> Vec<Value> {
     inst.fake()
@@ -87,7 +87,6 @@ fn hand_typed_claude_resumes_inside_pwsh() {
     const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
     const V: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     let inst = Instance::builder().fake_harnesses(&["claude"]).build();
-    std::fs::create_dir_all(inst.path("providers/claude")).unwrap();
     inst.fake().plan(
         "[default]\nscript = \"hold.zkfake\"\n[[launch]]\nharness = \"claude\"\nargv = []\nscript = \"typed.zkfake\"\n",
     );
@@ -98,12 +97,7 @@ fn hand_typed_claude_resumes_inside_pwsh() {
         &format!("session hook {U}\nemit 7501 state=working app=claude-code\nwait ctl\n"),
     );
     inst.start_daemon_direct();
-    let settings = inst.path("providers/claude/settings.json");
-    wait_for("the session hook installed", PATIENCE, || {
-        std::fs::read_to_string(&settings)
-            .ok()
-            .filter(|text| text.contains("report-session"))
-    });
+    TestApp::connect(&inst).set_up_agents();
     let cwd = inst.path("src/w");
     inst.add_folder(&cwd);
     let cwd = cwd.to_string_lossy().into_owned();

@@ -42,6 +42,10 @@ pub const HAIRLINE: f32 = 1.0;
 pub const TITLE_SIZE: f32 = 13.0;
 /// `limits.tab_title_max_chars` (grapheme clusters).
 pub const TITLE_MAX_CHARS: usize = 40;
+/// `limits.tab_tooltip_title_max_chars`: the tab tooltip's title, the longer cut of the same cleaned text.
+pub const TOOLTIP_TITLE_MAX_CHARS: usize = 200;
+/// `metrics.strip.tooltip_max_width`: the tab tooltip wraps at this width.
+pub const TOOLTIP_MAX_WIDTH: f32 = 360.0;
 /// The drag gap kept free when tabs overflow, so a custom-chrome window can always be moved: one caption button.
 pub const MIN_DRAG_GAP: f32 = CAPTION_BUTTON_WIDTH;
 
@@ -52,9 +56,9 @@ pub const TOOLTIP_NEW_TAB: &str = "New tab  Ctrl+Shift+T";
 pub const TOOLTIP_SHOW_PANEL: &str = "Show panel  Ctrl+Shift+B";
 /// `panel.head.hide` (AC-PANEL-02); the panel head shares the strip's toggle glyph.
 pub const TOOLTIP_HIDE_PANEL: &str = "Hide panel  Ctrl+Shift+B";
-pub const TOOLTIP_MINIMIZE: &str = "Minimize";
-pub const TOOLTIP_MAXIMIZE: &str = "Maximize";
-pub const TOOLTIP_CLOSE: &str = "Close";
+/// The caption buttons' accessible names, minimize to close. They have no tooltip: over maximize Windows opens its snap
+/// layouts there.
+pub const CAPTION_NAMES: [&str; 3] = ["Minimize", "Maximize", "Close"];
 /// `copy.palette_rename_tab_path`: the palette step of `tab.rename` (AC-TABS-23).
 pub const RENAME_TAB_PATH: &str = "Rename tab ›";
 
@@ -173,6 +177,8 @@ pub struct StripInput {
     /// `tabs.add` is drawn: there is a current worktree for a new tab. Without a project there is none, and the
     /// strip holds only the caption buttons (AC-STATE-01; no terminals outside projects).
     pub add: bool,
+    /// `project › worktree` of the tabs ([`place_line`]), the tab tooltip's second line; `None` while unknown.
+    pub place: Option<String>,
 }
 
 impl StripInput {
@@ -187,6 +193,7 @@ impl StripInput {
             chooser: M1_CHOOSER.to_vec(),
             last_used: None,
             add: true,
+            place: None,
         }
     }
 }
@@ -301,9 +308,9 @@ fn is_spinner(c: char) -> bool {
         | '\u{25d0}'..='\u{25d3}' | '\u{25f4}'..='\u{25f7}')
 }
 
-/// A title as the strip shows it: controls, invisible marks and spinner glyphs removed, whitespace runs
-/// collapsed to one space, trimmed, at most [`TITLE_MAX_CHARS`] grapheme clusters (AC-TABS-10).
-pub fn sanitize_title(raw: &str) -> String {
+/// `raw` with controls, invisible marks and spinner glyphs removed, whitespace runs collapsed to one space,
+/// trimmed.
+fn clean(raw: &str) -> String {
     let mut clean = String::with_capacity(raw.len());
     let mut space = false;
     for c in raw.chars() {
@@ -317,11 +324,28 @@ pub fn sanitize_title(raw: &str) -> String {
             clean.push(c);
         }
     }
-    if let Some((cut, _)) = clean.grapheme_indices(true).nth(TITLE_MAX_CHARS) {
-        clean.truncate(cut);
-        clean.truncate(clean.trim_end().len());
-    }
     clean
+}
+
+/// Cuts a cleaned title to `max` grapheme clusters.
+fn cut(title: &mut String, max: usize) {
+    if let Some((at, _)) = title.grapheme_indices(true).nth(max) {
+        title.truncate(at);
+        title.truncate(title.trim_end().len());
+    }
+}
+
+/// A title as the strip shows it: cleaned, at most [`TITLE_MAX_CHARS`] grapheme clusters (AC-TABS-10).
+pub fn sanitize_title(raw: &str) -> String {
+    let mut title = clean(raw);
+    cut(&mut title, TITLE_MAX_CHARS);
+    title
+}
+
+/// The tab tooltip's second line, `project › worktree`, each name cleaned as a title; `None` when either is empty.
+pub fn place_line(project: &str, worktree: &str) -> Option<String> {
+    let [project, worktree] = [project, worktree].map(clean);
+    (!project.is_empty() && !worktree.is_empty()).then(|| format!("{project} › {worktree}"))
 }
 
 /// The tab that takes the place of the closed active tab: the next one to its right that is still listed, else the
@@ -335,14 +359,24 @@ pub fn neighbour_after_close<'a>(before: &[&str], active: &str, now: &'a [&str])
         .or_else(|| before[..at].iter().rev().find_map(listed))
 }
 
-/// Title precedence: the user's name, else the sanitized OSC title, else the harness or shell name.
-pub fn display_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
-    [user, osc]
+/// Title precedence: the user's name, else the cleaned OSC title, else the harness or shell name. Uncut up to the
+/// tooltip's [`TOOLTIP_TITLE_MAX_CHARS`].
+fn full_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
+    let mut title = [user, osc]
         .into_iter()
         .flatten()
-        .map(sanitize_title)
+        .map(clean)
         .find(|t| !t.is_empty())
-        .unwrap_or_else(|| sanitize_title(name))
+        .unwrap_or_else(|| clean(name));
+    cut(&mut title, TOOLTIP_TITLE_MAX_CHARS);
+    title
+}
+
+/// The title the strip shows: the precedence of [`full_title`], cut to [`TITLE_MAX_CHARS`].
+pub fn display_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
+    let mut title = full_title(user, osc, name);
+    cut(&mut title, TITLE_MAX_CHARS);
+    title
 }
 
 /// A tab's width: padding · icon · gap · title · (gap · status) · (gap · close, on the active tab) · padding ·
@@ -358,10 +392,10 @@ pub fn tab_width(title_width: f32, status: bool, active: bool) -> f32 {
 /// The collapsed-panel label's width, whole px: padding · tool · gap · name · padding · right hairline (no tool
 /// and gap without `toggle`).
 pub fn label_width(text_width: f32, toggle: bool) -> f32 {
-    let tool = if toggle {
-        COLLAPSED_TOGGLE_WIDTH + COLLAPSED_LABEL_GAP
-    } else {
-        0.0
+    let tool = match toggle {
+        true if text_width > 0.0 => COLLAPSED_TOGGLE_WIDTH + COLLAPSED_LABEL_GAP,
+        true => COLLAPSED_TOGGLE_WIDTH,
+        false => 0.0,
     };
     (COLLAPSED_LABEL_PADDING_LEFT + tool + text_width + COLLAPSED_LABEL_PADDING_RIGHT + HAIRLINE).ceil()
 }
@@ -496,6 +530,8 @@ pub struct Tab {
     pub id: String,
     pub harness: Harness,
     pub title: String,
+    /// The title the tooltip shows, cut only at [`TOOLTIP_TITLE_MAX_CHARS`].
+    pub full_title: String,
     pub status: Option<TabStatus>,
     pub msg: Option<String>,
     pub active: bool,
@@ -529,6 +565,7 @@ pub struct TabStrip {
     chooser: Vec<ChooserEntry>,
     last_used: Option<Harness>,
     add: bool,
+    place: Option<String>,
     hovered: Option<String>,
     drag: Option<Drag>,
 }
@@ -538,13 +575,19 @@ impl TabStrip {
         let tabs = input
             .tabs
             .into_iter()
-            .map(|t| Tab {
-                active: input.active.as_deref() == Some(t.id.as_str()),
-                title: display_title(t.user_title.as_deref(), t.osc_title.as_deref(), &t.name),
-                id: t.id,
-                harness: t.harness,
-                status: t.status,
-                msg: t.msg,
+            .map(|t| {
+                let full_title = full_title(t.user_title.as_deref(), t.osc_title.as_deref(), &t.name);
+                let mut title = full_title.clone();
+                cut(&mut title, TITLE_MAX_CHARS);
+                Tab {
+                    active: input.active.as_deref() == Some(t.id.as_str()),
+                    title,
+                    full_title,
+                    id: t.id,
+                    harness: t.harness,
+                    status: t.status,
+                    msg: t.msg,
+                }
             })
             .collect();
         TabStrip {
@@ -556,16 +599,38 @@ impl TabStrip {
             chooser: input.chooser,
             last_used: input.last_used,
             add: input.add,
+            place: input.place,
             hovered: None,
             drag: None,
         }
     }
 
-    /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, a drag in progress ends.
-    pub fn set_input(&mut self, input: StripInput) {
-        let hovered = self.hovered.take();
-        *self = TabStrip::new(input);
-        self.hovered = hovered;
+    /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, a drag in progress ends. False for
+    /// one that shows what the strip shows already: then nothing changes.
+    pub fn set_input(&mut self, input: StripInput) -> bool {
+        let next = TabStrip {
+            widths: self.widths.clone(),
+            hovered: self.hovered.clone(),
+            drag: self.drag.clone(),
+            ..TabStrip::new(input)
+        };
+        if next == *self {
+            return false;
+        }
+        *self = TabStrip {
+            widths: Vec::new(),
+            drag: None,
+            ..next
+        };
+        true
+    }
+
+    /// What hovering `tab` says: its whole title, and on the second line where it is.
+    pub fn tooltip(&self, tab: &Tab) -> Tooltip {
+        Tooltip {
+            title: tab.full_title.clone(),
+            note: self.place.clone(),
+        }
     }
 
     /// Tabs in the daemon's order.
@@ -790,14 +855,6 @@ impl TabStrip {
     /// `+` and `tab.new`: create at once or open the chooser, preselecting the last-used kind.
     pub fn new_tab(&self) -> Option<TabsEvent> {
         Chooser::new(self.chooser.clone(), self.last_used).map(Chooser::open)
-    }
-
-    /// The caption buttons' tooltips, minimize to close.
-    pub fn caption_tooltips() -> [Tooltip; 3] {
-        [TOOLTIP_MINIMIZE, TOOLTIP_MAXIMIZE, TOOLTIP_CLOSE].map(|title| Tooltip {
-            title: title.to_string(),
-            note: None,
-        })
     }
 }
 

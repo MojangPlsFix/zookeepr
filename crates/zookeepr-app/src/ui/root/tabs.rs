@@ -5,7 +5,6 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
-use super::settle_quit;
 use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
@@ -14,10 +13,11 @@ use crate::ui::titlebar;
 use crate::vm::close::{
     ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
 };
-use crate::vm::conn_state::{ViewInput, view_for};
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
+use crate::vm::session::Target;
+use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Harness, Move, PendingTab, StripInput, TabInput};
 
 impl RootView {
@@ -50,6 +50,8 @@ impl RootView {
             .filter(|tab| terminals.iter().any(|t| t.id.as_str() == *tab))
             .map(str::to_owned);
         let first_worktree = s.strip_worktree.is_none() && worktree.is_some();
+        // The user went to another worktree: it shows, not the settings page over it.
+        let moved = s.strip_worktree.is_some() && s.strip_worktree != worktree;
         let add = worktree.is_some();
         s.strip_worktree = worktree;
         let ids: Vec<String> = s.env().terminals.iter().map(|t| t.id.as_str().to_owned()).collect();
@@ -79,11 +81,20 @@ impl RootView {
             .or(neighbour)
             .or(remembered)
             .or_else(|| terminals.first().map(|t| t.id.as_str().to_owned()));
-        if active != s.active {
-            self.select_tab(active.clone(), window, cx);
+        let changed = active != s.active;
+        if moved {
+            self.leave_settings(window, cx);
+        }
+        if changed {
+            self.show_tab(active.clone(), window, cx);
         }
         let label = self.worktree_label(cx);
         let toggle = !self.squeezed();
+        let tree = self.projects.read(cx).tree();
+        let place = tree.selected().zip(tree.selected_project()).and_then(|(w, p)| {
+            let project = p.project.alias.as_deref().unwrap_or(&p.project.name);
+            tabs_vm::place_line(project, w.display_name())
+        });
         let last_used = self.ui.new_tab_kind();
         let Some(s) = self.session.as_mut() else { return };
         let mut input = StripInput::new(titlebar::chrome(window, cx));
@@ -114,15 +125,21 @@ impl RootView {
         input.worktree_label = label;
         input.panel_toggle = toggle;
         input.add = add;
+        input.place = place;
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
         self.feed_tree_status(cx);
-        cx.notify();
+    }
+
+    /// The user's choice of a tab: it shows, in the place of the settings page too.
+    pub(super) fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_settings(window, cx);
+        self.show_tab(id, window, cx);
     }
 
     /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the
     /// LRU's overflow. Moving away from a visible tab closes the overlays it owned (as Cancel).
-    pub(super) fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .session
             .as_ref()
@@ -160,7 +177,7 @@ impl RootView {
             .as_deref()
             .and_then(|id| conn.terminals.iter().find(|t| t.id.as_str() == id))
             .cloned();
-        if self.palette.is_none() && self.dialog.is_none() {
+        if self.palette.is_none() && self.dialog.is_none() && self.settings.is_none() {
             match &id {
                 Some(id) => s.mirrors.focus(id, window, cx),
                 // The focused view may be gone with its tab: global chords still reach the root.
@@ -177,34 +194,6 @@ impl RootView {
         }
         self.push_views(window, cx);
         cx.notify();
-    }
-
-    /// `app.view` on every connection (AC-PROTO-38).
-    pub(super) fn push_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let project = self
-            .projects
-            .read(cx)
-            .tree()
-            .selected_project()
-            .map(|p| p.project.id.as_str().to_owned());
-        let focused = window.is_window_active();
-        let Some(s) = self.session.as_mut() else { return };
-        let selected_env = s.env().spec.id.clone();
-        let input = ViewInput {
-            shown: true,
-            focused,
-            selected_env: &selected_env,
-            selected_project: project.as_deref(),
-            visible_terminal: s.active.as_deref(),
-        };
-        let input = ViewInput {
-            visible_terminal: input.visible_terminal.filter(|id| !s.pending.contains(id)),
-            ..input
-        };
-        let views: Vec<_> = s.envs.iter().map(|e| view_for(&e.spec.id, &input)).collect();
-        for (conn, view) in s.envs.iter_mut().zip(views) {
-            conn.push_view(view);
-        }
     }
 
     /// The worktree path a new tab opens in (`Tree::new_tab_target`), made current. Without any worktree (no
@@ -257,7 +246,7 @@ impl RootView {
             let exists = |id: &str| s.pending.contains(id) || s.env().terminals.iter().any(|t| t.id.as_str() == id);
             let previous = over.into_iter().find_map(|p| p.previous).filter(|p| exists(p));
             s.active = None;
-            self.select_tab(previous, window, cx);
+            self.show_tab(previous, window, cx);
         }
         self.refresh_tabs(window, cx);
     }
@@ -354,14 +343,14 @@ impl RootView {
                 });
                 let progress = quit.progress();
                 s.quit = Some(quit);
-                settle_quit(s, progress, cx);
+                self.settle_quit(progress, cx);
             }
             Action::Paste { terminal, text } => {
                 if let Some(view) = s.mirrors.view(&terminal) {
                     view.update(cx, |v, cx| v.paste_confirmed(text, cx));
                 }
             }
-            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) => {}
+            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) | Action::Agents(_) => {}
         }
     }
 
@@ -389,8 +378,10 @@ impl RootView {
             let action = view.dialog().action_for(resolution, view.state().checked());
             this.close_dialog(cx);
             this.restore_invoker(window, cx);
-            if let Some(action) = action {
-                this.perform(action, &env, cx);
+            match action {
+                Some(Action::Agents(reply)) => this.setup_reply(reply, Plan::All, window, cx),
+                Some(action) => this.perform(action, &env, cx),
+                None => {}
             }
             cx.notify();
         })
@@ -614,7 +605,7 @@ impl RootView {
             .session
             .as_ref()
             .and_then(|s| Some((s.env().spec.id.as_str(), s.active.as_deref()?)));
-        let target = crate::vm::agents::next_blocked(&all, current).map(super::agents::target_of);
+        let target = crate::vm::agents::next_blocked(&all, current).map(Target::of);
         if let Some(target) = target {
             self.open_session(target, window, cx);
         }

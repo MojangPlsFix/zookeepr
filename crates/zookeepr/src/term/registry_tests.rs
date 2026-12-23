@@ -207,7 +207,7 @@ impl Fixture {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn create(f: &Fixture, argv: &[&str]) -> Result<TerminalInfo, ErrorBody> {
     let params = TerminalNew {
         argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -646,6 +646,8 @@ fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> Terminal
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        quiet: false,
+        unread_hold: false,
         typed_agent: None,
     }
 }

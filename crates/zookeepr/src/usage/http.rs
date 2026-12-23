@@ -18,13 +18,16 @@ pub const MAX_REDIRECTS: u32 = 0;
 /// Longest honoured `Retry-After`.
 pub const RETRY_AFTER_CAP: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The only destinations credentials are ever sent to (D51).
+/// The fixed destinations of every request the daemon makes; credentials go to the usage ones only (D51).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endpoint {
     /// `GET https://api.anthropic.com/api/oauth/usage`
     ClaudeUsage,
     /// `GET https://chatgpt.com/backend-api/wham/usage`
     CodexUsage,
+    /// Where a harness's newest version is published, from the harness table
+    /// ([`crate::agent::harness::Published`]): asked without any header of ours but the `User-Agent`.
+    Published(&'static str),
 }
 
 impl Endpoint {
@@ -33,6 +36,7 @@ impl Endpoint {
         match self {
             Self::ClaudeUsage => "https://api.anthropic.com/api/oauth/usage",
             Self::CodexUsage => "https://chatgpt.com/backend-api/wham/usage",
+            Self::Published(url) => url,
         }
     }
 }

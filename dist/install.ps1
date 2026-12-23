@@ -12,7 +12,7 @@
 
     The one-line install (nothing it fetches carries a Mark of the Web):
       irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
-      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.2
+      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.3
 
     The release comes from, first match wins:
       -Archive FILE    a zookeepr-<ver>-windows-x86_64.zip, checked against SHA256SUMS (-Checksums, default: beside it)
@@ -24,14 +24,21 @@
     Downloads come from -BaseUrl, else $env:ZOOKEEPR_RELEASE_URL, else the GitHub release; a local directory works too.
 
     PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall is refused in a terminal of the installed
-    instance, which it would end; it stops zookeepr-app.exe (asking first when interactive), the cores and PTY holders (`zookeepr core stop`) and removes zookeepr's session hooks (`zookeepr agent
-    hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
+    instance, which it would end; it stops zookeepr-app.exe (asking first when interactive), the cores and PTY holders (`zookeepr core stop`) and removes zookeepr's setup of the
+    agents, session hooks and skills (`zookeepr agent hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
     the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
     "Also delete settings and history?" (No by default; never with -Quiet or without a console): Yes, or -Purge, deletes
     %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr (an isolated ZOOKEEPR_HOME instead) and the zookeepr state in those
     distros too. The instance is the installed one: the ZOOKEEPR_* variables its Start-menu shortcut gets (the user's
     environment in the registry), never this process's, which in a zookeepr terminal name that terminal's instance.
 
+.PARAMETER Update
+    What the app's "Update now" runs: a folder holding the release's zip and SHA256SUMS. While the app is open it checks
+    and unpacks the zip and runs the new programs' --version, then creates the file `ready` there. It waits until the
+    app has quit, installs as the install in -InstallDir was made (its install-options.json) and starts
+    zookeepr-app.exe again with its own environment. The previous version is deleted once the new app has kept running
+    for a moment. When something fails, the previous version is put back and started, and the reason is in `error.txt`
+    there.
 .PARAMETER InstallDir
     Default %LOCALAPPDATA%\Programs\zookeepr.
 .PARAMETER StartMenuDir
@@ -60,6 +67,7 @@ param(
     [switch]$Purge,
     [switch]$Quiet,
     [switch]$NoLaunch,
+    [string]$Update,
     [string]$InstallDir,
     [string]$StartMenuDir,
     [string]$RegistryRoot = 'HKCU:',
@@ -78,6 +86,8 @@ $ShortcutName = 'zookeepr.lnk'
 $RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 $AumidKey = 'Software\Classes\AppUserModelId\' + $Aumid   # vm::attention::AUMID_KEY
 $UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr'
+$OptionsFile = 'install-options.json'        # vm::update::OPTIONS_FILE
+$UpdateMark = '.zookeepr-update'             # zookeepr_proto::release::MARK
 if (-not $Wsl) { $Wsl = Join-Path $env:SystemRoot 'System32\wsl.exe' }
 # A zookeepr terminal's variables: they name the core hosting it.
 $TerminalVars = 'ZOOKEEPR_SOCKET', 'ZOOKEEPR_TERMINAL_ID', 'ZOOKEEPR_ENV', 'ZOOKEEPR_BIN_DIR'
@@ -152,6 +162,7 @@ namespace Zookeepr.Install {
         // System.AppUserModel.ID
         static PropertyKey AumidKey() { return new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 }; }
 
+        [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);
         [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropVariant pv);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
@@ -216,6 +227,7 @@ function Get-Locations {
         Shortcut = Join-Path ([IO.Path]::GetFullPath($menu).TrimEnd('\')) $ShortcutName
         AppData  = Join-Path $env:APPDATA 'zookeepr'
         LocalData = Join-Path $env:LOCALAPPDATA 'zookeepr'
+        AppTold  = $false       # -Update has told the app to quit
     }
 }
 
@@ -471,6 +483,79 @@ function Stop-Environments($Loc, $Inst) {
     @(foreach ($d in Get-Distros) { if ((Invoke-InDistro $d 'stop' $Inst) -eq 3) { $d } })
 }
 
+# ---- update --------------------------------------------------------------------------------------------------------------
+
+# Where the install in $Dir put its shortcut and registry entries, which an update keeps.
+function Read-Options([string]$Dir) {
+    $file = Join-Path $Dir $OptionsFile
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail "$Dir was not installed by install.ps1 (it has no $OptionsFile)" }
+    Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
+function Save-Options([string]$Dir, $Loc) {
+    $options = @{ StartMenuDir = (Split-Path -Parent $Loc.Shortcut); RegistryRoot = $RegistryRoot } | ConvertTo-Json
+    [IO.File]::WriteAllText((Join-Path $Dir $OptionsFile), $options)
+}
+
+# The unpacked programs run on this system. `--version` opens no window and touches no state.
+function Assert-Runs([string]$Dir) {
+    # What these children inherit: a missing DLL is an exit code, not a dialog waiting for someone.
+    $mode = [Zookeepr.Install.Native]::SetErrorMode(0x8003)
+    try {
+        foreach ($name in 'zookeepr-app.exe', 'zookeepr.exe') {
+            $r = Invoke-Bounded (Join-Path $Dir $name) @('--version') 30000
+            if ($r.Code -eq 0) { continue }
+            $said = if ($r.Out) { @($r.Out -split "`r?`n")[-1] } else { 'exit code 0x{0:X8}' -f $r.Code }
+            Fail "the new version does not run on this system: ${name}: $said"
+        }
+    } finally { $null = [Zookeepr.Install.Native]::SetErrorMode($mode) }
+}
+
+# The new version is checked and unpacked: tells the app to quit, and waits until it and its bridges have.
+function Wait-AppQuit($Loc) {
+    [IO.File]::WriteAllText((Join-Path $Update 'ready'), '')
+    $Loc.AppTold = $true
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (@(Get-Running $Loc.Install).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+}
+
+# The reason for the app, which shows it; the new one may have removed the folder already.
+function Save-Failure([string]$Message) {
+    # The app empties a marked folder, so one that has something in it is not marked here: it may be the user's.
+    $empty = -not (Get-ChildItem -LiteralPath $Update -Force -ErrorAction SilentlyContinue)
+    try {
+        [IO.Directory]::CreateDirectory($Update) | Out-Null
+        if ($empty) { [IO.File]::WriteAllText((Join-Path $Update $UpdateMark), '') }
+        [IO.File]::WriteAllText((Join-Path $Update 'error.txt'), $Message)
+    } catch { Write-Warning "cannot write error.txt: $($_.Exception.Message)" }
+    Say $Message
+}
+
+function Test-AppRuns([string]$Dir) {
+    @(Get-Running $Dir | Where-Object ProcessName -eq 'zookeepr-app').Count -gt 0
+}
+
+# Starts the updated app, which must keep running for a moment. One that ends well was quit, or found another running.
+function Start-Updated([string]$Dir) {
+    $app = Start-Process -FilePath (Join-Path $Dir 'zookeepr-app.exe') -WorkingDirectory $Dir -PassThru
+    $null = $app.Handle          # keeps the exit code readable (Windows PowerShell 5.1)
+    if ($app.WaitForExit(10000) -and $app.ExitCode -ne 0 -and -not (Test-AppRuns $Dir)) {
+        Fail ('the new version ended right after its start (exit code 0x{0:X8})' -f $app.ExitCode)
+    }
+}
+
+function Invoke-Update($Loc) {
+    try { Invoke-Install $Loc; return } catch { $why = $_.Exception.Message }
+    # An app that never quit is left alone. Nothing about the report, a full disk say, may keep it closed.
+    try { Save-Failure $why } finally {
+        if ($Loc.AppTold -and -not (Test-AppRuns $Loc.Install)) {
+            # Still aside only when it could not be put back.
+            $dir = if (Test-Path -LiteralPath $Loc.Previous) { $Loc.Previous } else { $Loc.Install }
+            Start-Process -FilePath (Join-Path $dir 'zookeepr-app.exe') -WorkingDirectory $dir | Out-Null
+        }
+    }
+}
+
 # ---- release source --------------------------------------------------------------------------------------------------
 
 function Get-Sha256Entry([string]$SumsFile, [string]$Name) {
@@ -531,6 +616,11 @@ function Get-Payload($Loc, [string]$Work) {
     $payload = $null
     $archive = $Archive
     $sums = $Checksums
+    if ($Update) {
+        $zips = @(Get-ChildItem -LiteralPath $Update -Filter 'zookeepr-*-windows-x86_64.zip' -File)
+        if ($zips.Count -ne 1) { Fail "$Update holds $($zips.Count) Windows zips, not one" }
+        $archive = $zips[0].FullName
+    }
     if (-not $archive -and $Version) { $archive = Get-Release $Version $Work; $sums = Join-Path $Work 'SHA256SUMS' }
     if (-not $archive -and $PSScriptRoot) {
         $zips = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'zookeepr-*-windows-x86_64.zip' -File)
@@ -586,8 +676,61 @@ function Get-Payload($Loc, [string]$Work) {
 
 # ---- install / uninstall ---------------------------------------------------------------------------------------------
 
+# Renames a directory. Windows refuses that while a file in it is open, as it still may be for a moment in a virus
+# scanner or a program that has just ended.
+function Move-Dir([string]$From, [string]$To) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ($true) {
+        try { [IO.Directory]::Move($From, $To); return }
+        catch {
+            if ([DateTime]::UtcNow -ge $deadline) { throw $_.Exception.GetBaseException() }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
+
+# After a failed Switch-Version: the previous version and its Installed apps entry ($Entry, its DisplayVersion).
+function Restore-Previous($Loc, $Entry) {
+    if (-not (Test-Path -LiteralPath $Loc.Previous)) { return }
+    if (Test-Path -LiteralPath $Loc.Install) { Move-Dir $Loc.Install $Loc.Staging }
+    Move-Dir $Loc.Previous $Loc.Install
+    if ($Entry) {
+        try { Register-Uninstall $Loc $Entry.Value }
+        catch { Write-Warning "the Installed apps entry may name the wrong version: $($_.Exception.Message)" }
+    }
+}
+
+# Puts the staged version in place of the installed one. That one is only renamed aside until the last step, an update's
+# start of the app included, and is put back when a step fails.
+function Switch-Version($Loc, [string]$Version) {
+    $entry = Get-RegRaw $UninstallKey 'DisplayVersion'
+    if (Test-Path -LiteralPath $Loc.Install) {
+        try { Move-Dir $Loc.Install $Loc.Previous }
+        catch { Fail "cannot replace $($Loc.Install): $($_.Exception.Message). Close anything using files in it (Explorer, a terminal)." }
+    }
+    try {
+        Move-Dir $Loc.Staging $Loc.Install
+        Say "installed to $($Loc.Install)"
+        New-Item -ItemType Directory -Path (Split-Path -Parent $Loc.Shortcut) -Force | Out-Null
+        [Zookeepr.Install.Native]::CreateShortcut($Loc.Shortcut, (Join-Path $Loc.Install 'zookeepr-app.exe'), $Loc.Install,
+            (Join-Path $Loc.Install 'icons\zookeepr.ico'), 'zookeepr', $Aumid)
+        Say "Start-menu shortcut: $($Loc.Shortcut)"
+        Register-Uninstall $Loc $Version
+        if ($Update) { Start-Updated $Loc.Install }
+    } catch {
+        $why = $_.Exception.Message
+        try { Restore-Previous $Loc $entry }
+        catch { Fail "$why; the previous version could not be put back and is in $($Loc.Previous): $($_.Exception.Message)" }
+        Fail $why
+    }
+    if (Test-Path -LiteralPath $Loc.Previous) {
+        try { Remove-Item -LiteralPath $Loc.Previous -Recurse -Force }
+        catch { Write-Warning "could not delete the previous version in $($Loc.Previous): $($_.Exception.Message)" }
+    }
+}
+
 function Invoke-Install($Loc) {
-    Assert-NotRunning $Loc.Install
+    if (-not $Update) { Assert-NotRunning $Loc.Install }
     $parent = Split-Path -Parent $Loc.Install
     $work = Join-Path ([IO.Path]::GetTempPath()) ('zookeepr-install-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
@@ -603,35 +746,23 @@ function Invoke-Install($Loc) {
         }
         # The entry's uninstaller is this script: an older zip's install.ps1 knows neither -Quiet nor the entry.
         [IO.File]::WriteAllText((Join-Path $Loc.Staging 'install.ps1'), $SelfText, (New-Object Text.UTF8Encoding $true))
-        # Swap in: the old tree is renamed aside first, and put back if the new one cannot take its place.
-        $hadOld = Test-Path -LiteralPath $Loc.Install
-        if ($hadOld) {
-            if (Test-Path -LiteralPath $Loc.Previous) { Remove-Item -LiteralPath $Loc.Previous -Recurse -Force }
-            try { Move-Item -LiteralPath $Loc.Install -Destination $Loc.Previous }
-            catch { Fail "cannot replace $($Loc.Install): $($_.Exception.Message). Close anything using files in it (Explorer, a terminal)." }
+        Save-Options $Loc.Staging $Loc
+        # Left by an install that could not delete it; without an install dir it is the only version there is.
+        if ((Test-Path -LiteralPath $Loc.Install) -and (Test-Path -LiteralPath $Loc.Previous)) {
+            Remove-Item -LiteralPath $Loc.Previous -Recurse -Force
         }
-        try { Move-Item -LiteralPath $Loc.Staging -Destination $Loc.Install }
-        catch {
-            if ($hadOld) { Move-Item -LiteralPath $Loc.Previous -Destination $Loc.Install }
-            throw
+        if ($Update) {
+            # The last check while the app still runs: up to here a failure costs nothing.
+            Assert-Runs $Loc.Staging
+            Wait-AppQuit $Loc
+            Assert-NotRunning $Loc.Install
         }
-        if ($hadOld) {
-            try { Remove-Item -LiteralPath $Loc.Previous -Recurse -Force }
-            catch { Write-Warning "could not delete the previous version in $($Loc.Previous): $($_.Exception.Message)" }
-        }
+        Switch-Version $Loc $release.Version
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $Loc.Staging) { Remove-Item -LiteralPath $Loc.Staging -Recurse -Force -ErrorAction SilentlyContinue }
     }
-    Say "installed to $($Loc.Install)"
-
-    $exe = Join-Path $Loc.Install 'zookeepr-app.exe'
-    New-Item -ItemType Directory -Path (Split-Path -Parent $Loc.Shortcut) -Force | Out-Null
-    [Zookeepr.Install.Native]::CreateShortcut($Loc.Shortcut, $exe, $Loc.Install, (Join-Path $Loc.Install 'icons\zookeepr.ico'),
-        'zookeepr', $Aumid)
-    Say "Start-menu shortcut: $($Loc.Shortcut)"
-    Register-Uninstall $Loc $release.Version
-
+    if ($Update) { return }
     if ($AddToPath) { Add-PathEntry $Loc.Install }
     else { Say 'PATH is unchanged (zookeepr is on PATH inside its own terminals); -AddToPath puts it on yours' }
 
@@ -641,6 +772,7 @@ function Invoke-Install($Loc) {
         Say 'this PowerShell runs as administrator, which zookeepr does not: start zookeepr from the Start menu'
         return
     }
+    $exe = Join-Path $Loc.Install 'zookeepr-app.exe'
     Invoke-AsInstance (Get-InstanceEnv $Loc.Install) { Start-Process -FilePath $exe -WorkingDirectory $Loc.Install | Out-Null }
     Say 'started zookeepr-app.exe'
 }
@@ -706,13 +838,25 @@ function Invoke-Uninstall($Loc) {
 
 function Invoke-Main {
     if ($Purge -and -not $Uninstall) { Fail '-Purge goes with -Uninstall' }
+    if ($Update) {
+        Invoke-Update (Get-Locations)
+        return
+    }
     $loc = Get-Locations
     if ($Uninstall) { Invoke-Uninstall $loc } else { Invoke-Install $loc }
 }
 
 try {
+    if ($Update) {
+        if ($Uninstall -or -not $InstallDir) { Fail '-Update goes with -InstallDir and not with -Uninstall' }
+        # In this scope, where every function reads them.
+        $options = Read-Options $InstallDir
+        $StartMenuDir = $options.StartMenuDir
+        $RegistryRoot = $options.RegistryRoot
+    }
     Invoke-Main
 } catch {
+    if ($Update) { Save-Failure $_.Exception.Message }
     if ($Uninstall -and (Test-Interactive)) {
         # The Installed apps console closes on exit: keep the reason readable.
         Write-Host "install.ps1: $($_.Exception.Message)"

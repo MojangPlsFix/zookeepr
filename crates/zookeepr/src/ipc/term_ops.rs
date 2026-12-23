@@ -4,11 +4,15 @@
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
-use zookeepr_proto::msg::{TerminalInfo, TerminalNew};
+use zookeepr_proto::msg::{TERMINAL_LIST, TerminalInfo, TerminalNew};
 use zookeepr_proto::terminal::{TerminalScope, TerminalSend, TerminalSent};
 
+use super::hub::ClientId;
 use super::server::Shared;
+use crate::core::dispatch::result;
+use crate::core::list_order::List;
 use crate::term::control;
+use crate::term::registry::Terminals;
 
 fn no_model() -> ErrorBody {
     ErrorBody::new(ErrorCode::Internal, "this server has no workspace model")
@@ -70,10 +74,24 @@ fn scope_paths(shared: &Shared, scope: &TerminalScope, caller: &Caller) -> Resul
     Ok(Some(list.into_iter().map(|w| w.path.0).collect()))
 }
 
-/// `terminal.list` within `scope`, in tab order.
-pub fn listed(shared: &Shared, scope: &TerminalScope, caller: &Caller) -> Result<Vec<TerminalInfo>, ErrorBody> {
+/// Answers request `request` of client `id`, a `terminal.list`; false when the client is gone or takes no such answer.
+pub fn list(shared: &Shared, (id, request): (ClientId, u64), scope: &TerminalScope, caller: &Caller) -> bool {
+    shared.hub.reply_list(id, List::Terminals, || {
+        let response = result(request, scoped(shared, scope, caller, Terminals::list));
+        shared.holds.listed(TERMINAL_LIST);
+        response
+    })
+}
+
+/// The terminals within `scope` as `list` reads them, in tab order.
+pub fn scoped(
+    shared: &Shared,
+    scope: &TerminalScope,
+    caller: &Caller,
+    list: fn(&Terminals) -> Vec<TerminalInfo>,
+) -> Result<Vec<TerminalInfo>, ErrorBody> {
     let paths = scope_paths(shared, scope, caller)?;
-    let mut list = shared.terminals.list();
+    let mut list = list(&shared.terminals);
     if let Some(paths) = paths {
         list.retain(|t| paths.contains(&t.worktree));
     }

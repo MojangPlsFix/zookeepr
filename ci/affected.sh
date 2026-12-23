@@ -46,6 +46,8 @@ for f in "${files[@]}"; do
             int[agent]=1; e2e=1 ;;
         crates/zookeepr/src/usage/*)
             int[usage]=1 ;;
+        crates/zookeepr/src/update/*)
+            int[app]=1; e2e=1 ;;
         crates/zookeepr/src/*)
             all=1 ;;
         crates/zookeepr-app/src/wsl*|crates/zookeepr-app/src/conn/*)

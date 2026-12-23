@@ -11,9 +11,11 @@ use super::{
     client::{Client, reap_at_exit},
     screen_lines, screen_path,
     seed::{Base, FixtureWorktree, Project, Seed, Tab},
-    split_key,
+    setup, split_key,
 };
-use crate::harness::{core_env, git_fixture::Git, test_bin, test_home, usage_fixture::unix_ms, zookeepr_bin};
+use crate::harness::{
+    core_env, fake_harnesses, git_fixture::Git, test_bin, test_home, usage_fixture::unix_ms, with_fakebin, zookeepr_bin,
+};
 
 impl FakeCore {
     pub(super) fn start(key: &str) -> FakeCore {
@@ -29,29 +31,50 @@ impl FakeCore {
         let base: Base = toml::Value::Table(table)
             .try_into()
             .unwrap_or_else(|e| panic!("{key}: {e}"));
-        let mut seeding = Seeding {
+        let seeding = Seeding {
+            setup: scenario.map(setup::rows).unwrap_or_default(),
             base_id,
             base: &base,
             now_ms: unix_ms(&base.clock.now),
-            ids: HashMap::new(),
-            collapsed: Vec::new(),
         };
+        let states: Vec<EnvState> = base
+            .env
+            .iter()
+            .map(|env| match env.state.as_str() {
+                "connected" => EnvState::Connected,
+                "starting" => EnvState::Starting,
+                "stopped" => EnvState::Stopped,
+                other => panic!("{base_id}: {} has state {other:?}", env.id),
+            })
+            .collect();
+        // The cores share nothing, so they start and fill side by side: every case of the base waits for this.
+        let seeded: Vec<Option<Seeded>> = std::thread::scope(|scope| {
+            let threads: Vec<_> = base
+                .env
+                .iter()
+                .zip(&states)
+                .map(|(env, &state)| (state == EnvState::Connected).then(|| scope.spawn(|| seeding.env(&env.id))))
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| thread.map(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why))))
+                .collect()
+        });
+        let (mut ids, mut collapsed) = (HashMap::new(), Vec::new());
         let envs: Vec<Env> = base
             .env
             .iter()
-            .map(|env| {
-                let state = match env.state.as_str() {
-                    "connected" => EnvState::Connected,
-                    "starting" => EnvState::Starting,
-                    "stopped" => EnvState::Stopped,
-                    other => panic!("{base_id}: {} has state {other:?}", env.id),
-                };
-                Env {
-                    id: env.id.clone(),
-                    name: env.distro.clone().unwrap_or_else(|| env.name.clone()),
-                    state,
-                    core: (state == EnvState::Connected).then(|| seeding.env(&env.id)),
-                }
+            .zip(states)
+            .zip(seeded)
+            .map(|((env, state), seeded)| Env {
+                id: env.id.clone(),
+                name: env.distro.clone().unwrap_or_else(|| env.name.clone()),
+                state,
+                core: seeded.map(|seeded| {
+                    ids.extend(seeded.ids);
+                    collapsed.extend(seeded.collapsed);
+                    seeded.core
+                }),
             })
             .collect();
         let selected = envs
@@ -67,8 +90,8 @@ impl FakeCore {
             envs,
             selected,
             env_order: base.app.env_order.clone(),
-            collapsed: seeding.collapsed,
-            ids: seeding.ids,
+            collapsed,
+            ids,
         }
     }
 }
@@ -77,9 +100,16 @@ impl FakeCore {
 struct Seeding<'a> {
     base_id: &'a str,
     base: &'a Base,
+    /// The harnesses the scenario gives its environments.
+    setup: Vec<setup::Row>,
     /// `[clock] now` in Unix ms.
     now_ms: i64,
-    /// Fixture id → the core's id, over every environment.
+}
+
+/// One environment's core, with its part of [`FakeCore`]'s ids and folded rows.
+struct Seeded {
+    core: EnvCore,
+    /// Fixture id → the core's id.
     ids: HashMap<String, String>,
     collapsed: Vec<String>,
 }
@@ -88,11 +118,11 @@ impl Seeding<'_> {
     /// A core for environment `env`, under its own temp `ZOOKEEPR_HOME` and fake `HOME`, holding the environment's
     /// projects and the tabs of their worktrees. The core runs on the virtual clock: it starts at the oldest status
     /// change, moves to each tab's `since` before that tab reports its status, and ends at `[clock] now`.
-    fn env(&mut self, env: &str) -> EnvCore {
+    fn env(&self, env: &str) -> Seeded {
         let (base_id, base) = (self.base_id, self.base);
         // One home per environment, pruned by the next run if this process dies before its reaper cleans up.
         let home = test_home(true);
-        // The fake `HOME` is the `ZOOKEEPR_HOME` itself, so the isolated core's skill stubs (`<ZOOKEEPR_HOME>/skills/…`)
+        // The fake `HOME` is the `ZOOKEEPR_HOME` itself, so the isolated core's setup files (`<ZOOKEEPR_HOME>/skills/…`)
         // read `~/skills/…` on every machine instead of this checkout's temp path (the s4-skills frames).
         let user_home = home.clone();
         // `~/…`, or the fixture user's Windows profile (`C:\Users\nokafor\…`), under the fake `HOME`.
@@ -111,6 +141,20 @@ impl Seeding<'_> {
         };
         let mut launch = Launch::native(zookeepr_bin());
         launch.env = core_env(&home, &user_home);
+        let own: Vec<&setup::Row> = self.setup.iter().filter(|r| r.env == env).collect();
+        let harnesses: Vec<&str> = own.iter().map(|r| r.harness.as_str()).collect();
+        let mut own_fakes = None;
+        if !harnesses.is_empty() {
+            // In a home of their own: an isolated core runs nothing of its `HOME`, which is its own home here.
+            let fakes = test_home(true);
+            fake_harnesses(&fakes, &user_home, &harnesses);
+            launch.env = with_fakebin(launch.env, &fakes);
+            // Windows knows the user's own installs, which are updated, by the user's folders: they are in this one.
+            if let Some((_, own)) = launch.env.iter_mut().find(|(key, _)| key == "LOCALAPPDATA") {
+                *own = fakes.clone().into();
+            }
+            own_fakes = Some(fakes);
+        }
         launch.clear_env = true;
 
         let selected = base.app.selected.get(env);
@@ -172,9 +216,10 @@ impl Seeding<'_> {
         ] {
             std::fs::write(test.join(file), text).unwrap_or_else(|e| panic!("write {file}: {e}"));
         }
+        setup::publish(&home, &own);
 
         let mut client = Client::open(&launch, home.join("state/core.log"));
-        reap_at_exit(client.pid, &home);
+        reap_at_exit(&launch, client.pid, &home);
         let mut seed = Seed {
             base,
             git: Git::new(&user_home),
@@ -277,12 +322,16 @@ impl Seeding<'_> {
             agents,
             screens,
         };
-        self.ids.extend(seed.ids);
-        self.collapsed.extend(seed.collapsed);
-        EnvCore {
-            launch,
-            expect,
-            selection,
+        Seeded {
+            core: EnvCore {
+                home,
+                fakes: own_fakes,
+                launch,
+                expect,
+                selection,
+            },
+            ids: seed.ids,
+            collapsed: seed.collapsed,
         }
     }
 }

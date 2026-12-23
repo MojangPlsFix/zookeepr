@@ -6,12 +6,13 @@
 
 use gpui::{AppContext as _, Context, Task, Window};
 
+use super::batch::Changes;
 use super::session::Focus;
-
 use super::{
     CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
-    RootView, TabsEvent, Update, ViewInput, record_stop, view_for,
+    RootView, TabsEvent, Update, ViewInput, view_for,
 };
+use crate::ui::terminal_view::yield_now;
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
 pub(super) const DETACHED_CHROME: Chrome = if cfg!(windows) {
@@ -43,6 +44,8 @@ pub(super) fn pump(inbox: Inbox, cx: &mut Context<RootView>) -> Task<()> {
             {
                 break;
             }
+            // Under a flood the next batch is there already: input and painting come first.
+            yield_now().await;
         }
     })
 }
@@ -62,6 +65,7 @@ impl RootView {
     /// rail. Replaces any earlier binding.
     pub(super) fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window = Some(window.window_handle());
+        self.os_title = None;
         window.focus(&self.focus, cx);
         let mut subs = vec![
             cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
@@ -110,21 +114,29 @@ impl RootView {
         }
         self.push_views(window, cx);
         self.finish_toast_jump(window, cx);
+        self.open_waiting(window, cx);
     }
 
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
     /// written, and every connection is told `app.view{visible:false,focused:false}`. The connections stay.
     pub fn detach_window(&mut self, cx: &mut Context<Self>) {
-        self.flush();
+        self.release_every_status(cx);
+        self.save(cx);
         self.window = None;
+        self.os_title = None;
         self.window_subs.clear();
         self.palette = None;
         self.chooser = None;
         self.start_prompt = None;
-        self.go_to = None;
+        self.search = None;
         self.lists.jump.cancel();
         self.dialog = None;
+        self.take_settings(cx);
+        self.skills = None;
+        self.passing = None;
+        self.errors.close();
         self.drop_edit_modal();
+        self.drop_update_card();
         self.leaving.clear();
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();
@@ -162,19 +174,36 @@ impl RootView {
 
     fn on_batch_headless(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
+        let mut changes = Changes::default();
         for incoming in batch {
             let Some(s) = self.session.as_mut() else { return };
             let Some(conn) = s.envs.get_mut(incoming.env) else {
                 continue;
             };
             for update in conn.on_item(incoming.link, incoming.item, now) {
-                self.apply_headless(incoming.env, update, cx);
+                if let Some(update) = changes.note(incoming.env, update) {
+                    self.keep_lists(&mut changes, cx);
+                    self.apply_headless(incoming.env, update, cx);
+                }
             }
         }
+        self.keep_lists(&mut changes, cx);
         self.flush_deferred_toasts(false, cx);
     }
 
-    /// Every status environment `env` holds shows now: no window paints the glyphs (tray-only), so none is paced.
+    /// The changed lists without a window: the rail, which the toasts and the title count read, the tree and the
+    /// snapshots follow.
+    fn keep_lists(&mut self, changes: &mut Changes, cx: &mut Context<Self>) {
+        for (env, change) in changes.take_lists() {
+            self.lists_changed(env, change, cx);
+            if change.projects && self.session.as_ref().is_some_and(|s| s.selected == env) {
+                self.feed_tree(env, cx);
+            }
+        }
+    }
+
+    /// Every status environment `env` holds shows now: no window paints the glyphs (tray-only, or it is about to go), so
+    /// none is paced.
     pub(super) fn release_held_statuses(&mut self, env: usize, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let released = self
@@ -187,8 +216,15 @@ impl RootView {
         }
     }
 
+    /// [`RootView::release_held_statuses`] of every environment, before a save that is to hold the newest ones.
+    pub(super) fn release_every_status(&mut self, cx: &mut Context<Self>) {
+        for env in 0..self.session.as_ref().map_or(0, |s| s.envs.len()) {
+            self.release_held_statuses(env, cx);
+        }
+    }
+
     /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.
-    fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
+    pub(super) fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let selected = env == s.selected;
         match update {
@@ -199,20 +235,16 @@ impl RootView {
                 let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
                 s.envs[env].resync(grid);
                 self.push_hidden_views();
+                self.send_app_errors(Some(env));
+                self.read_setup(env);
                 self.refresh_rail(cx);
             }
-            // The rail's environments are what the sessions (toasts, Attention, the title count) list, with or
-            // without a window: a login start has none yet (AC-NOTIF-08).
-            Update::Terminals => {
-                s.envs[env].close_exited();
-                self.lists_changed(env, false, cx);
-                self.refresh_rail(cx);
-            }
-            Update::Projects => {
-                self.lists_changed(env, true, cx);
-                if selected {
-                    self.feed_tree(env, cx);
-                }
+            Update::Setup { call, result, void } => self.setup_answered(env, &call, &result, void, cx),
+            // A login start has shown no window yet (AC-NOTIF-08).
+            Update::Terminals | Update::Projects => {
+                let mut changes = Changes::default();
+                changes.note(env, update);
+                self.keep_lists(&mut changes, cx);
             }
             // Nothing paints a glyph: the held status shows at once.
             Update::StatusDue(_) => self.release_held_statuses(env, cx),
@@ -223,9 +255,10 @@ impl RootView {
                 if s.quit.is_none() {
                     self.schedule_retry(env, cx);
                 }
+                self.save(cx);
                 self.refresh_rail(cx);
             }
-            Update::Stopped(result) => record_stop(s, env, result, cx),
+            Update::Stopped(result) => self.record_stop(env, result, cx),
             // What it names is shown once the window it asks for is bound.
             Update::Activate(target) => {
                 self.lists.focus_jump = Some(Focus::activate(env, target));
@@ -235,7 +268,8 @@ impl RootView {
                 self.lists.focus_jump = Some(Focus::requested(env, target));
                 cx.emit(RootEvent::ShowWindow);
             }
-            Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            Update::Errors(errors) => self.env_errors(env, errors, cx),
+            Update::ErrorsCleared => self.clear_app_errors(cx),
             // Tray-only nothing is watched: every toast the vm allows is raised (AC-NOTIF-08).
             update @ (Update::Notify(_) | Update::Attention(_)) => self.raise_toast(env, &update, false, cx),
             _ => {}

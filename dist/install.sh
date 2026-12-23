@@ -3,6 +3,7 @@
 # (~/.local/share), except the opt-in links in ~/.local/bin; sudo is never used.
 #
 #   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--global]
+#   install.sh --update DIR
 #   install.sh --uninstall [--purge] [--force]
 #   curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 #
@@ -17,11 +18,14 @@
 #   otherwise        (`curl … | bash`) downloads the release named by $ZOOKEEPR_VERSION, else the latest one (its
 #                    SHA256SUMS first, which names the tarball); $ZOOKEEPR_RELEASE_URL overrides where from
 #
+# --update DIR is what the app's "Update now" runs, while the app is still open: DIR holds the release's tarball and
+# SHA256SUMS, and the release's programs must run here before anything is replaced. The app then restarts itself.
+#
 # Files go to ${XDG_DATA_HOME:-~/.local/share}/zookeepr/{bin,LICENSE,THIRD-PARTY-NOTICES,licenses} (its core/ directory,
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
 # hicolor icons. --global also links ~/.local/bin/zookeepr and zookeepr-app. Every installed path is listed in
 # <install dir>/.install-manifest, which --uninstall follows. --uninstall first stops this install's core and takes its
-# session hooks out of the harness configs; --purge (with --uninstall) also deletes the install dir completely, the
+# agent setup (session hooks and skills) out of the harness configs; --purge (with --uninstall) also deletes the install dir completely, the
 # state (~/.local/state/zookeepr) and the config (~/.config/zookeepr). A running zookeepr app would start the core
 # again: --uninstall is refused until it has quit (tray icon, Quit), and with --force it quits the app itself. Run
 # inside a terminal of this install, --uninstall would end that terminal with the core: it is refused there unless
@@ -37,7 +41,7 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 note() { echo "install.sh: $*"; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]:-/dev/null}" | sed '$d; s/^# \{0,1\}//'; }
 
-archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0 force=0
+archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0 force=0 update=''
 while (($#)); do
     case $1 in
         --archive) (($# > 1)) || die "$1 needs a value"; archive=$2; shift 2 ;;
@@ -45,6 +49,7 @@ while (($#)); do
         --version) (($# > 1)) || die "$1 needs a value"; version=${2#v}; shift 2 ;;
         --base-url) (($# > 1)) || die "$1 needs a value"; base_url=$2; shift 2 ;;
         --global) global=1; shift ;;
+        --update) (($# > 1)) || die "$1 needs a value"; update=$2; shift 2 ;;
         --uninstall) uninstall=1; shift ;;
         --purge) purge=1; shift ;;
         --force) force=1; shift ;;
@@ -54,6 +59,7 @@ while (($#)); do
 done
 ((!purge || uninstall)) || die "--purge goes with --uninstall"
 ((!force || uninstall)) || die "--force goes with --uninstall"
+[[ -z $update ]] || ((!uninstall)) || die "--update does not go with --uninstall"
 [[ -n ${HOME:-} && $HOME == /* ]] || die "HOME is not an absolute path"
 
 data=${XDG_DATA_HOME:-}
@@ -83,7 +89,7 @@ remove_links() {
     done
 }
 
-# Stops this install's core and removes its session hooks; never those of the terminal this runs in (a dev instance's,
+# Stops this install's core and removes its agent setup (session hooks and skills); never those of the terminal this runs in (a dev instance's,
 # for one).
 stop_core() {
     [[ -x $dest/bin/zookeepr ]] || return 0
@@ -276,6 +282,16 @@ download() {
 }
 
 payload=''
+if [[ -n $update ]]; then
+    shopt -s nullglob
+    found=("$update"/zookeepr-*-linux-x86_64.tar.gz)
+    shopt -u nullglob
+    ((${#found[@]} == 1)) || die "$update holds ${#found[@]} Linux tarballs, not one"
+    archive=${found[0]}
+    # Unpacked beside the download, not in a /tmp that may forbid running programs.
+    rm -rf -- "$tmp"
+    tmp=$(mktemp -d "$update/unpack.XXXXXX")
+fi
 if [[ -n $archive ]]; then
     [[ -f $archive ]] || die "archive $archive not found"
 elif [[ -n $version ]]; then
@@ -320,6 +336,18 @@ for need in bin/zookeepr-app bin/zookeepr share/applications/zookeepr.desktop sh
     [[ -e $payload/$need ]] || die "the release has no $need (is this a zookeepr linux tarball?)"
 done
 
+# A program that cannot start here (a library too old), or an app that cannot open its window on this display, would leave
+# the user without one. `--smoke` shows the window for one frame and touches no state.
+if [[ -n $update ]]; then
+    for name in zookeepr-app zookeepr; do
+        runs=$("$payload/bin/$name" --version 2>&1) || die "the new version does not run on this system: ${runs##*$'\n'}"
+    done
+    if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && ! runs=$("$payload/bin/zookeepr-app" --smoke 2>&1); then
+        runs=${runs#*smoke FAILED: }
+        die "the new version cannot open its window on this system: ${runs%%$'\n'*}"
+    fi
+fi
+
 # ---- install -----------------------------------------------------------------------------------------------------
 
 # The value of an Exec line for the absolute path $1: double-quoted when it holds a character the Desktop Entry spec
@@ -331,18 +359,50 @@ exec_quote() {
     if [[ $1 =~ [[:space:]\'\<\>\~\|\&\;\*\?\#\(\)] ]]; then printf '"%s"' "$1"; else printf '%s' "$1"; fi
 }
 
-new_manifest=$tmp/manifest
-: >"$new_manifest"
+staged=$tmp/staged
+: >"$staged"
+swapping=0
 
-# put MODE SRC REL: install SRC as $data/REL through a temp name in the same directory and a rename, so a running
-# binary (ETXTBSY) is replaced, never overwritten.
+# put MODE SRC REL: copy SRC beside $data/REL under a temp name. `swap_in` renames every copy into place once all are
+# there, so a full disk leaves the installed version whole, and a running binary (ETXTBSY) is replaced, never overwritten.
 put() {
     local mode=$1 src=$2 rel=$3 to=$data/$3
     mkdir -p -- "$(dirname -- "$to")"
+    printf '%s\n' "$rel" >>"$staged"
     install -m "$mode" -- "$src" "$to.new.$$"
-    mv -f -- "$to.new.$$" "$to"
-    printf '%s\n' "$rel" >>"$new_manifest"
 }
+
+# Every replaced file keeps its old name beside it until all are in place.
+swap_in() {
+    local rel to
+    while IFS= read -r rel; do
+        to=$data/$rel
+        [[ -e $to || -L $to ]] || continue
+        ln -- "$to" "$to.old.$$" 2>/dev/null || cp -dp -- "$to" "$to.old.$$"
+    done <"$staged"
+    swapping=1
+    while IFS= read -r rel; do mv -f -- "$data/$rel.new.$$" "$data/$rel"; done <"$staged"
+    swapping=0
+}
+
+# Leaves no copies behind. After a swap that failed half way, first puts back what it replaced: the files whose copy is
+# gone.
+settle() {
+    local rel to
+    while IFS= read -r rel; do
+        to=$data/$rel
+        if ((swapping)) && [[ ! -e $to.new.$$ ]]; then
+            if [[ ! -e $to.old.$$ && ! -L $to.old.$$ ]]; then
+                rm -f -- "$to" || true
+            elif ! mv -f -- "$to.old.$$" "$to"; then
+                echo "install.sh: could not put $to back; it is in $to.old.$$" >&2
+                continue
+            fi
+        fi
+        rm -f -- "$to.new.$$" "$to.old.$$" || true
+    done <"$staged"
+}
+trap 'settle; rm -rf -- "$tmp"' EXIT
 
 put_tree() { # SRC_DIR REL_DIR: every regular file below SRC_DIR with mode 0644
     local f
@@ -377,12 +437,15 @@ put 0644 "$tmp/zookeepr.desktop" applications/zookeepr.desktop
 # Icons: the hicolor tree as shipped (size directories and scalable).
 put_tree "$payload/share/icons/hicolor" icons/hicolor
 
-# Commit the manifest last: a failed install leaves the previous one (or none) behind.
-mv -f -- "$new_manifest" "$manifest"
-chmod 0644 "$manifest"
+# The manifest goes in last: a failed install leaves the previous one (or none) behind.
+cp -- "$staged" "$tmp/manifest"
+put 0644 "$tmp/manifest" "zookeepr/$MANIFEST_NAME"
+swap_in
+
+# The new version is in: a leftover of the old one is no failure.
 while IFS= read -r rel; do
     [[ -n $rel && $rel != /* && $rel != *..* ]] || continue
-    grep -qxF -- "$rel" "$manifest" || rm -f -- "$data/$rel"
+    grep -qxF -- "$rel" "$manifest" || rm -f -- "$data/$rel" || note "could not remove $data/$rel"
 done <"$old"
 
 if ((global)); then

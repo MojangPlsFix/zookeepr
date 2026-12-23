@@ -140,6 +140,10 @@ zk_journey! {
         let gh = || zookeepr_testkit::usage::gh_calls(&inst).len();
         let claude_before = file_facts(&claude_file);
         let clock = inst.clock();
+        // Usage alone: the agents' version check runs `claude --version` (`crates/zookeepr/tests/agent_update.rs`).
+        let config = &inst.layout().config;
+        std::fs::create_dir_all(config).must("the config dir");
+        std::fs::write(config.join("config.toml"), "[agents]\ncheck_updates = false\n").must("write config.toml");
         let mut app = AppDriver::launch(&inst);
         connected(&mut app);
         let mut sub = TestApp::connect_as(&inst, "cli");
@@ -162,8 +166,8 @@ zk_journey! {
             });
             app.click_shown("rail.usage:claude");
             let state = until(&mut app, "the popover lists Claude", |s| {
-                let blocks = s["usage"]["popover"]["blocks"].as_array()?;
-                blocks.iter().find(|b| b["provider"] == "claude").cloned()
+                let popover = &s["usage"]["popover"];
+                (popover["provider"] == "claude").then(|| popover.clone())
             });
             let values: Vec<&Value> = state["lines"].as_array().must("lines").iter().map(|l| &l["value"]).collect();
             assert_eq!(values, [&json!("42%"), &json!("18%")], "{state}");
@@ -262,12 +266,13 @@ zk_journey! {
             calls_reach(&inst, CODEX_URL, 4);
             let codex = until(&mut app, "the rail shows Codex in error", |s| rail(s, "codex"));
             assert_eq!(codex["value"], Value::Null, "an error hides the value: {codex}");
-            if !shown(&app.query(), "usage.popover") {
+            // Its button switches an open popover to it and would close its own.
+            if app.query()["usage"]["popover"]["provider"] != "codex" {
                 app.click_shown("rail.usage:codex");
             }
             let block = until(&mut app, "the popover gives Codex's reason", |s| {
-                let blocks = s["usage"]["popover"]["blocks"].as_array()?;
-                blocks.iter().find(|b| b["provider"] == "codex").cloned()
+                let popover = &s["usage"]["popover"];
+                (popover["provider"] == "codex").then(|| popover.clone())
             });
             assert!(block["lines"].is_null(), "no values: {block}");
             assert!(block["reason"].as_str().is_some_and(|r| r.contains("Codex")), "{block}");

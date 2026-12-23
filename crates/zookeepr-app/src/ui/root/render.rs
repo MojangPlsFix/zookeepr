@@ -7,18 +7,21 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use super::batch::Drawn;
 use super::{
     COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
     PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar, bar_action,
-    dim,
+    dim, search,
 };
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
 use crate::ui::icons::icon;
 use crate::ui::motion::Leaving;
+use crate::ui::projects::{EMPTY_ACTION, EMPTY_LINE};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::Hairlines as _;
-use crate::ui::{fonts, panel, tabs, theme, titlebar};
+use crate::ui::window::dev_mark;
+use crate::ui::{fonts, panel, panel_search, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
 use crate::vm::env_chooser;
@@ -26,6 +29,9 @@ use crate::vm::palette::NEW_TAB_PLACEHOLDER;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
 use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
+
+/// Between the line and the action of a work column without a project.
+const EMPTY_GAP: f32 = 4.0;
 
 impl RootView {
     /// The connection banner above the terminal (`term.banner:<key>`).
@@ -95,14 +101,16 @@ impl RootView {
         if let Some(banner) = &banner {
             term = term.child(self.banner_row(banner, window, cx));
         }
+        term = term.children(self.config_banner(window, cx));
         if let Some(notice) = &self.notice {
             term = term.child(self.notice_row(notice, window, cx));
         }
+        term = term.children(self.setup_bar(s, window, cx));
         let visible = s
             .active
             .as_deref()
             .and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
-        if let Some(info) = visible
+        if let Some(info) = visible.filter(|_| self.settings.is_none())
             && let Some(tab_bar) = resume::bar(info)
         {
             term = term.child(self.tab_bar(info.id.as_str(), tab_bar, window, cx));
@@ -124,6 +132,10 @@ impl RootView {
             .absolute()
             .size_full(),
         );
+        // The settings page takes the terminal's place; the area stays measured, so a new tab still fits it.
+        if let Some(page) = self.settings() {
+            return ui_id(term.child(body.child(page.clone())), "term");
+        }
         let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
@@ -135,6 +147,15 @@ impl RootView {
                 .items_center()
                 .justify_center()
                 .child(self.new_tab_action(cx))
+        } else if !self.panel_shown() && self.projects.read(cx).tree().count().is_none() {
+            // The panel says so while it is shown.
+            body.flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(EMPTY_GAP))
+                .child(ui_id(div().text_color(theme::MUTED).child(EMPTY_LINE), "term.empty"))
+                .child(Self::add_project_action(cx))
         } else {
             body
         };
@@ -160,6 +181,21 @@ impl RootView {
                     this.run_action("tab.new", window, cx);
                 })),
             "term.new_tab",
+        )
+    }
+
+    /// `Add project…` (`term.add_project`) while the panel, which has it otherwise, is hidden.
+    fn add_project_action(cx: &mut Context<Self>) -> impl IntoElement {
+        ui_id(
+            div()
+                .id("term.add_project")
+                .role(Role::Button)
+                .aria_label(EMPTY_ACTION)
+                .text_color(theme::FG)
+                .hover(|s| s.text_color(theme::FG_STRONG))
+                .child(EMPTY_ACTION)
+                .on_click(cx.listener(|this, _, window, cx| this.open_add_project(window, cx))),
+            "term.add_project",
         )
     }
 
@@ -213,22 +249,46 @@ impl RootView {
     }
 
     /// The panel; `env` is the selected environment's label for the head (AC-PANEL-02), `None` before connecting;
-    /// `body` is the project list or the environment's notice.
+    /// `search` says whether the search row is drawn (there is something to find); `body` is the project list or the
+    /// environment's notice.
     fn panel(
         &self,
         env: Option<SharedString>,
+        search: bool,
         body: AnyElement,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let search = search.then(|| self.search_row(window, cx));
         panel::slot(
             self.shown_panel_width(),
             UiZoom::get(cx),
-            env,
-            self.tool("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
+            panel::Head {
+                name: env,
+                dev: dev_mark(cx).label(),
+                tool: self.tool("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
+            },
+            search,
             body,
             window,
         )
+    }
+
+    /// The project list, which keeps the search row's gap to the head when there is no `search` row above it.
+    fn project_list(&self, search: bool, cx: &Context<Self>) -> AnyElement {
+        let list = self.projects.clone();
+        if search {
+            return list.into_any_element();
+        }
+        div()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .pt(UiZoom::px(cx, panel_search::MARGIN_BOTTOM))
+            .child(list)
+            .into_any_element()
     }
 
     /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`
@@ -237,6 +297,7 @@ impl RootView {
     fn panel_body(
         &self,
         s: &Session,
+        search: bool,
         layout: crate::vm::sections::Layout,
         window: &Window,
         cx: &mut Context<Self>,
@@ -262,14 +323,14 @@ impl RootView {
                     .children(cached)
                     .into_any_element()
             }
-            None => self.projects.clone().into_any_element(),
+            None => self.project_list(search, cx),
         };
-        // Without projects the panel shows only its empty state (no filter, Attention or Agents).
+        // Without projects the panel shows only its empty state (no Attention or Agents).
         if self.projects.read(cx).tree().count().is_none() {
             return body;
         }
         // The sections never shrink below their minimums: past that the panel scrolls (AC-PANEL-28).
-        let filter = super::agents::filter_block(UiZoom::get(cx));
+        let filter = self.filter_height(window, cx);
         ui_id(
             div().id("panel.body").flex_1().min_h_0().overflow_y_scroll().child(
                 div()
@@ -367,6 +428,8 @@ impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_spinner(window, cx);
         self.fit_panel(window, cx);
+        self.time_notice(cx);
+        self.fit_settings(window, cx);
         let tree = self.render_tree(window, cx);
         // Linux client-side decorations resize from the window edges (M1.U5).
         titlebar::resize_frame(tree, window)
@@ -387,6 +450,7 @@ impl RootView {
             return ui_id(root, "window.root").into_any_element();
         }
         if let Some(s) = self.session.take() {
+            self.drawn = Drawn::of(&s, cx);
             let element = self.render_connected(root, &s, window, cx);
             self.session = Some(s);
             return element;
@@ -412,8 +476,9 @@ impl RootView {
         let slide = self.panel_slide_now(cx);
         let mut closing = None;
         if self.panel_shown() || slide.is_some() {
-            let body = self.projects.clone().into_any_element();
-            let slot = self.sliding(self.panel(None, body, window, cx), slide);
+            let search = self.projects.read(cx).tree().count().is_some();
+            let body = self.project_list(search, cx);
+            let slot = self.sliding(self.panel(None, search, body, window, cx), slide);
             if self.panel_shown() {
                 row = row.child(slot);
             } else {
@@ -485,10 +550,12 @@ impl RootView {
         let mut closing = None;
         if self.panel_shown() || slide.is_some() {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
-            let layout = self.layout_sections(f32::from(window.viewport_size().height), cx);
+            let layout = self.layout_sections(window, cx);
+            let search = search::searchable(s, cx);
             let mut slot = div().relative().h_full().flex_none().child(self.panel(
                 Some(env.into()),
-                self.panel_body(s, layout, window, cx),
+                search,
+                self.panel_body(s, search, layout, window, cx),
                 window,
                 cx,
             ));
@@ -528,10 +595,12 @@ impl RootView {
         if let Some(usage) = self.usage_popover() {
             row = row.child(usage.clone());
         }
+        row = row.children(self.update_card().cloned());
         row = row.children(Leaving::drawn(&mut self.leaving, cx));
         if let Some(skills) = &self.skills {
             row = row.child(skills.clone());
         }
+        row = row.children(self.errors.view().cloned());
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }

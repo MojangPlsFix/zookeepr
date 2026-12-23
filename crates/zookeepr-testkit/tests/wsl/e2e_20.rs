@@ -42,7 +42,7 @@ zk_journey! {
     fn e2e_20_deploy_bridge_full(j) {
         let inst = j.instance(|b| b.git_fixture());
         let distro = Distro::main();
-        let side = WslSide::prepare(&inst, &distro, &[], &[]);
+        let side = WslSide::prepare(&inst, &distro, &["claude"], &[]);
         let bundle = zookeepr_testkit::wsl::linux_path(&inst.path("install/linux/zookeepr"));
         distro.terminate();
         let mut app = launch_real(&inst, &[&distro]);
@@ -54,18 +54,18 @@ zk_journey! {
             observe(&mut app, "the distro stays stopped", Duration::from_secs(10), || !distro.is_running());
         });
 
-        j.step("the skills page with the distro stopped: its section cannot install, and nothing boots it", &[
+        j.step("the Agents page with the distro stopped: its section cannot install, and nothing boots it", &[
             "AC-SKILL-19",
         ], || {
             app.action("skills.open");
             let id = distro.env_id();
-            until(&mut app, "the distro's skills section", |s| {
+            until(&mut app, "the distro's section", |s| {
                 s["skills"].as_array()?.iter().find(|sec| sec["env"] == id.as_str()).map(|_| ())
             });
             let state = app.query();
             let section = state["skills"].as_array().must("skills").iter().find(|sec| sec["env"] == id.as_str()).cloned();
             let section = section.must("the distro's skills section");
-            assert_eq!(section["rows"], json!([]), "a stopped distro has no target row to install from: {section}");
+            assert_eq!(section["rows"], json!([]), "a stopped distro has no row to install from: {section}");
             observe(&mut app, "the page boots nothing", Duration::from_secs(5), || !distro.is_running());
             app.keys("escape");
         });
@@ -109,7 +109,7 @@ zk_journey! {
             app.wait_within(json!({"path": "$.phase", "eq": "connected"}), Duration::from_secs(60));
         });
 
-        j.step("started, the skills page installs into the distro only", &["AC-SKILL-19"], || {
+        j.step("started, the Agents page installs into the distro only", &["AC-SKILL-19"], || {
             app.action("skills.open");
             let action = format!("skills.row.action:{}:claude", distro.env_id());
             until(&mut app, "the distro's Install", |s| shows(s, &action).then_some(()));
@@ -238,7 +238,7 @@ zk_journey! {
             app.relaunch();
             connected(&mut app);
             select_env(&mut app, &distro.env_id());
-            let id = format!("term.banner.action:{}", copy("restart_core_action").replace("{n}", "1"));
+            let id = format!("term.banner.action:{}", copy("restart_core_action_one"));
             let state = until(&mut app, "the update banner", |s| shows(s, &id).then(|| s.clone()));
             assert_eq!(state["core_pid"], old, "the busy old core is kept: {state:#}");
             assert!(shows(&state, "term.banner:update"), "{state:#}");

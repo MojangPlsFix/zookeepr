@@ -53,7 +53,7 @@ pub const TAB_NEW_SHELL: &str = "tab.new_shell";
 /// Every action, in palette order (ties of the scorer keep this order).
 ///
 /// The palettes list an entry once its host handles it: tabs, panel, zoom, config and quit (M1), worktrees, groups,
-/// project editing, reordering, filter and Go to project (M2.U1–U5), Go to session, the Agents list, agent tabs and
+/// project editing, reordering and the filter (M2.U1–U5), the search, the Agents list, agent tabs and
 /// the skills page (M3), usage (M4).
 pub const ACTIONS: &[ActionDef] = &[
     def(PALETTE_OPEN, "Command palette", Ctx::Global),
@@ -86,14 +86,14 @@ pub const ACTIONS: &[ActionDef] = &[
         Ctx::List,
     ),
     def("project.add", "Add project…", Ctx::Palette),
-    def("project.goto", "Go to project…", Ctx::Palette),
     def("project.rename", "Edit project…", Ctx::List),
     def("project.remove", "Remove project…", Ctx::List),
     def("group.create", "New group…", Ctx::List),
     def("group.rename", "Edit group…", Ctx::List),
     def("group.remove", "Remove group", Ctx::List),
-    def("session.goto", "Go to session…", Ctx::Palette),
+    def("session.goto", "Search everything…", Ctx::Palette),
     def("agent.next_blocked", "Next blocked agent", Ctx::Global),
+    def("agent.mark_unread", "Mark as unread", Ctx::List),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
     def("agents.focus", "Focus agents", Ctx::Global),
@@ -106,19 +106,25 @@ pub const ACTIONS: &[ActionDef] = &[
     def("worktree.move_down", "Move worktree down", Ctx::List),
     def("edit.copy", "Copy", Ctx::Terminal),
     def("edit.paste", "Paste", Ctx::Terminal),
+    def("scroll.page_up", "Scroll page up", Ctx::Terminal),
+    def("scroll.page_down", "Scroll page down", Ctx::Terminal),
+    def("scroll.top", "Scroll to top", Ctx::Terminal),
+    def("scroll.bottom", "Scroll to bottom", Ctx::Terminal),
+    def("scroll.prompt_prev", "Previous prompt", Ctx::Terminal),
+    def("scroll.prompt_next", "Next prompt", Ctx::Terminal),
     def("zoom.in", "Zoom in", Ctx::Global),
     def("zoom.out", "Zoom out", Ctx::Global),
     def("zoom.reset", "Reset zoom", Ctx::Global),
     def("usage.refresh", "Reload usage", Ctx::Global),
+    def("settings.open", "Open settings", Ctx::Global),
     def("config.open", "Open config", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
-    def("skills.open", "Manage agent skills", Ctx::Global),
+    def("skills.open", "Manage agents", Ctx::Global),
+    def("agents.install_all", "Set up all agents", Ctx::Global),
+    def("errors.open", "Show errors", Ctx::Global),
     def("logs.open", "Open logs folder", Ctx::Global),
     def("core.stop", "Quit and stop all terminals", Ctx::Global),
 ];
-
-/// The rows of the settings palette the rail settings button opens, in order (AC-RAIL-15, D47).
-pub const SETTINGS: [&str; 3] = ["config.open", "skills.open", "logs.open"];
 
 /// The registry entry for `id`.
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -163,16 +169,6 @@ pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> boo
     ACTIONS
         .iter()
         .filter(|a| ids.contains(&a.id) && handles(a.id))
-        .map(|a| item(a, keymap))
-        .collect()
-}
-
-/// The settings palette rows `handles` accepts, in order (AC-RAIL-15: `Manage agent skills` joins with its page).
-pub fn settings_items(keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
-    SETTINGS
-        .iter()
-        .filter(|id| handles(id))
-        .filter_map(|id| find(id))
         .map(|a| item(a, keymap))
         .collect()
 }
@@ -232,6 +228,7 @@ mod tests {
             ("Edit group…", "group.rename"),
             ("Remove group", "group.remove"),
             ("Reload usage", "usage.refresh"),
+            ("Mark as unread", "agent.mark_unread"),
             ("Quit and stop all terminals", "core.stop"),
         ] {
             assert_eq!(ACTIONS.iter().find(|a| a.title == title).map(|a| a.id), Some(method));
@@ -278,6 +275,9 @@ mod tests {
             done: Default::default(),
             notes: Default::default(),
             usage: Vec::new(),
+            search: None,
+            update: None,
+            errors: 0,
         })
         .envs;
         let keymap = Keymap::defaults();
@@ -318,17 +318,6 @@ mod tests {
         let all = command_items(&keymap, &|_| true);
         assert_eq!(all.len(), ACTIONS.len() - 1 + 26);
         assert!(command_items(&keymap, &|_| false).is_empty());
-        // The settings palette keeps its order and lists only what is handled.
-        let settings: Vec<String> = settings_items(&keymap, &handles)
-            .iter()
-            .map(|i| i.id.to_string())
-            .collect();
-        assert_eq!(settings, ["logs.open"]);
-        let settings: Vec<String> = settings_items(&keymap, &|_| true)
-            .iter()
-            .map(|i| i.id.to_string())
-            .collect();
-        assert_eq!(settings, ["config.open", "skills.open", "logs.open"]);
     }
 
     #[test]
@@ -355,6 +344,6 @@ mod tests {
         for cut in ["Jump", "urgent", "Clear status", "Send next", "Prune", "Recent"] {
             assert!(ACTIONS.iter().all(|a| !a.title.contains(cut)), "{cut}");
         }
-        assert_eq!(find("skills.open").map(|a| a.title), Some("Manage agent skills"));
+        assert_eq!(find("skills.open").map(|a| a.title), Some("Manage agents"));
     }
 }

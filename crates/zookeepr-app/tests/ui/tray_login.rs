@@ -27,9 +27,11 @@ fn ac_tray_24_start_at_login_registers_a_tray_only_launch() {
         "s-tray-only",
         "unit",
         || {
-            let (defaults, _) = config::parse("").expect("an empty config.toml");
+            let defaults = config::Config::default();
             assert!(defaults.app.start_at_login, "default true");
-            let (off, _) = config::parse("[app]\nstart_at_login = false\n").expect("config.toml");
+            let off = config::check("[app]\nstart_at_login = false\n", &defaults, &[])
+                .expect("config.toml")
+                .config;
             assert!(!off.app.start_at_login);
 
             let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))

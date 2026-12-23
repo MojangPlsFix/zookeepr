@@ -569,6 +569,13 @@ pub struct TerminalRec {
     /// (D41); `None` for every other terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_agent: Option<TypedAgent>,
+    /// `agent spawn --quiet`: a finished turn of this terminal's agent raises no notification.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
+    /// The user marked the result unread while its tab was the app's visible one: looking at it does not mark it
+    /// seen until the tab has been left (`agent.mark_unread`, D39). The mark itself is `status.seen_gen`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread_hold: bool,
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).

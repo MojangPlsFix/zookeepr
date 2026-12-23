@@ -65,7 +65,8 @@ pub fn start(state_dir: &Path, sink: Sink) -> Result<Handle, String> {
         Some(icon) => icon,
         None => write_icon(state_dir).map_err(|e| format!("{}: {e}", state_dir.join(ICON_FILE).display()))?,
     };
-    windows::start(&icon, clicks(sink))
+    let own_home = std::env::var_os("ZOOKEEPR_HOME").is_some_and(|home| !home.is_empty());
+    windows::start(&icon, own_home, clicks(sink))
 }
 
 /// The click callback the platform threads call with a toast id.

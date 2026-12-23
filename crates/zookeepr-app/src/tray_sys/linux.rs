@@ -27,6 +27,7 @@ type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 
 struct Item {
     pixmap: Pixmaps,
+    title: &'static str,
     sink: Sink,
 }
 
@@ -57,7 +58,7 @@ impl Item {
 
     #[zbus(property)]
     fn title(&self) -> &str {
-        TITLE
+        self.title
     }
 
     #[zbus(property)]
@@ -107,7 +108,7 @@ impl Item {
 
     #[zbus(property)]
     fn tool_tip(&self) -> (String, Pixmaps, String, String) {
-        (String::new(), Vec::new(), TITLE.to_owned(), String::new())
+        (String::new(), Vec::new(), self.title.to_owned(), String::new())
     }
 
     #[zbus(property)]
@@ -303,10 +304,10 @@ fn register(conn: &Connection, name: &str) -> zbus::Result<()> {
 }
 
 /// Connects to the session bus (`address`, else `DBUS_SESSION_BUS_ADDRESS`) and, when a tray host exists,
-/// registers the item with `icon` (16 px ARGB32, `vm::tray::argb`). `Ok(None)`: no host, nothing registered.
+/// registers the item with `icon` (16 px ARGB32, `vm::tray::argb`), titled `title`. `Ok(None)`: no host, nothing registered.
 /// Afterwards the host's comings and goings arrive as [`TrayEvent::Host`] (the item re-registers with a new
 /// watcher).
-pub fn start(address: Option<&str>, icon: Vec<u8>, sink: Sink) -> Result<Option<Tray>, String> {
+pub fn start(address: Option<&str>, icon: Vec<u8>, title: &'static str, sink: Sink) -> Result<Option<Tray>, String> {
     let builder = match address {
         Some(address) => connection::Builder::address(address),
         None => connection::Builder::session(),
@@ -316,6 +317,7 @@ pub fn start(address: Option<&str>, icon: Vec<u8>, sink: Sink) -> Result<Option<
     let size = i32::try_from(ICON_SIZE).unwrap_or(16);
     let item = Item {
         pixmap: vec![(size, size, icon)],
+        title,
         sink: sink.clone(),
     };
     let menu = Menu { sink: sink.clone() };

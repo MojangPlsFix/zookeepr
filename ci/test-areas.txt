@@ -11,7 +11,7 @@ git    git_* projects_* project_* worktree_* cli_worktree no_fs_watchers repo_in
 agent  agent_* codex_session resume_* hooks_shared notify_timeline fake_harness
 usage  usage_* security_network
 wsl    int_wsl_deploy bridge* wsl_keepalive env_probe fast_wsl_boot_policy
-app    tray_* notify_* single_instance autostart* smoke_identity fast_env_snapshot unc_routing app_log int_env_close ui_state_windows windows_job kit_app_driver
+app    app_update tray_* notify_* single_instance autostart* smoke_identity fast_env_snapshot unc_routing app_log app_errors int_env_close ui_state_windows windows_job kit_app_driver
 
 # Named suites (testing/E2E.md §4) that have a test target.
 INT-01 fast_codec_props
@@ -22,7 +22,7 @@ INT-06 fast_git_porcelain git_status worktree_create worktree_remove
 INT-07 shell_integration*
 INT-08 lifecycle_daemon list_order pty_holder launch launch_systemd serve_lock detach_linux upgrade int_isolation int_protocol autostart fast_layout_fs security_socket
 INT-09 pty_unix attach_e2e int_pty_probe term_session term_events
-INT-10 agent_launch fast_status_replay agent_status_e2e codex_session resume_e2e resume_typed hooks_shared resume_program notify_timeline resume_fresh agent_quit
+INT-10 agent_launch fast_status_replay agent_status_e2e codex_session resume_e2e resume_typed hooks_shared resume_program notify_timeline resume_fresh agent_quit agent_unread agent_update
 INT-11 cli_contract cli_terminal cli_agent cli_skill cli_status security_socket
 INT-12 projects_folder projects_git project_metadata project_order git_status git_refresh_e2e no_fs_watchers worktree_create worktree_remove cli_worktree worktree_agent repo_inertness worktree_matrix
 INT-13 int_wsl_deploy bridge wsl_keepalive env_probe

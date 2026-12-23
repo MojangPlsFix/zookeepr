@@ -287,6 +287,9 @@ mod tests {
             done: Default::default(),
             notes: Default::default(),
             usage: Vec::new(),
+            search: None,
+            update: None,
+            errors: 0,
         })
         .envs
     }

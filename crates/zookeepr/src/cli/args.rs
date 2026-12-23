@@ -12,6 +12,7 @@ use clap::builder::PossibleValuesParser;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
+use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, UpdateParams, VersionsParams};
 
 use crate::agent::harness;
 use crate::core::dispatch::{PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, ProjectAdd, ProjectRemove};
@@ -73,6 +74,15 @@ pub enum Noun {
     /// The core daemon: status, stop, restart.
     #[command(subcommand)]
     Core(CoreVerb),
+    /// The errors of the core and the app here, with the log around each. Nothing is ever sent.
+    Errors {
+        /// Print the JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
+        /// Empty the list.
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -294,6 +304,9 @@ pub enum AgentCmd {
         title: Option<String>,
         #[arg(long)]
         focus: bool,
+        /// No notification when the agent is done; blocked and failed still notify.
+        #[arg(long)]
+        quiet: bool,
         #[arg(last = true)]
         extra: Vec<String>,
     },
@@ -321,6 +334,17 @@ pub enum AgentCmd {
         /// Seconds before returning `timed_out:true` (at most 600).
         #[arg(long, default_value_t = WAIT_TIMEOUT_S)]
         timeout: u64,
+    },
+    /// Show the installed agents' versions, or update them with their own updaters (all of them with --all).
+    Update {
+        #[arg(value_parser = harness_keys(), conflicts_with = "all")]
+        harnesses: Vec<String>,
+        /// Update every installed agent that has a newer version.
+        #[arg(long)]
+        all: bool,
+        /// Change nothing: show the installed and the newest version. Also what it does without arguments.
+        #[arg(long)]
+        check: bool,
     },
     /// Resume a stopped agent, or every one with --all.
     #[command(group(ArgGroup::new("which").args(["terminal", "all"]).required(true)))]
@@ -386,6 +410,8 @@ pub enum Plan {
     Core(CoreCmd),
     /// `core stop`: the management command, refused without `force` inside a terminal of the core it stops.
     Stop { force: bool },
+    /// `errors`: this environment's kept errors, read from its files; no daemon is started.
+    Errors { json: bool, clear: bool },
     /// `skill`: the guide as plain text, from this binary; no daemon, socket or layout is touched.
     Guide,
 }
@@ -460,6 +486,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Skill {
             cmd: Some(SkillCmd::Remove { target }),
         } => wire("skill.remove", fields([("target", target.and_then(choice))])),
+        Noun::Errors { json, clear } => Plan::Errors { json, clear },
         Noun::Core(CoreVerb::Status) => Plan::Core(CoreCmd::Status),
         Noun::Core(CoreVerb::Stop { force }) => Plan::Stop { force },
         Noun::Core(CoreVerb::Restart { if_idle }) => Plan::Core(CoreCmd::Restart { if_idle }),
@@ -633,6 +660,7 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
             prompt_file,
             title,
             focus,
+            quiet,
             extra,
         } => {
             let [worktree, dir] = place(at, cwd);
@@ -647,6 +675,7 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
                     ("prompt_file", text(prompt_file.map(|file| absolute(cwd, &file)))),
                     ("title", text(title)),
                     ("focus", Some(Value::Bool(focus))),
+                    ("quiet", quiet.then_some(Value::Bool(true))),
                     ("extra", (!extra.is_empty()).then(|| json!(extra))),
                 ]),
             )
@@ -672,6 +701,10 @@ fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
                 ("timeout_s", Some(Value::from(timeout))),
             ]),
         ),
+        AgentCmd::Update { harnesses, all, check } if check || (harnesses.is_empty() && !all) => {
+            wire(AGENT_VERSIONS, to_value(&VersionsParams { harnesses }))
+        }
+        AgentCmd::Update { harnesses, all, .. } => wire(AGENT_UPDATE, to_value(&UpdateParams { harnesses, all })),
         AgentCmd::Resume { terminal: Some(id), .. } => wire("terminal.resume", json!({"id": id})),
         AgentCmd::Resume { terminal: None, .. } => wire("core.resume_all", json!({})),
     }

@@ -27,6 +27,14 @@ impl<'a> Name<'a> {
     }
 }
 
+/// The R15 tooltip [`Name::of`] reads back: `label`, and its action's `chord` after two spaces when it has one.
+pub fn tooltip(label: &str, chord: Option<Chord>) -> String {
+    match chord {
+        Some(chord) => format!("{label}  {chord}"),
+        None => label.to_owned(),
+    }
+}
+
 /// `Tab` and `Shift+Tab` outside the terminal: the next or previous chrome focus stop. The terminal keeps both
 /// (they reach the PTY), and so do the overlays that walk their own stops (palette, Edit modal, dialog).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +112,14 @@ pub fn activates(key: &str, plain: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tooltip_reads_back_as_its_name_and_chord() {
+        let tip = tooltip("Search everything", Chord::parse("Ctrl+Shift+O"));
+        assert_eq!(tip, "Search everything  Ctrl+Shift+O");
+        assert_eq!(Name::of(&tip).chord, Some("Ctrl+Shift+O"));
+        assert_eq!(tooltip("Search everything", None), "Search everything");
+    }
 
     #[test]
     fn a_tooltip_chord_is_split_from_the_name() {

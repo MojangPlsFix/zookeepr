@@ -34,7 +34,7 @@ use zookeepr_vt::{
     Error, Hooks, Terminal,
     input::{self, FOCUS_REPORTING, FocusEvent, KeyEncoder, KeyEvent, Mods, MouseEncoder},
     render::RenderState,
-    text::Scroll,
+    text::{Scroll, Scrollbar},
 };
 
 use crate::{
@@ -49,6 +49,7 @@ use crate::{
         input_hold::{HeldInput, InputHold},
         keymap::Keymap,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
+        scroll_step::ScrollStep,
         terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
     },
 };
@@ -130,6 +131,8 @@ pub struct TerminalView {
     copy_key_down: bool,
     /// A turn of output is queued behind input and painting.
     pump_queued: bool,
+    /// When the last turn of output ended.
+    fed: Option<Instant>,
     /// The render hold deadline a frame is scheduled for.
     hold: Option<(Instant, Task<()>)>,
     /// While hidden: the timer that frees the render state once `HIDDEN_RENDER_FREE` has passed.
@@ -187,12 +190,12 @@ fn hsla(c: zookeepr_vt::Rgb) -> gpui::Hsla {
 
 fn report(result: Result<(), Error>) {
     if let Err(e) = result {
-        eprintln!("zookeepr-app: terminal: {e}");
+        tracing::error!(error = %e, "a terminal's output was not taken");
     }
 }
 
 /// Resolves once, after letting every other ready task run.
-async fn yield_now() {
+pub(crate) async fn yield_now() {
     let mut yielded = false;
     poll_fn(|cx| {
         if std::mem::replace(&mut yielded, true) {
@@ -281,6 +284,7 @@ impl TerminalView {
             paste_key_down: false,
             copy_key_down: false,
             pump_queued: false,
+            fed: None,
             hold: None,
             free_render: None,
             input_hold: InputHold::default(),
@@ -321,10 +325,10 @@ impl TerminalView {
                     self.type_key(&keystroke, cx);
                 }
                 HeldInput::Key(HeldKey::Release(keystroke)) => {
-                    self.release_key(&keystroke);
+                    self.release_key(&keystroke, cx);
                 }
                 HeldInput::Paste { text, kind, confirmed } => self.paste_text(text, kind, confirmed, cx),
-                HeldInput::Text(text) => report(self.send_typed(text.as_bytes())),
+                HeldInput::Text(text) => report(self.send_typed(text.as_bytes(), cx)),
             }
         }
         cx.notify();
@@ -407,6 +411,32 @@ impl TerminalView {
         self.term.selection_format_alloc()
     }
 
+    /// Scrolls by keyboard or palette ([`ScrollStep`]): the viewport, which typing returns to the output, or on the
+    /// alternate screen the program itself.
+    pub fn scroll_step(&mut self, step: ScrollStep, cx: &mut Context<Self>) {
+        report(self.try_scroll_step(step));
+        cx.notify();
+    }
+
+    fn try_scroll_step(&mut self, step: ScrollStep) -> Result<(), Error> {
+        if !self.any_mode(&terminal_input::ALT_SCREEN)? {
+            return self.term.scroll_viewport(step.viewport(self.grid.1));
+        }
+        if let Some(key) = step.program_key()
+            && !self.input_hold.is_held()
+        {
+            let mut out = Vec::new();
+            self.encode_key(&key, &mut out)?;
+            self.sink.send(&out);
+        }
+        Ok(())
+    }
+
+    /// Where the viewport sits in the scrollback.
+    pub fn scrollbar(&self) -> Result<Scrollbar, Error> {
+        self.term.scrollbar()
+    }
+
     /// Feeds waiting output into the mirror for one turn of [`terminal_input::DRAIN_PACING`]; more output waits for
     /// the next turn, after input and painting.
     pub fn pump(&mut self, cx: &mut Context<Self>) {
@@ -421,8 +451,22 @@ impl TerminalView {
                 break;
             }
         }
-        if fed && self.visible {
-            cx.notify();
+        if fed {
+            self.fed = Some(Instant::now());
+            if self.visible {
+                cx.notify();
+            }
+        }
+    }
+
+    /// Output arrived in the source. Shown, the view parses it now when it was quiet before, so the frame that follows
+    /// shows it; hidden, or in a flow of output, it waits for its turn ([`TerminalView::queue_pump`]).
+    pub fn take_output(&mut self, cx: &mut Context<Self>) {
+        let quiet = self.fed.map(|at| at.elapsed());
+        if self.visible && !self.pump_queued && terminal_input::feeds_at_once(quiet) {
+            self.pump(cx);
+        } else {
+            self.queue_pump(cx);
         }
     }
 
@@ -465,12 +509,17 @@ impl TerminalView {
         Ok(false)
     }
 
-    /// Sends typed input: it follows the output again and ends the selection.
-    fn send_typed(&mut self, bytes: &[u8]) -> Result<(), Error> {
+    /// Sends typed input: it follows the output again and ends the selection. A redraw is asked for only when that
+    /// changes what is shown; else the program's echo is the next thing to see, and a frame before it would delay it.
+    fn send_typed(&mut self, bytes: &[u8], cx: &mut Context<Self>) -> Result<(), Error> {
         if bytes.is_empty() {
             return Ok(());
         }
         self.sink.send(bytes);
+        let at = self.term.scrollbar()?;
+        if self.term.selection()?.is_some() || at.offset + at.len < at.total {
+            cx.notify();
+        }
         self.term.clear_selection()?;
         self.term.scroll_viewport(Scroll::Bottom)
     }
@@ -520,9 +569,8 @@ impl TerminalView {
                     return false;
                 };
                 if self.input_hold.admit(HeldInput::Text(typed.clone())).is_some() {
-                    report(self.send_typed(typed.as_bytes()));
+                    report(self.send_typed(typed.as_bytes(), cx));
                 }
-                cx.notify();
                 true
             }
         };
@@ -533,20 +581,20 @@ impl TerminalView {
     }
 
     fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.release_key(&event.keystroke) {
+        if self.release_key(&event.keystroke, cx) {
             cx.stop_propagation();
         }
     }
 
     /// A key release the host routes here while this view has the focus, as [`TerminalView::host_key`] does its
     /// press; false when the key is not the terminal's.
-    pub fn host_key_up(&mut self, event: &KeyUpEvent) -> bool {
-        self.release_key(&event.keystroke)
+    pub fn host_key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) -> bool {
+        self.release_key(&event.keystroke, cx)
     }
 
     /// Sends the release of a key typed into this terminal ([`terminal_input::KeyPress::release`]); false when the
     /// key is not the terminal's. Held during a paint like its press, so the two stay in order.
-    fn release_key(&mut self, k: &Keystroke) -> bool {
+    fn release_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let stroke = stroke(k);
         if std::mem::take(&mut self.copy_key_down) && stroke.key.eq_ignore_ascii_case("c") {
             return true;
@@ -564,7 +612,7 @@ impl TerminalView {
             let mut out = Vec::new();
             let sent = self
                 .encode_key(&press.release(), &mut out)
-                .and_then(|()| self.send_typed(&out));
+                .and_then(|()| self.send_typed(&out, cx));
             report(sent);
         }
         true
@@ -618,10 +666,9 @@ impl TerminalView {
             .admit(HeldInput::Key(HeldKey::Press(k.clone())))
             .is_some()
         {
-            let sent = self.key_bytes(stroke, press).and_then(|b| self.send_typed(&b));
+            let sent = self.key_bytes(stroke, press).and_then(|b| self.send_typed(&b, cx));
             report(sent);
         }
-        cx.notify();
     }
 }
 

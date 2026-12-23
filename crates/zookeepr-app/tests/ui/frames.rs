@@ -97,6 +97,18 @@ fn hover_row(prefix: &str) -> (Vec<Frame>, usize) {
     (frames, driver.glyph_sprites().len())
 }
 
+/// The open settings page: the focus moves to the next control and back every frame.
+fn settings_row() -> (Vec<Frame>, usize) {
+    let mut driver = Scenario::new("s-settings").open();
+    // From the categories to the rows.
+    driver.keys("tab");
+    driver.capture();
+    let frames = time_frames(&mut driver, itself, |d, i| {
+        d.keys(if i % 2 == 0 { "down" } else { "up" });
+    });
+    (frames, driver.glyph_sprites().len())
+}
+
 /// One screen of 256-colour text, `cols` × `rows`, different in every frame `i` (every row reshaped).
 fn screen(i: usize, (cols, rows): (u16, u16)) -> String {
     const GLYPHS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=+/.,:;()[]{}<>";
@@ -181,6 +193,7 @@ fn ui_frames() {
     assert!(backend.has_pixels(), "ui-frames needs a renderer: run `just ui-frames`");
     let (strip, strip_sprites) = hover_row("tabs.tab:");
     let (panel, panel_sprites) = hover_row("panel.tree.row:");
+    let (settings, settings_sprites) = settings_row();
     let area = Scenario::new("c3-main")
         .backend(Backend::NoGpu)
         .render()
@@ -211,6 +224,14 @@ fn ui_frames() {
             "Panel: the hover moves to the next tree row (c3-main, 1280 × 800)",
             &panel,
             panel_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Settings page: the focus moves to the next control (s-settings, 1280 × 800)",
+            &settings,
+            settings_sprites
         )
     );
     println!(

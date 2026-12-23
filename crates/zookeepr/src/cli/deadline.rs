@@ -5,11 +5,20 @@
 use std::time::Duration;
 
 use zookeepr_proto::agent::WAIT_TIMEOUT_MAX_S;
+use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 
 use super::args::{Call, WAIT_TIMEOUT_S};
+use crate::agent::harness;
+use crate::agent::update::sys::UPDATE_TIMEOUT;
 
 /// The deadline of a method with no override.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
+
+/// `agent update` per harness: its updater's 10 min, and its version read before and after.
+const UPDATE_EACH: Duration = Duration::from_secs(UPDATE_TIMEOUT.as_secs() + 30);
+/// `agent update --check`, and what comes before every update: the login shell, each `--version` and each publisher at
+/// their longest.
+const VERSIONS: Duration = Duration::from_secs(45);
 
 /// The CLI deadline of `call`. `worktree create`: fetch 10 s + add 600 s and margin; `worktree remove`: dirty check
 /// 30 s + terminal exit 10 s + remove 600 s + branch 10 s and margin; `core restart` 30 s; `agent wait`: its
@@ -22,6 +31,12 @@ pub fn deadline_for(call: &Call) -> Duration {
         "agent.wait" => {
             let wait = call.params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
             Duration::from_secs(wait.min(WAIT_TIMEOUT_MAX_S) + 5)
+        }
+        AGENT_VERSIONS => VERSIONS,
+        AGENT_UPDATE => {
+            let named = call.params["harnesses"].as_array().map_or(0, Vec::len);
+            let harnesses = if named == 0 { harness::ALL.len() } else { named };
+            VERSIONS + UPDATE_EACH * u32::try_from(harnesses).unwrap_or(u32::MAX)
         }
         _ => DEFAULT_DEADLINE,
     }

@@ -286,6 +286,12 @@ agent-docs:
     {{ python }} ci/agent-docs-check.py --selftest
     {{ python }} ci/agent-docs-check.py
 
+# Every changes/*.md is one short line, and product code that differs from `base` comes with one (ci/release-changes.py).
+[group('check')]
+changes-check base="origin/main":
+    {{ python }} ci/release-changes.py --selftest
+    {{ python }} ci/release-changes.py check --base {{ base }}
+
 # E2E journeys (E2E-nn…, --tier fast|full, --seed S, --repeat N, --partition P); the default tier is fast.
 [group('test')]
 e2e *args:
@@ -562,6 +568,9 @@ if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
    && [[ -z ${VK_LOADER_DRIVERS_DISABLE:-}${VK_LOADER_DRIVERS_SELECT:-}${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-} ]]; then
     export VK_LOADER_DRIVERS_DISABLE='*dzn*'
 fi
+# The suite compares whole frames in its own code, against real cores: unoptimized it takes about a quarter longer and
+# twice the CPU time. Workspace crates only; dependencies are optimized anyway (Cargo.toml).
+export CARGO_PROFILE_DEV_OPT_LEVEL=1
 ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
 # The real core (with `test-hooks`: FakeCore seeds its statuses on the virtual clock), the FakeCore tabs' `zk-emit`,
 # the fake bridges' `zk-test-block` and the real cores' fake agent `zk-fake-harness` (unless prebuilt binaries are
@@ -827,6 +836,7 @@ precheck:
     step env CI_LINT_REQUIRE_ACTIONLINT=1 just ci-lint
     step just test-policy
     step just agent-docs
+    step just changes-check
     step just e2e-coverage
     step just ui-coverage
     step just licenses-check
@@ -948,9 +958,10 @@ win: win-preflight
     ci/win.sh launch
 
 # Windows side only (run by `just win` inside C:\dev\zookeepr): fetch, MSVC release build, stage into %LOCALAPPDATA%\zookeepr-dev\.
+# The app gets the test builds' icon (`crates/zookeepr-app/build.rs`).
 [group('windows')]
 [windows]
-build-win:
+build-win $ZOOKEEPR_DEV_ICON="1":
     just fetch
     cargo build --release --locked --target x86_64-pc-windows-msvc -p zookeepr-app -p zookeepr
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/stage-win.ps1

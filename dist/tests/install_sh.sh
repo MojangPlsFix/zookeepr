@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28): checksum refusal, layout,
+# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28, AC-PKG-31): checksum refusal, layout,
 # desktop entry, no write outside the data directory, opt-in links, upgrade, uninstall and the piped one-line install.
 # Every case runs under a throwaway HOME; downloads come from a local directory (ZOOKEEPR_RELEASE_URL, `zk_release`),
 # never the network. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an
@@ -47,9 +47,10 @@ new_home() {
     printf '#!/bin/sh\necho "$@" >>"%s/sudo.log"\nexit 1\n' "$home" >"$home/bin-stub/sudo"
     chmod +x "$home/bin-stub/sudo"
 }
-run() { # args… (HOME and XDG vars isolated; $zk_release and $zk_version set the download variables)
+run() { # args… (HOME and XDG vars isolated; $zk_release and $zk_version set the download variables, $zk_display DISPLAY)
     env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" \
-        ZOOKEEPR_RELEASE_URL="${zk_release:-file://$work/no-release}" ${zk_version:+ZOOKEEPR_VERSION="$zk_version"} bash "$@"
+        ZOOKEEPR_RELEASE_URL="${zk_release:-file://$work/no-release}" ${zk_version:+ZOOKEEPR_VERSION="$zk_version"} \
+        ${zk_display:+DISPLAY="$zk_display"} bash "$@"
 }
 # snapshot of everything under HOME outside .local/share (paths, modes, content hashes)
 outside() {
@@ -242,6 +243,82 @@ case_piped_one_line_install() {
     out=$(zk_release=file://$rel run -s <"$installer" 2>&1) && bad "installed a tampered latest tarball"
     grep -q SHA256 <<<"$out" || bad "tampered latest tarball: $out"
     [[ ! -e $home/$share/zookeepr/bin ]] || bad "tampered latest tarball installed"
+}
+
+# What the app's "Update now" runs (AC-PKG-31): the release in a folder replaces the installed one under the running app,
+# or nothing at all.
+case_update_replaces_all_or_nothing() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name d=$home/$share/zookeepr dir=$home/up out before
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    new_update() { # LABEL [EXTRA-FILE]: a release in $dir, as the app downloads it
+        make_release "$rel" "$@"
+        rm -rf "$dir"; mkdir "$dir"
+        cp "$rel/zookeepr-$ver-linux-x86_64.tar.gz" "$rel/SHA256SUMS" "$rel/install.sh" "$dir/"
+    }
+    repack() { # after a change in the release's tree
+        tar -czf "$dir/zookeepr-$ver-linux-x86_64.tar.gz" -C "$rel" "$tree_name"
+        (cd "$dir" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
+    }
+    refused() { # WHAT PATTERN
+        out=$(run "$dir/install.sh" --update "$dir" 2>&1) && bad "$1 was installed"
+        grep -q "$2" <<<"$out" || bad "$1: no reason given: $out"
+        [[ $(cd "$home/$share" && find . -type f -print0 | sort -z | xargs -0 sha256sum) == "$before" ]] || bad "$1 changed the install"
+    }
+    new_update v2
+    out=$(run "$dir/install.sh" --update "$dir" 2>&1) || bad "update failed: $out"
+    [[ $("$d/bin/zookeepr") == "zookeepr v2" && $("$d/bin/zookeepr-app") == "zookeepr-app v2" ]] || bad "not updated"
+    before=$(cd "$home/$share" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
+    new_update v3
+    tamper "$dir/zookeepr-$ver-linux-x86_64.tar.gz"
+    refused "a damaged tarball" SHA256
+    local name
+    for name in zookeepr-app zookeepr; do
+        new_update v3
+        printf '#!/bin/sh\necho "libnew.so.9: not found" >&2\nexit 127\n' >"$rel/$tree_name/bin/$name"
+        repack
+        refused "a $name that does not start here" 'does not run on this system: libnew.so.9'
+    done
+    # An app that starts but opens no window is no better.
+    new_update v3
+    printf '#!/bin/sh\n[ "$1" = --smoke ] || exit 0\necho "zookeepr-app: smoke FAILED: no GPU" >&2\necho later >&2\nexit 1\n' \
+        >"$rel/$tree_name/bin/zookeepr-app"
+    repack
+    zk_display=:0 refused "an app without a window" 'cannot open its window on this system: no GPU$'
+    # Half of the files cannot be written (the binaries can): none is replaced and no copy is left.
+    new_update v3
+    chmod 0555 "$home/$share/applications"
+    refused "a release that could not be written whole" 'denied'
+    chmod 0755 "$home/$share/applications"
+    # Whichever rename fails, the manifest's included: every file is the old one again and one new in v3 is gone, also
+    # where a file cannot have a second name (no hard links).
+    new_update v3 licenses/NEW.txt
+    local files
+    files=$(($(wc -l <"$d/.install-manifest") + 2))   # and the new file, and the manifest
+    printf '#!/bin/sh\ncase $* in *.new.*)\n    echo "$*" >>"%s/mv.log"\n    [ "$(wc -l <"%s/mv.log")" != "$(cat "%s/mv.fail")" ] || { echo "mv: denied" >&2; exit 1; } ;;\nesac\nexec /usr/bin/mv "$@"\n' \
+        "$home" "$home" "$home" >"$home/bin-stub/mv"
+    chmod +x "$home/bin-stub/mv"
+    local n
+    for n in $(seq "$files") no-links; do
+        if [[ $n == no-links ]]; then
+            n=$files
+            printf '#!/bin/sh\nexit 1\n' >"$home/bin-stub/ln"
+            chmod +x "$home/bin-stub/ln"
+        fi
+        rm -f "$home/mv.log"
+        echo "$n" >"$home/mv.fail"
+        refused "an update whose rename $n of $files failed" 'mv: denied'
+    done
+    [[ $("$d/bin/zookeepr-app") == "zookeepr-app v2" ]] || bad "the old app does not run any more"
+    [[ $(tail -n1 "$home/mv.log") == *.install-manifest ]] || bad "the last rename is not the manifest's: $(tail -n1 "$home/mv.log")"
+    rm "$home/bin-stub/mv" "$home/bin-stub/ln"
+    out=$(run "$dir/install.sh" --update "$dir" 2>&1) || bad "update failed: $out"
+    [[ $("$d/bin/zookeepr") == "zookeepr v3" && -f $d/licenses/NEW.txt ]] || bad "not updated after the failures"
+    [[ -z $(find "$home/$share" -name '*.new.*' -o -name '*.old.*') ]] || bad "copies left: $(find "$home/$share" -type f)"
+    before=$(cd "$home/$share" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
+    rm "$dir"/*.tar.gz
+    refused "an empty folder" 'holds 0'
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1
 }
 
 case_purge_and_autostart() {

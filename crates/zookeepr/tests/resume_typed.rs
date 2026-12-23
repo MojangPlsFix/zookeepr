@@ -1,5 +1,5 @@
 //! Auto-resume of an agent typed by hand into a shell tab, against real daemons (D41, User decisions 2026-12-19,
-//! AC-RESUME-27): the isolated daemon installs its session hook into the fake harness's config dir
+//! AC-RESUME-27): the user's Install puts the session hook into the fake harness's config dir
 //! (`<h>/providers/<harness>`), the fake runs it the way the harness does (`session hook`), and after a loss (the core
 //! and its PTY holder killed) the resumed shell runs the harness's table resume argv from its launch file; a `/clear`
 //! moves the record to the new session, and once the agent has exited, the shell comes back alone. An agent that quit
@@ -65,25 +65,11 @@ fn argv(launch: &Value) -> Vec<String> {
     argv
 }
 
-/// The file the daemon's session hook for `harness` lives in, under the isolated instance's provider roots.
-fn hook_file(inst: &Instance, harness: &str) -> std::path::PathBuf {
-    match harness {
-        "claude" => inst.path("providers/claude/settings.json"),
-        "codex" => inst.path("providers/codex/hooks.json"),
-        _ => inst.path(&format!("providers/{harness}/agent/extensions/zookeepr-session.ts")),
-    }
-}
-
 /// One harness typed by hand into a shell tab, reporting as `app`, whose resume runs `resumed` (argv after the
 /// program; `{file}` stands for its session file).
 fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: &[&str]) {
     // AC-RESUME-27
     let inst = Instance::builder().fake_harnesses(&[harness]).build();
-    let config = match harness {
-        "claude" | "codex" => format!("providers/{harness}"),
-        _ => format!("providers/{harness}/agent"),
-    };
-    std::fs::create_dir_all(inst.path(&config)).unwrap();
     inst.fake().plan(&format!(
         "[default]\nscript = \"hold.zkfake\"\n[[launch]]\nharness = \"{harness}\"\nargv = []\nscript = \"typed.zkfake\"\n"
     ));
@@ -94,12 +80,7 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
         &format!("session hook {U}\nemit 7501 state=working app={app}\nwait ctl\n"),
     );
     inst.start_daemon_direct();
-    let hook = hook_file(&inst, harness);
-    wait_for("the session hook installed", PATIENCE, || {
-        std::fs::read_to_string(&hook)
-            .ok()
-            .filter(|text| text.contains("report-session"))
-    });
+    TestApp::connect(&inst).set_up_agents();
     let dir = inst.path("src/w");
     inst.add_folder(&dir);
     let cwd = dir.to_string_lossy().into_owned();
@@ -180,16 +161,11 @@ fn hand_typed_claude_checks_explicit_and_derived_transcripts() {
         "explicit_missing",
     ] {
         let inst = Instance::builder().fake_harnesses(&["claude"]).build();
-        std::fs::create_dir_all(inst.path("providers/claude")).unwrap();
         inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
         inst.fake()
             .script("hold.zkfake", &format!("session hook {U}\nwait ctl\n"));
         inst.start_daemon_direct();
-        wait_for("the hook installed", PATIENCE, || {
-            std::fs::read_to_string(hook_file(&inst, "claude"))
-                .ok()
-                .filter(|text| text.contains("report-session"))
-        });
+        TestApp::connect(&inst).set_up_agents();
         let dir = if case == "unknown" {
             inst.path(&format!("src/{}", "a".repeat(195)))
         } else {

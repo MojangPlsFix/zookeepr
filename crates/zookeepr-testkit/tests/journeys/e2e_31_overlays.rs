@@ -2,7 +2,7 @@
 //! hit-tested clicks the way a user drives it. The close dialog of a running program (Cancel, its scrim, Escape,
 //! Close tab), Remove worktree from a row's `⋯` (Remove from list, Delete clean and dirty), Remove from list while a
 //! program runs in the worktree, a dialog left open across a window close and a daemon `kill -9`, the palette's
-//! scrim and row clicks (the new-tab chooser, a `⋯` menu, Go to session) and the Edit project modal. The §2.14
+//! scrim and row clicks (the new-tab chooser, a `⋯` menu, the search) and the Edit project modal. The §2.14
 //! invariants run after every step; I9 is also checked on clipped buttons (`mouse_steps::buttons_reachable`).
 
 use std::path::PathBuf;
@@ -526,7 +526,7 @@ zk_journey! {
             click_scrim(&mut app, "modal");
             no_overlay(&mut app);
         });
-        j.step("Go to session: its scrim jumps nowhere; a click on the distro's shell goes there, Enter back", &[
+        j.step("Search: its scrim jumps nowhere; a click on the distro's shell goes there, Enter back", &[
             "AC-PAL-15", "AC-PAL-18", "AC-PAL-24",
         ], || {
             show_first_tab(&mut app);

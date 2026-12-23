@@ -38,7 +38,7 @@ macro_rules! state_files {
 
 state_files! {
     /// `workspace.json`: one environment's projects and terminals (core).
-    Workspace = 2,
+    Workspace = 3,
     /// `core.json`: the daemon's own state (core).
     Core = 1,
     /// `usage.json`: readings and backoff (core).
@@ -47,12 +47,18 @@ state_files! {
     Programs = 1,
     /// `hooks/<instance8>.json`: an instance that keeps the shared session hook (core; read by every instance).
     Hooks = 1,
+    /// `setup.json`: which agents the user set up in the environment (core).
+    Setup = 1,
     /// `<run>/h-<key>.json`: a PTY holder's token (core).
     Holder = 1,
+    /// `agent-versions.json`: what the harnesses' publishers answered last (core).
+    AgentVersions = 1,
     /// `ui.json`: the app's view state.
     Ui = 1,
     /// `envs/<env>.json`: the app's last snapshot of an environment.
     EnvSnapshot = 1,
+    /// `errors.json` (core) and `app-errors.json` (app): the errors kept for the user and agents.
+    Errors = 1,
 }
 
 /// One rung of the ladder: turns a document at version `from` into one at `from + 1`.

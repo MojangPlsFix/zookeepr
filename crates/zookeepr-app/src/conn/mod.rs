@@ -120,6 +120,9 @@ pub fn distro_running(name: &str) -> Option<bool> {
     crate::wsl::distro_running(name)
 }
 
+/// The WSL registrations, now and after every change of them (read from the registry, which boots nothing).
+pub use crate::wsl::watch_app as watch_distros;
+
 /// How to start one environment's bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
@@ -179,6 +182,9 @@ impl Launch {
         if self.clear_env {
             cmd.env_clear();
         }
+        // A core started through the bridge, or a distro's Windows programs, would inherit the modules of the
+        // PowerShell that started the app (`zookeepr`'s `term::spawn::is_stripped`).
+        cmd.env_remove("PSModulePath");
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

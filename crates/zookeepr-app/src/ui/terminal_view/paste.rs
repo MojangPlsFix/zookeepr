@@ -186,10 +186,9 @@ impl TerminalView {
         let mut data = text.clone().into_bytes();
         let mut out = Vec::new();
         match input::encode_paste(&mut data, bracketed, confirmed, &mut out) {
-            Ok(_) => report(self.send_typed(&out)),
+            Ok(_) => report(self.send_typed(&out, cx)),
             Err(PasteError::Unsafe) => cx.emit(TerminalEvent::PasteRefused(text)),
             Err(PasteError::Vt(e)) => report(Err(e)),
         }
-        cx.notify();
     }
 }

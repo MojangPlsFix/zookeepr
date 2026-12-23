@@ -1,8 +1,11 @@
 //! Worktree, project and usage operations over a live connection: replies, `op` progress and refusals.
 
+use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
 use zookeepr_proto::worktree::WORKTREE_REMOVE;
 
 use super::*;
+use crate::vm::remove::NoticeKind;
 
 #[test]
 fn worktree_create_ends_on_op_done_or_the_final_reply_once() {
@@ -179,7 +182,10 @@ fn usage_follows_the_snapshot_and_events_and_reloads_are_answered() {
     }));
     assert_eq!(
         c.on_item(link, refused, 5),
-        [Update::Usage, Update::Failed("usage.refresh: off".into())]
+        [
+            Update::Usage,
+            Update::Refused(Notice::new(NoticeKind::Error, "Could not reload the usage: off".into()))
+        ]
     );
     assert_eq!((c.usage.answers(), c.usage.throttled().len()), (2, 0));
 }
@@ -234,4 +240,19 @@ fn put_file_answers_with_the_path_or_why_not() {
         "{updates:?}"
     );
     assert!(!c.put_file("t_00000002", "image.png", "aGk=".to_owned()), "no link");
+}
+
+/// `agent.mark_unread` is offered only with a core that lists the feature: an alpha 2 core does not.
+#[test]
+fn mark_unread_needs_the_cores_feature() {
+    let (mut c, rx, _link) = live();
+    assert!(!c.marks_unread(), "a welcome without the feature");
+    if let Some(w) = c.welcome.as_mut() {
+        w.features.push(AGENT_MARK_UNREAD.to_owned());
+    }
+    assert!(c.marks_unread());
+    sent(&rx);
+    assert!(c.mark_unread("t_1"));
+    let req = last_request(&rx);
+    assert_eq!((req.m.as_str(), req.p), (AGENT_MARK_UNREAD, json!({"id": "t_1"})));
 }

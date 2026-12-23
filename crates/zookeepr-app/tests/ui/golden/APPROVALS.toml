@@ -144,3 +144,57 @@ sha256 = "60fcd64f7c241b5301bd5a3ff600112711371998a096ca0969230ace16fd0aaf"
 approved_by = "user"
 date = "2026-12-18"
 decision = "initial"
+
+[[approval]]
+scenario = "c3-main"
+platform = "linux"
+scale = 1.0
+sha256 = "0366cc6fc5278d46d0ecf011be24b330f128c2ea0bc266f38a64911acd46d532"
+approved_by = "user"
+date = "2026-12-23"
+decision = "user 2026-12-23, approved in the chat over the six pictures, saved by the agent for him"
+
+[[approval]]
+scenario = "c3-filter"
+platform = "linux"
+scale = 1.0
+sha256 = "841b6d909b33b56766078f4f0887b2b150935479c7a6ea799d42c5d33fa5ed56"
+approved_by = "user"
+date = "2026-12-23"
+decision = "user 2026-12-23, approved in the chat over the six pictures, saved by the agent for him"
+
+[[approval]]
+scenario = "c3-keyboard"
+platform = "linux"
+scale = 1.0
+sha256 = "86656293517dd01cb36b6c51619302f923797e136ff7c52a10aab0af14e67cdf"
+approved_by = "user"
+date = "2026-12-23"
+decision = "user 2026-12-23, approved in the chat over the six pictures, saved by the agent for him"
+
+[[approval]]
+scenario = "c3-collapsed"
+platform = "linux"
+scale = 1.0
+sha256 = "d3a067f9c56b5805ae581a6f715e29f99f55e651469c17c39d206885e4958834"
+approved_by = "user"
+date = "2026-12-23"
+decision = "user 2026-12-23, approved in the chat over the six pictures, saved by the agent for him"
+
+[[approval]]
+scenario = "c3-usage"
+platform = "linux"
+scale = 1.0
+sha256 = "adf525112ac8e9b2d515916907e34f68641c5fdc49bdb0148b24a979c410f3b4"
+approved_by = "user"
+date = "2026-12-23"
+decision = "user 2026-12-23, approved in the chat over the six pictures, saved by the agent for him"
+
+[[approval]]
+scenario = "f3-go-to-session"
+platform = "linux"
+scale = 1.0
+sha256 = "550925f345c831ad68b64a155d17028d177239059ed6224ba7585f85e2497694"
+approved_by = "user"
+date = "2026-12-23"
+decision = "user 2026-12-23, approved in the chat over the six pictures, saved by the agent for him"

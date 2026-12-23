@@ -105,10 +105,15 @@ impl RawConn {
     /// Request `m` → its reply.
     pub fn call(&mut self, m: &str, p: Value) -> std::io::Result<Reply> {
         let id = self.send(m, p)?;
+        self.reply(id)
+    }
+
+    /// The reply to the request `id` of [`RawConn::send`]; what comes before it is dropped.
+    pub fn reply(&mut self, id: u64) -> std::io::Result<Reply> {
         loop {
             let frame = read_frame(&mut self.sock, Origin::Daemon)
                 .map_err(|err| std::io::Error::other(format!("{err:?}")))?
-                .ok_or_else(|| std::io::Error::other(format!("EOF waiting for the reply to {m}")))?;
+                .ok_or_else(|| std::io::Error::other(format!("EOF waiting for the reply to request {id}")))?;
             if let Ok(DaemonMsg::Response(r)) = decode_daemon_msg(frame.payload())
                 && r.id == id
             {
@@ -469,6 +474,17 @@ impl TestApp {
             }
             reply => (None, reply),
         }
+    }
+
+    /// The user's `Set up all` (AC-SKILL-22): skill and session hook of every fake harness, complete when this returns.
+    #[track_caller]
+    pub fn set_up_agents(&mut self) {
+        let done = self.ok("setup.install", json!({}));
+        let rows = done["harnesses"].as_array().must("harnesses");
+        assert!(
+            !rows.is_empty() && rows.iter().all(|row| row["state"] == "installed"),
+            "{done}"
+        );
     }
 
     /// `events.subscribe` → the snapshot; events follow into [`TestApp::events`].

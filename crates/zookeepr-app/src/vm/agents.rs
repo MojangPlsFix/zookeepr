@@ -18,6 +18,7 @@ use std::cmp::Reverse;
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::TerminalInfo;
 
+use crate::vm::attention::can_mark_unread;
 use crate::vm::jump::project_name;
 use crate::vm::new_worktree::age;
 use crate::vm::resume;
@@ -61,6 +62,8 @@ pub struct Session {
     pub harness: Harness,
     pub agent: bool,
     pub status: Option<TabStatus>,
+    /// Its latest finished turn was seen: `agent.mark_unread` applies ([`can_mark_unread`]).
+    pub markable: bool,
     /// The sanitized agent message (AC-PANEL-23).
     pub msg: Option<String>,
     /// The last status change (Unix ms) when there is a status record, else the terminal's last activity (its last
@@ -149,6 +152,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         agent: harness.is_some() || view.is_some(),
         harness: harness.unwrap_or(Harness::Shell),
         status: status::shown(view, resume::resuming(t.state.as_ref())),
+        markable: view.is_some_and(can_mark_unread),
         msg: msg_of(view),
         since_ms: view.map(|v| v.status.since_ms).or(t.last_active_ms),
     }
@@ -204,13 +208,25 @@ pub fn agents(sessions: &[Session]) -> Vec<&Session> {
     sessions.iter().filter(|s| s.agent).collect()
 }
 
-/// Whether an age the panel lists draw reads differently at `to_ms` than at `from_ms`: what makes the minute tick
-/// redraw. Only agents show one (the Agents rows; the Attention strip holds agents, a status record makes one).
-pub fn ages_move(sessions: &[Session], from_ms: u64, to_ms: u64) -> bool {
-    sessions
-        .iter()
-        .filter(|s| s.agent)
-        .any(|s| s.age(from_ms) != s.age(to_ms))
+/// Whether the panel lists draw `old` at `old_ms` and `new` at `new_ms` alike: the same agents in the same order, each
+/// with the same age, and the same Attention order. What only the search shows (a shell, a title) is not drawn there.
+pub fn drawn_alike((old, old_ms): (&[Session], u64), (new, new_ms): (&[Session], u64)) -> bool {
+    fn drawn(s: &Session, now_ms: u64) -> impl PartialEq {
+        let row = (&s.env, &s.env_label, &s.tab, &s.label, &s.msg);
+        (row, s.stale, s.harness, s.status, s.age(now_ms))
+    }
+    fn places(sessions: &[Session]) -> impl Iterator<Item = (&str, &str)> {
+        attention(sessions)
+            .into_iter()
+            .map(|s| (s.env.as_str(), s.tab.as_str()))
+    }
+    let (old_rows, new_rows) = (agents(old), agents(new));
+    old_rows.len() == new_rows.len()
+        && old_rows
+            .iter()
+            .zip(&new_rows)
+            .all(|(a, b)| drawn(a, old_ms) == drawn(b, new_ms))
+        && places(old).eq(places(new))
 }
 
 /// The Attention strip (AC-PANEL-20): blocked (unseen errors included) oldest first, then done-unseen oldest
@@ -318,7 +334,7 @@ pub fn more_label(n: usize) -> String {
     format!("+{n}")
 }
 
-/// Sessions by recency for Go to session: the latest status change first, then the ones without a status record
+/// Sessions by recency for the search: the latest status change first, then the ones without a status record
 /// in list order.
 pub fn by_recency(sessions: &[Session]) -> Vec<&Session> {
     let mut sorted: Vec<&Session> = sessions.iter().collect();

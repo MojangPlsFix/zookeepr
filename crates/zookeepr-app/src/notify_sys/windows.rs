@@ -19,7 +19,9 @@ use windows::core::{HSTRING, IInspectable};
 
 use super::Clicks;
 use crate::tray_sys::windows::{hkcu_string, set_hkcu_string};
-use crate::vm::attention::{APP_NAME, AUMID, AUMID_KEY, KEPT, Route, Toast, icon_uri_verified, windows_route};
+use crate::vm::attention::{
+    APP_NAME, AUMID, AUMID_KEY, KEPT, Route, Toast, icon_uri_verified, registers_aumid, windows_route,
+};
 use crate::vm::toast::{file_uri, toast_xml};
 
 /// Shows toasts from its own thread, which parks for the life of the app.
@@ -40,16 +42,19 @@ impl Notifier {
     }
 }
 
-/// Registers the AUMID with `icon` (the Huddle PNG) and starts the toast thread. A click on toast `id` calls
-/// `clicks(id)` on a WinRT thread.
-pub fn start(icon: &Path, clicks: Clicks) -> Result<Notifier, String> {
+/// Registers the AUMID with `icon` (the Huddle PNG) when this instance may ([`registers_aumid`], `own_home`: it has its
+/// own `ZOOKEEPR_HOME`) and starts the toast thread. A click on toast `id` calls `clicks(id)` on a WinRT thread.
+pub fn start(icon: &Path, own_home: bool, clicks: Clicks) -> Result<Notifier, String> {
     let icon = icon.to_string_lossy().into_owned();
-    let registered =
-        set_hkcu_string(AUMID_KEY, "DisplayName", APP_NAME).and_then(|()| set_hkcu_string(AUMID_KEY, "IconUri", &icon));
-    if let Err(e) = registered {
-        tracing::warn!("registering the toast AppUserModelID {AUMID}: {e}");
+    let read = || hkcu_string(AUMID_KEY, "IconUri").ok().flatten();
+    if registers_aumid(own_home, read().as_deref()) {
+        let registered = set_hkcu_string(AUMID_KEY, "DisplayName", APP_NAME)
+            .and_then(|()| set_hkcu_string(AUMID_KEY, "IconUri", &icon));
+        if let Err(e) = registered {
+            tracing::warn!("registering the toast AppUserModelID {AUMID}: {e}");
+        }
     }
-    let read = hkcu_string(AUMID_KEY, "IconUri").ok().flatten();
+    let read = read();
     let route = windows_route(icon_uri_verified(read.as_deref(), &icon, Path::new(&icon).is_file()));
     tracing::info!("toast icon route {}", route.name());
     let logo = file_uri(&icon);

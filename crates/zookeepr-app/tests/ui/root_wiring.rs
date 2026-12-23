@@ -8,19 +8,19 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity};
 use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::env::EnvSpec;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::AppConfig;
-use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp};
+use zookeepr_app::vm::config::ConfigPaths;
 use zookeepr_app::vm::conn_state::Phase;
+use zookeepr_app::vm::distro_list::Registered;
 use zookeepr_app::vm::keymap::{Chord, Key, KeyLayout};
 use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
@@ -30,6 +30,7 @@ use zookeepr_proto::msg::{Settings, TerminalInfo};
 use crate::conn::{App, Home};
 use crate::harness::{
     Backend, case,
+    config::MemConfig,
     render::{Driver, new_context},
     scenario::Fixture,
 };
@@ -346,7 +347,7 @@ fn text_from_the_previous_tabs_input_handler_reaches_the_switched_to_tab() {
 #[test]
 fn keys_held_for_a_tab_that_never_starts_are_dropped() {
     let mut home = Home::new();
-    let fs = MemFs::default();
+    let fs = MemConfig::default();
     fs.put("");
     let mut app = App::open_with_config(&home, Some(config(&fs, Vec::new())));
     app.connected(&mut home);
@@ -494,31 +495,6 @@ fn m1_u22_tab_keeps_its_project_after_cd() {
     assert_eq!(tabs(&mut app), [id], "the tab stays in its project");
 }
 
-/// `config.toml` in memory with a settable mtime.
-#[derive(Clone, Default)]
-struct MemFs(Rc<RefCell<(u64, String)>>);
-
-impl MemFs {
-    fn put(&self, text: &str) {
-        let mut file = self.0.borrow_mut();
-        file.0 += 1;
-        file.1 = text.to_owned();
-    }
-}
-
-impl ConfigFs for MemFs {
-    fn mtime(&self, _: &Path) -> io::Result<Stamp> {
-        Ok(Some(SystemTime::UNIX_EPOCH + Duration::from_secs(self.0.borrow().0)))
-    }
-
-    fn read(&self, _: &Path) -> io::Result<Option<String>> {
-        Ok(Some(self.0.borrow().1.clone()))
-    }
-
-    fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
-        Err(io::Error::from(io::ErrorKind::AlreadyExists))
-    }
-}
-
+mod distros;
 pub(crate) mod through_root;
 use through_root::config;

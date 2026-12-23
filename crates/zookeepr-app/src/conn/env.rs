@@ -15,18 +15,18 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::error::ErrorCode;
+use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Role, Welcome};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Settings,
-    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
+    APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH,
+    TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
-use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
@@ -34,7 +34,9 @@ use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
+use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
@@ -58,11 +60,22 @@ pub const WORKTREE_CREATE: &str = "worktree.create";
 pub const PROJECT_REMOVE: &str = "project.remove";
 /// `worktree.hide`.
 pub const WORKTREE_HIDE: &str = "worktree.hide";
+/// `terminal.update {id, title?, order?}`: the tab strip's rename and move.
+pub const TERMINAL_UPDATE: &str = "terminal.update";
+/// `terminal.update` ids start here, apart from the connection's own request ids: only a refusal is heard.
+pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod exited;
+mod features;
+mod harnesses;
 mod incoming;
+mod kept;
 mod lenient;
 mod projects;
+mod refusal;
+mod settings;
+mod setup;
+mod statuses;
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,37 +168,20 @@ enum Pending {
     CoreStatus,
     /// `core.resume_all`: its terminals come back as they are listed again.
     ResumeAll,
-    /// `skill.*` of the Agent skills page, answered as [`Update::Skill`].
-    Skill(SkillCall),
+    /// `agent.versions` or `agent.update`, answered as [`Update::Versions`].
+    Harness(harnesses::HarnessCall),
+    /// A request about the agents' setup, answered as [`Update::Setup`].
+    Setup(SetupCall),
     /// `usage.refresh {}` (a long operation), answered as [`Update::Usage`].
     UsageRefresh,
     /// `terminal.put_file` of an image pasted into `terminal`, answered as [`Update::FilePut`].
     PutFile {
         terminal: String,
     },
-    /// The result is not used; an error is reported.
-    Fire,
-}
-
-/// A `skill.*` request of the Agent skills page (D47).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SkillCall {
-    /// `skill.status {}`.
-    Status,
-    /// `skill.install {target}`: Install and Update.
-    Install(SkillTarget),
-    /// `skill.remove {target}`.
-    Remove(SkillTarget),
-}
-
-impl SkillCall {
-    /// The target a write names; none for a status read.
-    pub const fn target(self) -> Option<SkillTarget> {
-        match self {
-            SkillCall::Status => None,
-            SkillCall::Install(target) | SkillCall::Remove(target) => Some(target),
-        }
-    }
+    /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
+    Errors,
+    /// The named method, whose result is not used.
+    Fire(&'static str),
 }
 
 /// What changed, for the root view.
@@ -302,23 +298,27 @@ pub enum Update {
         code: ErrorCode,
         message: String,
     },
-    /// `skill.*` `call` ended: the targets' states, or why not.
-    Skill {
-        call: SkillCall,
-        result: Result<SkillStatus, String>,
+    /// `call` ended: what is set up, or why not; also when the link ended before the answer. `void`: `harness_hooks`
+    /// changed since it was asked, so it tells what the call did but not what is set up now.
+    Setup {
+        call: SetupCall,
+        result: Result<SetupStatus, String>,
+        void: bool,
     },
+    /// [`EnvConn::versions`] changed.
+    Versions,
     /// The image pasted into `terminal` was written on its machine (the path), or not (why); also when the link
     /// ended before the answer.
     FilePut {
         terminal: String,
         result: Result<String, String>,
     },
-    /// A request failed; shown in the log only.
-    Failed(String),
-}
-
-fn skill_params(target: SkillTarget) -> Value {
-    serde_json::to_value(SkillParams { target: Some(target) }).unwrap_or(Value::Null)
+    /// What the user asked for was refused or failed; the notice says why.
+    Refused(Notice),
+    /// The core's kept errors.
+    Errors(Vec<KeptError>),
+    /// `zookeepr errors --clear` ran in this environment: the app's own errors go too.
+    ErrorsCleared,
 }
 
 /// One environment's connection.
@@ -346,6 +346,8 @@ pub struct EnvConn {
     attaching: HashMap<String, u64>,
     /// Tabs in order.
     pub terminals: Vec<TerminalInfo>,
+    /// The current link's core listed them; before, they are a snapshot's or an earlier link's.
+    terminals_listed: bool,
     /// Projects in the user order.
     projects: Vec<ProjectView>,
     /// Every project's worktrees, by project order, then worktree order.
@@ -363,14 +365,22 @@ pub struct EnvConn {
     closing: Vec<String>,
     /// What this core sent that could not be read.
     skipped: lenient::Skipped,
-    pub settings: Settings,
+    /// The `core.settings` pushed on every connect; `None` while there are none of the user's (an unusable
+    /// `config.toml` since the app's start), when the core keeps its last ones (AC-CONFIG-03).
+    pub settings: Option<Settings>,
     pub display: Display,
     /// The core's usage readings (M4.U2).
     pub usage: UsageStore,
+    /// The harnesses' versions, once asked for ([`EnvConn::read_versions`]).
+    pub versions: HarnessVersions,
+    /// What the core told of its agents' setup on this connection; `Err`: it could not.
+    setup: Option<Result<SetupStatus, String>>,
+    /// The first request id under the `harness_hooks` of now: an answer about the setup to an older one is void.
+    setup_from: u64,
 }
 
 impl EnvConn {
-    pub fn new(index: usize, spec: EnvSpec, settings: Settings, display: Display) -> EnvConn {
+    pub fn new(index: usize, spec: EnvSpec, settings: impl Into<Option<Settings>>, display: Display) -> EnvConn {
         let state = ConnState::new(spec.launch.is_some());
         EnvConn {
             index,
@@ -387,6 +397,7 @@ impl EnvConn {
             streams: HashMap::new(),
             attaching: HashMap::new(),
             terminals: Vec::new(),
+            terminals_listed: false,
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,
@@ -396,9 +407,12 @@ impl EnvConn {
             resuming: Vec::new(),
             closing: Vec::new(),
             skipped: Default::default(),
-            settings,
+            settings: settings.into(),
             display,
             usage: UsageStore::default(),
+            versions: HarnessVersions::default(),
+            setup: None,
+            setup_from: 0,
         }
     }
 
@@ -413,6 +427,19 @@ impl EnvConn {
         self.state = ConnState::new(launch.is_some());
         self.spec.launch = launch;
         updates
+    }
+
+    /// The environment left (its distro was unregistered): none of its lists or readings stay, so a distro
+    /// registered under the same name starts empty. The link number stays, so what an old link still queued is
+    /// never read as a new one's.
+    pub fn forget(&mut self) {
+        let link_no = self.link_no;
+        let spec = EnvSpec {
+            launch: None,
+            ..self.spec.clone()
+        };
+        *self = EnvConn::new(self.index, spec, self.settings.clone(), self.display.clone());
+        self.link_no = link_no;
     }
 
     /// The number of the current link: what its items carry, so older links' are dropped.
@@ -460,7 +487,7 @@ impl EnvConn {
     /// harness's barrier).
     #[cfg(feature = "ui-test")]
     pub fn sync(&mut self) -> bool {
-        self.request(WORKTREE_LIST, json!({ "refresh": true }), Pending::Fire)
+        self.request(WORKTREE_LIST, json!({ "refresh": true }), Pending::Fire(WORKTREE_LIST))
     }
 
     /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).
@@ -531,7 +558,7 @@ impl EnvConn {
             });
         match spawned {
             Ok(_) => self.watchdog = Some(tx),
-            Err(err) => eprintln!("zookeepr-app: ERROR no connect deadline for {}: {err}", self.spec.id),
+            Err(err) => tracing::error!(%err, "a connection has no deadline"),
         }
     }
 
@@ -562,6 +589,11 @@ impl EnvConn {
         link.wire.request(id, method, params);
         self.pending.insert(id, pending);
         true
+    }
+
+    /// Whether the core takes the app's requests: connected, and not being restarted into this app's build.
+    pub fn admits(&self) -> bool {
+        self.state.accepts_input() && self.upgrade.connects()
     }
 
     /// A request that needs a live connection; false (nothing sent) when there is none.
@@ -598,7 +630,11 @@ impl EnvConn {
     /// `terminal.close` as the user confirmed it (or for a program that ended): forced past the daemon's
     /// busy-agent guard (D44, AC-CLI-25). Kills the program and removes the tab.
     pub fn close_terminal(&mut self, id: &str) -> bool {
-        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": true }), Pending::Fire)
+        self.live_request(
+            TERMINAL_CLOSE,
+            json!({ "id": id, "force": true }),
+            Pending::Fire(TERMINAL_CLOSE),
+        )
     }
 
     /// An unconfirmed `terminal.close`: the daemon refuses it while the tab's agent is busy.
@@ -627,7 +663,7 @@ impl EnvConn {
 
     /// `terminal.resume {id}`: the terminal's program starts again; its record follows as an upsert.
     pub fn resume_terminal(&mut self, id: &str) -> bool {
-        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire)
+        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire(TERMINAL_RESUME))
     }
 
     /// `agent.spawn` of `harness` in `place` (the core's default without one): a new agent tab the app shows
@@ -649,34 +685,6 @@ impl EnvConn {
             .then_some(request)
     }
 
-    /// `skill.status {}`, `skill.install {target}` or `skill.remove {target}`; the answer comes as
-    /// [`Update::Skill`]. False (nothing sent) without a live connection.
-    pub fn skill(&mut self, call: SkillCall) -> bool {
-        let (method, params) = match call {
-            SkillCall::Status => (SKILL_STATUS, json!({})),
-            SkillCall::Install(target) => (SKILL_INSTALL, skill_params(target)),
-            SkillCall::Remove(target) => (SKILL_REMOVE, skill_params(target)),
-        };
-        self.live_request(method, params, Pending::Skill(call))
-    }
-
-    /// Whether the core takes `terminal.put_file` (`welcome.features`): only then is a clipboard image put there.
-    pub fn takes_files(&self) -> bool {
-        self.welcome
-            .as_ref()
-            .is_some_and(|w| w.features.iter().any(|f| f == TERMINAL_PUT_FILE))
-    }
-
-    /// `terminal.put_file {id, name, data}` of an image pasted into `terminal` (`data` already base64); the answer
-    /// comes as [`Update::FilePut`]. False (nothing sent) without a live connection.
-    pub fn put_file(&mut self, terminal: &str, name: &str, data: String) -> bool {
-        let params = json!({ "id": terminal, "name": name, "data": data });
-        let pending = Pending::PutFile {
-            terminal: terminal.to_owned(),
-        };
-        self.live_request(TERMINAL_PUT_FILE, params, pending)
-    }
-
     /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.
     pub fn usage_refresh(&mut self) -> bool {
         self.live_request(USAGE_REFRESH, json!({}), Pending::UsageRefresh)
@@ -695,16 +703,7 @@ impl EnvConn {
             return false;
         }
         self.state.set_update(None);
-        self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire)
-    }
-
-    /// `core.settings` with `settings` (on connect and after a config reload).
-    pub fn push_settings(&mut self, settings: Settings) {
-        self.settings = settings;
-        if self.state.accepts_input() {
-            let params = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
-            self.request(CORE_SETTINGS, params, Pending::Fire);
-        }
+        self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire(CORE_RESTART))
     }
 
     /// `app.view`, when it differs from the last one on this connection.
@@ -722,7 +721,7 @@ impl EnvConn {
                     params[key] = Value::String(value);
                 }
             }
-            self.request(APP_VIEW, params, Pending::Fire);
+            self.request(APP_VIEW, params, Pending::Fire(APP_VIEW));
         }
     }
 
@@ -788,7 +787,7 @@ impl EnvConn {
         }
         self.display.grid = grid;
         let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-        self.live_request(DISPLAY_SET, display, Pending::Fire);
+        self.live_request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
     }
 
     /// A new connection is subscribed: the visible tab is attached again (its paint replaces the frozen mirror).
@@ -819,8 +818,6 @@ pub(crate) fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
 mod request_tests;
 #[cfg(test)]
 mod resume_tests;
-#[cfg(test)]
-mod skill_tests;
 #[cfg(test)]
 mod skip_tests;
 #[cfg(test)]

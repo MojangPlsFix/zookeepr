@@ -65,7 +65,8 @@ fn project_root(shared: &Shared, reference: &str) -> Result<String, ErrorBody> {
 }
 
 /// The new-session launch of harness `key` with `prompt` and the user's `extra` arguments; a missing harness or a
-/// prompt the command line cannot carry fails here, before anything is created.
+/// prompt the command line cannot carry fails here, before anything is created, and so does one being updated (`busy`:
+/// an update may take minutes, longer than a caller waits, and its agent would start when nobody expects it).
 pub fn plan(
     shared: &Shared,
     key: &str,
@@ -74,6 +75,7 @@ pub fn plan(
     cwd: Option<&str>,
 ) -> Result<(Harness, Plan), ErrorBody> {
     let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
+    shared.updates.gate.check(harness)?;
     let settings = shared.prefs_now().0;
     let injected = launch_settings(harness, &settings.usage.claude, cwd);
     let plan = shared.agents.plan(&Request {
@@ -92,8 +94,10 @@ pub fn start(
     harness: Harness,
     plan: &Plan,
     mut new: TerminalNew,
+    quiet: bool,
     by: Creator,
 ) -> Result<TerminalInfo, ErrorBody> {
+    let _starting = shared.updates.gate.start(harness)?;
     let (settings, display) = shared.prefs_now();
     new.argv.clone_from(&plan.argv);
     let kind = TermKind::Agent {
@@ -102,7 +106,7 @@ pub fn start(
     };
     shared
         .terminals
-        .create_agent(new, kind, by, &settings, display.as_ref())
+        .create_agent(new, kind, quiet, by, &settings, display.as_ref())
 }
 
 /// `agent.spawn` for connection `by`, whose `hello` caller is `caller`.
@@ -129,7 +133,7 @@ pub fn spawn(shared: &Shared, params: AgentSpawn, by: Creator, caller: &Caller) 
         &params.extra,
         new.cwd.as_deref(),
     )?;
-    let terminal = start(shared, harness, &plan, new, by)?;
+    let terminal = start(shared, harness, &plan, new, params.quiet, by)?;
     let focused = params.focus
         && shared.hub.to_app(&app::focus_requested(
             &shared.info.env.id,

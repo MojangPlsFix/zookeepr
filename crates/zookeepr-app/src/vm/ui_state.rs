@@ -7,7 +7,8 @@
 //! their order and fault handling are unit-tested.
 //! The real filesystem lives in `ui/window.rs`. Writes follow the daemon store's procedure (tmp + fsync, copy to
 //! `.bak`, rename, parent fsync); an unparsable file is quarantined as `<f>.corrupt-<unix>`, never overwritten.
-//! The same [`Store`] keeps the environment snapshots (`envs/*.json`, `vm/env_snapshot.rs`), each a [`Document`].
+//! The same [`Store`] keeps the environment snapshots (`envs/*.json`, `vm/env_snapshot.rs`), each a [`Document`]. The
+//! app saves both off the UI thread (`vm/saver.rs`).
 //!
 //! Migration: an older version climbs its ladder in memory and the next save writes it, the old bytes kept as
 //! `.bak`. A newer build's file (PLAN §State files) is left as it is and blocks saving. A `ui.json` written before
@@ -19,15 +20,17 @@ use std::fmt;
 use std::io;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::errors::ErrorsFile;
 use zookeepr_proto::statefile::{self, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
 use crate::vm::metrics::{ZoomState, ZoomStep};
 use crate::vm::tabs::Harness;
+use crate::vm::update::Memory;
 
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";
@@ -68,6 +71,8 @@ pub struct UiState {
     /// open (AC-TABS-21).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_new_tab_kind: Option<String>,
+    /// The update notice's memory (D55).
+    pub updates: Memory,
 }
 
 impl Default for UiState {
@@ -83,6 +88,7 @@ impl Default for UiState {
             selected_env: None,
             selection: BTreeMap::new(),
             last_new_tab_kind: None,
+            updates: Memory::default(),
         }
     }
 }
@@ -288,6 +294,15 @@ impl Document for UiState {
     }
 }
 
+/// `app-errors.json`.
+impl Document for ErrorsFile {
+    const SCHEMA: Schema = zookeepr_proto::errors::SCHEMA;
+
+    fn version_mut(&mut self) -> &mut u32 {
+        &mut self.version
+    }
+}
+
 /// The verdict on one file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind<D> {
@@ -359,8 +374,8 @@ impl FaultPoint {
     ];
 }
 
-/// The filesystem operations of the store. Thin: every decision is made above.
-pub trait UiFs {
+/// The filesystem operations of the store, from any thread. Thin: every decision is made above.
+pub trait UiFs: Send + Sync {
     /// The file's bytes, `None` when it does not exist.
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>>;
     fn create_dir_all(&self, dir: &Path) -> io::Result<()>;
@@ -431,7 +446,7 @@ pub struct Loaded<D = UiState> {
 
 /// One document file, loaded and saved with the D53 procedures.
 pub struct Store<D> {
-    fs: Rc<dyn UiFs>,
+    fs: Arc<dyn UiFs>,
     file: PathBuf,
     pid: u32,
     blocked: bool,
@@ -444,12 +459,12 @@ pub type UiStore = Store<UiState>;
 impl UiStore {
     /// `pid` names the temp files (`ui.json.tmp.<pid>`).
     pub fn new(fs: Box<dyn UiFs>, state_dir: &Path, pid: u32) -> Self {
-        Store::at(Rc::from(fs), state_dir.join(FILE_NAME), pid)
+        Store::at(Arc::from(fs), state_dir.join(FILE_NAME), pid)
     }
 }
 
 impl<D: Document> Store<D> {
-    fn at(fs: Rc<dyn UiFs>, file: PathBuf, pid: u32) -> Self {
+    fn at(fs: Arc<dyn UiFs>, file: PathBuf, pid: u32) -> Self {
         Self {
             fs,
             file,

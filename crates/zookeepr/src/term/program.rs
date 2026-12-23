@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Instant;
 
 use crate::ipc::holder::link::Remote;
-use crate::pty::{self, Foreground, Pty, Size};
+use crate::pty::{self, Foreground, Processes, Pty, Size};
 
 pub(crate) enum Program {
     Local(Pty),
@@ -32,10 +32,10 @@ impl Program {
     }
 
     /// The program in front, read now (a held one from its process: the core has no descriptor of its terminal).
-    pub(crate) fn foreground(&self, proc: &Path) -> io::Result<Foreground> {
+    pub(crate) fn foreground(&self, proc: &Path, seen: &Processes) -> io::Result<Foreground> {
         match self {
-            Program::Local(pty) => pty.foreground(proc),
-            Program::Held(remote) => pty::foreground_of(remote.pid(), proc),
+            Program::Local(pty) => pty.foreground(proc, seen),
+            Program::Held(remote) => pty::foreground_of(remote.pid(), proc, seen),
         }
     }
 

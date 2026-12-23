@@ -5,6 +5,7 @@
 //! `wsl_sys` behind [`WslHost`]. Discovery never boots a distro: the registry read spawns nothing, the
 //! fallback only runs `wsl.exe -l -q` (after the WSL service is confirmed to exist), and running state is
 //! `wsl.exe -l --running -q`, requested explicitly by the caller (app start, chooser open), never polled (D37).
+//! While the app runs, [`watch_app`] reports the registrations again after each change of the registry key.
 //!
 //! The path helpers are derived from Herdr's `wsl.rs` (`guest_path`, `host_path_with`, `decode_output`).
 //!
@@ -13,6 +14,7 @@
 
 use std::fmt;
 
+use crate::vm::distro_list::{DistroList, Registered};
 use crate::vm::{rail, wsl_id};
 
 #[cfg(windows)]
@@ -45,6 +47,8 @@ pub struct Distro {
     pub version: Option<u32>,
     pub is_default: bool,
     pub state: DistroState,
+    /// `wsl --install`'s first-run setup has not ended; only known from the registry.
+    pub setting_up: bool,
 }
 
 impl Distro {
@@ -94,7 +98,15 @@ pub struct LxssKey {
     /// `DistributionName`; a subkey without one is not a usable registration.
     pub name: Option<String>,
     pub version: Option<u32>,
+    /// `State`, a `LxssDistributionState` of WSL's `wslservice.idl`.
+    pub state: Option<u32>,
+    /// `RunOOBE`: 1 from `wsl --install` until the distro's first-run setup ended.
+    pub run_oobe: Option<u32>,
 }
+
+/// `State` of a registration that is not (or no longer) a distro, which `wsl -l` leaves out too: installing (3),
+/// uninstalling (4).
+const UNFINISHED_STATES: [u32; 2] = [3, 4];
 
 /// The enumerated `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss` key.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -193,11 +205,12 @@ pub fn parse_list_verbose(bytes: &[u8]) -> Vec<VerboseEntry> {
 }
 
 /// Registrations from an enumerated `Lxss` key; the default distro first, then registry order.
-/// Subkeys without a `DistributionName` are skipped.
+/// Subkeys without a `DistributionName` are skipped, and ones still installing or uninstalling.
 pub fn registrations(lxss: &Lxss) -> Vec<Distro> {
     let mut distros: Vec<Distro> = lxss
         .subkeys
         .iter()
+        .filter(|key| !key.state.is_some_and(|s| UNFINISHED_STATES.contains(&s)))
         .filter_map(|key| {
             let name = key.name.as_deref().filter(|n| !n.is_empty())?;
             let is_default = lxss
@@ -210,6 +223,7 @@ pub fn registrations(lxss: &Lxss) -> Vec<Distro> {
                 version: key.version,
                 is_default,
                 state: DistroState::Unknown,
+                setting_up: key.run_oobe == Some(1),
             })
         })
         .collect();
@@ -229,6 +243,7 @@ pub fn from_quiet_list(names: Vec<String>) -> Vec<Distro> {
             version: None,
             is_default: i == 0,
             state: DistroState::Unknown,
+            setting_up: false,
         })
         .collect()
 }
@@ -292,6 +307,32 @@ pub fn discover(host: &impl WslHost, hidden: &[String]) -> Discovery {
     }
 }
 
+/// The installed registrations a running app follows ([`Registered`]), `docker-desktop*` left out; `None` when
+/// `Lxss` cannot be read, which says nothing about what is registered. Spawns nothing.
+pub fn registered(host: &impl WslHost) -> Option<Vec<Registered>> {
+    let lxss = host.read_lxss()?;
+    let distros = visible(registrations(&lxss), &[]);
+    Some(
+        distros
+            .into_iter()
+            .filter_map(|d| {
+                Some(Registered {
+                    name: d.name,
+                    guid: d.guid?,
+                    setting_up: d.setting_up,
+                })
+            })
+            .collect(),
+    )
+}
+
+#[cfg(windows)]
+pub use wsl_sys::watch_app;
+
+/// Off Windows there are no registrations to watch.
+#[cfg(not(windows))]
+pub fn watch_app(_report: impl Fn(Vec<Registered>) + Send + 'static) {}
+
 /// The rail's view of discovered distros (`RailInput::distros`): `Running` is usable (`Connected`); `Stopped`
 /// and `Unknown` are `Stopped`, since finding out would mean booting it (D37).
 pub fn rail_distros(distros: &[Distro]) -> Vec<rail::Distro> {
@@ -308,10 +349,16 @@ pub fn rail_distros(distros: &[Distro]) -> Vec<rail::Distro> {
         .collect()
 }
 
+/// The app's list of discovered distros: [`rail_distros`], and which of them are in their first-run setup.
+pub fn distro_list(distros: &[Distro]) -> DistroList {
+    let setting_up = distros.iter().filter(|d| d.setting_up).map(|d| d.name.clone());
+    DistroList::new(rail_distros(distros), setting_up.collect())
+}
+
 /// App start (M1.W1): the registered distros (`docker-desktop*` removed, `[environments] hidden` NOT applied,
 /// so a config reload can change it) with their running state from one `wsl.exe -l --running -q`. Never boots
 /// a distro; problems are logged and leave the list empty or the states `Stopped`. No WSL outside Windows.
-pub fn discover_app() -> Vec<rail::Distro> {
+pub fn discover_app() -> DistroList {
     #[cfg(windows)]
     {
         let host = SystemHost;
@@ -322,10 +369,10 @@ pub fn discover_app() -> Vec<rail::Distro> {
         if let Err(e) = refresh_running(&host, &mut discovery.distros) {
             tracing::warn!("WSL running state: {e}");
         }
-        rail_distros(&discovery.distros)
+        distro_list(&discovery.distros)
     }
     #[cfg(not(windows))]
-    Vec::new()
+    DistroList::default()
 }
 
 /// Whether distro `name` runs, from one `wsl.exe -l --running -q` (never boots it); `None` when that fails or off

@@ -1,6 +1,7 @@
-//! E2E-12 · Agent skills page through the real app (`AppDriver`): nothing written by default, the page opened from
-//! the settings palette, Install, Update of an earlier stub, a file modified by the user never touched, Remove, an
-//! unwritable root failing only its target, and the repository untouched throughout.
+//! E2E-12 · Agents page through the real app (`AppDriver`): nothing written before the question is answered, `Choose`
+//! to the page, one setup per agent installed, updated and removed there, the skill Codex and Pi share, a skill the
+//! user edited never touched, "Set up all", an unwritable root failing only its agent, and the repository untouched
+//! throughout.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +13,6 @@ use zookeepr_testkit::{GitFixture, Instance, Must, PATIENCE, Repo, tree_digest, 
 use crate::app_steps::connected;
 use crate::git_steps::{ok, s};
 
-const MARKER: &str = "<!-- zookeepr:managed v1 -->";
 /// An earlier build's stub: the marker and an intact seal over different content.
 const EARLIER: &str = "---\nname: zookeepr\ndescription: an earlier stub\n---\n<!-- zookeepr:managed v1 -->\nold\n";
 
@@ -20,48 +20,66 @@ fn sealed(source: &str) -> String {
     format!("{source}<!-- zookeepr:digest {} -->\n", hash8(source))
 }
 
-fn stub(inst: &Instance, target: &str) -> PathBuf {
-    inst.path("skills").join(target).join("zookeepr").join("SKILL.md")
+fn stub(inst: &Instance, root: &str) -> PathBuf {
+    inst.path("skills").join(root).join("zookeepr").join("SKILL.md")
 }
 
-/// The page's row of `target` in the native section, once its status is in.
-fn row(app: &mut AppDriver, target: &str, status: &str) -> Value {
-    wait_for(&format!("{target} reads {status}"), PATIENCE, || {
+/// The page's row of `harness` in the native section, once it reads `status`.
+fn row(app: &mut AppDriver, harness: &str, status: &str) -> Value {
+    wait_for(&format!("{harness} reads {status}"), PATIENCE, || {
         let state = app.query();
         let rows = state["skills"][0]["rows"].as_array()?.clone();
         rows.into_iter()
-            .find(|r| r["target"] == target && r["status"] == status)
+            .find(|r| r["harness"] == harness && r["status"] == status)
     })
 }
 
-fn wire(inst: &Instance, method: &str, params: Value) -> zookeepr_proto::msg::Reply {
-    zookeepr_testkit::wire::RawConn::connect(inst.socket())
-        .must("connect")
-        .call(method, params)
-        .must(method)
+fn act(app: &mut AppDriver, harness: &str) {
+    app.click(&format!("skills.row.action:native:{harness}"));
 }
 
-fn names(dir: &Path) -> Vec<String> {
-    std::fs::read_dir(dir)
-        .map(|d| {
-            d.flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+/// Opens the page again, which reads every status anew.
+fn reopen(app: &mut AppDriver) {
+    app.keys("escape");
+    app.action("skills.open");
+}
+
+/// Every file under `dir`.
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut open = vec![dir.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(dir) = open.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                open.push(path)
+            } else {
+                files.push(path)
+            }
+        }
+    }
+    files
+}
+
+fn names_hook(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| text.contains("report-session"))
 }
 
 zk_journey! {
     id = "E2E-12", milestone = "M3", platforms = "linux,windows", tier = "fast",
-    fn e2e_12_agent_skills_page(j) {
-        let inst = j.instance(|b| b.git_fixture().fake_harnesses(&["claude"]));
+    fn e2e_12_agents_page(j) {
+        let inst = j.instance(|b| b.git_fixture().fake_harnesses(&["claude", "codex", "pi"]));
         inst.fake().plan("[default]\nscript = \"turn.zkfake\"\n");
         inst.fake().script("turn.zkfake", "emit 7501 state=working app=claude\nemit 7501 state=done app=claude\nwait ctl\n");
         let repo = Repo::builder(&inst).origin("app", |o| o.commits("main", 2)).clone("app").build();
-        let mut app = AppDriver::launch(&inst);
+        let mut app = AppDriver::launch_unasked(&inst);
         connected(&mut app);
+        let (settings, codex_hook) = (inst.path("providers/claude/settings.json"), inst.path("providers/codex/hooks.json"));
 
-        j.step("nothing is written by default: settings, a project, a worktree with an agent", &["AC-SKILL-11"], || {
+        j.step("the first start asks; until the answer nothing is written, whatever runs", &[
+            "AC-SKILL-11", "AC-SKILL-23", "AC-PANEL-48",
+        ], || {
+            app.wait(json!({"path": "$.dialog.title", "eq": "Set up your agents?"}));
             ok(&inst, &["project", "add", s(&repo.root)]);
             let made = ok(&inst, &["worktree", "create", "wt", "--project", "app", "--agent", "claude"]);
             let t = made["agent_terminal"].as_str().must("agent").to_owned();
@@ -71,90 +89,100 @@ zk_journey! {
             });
             ok(&inst, &["core", "restart"]);
             connected(&mut app);
-            assert!(names(&inst.path("skills")).iter().all(|n| names(&inst.path("skills").join(n)).is_empty()));
-            for dir in [".claude", ".agents"] {
-                assert!(!inst.path("home").join(dir).join("skills").join("zookeepr").exists(), "{dir}");
-            }
+            assert_eq!(files(&inst.path("skills")), Vec::<PathBuf>::new());
+            inst.assert_sentinels_untouched();
+            assert!(!names_hook(&settings) && !codex_hook.exists());
         });
 
-        // From here on (the skill steps) the repository and its worktree change no more.
+        // From here on (the setup steps) the repository and its worktree change no more.
         let repo_before = tree_digest(&repo.root);
-        j.step("the page from the settings palette: both targets Not installed; skill.status has the wire shape", &[
-            "AC-SKILL-12", "AC-SKILL-18", "AC-SKILL-20",
+        j.step("Choose opens the page: a row per harness found, none for omp, all Not set up", &[
+            "AC-SKILL-18", "AC-SKILL-22", "AC-PANEL-35", "AC-PANEL-48",
         ], || {
-            app.action("skills.open");
-            for target in ["claude", "agents"] {
-                let r = row(&mut app, target, "Not installed");
-                assert_eq!(r["action"], "Install", "{r}");
+            app.wait(json!({"path": "$.dialog.title", "eq": "Set up your agents?"}));
+            app.click("dialog.btn:alternate");
+            for harness in ["claude", "codex", "pi"] {
+                let r = row(&mut app, harness, "Not set up");
+                assert_eq!(r["action"], "Set up", "{r}");
             }
-            let zookeepr_proto::msg::Reply::Ok(status) = wire(&inst, "skill.status", json!({})) else { panic!("skill.status") };
-            let targets = status["targets"].as_array().must("targets");
-            assert_eq!(targets.len(), 2, "{status}");
-            for t in targets {
-                assert!(t["path"].is_string() && t["state"] == "not_installed", "{t}");
-            }
+            assert_eq!(app.query()["skills"][0]["rows"].as_array().map(Vec::len), Some(3));
         });
 
-        j.step("Install writes the marked stub; a second Install is a no-op", &["AC-SKILL-13", "AC-SKILL-03"], || {
-            app.click("skills.row.action:native:claude");
-            assert_eq!(row(&mut app, "claude", "Installed")["action"], "Remove");
+        j.step("Install writes an agent's skill and session hook, and only its own", &["AC-SKILL-13", "AC-SKILL-22"], || {
+            act(&mut app, "claude");
+            assert_eq!(row(&mut app, "claude", "Set up")["action"], "Remove");
+            assert!(stub(&inst, "claude").is_file() && names_hook(&settings));
+            assert!(!stub(&inst, "agents").exists() && !codex_hook.exists());
             let text = std::fs::read_to_string(stub(&inst, "claude")).must("SKILL.md");
-            assert!(text.lines().any(|l| l == MARKER), "{text}");
-            for word in ["worktree", "terminal", "ZOOKEEPR_TERMINAL_ID", "zookeepr skill", "escalated"] {
-                assert!(text.contains(word), "the stub mentions {word}");
-            }
-            assert!(!stub(&inst, "agents").exists(), "only the claude target");
             let out = inst.cli().args(["skill", "install", "--target", "claude"]).run();
             assert_eq!(out.assert_ok()["targets"][0]["state"], "installed");
             assert_eq!(std::fs::read_to_string(stub(&inst, "claude")).must("SKILL.md"), text, "unchanged");
         });
 
-        j.step("an earlier stub reads Update available; Update makes it current", &["AC-SKILL-14"], || {
+        j.step("an earlier build's skill reads Setup outdated; Update setup makes it current", &["AC-SKILL-14"], || {
             std::fs::write(stub(&inst, "claude"), sealed(EARLIER)).must("write the earlier stub");
-            app.action("skills.open");
-            app.keys("escape");
-            app.action("skills.open");
-            assert_eq!(row(&mut app, "claude", "Update available")["action"], "Update");
-            app.click("skills.row.action:native:claude");
-            row(&mut app, "claude", "Installed");
-            let dir = stub(&inst, "claude");
-            let dir = dir.parent().must("dir");
-            assert!(names(dir).iter().all(|n| !n.contains(".tmp")), "{:?}", names(dir));
+            reopen(&mut app);
+            assert_eq!(row(&mut app, "claude", "Setup outdated")["action"], "Update setup");
+            act(&mut app, "claude");
+            row(&mut app, "claude", "Set up");
         });
 
-        j.step("a file modified by the user: no action, conflict from the CLI, the file untouched", &[
-            "AC-SKILL-16", "AC-SKILL-17",
+        j.step("Set up all, then Remove: the shared skill goes with the last agent that uses it", &[
+            "AC-SKILL-15", "AC-SKILL-24", "AC-PANEL-51",
+        ], || {
+            app.click("skills.install_all");
+            for harness in ["codex", "pi"] {
+                row(&mut app, harness, "Set up");
+            }
+            act(&mut app, "codex");
+            row(&mut app, "codex", "Not set up");
+            assert!(stub(&inst, "agents").is_file() && !names_hook(&codex_hook));
+            act(&mut app, "pi");
+            row(&mut app, "pi", "Not set up");
+            assert!(!stub(&inst, "agents").exists() && stub(&inst, "claude").is_file());
+        });
+
+        j.step("a skill edited by the user stays byte-identical; the session hook still goes and comes", &[
+            "AC-SKILL-16", "AC-SKILL-17", "AC-SKILL-26",
         ], || {
             let file = stub(&inst, "claude");
             let mine = format!("{}mine\n", std::fs::read_to_string(&file).must("SKILL.md"));
             std::fs::write(&file, &mine).must("edit SKILL.md");
-            app.keys("escape");
-            app.action("skills.open");
-            assert_eq!(row(&mut app, "claude", "Modified by you")["action"], Value::Null);
+            reopen(&mut app);
+            assert_eq!(row(&mut app, "claude", "Edited by you")["action"], "Remove");
             for verb in ["install", "remove"] {
                 inst.cli().args(["skill", verb, "--target", "claude"]).run().assert_err("conflict");
             }
+            act(&mut app, "claude");
+            wait_for("the hook gone", PATIENCE, || (!names_hook(&settings)).then_some(()));
+            wait_for("its Set up", PATIENCE, || (row(&mut app, "claude", "Edited by you")["action"] == "Set up").then_some(()));
+            act(&mut app, "claude");
+            wait_for("the hook back", PATIENCE, || names_hook(&settings).then_some(()));
             assert_eq!(std::fs::read_to_string(&file).must("SKILL.md"), mine, "byte-identical");
         });
 
-        j.step("Remove on the installed agents target deletes only the managed file", &["AC-SKILL-15"], || {
-            app.click("skills.row.action:native:agents");
-            row(&mut app, "agents", "Installed");
-            app.click("skills.row.action:native:agents");
-            row(&mut app, "agents", "Not installed");
-            assert!(!stub(&inst, "agents").exists());
-            assert!(stub(&inst, "claude").exists(), "the modified claude file stays");
+        j.step("the next core and the next app keep it so and ask nothing", &["AC-SKILL-23", "AC-SKILL-24"], || {
+            app.keys("escape");
+            ok(&inst, &["core", "restart"]);
+            connected(&mut app);
+            app.action("skills.open");
+            row(&mut app, "codex", "Not set up");
+            row(&mut app, "pi", "Not set up");
+            assert!(!stub(&inst, "agents").exists() && !names_hook(&codex_hook));
+            assert_eq!(app.query()["dialog"], Value::Null);
         });
 
         #[cfg(unix)]
-        j.step("an unwritable root fails only its target", &["AC-SKILL-21"], || {
+        j.step("an unwritable root fails only its agent, with the reason", &["AC-SKILL-21", "AC-SKILL-27"], || {
             use std::os::unix::fs::PermissionsExt;
             let root = inst.path("skills").join("claude");
-            std::fs::remove_dir_all(root.join("zookeepr")).must("remove the modified stub");
+            std::fs::remove_dir_all(root.join("zookeepr")).must("remove the edited skill");
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).must("chmod 500");
-            let out = inst.cli().args(["skill", "install"]).run();
+            app.click("skills.install_all");
+            let failed = row(&mut app, "claude", "Setup failed");
+            row(&mut app, "codex", "Set up");
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).must("chmod 700");
-            assert_eq!(out.exit, 1, "{out:?}");
+            assert!(failed["note"].as_str().is_some_and(|note| !note.is_empty()), "{failed}");
             assert!(stub(&inst, "agents").exists(), "the agents root is still written");
             ok(&inst, &["status"]);
         });

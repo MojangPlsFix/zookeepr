@@ -2,6 +2,7 @@
 //! `tests/fixtures/state/`, that loads and is written back with nothing lost; older versions climb their ladder;
 //! what a newer build wrote is left as it is.
 
+use zookeepr_proto::errors::{APP_FILE, ErrorsFile};
 use zookeepr_proto::statefile::{Migration, Schema, StateFile};
 
 use super::tests::{Fs, NOW, PID, dir};
@@ -33,6 +34,19 @@ fn next_write<D: Document>(relative: &str, old: &[u8]) -> Vec<u8> {
     fs.get(relative).expect(relative)
 }
 
+/// What an older build's file is lifted to says so when it is written.
+#[test]
+fn kept_errors_are_written_as_this_version() {
+    let fs = Fs::default();
+    let store = ui(&fs).sibling::<ErrorsFile>(Path::new(APP_FILE));
+    let mut file = ErrorsFile::default();
+    *file.version_mut() = 0;
+    assert_eq!(file.version, 0);
+    store.save(&file, NOW).expect("save");
+    let written: serde_json::Value = serde_json::from_slice(&fs.get(APP_FILE).expect(APP_FILE)).expect("JSON");
+    assert_eq!(written["version"], 1);
+}
+
 /// AC-PERSIST-29: one fixture per version of every state file of the app; a new file or version without one fails.
 #[test]
 fn every_app_state_file_is_written_back_whole() {
@@ -40,12 +54,15 @@ fn every_app_state_file_is_written_back_whole() {
         let written: fn(&[u8]) -> Vec<u8> = match file {
             StateFile::Ui => |old| next_write::<UiState>(FILE_NAME, old),
             StateFile::EnvSnapshot => |old| next_write::<EnvSnapshot>("native.json", old),
+            StateFile::Errors => |old| next_write::<ErrorsFile>(APP_FILE, old),
             // The core's (`zookeepr/tests/fast_state_files.rs`).
             StateFile::Workspace
             | StateFile::Core
             | StateFile::Usage
+            | StateFile::AgentVersions
             | StateFile::Programs
             | StateFile::Hooks
+            | StateFile::Setup
             | StateFile::Holder => continue,
         };
         // Neither file has had a second version: an older one would need a rung and its own expectation here.

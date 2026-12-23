@@ -55,6 +55,10 @@ mod envs2_steps;
 mod e2e_05;
 #[path = "journeys/e2e_32_resume_app.rs"]
 mod e2e_32_resume_app;
+// The app's own update (E2E-35).
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_36_update.rs"]
+mod e2e_36_update;
 #[path = "journeys/life_steps.rs"]
 mod life_steps;
 
@@ -75,3 +79,7 @@ mod keys_steps;
 // batch M4.X1: usage (E2E-10).
 #[path = "journeys/e2e_10.rs"]
 mod e2e_10;
+
+// Errors: the count at the gear, the list and `zookeepr errors` (E2E-35).
+#[path = "journeys/e2e_35_errors.rs"]
+mod e2e_35_errors;

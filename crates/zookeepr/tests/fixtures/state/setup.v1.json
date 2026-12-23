@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "answer": "decided",
+  "offered": [
+    "claude",
+    "codex",
+    "pi"
+  ],
+  "harnesses": {
+    "claude": true,
+    "pi": false
+  },
+  "skills": {
+    "agents": false,
+    "claude": true
+  }
+}

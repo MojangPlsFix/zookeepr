@@ -3,7 +3,10 @@
 //! `tests/env_snapshot.rs`).
 
 use serde_json::json;
+use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::layout::hash8;
+use zookeepr_proto::model::TermState;
+use zookeepr_proto::msg::TerminalKind;
 
 use super::*;
 use crate::vm::ui_state::FaultPoint;
@@ -392,7 +395,8 @@ fn open_uses_the_primary_backup_or_nothing() {
     // A newer build's file: nothing cached, nothing written, no repeated problem.
     fs.put("envs/native.json", br#"{"version":2}"#);
     let mut s = Snapshots::default();
-    assert!(s.open(&ui(&fs), native(), NOW).cached.is_none());
+    let opened = s.open(&ui(&fs), native(), NOW);
+    assert_eq!((opened.cached, opened.problems.len()), (None, 1));
     s.update("native", &p, &w, &[], 0);
     assert!(s.flush(40).is_empty());
     assert_eq!(fs.get("envs/native.json").as_deref(), Some(&br#"{"version":2}"#[..]));
@@ -418,7 +422,9 @@ fn open_refuses_another_environments_file_and_bad_ids() {
     fs.put(file.to_str().expect("utf-8"), &crate::vm::ui_state::to_bytes(&doc));
     let opened = t.open(&ui(&fs), key, NOW);
     assert!(opened.cached.is_none());
-    assert_eq!(opened.problems.len(), 1, "{:?}", opened.problems);
+    // Another environment's name is for the log alone.
+    assert_eq!(opened.problems, Vec::<String>::new());
+    assert!(opened.misfit.is_some_and(|why| why.contains("wsl:Other")));
     t.flush(2);
     assert_eq!(saved(&fs, file.to_str().expect("utf-8")).content.env, "wsl:Ubuntu");
 
@@ -427,7 +433,8 @@ fn open_refuses_another_environments_file_and_bad_ids() {
         ..native()
     };
     let opened = t.open(&ui(&fs), bad, NOW);
-    assert_eq!((opened.cached, opened.problems.len()), (None, 1));
+    assert_eq!((opened.cached, opened.problems.len()), (None, 0));
+    assert!(opened.misfit.is_some());
 }
 
 #[test]
@@ -515,4 +522,241 @@ fn flush_reports_failures_and_quarantines_at_write_time() {
         fs.names()
     );
     assert_eq!(saved(&fs, "envs/native.json").saved_ms, 1_765_612_345_678);
+}
+
+/// What the terminals did waits a minute; what the next start needs is written at once, taking the waiting changes with
+/// it.
+#[test]
+fn what_terminals_do_is_written_within_a_minute() {
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), native(), NOW);
+    let (p, w, t) = lists();
+    s.update("native", &p, &w, &t, 0);
+    s.flush(1);
+    fs.take_ops();
+    let with = |change: &dyn Fn(&mut TerminalInfo)| {
+        let mut tabs = t.clone();
+        change(&mut tabs[1]);
+        tabs
+    };
+    let quiet: [&dyn Fn(&mut TerminalInfo); 4] = [
+        &|t| t.title = "step 2".into(),
+        &|t| t.cwd = "/tmp".into(),
+        &|t| t.last_active_ms = Some(7),
+        &|t| t.status = Some(serde_json::from_value(json!({"word": "working", "seq": 1})).expect("status")),
+    ];
+    for change in quiet {
+        assert_eq!(s.update_tabs("native", &with(change), 1_000), Some(QUIET_SAVE_MS));
+        assert_eq!(s.due(), Some(1_000 + QUIET_SAVE_MS));
+        assert_eq!(s.update_tabs("native", &with(change), 2_000), None, "armed already");
+        // Back as it was: the armed write finds nothing to do.
+        assert_eq!(s.update_tabs("native", &t, 3_000), None);
+        assert!(s.changed(4_000).is_empty());
+        assert_eq!(s.due(), None);
+    }
+    assert_eq!(writes(&fs), 0);
+    assert_eq!(
+        s.update_tabs("native", &with(&|t| t.foreground = None), 5_000),
+        None,
+        "not kept"
+    );
+
+    let needed: [&dyn Fn(&mut TerminalInfo); 9] = [
+        &|t| t.running = false,
+        &|t| t.exit_code = Some(1),
+        &|t| t.harness = Some("claude".into()),
+        &|t| t.state = Some(TermState::Lost),
+        &|t| t.worktree = "/src/b".into(),
+        &|t| t.kind = TerminalKind::Command,
+        &|t| t.id = "t_00000009".parse().expect("id"),
+        &|t| t.env = "wsl:Ubuntu".into(),
+        &|t| t.persistence = Persistence::Degraded,
+    ];
+    for change in needed {
+        s.update_tabs("native", &with(&|t| t.title = "step 3".into()), 10_000);
+        assert_eq!(
+            s.update_tabs("native", &with(change), 10_100),
+            Some(SAVE_DEBOUNCE_MS),
+            "sooner than what was armed"
+        );
+        assert_eq!(s.update_tabs("native", &with(change), 10_200), None);
+        s.update_tabs("native", &t, 10_300);
+        s.changed(1);
+    }
+    assert_eq!(
+        s.update_tabs("native", &t[..1], 20_000),
+        Some(SAVE_DEBOUNCE_MS),
+        "a closed tab"
+    );
+    s.changed(1);
+    assert_eq!(
+        s.update("native", &p[..1], &w, &t[..1], 20_000),
+        Some(SAVE_DEBOUNCE_MS),
+        "a project"
+    );
+    s.changed(1);
+    // Without a worktree of its own the directory places the tab.
+    let placed = |cwd: &str| {
+        with(&|t| {
+            t.worktree = String::new();
+            t.cwd = cwd.into();
+        })
+    };
+    s.update_tabs("native", &placed("/src/a"), 30_000);
+    s.changed(1);
+    assert_eq!(
+        s.update_tabs("native", &placed("/src/b"), 30_000),
+        Some(SAVE_DEBOUNCE_MS)
+    );
+    assert_eq!(s.update_tabs("wsl:Nope", &t, 30_000), None);
+
+    // The last state is written whole, whatever part of it waited.
+    s.update("native", &p, &w, &with(&|t| t.title = "last".into()), 40_000);
+    assert!(s.flush(2).is_empty());
+    let doc = saved(&fs, "envs/native.json");
+    assert_eq!(
+        (doc.content.tabs[1].title.as_str(), doc.content.projects.len()),
+        ("last", 2)
+    );
+    assert_eq!(
+        doc.content,
+        capture(&native(), &p, &w, &with(&|t| t.title = "last".into()))
+    );
+}
+
+#[test]
+fn a_change_of_the_tabs_moves_the_live_agent_flag() {
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), native(), NOW);
+    let agent = TerminalInfo {
+        harness: Some("claude".into()),
+        ..tab("t_00000003")
+    };
+    s.update_tabs("native", std::slice::from_ref(&agent), 0);
+    assert!(s.had_live_agents("native"));
+    s.update_tabs("native", &[], 0);
+    assert!(!s.had_live_agents("native"));
+}
+
+/// The caller may write on another thread and quit meanwhile: every snapshot's last write is among those it runs then.
+/// A renamed distro keeps its registration and so its file: the new entry goes on with what the old one still had to
+/// write, through the same writer, whether that write waits, is given out, or has failed.
+#[test]
+fn a_rename_takes_over_the_file_with_all_that_is_not_written_yet() {
+    let titled = |title: &str| TerminalInfo {
+        title: title.into(),
+        ..tab("t_00000001")
+    };
+    let file = ubuntu("Ubuntu").relative().expect("file");
+    let file = file.to_str().expect("utf-8");
+    let (p, w, _) = lists();
+    for case in ["dirty", "given out", "failed"] {
+        let fs = Fs::default();
+        let mut s = Snapshots::default();
+        s.open(&ui(&fs), ubuntu("Ubuntu"), NOW);
+        s.update("wsl:Ubuntu", &p, &w, &[titled("old")], 0);
+        assert!(s.flush(1).is_empty());
+        s.update_tabs("wsl:Ubuntu", &[titled("new")], 0);
+        let mut before = Writes::default();
+        if case != "dirty" {
+            before = s.changed(2);
+        }
+        if case == "failed" {
+            fs.0.fail_at.set(Some(FaultPoint::AfterTmp));
+            assert_eq!(std::mem::take(&mut before).run().len(), 1);
+            fs.revive();
+        }
+
+        let opened = s.open(&ui(&fs), ubuntu("Ubuntu-Work"), NOW);
+        let cached = opened.cached.expect("the distro's own state");
+        assert_eq!(
+            (cached.tabs[0].title.as_str(), cached.projects.len()),
+            ("new", 2),
+            "{case}"
+        );
+        let after = s.changed(3);
+        fs.take_ops();
+        assert!(after.run().is_empty() && before.run().is_empty(), "{case}");
+        assert_eq!(writes(&fs), 1, "{case}: one writer, and the newest once");
+        let doc = saved(&fs, file).content;
+        assert_eq!(
+            (doc.name.as_str(), doc.tabs[0].title.as_str()),
+            ("Ubuntu-Work", "new"),
+            "{case}"
+        );
+
+        assert_eq!(
+            s.update_tabs("wsl:Ubuntu", &[titled("late")], 0),
+            None,
+            "{case}: retired"
+        );
+        assert!(s.changed(4).is_empty(), "{case}");
+    }
+}
+
+/// Two distros that swap their names: each registration's file keeps its own tabs.
+#[test]
+fn swapped_names_keep_each_registrations_state() {
+    let other = |name: &str| EnvKey {
+        guid: Some("{BBBB0000-1111-2222-3333-444455556666}".into()),
+        ..ubuntu(name)
+    };
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), ubuntu("A"), NOW);
+    s.open(&ui(&fs), other("B"), NOW);
+    s.update_tabs("wsl:A", &[tab("t_0000000a")], 0);
+    s.update_tabs("wsl:B", &[tab("t_0000000b")], 0);
+    for (key, id) in [(other("A"), "t_0000000b"), (ubuntu("B"), "t_0000000a")] {
+        let cached = s.open(&ui(&fs), key, NOW).cached.expect("its own state");
+        assert_eq!(cached.tabs[0].id.as_str(), id);
+    }
+    fs.take_ops();
+    assert!(s.flush(1).is_empty());
+    assert_eq!(writes(&fs), 2);
+    for (key, id) in [(other("A"), "t_0000000b"), (ubuntu("B"), "t_0000000a")] {
+        let doc = saved(&fs, key.relative().expect("file").to_str().expect("utf-8")).content;
+        assert_eq!((&doc.env, doc.tabs[0].id.as_str()), (&key.id, id));
+    }
+}
+
+#[test]
+fn the_changed_snapshots_are_given_out_once_and_a_failed_one_again() {
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), native(), NOW);
+    s.open(&ui(&fs), ubuntu("Ubuntu"), NOW);
+    let first = s.changed(1_000);
+    assert!(!first.is_empty());
+    assert!(s.changed(2_000).is_empty());
+    // While they are written what the terminals do waits as ever.
+    let quiet = tab("t_00000001");
+    s.update_tabs("native", std::slice::from_ref(&quiet), 0);
+    let second = s.changed(3_000);
+    let titled = TerminalInfo {
+        title: "step".into(),
+        ..quiet
+    };
+    assert_eq!(s.update_tabs("native", &[titled], 0), Some(QUIET_SAVE_MS));
+    assert_eq!(first.run(), Vec::<String>::new());
+    assert_eq!(writes(&fs), 2);
+    assert_eq!(saved(&fs, "envs/native.json").saved_ms, 3_000, "the newest");
+    assert_eq!(second.run(), Vec::<String>::new());
+    assert_eq!(writes(&fs), 0);
+
+    let (p, w, t) = lists();
+    s.update("native", &p, &w, &t, 0);
+    fs.0.fail_at.set(Some(FaultPoint::AfterTmp));
+    assert_eq!(s.changed(4_000).run().len(), 1);
+    fs.revive();
+    // The next event asks for the write again, though it changes nothing.
+    assert_eq!(s.update_tabs("native", &t, 500), Some(SAVE_DEBOUNCE_MS));
+    assert_eq!(s.changed(5_000).run(), Vec::<String>::new());
+    assert_eq!(saved(&fs, "envs/native.json").saved_ms, 5_000);
+    fs.take_ops();
+    // What the last write runs over writes nothing twice.
+    assert_eq!(s.writes().run(), Vec::<String>::new());
+    assert_eq!(writes(&fs), 0);
 }

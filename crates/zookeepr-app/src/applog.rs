@@ -1,6 +1,6 @@
 //! App logging (M1.D2, D52, AC-PERSIST-19): `tracing` records to `<state>/app.log`, rotated once at 5 MiB into
-//! `app.log.1`, filtered by `ZOOKEEPR_LOG` over an `info` default, with a panic hook. Each `core connect` stderr
-//! line lands here as `bridge[<env>] <line>` ([`bridge_line`], PLAN §WSL "Bridge").
+//! `app.log.1`, filtered by `ZOOKEEPR_LOG` over `[log] level` ([`set_level`], AC-CONFIG-05), with a panic hook. Each
+//! `core connect` stderr line lands here as `bridge[<env>] <line>` ([`bridge_line`], PLAN §WSL "Bridge").
 //!
 //! The record format, rotation and filter are the daemon's `core.log` ones (`zookeepr::log`), restated here because
 //! the app never depends on the `zookeepr` crate (D14): plain text, RFC 3339 UTC timestamp, level, thread name,
@@ -11,13 +11,16 @@ use std::any::Any;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use tracing::Subscriber;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::{Registry, reload};
+
+use crate::errors::KeepLayer;
 
 /// The app log file inside the app state dir.
 pub const LOG_FILE: &str = "app.log";
@@ -27,7 +30,7 @@ pub const ROTATED_FILE: &str = "app.log.1";
 pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
 /// The filter variable: a level (`debug`) or `tracing` target directives (`info,bridge=warn`).
 pub const FILTER_VAR: &str = "ZOOKEEPR_LOG";
-/// Default level of `app.log`.
+/// Level of `app.log` until `config.toml` was read.
 pub const DEFAULT: LevelFilter = LevelFilter::INFO;
 /// The target of forwarded bridge stderr lines.
 pub const BRIDGE_TARGET: &str = "bridge";
@@ -144,8 +147,12 @@ impl<'a> MakeWriter<'a> for RotatingFile {
     }
 }
 
-/// The subscriber: plain-text records (no ANSI) with timestamp, target and thread name, filtered by `filter`.
-pub fn subscriber<W>(writer: W, filter: Targets) -> impl Subscriber + Send + Sync
+/// Changes the filter of a running [`subscriber`].
+pub type Filter = reload::Handle<Targets, Registry>;
+
+/// The subscriber: plain-text records (no ANSI) with timestamp, target and thread name, filtered by `filter`, which
+/// the returned handle replaces.
+pub fn subscriber<W>(writer: W, filter: Targets) -> (impl Subscriber + Send + Sync, Filter)
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
@@ -153,7 +160,8 @@ where
         .with_writer(writer)
         .with_ansi(false)
         .with_thread_names(true);
-    tracing_subscriber::registry().with(fmt).with(filter)
+    let (filter, handle) = reload::Layer::new(filter);
+    (tracing_subscriber::registry().with(filter).with(fmt), handle)
 }
 
 /// A logging setup failure.
@@ -175,15 +183,31 @@ impl std::fmt::Display for LogError {
 
 impl std::error::Error for LogError {}
 
+/// The filter of the subscriber [`init`] installed.
+static FILTER: OnceLock<Filter> = OnceLock::new();
+
+/// `[log] level` (`error` to `trace`) from now on; a valid `ZOOKEEPR_LOG` wins over it. Nothing without [`init`].
+pub fn set_level(level: &str) {
+    let (Some(filter), Ok(level)) = (FILTER.get(), level.parse()) else {
+        return;
+    };
+    let (targets, _) = parse_filter(std::env::var(FILTER_VAR).ok().as_deref(), level);
+    // It fails only once the subscriber is gone, and the global one stays.
+    let _ = filter.reload(targets);
+}
+
 /// App logging: `<state_dir>/app.log` (rotated), `ZOOKEEPR_LOG` over an `info` default, panic hook.
-pub fn init(state_dir: &Path) -> Result<(), LogError> {
+/// Its errors go to `keep` too.
+pub fn init(state_dir: &Path, keep: Option<KeepLayer>) -> Result<(), LogError> {
     let file = RotatingFile::open(state_dir).map_err(LogError::Io)?;
     let spec = std::env::var(FILTER_VAR).ok();
     let (filter, rejected) = parse_filter(spec.as_deref(), DEFAULT);
-    tracing::subscriber::set_global_default(subscriber(file, filter)).map_err(|_| LogError::AlreadySet)?;
+    let (subscriber, handle) = subscriber(file, filter);
+    tracing::subscriber::set_global_default(subscriber.with(keep)).map_err(|_| LogError::AlreadySet)?;
+    let _ = FILTER.set(handle);
     install_panic_hook();
     if let Some(value) = rejected {
-        tracing::warn!("ignoring invalid {FILTER_VAR}={value:?}; using {DEFAULT}");
+        tracing::warn!("ignoring invalid {FILTER_VAR}={value:?}; using {DEFAULT} until [log] level is read");
     }
     Ok(())
 }
@@ -203,6 +227,7 @@ pub fn install_panic_hook() {
             "panicked: {}",
             panic_message(info.payload()),
         );
+        crate::errors::flush();
     }));
 }
 
@@ -357,7 +382,7 @@ mod tests {
         let dir = TempDir::new("sub");
         let file = RotatingFile::open(&dir.0).expect("open");
         let (filter, _) = parse_filter(None, DEFAULT);
-        let sub = subscriber(file, filter);
+        let (sub, _) = subscriber(file, filter);
         std::thread::Builder::new()
             .name("zk-worker".into())
             .spawn(move || {

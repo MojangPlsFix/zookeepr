@@ -10,16 +10,15 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::msg::{Activate, FocusRequested, Settings};
 
+use super::batch::Changes;
 use super::editing;
+use super::envs::setting_up;
 use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
-use super::{
-    DEFAULT_GRID, RootView, Session, TAB_UPDATE_IDS, TabUpdates, UiZoom, bind_text_keys, discovered, record_stop,
-    to_u16,
-};
-use crate::conn::env::{EnvConn, EnvSpec, Update};
-use crate::conn::{Inbox, Incoming};
+use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered, to_u16};
+use crate::conn::Inbox;
+use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS, Update};
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
 use crate::ui::tabs::Tabs;
@@ -28,6 +27,7 @@ use crate::ui::{actions, theme, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::{Distro, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
+use crate::vm::saver::Saver;
 use crate::vm::session::focus_worktree;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
@@ -111,7 +111,7 @@ impl RootView {
             ui,
             resize: panel_vm::Resize::default(),
             projects,
-            store,
+            store: store.map(Saver::new),
             clock: crate::ui::clock::WallClock::of(cx),
             save_task: None,
             snapshot: false,
@@ -120,44 +120,61 @@ impl RootView {
             palette: None,
             dialog: None,
             skills: None,
+            errors: super::errors::Errors::watch(cx),
+            settings: None,
+            settings_category: None,
+            setup_run: None,
             chooser: None,
-            go_to: None,
+            search: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),
             tool_focus: cx.focus_handle().tab_stop(true),
+            search_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,
+            config_notice: Default::default(),
             _config: observer,
             _key_layout: key_layout,
             font,
             session: None,
+            registrations: None,
             window: None,
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
+            passing: None,
             panel_slide: None,
             leaving: Vec::new(),
             panel_room: Some(crate::vm::panel::MAX_WIDTH),
             releases: Default::default(),
             lists,
             usage: None,
+            updates: None,
             zoom_pill: None,
             image_paste: Default::default(),
+            drawn: Default::default(),
+            os_title: None,
         }
     }
 
     /// Connects to `envs` (the native environment first) and from then on fills the slots from them. `settings`
-    /// is pushed to every core (`core.settings`).
-    pub fn connect(&mut self, envs: Vec<EnvSpec>, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
+    /// is pushed to every core (`core.settings`); `None` leaves the cores theirs.
+    pub fn connect(
+        &mut self,
+        envs: Vec<EnvSpec>,
+        settings: impl Into<Option<Settings>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let chrome = titlebar::chrome(window, cx);
-        self.start_session(envs, settings, chrome, cx);
+        self.start_session(envs, settings.into(), chrome, cx);
         self.bind_window(window, cx);
         // A cached snapshot's tabs show before the core answers.
         self.refresh_tabs(window, cx);
     }
 
     /// [`RootView::connect`] without a window: the connections run tray-only until a window is attached.
-    pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Settings, cx: &mut Context<Self>) {
+    pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Option<Settings>, cx: &mut Context<Self>) {
         self.start_session(envs, settings, tray_life::DETACHED_CHROME, cx);
     }
 
@@ -166,12 +183,18 @@ impl RootView {
     #[cfg(feature = "ui-test")]
     pub fn deliver(&self, env: usize, item: crate::conn::Item) {
         if let Some(s) = self.session.as_ref() {
-            s.inbox.push(Incoming {
+            s.inbox.push(crate::conn::Incoming {
                 env,
                 link: s.envs[env].link_no(),
                 item,
             });
         }
+    }
+
+    /// The stream that feeds `terminal`'s mirror, while the shown environment has it attached.
+    #[cfg(feature = "ui-test")]
+    pub fn stream_of(&self, terminal: &str) -> Option<u32> {
+        self.session.as_ref()?.env().stream_of(terminal)
     }
 
     /// Whether items wait in the inbox for the event pump.
@@ -200,16 +223,13 @@ impl RootView {
         }
     }
 
-    /// After a config reload: `core.settings` from `config` once to every connected core; the others get it
-    /// with their next connect (AC-PROTO-41, AC-PROTO-46).
-    pub fn push_settings(&mut self, config: &AppConfig) {
-        let Some(s) = self.session.as_mut() else { return };
-        for conn in &mut s.envs {
-            conn.push_settings(config.settings_for(&conn.spec.id));
-        }
-    }
-
-    fn start_session(&mut self, envs: Vec<EnvSpec>, settings: Settings, chrome: Chrome, cx: &mut Context<Self>) {
+    fn start_session(
+        &mut self,
+        envs: Vec<EnvSpec>,
+        settings: Option<Settings>,
+        chrome: Chrome,
+        cx: &mut Context<Self>,
+    ) {
         let inbox = Inbox::default();
         let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let conns: Vec<EnvConn> = envs
@@ -257,7 +277,8 @@ impl RootView {
             _pump: pump,
         });
         self.add_distro_envs(cx);
-        self.open_snapshots(0, cx);
+        let count = self.session.as_ref().map_or(0, |s| s.envs.len());
+        self.open_snapshots(0..count, cx);
         let Some(s) = self.session.as_mut() else { return };
         // The environment selected when the app last ran, while it is listed (AC-RAIL-19).
         s.selected = self.ui.start_env(s.envs.iter().map(|e| e.spec.id.as_str()));
@@ -266,18 +287,21 @@ impl RootView {
         for (env, conn) in s.envs.iter().enumerate() {
             let id = conn.spec.id.as_str();
             let live = s.snapshots.as_ref().is_some_and(|snaps| snaps.had_live_agents(id));
-            s.linked[env] = boot::connects_at_start(discovered(id, cx), live, env == selected);
+            s.linked[env] = boot::connects_at_start(discovered(id, cx), live, env == selected) && !setting_up(id, cx);
         }
         self.feed_tree(selected, cx);
         for env in 0..count {
             self.spawn_link(env, cx);
         }
         self.show_layout(cx);
+        if let Some(now) = self.registrations.take() {
+            self.distros_registered(now, cx);
+        }
     }
 
     /// Every discovered distro gets a connection, hidden ones included, so a reload that shows one again can
     /// select it; one without a deployed core (M1.W2) never connects.
-    fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
         let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let Some(config) = cx.try_global::<AppConfig>() else {
             return;
@@ -313,7 +337,11 @@ impl RootView {
             return;
         };
         let generation = config.generation();
+        self.config_notice.read_again(config.problems());
         if self.config_generation == Some(generation) {
+            // The file may have gone wrong, or right again without a new setting.
+            self.sync_settings(cx);
+            cx.notify();
             return;
         }
         self.config_generation = Some(generation);
@@ -329,9 +357,12 @@ impl RootView {
         }
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_distro_envs(cx);
-        self.open_snapshots(known, cx);
+        let count = self.session.as_ref().map_or(0, |s| s.envs.len());
+        self.open_snapshots(known..count, cx);
         self.follow_hidden(cx);
+        self.updates_config_changed(cx);
         self.refresh_rail(cx);
+        self.sync_settings(cx);
         cx.notify();
     }
 
@@ -351,7 +382,7 @@ impl RootView {
             return;
         }
         if let Err(e) = s.envs[env].connect(&s.inbox, now) {
-            eprintln!("zookeepr-app: ERROR {e}");
+            tracing::error!(error = e, "a connection did not start");
             self.schedule_retry(env, cx);
         }
     }
@@ -400,23 +431,6 @@ impl RootView {
         }));
     }
 
-    pub(super) fn on_batch(&mut self, batch: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
-        for incoming in batch {
-            let Some(s) = self.session.as_mut() else { return };
-            let Some(conn) = s.envs.get_mut(incoming.env) else {
-                continue;
-            };
-            let updates = conn.on_item(incoming.link, incoming.item, now);
-            for update in updates {
-                self.apply(incoming.env, update, window, cx);
-            }
-        }
-        self.refresh_paste_targets();
-        self.flush_deferred_toasts(window.is_window_active(), cx);
-        cx.notify();
-    }
-
     pub(super) fn apply(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let selected = env == s.selected;
@@ -428,6 +442,8 @@ impl RootView {
                 self.refresh_phase(window, cx);
             }
             Update::Subscribed => {
+                self.send_app_errors(Some(env));
+                let Some(s) = self.session.as_mut() else { return };
                 if selected {
                     *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
                 }
@@ -442,11 +458,13 @@ impl RootView {
                     .clone()
                     .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a));
                 if lost.is_some() {
-                    self.select_tab(lost, window, cx);
+                    self.show_tab(lost, window, cx);
                 }
                 self.push_views(window, cx);
+                self.read_setup(env);
             }
             Update::Usage => self.usage_changed(env, window, cx),
+            Update::Versions => self.versions_changed(env, cx),
             Update::Harnesses => {
                 if selected {
                     self.refresh_tabs(window, cx);
@@ -454,18 +472,10 @@ impl RootView {
                 }
             }
             Update::StatusDue(due) => self.arm_status_release(env, due, cx),
-            Update::Terminals => {
-                s.envs[env].close_exited();
-                self.lists_changed(env, false, cx);
-                // Status events arrive as terminal changes: the rail badges and the window title follow
-                // (AC-RAIL-07, AC-TRAY-23).
-                self.refresh_rail(cx);
-                self.refresh_title(window);
-                if selected {
-                    self.refresh_tabs(window, cx);
-                    self.dismiss_moot_dialog(window, cx);
-                    self.finish_jump(env, window, cx);
-                }
+            Update::Terminals | Update::Projects => {
+                let mut changes = Changes::default();
+                changes.note(env, update);
+                self.show_lists(&mut changes, window, cx);
             }
             Update::Relaunched(terminal) => {
                 // The visible tab's program started again (an early-exit retry, a resume): its stream ended with
@@ -474,16 +484,7 @@ impl RootView {
                     && s.active.as_deref() == Some(terminal.as_str())
                     && !s.envs[env].plan.is_attached(&terminal)
                 {
-                    self.select_tab(Some(terminal), window, cx);
-                }
-            }
-            Update::Projects => {
-                self.lists_changed(env, true, cx);
-                if selected {
-                    self.feed_tree(env, cx);
-                    self.refresh_tabs(window, cx);
-                    self.dismiss_moot_dialog(window, cx);
-                    self.finish_jump(env, window, cx);
+                    self.show_tab(Some(terminal), window, cx);
                 }
             }
             Update::TerminalCreated { request, terminal } => {
@@ -501,16 +502,15 @@ impl RootView {
                     }
                 }
                 if selected {
-                    self.select_tab(Some(terminal), window, cx);
+                    self.show_tab(Some(terminal), window, cx);
                     self.refresh_tabs(window, cx);
                 }
             }
             Update::TerminalNewFailed { request, message } => {
-                eprintln!("zookeepr-app: {message}");
                 if let Some(pending) = s.pending.take(env, request) {
                     // The notice belongs to the selected environment (cleared when another is selected).
-                    if pending.agent && selected {
-                        self.notice = Some(crate::vm::remove::spawn_failed(&message));
+                    if selected {
+                        self.notice = Some(crate::vm::remove::spawn_failed(pending.agent, &message));
                     }
                     self.drop_pending(vec![pending], window, cx);
                 }
@@ -557,6 +557,14 @@ impl RootView {
                     s.mirrors.lost_all(cx);
                     *s.tab_wire.borrow_mut() = None;
                 }
+                // Stored are the newest statuses, not those the glyphs were still to change from.
+                let now = self.now_ms(cx);
+                let Some(s) = self.session.as_mut() else { return };
+                for update in s.envs[env].release_all_statuses(now) {
+                    self.apply(env, update, window, cx);
+                }
+                self.save(cx);
+                let Some(s) = self.session.as_mut() else { return };
                 // No answer comes for the lost link's `terminal.new`: its pending tabs and their keys go.
                 let lost = s.pending.take_env(env);
                 // A stopped core is not restarted while the app quits.
@@ -568,7 +576,7 @@ impl RootView {
                 }
                 self.flows_lost();
             }
-            Update::Stopped(result) => record_stop(s, env, result, cx),
+            Update::Stopped(result) => self.record_stop(env, result, cx),
             Update::Activate(target) => self.activate(Focus::activate(env, target), window, cx),
             Update::FocusRequested(target) => self.activate(Focus::requested(env, target), window, cx),
             Update::CloseChecked(id) => {
@@ -581,8 +589,15 @@ impl RootView {
                     self.ask_refused_close(&id, window, cx);
                 }
             }
-            Update::Skill { call, result } => self.skills_answer(env, call, result, cx),
-            Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            Update::Setup { call, result, void } => self.setup_answered(env, &call, &result, void, cx),
+            Update::Refused(notice) => {
+                if selected {
+                    self.notice = Some(notice);
+                    cx.notify();
+                }
+            }
+            Update::Errors(errors) => self.env_errors(env, errors, cx),
+            Update::ErrorsCleared => self.clear_app_errors(cx),
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
             // OS notifications (M3.U9); the attention badges follow the status records instead.
             update @ (Update::Notify(_) | Update::Attention(_)) => {
@@ -649,7 +664,7 @@ impl RootView {
     pub(super) fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         self.refresh_rail(cx);
-        self.refresh_title(window);
+        self.refresh_title(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
         s.mirrors.set_open(conn.state.accepts_input(), cx);
@@ -696,10 +711,14 @@ impl RootView {
                 .collect(),
             blocked: self.blocked_per_env(),
             done: self.done_per_env(),
-            usage: self.usage_inputs(),
+            usage: self.usage_inputs(cx),
             host: super::native_host(cx),
+            search: self.rail_search(cx),
+            update: self.rail_update(),
+            errors: self.errors.unseen(),
         };
-        let model = RailModel::build(&input);
+        let mut model = RailModel::build(&input);
+        model.settings_open = self.settings.is_some();
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));
         self.refresh_lists(cx);
         self.sync_skills(cx);

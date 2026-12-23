@@ -11,6 +11,11 @@ use crate::vm::keymap::{self, Chord, Focus, Key, Route};
 use crate::vm::palette::{Mode, Outcome};
 
 impl RootView {
+    /// Whether a modal page (the Agent skills, the errors) covers the window.
+    pub(super) fn page_open(&self) -> bool {
+        self.skills.is_some() || self.errors.is_open()
+    }
+
     pub(super) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chord) = actions::chord_from_keystroke(&event.keystroke) else {
             return;
@@ -27,7 +32,7 @@ impl RootView {
         // field and the usage popover its one stop.
         let overlay = self.palette.is_some()
             || self.dialog.is_some()
-            || self.skills.is_some()
+            || self.page_open()
             || self.edit_modal().is_some()
             || self.usage.is_some();
         if let Some(step) = Traverse::from_chord(chord)
@@ -45,15 +50,18 @@ impl RootView {
     /// frame has not drawn yet (a new or just selected one) still gets them, and no other tab's input handler
     /// does. A pending tab takes text keys too, since no input handler of its own exists yet.
     fn terminal_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings.is_some() {
+            return false;
+        }
         let Some(s) = self.session.as_ref() else { return false };
         let Some(id) = s.active.as_deref() else { return false };
         s.mirrors.key(id, event, s.pending.contains(id), window, cx)
     }
 
-    /// A key release goes where its press went: the visible tab's view, while no dialog or palette is open
+    /// A key release goes where its press went: the visible tab's view, while nothing covers it
     /// (win32-input mode needs every release, `TerminalView::release_key`).
     pub(super) fn capture_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() || self.palette.is_some() || self.skills.is_some() {
+        if self.dialog.is_some() || self.palette.is_some() || self.terminal_covered() {
             return;
         }
         let Some(s) = self.session.as_ref() else { return };
@@ -74,14 +82,18 @@ impl RootView {
             cx.stop_propagation();
             return;
         }
-        if self.palette.is_none() && self.skills_key(event, cx) {
+        if self.palette.is_none() && (self.skills_key(event, cx) || self.errors_key(event, cx)) {
             return;
         }
         if self.edit_key(event, window, cx) {
             return;
         }
+        if self.palette.is_none() && self.recording_key(event, cx) {
+            return;
+        }
         // Enter on a tab whose resume failed starts it fresh (AC-STATE-15); every other key is the terminal's.
         if self.palette.is_none()
+            && self.settings.is_none()
             && chord.is_some_and(|c| c == Chord::bare(Key::Enter))
             && self.start_fresh_key(window, cx)
         {

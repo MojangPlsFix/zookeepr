@@ -135,10 +135,11 @@ fn assert_current_core(inst: &Instance, old: &DaemonHandle) -> DaemonHandle {
 
 /// The update banner's action for `live` terminals, once the app shows it: (the state, the action's id).
 fn banner_action(app: &mut AppDriver, live: u32) -> (Value, String) {
-    let id = format!(
-        "term.banner.action:{}",
-        copy("restart_core_action").replace("{n}", &live.to_string())
-    );
+    let action = match live {
+        1 => copy("restart_core_action_one"),
+        n => copy("restart_core_action").replace("{n}", &n.to_string()),
+    };
+    let id = format!("term.banner.action:{action}");
     let state = wait_for(&format!("{id} shown"), PATIENCE, || {
         let state = app.query();
         shows(&state, &id).then_some(state)

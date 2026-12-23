@@ -247,3 +247,36 @@ fn ctrl_wheel_asks_to_zoom_and_never_scrolls() {
         },
     );
 }
+
+/// A key that changes nothing on the screen asks for no frame: the echo is the next one, not held up by a frame before
+/// it. One that ends a selection or leaves the scrollback shows that at once.
+#[test]
+fn a_typed_key_draws_nothing_until_its_echo() {
+    case(
+        "a_typed_key_draws_nothing_until_its_echo",
+        None,
+        "term-view",
+        "perf",
+        || {
+            let mut t = open();
+            t.feed(&"line\r\n".repeat(100));
+            t.driver.keys("a");
+            let notified = |t: &Term| t.notifies[0].get();
+            let before = notified(&t);
+            t.driver.keys("b");
+            t.driver.type_text("c");
+            assert_eq!(t.take_sent(), [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
+            assert_eq!(notified(&t), before, "nothing on the screen changed");
+            t.feed("bc");
+            assert_eq!(notified(&t), before + 1, "the echo");
+
+            t.wheel(3.0);
+            let scrolled = notified(&t);
+            assert!(scrolled > before + 1);
+            t.driver.keys("d");
+            assert_eq!(notified(&t), scrolled + 1, "back to the output");
+            t.driver.keys("e");
+            assert_eq!(notified(&t), scrolled + 1);
+        },
+    );
+}

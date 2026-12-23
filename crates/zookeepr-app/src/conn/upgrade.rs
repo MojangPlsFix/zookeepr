@@ -14,6 +14,7 @@ mod tests {
     use crate::conn::env::{EnvConn, EnvSpec, display};
     use crate::conn::{Item, Launch, Wire};
     use crate::vm::conn_state::{Banner, Phase};
+    use crate::vm::setup::SetupCall;
     use crate::vm::upgrade::Upgrade;
 
     const OLD: &str = "0.0.1+0ld0ld00";
@@ -219,6 +220,30 @@ mod tests {
         assert_eq!(c.state.phase(), Phase::Connected);
         let connect = requests(&rx);
         assert_eq!(names(&connect), ["core.settings", "display.set", "events.subscribe"]);
+    }
+
+    /// AC-PANEL-53: what a page asks for before the guarded restart is answered is not sent, so nothing waits for it.
+    #[test]
+    fn a_page_waits_for_nothing_before_the_guarded_answer() {
+        let (mut c, link, rx) = conn();
+        let Item::Msg(DaemonMsg::Welcome(mut old)) = welcome(OLD, 1) else {
+            unreachable!("a welcome")
+        };
+        old.features = ["agent.update", "setup.status"].map(str::to_owned).to_vec();
+        c.on_item(link, Item::Msg(DaemonMsg::Welcome(old)), 1);
+        let restart = requests(&rx)[0].id;
+        assert!(!c.admits());
+        assert!(!c.read_versions() && !c.update_harness("pi") && !c.request_setup(SetupCall::Status));
+        assert!(!c.versions.asking && !c.versions.updates());
+        assert!(requests(&rx).is_empty());
+
+        let refused = err(ErrorCode::Busy, Some(busy(1, 0)));
+        c.on_item(link, reply(restart, Reply::Err(refused)), 2);
+        requests(&rx);
+        assert!(c.admits() && c.read_versions() && c.request_setup(SetupCall::Status));
+        assert_eq!(names(&requests(&rx)), ["agent.versions", "setup.status"]);
+        c.on_item(link, Item::Ended("eof".into()), 3);
+        assert!(!c.admits());
     }
 
     #[test]

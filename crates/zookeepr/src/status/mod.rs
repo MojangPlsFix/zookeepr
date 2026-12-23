@@ -145,6 +145,26 @@ pub fn agent_gone(prompt: bool, runs_harness: bool, names_harness: bool) -> bool
     prompt || (!runs_harness && names_harness)
 }
 
+/// `agent.mark_unread`: the latest turn's result (done, or failed) is unseen again. `Some(true)` when this changed
+/// `status`, `Some(false)` when it was unseen already, `None` while the agent works, is blocked or has finished no
+/// turn.
+pub fn mark_unread(status: &mut AgentStatus) -> Option<bool> {
+    let finished = match status.word {
+        Some(Word::Done | Word::Error) => true,
+        Some(Word::Idle) => status.completion == Some(Completion::IdleAfterWorking),
+        _ => false,
+    };
+    if !finished {
+        return None;
+    }
+    if unseen(status) {
+        return Some(false);
+    }
+    status.seen_gen = status.completion_gen.wrapping_sub(1);
+    status.seq += 1;
+    Some(true)
+}
+
 /// A shell tab's agent is gone ([`agent_gone`]): the status it reported leaves the tab at `now_ms` (no word, app
 /// or msg; `last_reason="cleared"`), so its icon and the Agents panel drop it. A turn that still runs, or a result
 /// not yet seen (D39), stays. Returns whether `status` changed.
@@ -215,9 +235,14 @@ pub fn view(status: &AgentStatus) -> StatusView {
     }
 }
 
+/// The tab `view` shows in its window, focused or not: the one a held "unread" mark waits to be left.
+pub fn on_screen(view: &AppView) -> Option<&TerminalId> {
+    view.visible_terminal.as_ref().filter(|_| view.visible)
+}
+
 /// Whether `view` shows `terminal` in a focused window (D39 "seen").
 pub fn watched(view: &AppView, terminal: &TerminalId) -> bool {
-    view.visible && view.focused && view.visible_terminal.as_ref() == Some(terminal)
+    view.focused && on_screen(view) == Some(terminal)
 }
 
 /// `msg` without bidi controls, zero-width and other invisible characters or control characters, cut to at most

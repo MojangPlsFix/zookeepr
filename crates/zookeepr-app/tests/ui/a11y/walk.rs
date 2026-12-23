@@ -21,7 +21,7 @@ fn real(id: &str) -> String {
 /// in order.
 type Step = (&'static str, &'static [&'static str]);
 
-/// FIXTURES §7.2.1 steps 1–24 (the tree segment without its reorders, which `tree.rs` walks with FakeCore).
+/// FIXTURES §7.2.1 steps 1–25 (the tree segment without its reorders, which `tree.rs` walks with FakeCore).
 const WALK: &[Step] = &[
     // 1 `action sidebar.focus`.
     ("ctrl-shift-e", &["panel.tree.row:w_ui_mockups"]),
@@ -36,32 +36,36 @@ const WALK: &[Step] = &[
         "tab tab tab tab",
         &["tabs.add", "tabs.ctl:min", "tabs.ctl:max", "tabs.ctl:close"],
     ),
-    // 7 round to the rail, the panel head and the filter.
+    // 7 round to the rail, the panel head and the search.
     (
-        "tab tab tab tab tab tab tab tab tab tab",
+        "tab tab tab tab tab tab tab tab tab",
         &[
             "rail.env:native",
             "rail.env:wsl:Ubuntu",
             "rail.env:wsl:Arch",
-            "rail.search",
             "rail.usage:claude",
             "rail.usage:codex",
             "rail.usage:copilot",
             "rail.config",
             "panel.head.hide",
-            "panel.filter.input",
+            "panel.search",
         ],
     ),
     // 8–10 Attention (one stop, ↓ inside), then the tree: the cycle is closed.
     ("tab", &["panel.attention.row:t_update_ui_plan"]),
     ("down", &["panel.attention.row:t_zk_codex"]),
     ("tab", &["panel.tree.row:w_ui_mockups"]),
-    // 11 back to `rail.usage:claude`.
+    // 11 the filter line, while it is open one stop between Attention and the tree; left empty, it closes.
+    (
+        "ctrl-shift-f tab",
+        &["panel.filter.input", "panel.tree.row:w_ui_mockups"],
+    ),
+    // 12 back to `rail.usage:claude`.
     (
         "shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab",
         &[
             "panel.attention.row:t_zk_codex",
-            "panel.filter.input",
+            "panel.search",
             "panel.head.hide",
             "rail.config",
             "rail.usage:copilot",
@@ -69,26 +73,26 @@ const WALK: &[Step] = &[
             "rail.usage:claude",
         ],
     ),
-    // 12–13 the usage popover and back to its trigger.
+    // 13–14 the usage popover and back to its trigger.
     ("enter", &["usage.popover.refresh"]),
     ("escape", &["rail.usage:claude"]),
-    // 14–16 the palette: the query keeps focus while the selection moves; Escape returns to the invoker.
+    // 15–17 the palette: the query keeps focus while the selection moves; Escape returns to the invoker.
     ("ctrl-shift-p", &["palette.query.input"]),
     ("down down", &["palette.query.input", "palette.query.input"]),
     ("escape", &["rail.usage:claude"]),
-    // 17 Edit project through the palette.
+    // 18 Edit project through the palette.
     (
         "ctrl-shift-p type:edit~project enter",
         &["palette.query.input", "palette.query.input", "modal.name"],
     ),
-    // 18 the modal walk (§7.2.3 steps 1–8).
+    // 19 the modal walk (§7.2.3 steps 1–8).
     ("tab", &["modal.icon:owl"]),
     ("right down", &["modal.icon:horse", "modal.icon:duck"]),
     ("tab right", &["modal.color:clay", "modal.color:sand"]),
     ("tab tab tab", &["modal.btn:cancel", "modal.btn:primary", "modal.name"]),
-    // 19 Escape returns to the invoker of the chain.
+    // 20 Escape returns to the invoker of the chain.
     ("escape", &["rail.usage:claude"]),
-    // 20–23 the remove dialog from the tree.
+    // 21–24 the remove dialog from the tree.
     (
         "ctrl-shift-e down",
         &["panel.tree.row:w_ui_mockups", "panel.tree.row:w_fix_pty"],
@@ -106,7 +110,7 @@ const WALK: &[Step] = &[
         ],
     ),
     ("escape", &["panel.tree.row:w_fix_pty"]),
-    // 24 the tree walk (§7.2.2 steps 2, 5–8 without the reorders).
+    // 25 the tree walk (§7.2.2 steps 2, 5–8 without the reorders).
     (
         "up down down down",
         &[
@@ -140,12 +144,12 @@ pub(super) const FOCUS_IDS: &[&str] = &[
     "rail.env:native",
     "rail.env:wsl:Ubuntu",
     "rail.env:wsl:Arch",
-    "rail.search",
     "rail.usage:claude",
     "rail.usage:codex",
     "rail.usage:copilot",
     "rail.config",
     "panel.head.hide",
+    "panel.search",
     "panel.filter.input",
     "panel.attention.row:t_update_ui_plan",
     "panel.attention.row:t_zk_codex",
@@ -193,6 +197,7 @@ enum Ring {
 
 fn ring_of(id: &str) -> Ring {
     match id {
+        "panel.search" => Ring::Hairline { field: "panel.search" },
         "panel.filter.input" => Ring::Hairline { field: "panel.filter" },
         "palette.query.input" => Ring::Hairline { field: "palette.query" },
         "modal.name" => Ring::Hairline { field: "modal.name" },
@@ -319,9 +324,9 @@ fn walk(checked: std::ops::Range<usize>) {
     }
 }
 
-/// The walk's segments, by [`WALK`] index: the chrome cycle (steps 1–6, then 7–11), the overlays (usage popover,
-/// palette, Edit modal: steps 12–19) and the remove dialog with the tree (steps 20–24).
-const SEGMENTS: [std::ops::Range<usize>; 4] = [0..6, 6..11, 11..22, 22..WALK.len()];
+/// The walk's segments, by [`WALK`] index: the chrome cycle (steps 1–6, then 7–12), the overlays (usage popover,
+/// palette, Edit modal: steps 13–20) and the remove dialog with the tree (steps 21–25).
+const SEGMENTS: [std::ops::Range<usize>; 4] = [0..6, 6..12, 12..23, 23..WALK.len()];
 
 /// The segments check every step once, and the steps list every stop of `expect.focus_ids` (each checked step
 /// asserts its stop is focused, so together the segments visit them all).

@@ -1,10 +1,10 @@
-//! The environment rail (M1.U16, D26, R11): a 44 px column of environment buttons with attention badges, then
-//! search, usage and settings at the bottom, and a 1 px hairline on its right edge.
+//! The environment rail (M1.U16, D26, R11): a 44 px column of environment buttons with attention badges, usage and
+//! settings at the bottom, the search on top while the panel is hidden, and a 1 px hairline on its right edge.
 //!
 //! Layout follows `docs/mockups/layout-c3.html`; every value comes from `vm::rail` (the `ui-spec` metrics) and
 //! `ui::theme`. This file only paints `RailModel` and forwards input: which buttons exist, their ink, the
 //! badge text and what a key does are decided in `vm/rail.rs`. The view emits [`RailAction`]s; the root view
-//! subscribes (the settings palette, Go to session and the usage popover are wired by their own tasks).
+//! subscribes (the settings page, the search and the usage popover are wired by their own tasks).
 //!
 //! The badge and usage numbers and the tooltip text follow the UI zoom ([`UiZoom`]); the usage button grows by
 //! what its number line grew. The rail width and the icons stay.
@@ -29,8 +29,8 @@ use crate::{
     },
     vm::a11y::Name,
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DONE_DOT, ENV_ICON, GAP, GROUP_SPACING, Nav, NavKey,
-        PADDING_BOTTOM, PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, GAP, GROUP_SPACING, Nav,
+        NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH,
         USAGE_GAP, USAGE_ICON, WIDTH,
     },
     vm::usage::{provider_icon, provider_id},
@@ -93,7 +93,25 @@ impl Rail {
         }
     }
 
-    /// Moves keyboard focus to `stop`, e.g. back to `rail.config` when the settings palette closes
+    /// Shows the search button with `tooltip`, or takes it away: the panel was hidden or shown (AC-RAIL-20).
+    pub fn set_search(&mut self, tooltip: Option<String>, cx: &mut Context<Self>) {
+        if self.model.search != tooltip {
+            self.model.search = tooltip;
+            self.sync_focus_handles(cx);
+            cx.notify();
+        }
+    }
+
+    /// Shows the count of new errors above the gear; none at 0.
+    pub fn set_errors(&mut self, errors: usize, cx: &mut Context<Self>) {
+        if self.model.errors != errors {
+            self.model.errors = errors;
+            self.sync_focus_handles(cx);
+            cx.notify();
+        }
+    }
+
+    /// Moves keyboard focus to `stop`, e.g. back to `rail.config` when the settings page closes
     /// (AC-RAIL-15). False when the rail has no such button.
     pub fn focus_stop(&self, stop: &Stop, window: &mut Window, cx: &mut App) -> bool {
         match self.focus.get(stop) {
@@ -307,9 +325,45 @@ impl Rail {
             .collect()
     }
 
-    fn simple_button(&self, stop: Stop, glyph: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let icon = Self::icon(glyph, ENV_ICON, Tone::Muted, format!("{}.icon", stop.element_id()));
-        self.button(stop, (BUTTON, BUTTON), false, vec![icon], window, cx)
+    fn update_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.model.update.as_ref()?.open;
+        let tone = if open { Tone::FgStrong } else { Tone::Fg };
+        let icon = Self::icon(Icon::Update, ENV_ICON, tone, "rail.update.icon".to_owned());
+        Some(self.button(Stop::Update, (BUTTON, BUTTON), open, vec![icon], window, cx))
+    }
+
+    /// The count of new errors: the error glyph over its number, like a usage button.
+    fn errors_button(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let zoom = UiZoom::get(cx);
+        let line = px(zoom.scaled(NUMBER_LINE));
+        let number = div()
+            .flex_none()
+            .mt(px(USAGE_GAP))
+            .h(line)
+            .line_height(line)
+            .font(tabular_font(500))
+            .text_size(px(zoom.scaled(NUMBER_SIZE)))
+            .text_color(tone_color(Tone::Error))
+            .child(self.model.errors.to_string());
+        let content = vec![
+            Self::icon(Icon::Error, USAGE_ICON, Tone::Error, "rail.errors.icon".to_owned()),
+            ui_id(number, "rail.errors.count").into_any_element(),
+        ];
+        let size = (USAGE_BUTTON_WIDTH, usage_button_height(cx));
+        self.button(Stop::Errors, size, false, content, window, cx)
+    }
+
+    fn simple_button(
+        &self,
+        stop: Stop,
+        glyph: Icon,
+        open: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tone = if open { Tone::FgStrong } else { Tone::Muted };
+        let icon = Self::icon(glyph, ENV_ICON, tone, format!("{}.icon", stop.element_id()));
+        self.button(stop, (BUTTON, BUTTON), open, vec![icon], window, cx)
     }
 }
 
@@ -317,30 +371,39 @@ impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let envs = self.env_buttons(window, cx);
         let usage = self.usage_buttons(window, cx);
-        let search = self.simple_button(Stop::Search, Icon::Search, window, cx);
-        let config = self.simple_button(Stop::Config, Icon::Config, window, cx);
+        let search = self
+            .model
+            .search
+            .is_some()
+            .then(|| self.simple_button(Stop::Search, Icon::Search, false, window, cx));
+        let update = self.update_button(window, cx);
+        let errors = (self.model.errors > 0).then(|| self.errors_button(window, cx));
+        let config = self.simple_button(Stop::Config, Icon::Config, self.model.settings_open, window, cx);
 
-        // Bottom groups: search, the usage group (absent until a reading exists), settings.
-        let mut groups: Vec<AnyElement> = vec![search];
-        if !usage.is_empty() {
-            groups.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(GAP))
-                    .children(usage)
-                    .into_any_element(),
-            );
-        }
-        groups.push(config);
-        let mut bottom = div().flex().flex_col().items_center();
-        for (i, group) in groups.into_iter().enumerate() {
-            if i > 0 {
-                bottom = bottom.child(div().h(px(GROUP_SPACING)).flex_none());
-            }
-            bottom = bottom.child(group);
-        }
+        let group = || div().flex().flex_col().items_center();
+        // The search, then the environments; at the bottom the usage group with its line (absent until a reading exists),
+        // the update
+        // (only while there is one), settings.
+        let top = group()
+            .children(search.map(|search| group().pb(px(GROUP_SPACING)).child(search)))
+            .child(group().gap(px(GAP)).children(envs));
+        let usage = (!usage.is_empty()).then(|| {
+            let line = div()
+                .absolute()
+                .bottom(px(DIVIDER_BOTTOM))
+                .w(px(BUTTON))
+                .h(theme::hairline(window))
+                .bg(theme::LINE);
+            group()
+                .relative()
+                .gap(px(GAP))
+                .pb(px(GROUP_SPACING))
+                .children(usage)
+                .child(ui_id(line, "rail.divider"))
+        });
+        let update = update.map(|update| group().pb(px(GAP)).child(update));
+        let errors = errors.map(|errors| group().pb(px(GAP)).child(errors));
+        let bottom = group().children(usage).children(update).children(errors).child(config);
 
         div()
             .relative()
@@ -361,7 +424,7 @@ impl Render for Rail {
                     .pt(px(PADDING_TOP))
                     .pb(px(PADDING_BOTTOM))
                     .bg(theme::BG)
-                    .child(div().flex().flex_col().items_center().gap(px(GAP)).children(envs))
+                    .child(top)
                     .child(div().flex_1())
                     .child(bottom),
                 "rail",

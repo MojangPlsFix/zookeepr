@@ -152,6 +152,7 @@ fn request_response_shapes() {
         "spawn_failed",
         "input_overflow",
         "usage_disabled",
+        "update_failed",
         "timeout",
         "proto_mismatch",
         "breakaway_denied",
@@ -731,11 +732,13 @@ fn unknown_fields_ignored() {
         json!({"ev":"op.done","seq":9,"op":"op_1","ok":{"created":true}}),
         json!({"ev":"usage.changed","seq":10,"env":"native","readings":[{"pct":12}]}),
         json!({"ev":"core","seq":11,"safe_mode":true,"resuming":["t_1"],"persistence":"degraded","warnings":["w"]}),
+        json!({"ev":"errors","seq":12,"cleared":true}),
     ];
     let minimal = [
         json!({"ev":"notify","seq":5,"body":"B"}),
         json!({"ev":"focus_requested","seq":6,"env":"native"}),
         json!({"ev":"app.activate","seq":7}),
+        json!({"ev":"errors","seq":12}),
         json!({"ev":"core","seq":11,"safe_mode":false,"persistence":"durable"}),
     ];
     for event in &events {

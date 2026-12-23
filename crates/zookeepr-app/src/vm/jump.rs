@@ -3,8 +3,6 @@
 //! - The command palette lists the current environment's worktrees after the actions (`wt:<id>`): the worktree's
 //!   name, its branch as mono detail and the project as end text, after the worktree's roll-up status glyph as the
 //!   tree shows it (f3-palette's `[working] Login rework`), or an empty lead slot without an agent (D27).
-//! - Go to project (`project.goto`) lists every connected environment's projects as `<env> › <project>` with
-//!   the environment muted (`type.roles.ancestor`); Enter makes the project current in its environment.
 //! - The new-tab chooser lists Shell, then the programs on PATH, in `copy.harness_names` order, each with its
 //!   quick-launch chord (AC-TABS-21, AC-TABS-25; user 2026-12-14: programs not on PATH have no row).
 //! - The new-worktree step's [`Source`] comes from the project and its worktrees.
@@ -24,10 +22,7 @@ use crate::vm::status::TreeStatus;
 use crate::vm::tabs::{ChooserEntry, Harness};
 
 const WORKTREE: &str = "wt:";
-const PROJECT: &str = "project:";
 const HARNESS: &str = "harness:";
-/// Between the environment and the project of a Go to project row.
-const CRUMB: &str = " › ";
 
 /// A project's display name: its alias, else its name.
 pub fn project_name(project: &ProjectView) -> &str {
@@ -58,57 +53,6 @@ pub fn worktree_items(projects: &[ProjectView], worktrees: &[Worktree], status: 
 /// The worktree id a `wt:<id>` row stands for.
 pub fn worktree_of(key: &str) -> Option<&str> {
     key.strip_prefix(WORKTREE)
-}
-
-/// One environment's projects for Go to project.
-pub struct EnvProjects<'a> {
-    pub env: &'a str,
-    /// The rail's label (`WSL · Ubuntu`, `Windows`).
-    pub label: &'a str,
-    pub projects: &'a [ProjectView],
-}
-
-/// The open Go to project palette: its rows' targets.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GoToProject {
-    /// (row key, environment id, project id) in row order.
-    targets: Vec<(String, String, String)>,
-    items: Vec<PaletteItem>,
-}
-
-impl GoToProject {
-    /// Every project of `envs`, environment by environment in the given order, projects in user order.
-    pub fn new(envs: &[EnvProjects<'_>]) -> GoToProject {
-        let mut jump = GoToProject::default();
-        for env in envs {
-            for project in env.projects {
-                let id = project.project.id.as_str();
-                // The same project id may exist in two environments: the key names both.
-                let key = format!("{PROJECT}{}/{id}", env.env);
-                let ancestor = env.label.len() + CRUMB.len();
-                let title = format!("{}{CRUMB}{}", env.label, project_name(project));
-                jump.items.push(
-                    PaletteItem::new(key.clone(), title)
-                        .group(Group::Choices)
-                        .muted(vec![0..ancestor]),
-                );
-                jump.targets.push((key, env.env.to_owned(), id.to_owned()));
-            }
-        }
-        jump
-    }
-
-    pub fn items(&self) -> Vec<PaletteItem> {
-        self.items.clone()
-    }
-
-    /// The (environment, project) the row `key` stands for.
-    pub fn resolve(&self, key: &str) -> Option<(&str, &str)> {
-        self.targets
-            .iter()
-            .find(|(k, _, _)| k == key)
-            .map(|(_, env, project)| (env.as_str(), project.as_str()))
-    }
 }
 
 /// The quick-launch action of `harness` ([`Harness::action`]).
@@ -333,60 +277,6 @@ mod tests {
         assert_eq!(items[2].end, None);
         assert_eq!(worktree_of("wt:w_00000001"), Some("w_00000001"));
         assert_eq!(worktree_of("project:p_1"), None);
-    }
-
-    #[test]
-    fn go_to_project_spans_environments() {
-        let native = [project(P, "mc-modpack", None, None)];
-        let wsl = [
-            project(Q, "zookeepr", None, None),
-            project("p_00000003", "x", Some("dotfiles"), None),
-        ];
-        let jump = GoToProject::new(&[
-            EnvProjects {
-                env: "native",
-                label: "Windows",
-                projects: &native,
-            },
-            EnvProjects {
-                env: "wsl:Ubuntu",
-                label: "WSL · Ubuntu",
-                projects: &wsl,
-            },
-        ]);
-        let items = jump.items();
-        let titles: Vec<&str> = items.iter().map(|i| i.title.as_ref()).collect();
-        assert_eq!(
-            titles,
-            [
-                "Windows › mc-modpack",
-                "WSL · Ubuntu › zookeepr",
-                "WSL · Ubuntu › dotfiles"
-            ]
-        );
-        assert_eq!(items[0].muted, [0..12]);
-        assert_eq!(items[1].muted, [0.."WSL · Ubuntu › ".len()]);
-        assert!(items.iter().all(|i| i.group == Group::Choices && i.lead == Lead::None));
-        assert_eq!(jump.resolve("project:wsl:Ubuntu/p_00000002"), Some(("wsl:Ubuntu", Q)));
-        assert_eq!(jump.resolve("project:native/p_00000001"), Some(("native", P)));
-        assert_eq!(jump.resolve("project:p_00000001"), None);
-        assert_eq!(jump.resolve("wt:p_00000001"), None);
-        // One project id in two environments: two rows, each resolving to its own environment.
-        let twice = GoToProject::new(&[
-            EnvProjects {
-                env: "native",
-                label: "Linux",
-                projects: &native,
-            },
-            EnvProjects {
-                env: "wsl:Ubuntu",
-                label: "WSL · Ubuntu",
-                projects: &native,
-            },
-        ]);
-        let keys: Vec<String> = twice.items().iter().map(|i| i.id.to_string()).collect();
-        assert_eq!(keys, ["project:native/p_00000001", "project:wsl:Ubuntu/p_00000001"]);
-        assert_eq!(twice.resolve(&keys[1]), Some(("wsl:Ubuntu", P)));
     }
 
     #[test]

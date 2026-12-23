@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
-use super::{Hook, Spec, Unrecorded, Version, session_id_launch, words};
+use zookeepr_proto::skill::SkillTarget;
+
+use super::{Hook, Published, Spec, Unrecorded, Updates, Version, session_id_launch, words};
 use crate::agent::hooks::Roots;
 
 pub(super) const SPEC: Spec = Spec {
@@ -21,12 +23,23 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Invalid,
     transcript: None,
     hook: Some((Hook::Extension, hook_dir)),
+    skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,
     shared_daemon: false,
     operand_commands: &[],
     // Pi attaches `@<file>` even after `--`.
     at_prompt_is_file: true,
+    // `pi update` updates Pi alone (not its extensions) and asks this address for the version, however it was
+    // installed (`utils/version-check.ts`).
+    updates: Some(Updates {
+        source: |_| Published {
+            url: "https://pi.dev/api/latest-version",
+            field: Some("version"),
+        },
+        settings: None,
+        argv: &["update"],
+    }),
 };
 
 fn hook_dir(roots: &Roots) -> Option<&Path> {

@@ -99,6 +99,7 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("collapsed_label_padding_left", COLLAPSED_LABEL_PADDING_LEFT),
         ("collapsed_label_padding_right", COLLAPSED_LABEL_PADDING_RIGHT),
         ("collapsed_label_gap", COLLAPSED_LABEL_GAP),
+        ("tooltip_max_width", TOOLTIP_MAX_WIDTH),
     ] {
         assert_eq!(num(s, key), ours, "metrics.strip.{key}");
     }
@@ -110,6 +111,10 @@ fn metrics_icons_and_copy_equal_ui_spec() {
     assert_eq!(num(limits, "tab_min_width"), TAB_MIN_WIDTH);
     assert_eq!(num(limits, "tab_max_width"), TAB_MAX_WIDTH);
     assert_eq!(num(limits, "tab_title_max_chars") as usize, TITLE_MAX_CHARS);
+    assert_eq!(
+        num(limits, "tab_tooltip_title_max_chars") as usize,
+        TOOLTIP_TITLE_MAX_CHARS
+    );
     let roles = table(&spec, "type.roles");
     for role in ["tab_active", "tab_inactive"] {
         assert_eq!(num(table(roles, role), "size"), TITLE_SIZE, "{role}");
@@ -124,9 +129,9 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("tooltip_new_tab", TOOLTIP_NEW_TAB),
         ("tooltip_show_panel", TOOLTIP_SHOW_PANEL),
         ("tooltip_hide_panel", TOOLTIP_HIDE_PANEL),
-        ("tooltip_minimize", TOOLTIP_MINIMIZE),
-        ("tooltip_maximize", TOOLTIP_MAXIMIZE),
-        ("tooltip_close", TOOLTIP_CLOSE),
+        ("caption_minimize", CAPTION_NAMES[0]),
+        ("caption_maximize", CAPTION_NAMES[1]),
+        ("caption_close", CAPTION_NAMES[2]),
         ("palette_rename_tab_path", RENAME_TAB_PATH),
     ] {
         assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
@@ -172,6 +177,7 @@ fn ac_tabs_02_width_is_content_clamped_to_88_200() {
     assert_eq!(label_width(70.0, true), 4.0 + 32.0 + 4.0 + 70.0 + 12.0 + 1.0);
     assert_eq!(label_width(69.5, true), 123.0);
     assert_eq!(label_width(70.0, false), 4.0 + 70.0 + 12.0 + 1.0, "no tool, no gap");
+    assert_eq!(label_width(0.0, true), 4.0 + 32.0 + 12.0 + 1.0, "no name, no gap");
 }
 
 #[test]
@@ -213,6 +219,49 @@ fn ac_tabs_10_title_precedence_and_sanitization() {
         "Claude Code"
     );
     assert_eq!(display_title(Some(""), Some("✳ Fix login"), "x"), "Fix login");
+}
+
+#[test]
+fn ac_tabs_28_the_tooltip_has_the_uncut_clean_title_and_the_place() {
+    let tip = |osc: &str, user: Option<&str>, place: Option<&str>| {
+        let mut t = tab("t", Harness::Shell, "zsh");
+        t.osc_title = Some(osc.into());
+        t.user_title = user.map(str::to_owned);
+        let strip = TabStrip::new(StripInput {
+            tabs: vec![t],
+            place: place.map(str::to_owned),
+            ..StripInput::new(Chrome::Windows)
+        });
+        let tab = &strip.tabs()[0];
+        (tab.title.clone(), strip.tooltip(tab))
+    };
+    let long = "⠋ Update the UI section of docs/PLAN.md to match the round 3 design notes";
+    let (title, shown) = tip(long, None, Some("zookeepr › main"));
+    assert_eq!(title, "Update the UI section of docs/PLAN.md to");
+    assert_eq!(
+        shown.title,
+        "Update the UI section of docs/PLAN.md to match the round 3 design notes"
+    );
+    assert_eq!(shown.note.as_deref(), Some("zookeepr › main"));
+    // A renamed tab says its new name; an unknown place leaves the title alone.
+    let (title, shown) = tip(long, Some("build"), None);
+    assert_eq!((title.as_str(), shown.title.as_str()), ("build", "build"));
+    assert_eq!(shown.note, None);
+    // Hostile characters go, and the tooltip has its own limit.
+    let (_, shown) = tip("a\u{202e}b\u{1b}\u{7}  c\nd\u{200b}", None, None);
+    assert_eq!(shown.title, "ab c d");
+    let (_, shown) = tip(&"é".repeat(500), None, None);
+    assert_eq!(shown.title, "é".repeat(TOOLTIP_TITLE_MAX_CHARS));
+}
+
+#[test]
+fn ac_tabs_28_place_names_both_or_nothing() {
+    assert_eq!(
+        place_line("zoo\u{202e}keepr", "fix\n⠋pty").as_deref(),
+        Some("zookeepr › fix pty")
+    );
+    assert_eq!(place_line("", "main"), None);
+    assert_eq!(place_line("zookeepr", "\u{200b}"), None);
 }
 
 #[test]
@@ -368,11 +417,23 @@ fn active_tone_and_close() {
     // A new snapshot keeps the hover and drops a drag.
     s.hover("t_nvim", true);
     s.begin_drag("t_zsh", 0.0);
-    s.set_input(StripInput {
+    let moved = StripInput {
         active: Some("t_zsh".into()),
         ..c3()
-    });
+    };
+    s.set_title_widths(vec![90.0, 20.0, 30.0]);
+    assert!(s.set_input(moved.clone()));
     assert!(!s.dragging());
+    // The widths measured for the tabs before it go: they are measured again.
+    let fresh = TabStrip::new(moved.clone());
+    assert_eq!(s.layout_input(None), fresh.layout_input(None));
+    // One that says the same changes nothing: a drag goes on, the measured widths stay.
+    s.set_title_widths(vec![90.0, 20.0, 30.0]);
+    s.begin_drag("t_zsh", 0.0);
+    let dragged = s.clone();
+    assert!(!s.set_input(moved));
+    assert_eq!(s, dragged);
+    s.end_drag(&mut Sent::default());
     assert!(s.shows_close(&s.tabs()[2].clone()));
     assert_eq!(s.active().map(|t| t.id.as_str()), Some("t_zsh"));
     assert_eq!(s.chrome(), Chrome::Windows);
@@ -583,12 +644,6 @@ fn chooser_preselects_last_used_kind() {
         Some(TabsEvent::Choose(c)) => assert_eq!(c.preselected(), Harness::Omp),
         other => panic!("{other:?}"),
     }
-}
-
-#[test]
-fn caption_tooltips_in_button_order() {
-    let titles = TabStrip::caption_tooltips().map(|t| t.title);
-    assert_eq!(titles, ["Minimize", "Maximize", "Close"]);
 }
 
 #[test]
