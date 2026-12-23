@@ -420,8 +420,12 @@ fn active_tone_and_close() {
         active: Some("t_zsh".into()),
         ..c3()
     };
+    s.set_title_widths(vec![90.0, 20.0, 30.0]);
     assert!(s.set_input(moved.clone()));
     assert!(!s.dragging());
+    // The widths measured for the tabs before it go: they are measured again.
+    let fresh = TabStrip::new(moved.clone());
+    assert_eq!(s.layout_input(None), fresh.layout_input(None));
     // One that says the same changes nothing: a drag goes on, the measured widths stay.
     s.set_title_widths(vec![90.0, 20.0, 30.0]);
     s.begin_drag("t_zsh", 0.0);
