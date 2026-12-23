@@ -1,8 +1,12 @@
 //! The Agents page (M3.U12, D47): opening it from the palette, the rail settings button or the question's `Choose`,
 //! sending its requests to each environment's own daemon, merging the answers, following the rail's environments, and
-//! its keys. Opening it settles what was offered: the user decides here.
+//! its keys. Opening it settles what was offered: the user decides here. The harnesses' versions are read with each
+//! environment, and again when an agent that kept one from being updated is gone or while an update runs that this app
+//! did not ask for.
 
-use gpui::{AppContext as _, Context, Focusable as _, KeyDownEvent, Window};
+use std::time::Duration;
+
+use gpui::{AppContext as _, ClipboardItem, Context, Focusable as _, KeyDownEvent, Window};
 use zookeepr_proto::setup::SetupStatus;
 
 use super::{RootView, not_connected};
@@ -11,6 +15,9 @@ use crate::ui::skills::{SkillsEvent, SkillsView};
 use crate::vm::rail::env_label;
 use crate::vm::setup::{Plan, SetupCall};
 use crate::vm::skills::{Command, EnvInfo, Page, PageKey};
+
+/// How often the versions are read while an update runs whose end nobody tells.
+const ELSEWHERE: Duration = Duration::from_secs(5);
 
 impl RootView {
     /// `skills.open`: the page over every rail environment, one read of each connected one.
@@ -75,8 +82,15 @@ impl RootView {
     }
 
     /// Reads `env` for the open page: the answer that the user decides here carries the status. An older core only
-    /// has the status.
+    /// has the status, and no versions.
     fn read_page(&mut self, env: &str, cx: &mut Context<Self>) {
+        if let Some(at) = self.env_at(env)
+            && let Some(s) = &mut self.session
+        {
+            s.envs[at].versions.opened();
+            s.envs[at].read_versions();
+            self.show_versions(at, cx);
+        }
         let sets_up = self
             .session
             .as_ref()
@@ -117,6 +131,74 @@ impl RootView {
             Command::Send { env, key, action } => self.send_page(&env, action.call(&key), cx),
             Command::Start(env) => self.ask_to_start_env(&env, window, cx),
             Command::InstallAll => self.run_setup(Plan::All, cx),
+            Command::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command)),
+            Command::Update(harnesses) => {
+                for (env, harness) in harnesses {
+                    if let Some(at) = self.env_at(&env)
+                        && let Some(s) = &mut self.session
+                    {
+                        s.envs[at].update_harness(&harness);
+                        self.show_versions(at, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    fn env_at(&self, id: &str) -> Option<usize> {
+        self.session.as_ref()?.envs.iter().position(|conn| conn.spec.id == id)
+    }
+
+    /// The open page shows what the connection of environment `env` knows of its harnesses' versions.
+    fn show_versions(&mut self, env: usize, cx: &mut Context<Self>) {
+        if let (Some(view), Some(s)) = (&self.skills, &self.session) {
+            let conn = &s.envs[env];
+            view.update(cx, |view, cx| {
+                view.update_page(cx, |page| page.set_versions(&conn.spec.id, &conn.versions))
+            });
+        }
+    }
+
+    /// The versions of environment `env` changed. An update asked for elsewhere is looked at until it ends.
+    pub(super) fn versions_changed(&mut self, env: usize, cx: &mut Context<Self>) {
+        self.show_versions(env, cx);
+        let elsewhere = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.envs[env].versions.updates_elsewhere());
+        let Some(view) = self.skills.clone().filter(|_| elsewhere) else {
+            return;
+        };
+        let Some(id) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
+            return;
+        };
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ELSEWHERE).await;
+            // The root may be gone, and the environment with it.
+            let _ = this.update(cx, |this, cx| {
+                if let Some(at) = this.env_at(&id)
+                    && let Some(s) = &mut this.session
+                {
+                    s.envs[at].read_versions();
+                    this.show_versions(at, cx);
+                }
+            });
+        });
+        view.update(cx, |view, _| view.reread(env, task));
+    }
+
+    /// Terminals of environment `env` changed: the open page's versions are read again once an agent they name as
+    /// running is gone.
+    pub(super) fn reread_versions(&mut self, env: usize, cx: &mut Context<Self>) {
+        if self.skills.is_none() {
+            return;
+        }
+        if let Some(conn) = self.session.as_mut().map(|s| &mut s.envs[env])
+            && !conn.versions.asking
+            && conn.versions_outdated()
+            && conn.read_versions()
+        {
+            self.show_versions(env, cx);
         }
     }
 

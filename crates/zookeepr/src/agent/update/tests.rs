@@ -98,9 +98,9 @@ fn the_source_follows_the_install_and_its_channel() {
 }
 
 #[test]
-fn a_version_without_status_reports_points_to_the_update() {
-    let old = too_old(H, v("2.1.294").as_ref()).unwrap();
-    assert!(old.contains("2.1.294") && old.contains("2.1.295") && old.ends_with("zookeepr agent update claude"));
+fn a_version_without_status_reports_is_too_old() {
+    let old = "Claude Code 2.1.294 is too old to report its status to zookeepr (2.1.295 or newer does)";
+    assert_eq!(too_old(H, v("2.1.294").as_ref()).as_deref(), Some(old));
     for fine in ["2.1.295", "2.1.295-beta.1", "3.0.0", "unreadable"] {
         assert_eq!(too_old(H, v(fine).as_ref()), None, "{fine}");
     }

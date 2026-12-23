@@ -2,8 +2,8 @@
 //!
 //! The page's data is the fixture's `[[setup]]` rows (FIXTURES §7.12: `native` and `wsl:Ubuntu` connected, `wsl:Arch`
 //! stopped). Here the page is played by a [`host`] with a fake daemon per environment that answers from those rows;
-//! [`real`] runs it on the real root, whose cores have the same harnesses in the same states. The question, the bar
-//! and "Install all" are `tests/ui/setup.rs`.
+//! [`real`] runs it on the real root, whose cores have the same harnesses in the same states. The harnesses' versions
+//! and updates are [`versions`]; the question, the bar and "Install all" are `tests/ui/setup.rs`.
 
 use zookeepr_app::vm::{
     rail::EnvState,
@@ -13,6 +13,7 @@ use zookeepr_proto::setup::SetupState;
 
 mod host;
 mod real;
+mod versions;
 
 use crate::harness::{Spec, case, fake_core::setup_rows, ids::Rect, probe::Edge, scenario::Fixture};
 use host::{States, install, open, read, remove};

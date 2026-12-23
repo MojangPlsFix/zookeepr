@@ -23,30 +23,48 @@ impl EnvConn {
     /// `agent.versions {}` into [`EnvConn::versions`], told by [`Update::Versions`]. False (nothing sent) without a
     /// live connection to a core that takes it.
     pub fn read_versions(&mut self) -> bool {
-        let sent = self.updates_harnesses()
-            && self.live_request(AGENT_VERSIONS, json!({}), Pending::Harness(HarnessCall::Versions));
-        if sent {
-            self.versions.asked();
+        if !self.updates_harnesses() || !self.state.accepts_input() {
+            return false;
         }
-        sent
+        !self.versions.ask() || self.request(AGENT_VERSIONS, json!({}), Pending::Harness(HarnessCall::Versions))
     }
 
-    /// `agent.update` of `harness` alone, so every row ends by itself (a long operation); answered like
-    /// [`EnvConn::read_versions`], which follows it.
+    /// `agent.update` of `harness` alone, so every row ends by itself (a long operation), after the ones asked for
+    /// before; answered like [`EnvConn::read_versions`], which follows it.
     pub fn update_harness(&mut self, harness: &str) -> bool {
-        let call = Pending::Harness(HarnessCall::Update(harness.to_owned()));
-        let sent = self.updates_harnesses() && self.live_request(AGENT_UPDATE, json!({ "harnesses": [harness] }), call);
-        if sent {
-            self.versions.update_asked(harness);
+        if !self.updates_harnesses() || !self.state.accepts_input() {
+            return false;
         }
-        sent
+        !self.versions.update_asked(harness) || self.send_update(harness)
+    }
+
+    fn send_update(&mut self, harness: &str) -> bool {
+        let call = Pending::Harness(HarnessCall::Update(harness.to_owned()));
+        self.request(AGENT_UPDATE, json!({ "harnesses": [harness] }), call)
+    }
+
+    /// Whether an agent the versions name as running is gone, so they are read again.
+    pub fn versions_outdated(&self) -> bool {
+        self.versions.outdated(|at, harness| {
+            let mut terminals = self.terminals.iter().filter(|info| info.running);
+            terminals.any(|info| {
+                info.id == at.terminal && (info.harness.as_deref() == Some(harness) || info.foreground.is_some())
+            })
+        })
     }
 
     pub(super) fn harness_answer(&mut self, call: HarnessCall, answer: Result<Value, String>) -> Vec<Update> {
         match call {
-            HarnessCall::Versions => self.versions.answered(read(answer)),
+            HarnessCall::Versions => {
+                if self.versions.answered(read(answer)) {
+                    self.read_versions();
+                }
+            }
             HarnessCall::Update(harness) => {
                 self.versions.update_ended(&harness, read(answer));
+                if let Some(next) = self.versions.next().map(str::to_owned) {
+                    self.send_update(&next);
+                }
                 self.read_versions();
             }
         }
@@ -61,12 +79,22 @@ fn read<T: DeserializeOwned>(answer: Result<Value, String>) -> Result<T, String>
 #[cfg(test)]
 mod tests {
     use zookeepr_proto::error::{ErrorBody, ErrorCode};
-    use zookeepr_proto::msg::{DaemonMsg, EventBody, OpDone, OpOutcome, Reply, Response};
+    use zookeepr_proto::msg::{
+        ClientMsg, DaemonMsg, EventBody, OpDone, OpOutcome, Reply, Request, Response, decode_client_msg,
+    };
     use zookeepr_proto::update::UpdateOutcome;
 
     use super::super::tests::{last_request, live, ok, sent};
     use super::super::*;
     use super::*;
+
+    fn requests(rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<Request> {
+        let request = |frame: &zookeepr_proto::frame::Frame| match decode_client_msg(frame.payload()) {
+            Ok(ClientMsg::Request(request)) => request,
+            other => panic!("{other:?}"),
+        };
+        sent(rx).iter().map(request).collect()
+    }
 
     fn reply(id: u64, reply: Reply) -> Item {
         Item::Msg(DaemonMsg::Response(Response { id, reply }))
@@ -123,5 +151,61 @@ mod tests {
             "nothing waits for an answer that cannot come"
         );
         assert!(!c.update_harness("pi") && !c.read_versions(), "no link");
+    }
+
+    #[test]
+    fn updates_are_asked_for_one_at_a_time() {
+        let (mut c, rx, link) = live();
+        c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+        sent(&rx);
+        assert!(c.update_harness("pi") && c.update_harness("omp"));
+        let asked = requests(&rx);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        let refused = Reply::Err(ErrorBody::new(ErrorCode::Internal, "no"));
+        assert_eq!(c.on_item(link, reply(asked[0].id, refused), 1), [Update::Versions]);
+        let asked = requests(&rx);
+        let asked: Vec<_> = asked.iter().map(|req| (req.m.as_str(), &req.p)).collect();
+        assert_eq!(
+            asked,
+            [
+                ("agent.update", &json!({"harnesses": ["omp"]})),
+                ("agent.versions", &json!({}))
+            ]
+        );
+    }
+
+    #[test]
+    fn versions_asked_for_during_an_answer_are_read_after_it() {
+        let (mut c, rx, link) = live();
+        c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+        sent(&rx);
+        assert!(c.read_versions() && c.read_versions());
+        let asked = requests(&rx);
+        assert_eq!(asked.len(), 1);
+        c.on_item(link, ok(asked[0].id, json!({"harnesses": []})), 1);
+        let asked = requests(&rx);
+        assert_eq!(asked.len(), 1);
+        c.on_item(link, ok(asked[0].id, json!({"harnesses": []})), 2);
+        assert!(sent(&rx).is_empty() && !c.versions.asking);
+    }
+
+    #[test]
+    fn versions_are_outdated_once_an_agent_they_name_is_gone() {
+        let (mut c, _rx, _link) = live();
+        let rows =
+            json!({"harnesses": [{"harness": "pi", "name": "Pi", "running": [{"terminal": "t_1", "title": "x"}]}]});
+        c.versions.answered(Ok(serde_json::from_value(rows).unwrap()));
+        let mut with = |id: &str, harness: Option<&str>, foreground: Option<&str>, running: bool| {
+            let info = json!({"id": id, "title": "x", "env": "native", "cwd": "/w", "kind": "shell", "running": running,
+                              "harness": harness, "foreground": foreground, "persistence": "durable"});
+            c.terminals = vec![serde_json::from_value(info).unwrap()];
+            c.versions_outdated()
+        };
+        assert!(!with("t_1", Some("pi"), None, true));
+        assert!(!with("t_1", None, Some("node"), true), "typed into a shell");
+        assert!(with("t_1", None, None, true), "back at the prompt");
+        assert!(with("t_1", Some("omp"), None, true), "another agent");
+        assert!(with("t_1", Some("pi"), None, false), "ended");
+        assert!(with("t_2", Some("pi"), None, true), "closed");
     }
 }

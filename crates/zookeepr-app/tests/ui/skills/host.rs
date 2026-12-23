@@ -1,10 +1,10 @@
 //! A host over the real Agents page, palette and start confirmation, with a fake daemon per environment that answers
 //! from given rows and records every request.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Window, div,
 };
 use zookeepr_app::{
@@ -18,6 +18,7 @@ use zookeepr_app::{
     },
     vm::{
         env_chooser::{self, Command as EnvCommand, StartPrompt},
+        harness_versions::HarnessVersions,
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
         rail::{Distro, EnvButton, EnvState, NativeOs, RailInput, RailModel, env_label},
@@ -92,6 +93,10 @@ pub struct Host {
     pub palette: Option<Entity<PaletteView>>,
     prompt: Option<StartPrompt>,
     pub states: States,
+    /// What each environment's connection knows of the versions.
+    versions: BTreeMap<String, HarnessVersions>,
+    /// The harnesses the page asked to update, by environment.
+    pub updates: Vec<(String, String)>,
     log: Vec<Req>,
     /// Distros the start confirmation started.
     pub started: Vec<String>,
@@ -127,6 +132,18 @@ impl Host {
         if let Some(view) = self.page.clone() {
             view.update(cx, |view, cx| {
                 view.update_page(cx, |page| page.answered(env, &status, false, call))
+            });
+        }
+    }
+
+    /// `change` of what the connection of `env` knows reaches the page.
+    fn change_versions(&mut self, env: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut HarnessVersions)) {
+        let versions = self.versions.entry(env.to_owned()).or_default();
+        change(versions);
+        let versions = versions.clone();
+        if let Some(view) = self.page.clone() {
+            view.update(cx, |view, cx| {
+                view.update_page(cx, |page| page.set_versions(env, &versions))
             });
         }
     }
@@ -168,6 +185,15 @@ impl Host {
                 self.answer(&env, &call, cx);
             }
             Command::InstallAll => panic!("Install all is the root's (tests/ui/setup.rs)"),
+            Command::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command)),
+            Command::Update(harnesses) => {
+                for (env, harness) in harnesses {
+                    self.change_versions(&env, cx, |versions| {
+                        versions.update_asked(&harness);
+                    });
+                    self.updates.push((env, harness));
+                }
+            }
             Command::Start(env) => {
                 if let Some((palette, prompt)) = env_chooser::start_confirmation(&self.rail, &env) {
                     self.prompt = Some(prompt);
@@ -303,12 +329,17 @@ pub struct Opened {
 }
 
 pub fn open(states: States) -> Opened {
+    open_in(states, WINDOW)
+}
+
+/// [`open`] in a window of this size.
+pub fn open_in(states: States, size: (f32, f32)) -> Opened {
     let backend = Backend::selected();
     let (mut cx, missing) = new_context(backend);
     cx.update(|cx| bind_keys(cx).unwrap_or_else(|e| panic!("bind_keys: {e:?}")));
     let notifies = Rc::new(Cell::new(0));
     let mut host = None;
-    let window = Driver::open_view(&mut cx, WINDOW, notifies.clone(), |window, cx| {
+    let window = Driver::open_view(&mut cx, size, notifies.clone(), |window, cx| {
         let terminal = cx.focus_handle();
         window.focus(&terminal, cx);
         let entity = cx.new(|_| Host {
@@ -319,6 +350,8 @@ pub fn open(states: States) -> Opened {
             palette: None,
             prompt: None,
             states,
+            versions: BTreeMap::new(),
+            updates: Vec::new(),
             log: Vec::new(),
             started: Vec::new(),
             closed: 0,
@@ -332,13 +365,13 @@ pub fn open(states: States) -> Opened {
         available: "M3".into(),
         base: None,
         scene: "skills-host".into(),
-        size: Some([WINDOW.0, WINDOW.1]),
+        size: Some([size.0, size.1]),
         scales: vec![1.0],
         clock: String::new(),
         config: String::new(),
         step: Vec::new(),
     };
-    let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
+    let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, size, missing, notifies);
     driver.capture();
     Opened { driver, host }
 }
@@ -360,6 +393,15 @@ impl Opened {
 
     pub fn focused_id(&mut self) -> Option<String> {
         self.page().and_then(|p| p.focused()).map(|s| s.id())
+    }
+
+    /// `change` of what the connection of `env` knows of its harnesses' versions.
+    pub fn versions(&mut self, env: &str, change: impl FnOnce(&mut HarnessVersions)) {
+        let host = self.host.clone();
+        self.driver
+            .cx
+            .update(|cx| host.update(cx, |host, cx| host.change_versions(env, cx, change)));
+        self.driver.cx.run_until_parked();
     }
 
     pub fn terminal_focused(&mut self) -> bool {

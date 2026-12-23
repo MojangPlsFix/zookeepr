@@ -441,6 +441,124 @@ fn sync_reads_a_newly_connected_environment() {
     assert!(matches!(body(&page, "native"), Body::Rows(_)));
 }
 
+/// `s-agent-updates` without its warning: Claude has a newer version in both environments, Codex in none.
+fn versions(rows: &[(&str, &str)]) -> HarnessVersions {
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|(key, state)| {
+            json!({"harness": key, "name": key, "installed": "1.0", "latest": "1.1", "state": state, "updatable": true})
+        })
+        .collect();
+    let mut versions = HarnessVersions::default();
+    versions.answered(Ok(serde_json::from_value(json!({"harnesses": rows})).unwrap()));
+    versions
+}
+
+fn both() -> HarnessVersions {
+    versions(&[("claude", "newer"), ("codex", "current")])
+}
+
+fn update(env: &str, key: &str) -> Stop {
+    Stop::Update {
+        env: env.into(),
+        key: key.into(),
+    }
+}
+
+#[test]
+fn an_update_is_a_stop_after_the_rows_own_and_update_all_covers_every_one() {
+    let mut page = fixture_page();
+    page.set_versions("native", &both());
+    // Its answer moves nothing under the user's fingers.
+    assert_eq!(focused(&page).as_deref(), Some("skills.row.action:native:claude"));
+    page.set_versions("wsl:Ubuntu", &both());
+    page.set_versions("wsl:Arch", &both());
+    let want = [
+        "skills.row.action:native:claude",
+        "skills.row.update:native:claude",
+        "skills.row.action:native:codex",
+        "skills.row.action:wsl:Ubuntu:claude",
+        "skills.row.update:wsl:Ubuntu:claude",
+        "skills.row:wsl:Ubuntu:codex",
+        "skills.notice:wsl:Arch",
+        "skills.update_all",
+        "skills.install_all",
+    ];
+    assert_eq!(ids(&page), want);
+    let one = |env: &str| (env.to_owned(), "claude".to_owned());
+    assert_eq!(
+        page.activate(&update("native", "claude")),
+        Some(Command::Update(vec![one("native")]))
+    );
+    assert_eq!(page.activate(&update("native", "codex")), None, "it is current");
+    let all = Some(Command::Update(vec![one("native"), one("wsl:Ubuntu")]));
+    assert_eq!(page.activate(&Stop::UpdateAll), all, "the stopped one is left alone");
+}
+
+#[test]
+fn a_rows_other_action_waits_for_its_update() {
+    let mut page = fixture_page();
+    let mut native = both();
+    native.update_asked("claude");
+    page.set_versions("native", &native);
+    page.set_versions("wsl:Ubuntu", &both());
+    let claude = action("native", "claude");
+    assert_eq!(page.activate(&claude), None);
+    assert_eq!(page.activate(&update("native", "claude")), None, "asked once");
+    assert!(!rows(&page, "native")[0].busy);
+    assert!(
+        page.activate(&action("native", "codex")).is_some(),
+        "another row's does not"
+    );
+    // Something is left to update, so the button still works; then it waits for the last one.
+    assert!(page.offers_updates() && !page.updates_run());
+    page.set_versions("wsl:Ubuntu", &versions(&[]));
+    assert!(page.offers_updates() && page.updates_run());
+    assert_eq!(page.activate(&Stop::UpdateAll), None);
+
+    // It ended: the focus stays in the row, on its other action.
+    assert!(page.focus_on(&update("native", "claude")));
+    page.set_versions("native", &versions(&[("claude", "current")]));
+    assert_eq!(page.focused(), Some(claude.clone()));
+    assert!(!page.offers_updates() && !page.updates_run());
+    assert!(page.activate(&claude).is_some());
+    // And the update waits for the setup.
+    page.set_versions("native", &both());
+    assert_eq!(page.activate(&update("native", "claude")), None);
+}
+
+#[test]
+fn a_managed_harness_offers_its_command() {
+    let mut page = fixture_page();
+    let rows = json!([{"harness": "claude", "name": "Claude Code", "installed": "1", "latest": "2", "state": "newer",
+                       "manual": {"reason": "installed with Homebrew", "command": "brew upgrade claude"}}]);
+    let mut managed = HarnessVersions::default();
+    managed.answered(Ok(serde_json::from_value(json!({"harnesses": rows})).unwrap()));
+    page.set_versions("native", &managed);
+    let copy = Stop::Copy {
+        env: "native".into(),
+        key: "claude".into(),
+    };
+    assert_eq!(ids(&page)[1], "skills.row.copy:native:claude");
+    assert_eq!(page.activate(&copy), Some(Command::Copy("brew upgrade claude".into())));
+    assert!(!page.offers_updates());
+    // An environment that went away takes its versions with it.
+    let mut envs = rail();
+    envs[0].state = EnvState::Starting;
+    page.sync(&envs);
+    assert_eq!(section(&page, "native").versions, HarnessVersions::default());
+    assert_eq!(page.activate(&copy), None);
+}
+
+#[test]
+fn a_stop_knows_its_row() {
+    let notice = Stop::Notice { env: "native".into() };
+    assert!(update("native", "pi").is_in("native", Some("pi")));
+    assert!(!update("native", "pi").is_in("native", Some("omp")) && !update("native", "pi").is_in("native", None));
+    assert!(notice.is_in("native", None) && !notice.is_in("wsl:Arch", None) && !notice.is_in("native", Some("pi")));
+    assert!(!Stop::UpdateAll.is_in("native", None) && !Stop::InstallAll.is_in("native", Some("pi")));
+}
+
 #[test]
 fn paths_are_shown_under_home() {
     assert_eq!(
@@ -502,6 +620,10 @@ fn copy_matches_the_ui_spec() {
     assert_eq!(list("skills_statuses"), statuses.map(status_label));
     let actions = [Action::Install, Action::Update, Action::Remove];
     assert_eq!(list("skills_actions"), actions.map(Action::label));
+    assert_eq!(
+        list("skills_updates"),
+        [super::UPDATE, WAITING, UPDATING, COPY, UPDATE_ALL]
+    );
     let text = |key: &str| copy[key].as_str().unwrap_or_else(|| panic!("copy.{key}")).to_owned();
     assert_eq!(
         text("skills_start_env").replace("{distro}", "Ubuntu-22.04"),

@@ -480,8 +480,7 @@ impl RootView {
                 self.read_setup(env);
             }
             Update::Usage => self.usage_changed(env, window, cx),
-            // The Agents page shows them; nothing else does.
-            Update::Versions => cx.notify(),
+            Update::Versions => self.versions_changed(env, cx),
             Update::Harnesses => {
                 if selected {
                     self.refresh_tabs(window, cx);
@@ -492,6 +491,7 @@ impl RootView {
             Update::Terminals => {
                 s.envs[env].close_exited();
                 self.lists_changed(env, false, cx);
+                self.reread_versions(env, cx);
                 // Status events arrive as terminal changes: the rail badges and the window title follow
                 // (AC-RAIL-07, AC-TRAY-23).
                 self.refresh_rail(cx);
