@@ -21,7 +21,7 @@ use crate::ui::projects::{EMPTY_ACTION, EMPTY_LINE};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::window::dev_mark;
-use crate::ui::{fonts, panel, panel_search, tabs, theme, titlebar};
+use crate::ui::{fonts, panel, panel_search, press, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
 use crate::vm::env_chooser;
@@ -446,7 +446,8 @@ impl RootView {
             .capture_key_up(cx.listener(Self::capture_key_up))
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
-            .bg(theme::BG);
+            .bg(theme::BG)
+            .child(press::watch());
         if !self.snapshot {
             return ui_id(root, "window.root").into_any_element();
         }

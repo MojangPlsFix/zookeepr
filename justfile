@@ -628,8 +628,8 @@ ui-test *args:
         # A Windows binary that cannot load a DLL exits without a word: name the missing ones.
         if [[ -n ${exe:-} ]]; then ldd "$(cygpath -u "$exe")" 2>&1 | grep -i 'not found' >&2 || true; fi
     fi
-    # The `unit` ACs live in src/ (TEST-PLAN §2.1); none exist before the first area lands.
-    cargo test --locked -p zookeepr-app --features ui-test --lib -- ac_ || status=$?
+    # The `unit` ACs live in src/ (TEST-PLAN §2.1), as do the tests of the driven app's pointer, which need the test platform.
+    cargo test --locked -p zookeepr-app --features test-hooks --lib -- ac_ e2e_control::pointer || status=$?
     if just --summary | tr ' ' '\n' | grep -qx ui-coverage; then just ui-coverage || status=$?; fi
     echo "--- $(cat target/ui-timings/adapter.txt 2>/dev/null || echo 'backend=unknown (no shot rendered)')"
     echo "--- 10 slowest (ms):"

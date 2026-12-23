@@ -12,7 +12,7 @@ use zookeepr_proto::setup::SetupStatus;
 
 use super::{RootView, Session, bar, bar_action};
 use crate::conn::env::EnvConn;
-use crate::ui::{tabs, test_ids::ui_id, theme};
+use crate::ui::{press::released, tabs, test_ids::ui_id, theme};
 use crate::vm::close;
 use crate::vm::rail::{EnvState, NATIVE_ID};
 use crate::vm::remove::{Notice, NoticeKind};
@@ -243,6 +243,7 @@ impl RootView {
         }
         let timer = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(SUMMARY_MS)).await;
+            released(cx).await;
             // The root may be gone, and the notice with it.
             let _ = this.update(cx, |this, cx| {
                 // Another one may have come while no frame was drawn (a minimized window).
