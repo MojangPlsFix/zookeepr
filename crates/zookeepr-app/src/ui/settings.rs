@@ -169,7 +169,7 @@ impl SettingsView {
         if *self.page() == page {
             return;
         }
-        let busy = self.editing.is_some() || self.recording.is_some();
+        let busy = self.editing.is_some() || self.recording.is_some() || self.shown.searching();
         if self.shown.set_page(page, busy) {
             self.scroll.set_offset(point(px(0.0), px(0.0)));
             self.reveal = self.shown.problem().map(str::to_owned);
@@ -360,8 +360,10 @@ impl SettingsView {
         let searching = self.search.focus_handle(cx).is_focused(window);
         if key == "escape" && plain {
             cx.stop_propagation();
-            if searching && !self.search.read(cx).text().is_empty() {
+            if !self.search.read(cx).text().is_empty() {
                 self.search.update(cx, |search, cx| search.set_text("", window, cx));
+                let field = self.search.focus_handle(cx);
+                window.focus(&field, cx);
             } else {
                 cx.emit(SettingsEvent::Close);
             }

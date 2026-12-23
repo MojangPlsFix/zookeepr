@@ -237,9 +237,13 @@ impl RootView {
             cx.background_executor().timer(Duration::from_millis(SUMMARY_MS)).await;
             // The root may be gone, and the notice with it.
             let _ = this.update(cx, |this, cx| {
-                this.notice = None;
-                this.passing = None;
-                cx.notify();
+                // Another one may have come while no frame was drawn (a minimized window).
+                if let Some((timed, _)) = this.passing.take()
+                    && this.notice.as_ref() == Some(&timed)
+                {
+                    this.notice = None;
+                    cx.notify();
+                }
             });
         });
         self.passing = Some((notice.clone(), timer));

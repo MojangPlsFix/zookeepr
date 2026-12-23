@@ -662,6 +662,7 @@ criteria and mockup with it.
     its exe locked (seen twice with `core connect`; `win_job::spawn`, and by reading the core's `tree_windows.rs` and
     `pty/windows.rs`). Attaching as its debugger closes the window but may look like malware to an antivirus, so it was
     not taken; a start inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs std's unstable API.
+  - A save of `ui.json` also writes the snapshots that could have waited up to 60 s (`ui/root/snapshots.rs`).
 - [ ] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
   used, the compatible updates are in, the rest of the duplicates come through GPUI.
   - `rustls` stays at 0.23.46 and `ureq`, which asks for a newer one, at 3.5.0: from 0.23.48 its ring provider is deprecated for lacking post-quantum key exchange. Move to

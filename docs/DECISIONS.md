@@ -1192,8 +1192,9 @@ job blocks the release.
     shown, until the app ends. The list is one Tab stop and its arrows show the next category at once. The search matches
     as the project filter does, by title, explanation, category and a shortcut's keys; while it finds something no category
     is marked, and choosing one ends it. A row it found stays while a change made there takes the text out of it. What is
-    not saved, and a key with a new problem, bring their category into view, the latter not while the user types or
-    records. Where a row's controls would no longer fit beside its name, the list is a wrapping line above the rows.
+    not saved, and a key with a new problem, bring their category into view, the latter not while the user types,
+    records or searches: the banner names the problem anyway. Escape first empties the search, wherever the focus is.
+    Where a row's controls would no longer fit beside its name, the list is a wrapping line above the rows.
   - A change writes its own key and keeps every other byte; the file is read again first; the write is atomic, goes behind a
     symbolic link and keeps the permissions. A file that does not parse is never written: the page is read-only and says why.
   - Shortcuts are recorded by pressing them, only those D29 allows; a clash names the other action and saves nothing.

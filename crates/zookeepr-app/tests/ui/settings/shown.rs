@@ -138,11 +138,9 @@ fn ac_config_15_a_refused_value_brings_its_category_back() {
                 .assert_inside("settings.error:terminal.scrollback_max_bytes", "settings.body");
             config.set_read_only(false);
 
-            // An edit from outside, also over a search.
-            d.click(SEARCH);
-            d.type_text("claude");
+            // An edit from outside.
+            show(&mut d, "Usage");
             edit(&mut d, "[log]\nlevel = \"loud\"\n");
-            assert!(cleared(&mut d));
             assert_eq!(chosen(&mut d), Some("Log"));
             d.capture().assert_inside("settings.error:log.level", "settings.body");
             // Below the fold it scrolls to it.
@@ -190,8 +188,11 @@ fn ac_config_16_the_search_finds_settings_of_every_category() {
             assert_eq!(label(&mut d, "settings.control:usage.claude.poll"), "Off");
             assert!(config.text().contains("\npoll = false\n"));
 
-            // Escape empties the field, then closes the page.
-            d.click(SEARCH);
+            // A problem from outside does not take the search away.
+            edit(&mut d, "[terminal]\nfont_size = \"big\"\n");
+            assert!(!cleared(&mut d));
+
+            // Escape empties the field, from a row it found too, then closes the page.
             d.keys("escape");
             assert!(cleared(&mut d));
             assert_eq!(chosen(&mut d), Some("General"));
