@@ -29,11 +29,11 @@ foreach ($name in 'zookeepr-app.exe', 'zookeepr.exe') {
         ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } |
         Stop-Process -Force -PassThru | Wait-Process -Timeout 30
 }
-# Windows releases an exe a moment after its process is gone.
-foreach ($exe in 'zookeepr-app.exe', 'zookeepr.exe' | ForEach-Object { Join-Path $dest $_ } | Where-Object { Test-Path $_ }) {
+# Windows releases an exe a moment after its process is gone, and a virus scan or Explorer may open it at any time.
+function Put($from, $to) {
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     while ($true) {
-        try { [IO.File]::Open($exe, 'Open', 'ReadWrite', 'None').Close(); break } catch {
+        try { Copy-Item -Force $from $to; break } catch {
             if ([DateTime]::UtcNow -gt $deadline) { throw }
             Start-Sleep -Milliseconds 50
         }
@@ -41,11 +41,11 @@ foreach ($exe in 'zookeepr-app.exe', 'zookeepr.exe' | ForEach-Object { Join-Path
 }
 
 New-Item -ItemType Directory -Force (Join-Path $dest 'conpty\x64'), (Join-Path $dest 'linux') | Out-Null
-Copy-Item -Force (Join-Path $release 'zookeepr-app.exe') $dest
-Copy-Item -Force (Join-Path $release 'zookeepr.exe') $dest
-Copy-Item -Force (Join-Path $ghostty 'ghostty-vt.dll') $dest
-if (Test-Path (Join-Path $ghostty 'ghostty-vt.pdb')) { Copy-Item -Force (Join-Path $ghostty 'ghostty-vt.pdb') $dest }
-Copy-Item -Force (Join-Path $conpty 'conpty.dll') (Join-Path $dest 'conpty')
-Copy-Item -Force (Join-Path $conpty 'x64\OpenConsole.exe') (Join-Path $dest 'conpty\x64')
-Copy-Item -Force $linux (Join-Path $dest 'linux')
+Put (Join-Path $release 'zookeepr-app.exe') $dest
+Put (Join-Path $release 'zookeepr.exe') $dest
+Put (Join-Path $ghostty 'ghostty-vt.dll') $dest
+if (Test-Path (Join-Path $ghostty 'ghostty-vt.pdb')) { Put (Join-Path $ghostty 'ghostty-vt.pdb') $dest }
+Put (Join-Path $conpty 'conpty.dll') (Join-Path $dest 'conpty')
+Put (Join-Path $conpty 'x64\OpenConsole.exe') (Join-Path $dest 'conpty\x64')
+Put $linux (Join-Path $dest 'linux')
 Write-Host "staged into $dest"
