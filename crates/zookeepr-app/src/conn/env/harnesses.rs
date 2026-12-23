@@ -26,7 +26,8 @@ impl EnvConn {
         if !self.updates_harnesses() || !self.state.accepts_input() {
             return false;
         }
-        !self.versions.ask() || self.request(AGENT_VERSIONS, json!({}), Pending::Harness(HarnessCall::Versions))
+        !self.versions.ask(&self.terminals)
+            || self.request(AGENT_VERSIONS, json!({}), Pending::Harness(HarnessCall::Versions))
     }
 
     /// `agent.update` of `harness` alone, so every row ends by itself (a long operation), after the ones asked for
@@ -43,14 +44,9 @@ impl EnvConn {
         self.request(AGENT_UPDATE, json!({ "harnesses": [harness] }), call)
     }
 
-    /// Whether an agent the versions name as running is gone, so they are read again.
+    /// Whether an agent started or ended since the versions were asked for, so they are read again.
     pub fn versions_outdated(&self) -> bool {
-        self.versions.outdated(|at, harness| {
-            let mut terminals = self.terminals.iter().filter(|info| info.running);
-            terminals.any(|info| {
-                info.id == at.terminal && (info.harness.as_deref() == Some(harness) || info.foreground.is_some())
-            })
-        })
+        self.versions.outdated(&self.terminals)
     }
 
     pub(super) fn harness_answer(&mut self, call: HarnessCall, answer: Result<Value, String>) -> Vec<Update> {
@@ -143,13 +139,9 @@ mod tests {
         assert_eq!(c.on_item(link, reply(req.id, refused), 4), [Update::Versions]);
         assert_eq!(c.versions.error.as_deref(), Some("no"));
 
-        assert!(c.update_harness("pi"));
+        assert!(c.update_harness("pi") && c.versions.updates());
         c.on_item(link, Item::Ended("gone".into()), 5);
-        assert_eq!(
-            c.versions.offered(),
-            ["pi"],
-            "nothing waits for an answer that cannot come"
-        );
+        assert!(!c.versions.updates(), "nothing waits for an answer that cannot come");
         assert!(!c.update_harness("pi") && !c.read_versions(), "no link");
     }
 
@@ -189,23 +181,48 @@ mod tests {
         assert!(sent(&rx).is_empty() && !c.versions.asking);
     }
 
+    /// The core names `t_1`. Each case: the harness its record showed when the versions were asked for, and the
+    /// terminals now. No event tells a terminal's `foreground`.
     #[test]
-    fn versions_are_outdated_once_an_agent_they_name_is_gone() {
-        let (mut c, _rx, _link) = live();
-        let rows =
-            json!({"harnesses": [{"harness": "pi", "name": "Pi", "running": [{"terminal": "t_1", "title": "x"}]}]});
-        c.versions.answered(Ok(serde_json::from_value(rows).unwrap()));
-        let mut with = |id: &str, harness: Option<&str>, foreground: Option<&str>, running: bool| {
-            let info = json!({"id": id, "title": "x", "env": "native", "cwd": "/w", "kind": "shell", "running": running,
-                              "harness": harness, "foreground": foreground, "persistence": "durable"});
-            c.terminals = vec![serde_json::from_value(info).unwrap()];
-            c.versions_outdated()
+    fn versions_are_outdated_once_an_agent_starts_or_ends() {
+        type Now<'a> = &'a [(&'a str, Option<&'a str>, bool)];
+        let terminals = |list: Now<'_>| -> Vec<_> {
+            let info = |(id, harness, running): &(&str, Option<&str>, bool)| {
+                let info = json!({"id": id, "title": "x", "env": "native", "cwd": "/w", "kind": "shell",
+                                  "running": running, "harness": harness, "persistence": "durable"});
+                serde_json::from_value(info).unwrap()
+            };
+            list.iter().map(info).collect()
         };
-        assert!(!with("t_1", Some("pi"), None, true));
-        assert!(!with("t_1", None, Some("node"), true), "typed into a shell");
-        assert!(with("t_1", None, None, true), "back at the prompt");
-        assert!(with("t_1", Some("omp"), None, true), "another agent");
-        assert!(with("t_1", Some("pi"), None, false), "ended");
-        assert!(with("t_2", Some("pi"), None, true), "closed");
+        let pi = Some("pi");
+        let cases: [(Option<&str>, Now<'_>, bool, &str); 10] = [
+            (pi, &[("t_1", pi, true)], false, "it still runs"),
+            (pi, &[("t_1", None, true)], true, "back at the prompt"),
+            (pi, &[("t_1", Some("omp"), true)], true, "another agent"),
+            (pi, &[("t_1", pi, false)], true, "it ended"),
+            (pi, &[], true, "its tab is closed"),
+            (pi, &[("t_1", pi, true), ("t_2", pi, true)], true, "another one started"),
+            (pi, &[("t_1", pi, true), ("t_2", None, true)], false, "a shell"),
+            (
+                None,
+                &[("t_1", None, true)],
+                false,
+                "typed, and its record never showed it",
+            ),
+            (None, &[("t_1", pi, true)], true, "typed, and its first status came"),
+            (None, &[], true, "typed, and its tab is closed"),
+        ];
+        for (then, now, want, case) in cases {
+            let (mut c, rx, link) = live();
+            c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+            c.terminals = terminals(&[("t_1", then, true)]);
+            assert!(!c.versions_outdated(), "nothing was read yet");
+            assert!(c.read_versions());
+            let rows =
+                json!({"harnesses": [{"harness": "pi", "name": "Pi", "running": [{"terminal": "t_1", "title": "x"}]}]});
+            c.on_item(link, ok(last_request(&rx).id, rows), 1);
+            c.terminals = terminals(now);
+            assert_eq!(c.versions_outdated(), want, "{case}");
+        }
     }
 }

@@ -149,6 +149,10 @@ impl Seeding<'_> {
             let fakes = test_home(true);
             fake_harnesses(&fakes, &user_home, &harnesses);
             launch.env = with_fakebin(launch.env, &fakes);
+            // Windows knows the user's own installs, which are updated, by the user's folders: they are in this one.
+            if let Some((_, own)) = launch.env.iter_mut().find(|(key, _)| key == "LOCALAPPDATA") {
+                *own = fakes.clone().into();
+            }
             own_fakes = Some(fakes);
         }
         launch.clear_env = true;

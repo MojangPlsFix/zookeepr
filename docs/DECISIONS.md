@@ -1317,7 +1317,8 @@ job blocks the release.
   - The check is on by default (`[agents] check_updates`, user): one HTTPS request per installed harness, at most daily,
     without anything about the user. An app that shows the environment starts it; there is no timer, and no stopped
     distro is started for it. (agent) A publisher that did not answer is asked again after an hour at the earliest; the
-    last answer stays. With the key off nothing is asked, by `--check` neither, and an update still runs.
+    last answer stays. With the key off nothing is asked, by `--check` neither, and an update still runs; (agent) an
+    answer from before does not count then, neither for a row nor for what `--all` leaves alone.
   - **No update while an agent of that harness runs in that environment**, typed ones included; the answer names the
     terminals. (agent) One zookeepr cannot see (outside its terminals, or typed, started by `node`, and reporting neither
     status nor session) does not count.
@@ -1327,6 +1328,8 @@ job blocks the release.
   - (agent) A changed version is an update, whatever the exit code; an unchanged one is an error when a newer version is
     published or the updater failed. An updater has 10 min, no terminal and no input, and all it started ends with it.
     `--all` leaves alone what the day's answer calls current; a named harness always runs its updater.
+  - (agent) While a harness is updated its `--version` is not run, since that starts the files being replaced: it is
+    told as it was last read, with `updating`. An update waits for the reads already under way.
   - An install of root or a package manager is recognised from the resolved path and gets the command as text; when in
     doubt, text. (agent) That is outcome `manual` and not a failure (exit 0). When one update failed or was refused, the
     envelope is the error with the rows beside it in `result` (exit 1). New error code `update_failed`.
@@ -1340,12 +1343,17 @@ job blocks the release.
     - The setup keeps the row's one framed button; `Update` is a word without a frame next to the version it changes. It
       comes after the setup's action in the keyboard walk, so an answer that arrives late never moves the focus.
     - `Update` is not offered while an agent of the harness is known to run: the row names the terminals by their titles
-      instead, and the versions are read again once one of those agents is gone.
+      instead. The open page reads the versions again when an agent starts or ends. It compares the terminals' records
+      with what they were when it asked, not with the answer: the core also finds agents typed into a shell that report
+      no status, which no record shows. Such an agent's end shows when the page opens again.
     - The app asks one core for one update after the other, because two updaters may use one package manager; the later
       rows read `Waiting…`. An update asked for elsewhere (the CLI) is followed by reading the versions every 5 s, only
       while it runs and the page is open: its end or closing the page ends that, and nothing else reads them on a timer.
-    - A failure stays on the row until the next try, also when the page was closed meanwhile; a success is said until the
-      page opens again. The updater's last lines are in the tooltip.
+    - A failure stays on the row until the next try, also when the page was closed meanwhile, and when the updater left
+      no harness behind: the row then has the state `Unknown` and no action. A success is said until the page opens
+      again. The updater's last lines are in the tooltip.
+    - The page closes with its window when the app goes to the tray, as the settings do: open, it would answer the setup
+      question of an environment that connects meanwhile.
     - The core's warning about a version that is too old no longer names the CLI command: the page has its button, and
       `core.log` still names it.
     - The page now fits the smallest window: narrower than its 736 px it puts a row's status and action below the name.

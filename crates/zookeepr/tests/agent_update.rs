@@ -197,6 +197,27 @@ fn check_updates_off_asks_nothing() {
     assert!(http_requests(&inst).is_empty());
 }
 
+/// Switched off, an earlier answer counts neither for a row nor for what `--all` leaves alone.
+#[test]
+fn check_updates_off_forgets_what_was_published() {
+    let inst = instance(
+        &[KEY],
+        "version 1.2.0\n",
+        json!({LATEST: [{"body": "1.1.0"}]}),
+        |builder| builder,
+    );
+    assert_eq!(version_row(&inst, KEY)["state"], "current");
+    let mut app = TestApp::connect(&inst);
+    app.ok("core.settings", json!({"agents": {"check_updates": false}}));
+    let row = version_row(&inst, KEY);
+    assert_eq!(
+        (&row["installed"], &row["state"], &row["latest"], &row["checked_ms"]),
+        (&json!("1.1.0"), &json!("unknown"), &Value::Null, &Value::Null)
+    );
+    let done = ok(&inst, &["agent", "update", "--all"]);
+    assert_eq!(done["results"][0]["outcome"], "updated", "{done}");
+}
+
 /// Without the fixture's answers this is an instance as any isolated one: it has no way out to ask on.
 #[test]
 fn an_isolated_instance_asks_nothing() {
@@ -358,7 +379,15 @@ fn nothing_starts_an_agent_during_its_update() {
 
     let mut app = TestApp::connect(&inst);
     let op = begin(&mut app, &inst);
-    assert_eq!(version_row(&inst, KEY)["updating"], true);
+    // Its version is told as it was: reading it would run the files that are being replaced.
+    let reads = || {
+        let launches = inst.fake().launches();
+        launches.iter().filter(|launch| launch["mode"] == "version").count()
+    };
+    let before = reads();
+    let row = version_row(&inst, KEY);
+    assert_eq!((&row["updating"], &row["installed"]), (&json!(true), &json!("1.1.0")));
+    assert_eq!(reads(), before);
     let second = inst.cli().args(["agent", "update", KEY]).run();
     assert!(
         second.assert_err("busy")["message"]

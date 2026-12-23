@@ -1,6 +1,7 @@
 //! The IO of harness versions and updates: reading `--version`, resolving an install, asking a publisher at most daily
 //! (`agent-versions.json`) and running an updater. The rules are the modules beside it.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -93,8 +94,11 @@ impl Place {
 }
 
 /// An installed harness as it is now.
+#[derive(Clone)]
 pub struct Found {
     pub harness: Harness,
+    /// It is being updated: the rest is as it was before.
+    pub updating: bool,
     pub version: Option<Release>,
     /// Why zookeepr does not update it.
     pub manual: Option<Manual>,
@@ -105,7 +109,7 @@ pub struct Found {
 }
 
 /// Looks at `located`: its version, its owner and its channel.
-pub fn look(harness: Harness, located: Located, roots: Option<&Roots>, place: &Place, stop: &AtomicBool) -> Found {
+fn look(harness: Harness, located: Located, roots: Option<&Roots>, place: &Place, stop: &AtomicBool) -> Found {
     let version = version_of(&located, place, stop);
     let resolved = std::fs::canonicalize(located.file()).unwrap_or_else(|_| PathBuf::from(located.file()));
     let own = platform::sys_is_own(&resolved, &place.own);
@@ -138,6 +142,7 @@ pub fn look(harness: Harness, located: Located, roots: Option<&Roots>, place: &P
     };
     Found {
         harness,
+        updating: false,
         version,
         manual,
         updates,
@@ -210,6 +215,8 @@ struct Answers {
 pub struct Service {
     pub gate: Arc<Gate>,
     pub stop: AtomicBool,
+    /// What the last look at each harness found.
+    seen: Mutex<HashMap<Harness, Found>>,
     answers: Mutex<Answers>,
     /// Held through a round of requests, so two callers never ask twice.
     asking: Mutex<()>,
@@ -229,6 +236,27 @@ impl Service {
             }
             Err(err) => tracing::warn!(%err, "starting without the last version answers; the file stays as it is"),
         }
+    }
+
+    /// Looks at `harness` where `locate` finds it. While it is being updated nothing of it runs, since its files are
+    /// being replaced: it is then as the last look found it.
+    pub fn look(
+        &self,
+        harness: Harness,
+        locate: impl FnOnce() -> Option<Located>,
+        roots: Option<&Roots>,
+        place: &Place,
+    ) -> Option<Found> {
+        let Some(_looking) = self.gate.look(harness) else {
+            let before = lock(&self.seen).get(&harness).cloned()?;
+            return Some(Found {
+                updating: true,
+                ..before
+            });
+        };
+        let found = look(harness, locate()?, roots, place, &self.stop);
+        lock(&self.seen).insert(harness, found.clone());
+        Some(found)
     }
 
     /// Whether this instance may ask at all.

@@ -1,8 +1,7 @@
 //! The Agents page (M3.U12, D47): opening it from the palette, the rail settings button or the question's `Choose`,
 //! sending its requests to each environment's own daemon, merging the answers, following the rail's environments, and
 //! its keys. Opening it settles what was offered: the user decides here. The harnesses' versions are read with each
-//! environment, and again when an agent that kept one from being updated is gone or while an update runs that this app
-//! did not ask for.
+//! environment, and again when an agent starts or ends, or while an update runs that this app did not ask for.
 
 use std::time::Duration;
 
@@ -164,6 +163,8 @@ impl RootView {
     /// closes; nothing else reads them on a timer.
     pub(super) fn versions_changed(&mut self, env: usize, cx: &mut Context<Self>) {
         self.show_versions(env, cx);
+        // An agent may have started or ended while the answer was on its way.
+        self.reread_versions(env, cx);
         let (Some(view), Some(s)) = (self.skills.clone(), &self.session) else {
             return;
         };
@@ -186,8 +187,7 @@ impl RootView {
         view.update(cx, |view, _| view.reread(env, task));
     }
 
-    /// Terminals of environment `env` changed: the open page's versions are read again once an agent they name as
-    /// running is gone.
+    /// Terminals of environment `env` changed: the open page's versions are read again once an agent started or ended.
     pub(super) fn reread_versions(&mut self, env: usize, cx: &mut Context<Self>) {
         if self.skills.is_none() {
             return;
