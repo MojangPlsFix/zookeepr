@@ -4,7 +4,7 @@ use gpui::{Modifiers, ModifiersChangedEvent, MouseButton, MouseMoveEvent, Platfo
 use zookeepr_app::ui::terminal_view::TerminalEvent;
 
 use super::{Term, cells, open};
-use crate::harness::{Spec, case, render::Shot};
+use crate::harness::{Backend, Spec, case, render::Shot};
 
 const CTRL: Modifiers = Modifiers {
     control: true,
@@ -47,11 +47,17 @@ fn ctrl_click(t: &mut Term, (col, row): (usize, usize), clicks: usize) -> Vec<St
     opened(t)
 }
 
-/// Whether cells `cols` of blank or underlined `row` have a line under them.
-fn underlined(t: &mut Term, cols: (usize, usize), row: usize) -> bool {
+/// Cells `cols` of `row` have a line under them, or not. A backend without pixels (Windows' CI) checks the rest of a test.
+fn underlined(t: &mut Term, cols: (usize, usize), row: usize, want: bool) {
     let shot = t.driver.capture();
-    let (x0, y0, x1, y1) = cells(t, &shot, cols, row);
-    (y0..y1).any(|y| line(&shot, x0, x1, y))
+    if Backend::selected().has_pixels() {
+        let (x0, y0, x1, y1) = cells(t, &shot, cols, row);
+        assert_eq!(
+            (y0..y1).any(|y| line(&shot, x0, x1, y)),
+            want,
+            "row {row}, cells {cols:?}"
+        );
+    }
 }
 
 fn line(shot: &Shot, x0: u32, x1: u32, y: u32) -> bool {
@@ -78,13 +84,19 @@ fn ac_term_14_ctrl_click_opens_the_address_under_the_pointer() {
             let last = 3 + url.len() - cols;
 
             hover(&mut t, (6, 0), Modifiers::default());
-            assert!(!underlined(&mut t, (3, 8), 0), "without Ctrl");
+            underlined(&mut t, (3, 8), 0, false);
             t.focus_host();
             hold(&mut t, CTRL);
-            assert!(underlined(&mut t, (3, cols), 0) && underlined(&mut t, (0, last), 1));
-            assert!(!underlined(&mut t, (0, 3), 0) && !underlined(&mut t, (last, last + 1), 1));
+            for (cells, row, want) in [
+                ((3, cols), 0, true),
+                ((0, last), 1, true),
+                ((0, 3), 0, false),
+                ((last, last + 1), 1, false),
+            ] {
+                underlined(&mut t, cells, row, want);
+            }
             hold(&mut t, Modifiers::default());
-            assert!(!underlined(&mut t, (3, cols), 0), "Ctrl is up");
+            underlined(&mut t, (3, cols), 0, false);
 
             assert_eq!(ctrl_click(&mut t, (2, 1), 1), [url]);
             assert_eq!(ctrl_click(&mut t, (8, 2), 1), ["http://b.example/ü"]);
@@ -122,18 +134,18 @@ fn ac_term_14_the_underline_follows_the_screen() {
             let mut t = open();
             t.feed("https://a.example/1");
             hover(&mut t, (4, 0), CTRL);
-            assert!(underlined(&mut t, (0, 19), 0));
+            underlined(&mut t, (0, 19), 0, true);
             t.feed("\r\x1b[Kplain text here ok");
-            assert!(!underlined(&mut t, (0, 5), 0));
+            underlined(&mut t, (0, 5), 0, false);
             t.feed("\rhttps://b.example/2");
-            assert!(underlined(&mut t, (0, 19), 0));
+            underlined(&mut t, (0, 19), 0, true);
             assert_eq!(ctrl_click(&mut t, (4, 0), 1), ["https://b.example/2"]);
             // Scrolled away, then back.
             t.feed(&"\r\n".repeat(30));
-            assert!(!underlined(&mut t, (0, 19), 0));
+            underlined(&mut t, (0, 19), 0, false);
             t.driver.capture();
             t.update(|v, cx| v.scroll_step(zookeepr_app::vm::scroll_step::ScrollStep::Top, cx));
-            assert!(underlined(&mut t, (0, 19), 0));
+            underlined(&mut t, (0, 19), 0, true);
             // Moving along one link asks for no frame.
             let before = t.notifies[0].get();
             for col in [5, 6, 7] {
@@ -178,7 +190,6 @@ fn ac_term_15_a_link_with_another_text_tells_its_address_first() {
 
             // A click that arrives before any frame showed the address opens nothing.
             let at = t.at(4, 0);
-            let view = t.view.clone();
             t.driver
                 .cx
                 .update_window(t.driver.window, |_, window, cx| {
@@ -201,7 +212,6 @@ fn ac_term_15_a_link_with_another_text_tells_its_address_first() {
                     }
                 })
                 .expect("dispatch");
-            drop(view);
             t.driver.cx.run_until_parked();
             assert_eq!(opened(&mut t), [""; 0]);
 

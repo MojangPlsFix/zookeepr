@@ -4,7 +4,7 @@ use zookeepr_app::ui::theme;
 use zookeepr_vt::text::Scrollbar;
 
 use super::{Term, cells, is, open, rgb};
-use crate::harness::case;
+use crate::harness::{Backend, case};
 
 fn numbered(n: usize) -> String {
     (1..=n).map(|i| format!("line {i}\r\n")).collect()
@@ -26,11 +26,15 @@ fn offset(t: &mut Term) -> u64 {
     bar.offset
 }
 
-/// Whether cell `col` of `row` has the fill of a mark, seen at its bottom left corner inside an outline.
-fn marked(t: &mut Term, col: usize, row: usize) -> bool {
+/// Cell `col` of `row` has the fill of a mark, or not, seen at its bottom left corner inside an outline. A backend without
+/// pixels (Windows' CI) checks the rest of a test.
+fn marked(t: &mut Term, col: usize, row: usize, want: bool) {
     let shot = t.driver.capture();
-    let (x, _, _, y) = cells(t, &shot, (col, col + 1), row);
-    is(&shot, x + 1, y - 2, rgb(theme::INPUT_SELECTION))
+    if Backend::selected().has_pixels() {
+        let (x, _, _, y) = cells(t, &shot, (col, col + 1), row);
+        let fill = is(&shot, x + 1, y - 2, rgb(theme::INPUT_SELECTION));
+        assert_eq!(fill, want, "row {row}, cell {col}");
+    }
 }
 
 /// AC-TERM-17: typing marks the matches and says how many, Enter goes to older ones and Shift+Enter back, Escape closes
@@ -54,8 +58,14 @@ fn ac_term_17_find_marks_counts_steps_and_closes() {
             assert_eq!(offset(&mut t), bottom, "typing does not scroll");
             // The row above the empty last one is line 100, the one above that line 99.
             let rows = usize::from(t.update(|v, _| v.grid().1));
-            assert!(marked(&mut t, 0, rows - 3) && marked(&mut t, 5, rows - 3));
-            assert!(!marked(&mut t, 6, rows - 3) && !marked(&mut t, 0, rows - 2));
+            for (col, row, want) in [
+                (0, rows - 3, true),
+                (5, rows - 3, true),
+                (6, rows - 3, false),
+                (0, rows - 2, false),
+            ] {
+                marked(&mut t, col, row, want);
+            }
 
             t.driver.keys("enter");
             assert_eq!(count(&mut t).as_deref(), Some("1 of 11"));
@@ -75,7 +85,7 @@ fn ac_term_17_find_marks_counts_steps_and_closes() {
 
             t.driver.keys("escape");
             assert_eq!(count(&mut t), None);
-            assert!(!marked(&mut t, 0, 3));
+            marked(&mut t, 0, 3, false);
             assert!(t.take_sent().is_empty());
             t.driver.keys("a escape");
             assert_eq!(t.take_sent(), [b"a".to_vec(), b"\x1b".to_vec()]);
