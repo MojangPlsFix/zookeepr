@@ -12,7 +12,7 @@
 
     The one-line install (nothing it fetches carries a Mark of the Web):
       irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
-      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.3
+      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.4
 
     The release comes from, first match wins:
       -Archive FILE    a zookeepr-<ver>-windows-x86_64.zip, checked against SHA256SUMS (-Checksums, default: beside it)
@@ -777,10 +777,17 @@ function Invoke-Install($Loc) {
     Say 'started zookeepr-app.exe'
 }
 
+# Removes a file or directory. As for Move-Dir, a file in it may still be held for a moment: `zookeepr.exe` has just run.
 function Remove-IfPresent([string]$Path, [switch]$Silent) {
     if (Test-Path -LiteralPath $Path) {
-        try { Remove-Item -LiteralPath $Path -Recurse -Force }
-        catch { Fail "cannot remove ${Path}: $($_.Exception.Message)" }
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (Test-Path -LiteralPath $Path) {
+            try { Remove-Item -LiteralPath $Path -Recurse -Force }
+            catch {
+                if ([DateTime]::UtcNow -ge $deadline) { Fail "cannot remove ${Path}: $($_.Exception.Message)" }
+                Start-Sleep -Milliseconds 100
+            }
+        }
         if (-not $Silent) { Say "removed $Path" }
     }
 }
