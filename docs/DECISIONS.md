@@ -1347,8 +1347,9 @@ job blocks the release.
       with what they were when it asked, not with the answer: the core also finds agents typed into a shell that report
       no status, which no record shows. Such an agent's end shows when the page opens again.
     - The app asks one core for one update after the other, because two updaters may use one package manager; the later
-      rows read `Waiting…`. An update asked for elsewhere (the CLI) is followed by reading the versions every 5 s, only
-      while it runs and the page is open: its end or closing the page ends that, and nothing else reads them on a timer.
+      rows read `Waiting…`, and the versions are read again once, after the last one. An update asked for
+      elsewhere (the CLI) is followed by reading the versions every 5 s, only while it runs and the page is open: its end
+      or closing the page ends that, and nothing else reads them on a timer.
     - A failure stays on the row until the next try, also when the page was closed meanwhile, and when the updater left
       no harness behind: the row then has the state `Unknown` and no action. A success is said until the page opens
       again. The updater's last lines are in the tooltip.
