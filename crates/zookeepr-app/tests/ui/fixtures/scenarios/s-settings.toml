@@ -1,4 +1,4 @@
-# docs/ui/FIXTURES.md `s-settings`: the settings page over c3-main, some keys set.
+# docs/ui/FIXTURES.md `s-settings`: the settings page over c3-main, some keys set, at `Terminal`.
 id = "s-settings"
 available = "M5"
 base = "c3-main"
@@ -18,3 +18,6 @@ hidden = ["wsl:Arch"]
 
 [[step]]
 click = "rail.config"
+
+[[step]]
+click = "settings.category:Terminal"

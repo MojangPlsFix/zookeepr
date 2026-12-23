@@ -1,10 +1,11 @@
 //! The settings page (AC-CONFIG-07..14): what stands on it, how a value reads, what a control asks for and where the
 //! keys move the focus. `config.toml` is the only store: a [`Page`] is built from it as it was last read and asks for
-//! changes of one key at a time ([`Act::Set`], [`Act::Show`]); `ui/settings.rs` paints it and `ui/root/settings.rs`
-//! runs what it asks for.
+//! changes of one key at a time ([`Act::Set`], [`Act::Show`]). What of it is in view, one category or what a search
+//! finds, is [`shown::Shown`]'s; `ui/settings.rs` paints that and `ui/root/settings.rs` runs what a control asks for.
 
 pub mod catalog;
 pub mod shortcuts;
+pub mod shown;
 
 use std::collections::BTreeMap;
 
@@ -14,17 +15,10 @@ use crate::vm::config::keys::{self, Kind, Word};
 use crate::vm::config::{Config, Problem, keys_path, same_env};
 use crate::vm::keymap::Keymap;
 use crate::vm::wsl_id;
-use catalog::{Entry, SECTIONS, SHORTCUTS, SHORTCUTS_ABOUT};
+use catalog::{Action, Entry, Item, SECTIONS, SHORTCUTS, SHORTCUTS_ABOUT};
 
 /// `copy.settings_title`.
 pub const TITLE: &str = "Settings";
-/// `copy.settings_links`: action ids and what the page calls them.
-pub const LINKS: [(&str, &str); 4] = [
-    ("config.open", "Open config"),
-    ("skills.open", "Agents"),
-    ("errors.open", "Errors"),
-    ("logs.open", "Open logs folder"),
-];
 pub const CLOSE_ID: &str = "settings.close";
 /// A shell's or Codex's `"auto"`.
 const AUTOMATIC: &str = "Automatic";
@@ -101,6 +95,9 @@ pub enum Look {
     Field {
         set: bool,
     },
+    /// Runs an action, in the place of a value.
+    Action,
+    /// Belongs to another control: `Reset`, `None`.
     Button,
 }
 
@@ -120,10 +117,12 @@ pub struct Cell {
 /// One setting, environment or action.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
-    /// The dotted path of its key; for an environment that of the list, with the id behind it.
+    /// The dotted path of its key; for an environment that of the list, with the id behind it; for an action its id.
     pub id: String,
     pub title: String,
     pub about: Option<String>,
+    /// The chords of a shortcut.
+    pub keys: Option<String>,
     /// What is wrong with the key in the file.
     pub problem: Option<String>,
     pub cells: Vec<Cell>,
@@ -164,7 +163,6 @@ pub struct Page {
     /// Why nothing can be changed here now.
     pub broken: Option<String>,
     pub close: Cell,
-    pub links: Vec<Cell>,
     pub sections: Vec<Section>,
 }
 
@@ -310,7 +308,7 @@ impl Page {
             .map(|section| Section {
                 title: section.title,
                 about: None,
-                rows: section.entries.iter().flat_map(|entry| builder.rows(entry)).collect(),
+                rows: section.items.iter().flat_map(|item| builder.rows(item)).collect(),
             })
             .collect();
         sections.push(Section {
@@ -331,16 +329,6 @@ impl Page {
                 look: Look::Button,
                 act: Some(Act::Close),
             },
-            links: LINKS
-                .into_iter()
-                .map(|(action, label)| Cell {
-                    id: format!("settings.link:{action}"),
-                    label: label.to_owned(),
-                    name: label.to_owned(),
-                    look: Look::Button,
-                    act: Some(Act::Run(action)),
-                })
-                .collect(),
             sections,
         }
     }
@@ -349,61 +337,29 @@ impl Page {
         self.sections.iter().flat_map(|section| &section.rows)
     }
 
-    /// The focus stops, line by line.
-    fn lines(&self) -> Vec<Vec<&Cell>> {
-        let head = [vec![&self.close], self.links.iter().collect()];
-        let rows = self.rows().map(|row| row.stops().collect());
-        head.into_iter()
-            .chain(rows)
-            .filter(|line: &Vec<&Cell>| !line.is_empty())
-            .collect()
-    }
-
-    /// Every focus stop's element id, in Tab order.
-    pub fn stops(&self) -> Vec<&str> {
-        self.lines()
-            .into_iter()
-            .flatten()
-            .map(|cell| cell.id.as_str())
-            .collect()
-    }
-
-    /// Where the page's focus goes when it opens: the first control of the first setting, else the first link.
-    pub fn first_stop(&self) -> Option<&str> {
-        let lines = self.lines();
-        let line = lines.get(2).or(lines.get(1))?;
-        line.first().map(|cell| cell.id.as_str())
-    }
-
-    /// The stop that takes the focus of the vanished `stop` (a pressed Reset): the first of its row, or of the next
-    /// row that has one.
-    pub fn stand_in(&self, stop: &str) -> Option<&str> {
-        let gone = |row: &&Row| stop.split_once(':').is_none_or(|(_, id)| id != row.id);
-        let cell = self.rows().skip_while(gone).find_map(|row| row.stops().next());
-        cell.map(|cell| cell.id.as_str()).or_else(|| self.first_stop())
-    }
-
-    /// Where `key` moves the focus from `stop`: up and down by line, left and right within one.
-    pub fn moved(&self, stop: &str, key: Step) -> Option<&str> {
-        let lines = self.lines();
-        let (line, at) = lines
-            .iter()
-            .enumerate()
-            .find_map(|(i, line)| Some((i, line.iter().position(|cell| cell.id == stop)?)))?;
-        let to = match key {
-            Step::Up => lines[line.checked_sub(1)?].first(),
-            Step::Down => lines.get(line + 1)?.first(),
-            Step::Left => lines[line].get(at.checked_sub(1)?),
-            Step::Right => lines[line].get(at + 1),
-            Step::First => lines.first()?.first(),
-            Step::Last => lines.last()?.first(),
-        };
-        to.map(|cell| cell.id.as_str())
-    }
-
     /// The control with element id `stop`.
     pub fn cell(&self, stop: &str) -> Option<&Cell> {
-        self.lines().into_iter().flatten().find(|cell| cell.id == stop)
+        let rows = self.rows().flat_map(Row::stops);
+        std::iter::once(&self.close).chain(rows).find(|cell| cell.id == stop)
+    }
+}
+
+/// A row that runs `action`, with a broken file too.
+fn action_row(action: &Action) -> Row {
+    Row {
+        id: action.id.to_owned(),
+        title: action.title.to_owned(),
+        about: Some(action.about.to_owned()),
+        keys: None,
+        problem: None,
+        cells: vec![Cell {
+            id: format!("settings.control:{}", action.id),
+            label: action.button.to_owned(),
+            name: action.name.to_owned(),
+            look: Look::Action,
+            act: Some(Act::Run(action.id)),
+        }],
+        reset: None,
     }
 }
 
@@ -437,8 +393,15 @@ impl Builder<'_> {
         })
     }
 
+    fn rows(&self, item: &Item) -> Vec<Row> {
+        match item {
+            Item::Key(entry) => self.settings(entry),
+            Item::Action(action) => vec![action_row(action)],
+        }
+    }
+
     /// The row of `entry`, and one for each environment below its list.
-    fn rows(&self, entry: &Entry) -> Vec<Row> {
+    fn settings(&self, entry: &Entry) -> Vec<Row> {
         let path = entry.path;
         let (Some(setting), Some(value), Some(default)) = (
             keys::find(path),
@@ -452,6 +415,7 @@ impl Builder<'_> {
             id: path.to_owned(),
             title: entry.title.to_owned(),
             about: Some(format!("{} Default: {default_text}.{}", entry.about, entry.from.text())),
+            keys: None,
             problem: self.problems.get(path).cloned(),
             cells: self.cells(entry, setting.kind, &value),
             reset: self.reset(path, entry.title, value != default),
@@ -551,6 +515,7 @@ impl Builder<'_> {
                 Row {
                     id: format!("{HIDDEN}:{id}"),
                     about,
+                    keys: None,
                     problem: None,
                     cells: vec![Cell {
                         id: format!("settings.control:{HIDDEN}:{id}"),
@@ -594,6 +559,7 @@ impl Builder<'_> {
         Row {
             about: changed.then(|| format!("Default: {}.", default.as_deref().unwrap_or("none"))),
             problem: self.problems.get(path.as_str()).cloned(),
+            keys: now,
             cells,
             reset: self.reset(&path, title, changed),
             title: title.to_owned(),

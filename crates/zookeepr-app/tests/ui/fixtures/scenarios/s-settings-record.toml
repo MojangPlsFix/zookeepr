@@ -20,4 +20,7 @@ hidden = ["wsl:Arch"]
 click = "rail.config"
 
 [[step]]
-keys = "end enter ctrl-shift-w"
+click = "settings.category:Keyboard shortcuts"
+
+[[step]]
+keys = "tab end enter ctrl-shift-w"

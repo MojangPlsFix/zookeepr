@@ -62,8 +62,13 @@ const RAIL_HAIRLINE: f32 = 1.0;
 /// [`MIN_WIDTH`] does not fit: the panel collapses on its own (the stored width and `ui.json`'s `visible` stay as
 /// they are) and comes back when the window widens again.
 pub fn room(window_width: f32, work_min: f32) -> Option<u32> {
-    let room = (window_width - rail::WIDTH - RAIL_HAIRLINE - work_min).floor();
+    let room = (work_width(window_width, 0) - work_min).floor();
     (room >= MIN_WIDTH as f32).then(|| room.min(MAX_WIDTH as f32) as u32)
+}
+
+/// The work column's width in a window `window_width` px wide beside a panel of `panel` px (0 while collapsed).
+pub fn work_width(window_width: f32, panel: u32) -> f32 {
+    window_width - rail::WIDTH - RAIL_HAIRLINE - panel as f32
 }
 
 /// Window x of the drag handle's left edge for a panel `width` px wide: the right hairline (the panel's last
@@ -160,6 +165,8 @@ mod tests {
         assert_eq!(room(528.9, work), None, "then it collapses");
         assert_eq!(room(480.0, work), None);
         assert_eq!(room(300.0, work), None);
+        assert_eq!(work_width(529.0, MIN_WIDTH), work);
+        assert_eq!(work_width(349.0, 0), work);
     }
 
     #[test]

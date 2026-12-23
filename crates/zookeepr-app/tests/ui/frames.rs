@@ -100,6 +100,8 @@ fn hover_row(prefix: &str) -> (Vec<Frame>, usize) {
 /// The open settings page: the focus moves to the next control and back every frame.
 fn settings_row() -> (Vec<Frame>, usize) {
     let mut driver = Scenario::new("s-settings").open();
+    // From the categories to the rows.
+    driver.keys("tab");
     driver.capture();
     let frames = time_frames(&mut driver, itself, |d, i| {
         d.keys(if i % 2 == 0 { "down" } else { "up" });
