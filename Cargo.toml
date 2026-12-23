@@ -40,6 +40,15 @@ codegen-units = 1
 strip = true
 panic = "unwind"
 
+# aws-lc's own small build, which these levels select (`OPENSSL_SMALL`, no AVX-512): 1.5 MB less in the core, for a few
+# requests an hour. In dev builds too, so that the tests run what ships.
+[profile.release.package.aws-lc-sys]
+opt-level = "s"
+
+[profile.dev.package.aws-lc-sys]
+opt-level = "s"
+debug = false
+
 # Dependencies build without debug info: it is most of a debug target dir (GPUI's tree on Windows especially) and no
 # test or backtrace needs it.
 [profile.dev.package."*"]

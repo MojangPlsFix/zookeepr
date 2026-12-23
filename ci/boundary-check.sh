@@ -7,8 +7,7 @@
 #   ci/boundary-check.sh --selftest  append each ci/boundary-fixtures/*.toml to a manifest of a scratch copy of the
 #                                    tree and require the check to fail naming the fixture's rule
 #
-# Rules: app-no-core, app-no-ureq, proto-pure, vt-sys-only-vt, testkit-not-in-release, no-tokio.
-# (The `tls-stack` rule of AC-BUILD-09 arrives with the HTTP stack, M4.Q7; M1.X7 extends the testkit rule.)
+# Rules: app-no-core, app-no-ureq, proto-pure, tls-stack (AC-BUILD-09), vt-sys-only-vt, testkit-not-in-release, no-tokio.
 # BOUNDARY_CARGO_FLAGS replaces the default `--locked` (the self-test uses `--offline`: a fixture changes the lock).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,7 +46,7 @@ forbid() {
 }
 
 check() {
-    local tree
+    local tree n
 
     tree=$(names -p zookeepr-app -e normal,build)
     forbid app-no-core "cargo tree -p zookeepr-app -e normal,build" "$tree" zookeepr
@@ -55,7 +54,14 @@ check() {
 
     tree=$(names -p zookeepr-proto)
     forbid proto-pure "cargo tree -p zookeepr-proto" "$tree" \
-        ghostty-vt-sys zookeepr-vt ureq rustls ring rustix windows-sys uds_windows
+        ghostty-vt-sys zookeepr-vt ureq rustls aws-lc-rs ring rustix windows-sys uds_windows
+
+    # One TLS stack in the core: ureq and rustls on aws-lc-rs, for each shipped target.
+    tree=$(names -p zookeepr -e normal,build)
+    for n in ureq rustls aws-lc-rs; do
+        grep -qx -- "$n" <<<"$tree" || fail tls-stack "cargo tree -p zookeepr -e normal,build lacks \`$n\`"
+    done
+    forbid tls-stack "cargo tree -p zookeepr -e normal,build" "$tree" ring openssl openssl-sys native-tls
 
     # Direct dependents of ghostty-vt-sys over every edge kind: only zookeepr-vt.
     tree=$(names --workspace -e normal,build,dev -i ghostty-vt-sys --depth 1)

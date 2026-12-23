@@ -34,8 +34,8 @@ FONTS = ROOT / "assets/fonts"
 NOTICES = ROOT / "THIRD-PARTY-NOTICES"
 # SHA-256 of https://www.apache.org/licenses/LICENSE-2.0.txt with every whitespace run collapsed to one space.
 APACHE_2_0_NORMALISED_SHA256 = "0ffddef9e48f8a09aed5caf2d44f7ba1c1be2d9b8e0a6f693b1635b2d5566645"
-# Texts that are not fonts' (the fonts' come from fonts.toml): libghostty-vt MIT, ConPTY MIT + NOTICE.
-REQUIRED_TEXTS = ("libghostty-vt-MIT.txt", "ConPTY-MIT.txt", "ConPTY-NOTICE.md")
+# Texts that are not fonts' (the fonts' come from fonts.toml): libghostty-vt MIT, ConPTY MIT + NOTICE, AWS-LC.
+REQUIRED_TEXTS = ("libghostty-vt-MIT.txt", "ConPTY-MIT.txt", "ConPTY-NOTICE.md", "AWS-LC-LICENSE.txt")
 # Files in licenses/ that are not licence texts.
 NOT_TEXTS = {"README.md", "SHA256SUMS", "fonts.toml"}
 NERD_FONT_MIN = (3, 5, 1)

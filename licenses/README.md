@@ -8,6 +8,7 @@ the Windows zip) next to `LICENSE` and `THIRD-PARTY-NOTICES`. Audit and hashes: 
 |---|---|---|
 | `libghostty-vt-MIT.txt` | libghostty-vt 1.1.0 | https://github.com/ghostty-org/ghostty/blob/58deb5fb92503433c9da25047f9e7932b0ef1a2c/LICENSE (tag `vt-1.1.0`) |
 | `libghostty-vt-deps/` | The Zig packages and vendored source libghostty-vt 1.1.0 is built from (`deps/libghostty-vt.txt` of its source release, plus simdutf): aro, highway, simdutf, translate_c, uucode, wuffs. `aro-Unicode-3.0.txt` also covers uucode's Unicode data | the package tarballs `libghostty-vt-1.1.0-deps.tar.gz` and `libghostty-vt-1.1.0.tar.gz` pinned in `just fetch`; each text is the package's own licence file |
+| `AWS-LC-LICENSE.txt` | AWS-LC, the C and assembly source in the crate `aws-lc-sys` 0.48.0 | `LICENSE` of that crate (`Cargo.lock` pins its hash) |
 | `ConPTY-MIT.txt` | Microsoft.Windows.Console.ConPTY 1.25.261221001 (`conpty.dll`, `OpenConsole.exe`) | https://github.com/microsoft/terminal/blob/b0ed9a1e1dbf715edf6f9188882cea3901037a51/LICENSE (tag `v1.25.3551.0`) |
 | `ConPTY-NOTICE.md` | same; third-party notices of the Terminal repository that OpenConsole is built from | https://github.com/microsoft/terminal/blob/b0ed9a1e1dbf715edf6f9188882cea3901037a51/NOTICE.md |
 | `Geist-OFL-1.1.txt` | Geist static fonts 1.900 (Regular, Medium, SemiBold; release v1.10.0) | `OFL.txt` inside https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip |

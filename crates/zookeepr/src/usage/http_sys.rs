@@ -1,4 +1,4 @@
-//! `ureq` 3 + rustls (ring) transport (M4.Q7). IO shell: the rules live in `http.rs`.
+//! `ureq` 3 + rustls (aws-lc-rs) transport (M4.Q7). IO shell: the rules live in `http.rs`.
 
 use super::http::{MAX_BODY, MAX_REDIRECTS, Request, Response, TIMEOUT, Transport, TransportError, user_agent};
 use std::sync::Arc;
@@ -43,12 +43,12 @@ impl UreqTransport {
     }
 }
 
-/// rustls with the ring provider, trusting `roots`: every client of the workspace.
+/// rustls with the aws-lc-rs provider, trusting `roots`: every client of the workspace.
 pub(crate) fn tls(roots: RootCerts) -> TlsConfig {
     TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(roots)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .build()
 }
 

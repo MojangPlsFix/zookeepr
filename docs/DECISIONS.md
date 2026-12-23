@@ -105,7 +105,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D48 | **Match Orca, plus a manual reload.** **[user]** Sources: Claude uses the live `rate_limits` from a launch-scoped statusline injected via `--settings`. It chains only a **user-scoped** statusline. If the repo's project or local settings define one, zookeepr doesn't inject (it never runs repo commands, D34), and polling covers that project. plus `GET api.anthropic.com/api/oauth/usage`. Codex uses `GET chatgpt.com/backend-api/wham/usage` with the existing token. We deliberately differ from Orca here: no automatic `codex app-server` fallback, because app-server may refresh tokens, which would break D51. Copilot uses `gh api /copilot_internal/user`, falling back to Copilot CLI's `copilot-user-cache.json`. |
 | D49 | Usage runs in **each environment's daemon**, which reads that environment's credentials locally, so no UNC paths are used. Only token-free readings reach the app. The app shows the selected environment's accounts. |
 | D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22). |
-| D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the ring provider. |
+| D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the aws-lc-rs provider (since 2026-12-23, [below](#agent-decision-2026-12-23-tls-on-aws-lc)); before it ring. |
 
 ## Persistence and paths
 
@@ -1536,3 +1536,29 @@ the errors are pressed. It stands in the space that was there, so nothing moves.
   "1.24 against 1.25").
 - **A new pin reaches an existing Windows build.** `ci/fetch.ps1` kept the dates of the nupkg, older than the last build, so cargo
   left the previous host beside the binaries and tests ran on it. The unpacked files now get the current date.
+
+## Agent decision (2026-12-23): TLS on aws-lc
+
+(user, 2026-12-23: newer versions of the libraries; the rest agent, 2026-12-23. Amends D51.)
+
+- **`rustls` 0.23.49 with the aws-lc-rs provider and `ureq` 3.6.0** replace 0.23.46 with ring and 3.5.0. rustls deprecated its
+  ring provider for lacking post-quantum key exchange; aws-lc offers X25519MLKEM768 first. ureq also keeps the deadline now
+  while it connects through a proxy.
+- **Unchanged**: the hard-coded hosts, no redirects, the `User-Agent`, the size and time limits, and certificates checked by the
+  platform's verifier. Both shipped binaries reach the hosts of D51 and refuse a self-signed, expired, wrong-name and
+  untrusted-root certificate as before.
+- **aws-lc is built small** (`opt-level = "s"` for `aws-lc-sys` alone, which upstream turns into `OPENSSL_SMALL` without AVX-512).
+  The full build adds 2.27 MB to the Linux core, more than it is worth for a few requests an hour. Development builds use the
+  same setting, so the tests run the code that ships.
+
+  | | ring | aws-lc, full | aws-lc, small |
+  |---|---|---|---|
+  | Linux core (musl) | 10.08 MB | 12.36 MB | 10.83 MB |
+  | Windows core, as packaged | 9.15 MB | not built | 9.58 MB |
+
+- **No new build tool.** The musl core builds through `zig cc` and the Windows one with MSVC on machines without CMake and NASM: the
+  crate compiles with `cc`, and rustls turns on its prebuilt NASM objects, which on Windows keep the AVX-512 code.
+- **AWS-LC's licence ships as its own file**: `cargo-about` puts only templates without the authors into the notices.
+- **What would change this**: a build that needs CMake or NASM after an update, or a core more than about 2 MB larger than with ring.
+- **No other dependency goes.** Without ring the core holds one `getrandom` less. The other duplicates come through GPUI. clap's
+  colours would save 8 KB and eight crates, but they set the headings of `--help` in bold.

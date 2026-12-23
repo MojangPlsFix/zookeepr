@@ -4,7 +4,7 @@ zookeepr is licensed under Apache-2.0. It includes the third-party components li
 after the overview, among them GPUI and its platform crates, which are Apache-2.0), libghostty-vt and the Zig packages
 it bundles, the Windows ConPTY, fonts, and code derived from Herdr.
 
-Texts for everything except the Rust crates are in the licenses/ directory.
+Texts for everything except the Rust crates, and the text of AWS-LC, are in the licenses/ directory.
 
 libghostty-vt 1.1.0 (MIT): licenses/libghostty-vt-MIT.txt
   Terminal emulation. Linked statically into zookeepr (Linux) and shipped as ghostty-vt.dll (Windows). It is built from
@@ -25,6 +25,9 @@ libghostty-vt 1.1.0 (MIT): licenses/libghostty-vt-MIT.txt
 Microsoft.Windows.Console.ConPTY 1.25.261221001 (MIT), Windows only (conpty.dll and OpenConsole.exe):
   licenses/ConPTY-MIT.txt, licenses/ConPTY-NOTICE.md (the third-party notices of the Windows Terminal repository that
   OpenConsole is built from)
+
+AWS-LC, built from the crate aws-lc-sys 0.48.0 and linked statically into zookeepr: licenses/AWS-LC-LICENSE.txt (its complete
+  licence with the copyright lines of its parts; the crate list below shows only the general texts)
 
 Fonts, embedded unmodified:
 - Geist 1.900 (OFL-1.1): licenses/Geist-OFL-1.1.txt, licenses/Geist-LICENSE-2023-Vercel.txt
