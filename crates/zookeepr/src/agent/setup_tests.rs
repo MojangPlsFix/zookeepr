@@ -297,6 +297,19 @@ fn the_start_follows_what_is_set_up_and_nothing_else() {
 }
 
 #[test]
+fn each_folder_claude_codes_skill_is_kept_in_is_on_record_once() {
+    let mut record = Record::default();
+    record.install(&[CODEX], &[CODEX]);
+    record.claude_skill_in(Path::new("/a"));
+    assert!(record.claude_skills.is_empty(), "no skill of Claude Code's is kept");
+    record.install(&[Harness::Claude], &[Harness::Claude]);
+    for dir in ["/a", "/b", "/a"] {
+        record.claude_skill_in(Path::new(dir));
+    }
+    assert_eq!(record.claude_skills, ["/a", "/b"].map(PathBuf::from));
+}
+
+#[test]
 fn the_skill_verbs_choose_for_the_skill_alone() {
     let mut record = Record::default();
     record.skill(SkillOp::Status);
