@@ -1373,15 +1373,15 @@ The `[[setup]]` rows are the harnesses of the page's environments and the state 
 
 | Environment | Harness | Status in `s4-skills` | Action | Status in `s4-skills-installed` |
 |---|---|---|---|---|
-| `native` | `claude` | Installed | Remove | Installed |
-| `native` | `codex` | Not installed | Install | Installed |
-| `wsl:Ubuntu` | `claude` | Update available | Update | Installed |
-| `wsl:Ubuntu` | `codex` | Modified by you | Remove (the session hook) | Modified by you |
+| `native` | `claude` | Set up | Remove | Set up |
+| `native` | `codex` | Not set up | Set up | Set up |
+| `wsl:Ubuntu` | `claude` | Setup outdated | Update setup | Set up |
+| `wsl:Ubuntu` | `codex` | Edited by you | Remove (the session hook) | Edited by you |
 | `wsl:Arch` | — | section shows only "Start Arch to set up its agents" | opens the palette start confirmation | unchanged |
 
 Keyboard walk on `s4-skills` (AC-PANEL-39): focus starts on `skills.row.action:native:claude`; `keys "down"` ×5 gives `skills.row.action:native:codex`, `skills.row.action:wsl:Ubuntu:claude`, `skills.row.action:wsl:Ubuntu:codex`, `skills.notice:wsl:Arch`, `skills.install_all`; one more `keys "down"` wraps to `skills.row.action:native:claude`; `Tab` visits the same stops in the same order; `keys "escape"` returns focus to `term`. `expect.focus_ids` is those six ids.
 
-`s4-skills-installed` = `s4-skills` + `keys "down"`, `keys "enter"` (Install on `native`/`codex`), `keys "down"`, `keys "enter"` (Update on `wsl:Ubuntu`/`claude`): exactly two write requests, `setup.install {harnesses:["codex"]}` to `native` and `setup.install {harnesses:["claude"]}` to `wsl:Ubuntu`; none to `wsl:Arch`; one read each of `native` and `wsl:Ubuntu` on opening; FakePlatform records no `wsl.exe`.
+`s4-skills-installed` = `s4-skills` + `keys "down"`, `keys "enter"` (Set up on `native`/`codex`), `keys "down"`, `keys "enter"` (Update setup on `wsl:Ubuntu`/`claude`): exactly two write requests, `setup.install {harnesses:["codex"]}` to `native` and `setup.install {harnesses:["claude"]}` to `wsl:Ubuntu`; none to `wsl:Arch`; one read each of `native` and `wsl:Ubuntu` on opening; FakePlatform records no `wsl.exe`.
 
 ```toml
 id = "s4-skills"
@@ -1437,10 +1437,10 @@ focus_ids = ["skills.row.action:native:claude", "skills.row.action:native:codex"
 
 | Environment | Harness | Setup | `version` → `latest` |
 |---|---|---|---|
-| `native` | `claude` | Installed | 2.1.356 → 2.1.360 |
-| `native` | `codex` | Not installed | 0.179.0, current |
-| `wsl:Ubuntu` | `claude` | Update available | 2.1.356 → 2.1.360 |
-| `wsl:Ubuntu` | `codex` | Modified by you | 0.150.0 → 0.179.0, too old to report its status |
+| `native` | `claude` | Set up | 2.1.356 → 2.1.360 |
+| `native` | `codex` | Not set up | 0.179.0, current |
+| `wsl:Ubuntu` | `claude` | Setup outdated | 2.1.356 → 2.1.360 |
+| `wsl:Ubuntu` | `codex` | Edited by you | 0.150.0 → 0.179.0, too old to report its status |
 
 - `s-agent-updates` = `base-c3` with these rows, opened as `s4-skills`. `s-agent-updates-small` is the same at 420×420.
 - `s-agent-updating` = the same rows with updaters that wait, + `click "skills.update_all"`: Claude Code reads `Updating…` in both environments, Codex in Ubuntu `Waiting…`; nothing reaches `wsl:Arch`.

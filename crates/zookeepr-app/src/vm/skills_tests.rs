@@ -161,7 +161,7 @@ fn a_section_says_what_limits_it() {
         rows(&page, "native")[1].icons(),
         [Harness::Codex, Harness::Omp, Harness::Pi]
     );
-    assert!(!page.offers_all(), "it takes no Install all");
+    assert!(!page.offers_all(), "it takes no Set up all");
     assert!(page.activate(&action("native", "agents")).is_some());
     page.answered(
         "native",

@@ -189,7 +189,7 @@ fn both_parts_follow_the_running_build_but_never_an_edited_skill() {
     assert_eq!(state_of(&now, Harness::Claude), SetupState::Installed);
     assert_eq!(state_of(&now, Harness::Pi), SetupState::Modified);
 
-    // Install all does the same, and says which ones stay the user's.
+    // Set up all does the same, and says which ones stay the user's.
     age();
     let done = install(&place.site(), &ALL, true, None).unwrap();
     let outcomes: Vec<_> = done.harnesses.iter().map(|row| row.outcome).collect();

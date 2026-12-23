@@ -53,6 +53,7 @@ impl RootView {
     /// Escape, the close button or the scrim: the page closes and focus returns to its invoker.
     fn close_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.skills.take() {
+            view.update(cx, |view, _| view.end_rereads());
             self.leave(view, cx);
             self.restore_invoker(window, cx);
             cx.notify();
@@ -124,7 +125,7 @@ impl RootView {
         }
     }
 
-    /// What the page asked for: a request to one environment, an "Install all", or the start confirmation of a stopped
+    /// What the page asked for: a request to one environment, a "Set up all", or the start confirmation of a stopped
     /// distro.
     fn skills_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
@@ -159,30 +160,28 @@ impl RootView {
         }
     }
 
-    /// The versions of environment `env` changed. An update asked for elsewhere is looked at until it ends.
+    /// The versions of environment `env` changed. An update asked for elsewhere is looked at until it ends or the page
+    /// closes; nothing else reads them on a timer.
     pub(super) fn versions_changed(&mut self, env: usize, cx: &mut Context<Self>) {
         self.show_versions(env, cx);
-        let elsewhere = self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.envs[env].versions.updates_elsewhere());
-        let Some(view) = self.skills.clone().filter(|_| elsewhere) else {
+        let (Some(view), Some(s)) = (self.skills.clone(), &self.session) else {
             return;
         };
-        let Some(id) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
-            return;
-        };
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(ELSEWHERE).await;
-            // The root may be gone, and the environment with it.
-            let _ = this.update(cx, |this, cx| {
-                if let Some(at) = this.env_at(&id)
-                    && let Some(s) = &mut this.session
-                {
-                    s.envs[at].read_versions();
-                    this.show_versions(at, cx);
-                }
-            });
+        let conn = &s.envs[env];
+        let task = conn.versions.updates_elsewhere().then(|| {
+            let id = conn.spec.id.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ELSEWHERE).await;
+                // The root may be gone, and the environment with it.
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(at) = this.env_at(&id)
+                        && let Some(s) = &mut this.session
+                    {
+                        s.envs[at].read_versions();
+                        this.show_versions(at, cx);
+                    }
+                });
+            })
         });
         view.update(cx, |view, _| view.reread(env, task));
     }
@@ -246,6 +245,11 @@ impl RootView {
         }
         cx.stop_propagation();
         true
+    }
+
+    /// Whether the open page reads versions again on its own ([`SkillsView::rereads`]), for tests.
+    pub fn follows_an_update(&self, cx: &gpui::App) -> bool {
+        self.skills.as_ref().is_some_and(|view| view.read(cx).rereads())
     }
 
     /// The open Agents page's model, for tests.

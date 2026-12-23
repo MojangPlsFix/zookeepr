@@ -1,5 +1,5 @@
 //! The agents' setup on the root (User decisions 2026-12-22): reading it when an environment connects, asking `Set up
-//! your agents?` once nothing else is open, the bar that offers what came later, and "Install all" with its summary.
+//! your agents?` once nothing else is open, the bar that offers what came later, and "Set up all" with its summary.
 //! What is offered and how the summary reads is decided in `vm/setup.rs`.
 
 use gpui::{
@@ -55,7 +55,7 @@ impl RootView {
         }
     }
 
-    /// `call` of environment `env` ended: the page and a running "Install all" follow.
+    /// `call` of environment `env` ended: the page and a running "Set up all" follow.
     pub(super) fn setup_answered(
         &mut self,
         env: usize,
@@ -125,7 +125,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// `agents.install_all`, the page's `Install all` and the question's: one at a time.
+    /// `agents.install_all`, the page's `Set up all` and the question's: one at a time.
     pub(super) fn run_setup(&mut self, plan: Plan, cx: &mut Context<Self>) {
         if self.setup_run.is_some() {
             return;
@@ -149,7 +149,7 @@ impl RootView {
         }
     }
 
-    /// A running "Install all" (`None`) or what an ended one did: on the open page, else in the notice bar.
+    /// A running "Set up all" (`None`) or what an ended one did: on the open page, else in the notice bar.
     fn show_run(&mut self, ended: Option<&Run>, cx: &mut Context<Self>) {
         if let Some(view) = self.skills.clone() {
             view.update(cx, |view, cx| {
@@ -168,7 +168,7 @@ impl RootView {
         });
     }
 
-    /// Whether an "Install all" runs.
+    /// Whether a "Set up all" runs.
     pub(super) fn setup_runs(&self) -> bool {
         self.setup_run.is_some()
     }
@@ -200,7 +200,7 @@ impl RootView {
         Some(ui_id(bar(window).child(line).children(actions), "term.setup").into_any_element())
     }
 
-    /// What is offered and whether an "Install all" runs, for tests and the e2e control channel.
+    /// What is offered and whether a "Set up all" runs, for tests and the e2e control channel.
     pub fn setup_offer(&self, cx: &gpui::App) -> Option<Offer> {
         setup::offer(&self.setup_envs(cx), NATIVE_ID)
     }

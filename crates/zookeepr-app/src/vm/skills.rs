@@ -4,14 +4,14 @@
 //! the one status of its setup (skill and session hook) and at most one action, as its core decided them. An alpha 2
 //! core knows only the skill: its section lists the two skill roots and says so. A stopped distro shows only the line
 //! `Start <distro> to set up its agents`, which opens the start confirmation: nothing is sent to it and no distro boots
-//! before that is confirmed (D37). `Install all` stands under the sections with what the last one did.
+//! before that is confirmed (D37). `Set up all` stands under the sections with what the last one did.
 //!
 //! Beside its name a row shows the harness's version and, where a newer one can be installed, `Update`, which is apart
-//! from the setup's action ([`HarnessVersions::shown`]); `Update all` stands beside `Install all`. While a harness is
+//! from the setup's action ([`HarnessVersions::shown`]); `Update all` stands beside `Set up all`. While a harness is
 //! updated, its row's other action waits.
 //!
 //! The keyboard visits every row (its action, then `Update` or `Copy`), every stopped-environment line, `Update all`
-//! and `Install all`, in that order, and wraps ([`Page::step`]).
+//! and `Set up all`, in that order, and wraps ([`Page::step`]).
 //!
 //! The model decides; `ui/skills.rs` paints it and `ui/root/skills.rs` sends what [`Page::activate`] asks for.
 
@@ -38,11 +38,11 @@ pub const NONE: &str = "No agents found here.";
 /// `copy.skills_statuses`, in [`SetupState`] order of declaration.
 pub fn status_label(state: SetupState) -> &'static str {
     match state {
-        SetupState::NotInstalled => "Not installed",
-        SetupState::Installed => "Installed",
-        SetupState::UpdateAvailable => "Update available",
-        SetupState::Modified => "Modified by you",
-        SetupState::Failed => "Failed",
+        SetupState::NotInstalled => "Not set up",
+        SetupState::Installed => "Set up",
+        SetupState::UpdateAvailable => "Setup outdated",
+        SetupState::Modified => "Edited by you",
+        SetupState::Failed => "Setup failed",
         SetupState::Unknown => "Unknown",
     }
 }
@@ -71,9 +71,18 @@ pub enum Action {
 impl Action {
     pub fn label(self) -> &'static str {
         match self {
-            Action::Install => "Install",
-            Action::Update => "Update",
+            Action::Install => "Set up",
+            Action::Update => "Update setup",
             Action::Remove => "Remove",
+        }
+    }
+
+    /// What a screen reader says of it on the row of `agent`; it starts with the label.
+    pub fn name(self, agent: &str) -> String {
+        match self {
+            Action::Install => format!("Set up {agent}"),
+            Action::Update => format!("Update setup of {agent}"),
+            Action::Remove => format!("Remove setup of {agent}"),
         }
     }
 
@@ -302,7 +311,7 @@ pub struct Page {
     focus: usize,
     /// The user moved the focus: until then it stays on the first stop, whichever section's answer arrives first.
     moved: bool,
-    /// What the last "Install all" did, or that one runs.
+    /// What the last "Set up all" did, or that one runs.
     summary: Option<String>,
     running: bool,
 }
@@ -354,12 +363,12 @@ impl Page {
             .collect()
     }
 
-    /// `copy.setup_summary` of the last "Install all" ([`crate::vm::setup::Run`]).
+    /// `copy.setup_summary` of the last "Set up all" ([`crate::vm::setup::Run`]).
     pub fn summary(&self) -> Option<&str> {
         self.summary.as_deref()
     }
 
-    /// Whether `Install all` has something to do now, or is at it; it is not shown otherwise.
+    /// Whether `Set up all` has something to do now, or is at it; it is not shown otherwise.
     pub fn offers_all(&self) -> bool {
         self.running
             || self.sections.iter().any(|section| match &section.body {
@@ -397,12 +406,12 @@ impl Page {
         });
     }
 
-    /// Whether an "Install all" runs.
+    /// Whether a "Set up all" runs.
     pub fn running(&self) -> bool {
         self.running
     }
 
-    /// An "Install all" started (`None`), or ended with this summary.
+    /// A "Set up all" started (`None`), or ended with this summary.
     pub fn ran(&mut self, summary: Option<String>) {
         self.keeping_focus(|page| {
             page.running = summary.is_none();
@@ -597,7 +606,7 @@ impl Page {
     }
 
     /// What activating `stop` asks for. An action sends once: its row is busy until the answer. Nothing for a
-    /// stop that is not there, a row without an action, a row already busy or being updated, or an "Install all" already
+    /// stop that is not there, a row without an action, a row already busy or being updated, or a "Set up all" already
     /// running.
     pub fn activate(&mut self, stop: &Stop) -> Option<Command> {
         match stop {
