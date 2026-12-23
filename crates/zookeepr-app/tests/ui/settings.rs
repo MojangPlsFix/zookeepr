@@ -194,6 +194,17 @@ fn ac_config_09_a_change_that_is_not_saved_says_why() {
             );
             assert_eq!(label(&mut d, FONT), "20 px");
             assert_eq!(label(&mut d, LOGIN), "On");
+
+            // The switch adds to the list as the file has it, not as the page last read it.
+            let arch = "settings.control:environments.hidden:wsl:Arch";
+            go_to(&mut d, arch);
+            config.put("[environments]\nhidden = [\"wsl:Other\"] # mine\n");
+            d.keys("enter");
+            assert_eq!(
+                config.text(),
+                "[environments]\nhidden = [\"wsl:Other\", \"wsl:Arch\"] # mine\n"
+            );
+            assert_eq!(label(&mut d, arch), "Hidden");
         },
     );
 }
@@ -321,6 +332,23 @@ fn ac_config_12_a_shortcut_is_recorded_without_running_anything() {
             d.keys("right enter");
             assert_eq!(config.text(), TEMPLATE);
             assert_eq!(label(&mut d, palette), "Ctrl+Shift+P");
+
+            // Another action got the chord in the file, which the app has not read since: refused, by a chord pressed and
+            // by a reset, and the page waits for another one.
+            let taken = "[keys]\n\"tab.new\" = \"Ctrl+Shift+J\"\n";
+            d.keys("enter");
+            config.put(taken);
+            d.keys("ctrl-shift-j");
+            assert!(d.capture().has_id(error));
+            assert_eq!(config.text(), taken);
+            d.keys("ctrl-shift-y");
+            assert_eq!(label(&mut d, palette), "Ctrl+Shift+Y");
+            let taken = "[keys]\n\"palette.open\" = \"Ctrl+Shift+Y\"\n\"tab.new\" = \"Ctrl+Shift+P\"\n";
+            config.put(taken);
+            d.click("settings.reset:keys.palette.open");
+            assert!(d.capture().has_id(error));
+            assert_eq!(config.text(), taken);
+            edit(&mut d, TEMPLATE);
 
             // Moving away ends it: the next chord is the app's again.
             d.keys("enter");

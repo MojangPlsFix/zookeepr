@@ -11,11 +11,11 @@ use super::RootView;
 use crate::ui::actions;
 use crate::ui::settings::{SettingsEvent, SettingsView};
 use crate::ui::window::AppConfig;
-use crate::vm::config::keys_path;
+use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::rail::wsl_env_id;
 use crate::vm::settings::shortcuts::Shortcuts;
-use crate::vm::settings::{Input, Page};
+use crate::vm::settings::{HIDDEN, Input, Page};
 
 /// The open page.
 pub(super) struct OpenSettings {
@@ -61,7 +61,14 @@ impl RootView {
                 SettingsEvent::Run(action) => {
                     this.run_action(action, window, cx);
                 }
-                SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
+                SettingsEvent::Set { path, value } => {
+                    let change = AppConfig::change(cx, path, |now| this.set_key(path, value.as_ref(), now));
+                    this.setting_changed(path, change, cx);
+                }
+                SettingsEvent::Show { id, shown } => {
+                    let change = AppConfig::change(cx, HIDDEN, |now| Ok(now.environments.show(id, *shown)));
+                    this.setting_changed(HIDDEN, change, cx);
+                }
             },
         )
         .detach();
@@ -117,27 +124,38 @@ impl RootView {
         }
     }
 
-    /// Writes the key at `path` and puts it in force like an edit by hand; the row says why when it cannot.
-    fn change_setting(&mut self, path: &str, value: Option<&Value>, cx: &mut Context<Self>) {
-        let clash = path.strip_prefix(&keys_path("")).filter(|_| value.is_none());
-        let clash = clash.and_then(|action| self.shortcuts(cx, |s| s.reset_clash(action)));
-        let result = match clash {
+    /// The key at `path` set to `value`, or reset, in the settings `now`.
+    fn set_key(&self, path: &str, value: Option<&Value>, now: &Config) -> Result<Edit, String> {
+        if let Some(value) = value {
+            return Ok(Edit::Set(value.clone()));
+        }
+        let action = path.strip_prefix(&keys_path(""));
+        match action.and_then(|action| self.shortcuts(now, |s| s.reset_clash(action))) {
             Some(clash) => Err(clash),
-            None => AppConfig::change(cx, path, value).map_err(|why| format!("Not saved: {why}")),
-        };
-        match result {
-            Ok(()) => self.push_settings(AppConfig::get(cx)),
-            Err(why) => {
-                if let Some(view) = self.settings().cloned() {
-                    view.update(cx, |view, cx| view.refuse(path, format!("{why}."), cx));
-                }
-            }
+            None => Ok(Edit::Reset),
         }
     }
 
-    fn shortcuts<R>(&self, cx: &gpui::App, ask: impl FnOnce(&Shortcuts<'_>) -> R) -> R {
+    /// After a change of the key at `path`: the cores follow the settings now in force, which an edit from outside may
+    /// have changed though the page's was not made; the row says why it was not.
+    fn setting_changed(&mut self, path: &str, change: (bool, Result<(), ChangeError>), cx: &mut Context<Self>) {
+        let (applied, result) = change;
+        if applied {
+            self.push_settings(AppConfig::get(cx));
+        }
+        let why = match result {
+            Ok(()) => return,
+            Err(ChangeError::Refused(why)) => format!("{why}."),
+            Err(ChangeError::NotSaved(why)) => format!("Not saved: {why}."),
+        };
+        if let Some(view) = self.settings().cloned() {
+            view.update(cx, |view, cx| view.refuse(path, why, cx));
+        }
+    }
+
+    fn shortcuts<R>(&self, config: &Config, ask: impl FnOnce(&Shortcuts<'_>) -> R) -> R {
         ask(&Shortcuts {
-            keys: &AppConfig::get(cx).config().keys,
+            keys: &config.keys,
             layout: self.keymap.layout(),
             actions: &action_titles(),
         })
@@ -161,15 +179,16 @@ impl RootView {
             view.update(cx, |view, cx| view.stop_recording(cx));
             return true;
         }
-        match self.shortcuts(cx, |s| s.pressed(action, chord)) {
-            Ok(text) => {
-                view.update(cx, |view, cx| view.stop_recording(cx));
-                if let Some(text) = text {
-                    self.change_setting(&keys_path(action), Some(&Value::String(text)), cx);
-                }
-            }
-            Err(why) => view.update(cx, |view, cx| view.refuse(&keys_path(action), format!("{why}."), cx)),
+        let path = keys_path(action);
+        let change = AppConfig::change(cx, &path, |now| {
+            let text = self.shortcuts(now, |s| s.pressed(action, chord))?;
+            Ok(text.map_or(Edit::Keep, |text| Edit::Set(Value::String(text))))
+        });
+        // A chord that cannot be this shortcut leaves the page waiting for another.
+        if !matches!(change.1, Err(ChangeError::Refused(_))) {
+            view.update(cx, |view, cx| view.stop_recording(cx));
         }
+        self.setting_changed(&path, change, cx);
         true
     }
 }

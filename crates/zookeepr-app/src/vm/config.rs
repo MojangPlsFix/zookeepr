@@ -22,9 +22,10 @@ mod load;
 mod notice;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
-pub use edit::{EditError, Key, change};
+pub use edit::{Edit, EditError, Key, change};
 pub use load::{
-    ConfigFs, ConfigLoader, ConfigPaths, FileStamp, Reload, Stamp, StdFs, Trigger, should_reload, watched_dirs,
+    ChangeError, ConfigFs, ConfigLoader, ConfigPaths, FileStamp, Reload, Stamp, StdFs, Trigger, should_reload,
+    watched_dirs,
 };
 pub use notice::Notice;
 
@@ -205,6 +206,30 @@ impl Environments {
             Some(distro) => wsl_id::is_hidden(distro, &self.hidden),
             None => self.hidden.iter().any(|h| h == env_id),
         }
+    }
+
+    /// What showing or hiding the environment makes of `hidden`: shown, every way it is listed goes; one is enough to
+    /// hide it.
+    pub fn show(&self, env_id: &str, shown: bool) -> Edit {
+        let listed = self.hidden.iter().any(|other| same_env(other, env_id));
+        if listed != shown {
+            return Edit::Keep;
+        }
+        let mut hidden = self.hidden.clone();
+        if shown {
+            hidden.retain(|other| !same_env(other, env_id));
+        } else {
+            hidden.push(env_id.to_owned());
+        }
+        Edit::Set(hidden.into())
+    }
+}
+
+/// Whether two environment ids name the same one: distros by [`wsl_id::same_name`].
+pub fn same_env(a: &str, b: &str) -> bool {
+    match (wsl_id::distro_of(a), wsl_id::distro_of(b)) {
+        (Some(a), Some(b)) => wsl_id::same_name(a, b),
+        _ => a == b,
     }
 }
 

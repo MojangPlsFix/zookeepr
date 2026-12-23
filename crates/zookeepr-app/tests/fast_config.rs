@@ -49,6 +49,9 @@ struct FsState {
     /// What others write, one edit each time the app is about to write.
     others: Vec<String>,
     refuse_write: bool,
+    /// What another program writes right before the app's step (a call, or the look inside `replace`) of this number.
+    racing: Option<(usize, String)>,
+    steps: usize,
 }
 
 #[derive(Clone, Default)]
@@ -74,6 +77,14 @@ impl FakeFs {
     fn creates(&self) -> usize {
         self.0.borrow().creates
     }
+    fn step(&self, path: &Path) {
+        let mut st = self.0.borrow_mut();
+        st.steps += 1;
+        let now = st.steps;
+        if let Some((_, text)) = st.racing.take_if(|(step, _)| *step == now) {
+            st.files.insert(path.to_path_buf(), (at(100), text));
+        }
+    }
     fn text(&self, path: &Path) -> Option<String> {
         self.0.borrow().files.get(path).map(|(_, t)| t.clone())
     }
@@ -81,6 +92,7 @@ impl FakeFs {
 
 impl ConfigFs for FakeFs {
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
+        self.step(path);
         let st = self.0.borrow();
         if st.mtime_error {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "stat denied"));
@@ -92,6 +104,7 @@ impl ConfigFs for FakeFs {
         }))
     }
     fn read(&self, path: &Path) -> io::Result<Option<String>> {
+        self.step(path);
         let mut st = self.0.borrow_mut();
         st.reads += 1;
         if st.read_error {
@@ -100,6 +113,7 @@ impl ConfigFs for FakeFs {
         Ok(st.files.get(path).map(|(_, t)| t.clone()))
     }
     fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
+        self.step(path);
         let mut st = self.0.borrow_mut();
         st.creates += 1;
         if st.create_error {

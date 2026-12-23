@@ -45,7 +45,8 @@ use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
 use crate::vm::close::TrayHost;
 use crate::vm::config::{
-    Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Problem, Reload, Section, Stamp, StdFs, Trigger,
+    ChangeError, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Edit, Problem, Reload, Section,
+    Stamp, StdFs, Trigger,
 };
 use crate::vm::dev_mark::DevMark;
 use crate::vm::distro_list::{Changes, DistroList, Registered};
@@ -490,17 +491,21 @@ impl AppConfig {
     }
 
     /// The settings page's change of the key at `path` ([`ConfigLoader::change`]), in force at once like an edit by
-    /// hand: the caller then pushes `core.settings`. The error says why the file was not written.
-    pub fn change(cx: &mut App, path: &str, value: Option<&toml::Value>) -> Result<(), String> {
+    /// hand. True when new settings are in force, as from [`AppConfig::reload`]: also when nothing was written, since
+    /// what stopped it may be an edit from outside.
+    pub fn change(
+        cx: &mut App,
+        path: &str,
+        edit: impl Fn(&Config) -> Result<Edit, String>,
+    ) -> (bool, Result<(), ChangeError>) {
         let config = cx.global_mut::<AppConfig>();
-        let result = config.loader.change(path, value);
-        // Not written: what stopped it may be an edit from outside, which the page then shows.
-        config.check(if result.is_ok() {
+        let result = config.loader.change(path, edit);
+        let applied = config.check(if result == Ok(true) {
             Trigger::Action
         } else {
             Trigger::Focus
         });
-        result
+        (applied, result.map(|_| ()))
     }
 
     /// The file as last read, for the settings page.

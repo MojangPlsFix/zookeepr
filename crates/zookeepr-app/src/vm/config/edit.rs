@@ -25,6 +25,16 @@ pub enum EditError {
     ByHand,
 }
 
+/// What becomes of a key.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    /// It is as wanted already.
+    Keep,
+    Set(Value),
+    /// Back to its default.
+    Reset,
+}
+
 /// A key: `name` in the table at the dotted path `table`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key<'a> {
@@ -147,7 +157,7 @@ impl<'t> File<'t> {
         match self.place(key.table)? {
             Place::Section(table) => {
                 if let Some(old) = table.get(key.name) {
-                    return self.replace_value(old.as_value()?, value);
+                    return self.replace_value(old.as_value()?, key, value);
                 }
                 let body = self.body(table)?;
                 if let Some(line) = self.template_line(table, key, &body) {
@@ -161,7 +171,7 @@ impl<'t> File<'t> {
             }
             Place::Dotted(table) => {
                 if let Some(old) = table.get(key.name) {
-                    return self.replace_value(old.as_value()?, value);
+                    return self.replace_value(old.as_value()?, key, value);
                 }
                 let (sibling, end) = entries(table).max_by_key(|(_, value)| value.end)?;
                 let prefix = &self.text[self.line_start(sibling.start)..sibling.start];
@@ -169,7 +179,7 @@ impl<'t> File<'t> {
             }
             Place::Inline(table) => {
                 if let Some(old) = table.get(key.name) {
-                    return self.replace_value(old, value);
+                    return self.replace_value(old, key, value);
                 }
                 let items: Vec<Range<usize>> = table.iter().filter_map(|(_, v)| v.span()).collect();
                 self.add_item(table.span()?, &items, &format!(" {entry} "), &entry)
@@ -222,34 +232,56 @@ impl<'t> File<'t> {
         Some(self.splice(start..comment, ""))
     }
 
-    /// `value` in the place of `old`. A list keeps the comments between its items: only what is new or gone changes.
-    fn replace_value(&self, old: &Node, value: &Value) -> Option<String> {
+    /// `value` in the place of `old`, the value of `key`. A list keeps the comments between its items: only what is new
+    /// or gone changes.
+    fn replace_value(&self, old: &Node, key: Key<'_>, value: &Value) -> Option<String> {
         if let (Some(old), Value::Array(new)) = (old.as_array(), value)
             && let Some(ids) = strings(old)
         {
-            return self.replace_items(old, &ids, new);
+            return self.replace_items(old, &ids, key, new);
         }
         Some(self.splice(old.span()?, &value.to_string()))
     }
 
-    fn replace_items(&self, old: &Array, ids: &[&str], new: &[Value]) -> Option<String> {
+    fn replace_items(&self, old: &Array, ids: &[&str], key: Key<'_>, new: &[Value]) -> Option<String> {
         let items: Vec<Range<usize>> = old.iter().filter_map(Node::span).collect();
+        let anew = || Value::Array(new.to_vec());
         let gone = ids.iter().position(|id| !new.iter().any(|v| v.as_str() == Some(id)));
         let added = new.iter().find(|v| v.as_str().is_some_and(|v| !ids.contains(&v)));
         match (gone, added) {
-            (Some(at), None) if new.len() + 1 == ids.len() => Some(self.splice(self.item_cut(&items, at), "")),
+            // One gone at a time, then the rest over the text without it.
+            (Some(at), _) => change(&self.splice(self.item_cut(&items, at), ""), key, Some(&anew())).ok(),
+            (None, None) if new.iter().map(Value::as_str).eq(ids.iter().copied().map(Some)) => {
+                Some(self.text.to_owned())
+            }
             (None, Some(id)) if new.len() == ids.len() + 1 => {
                 self.add_item(old.span()?, &items, &id.to_string(), &id.to_string())
             }
-            // More than one item changed; the page changes one at a time.
-            _ => Some(self.splice(old.span()?, &Value::Array(new.to_vec()).to_string())),
+            // More than one is new; the page adds one at a time.
+            _ => Some(self.splice(old.span()?, &anew().to_string())),
         }
     }
 
-    /// `item` behind the last of `items` between the brackets at `span`; `only` between them when there is none.
+    /// `item` behind the last of `items` between the brackets at `span`; when there is none, `only` between them, or
+    /// `item` on a line of its own above the closing one, below the comments.
     fn add_item(&self, span: Range<usize>, items: &[Range<usize>], only: &str, item: &str) -> Option<String> {
         let Some(last) = items.iter().max_by_key(|item| item.end) else {
-            return Some(self.splice(span.start + 1..span.end - 1, only));
+            let (start, end) = (span.start + 1, span.end - 1);
+            let Some(above) = self.text[start..end]
+                .rfind('\n')
+                .map(|nl| &self.text[start..start + nl])
+            else {
+                return Some(self.splice(start..end, only));
+            };
+            let blank = |line: &str| line[..line.len() - line.trim_start().len()].to_owned();
+            // As the comment above it, or deeper than the line that opened the brackets.
+            let comment = above.lines().skip(1).filter(|line| !line.trim().is_empty()).last();
+            let indent = comment.map_or_else(
+                || format!("{}  ", blank(&self.text[self.line_start(start)..start])),
+                blank,
+            );
+            let at = self.line_start(end);
+            return Some(self.splice(at..at, &format!("{indent}{item},{}", self.newline)));
         };
         if !self.alone(last) {
             return Some(self.splice(last.end..last.end, &format!(", {item}")));
