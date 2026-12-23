@@ -176,7 +176,7 @@ fn ac_panel_55_a_row_says_why_it_was_not_updated() {
                 &mut t,
                 "native",
                 "claude",
-                json!({"outcome": "failed", "error": error, "log": ["no space left"]}),
+                json!({"outcome": "failed", "to": "2.1.356", "error": error, "log": ["no space left"]}),
             );
             let failed = "Not updated: The updater of Claude Code ended with exit code 1.";
             assert!(says(&mut t, failed));
