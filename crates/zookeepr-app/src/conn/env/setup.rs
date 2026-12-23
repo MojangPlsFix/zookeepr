@@ -109,7 +109,7 @@ impl EnvConn {
             .map_err(|err| format!("the core's answer cannot be read: {err}"))
         });
         match &result {
-            Ok(status) if self.sets_up() => {
+            Ok(status) => {
                 let mut status = status.clone();
                 // An answer still on its way was sent after this was asked: the core did not know it yet.
                 if self

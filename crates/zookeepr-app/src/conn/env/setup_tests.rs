@@ -107,7 +107,7 @@ fn a_core_that_cannot_tell_its_setup_is_known_to() {
     assert!(c.request_setup(SetupCall::Install(None)));
     c.on_item(link, refused(last_request(&rx).id, "disk full"), 5);
     assert_eq!(c.setup(), Known::Nothing);
-    let mut read = |c: &mut EnvConn, answer: fn(u64) -> Item| {
+    let read = |c: &mut EnvConn, answer: fn(u64) -> Item| {
         assert!(c.request_setup(SetupCall::Status));
         c.on_item(link, answer(last_request(&rx).id), 5);
     };
