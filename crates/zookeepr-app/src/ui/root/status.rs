@@ -10,7 +10,6 @@ use zookeepr_proto::msg::TerminalInfo;
 use super::RootView;
 use super::batch::Changes;
 use crate::ui::status::Spinner;
-use crate::vm::conn_state::Phase;
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume;
 use crate::vm::status::{self as status_vm, TreeStatus};
@@ -92,8 +91,8 @@ impl RootView {
         }
     }
 
-    /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped
-    /// one shows none, so the title is their sum.
+    /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped one, or
+    /// one that has not listed its terminals yet, shows none, so the title is their sum.
     pub(super) fn blocked_per_env(&self) -> BTreeMap<String, u32> {
         self.count_per_env(|statuses| status_vm::blocked_count(statuses))
     }
@@ -112,10 +111,7 @@ impl RootView {
             .map(|e| {
                 (
                     e.spec.id.clone(),
-                    status_vm::badge_count(
-                        e.state.phase() == Phase::Connected,
-                        count(&mut e.terminals.iter().map(tab_status)),
-                    ),
+                    status_vm::badge_count(e.terminals_live(), count(&mut e.terminals.iter().map(tab_status))),
                 )
             })
             .filter(|(_, n)| *n > 0)
@@ -127,7 +123,7 @@ impl RootView {
         self.session.as_ref().map_or(0, |s| {
             status_vm::title_count(s.envs.iter().map(|e| {
                 (
-                    e.state.phase() == Phase::Connected,
+                    e.terminals_live(),
                     status_vm::blocked_count(e.terminals.iter().map(tab_status)),
                 )
             }))

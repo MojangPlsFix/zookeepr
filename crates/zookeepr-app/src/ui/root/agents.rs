@@ -115,7 +115,7 @@ impl RootView {
             .iter()
             .filter_map(|b| {
                 let i = s.envs.iter().position(|e| e.spec.id == b.id)?;
-                let stale = s.stale[i] || b.state != EnvState::Connected;
+                let stale = !s.envs[i].terminals_live() || b.state != EnvState::Connected;
                 Some((i, env_label(&b.id, &s.envs[i].spec.name), stale))
             })
             .collect();
@@ -282,13 +282,13 @@ impl RootView {
     /// The jump waiting for `env` is made once its place is listed.
     pub(super) fn finish_jump(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
-        // The snapshot's lists are not the core's: only the connected environment's lists count.
+        // The snapshot's lists are not the core's: only the connected environment's lists count, each once it came.
         if env != s.selected || s.stale[env] {
             return;
         }
         let conn = s.env();
         let target = self.lists.jump.due(&conn.spec.id, |t| {
-            listed(t, &conn.terminals, conn.projects(), conn.worktrees())
+            (t.tab.is_none() || conn.terminals_live()) && listed(t, &conn.terminals, conn.projects(), conn.worktrees())
         });
         if let Some(target) = target {
             self.show_session(&target, window, cx);

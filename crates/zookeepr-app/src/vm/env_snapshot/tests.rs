@@ -641,6 +641,87 @@ fn a_change_of_the_tabs_moves_the_live_agent_flag() {
 }
 
 /// The caller may write on another thread and quit meanwhile: every snapshot's last write is among those it runs then.
+/// A renamed distro keeps its registration and so its file: the new entry goes on with what the old one still had to
+/// write, through the same writer, whether that write waits, is given out, or has failed.
+#[test]
+fn a_rename_takes_over_the_file_with_all_that_is_not_written_yet() {
+    let titled = |title: &str| TerminalInfo {
+        title: title.into(),
+        ..tab("t_00000001")
+    };
+    let file = ubuntu("Ubuntu").relative().expect("file");
+    let file = file.to_str().expect("utf-8");
+    let (p, w, _) = lists();
+    for case in ["dirty", "given out", "failed"] {
+        let fs = Fs::default();
+        let mut s = Snapshots::default();
+        s.open(&ui(&fs), ubuntu("Ubuntu"), NOW);
+        s.update("wsl:Ubuntu", &p, &w, &[titled("old")], 0);
+        assert!(s.flush(1).is_empty());
+        s.update_tabs("wsl:Ubuntu", &[titled("new")], 0);
+        let mut before = Writes::default();
+        if case != "dirty" {
+            before = s.changed(2);
+        }
+        if case == "failed" {
+            fs.0.fail_at.set(Some(FaultPoint::AfterTmp));
+            assert_eq!(std::mem::take(&mut before).run().len(), 1);
+            fs.revive();
+        }
+
+        let opened = s.open(&ui(&fs), ubuntu("Ubuntu-Work"), NOW);
+        let cached = opened.cached.expect("the distro's own state");
+        assert_eq!(
+            (cached.tabs[0].title.as_str(), cached.projects.len()),
+            ("new", 2),
+            "{case}"
+        );
+        let after = s.changed(3);
+        fs.take_ops();
+        assert!(after.run().is_empty() && before.run().is_empty(), "{case}");
+        assert_eq!(writes(&fs), 1, "{case}: one writer, and the newest once");
+        let doc = saved(&fs, file).content;
+        assert_eq!(
+            (doc.name.as_str(), doc.tabs[0].title.as_str()),
+            ("Ubuntu-Work", "new"),
+            "{case}"
+        );
+
+        assert_eq!(
+            s.update_tabs("wsl:Ubuntu", &[titled("late")], 0),
+            None,
+            "{case}: retired"
+        );
+        assert!(s.changed(4).is_empty(), "{case}");
+    }
+}
+
+/// Two distros that swap their names: each registration's file keeps its own tabs.
+#[test]
+fn swapped_names_keep_each_registrations_state() {
+    let other = |name: &str| EnvKey {
+        guid: Some("{BBBB0000-1111-2222-3333-444455556666}".into()),
+        ..ubuntu(name)
+    };
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), ubuntu("A"), NOW);
+    s.open(&ui(&fs), other("B"), NOW);
+    s.update_tabs("wsl:A", &[tab("t_0000000a")], 0);
+    s.update_tabs("wsl:B", &[tab("t_0000000b")], 0);
+    for (key, id) in [(other("A"), "t_0000000b"), (ubuntu("B"), "t_0000000a")] {
+        let cached = s.open(&ui(&fs), key, NOW).cached.expect("its own state");
+        assert_eq!(cached.tabs[0].id.as_str(), id);
+    }
+    fs.take_ops();
+    assert!(s.flush(1).is_empty());
+    assert_eq!(writes(&fs), 2);
+    for (key, id) in [(other("A"), "t_0000000b"), (ubuntu("B"), "t_0000000a")] {
+        let doc = saved(&fs, key.relative().expect("file").to_str().expect("utf-8")).content;
+        assert_eq!((&doc.env, doc.tabs[0].id.as_str()), (&key.id, id));
+    }
+}
+
 #[test]
 fn the_changed_snapshots_are_given_out_once_and_a_failed_one_again() {
     let fs = Fs::default();

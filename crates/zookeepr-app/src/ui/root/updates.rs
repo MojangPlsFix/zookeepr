@@ -222,7 +222,7 @@ impl RootView {
                 let installed = *updates.vm.stage() == crate::vm::update::Stage::Installing;
                 if updates.vm.stepped(done) {
                     if installed {
-                        self.flush();
+                        self.flush(cx);
                         cx.emit(RootEvent::Quit);
                         return;
                     }

@@ -313,7 +313,8 @@ struct Session {
     pending: PendingTabs,
     /// The environments' `envs/*.json` (M2.D2); `None` where nothing is persisted.
     snapshots: Option<crate::vm::env_snapshot::Snapshots>,
-    /// Per environment: its lists come from its snapshot, not (yet) from its core.
+    /// Per environment: its projects and worktrees come from its snapshot, not (yet) from its core. Its terminals come in a
+    /// list of their own ([`EnvConn::terminals_live`]).
     stale: Vec<bool>,
     /// The armed debounced snapshot write.
     snapshot_task: Option<Task<()>>,

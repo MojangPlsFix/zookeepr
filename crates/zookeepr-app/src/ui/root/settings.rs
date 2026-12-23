@@ -91,7 +91,7 @@ impl RootView {
         if let Some((path, value)) = typed {
             self.change_setting(&path, value.as_ref(), cx);
         }
-        self.flush();
+        self.flush(cx);
     }
 
     /// Escape, the close button or the gear again: the focus returns to where the page was opened from.
