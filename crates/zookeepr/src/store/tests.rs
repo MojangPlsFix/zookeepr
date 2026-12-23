@@ -622,6 +622,40 @@ fn version_envelope() {
 
 // ---- AC-PERSIST-16 ----
 
+/// A state whose changes wait, with its writer.
+struct Waiting {
+    writer: std::sync::Arc<Writer>,
+    state: std::cell::RefCell<Vec<u8>>,
+}
+
+impl Waiting {
+    fn new(e: Env) -> Waiting {
+        Waiting {
+            writer: Writer::new(e, file()),
+            state: std::cell::RefCell::default(),
+        }
+    }
+
+    fn change(&self, bytes: Vec<u8>) {
+        *self.state.borrow_mut() = bytes;
+        self.writer.expect_within(DEBOUNCE_MS);
+    }
+
+    /// The timer; `None` when nothing was due.
+    fn fire(&self) -> Option<Result<(), PublishError>> {
+        let due = self.writer.take_due(|| Ok(self.state.borrow().clone()))?;
+        Some(due.and_then(Due::publish))
+    }
+
+    fn poll(&self) -> bool {
+        self.fire().is_some_and(|written| written.is_ok())
+    }
+
+    fn flush(&self) -> Result<(), PublishError> {
+        self.writer.flush(|| Ok(self.state.borrow().clone()))
+    }
+}
+
 fn publications(fs: &MemFs) -> usize {
     fs.log()
         .iter()
@@ -633,10 +667,10 @@ fn publications(fs: &MemFs) -> usize {
 fn cosmetic_debounce_300_500ms() {
     let (fs, clock, e) = setup();
     fs.put(&file(), &bytes(&["old"]));
-    let w = Writer::new(e, file());
+    let w = Waiting::new(e);
     // Ten title changes within 100 ms: nothing is written synchronously.
     for i in 0..10 {
-        w.schedule(bytes(&[&format!("title-{i}")]));
+        w.change(bytes(&[&format!("title-{i}")]));
         assert!(fs.log().is_empty(), "a cosmetic change published synchronously");
         assert!(!w.poll());
         clock.advance_ms(10);
@@ -659,7 +693,7 @@ fn cosmetic_debounce_300_500ms() {
         assert!(!w.poll());
     }
     assert_eq!(publications(&fs), 1);
-    assert_eq!(w.wait_ms(), None);
+    assert_eq!(w.writer.wait_ms(), None);
 }
 
 #[test]
@@ -667,14 +701,14 @@ fn crash_staleness_le_500ms() {
     for second_change_at in [None, Some(450u64)] {
         let (fs, clock, e) = setup();
         fs.put(&file(), &bytes(&["old"]));
-        let w = Writer::new(e.clone(), file());
-        w.schedule(bytes(&["first"]));
+        let w = Waiting::new(e.clone());
+        w.change(bytes(&["first"]));
         let mut latest = "first";
         // Virtual time advances 1 ms per step; the daemon is killed at t=1000.
         for t in 1..=1000u64 {
             clock.advance_ms(1);
             if Some(t) == second_change_at {
-                w.schedule(bytes(&["second"]));
+                w.change(bytes(&["second"]));
                 latest = "second";
             }
             w.poll();
@@ -691,8 +725,8 @@ fn crash_staleness_le_500ms() {
     // And a change younger than the window is exactly what a kill may lose.
     let (fs, clock, e) = setup();
     fs.put(&file(), &bytes(&["old"]));
-    let w = Writer::new(e.clone(), file());
-    w.schedule(bytes(&["young"]));
+    let w = Waiting::new(e.clone());
+    w.change(bytes(&["young"]));
     clock.advance_ms(DEBOUNCE_MS - 1);
     assert!(!w.poll());
     fs.reboot();

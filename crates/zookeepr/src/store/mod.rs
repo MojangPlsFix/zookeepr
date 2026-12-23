@@ -23,7 +23,7 @@ pub use load::{LoadError, LoadReport, Loaded, Source, load, quarantine};
 pub use publish::{PublishError, Stage, publish};
 pub(crate) use sys::rename_over;
 pub use sys::{RealFs, SystemClock};
-pub use writer::Writer;
+pub use writer::{Due, Writer};
 pub use zookeepr_proto::statefile::{
     Kind, Migration, Parsed, Plan, Schema, bak_path, decide, has_envelope, migrate, parse, parse_unversioned,
     quarantine_name, tmp_path, to_bytes, version_of,

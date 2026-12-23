@@ -446,7 +446,6 @@ struct RealDrain<'a> {
     kind: StopKind,
     /// Taken back from the server once admission is closed.
     service: Option<Projects>,
-    core_writer: Arc<Writer>,
     core_file: Arc<CoreFile>,
     holders: Arc<Holders>,
     /// The terminals the holders keep running after the handover.
@@ -491,9 +490,9 @@ impl Drain for RealDrain<'_> {
 
     fn flush(&mut self) -> Result<(), String> {
         if let Some(service) = &mut self.service {
-            service.close().map_err(|err| err.to_string())?;
+            service.flush().map_err(|err| err.to_string())?;
         }
-        self.core_writer.flush().map_err(|err| err.to_string())
+        Ok(())
     }
 
     fn mark_clean(&mut self) -> Result<(), String> {
@@ -654,12 +653,11 @@ fn serve() -> i32 {
     let core_file = io
         .core_file
         .take()
-        .unwrap_or_else(|| Arc::new(CoreFile::new(started.core, Arc::clone(&core_writer))));
+        .unwrap_or_else(|| Arc::new(CoreFile::new(started.core, core_writer)));
     let mut drain = RealDrain {
         server: &server,
         kind,
         service: None,
-        core_writer,
         core_file,
         holders: Arc::clone(&io.holders),
         handed: HashSet::new(),

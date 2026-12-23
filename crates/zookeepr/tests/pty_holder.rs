@@ -379,7 +379,15 @@ fn flooded(inst: &Instance, cwd: &str) -> (Vec<String>, String) {
 #[track_caller]
 fn assert_flooded(inst: &Instance, floods: &[String], printed: &[u64], ticker_t: &str) {
     for (t, printed) in floods.iter().zip(printed) {
-        assert_consecutive(&wait_ticks(inst, t, printed + 5000));
+        let screen = wait_ticks(inst, t, printed + 5000);
+        let all = ticks(&screen);
+        let (last, whole) = all.split_last().unwrap();
+        for pair in whole.windows(2) {
+            assert_eq!(pair[1], pair[0] + 1, "a gap or a repeat in the output: {whole:?}");
+        }
+        // The line it is printing just now may stop inside its number.
+        let next = (whole.last().unwrap() + 1).to_string();
+        assert!(next.starts_with(&last.to_string()), "{last} instead of {next}");
     }
     let last = *ticks(&text(inst, ticker_t)).last().unwrap();
     let screen = wait_ticks(inst, ticker_t, last + 3);
@@ -388,7 +396,8 @@ fn assert_flooded(inst: &Instance, floods: &[String], printed: &[u64], ticker_t:
 }
 
 fn last_ticks(inst: &Instance, floods: &[String]) -> Vec<u64> {
-    let last = |t: &String| *ticks(&text(inst, t)).last().unwrap();
+    // The last whole line: the one after it may stop inside its number.
+    let last = |t: &String| ticks(&text(inst, t)).into_iter().rev().nth(1).unwrap();
     floods.iter().map(last).collect()
 }
 
