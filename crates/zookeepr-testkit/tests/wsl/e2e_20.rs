@@ -238,7 +238,7 @@ zk_journey! {
             app.relaunch();
             connected(&mut app);
             select_env(&mut app, &distro.env_id());
-            let id = format!("term.banner.action:{}", copy("restart_core_action").replace("{n}", "1"));
+            let id = format!("term.banner.action:{}", copy("restart_core_action_one"));
             let state = until(&mut app, "the update banner", |s| shows(s, &id).then(|| s.clone()));
             assert_eq!(state["core_pid"], old, "the busy old core is kept: {state:#}");
             assert!(shows(&state, "term.banner:update"), "{state:#}");

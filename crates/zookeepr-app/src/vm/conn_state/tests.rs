@@ -197,6 +197,12 @@ fn degraded_and_refused_banners() {
         banner.actions(),
         vec!["Restart core (4 terminals keep running)".to_owned()]
     );
+    c.refused(1);
+    assert_eq!(
+        c.banner(0, "Ubuntu").expect("update banner").actions(),
+        ["Restart core (1 terminal keeps running)"]
+    );
+    assert_eq!(restart_core_ends_action(1), "Restart core (ends 1 terminal)");
 }
 
 /// DECISIONS "PTY holder now" (amended 2026-12-19): a core that does not advertise `pty_holder` (older than the

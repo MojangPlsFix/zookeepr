@@ -745,6 +745,9 @@ fn ac_tray_19_windows_toast_route_iconuri_then_override() {
     assert!(!icon_uri_verified(Some(icon), icon, false));
     assert!(!icon_uri_verified(Some(r"C:\other.png"), icon, true));
     assert!(!icon_uri_verified(None, icon, true));
+    // The installed app always registers its icon; an instance with its own home only where there is none.
+    assert!(registers_aumid(false, Some(r"C:\other.png")) && registers_aumid(false, None));
+    assert!(!registers_aumid(true, Some(r"C:\other.png")) && registers_aumid(true, None));
     assert_eq!(windows_route(true), Route::AumidIconUri);
     assert_eq!(windows_route(false), Route::AppLogoOverride);
     let names = [Route::AumidIconUri, Route::AppLogoOverride, Route::FdoAppIcon].map(Route::name);

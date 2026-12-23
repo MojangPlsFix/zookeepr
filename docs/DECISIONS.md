@@ -1448,3 +1448,7 @@ job blocks the release.
   name the distro.
 - **`print_stderr` and `print_stdout` of clippy** keep the app from printing instead of logging; a rule of our own in
   `ci/test-policy.py` would say the same.
+- **A dev build or a test leaves the installed app's notification entry alone** (agent, 2026-12-23; amends D28a). The
+  Windows registration of the AppUserModelID is one per user, and every instance wrote its own icon path there; a deleted
+  test home left the installed app's notifications without an icon. An instance with its own `ZOOKEEPR_HOME` now writes it
+  only where none is, and sends its icon with each notification.

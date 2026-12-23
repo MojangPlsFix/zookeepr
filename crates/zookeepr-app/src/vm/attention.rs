@@ -127,6 +127,12 @@ pub const fn windows_route(icon_uri_verified: bool) -> Route {
     }
 }
 
+/// Whether this instance registers the AUMID, whose `IconUri` reads `read` now. The key is the user's, one for every
+/// instance: one with its own `ZOOKEEPR_HOME` (a dev build, a test) leaves what the installed app wrote there.
+pub fn registers_aumid(own_home: bool, read: Option<&str>) -> bool {
+    !own_home || read.is_none()
+}
+
 /// Whether the AUMID's `IconUri` is the Huddle image: the value read back (`read`) is `icon`, which exists.
 pub fn icon_uri_verified(read: Option<&str>, icon: &str, exists: bool) -> bool {
     exists && read == Some(icon)
