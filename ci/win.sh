@@ -32,7 +32,9 @@ bare_wsl=$(wslpath -u "$WIN_BARE")
 win_path='%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\Microsoft\WinGet\Links;%ProgramFiles%\Git\bin;%ProgramFiles%\Git\usr\bin'
 
 # cmd ARGS…: run a Windows command line through cmd.exe, output with CRs stripped.
-cmd() { (cd /mnt/c && "$WIN_CMD" /d /c "set PATH=$win_path;%PATH%&& $*" 2>&1) | tr -d '\r'; }
+# Without the PSModulePath of a PowerShell 7 that started this terminal's app: Windows PowerShell finds none of its own
+# modules behind it (Get-FileHash, Pester).
+cmd() { (cd /mnt/c && "$WIN_CMD" /d /c "set PATH=$win_path;%PATH%&& set PSModulePath=&& $*" 2>&1) | tr -d '\r'; }
 
 # ps SCRIPT: run PowerShell source through -EncodedCommand (no quoting trouble across the WSL boundary).
 ps() {

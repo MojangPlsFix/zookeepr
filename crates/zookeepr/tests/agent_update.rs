@@ -312,7 +312,9 @@ fn a_running_agent_keeps_its_harness_from_being_updated() {
     let cwd = inst.path("src/w").to_string_lossy().into_owned();
     let shell = ok(&inst, &["terminal", "new", "--cwd", &cwd]);
     let shell = shell["id"].as_str().unwrap().to_owned();
-    ok(&inst, &["terminal", "send", &shell, KEY]);
+    // By its path: the rig's programs are on the login shell's PATH, and Windows has no login shell.
+    let program = inst.fake().exe(KEY);
+    ok(&inst, &["terminal", "send", &shell, program.to_str().unwrap()]);
     let row = wait_for("both agents", PATIENCE, || {
         let row = version_row(&inst, KEY);
         (row["running"].as_array().is_some_and(|running| running.len() == 2)).then_some(row)
