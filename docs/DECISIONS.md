@@ -1533,7 +1533,7 @@ that has the mouse, and a link whose text shows another address tells its target
   address with a quote, a backslash, white space or a hidden character; one over 4096 bytes. The browser gets the address
   as one argument through the way the error page's report opens, never through a shell.
 - **Rows a program broke by itself are not joined** (agent, 2026-12-23), only soft-wrapped ones: joining by guess could open
-  an address nobody wrote. Agents that wrap their own text usually set OSC 8, which then carries the whole address.
+  an address nobody wrote. Where the program sets OSC 8, every piece carries the whole address.
 
 **Find in the terminal** (user, 2026-12-22): one line over the terminal steps through matches in the screen and the history.
 Large histories never block typing; a full-screen program has no history, so its screen is searched and the line says so
@@ -1542,8 +1542,8 @@ Large histories never block typing; a full-screen program has no history, so its
 - **`Ctrl+Shift+S`, for search** (agent, 2026-12-23; extends D29). `Ctrl+Shift+F` filters the projects and stays. Of the free
   letters `U` starts Unicode entry in Linux input methods. A program loses only `Ctrl+Shift+S`, which older encodings
   cannot tell from `Ctrl+S`; `Ctrl+S` stays its own. Rebindable, and in the palette as `Find in terminal`.
-- **Typing marks, Enter moves** (agent, 2026-12-23). `Enter` goes up to older output, where a search from the prompt looks, as
-  in Windows Terminal and VS Code; `Shift+Enter` comes back. The count starts at the newest match.
+- **Typing marks, Enter moves** (agent, 2026-12-23). `Enter` goes up to older output, where a search from the prompt looks;
+  `Shift+Enter` comes back. The count starts at the newest match.
 - **The line covers a corner, not a row of its own** (agent, 2026-12-23): taking a row would resize the program, and agents
   redraw everything then. At the very top of the history a match under that corner stays covered until the line closes.
 - **libghostty's search, owned by the terminal it searches** (agent, 2026-12-23), so it cannot outlive it. One page of rows
