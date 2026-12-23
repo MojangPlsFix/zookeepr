@@ -381,16 +381,28 @@ impl Scenario {
         variant
     }
 
+    /// The shot's key in [`SHOTS`]. A frame shows the ids of the FakeCore copy it was drawn from, so the key names
+    /// the copy this case is on: a case on none yet joins one that has the shot.
     fn cache_key(&self) -> String {
         let labels: Vec<&str> = self.steps.iter().map(|(label, _)| label.as_str()).collect();
-        format!(
+        let frame = format!(
             "{}|{}|{}|{:?}|{:?}",
             self.fixture.id,
             labels.join(">"),
             self.scale,
             self.size,
             self.backend
-        )
+        );
+        let Some(base) = self.fixture.core_key().filter(|_| self.fixture.scene == "app-root") else {
+            return frame;
+        };
+        let copy = super::fake_core::copy_with(&base, |at| {
+            SHOTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&format!("{frame}|{at}"))
+        });
+        format!("{frame}|{copy}")
     }
 
     /// Opens the scenario's window without capturing, for tests that drive it step by step. An `app-root` scene
@@ -428,11 +440,8 @@ impl Scenario {
 
     /// The shot of this scenario if a case already rendered it, without rendering one.
     pub fn cached(&self) -> Option<Arc<Shot>> {
-        let cell = SHOTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&self.cache_key())
-            .cloned()?;
+        let key = self.cache_key();
+        let cell = SHOTS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()?;
         let shot = cell.shot.get()?.clone();
         super::report::attach_shot(&shot);
         Some(shot)
@@ -440,10 +449,11 @@ impl Scenario {
 
     /// Renders (or reuses) the shot of this scenario (a variant's under its own [`Shot::variant`] name).
     pub fn render(self) -> Arc<Shot> {
+        let key = self.cache_key();
         let cell = SHOTS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .entry(self.cache_key())
+            .entry(key)
             .or_default()
             .clone();
         let variant = self.variant();

@@ -244,7 +244,7 @@ impl PlatformTextSystem for Recorder {
     }
 
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        self.inner.glyph_raster_bounds(params)
+        self.inner.glyph_bounds(params)
     }
 
     fn rasterize_glyph(
@@ -252,7 +252,7 @@ impl PlatformTextSystem for Recorder {
         params: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.inner.rasterize_glyph(params, raster_bounds)
+        self.inner.glyph_raster(params, raster_bounds)
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {

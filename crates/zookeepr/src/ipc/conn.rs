@@ -700,8 +700,8 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
     if let Ok((_, events)) = &outcome {
         shared.projects.publish(events);
     }
-    drop(guard);
     shared.projects.arm_flush(pending);
+    drop(guard);
     if !hidden_closed.is_empty() {
         shared.terminals.discard(&hidden_closed, ExitWait::real(CLOSE_WAIT));
     }

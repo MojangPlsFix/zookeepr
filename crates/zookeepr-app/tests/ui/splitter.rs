@@ -7,7 +7,7 @@ use zookeepr_app::vm::panel::{DEFAULT_WIDTH, clamp};
 
 use crate::harness::{
     Scenario, case,
-    fake_core::real_id,
+    fake_core::{real_id, settle},
     render::{Driver, Shot},
 };
 
@@ -121,11 +121,15 @@ fn ac_panel_32_c_a_width_drag_owns_the_pointer() {
             for step in 1..=4 {
                 move_to(&mut d, (x - 20.0 * step as f32, y), true);
             }
+            // The narrower panel made the terminal wider, whose program draws its screen again: not mid-way in one of
+            // the two frames compared.
+            settle(&mut d);
             let held = d.capture();
             assert!(held.bounds_of(&row).contains_point(end), "the pointer rests on {row}");
             release(&mut d, end);
             let away = neutral(&mut d);
             move_to(&mut d, away, false);
+            settle(&mut d);
             let after = d.capture();
             assert!(
                 held.pixels() == after.pixels(),

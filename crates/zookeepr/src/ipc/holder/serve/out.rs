@@ -132,6 +132,8 @@ pub(super) struct Flow {
 
 struct Way {
     lane: Lane,
+    /// The terminal's reader waits for room.
+    waiting: bool,
     /// Who takes the output.
     out: Option<Arc<Outbox>>,
 }
@@ -144,6 +146,7 @@ impl Flow {
             id,
             state: Mutex::new(Way {
                 lane: Lane::new(out.is_some(), window),
+                waiting: false,
                 out,
             }),
             room: Condvar::new(),
@@ -170,15 +173,17 @@ impl Flow {
         let mut way = self.change(|lane| lane.push(bytes));
         if way.lane.full() {
             while !way.lane.roomy() {
+                way.waiting = true;
                 way = self.room.wait(way).unwrap_or_else(PoisonError::into_inner);
             }
+            way.waiting = false;
         }
     }
 
     /// Whether the terminal's reader waits for its controller.
     #[cfg(test)]
     pub(super) fn waits(&self) -> bool {
-        self.lock().lane.full()
+        self.lock().waiting
     }
 
     /// The controller is done with this much output.
@@ -198,9 +203,9 @@ impl Flow {
         if !way.out.as_ref().is_some_and(|to| Arc::ptr_eq(to, out)) {
             return;
         }
-        let waits = !way.lane.roomy();
         let again = way.lane.turn(self.id, new, frames);
-        if waits && way.lane.roomy() {
+        if way.waiting && way.lane.roomy() {
+            way.waiting = false;
             self.room.notify_all();
         }
         drop(way);

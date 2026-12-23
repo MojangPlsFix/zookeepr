@@ -568,14 +568,16 @@ if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
    && [[ -z ${VK_LOADER_DRIVERS_DISABLE:-}${VK_LOADER_DRIVERS_SELECT:-}${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-} ]]; then
     export VK_LOADER_DRIVERS_DISABLE='*dzn*'
 fi
+# wgpu looks at the GL adapters too, whichever it then takes, and Mesa's D3D12 one can crash the process on WSL.
+if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]]; then export LIBGL_ALWAYS_SOFTWARE=1; fi
 # The suite compares whole frames in its own code, against real cores: unoptimized it takes about a quarter longer and
 # twice the CPU time. Workspace crates only; dependencies are optimized anyway (Cargo.toml).
 export CARGO_PROFILE_DEV_OPT_LEVEL=1
 ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
 # The real core (with `test-hooks`: FakeCore seeds its statuses on the virtual clock), the FakeCore tabs' `zk-emit`,
 # the fake bridges' `zk-test-block` and the real cores' fake agent `zk-fake-harness` (unless prebuilt binaries are
-# given, as in CI).
-[[ -n ${ZOOKEEPR_TEST_BIN_DIR:-} ]] || cargo build --locked -p zookeepr --bin zookeepr --features zookeepr/test-hooks -p zookeepr-testkit --bin zk-emit --bin zk-test-block --bin zk-fake-harness
+# given, as in CI). Stripped: every core started hashes and copies its binary, which debug info makes six times as large.
+[[ -n ${ZOOKEEPR_TEST_BIN_DIR:-} ]] || CARGO_PROFILE_DEV_STRIP=debuginfo cargo build --locked -p zookeepr --bin zookeepr --features zookeepr/test-hooks -p zookeepr-testkit --bin zk-emit --bin zk-test-block --bin zk-fake-harness
 '''
 
 # Prints the backend/adapter line and the 10 slowest tests; the whole suite must finish within `limits.suite_budget_s`.
@@ -586,6 +588,8 @@ ui-test *args:
     set -euo pipefail
     {{ UI_PREAMBLE }}
     filters=() repeat=1 elapsed=0
+    # Twice the runner's cores: most cases wait for a core's process or for their turn on one. Windows stays at 4.
+    threads=8
     set -- {{ args }}
     while (($#)); do
         case $1 in
@@ -608,13 +612,14 @@ ui-test *args:
         libs=$(grep -o '"native=[^"]*"' <<<"$json" | sed 's/^"native=//; s/"$//; s/\\\\/\\/g' | sort -u \
             | while IFS= read -r dir; do printf '%s:' "$(cygpath -u "$dir")"; done)
         run_ui=(env -C crates/zookeepr-app "PATH=$libs$PATH" "$(cygpath -u "$exe")")
+        threads=4
     fi
     rm -rf target/ui-timings
     budget=$(sed -n 's/^suite_budget_s *= *\([0-9]*\).*/\1/p' docs/ui/ui-spec.toml)
     status=0
     for ((run = 1; run <= repeat; run++)); do
         start=$(date +%s)
-        ci/skips.sh "${run_ui[@]}" --test-threads 4 "${filters[@]}" || status=$?
+        ci/skips.sh "${run_ui[@]}" --test-threads "$threads" "${filters[@]}" || status=$?
         elapsed=$(( $(date +%s) - start ))
         ((status == 0)) || break
     done

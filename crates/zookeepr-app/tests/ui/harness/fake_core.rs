@@ -1,7 +1,8 @@
 //! FakeCore (TEST-PLAN §2.3): feeds a scenario's fixture state into the real `RootView`.
 //!
-//! What a real core can hold is held by a REAL one: per data base (`fixtures/base-*.toml`) the harness starts one
-//! `zookeepr` core per connected `[[env]]`, each under its own temp `ZOOKEEPR_HOME` and fake `HOME`, and seeds that
+//! What a real core can hold is held by a REAL one: per data base (`fixtures/base-*.toml`; a busy one gets several
+//! copies, [`pool`]) the harness starts one `zookeepr` core per connected `[[env]]`, each under its own temp
+//! `ZOOKEEPR_HOME` and fake `HOME`, and seeds that
 //! environment through the wire as a user would. A git project is a real repository ([`git_fixture`]): its main
 //! checkout, its linked worktrees, and each worktree's dirty/ahead/behind state as real commits against an
 //! upstream, added with `project.add`; the core lists its worktrees from `git worktree list --porcelain` and their
@@ -22,13 +23,13 @@
 //! environment order and selection, and the discovered distros. A scenario on `app-root` connects that root to every
 //! environment ([`connect`]): the connected ones to their cores, a stopped one to none. The fixture's folded projects
 //! and groups are restored, the fixture's current worktree is opened once listed, and [`settle`] waits until the app
-//! shows the seeded state; one app per core is connected at a time, so attaches and resizes never interleave. The
+//! shows the seeded state; one app per copy is connected at a time, so attaches and resizes never interleave. The
 //! usage readings, dated at the fixtures' clock, then arrive as the core's `usage.changed` ([`show_usage`]).
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -46,6 +47,7 @@ use super::{render::Driver, test_bin, test_home, ui_dir};
 mod client;
 mod envs;
 mod extra;
+mod pool;
 mod quiet;
 mod seed;
 mod setup;
@@ -53,6 +55,7 @@ mod start;
 
 pub use client::Client;
 pub use envs::{config, config_over, config_with, prepare};
+use pool::{AppTurn, copy_of};
 pub use setup::rows as setup_rows;
 
 /// Deadline for core start-up, each seeding request and the app's first paint: generous, it only bounds a failure
@@ -233,62 +236,14 @@ pub struct FakeCore {
     ids: HashMap<String, String>,
 }
 
-/// Cores by base id, started on first use; a base that failed to start keeps its failure, so every later case
-/// reports it instead of seeding over the leftovers. The map lock is held only to find a key's cell: one base
-/// starting (seconds) never blocks a case looking up another base's ids.
-static CORES: LazyLock<Mutex<HashMap<String, Arc<OnceLock<Started>>>>> = LazyLock::new(Mutex::default);
-/// A started core, or why it did not start.
-type Started = Result<Arc<FakeCore>, String>;
-/// The FakeCores an app is connected to, and the wake-up of a case waiting for one: one app per core at a time,
-/// since attaches and resizes of two apps would fight over the core's terminals. Apps of different cores run side
-/// by side.
-static APPS: (Mutex<BTreeSet<String>>, Condvar) = (Mutex::new(BTreeSet::new()), Condvar::new());
-
-/// The turn of the one app connected to the FakeCore of a key; given back on drop.
-struct AppTurn(String);
-
-impl AppTurn {
-    fn take(key: &str) -> AppTurn {
-        let (busy, freed) = &APPS;
-        let mut busy = freed
-            .wait_while(lock(busy), |busy| busy.contains(key))
-            .unwrap_or_else(PoisonError::into_inner);
-        busy.insert(key.to_owned());
-        AppTurn(key.to_owned())
-    }
-}
-
-impl Drop for AppTurn {
-    fn drop(&mut self) {
-        let (busy, freed) = &APPS;
-        lock(busy).remove(&self.0);
-        freed.notify_all();
-    }
-}
-
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl FakeCore {
-    /// The core of `base`, seeded on first use.
+    /// The core of `base` this case is on ([`pool`]), seeded on first use.
     pub fn get(base: &str) -> Arc<FakeCore> {
-        let cell = lock(&CORES).entry(base.to_owned()).or_default().clone();
-        let core = cell.get_or_init(|| {
-            std::panic::catch_unwind(|| FakeCore::start(base))
-                .map(Arc::new)
-                .map_err(|payload| {
-                    payload
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                        .unwrap_or_default()
-                })
-        });
-        match core {
-            Ok(core) => core.clone(),
-            Err(why) => panic!("FakeCore {base} did not start: {why}"),
-        }
+        copy_of(base, |_| false).1.core(base)
     }
 
     /// The core's id of fixture id `fixture` (a group's tree key).
@@ -310,6 +265,12 @@ impl FakeCore {
     fn core_of(&self, id: &str) -> Option<&EnvCore> {
         self.envs.iter().find(|e| e.id == id)?.core.as_ref()
     }
+}
+
+/// The place in the pool of the copy of `base` this case is on; a case without one joins a copy that `has` what it
+/// is after, if any.
+pub fn copy_with(base: &str, has: impl Fn(usize) -> bool) -> usize {
+    copy_of(base, has).0
 }
 
 /// The core's id of fixture id `fixture` in base `base` (`p_zookeepr` → `p_1a2b3c4d`, `g_experiments` →
@@ -334,7 +295,7 @@ pub struct Connected {
 pub fn connect(driver: &mut Driver, base: &str) {
     // Seeded and started once per process for every case of the base; then queued behind the app connected to it.
     let core = super::report::untimed(|| FakeCore::get(base));
-    let turn = super::report::untimed(|| AppTurn::take(base));
+    let turn = super::report::untimed(|| AppTurn::take(copy_of(base, |_| false).1));
     if let (_, Some(scenario)) = split_key(base) {
         super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
     }

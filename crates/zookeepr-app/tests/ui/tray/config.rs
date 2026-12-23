@@ -134,6 +134,12 @@ fn ac_rail_24_only_a_focus_repeats_a_failed_update_check() {
     t.wait("the focus's check", |_| checks.load(Ordering::SeqCst) == 2);
 }
 
+/// A `config.toml` that sets `lines`, as long as no other of a test. The app tells two states of the file apart by
+/// time and size, and the kernel's file times tick every few ms: two saves of a test can fall into one tick.
+fn with_lines(lines: usize) -> String {
+    format!("[terminal]\nscrollback_lines = {lines}\n{}\n", "#".repeat(lines / 1000))
+}
+
 /// Saves as an editor does that writes a new file beside `path` and renames it over.
 fn save_by_rename(path: &Path, text: &str) {
     let new = path.with_file_name(".config.toml.swp");
@@ -149,7 +155,7 @@ fn ac_config_04_a_save_applies_without_a_focus_change() {
     let paths = home.config_paths();
     let file = paths.file().to_path_buf();
     std::fs::create_dir_all(file.parent().expect("config dir")).expect("config dir");
-    std::fs::write(&file, "[terminal]\nscrollback_lines = 1000\n").expect("write");
+    std::fs::write(&file, with_lines(1000)).expect("write");
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
     t.tray(TrayCommand::Open);
@@ -163,7 +169,7 @@ fn ac_config_04_a_save_applies_without_a_focus_change() {
         });
     };
 
-    save_by_rename(&file, "[terminal]\nscrollback_lines = 2000\n");
+    save_by_rename(&file, &with_lines(2000));
     applied(&mut t, &home, 2000);
 
     // Half a file: it must not count, whatever it says.
@@ -180,7 +186,7 @@ fn ac_config_04_a_save_applies_without_a_focus_change() {
         t.read(|r, cx| r.config_problem(cx))
             .is_some_and(|p| p.starts_with("config.toml, line 1: "))
     });
-    save_by_rename(&file, "[terminal]\nscrollback_lines = 4000\n");
+    save_by_rename(&file, &with_lines(4000));
     applied(&mut t, &home, 4000);
     assert_eq!(t.read(|r, cx| r.config_problem(cx)), None);
 
@@ -190,16 +196,16 @@ fn ac_config_04_a_save_applies_without_a_focus_change() {
         let dotfiles = home.root.join("dotfiles");
         std::fs::create_dir_all(&dotfiles).expect("folder");
         let real = dotfiles.join("zk.toml");
-        std::fs::write(&real, "[terminal]\nscrollback_lines = 5000\n").expect("write");
+        std::fs::write(&real, with_lines(5000)).expect("write");
         std::fs::remove_file(&file).expect("remove");
         std::os::unix::fs::symlink(&real, &file).expect("link");
         applied(&mut t, &home, 5000);
-        save_by_rename(&real, "[terminal]\nscrollback_lines = 6000\n");
+        save_by_rename(&real, &with_lines(6000));
         applied(&mut t, &home, 6000);
     }
 
     t.close_window();
-    save_by_rename(&file, "[terminal]\nscrollback_lines = 7000\n");
+    save_by_rename(&file, &with_lines(7000));
     for _ in 0..20 {
         t.cx.advance_clock(zookeepr_app::ui::config_watch::SETTLE);
         t.cx.run_until_parked();
