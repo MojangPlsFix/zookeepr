@@ -480,6 +480,20 @@ fn the_longest_issue_stays_under_the_limit() {
     };
     let url = issue_url("app", &wide);
     assert!(url.len() <= MAX_URL && url.len() > MAX_URL / 2, "{}", url.len());
+    // Facts of wide characters are cut too, and leave room for what went wrong.
+    let facts = KeptError {
+        build: "😀".repeat(120),
+        system: "漢".repeat(120),
+        place: "😀".repeat(120),
+        ..error("the disk is full", 1)
+    };
+    let url = issue_url("app", &facts);
+    assert!(url.len() <= MAX_URL, "{}", url.len());
+    let text = decoded(&url);
+    assert!(text.contains("```\nthe disk is full\n```"), "{text}");
+    for (fact, start) in [("Build", "😀"), ("System", "漢"), ("Place in the code", "😀")] {
+        assert!(text.contains(&format!("- {fact}: {}", start.repeat(20))), "{text}");
+    }
 }
 
 /// A burst is written once, with its count, and off the thread that has the error.

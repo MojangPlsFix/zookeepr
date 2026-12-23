@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 /// published: `<url>/releases` answers as GitHub's API, `<url>/download/v<version>/<file>` serves the files.
 pub const URL_VAR: &str = "ZOOKEEPR_UPDATE_URL";
 
+/// The file that marks the folder of a download as the updater's: the app deletes no folder without it. `install.ps1`
+/// writes it too when it reports a failure.
+pub const MARK: &str = ".zookeepr-update";
+
 /// Where releases are looked up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {

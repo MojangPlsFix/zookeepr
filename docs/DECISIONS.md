@@ -1372,6 +1372,12 @@ job blocks the release.
     10 seconds or was quit; one that ends with an error in that time is an update that failed. A shortcut or Installed
     apps entry that cannot be written fails the update too, instead of leaving half of a new version. If the old folder
     cannot be put back, the app starts from where it is. A report that cannot be written does not keep the app closed.
+    An app whose window does not open ends with exit code 1, so Windows takes it back. Linux replaces the files while the
+    app is open and keeps no old version, so `install.sh --update` asks first: on a display it runs the new app's
+    `--smoke`, which shows its window for one frame.
+  - (agent) **The updater deletes only a folder it made**: the download goes to `update` in the state dir, which may be a
+    folder of the user's (`ZOOKEEPR_STATE_DIR`). The file `.zookeepr-update` in it says it is ours. With a foreign
+    `update` there, an update fails and says so.
   - (agent) **Only an installation one of our installers made is replaced**: `install.sh`'s manifest, and on Windows a new
     `install-options.json` in the install dir with the Start-menu folder and registry root it used, which an update keeps.
     Everything else (a package, an unpacked archive, a folder without write access) gets the install command to copy.

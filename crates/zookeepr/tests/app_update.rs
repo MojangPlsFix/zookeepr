@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use zookeepr_proto::release::MARK;
 use zookeepr_testkit::Instance;
 use zookeepr_testkit::release_server::{ReleaseServer, URL_VAR};
 
@@ -133,6 +134,7 @@ fn a_download_is_whole_and_checked_or_gone() {
         );
     }
     assert!(dir.join("SHA256SUMS").is_file());
+    assert!(dir.join(MARK).is_file(), "the app would not know the folder as its own");
 
     // A folder that is there already is somebody's: nothing in it is replaced or deleted.
     std::fs::write(dir.join("SHA256SUMS"), "mine").expect("write");

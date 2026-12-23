@@ -13,11 +13,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
-use zookeepr_proto::release::{Answer, Version};
+use zookeepr_proto::release::{Answer, MARK, Version};
 
 use crate::vm::update::{Installation, reason};
 
-/// The download's folder in the app state dir. It exists only while an update runs.
+/// The download's folder in the app state dir. It exists only while an update runs, and is ours only with [`MARK`] in it:
+/// the state dir may be one the user keeps other things in.
 pub const DIR: &str = "update";
 /// `install.ps1` writes it when only the running app keeps it from installing.
 #[cfg(windows)]
@@ -80,6 +81,8 @@ pub fn check(zookeepr: &Path) -> Result<Answer, String> {
 /// Downloads release `version` into `dir` and checks it against its `SHA256SUMS`.
 pub fn fetch(zookeepr: &Path, version: &Version, dir: &Path) -> Result<(), String> {
     clear(dir);
+    // An empty one is what is left when an end came between two steps; `fetch` refuses any other.
+    let _ = fs::remove_dir(dir);
     let version = version.to_string();
     update(zookeepr, &["fetch".as_ref(), version.as_ref(), dir.as_ref()]).map(drop)
 }
@@ -176,6 +179,9 @@ fn error(dir: &Path) -> Option<String> {
 
 /// At the app's start: what an installer that ran while no app did reported, and the end of its folder.
 pub fn take_failure(dir: &Path) -> Option<String> {
+    if !ours(dir) {
+        return None;
+    }
     let failure = error(dir);
     // On its own: the installer that started this app may still hold a file there, and a reason shows once.
     let _ = fs::remove_file(dir.join(ERROR));
@@ -183,12 +189,33 @@ pub fn take_failure(dir: &Path) -> Option<String> {
     failure
 }
 
+fn ours(dir: &Path) -> bool {
+    dir.join(MARK).is_file()
+}
+
+/// Removes `dir` when it is [`ours`].
 fn clear(dir: &Path) {
-    if let Err(e) = fs::remove_dir_all(dir)
-        && e.kind() != std::io::ErrorKind::NotFound
+    if ours(dir)
+        && let Err(e) = remove(dir)
     {
         tracing::warn!("cannot remove {}: {e}", dir.display());
     }
+}
+
+/// The mark goes last: a folder that could not be emptied is still known the next time.
+fn remove(dir: &Path) -> std::io::Result<()> {
+    let mark = dir.join(MARK);
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(path)?;
+        } else if path != mark {
+            fs::remove_file(path)?;
+        }
+    }
+    fs::remove_file(mark)?;
+    fs::remove_dir(dir)
 }
 
 /// The app to start once this one has quit.
@@ -213,6 +240,28 @@ pub fn restart(args: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The state dir may be a folder of the user's with an `update` of their own: neither the app's start nor an update
+    /// changes it. The updater's own is read and goes.
+    #[test]
+    fn only_the_updaters_folder_is_read_and_removed() {
+        let state = std::env::temp_dir().join(format!("zk-update-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&state);
+        let dir = state.join(DIR);
+        fs::create_dir_all(dir.join("photos")).unwrap();
+        fs::write(dir.join(ERROR), "mine").unwrap();
+        assert_eq!(take_failure(&dir), None);
+        let version = Version::parse("9.9.9").unwrap();
+        assert!(fetch(Path::new("no-such-zookeepr"), &version, &dir).is_err());
+        assert_eq!(fs::read_to_string(dir.join(ERROR)).unwrap(), "mine");
+        assert!(dir.join("photos").is_dir());
+
+        fs::write(dir.join(MARK), "").unwrap();
+        assert_eq!(take_failure(&dir).as_deref(), Some("mine"));
+        assert!(!dir.exists());
+        assert_eq!(take_failure(&dir), None);
+        fs::remove_dir_all(&state).unwrap();
+    }
 
     /// The probe of the app's start leaves a file and a link's target of its own name as they are.
     #[test]

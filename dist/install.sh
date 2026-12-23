@@ -336,11 +336,16 @@ for need in bin/zookeepr-app bin/zookeepr share/applications/zookeepr.desktop sh
     [[ -e $payload/$need ]] || die "the release has no $need (is this a zookeepr linux tarball?)"
 done
 
-# A program that cannot start here (a library too old) would leave the user without one.
+# A program that cannot start here (a library too old), or an app that cannot open its window on this display, would leave
+# the user without one. `--smoke` shows the window for one frame and touches no state.
 if [[ -n $update ]]; then
     for name in zookeepr-app zookeepr; do
         runs=$("$payload/bin/$name" --version 2>&1) || die "the new version does not run on this system: ${runs##*$'\n'}"
     done
+    if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && ! runs=$("$payload/bin/zookeepr-app" --smoke 2>&1); then
+        runs=${runs#*smoke FAILED: }
+        die "the new version cannot open its window on this system: ${runs%%$'\n'*}"
+    fi
 fi
 
 # ---- install -----------------------------------------------------------------------------------------------------

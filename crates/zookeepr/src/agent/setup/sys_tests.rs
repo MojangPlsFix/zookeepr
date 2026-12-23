@@ -518,6 +518,35 @@ fn a_removal_finds_the_skills_of_earlier_claude_folders() {
     }
 }
 
+/// A normal instance's `setup.json`, copied into an instance of its own home, names the user's real Claude folder:
+/// neither a removal nor the uninstall touches the skill there.
+#[test]
+fn a_copied_record_leads_no_removal_out_of_an_own_home() {
+    let tmp = Scratch::new("setup-copied-record");
+    let own = place(tmp.path(), "own");
+    let real = SkillRoots {
+        claude: tmp.path().join("user/.claude/skills/zookeepr"),
+        agents: tmp.path().join("user/.agents/skills/zookeepr"),
+    };
+    skill::run(SkillOp::Install(None), &real).unwrap();
+    let before = files(&tmp.path().join("user"));
+    assert_eq!(before.len(), 2);
+    let found = [Harness::Claude];
+    let set_up = || {
+        install(&own.site(), &found, true, None).unwrap();
+        own.change(|record| record.claude_skill_in(&real.claude)).unwrap();
+        assert!(own.site().skills.claude.exists());
+    };
+    set_up();
+    remove(&own.site(), &found, true, Harness::Claude).unwrap();
+    assert!(!own.site().skills.claude.exists());
+    assert_eq!(files(&tmp.path().join("user")), before);
+    set_up();
+    remove_all(&own.site());
+    assert!(!own.site().skills.claude.exists());
+    assert_eq!(files(&tmp.path().join("user")), before);
+}
+
 /// A setup an earlier build completed has no record. Once the user agreed to "Install all" it follows the running
 /// build like any other, an edited skill aside.
 #[test]
