@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use zookeepr_proto::model::{ProjectView, Worktree};
+use zookeepr_proto::model::{ProjectView, Shown, StatusView, Worktree};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::*;
@@ -655,6 +655,7 @@ fn session_titles_drop_the_spinner_glyph() {
 /// time, which no list draws (AC-BUD-02: a focused window of quiet shells draws nothing).
 #[test]
 fn ages_move_only_with_an_agent_age() {
+    let ages_move = |all: &[Session], from, to| !drawn_alike((all, from), (all, to));
     let ub = ubuntu();
     let all = sessions(&[ub.lists()]);
     assert!(ages_move(&all, NOW, NOW + MIN), "t_plan, blocked 2 min ago, reads 3m");
@@ -680,4 +681,61 @@ fn ages_move_only_with_an_agent_age() {
     let both = sessions(&[both.lists()]);
     assert!(!ages_move(&both, NOW, NOW + MIN), "the agent reads 1h before and after");
     assert!(ages_move(&both, NOW + 29 * MIN, NOW + 30 * MIN), "1h → 2h");
+}
+
+/// What the panel lists draw: a shell or a title is not in it, whatever a row shows and the order of the Attention strip
+/// is.
+#[test]
+fn the_lists_are_drawn_again_only_for_what_they_draw() {
+    let ub = ubuntu();
+    let before = sessions(&[ub.lists()]);
+    let same = |change: &dyn Fn(&mut Env)| {
+        let mut env = ubuntu();
+        change(&mut env);
+        drawn_alike((&before, NOW), (&sessions(&[env.lists()]), NOW))
+    };
+    let status = |env: &mut Env, at: usize, change: &dyn Fn(&mut StatusView)| {
+        change(env.terminals[at].status.as_mut().expect("a status"));
+    };
+    let plan = 2;
+    assert!(same(&|_| {}));
+    assert!(same(&|env| env.terminals[plan].title = "Another title".into()));
+    assert!(same(&|env| env.terminals[plan].last_active_ms = Some(NOW)));
+    assert!(same(&|env| env.terminals[3].title = "vim".into()), "a shell");
+    assert!(same(&|env| drop(env.terminals.remove(3))), "a shell closed");
+    assert!(
+        same(&|env| status(env, plan, &|v| v.status.seq = 9)),
+        "the same status told again"
+    );
+    assert!(
+        same(&|env| status(env, plan, &|v| v.status.since_ms -= 1)),
+        "no age moves"
+    );
+
+    assert!(!same(&|env| drop(env.terminals.remove(plan))), "an agent closed");
+    assert!(!same(&|env| status(env, plan, &|v| v.state = Some(Shown::Working))));
+    assert!(!same(&|env| status(env, plan, &|v| v.error = true)));
+    assert!(!same(
+        &|env| status(env, plan, &|v| v.status.msg = Some("Allow?".into()))
+    ));
+    assert!(!same(&|env| status(env, plan, &|v| v.status.since_ms -= MIN)), "an age");
+    assert!(!same(&|env| env.terminals[plan].harness = Some("codex".into())));
+    assert!(!same(&|env| env.worktrees[1].name = "Mockups".into()), "a label");
+    assert!(!same(&|env| env.stale = true));
+    assert!(!same(&|env| env.label = "Ubuntu"));
+
+    // Two blocked in the same minute: only the Attention strip, oldest first, tells them apart.
+    let two = |first: u64, second: u64| {
+        let mut env = ubuntu();
+        let blocked = Some(("blocked", 2, ""));
+        env.terminals = vec![
+            tab(UB, "t_a", "/src/zookeepr", "a", Some("claude"), blocked),
+            tab(UB, "t_b", "/src/zookeepr", "b", Some("claude"), blocked),
+        ];
+        for (t, later) in env.terminals.iter_mut().zip([first, second]) {
+            t.status.as_mut().expect("a status").status.since_ms -= later;
+        }
+        sessions(&[env.lists()])
+    };
+    assert!(!drawn_alike((&two(1, 2), NOW), (&two(2, 1), NOW)));
 }

@@ -110,6 +110,11 @@ impl StreamPort {
         self.chunks.push_back((bytes, live));
     }
 
+    /// Whether output waits for the mirror.
+    pub fn has_output(&self) -> bool {
+        !self.chunks.is_empty()
+    }
+
     /// Bytes waiting for the mirror.
     pub fn waiting(&self) -> usize {
         self.chunks.iter().map(|(c, _)| c.len()).sum()
@@ -187,11 +192,13 @@ mod tests {
         port.borrow_mut().paint_end();
         port.borrow_mut().data(b"live!!".to_vec());
         assert_eq!(port.borrow().waiting(), 11);
+        assert!(port.borrow().has_output());
         let mut feed = MirrorFeed(port);
         assert_eq!(feed.next_chunk(), Some(b"paint".to_vec()));
         assert!(frames(&rx).is_empty());
         assert_eq!(feed.next_chunk(), Some(b"live!!".to_vec()));
         assert_eq!(feed.next_chunk(), None);
+        assert!(!feed.0.borrow().has_output());
         let sent = frames(&rx);
         assert_eq!(sent.len(), 1);
         assert_eq!(

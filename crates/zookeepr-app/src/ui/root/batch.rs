@@ -1,0 +1,161 @@
+//! What the cores send, applied batch by batch. The lists an environment's records change are rebuilt once per batch,
+//! however many events it holds, and the window is drawn again only for what it shows: a view that shows a change asks
+//! for its own redraw, and the root for the little it draws of the lists itself ([`Drawn`]).
+
+use std::collections::BTreeMap;
+
+use gpui::{Context, Window};
+
+use super::search::searchable;
+use super::{Incoming, RootView, Session, Update};
+use crate::vm::resume::{self, Bar};
+
+/// Which of an environment's lists changed.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ListChange {
+    pub(super) terminals: bool,
+    /// Its core listed projects or worktrees.
+    pub(super) projects: bool,
+}
+
+/// What updates applied one after another leave for their end.
+#[derive(Default)]
+pub(super) struct Changes {
+    /// The changed lists by environment (index into the session's).
+    lists: BTreeMap<usize, ListChange>,
+    /// A paste target may have changed: every update but output can bring that.
+    targets: bool,
+}
+
+impl Changes {
+    /// Notes a change of `env`'s lists, or gives any other update back.
+    pub(super) fn note(&mut self, env: usize, update: Update) -> Option<Update> {
+        match update {
+            Update::Terminals => self.lists.entry(env).or_default().terminals = true,
+            Update::Projects => self.lists.entry(env).or_default().projects = true,
+            update => return Some(update),
+        }
+        self.targets = true;
+        None
+    }
+
+    pub(super) fn take_lists(&mut self) -> BTreeMap<usize, ListChange> {
+        std::mem::take(&mut self.lists)
+    }
+}
+
+/// What the root itself draws of the environments' lists.
+#[derive(Default, PartialEq)]
+pub(super) struct Drawn {
+    /// The visible tab's bar.
+    bar: Option<Bar>,
+    /// The panel has its search row.
+    searchable: bool,
+}
+
+impl Drawn {
+    pub(super) fn of(s: &Session, cx: &gpui::App) -> Drawn {
+        let visible = s.active.as_deref();
+        let visible = visible.and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
+        Drawn {
+            bar: visible.and_then(resume::bar),
+            searchable: searchable(s, cx),
+        }
+    }
+}
+
+/// Whether everything that shows `update` asks for its own redraw; the root is drawn again after any other.
+fn redraws_itself(update: &Update) -> bool {
+    matches!(
+        update,
+        Update::Attached { .. }
+            | Update::Closed { .. }
+            | Update::Usage
+            | Update::Errors(_)
+            | Update::ErrorsCleared
+            | Update::Notify(_)
+            | Update::Attention(_)
+    )
+}
+
+impl RootView {
+    pub(super) fn on_batch(&mut self, batch: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let mut changes = Changes::default();
+        for incoming in batch {
+            let Some(s) = self.session.as_mut() else { return };
+            let Some(conn) = s.envs.get_mut(incoming.env) else {
+                continue;
+            };
+            let updates = conn.on_item(incoming.link, incoming.item, now);
+            self.apply_updates(incoming.env, updates, &mut changes, window, cx);
+        }
+        self.settle(changes, window, cx);
+        self.flush_deferred_toasts(window.is_window_active(), cx);
+        self.open_waiting(window, cx);
+        // Last, so the one frame that follows shows the output with everything else the batch brought.
+        if let Some(s) = &self.session {
+            s.mirrors.feed(cx);
+        }
+    }
+
+    /// Applies `updates` of environment `env` in order. Changes of the lists are left in `changes` until an update that
+    /// may read what shows them, or [`RootView::settle`].
+    pub(super) fn apply_updates(
+        &mut self,
+        env: usize,
+        updates: Vec<Update>,
+        changes: &mut Changes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for update in updates {
+            match changes.note(env, update) {
+                None => {}
+                Some(update @ (Update::Stream { .. } | Update::StatusDue(_))) => self.apply(env, update, window, cx),
+                Some(update) => {
+                    self.show_lists(changes, window, cx);
+                    if !redraws_itself(&update) {
+                        cx.notify();
+                    }
+                    self.apply(env, update, window, cx);
+                    changes.targets = true;
+                }
+            }
+        }
+    }
+
+    /// The end of a run of updates: what `changes` holds shows.
+    pub(super) fn settle(&mut self, mut changes: Changes, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_lists(&mut changes, window, cx);
+        if changes.targets {
+            self.refresh_paste_targets();
+        }
+    }
+
+    /// The changed lists show: the panel, the rail, the title and, of the selected environment, the tree and the tabs.
+    pub(super) fn show_lists(&mut self, changes: &mut Changes, window: &mut Window, cx: &mut Context<Self>) {
+        let lists = changes.take_lists();
+        if lists.is_empty() {
+            return;
+        }
+        for (env, change) in lists {
+            self.lists_changed(env, change, cx);
+            if change.terminals {
+                self.reread_versions(env, cx);
+                self.refresh_title(window, cx);
+            }
+            if self.session.as_ref().is_some_and(|s| s.selected == env) {
+                if change.projects {
+                    self.feed_tree(env, cx);
+                }
+                self.refresh_tabs(window, cx);
+                self.dismiss_moot_dialog(window, cx);
+                self.finish_jump(env, window, cx);
+            }
+        }
+        if self.session.as_ref().is_some_and(|s| Drawn::of(s, cx) != self.drawn) {
+            cx.notify();
+        }
+    }
+}

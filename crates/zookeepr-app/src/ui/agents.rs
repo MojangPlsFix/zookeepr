@@ -31,8 +31,8 @@ use crate::{
     vm::{
         a11y::{Rove, rove_to, roving_stop},
         agents::{
-            AgentRow, Cursor, Session, agent_rows, agents, ages_move, attention, cursor_rows, cursor_step, first_idle,
-            folded_count, idle_label, more_label,
+            AgentRow, Cursor, Session, agent_rows, agents, attention, cursor_rows, cursor_step, drawn_alike,
+            first_idle, folded_count, idle_label, more_label,
         },
         metrics::ZoomStep,
         sections::{self, Caps, Content, Drag, Layout, Metrics, Press, RESIZE_HIT, SECTION_GAP, Split},
@@ -111,20 +111,21 @@ impl PanelAgents {
         self.now_ms
     }
 
-    /// New lists: `sessions` in the stable order, drawn for the selected environment `selected_env`.
+    /// New lists: `sessions` in the stable order, drawn for the selected environment `selected_env`, their ages at
+    /// `now_ms`. What draws nothing new redraws nothing.
     pub fn set(&mut self, sessions: Vec<Session>, selected_env: &str, now_ms: u64, cx: &mut Context<Self>) {
-        if self.sessions != sessions || self.selected_env != selected_env {
-            self.sessions = sessions;
-            selected_env.clone_into(&mut self.selected_env);
+        if self.selected_env != selected_env || !drawn_alike((&self.sessions, self.now_ms), (&sessions, now_ms)) {
             cx.notify();
         }
-        self.tick(now_ms, cx);
+        self.sessions = sessions;
+        selected_env.clone_into(&mut self.selected_env);
+        self.now_ms = now_ms;
     }
 
     /// The minute tick: ages move on. A tick that changes no drawn age redraws nothing (AC-BUD-02: a frame costs
     /// every rasterizer thread a wakeup on llvmpipe).
     pub fn tick(&mut self, now_ms: u64, cx: &mut Context<Self>) {
-        if ages_move(&self.sessions, self.now_ms, now_ms) {
+        if !drawn_alike((&self.sessions, self.now_ms), (&self.sessions, now_ms)) {
             cx.notify();
         }
         self.now_ms = now_ms;

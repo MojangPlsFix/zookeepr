@@ -20,7 +20,9 @@ impl EnvConn {
     fn show_statuses(&mut self, released: Vec<(String, StatusView)>) -> Vec<Update> {
         let mut shown = false;
         for (id, view) in released {
-            if let Some(info) = self.terminals.iter_mut().find(|t| t.id.as_str() == id) {
+            if let Some(info) = self.terminals.iter_mut().find(|t| t.id.as_str() == id)
+                && info.status.as_ref() != Some(&view)
+            {
                 info.status = Some(view);
                 shown = true;
             }

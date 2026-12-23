@@ -425,6 +425,11 @@ impl Driver {
     /// pump's waker may not have scheduled the pump yet when the scheduler parks. A push after it finds no waker
     /// (the pump is due to run), so `item` would wait for that thread, past the steps that read its effect.
     pub fn deliver(&mut self, item: Item) {
+        self.deliver_batch(vec![item]);
+    }
+
+    /// [`Driver::deliver`] for items that come together.
+    pub fn deliver_batch(&mut self, items: Vec<Item>) {
         let connected = self
             .core
             .as_ref()
@@ -436,7 +441,7 @@ impl Driver {
                 .selected_env()
                 .and_then(|id| core.envs.iter().position(|e| e.id == id));
             let env = env.unwrap_or_else(|| panic!("FakeCore: the root shows no environment of its own"));
-            root.update(cx, |root, _| root.deliver(env, item));
+            root.update(cx, |root, _| items.into_iter().for_each(|item| root.deliver(env, item)));
         });
         let start = Instant::now();
         loop {

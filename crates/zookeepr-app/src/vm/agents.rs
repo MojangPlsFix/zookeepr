@@ -208,13 +208,25 @@ pub fn agents(sessions: &[Session]) -> Vec<&Session> {
     sessions.iter().filter(|s| s.agent).collect()
 }
 
-/// Whether an age the panel lists draw reads differently at `to_ms` than at `from_ms`: what makes the minute tick
-/// redraw. Only agents show one (the Agents rows; the Attention strip holds agents, a status record makes one).
-pub fn ages_move(sessions: &[Session], from_ms: u64, to_ms: u64) -> bool {
-    sessions
-        .iter()
-        .filter(|s| s.agent)
-        .any(|s| s.age(from_ms) != s.age(to_ms))
+/// Whether the panel lists draw `old` at `old_ms` and `new` at `new_ms` alike: the same agents in the same order, each
+/// with the same age, and the same Attention order. What only the search shows (a shell, a title) is not drawn there.
+pub fn drawn_alike((old, old_ms): (&[Session], u64), (new, new_ms): (&[Session], u64)) -> bool {
+    fn drawn(s: &Session, now_ms: u64) -> impl PartialEq {
+        let row = (&s.env, &s.env_label, &s.tab, &s.label, &s.msg);
+        (row, s.stale, s.harness, s.status, s.age(now_ms))
+    }
+    fn places(sessions: &[Session]) -> impl Iterator<Item = (&str, &str)> {
+        attention(sessions)
+            .into_iter()
+            .map(|s| (s.env.as_str(), s.tab.as_str()))
+    }
+    let (old_rows, new_rows) = (agents(old), agents(new));
+    old_rows.len() == new_rows.len()
+        && old_rows
+            .iter()
+            .zip(&new_rows)
+            .all(|(a, b)| drawn(a, old_ms) == drawn(b, new_ms))
+        && places(old).eq(places(new))
 }
 
 /// The Attention strip (AC-PANEL-20): blocked (unseen errors included) oldest first, then done-unseen oldest

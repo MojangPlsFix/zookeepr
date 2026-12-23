@@ -5,8 +5,10 @@
 //! booted to show its tree.
 //!
 //! Pure: the schema, the capture from a connection's lists and the tree and tabs rebuilt from it, whether a file
-//! belongs to an environment (a renamed distro keeps its GUID's file, a re-registered one gets a new file), and the
-//! debounced writer over the `ui.json` [`Store`] procedures (temp + fsync, `.bak`, quarantine).
+//! belongs to an environment (a renamed distro keeps its GUID's file, a re-registered one gets a new file), and when a
+//! change is written: soon when the next start needs it, within [`QUIET_SAVE_MS`] when it only tells what the terminals
+//! did ([`steady_tab`]). The writes go through [`Saver`]s over the `ui.json` store's procedures (temp + fsync, `.bak`,
+//! quarantine).
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -18,10 +20,15 @@ use zookeepr_proto::model::{EnvId, EnvPath, Group, Icon, Project, ProjectKind, P
 use zookeepr_proto::msg::TerminalInfo;
 use zookeepr_proto::statefile::{Schema, StateFile};
 
-use crate::vm::ui_state::{Document, SAVE_DEBOUNCE_MS, Source, Stage, Store, UiStore};
+use crate::vm::saver::Saver;
+use crate::vm::ui_state::{Document, SAVE_DEBOUNCE_MS, Source, Stage, UiStore};
 
 /// The schema version this build reads and writes.
 pub const VERSION: u32 = StateFile::EnvSnapshot.version();
+
+/// The longest a change waits that only tells what the terminals did: their titles, statuses and activity change as long
+/// as agents work, and the core tells them again at the next start.
+pub const QUIET_SAVE_MS: u64 = 60_000;
 
 /// Who an environment is: its logical id (`native`, `wsl:<distro>`), its name, and a distro's registration GUID
 /// when the registry gave one.
@@ -168,17 +175,25 @@ pub fn capture(key: &EnvKey, projects: &[ProjectView], worktrees: &[Worktree], t
         env: key.id.clone(),
         name: key.name.clone(),
         guid: key.guid.clone(),
-        had_live_agents: tabs.iter().any(|t| t.running && t.harness.is_some()),
+        had_live_agents: live_agents(tabs),
         projects,
         agents: Vec::new(),
-        tabs: tabs
-            .iter()
-            .map(|t| TerminalInfo {
-                foreground: None,
-                ..t.clone()
-            })
-            .collect(),
+        tabs: kept_tabs(tabs),
     }
+}
+
+fn live_agents(tabs: &[TerminalInfo]) -> bool {
+    tabs.iter().any(|t| t.running && t.harness.is_some())
+}
+
+/// `tabs` without their live foreground program.
+fn kept_tabs(tabs: &[TerminalInfo]) -> Vec<TerminalInfo> {
+    tabs.iter()
+        .map(|t| TerminalInfo {
+            foreground: None,
+            ..t.clone()
+        })
+        .collect()
 }
 
 fn index(i: usize) -> u32 {
@@ -288,19 +303,93 @@ pub struct Opened {
     pub misfit: Option<String>,
 }
 
+/// Whether two records of a tab differ at most in what the terminal did: its title, status, directory and activity. A
+/// tab without a worktree (from an old core) is placed by its directory.
+fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
+    let TerminalInfo {
+        id,
+        title: _,
+        env,
+        cwd,
+        worktree,
+        kind,
+        harness,
+        running,
+        exit_code,
+        persistence,
+        foreground: _,
+        status: _,
+        state,
+        last_active_ms: _,
+    } = a;
+    (id, env, worktree, kind, harness) == (&b.id, &b.env, &b.worktree, &b.kind, &b.harness)
+        && (running, exit_code, persistence, state) == (&b.running, &b.exit_code, &b.persistence, &b.state)
+        && (!worktree.is_empty() || *cwd == b.cwd)
+}
+
+/// How long the change from what was saved to `current` may wait; `None` when nothing changed.
+fn wait_ms(saved: Option<&Content>, current: &Content) -> Option<u64> {
+    let Some(saved) = saved else {
+        return Some(SAVE_DEBOUNCE_MS);
+    };
+    if saved == current {
+        return None;
+    }
+    let Content {
+        env,
+        name,
+        guid,
+        had_live_agents,
+        projects,
+        agents,
+        tabs,
+    } = saved;
+    let steady = (env, name, guid, had_live_agents)
+        == (&current.env, &current.name, &current.guid, &current.had_live_agents)
+        && (projects, agents) == (&current.projects, &current.agents)
+        && tabs.len() == current.tabs.len()
+        && tabs.iter().zip(&current.tabs).all(|(a, b)| steady_tab(a, b));
+    Some(if steady { QUIET_SAVE_MS } else { SAVE_DEBOUNCE_MS })
+}
+
 struct Entry {
     key: EnvKey,
-    store: Store<EnvSnapshot>,
-    /// What the file holds, when it holds this environment's snapshot.
-    written: Option<Content>,
+    saver: Saver<EnvSnapshot>,
+    /// What the file holds, or was last given to its saver to hold; `None` until it is this environment's.
+    saved: Option<Content>,
     /// What it should hold.
     current: Content,
 }
 
+/// Snapshots given to their savers, to be written on any thread.
+#[derive(Default)]
+pub struct Writes(Vec<Saver<EnvSnapshot>>);
+
+impl Writes {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Writes them; returns the failures for the log. A file a newer build wrote (or that could not be read) stays
+    /// untouched; its load already reported it.
+    pub fn run(self) -> Vec<String> {
+        let mut problems = Vec::new();
+        for saver in self.0 {
+            if let Err(e) = saver.write()
+                && e.stage != Stage::Blocked
+            {
+                problems.push(format!("{}: {e}", saver.store().file().display()));
+            }
+        }
+        problems
+    }
+}
+
 /// The app's snapshot files, one per environment it knows. Changes are written once per burst, at most
-/// [`SAVE_DEBOUNCE_MS`] after the first change of the burst (the caller arms one timer per [`Snapshots::update`]
-/// that asks for it and calls [`Snapshots::flush`]); a file that is missing or not yet this environment's (a new
-/// name, recovered from `.bak`) is written by the next flush.
+/// [`SAVE_DEBOUNCE_MS`] after the first change the next start needs and [`QUIET_SAVE_MS`] after any other (the caller
+/// arms one timer per [`Snapshots::update`] that asks for it, in place of the one before, and then has the
+/// [`Snapshots::changed`] ones written); a file that is missing or not yet this environment's (a new name, recovered from
+/// `.bak`) is written by the next write.
 #[derive(Default)]
 pub struct Snapshots {
     entries: Vec<Entry>,
@@ -317,6 +406,10 @@ impl Snapshots {
                 ..Opened::default()
             };
         };
+        if let Some(at) = self.entries.iter().position(|e| e.key.id == key.id) {
+            // Its file may still be written; a failure shows with the next write.
+            let _ = self.entries.remove(at).saver.write();
+        }
         let mut store = ui.sibling::<EnvSnapshot>(&relative);
         let loaded = store.load(unix_secs);
         let mut opened = Opened {
@@ -337,22 +430,21 @@ impl Snapshots {
             }
             mine
         });
-        // Only the primary itself counts as written; a `.bak` recovery is written back.
-        let written = cached.clone().filter(|_| loaded.source == Source::Primary);
+        // Only the primary itself counts as saved; a `.bak` recovery is written back.
+        let saved = cached.clone().filter(|_| loaded.source == Source::Primary);
         let current = relabel(cached.clone().unwrap_or_default(), &key);
         opened.cached = cached;
-        self.entries.retain(|e| e.key.id != key.id);
         self.entries.push(Entry {
             key,
-            store,
-            written,
+            saver: Saver::new(store),
+            saved,
             current,
         });
         opened
     }
 
     /// Environment `id`'s lists changed at `now` (ms): the snapshot follows them. `Some(delay)` asks the caller to
-    /// arm the one timer that calls [`Snapshots::flush`] after `delay` ms.
+    /// write what [`Snapshots::changed`] after `delay` ms, instead of when it was asked to before.
     pub fn update(
         &mut self,
         id: &str,
@@ -361,13 +453,32 @@ impl Snapshots {
         tabs: &[TerminalInfo],
         now: u64,
     ) -> Option<u64> {
-        let entry = self.entries.iter_mut().find(|e| e.key.id == id)?;
+        let at = self.entries.iter().position(|e| e.key.id == id)?;
+        let entry = &mut self.entries[at];
         entry.current = capture(&entry.key, projects, worktrees, tabs);
-        if entry.written.as_ref() == Some(&entry.current) || self.due.is_some() {
+        self.arm(at, now)
+    }
+
+    /// [`Snapshots::update`] when only the tabs changed.
+    pub fn update_tabs(&mut self, id: &str, tabs: &[TerminalInfo], now: u64) -> Option<u64> {
+        let at = self.entries.iter().position(|e| e.key.id == id)?;
+        let current = &mut self.entries[at].current;
+        current.had_live_agents = live_agents(tabs);
+        current.tabs = kept_tabs(tabs);
+        self.arm(at, now)
+    }
+
+    fn arm(&mut self, at: usize, now: u64) -> Option<u64> {
+        let entry = &self.entries[at];
+        // A write that failed is tried again.
+        let saved = entry.saved.as_ref().filter(|_| !entry.saver.failed());
+        let wait = wait_ms(saved, &entry.current)?;
+        let due = now + wait;
+        if self.due.is_some_and(|armed| armed <= due) {
             return None;
         }
-        self.due = Some(now + SAVE_DEBOUNCE_MS);
-        Some(SAVE_DEBOUNCE_MS)
+        self.due = Some(due);
+        Some(wait)
     }
 
     /// Whether environment `id`'s snapshot has live agents: as cached until its core's lists arrive, then as they
@@ -381,13 +492,12 @@ impl Snapshots {
         self.due
     }
 
-    /// Writes every snapshot that differs from its file, stamped `unix_ms`; returns the failures for the log. A
-    /// file a newer build wrote (or that could not be read) stays untouched; its load already reported it.
-    pub fn flush(&mut self, unix_ms: u64) -> Vec<String> {
+    /// The snapshots that differ from their files, stamped `unix_ms`, to be written.
+    pub fn changed(&mut self, unix_ms: u64) -> Writes {
         self.due = None;
-        let mut problems = Vec::new();
+        let mut writes = Vec::new();
         for entry in &mut self.entries {
-            if entry.written.as_ref() == Some(&entry.current) {
+            if entry.saved.as_ref() == Some(&entry.current) && !entry.saver.failed() {
                 continue;
             }
             let doc = EnvSnapshot {
@@ -395,13 +505,22 @@ impl Snapshots {
                 saved_ms: unix_ms,
                 content: entry.current.clone(),
             };
-            match entry.store.save(&doc, unix_ms / 1000) {
-                Ok(()) => entry.written = Some(doc.content),
-                Err(e) if e.stage == Stage::Blocked => {}
-                Err(e) => problems.push(format!("{}: {e}", entry.store.file().display())),
-            }
+            entry.saver.put(doc, unix_ms / 1000);
+            entry.saved = Some(entry.current.clone());
+            writes.push(entry.saver.clone());
         }
-        problems
+        Writes(writes)
+    }
+
+    /// Every snapshot: running them also waits for the writes still under way.
+    pub fn writes(&self) -> Writes {
+        Writes(self.entries.iter().map(|e| e.saver.clone()).collect())
+    }
+
+    /// Writes the changed ones on this thread; returns the failures for the log.
+    pub fn flush(&mut self, unix_ms: u64) -> Vec<String> {
+        self.changed(unix_ms);
+        self.writes().run()
     }
 }
 

@@ -260,26 +260,12 @@ impl RootView {
             cx.background_executor()
                 .timer(Duration::from_millis(SAVE_DEBOUNCE_MS))
                 .await;
-            // The view may be gone (window closed); its close handler already flushed.
-            let _ = this.update(cx, |this, _| {
+            // The root may be gone; it saved everything when the app quit.
+            let _ = this.update(cx, |this, cx| {
                 this.save_task = None;
-                this.flush();
+                this.save(cx);
             });
         }));
-    }
-
-    /// Writes `ui.json` and the environment snapshots now when they changed since their last write.
-    pub fn flush(&mut self) {
-        self.flush_snapshots();
-        if self.ui == self.saved {
-            return;
-        }
-        let Some(store) = &self.store else { return };
-        let now = self.clock.unix_secs();
-        match store.save(&self.ui, now) {
-            Ok(()) => self.saved = self.ui.clone(),
-            Err(error) => tracing::error!(%error, "the window state was not saved"),
-        }
     }
 }
 

@@ -416,11 +416,19 @@ fn active_tone_and_close() {
     // A new snapshot keeps the hover and drops a drag.
     s.hover("t_nvim", true);
     s.begin_drag("t_zsh", 0.0);
-    s.set_input(StripInput {
+    let moved = StripInput {
         active: Some("t_zsh".into()),
         ..c3()
-    });
+    };
+    assert!(s.set_input(moved.clone()));
     assert!(!s.dragging());
+    // One that says the same changes nothing: a drag goes on, the measured widths stay.
+    s.set_title_widths(vec![90.0, 20.0, 30.0]);
+    s.begin_drag("t_zsh", 0.0);
+    let dragged = s.clone();
+    assert!(!s.set_input(moved));
+    assert_eq!(s, dragged);
+    s.end_drag(&mut Sent::default());
     assert!(s.shows_close(&s.tabs()[2].clone()));
     assert_eq!(s.active().map(|t| t.id.as_str()), Some("t_zsh"));
     assert_eq!(s.chrome(), Chrome::Windows);

@@ -129,7 +129,6 @@ impl RootView {
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
         self.feed_tree_status(cx);
-        cx.notify();
     }
 
     /// The user's choice of a tab: it shows, in the place of the settings page too.

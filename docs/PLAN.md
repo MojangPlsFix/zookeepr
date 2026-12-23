@@ -1188,7 +1188,7 @@ Logs and `files/` copies are written and never read back by zookeepr.
 
 ### Atomic writes (D53)
 
-Timing: lifecycle/resume-relevant writes are synchronous ([write discipline](#persistence-and-auto-resume-d41)); cosmetic changes are debounced 300–500 ms; `usage.json` 5 min; everything flushes on clean exit.
+Timing: lifecycle/resume-relevant writes are synchronous ([write discipline](#persistence-and-auto-resume-d41)); cosmetic changes are debounced 300–500 ms, but titles, statuses and activity in `envs/*.json` up to 60 s; `usage.json` 5 min; everything flushes on clean exit. The app writes `ui.json` and `envs/*.json` off its UI thread, each file by one writer at a time.
 
 Publication procedure (the canonical file always exists):
 

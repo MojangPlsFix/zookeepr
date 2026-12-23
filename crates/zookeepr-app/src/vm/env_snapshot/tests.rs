@@ -3,7 +3,10 @@
 //! `tests/env_snapshot.rs`).
 
 use serde_json::json;
+use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::layout::hash8;
+use zookeepr_proto::model::TermState;
+use zookeepr_proto::msg::TerminalKind;
 
 use super::*;
 use crate::vm::ui_state::FaultPoint;
@@ -519,4 +522,160 @@ fn flush_reports_failures_and_quarantines_at_write_time() {
         fs.names()
     );
     assert_eq!(saved(&fs, "envs/native.json").saved_ms, 1_765_612_345_678);
+}
+
+/// What the terminals did waits a minute; what the next start needs is written at once, taking the waiting changes with
+/// it.
+#[test]
+fn what_terminals_do_is_written_within_a_minute() {
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), native(), NOW);
+    let (p, w, t) = lists();
+    s.update("native", &p, &w, &t, 0);
+    s.flush(1);
+    fs.take_ops();
+    let with = |change: &dyn Fn(&mut TerminalInfo)| {
+        let mut tabs = t.clone();
+        change(&mut tabs[1]);
+        tabs
+    };
+    let quiet: [&dyn Fn(&mut TerminalInfo); 4] = [
+        &|t| t.title = "step 2".into(),
+        &|t| t.cwd = "/tmp".into(),
+        &|t| t.last_active_ms = Some(7),
+        &|t| t.status = Some(serde_json::from_value(json!({"word": "working", "seq": 1})).expect("status")),
+    ];
+    for change in quiet {
+        assert_eq!(s.update_tabs("native", &with(change), 1_000), Some(QUIET_SAVE_MS));
+        assert_eq!(s.due(), Some(1_000 + QUIET_SAVE_MS));
+        assert_eq!(s.update_tabs("native", &with(change), 2_000), None, "armed already");
+        // Back as it was: the armed write finds nothing to do.
+        assert_eq!(s.update_tabs("native", &t, 3_000), None);
+        assert!(s.changed(4_000).is_empty());
+        assert_eq!(s.due(), None);
+    }
+    assert_eq!(writes(&fs), 0);
+    assert_eq!(
+        s.update_tabs("native", &with(&|t| t.foreground = None), 5_000),
+        None,
+        "not kept"
+    );
+
+    let needed: [&dyn Fn(&mut TerminalInfo); 9] = [
+        &|t| t.running = false,
+        &|t| t.exit_code = Some(1),
+        &|t| t.harness = Some("claude".into()),
+        &|t| t.state = Some(TermState::Lost),
+        &|t| t.worktree = "/src/b".into(),
+        &|t| t.kind = TerminalKind::Command,
+        &|t| t.id = "t_00000009".parse().expect("id"),
+        &|t| t.env = "wsl:Ubuntu".into(),
+        &|t| t.persistence = Persistence::Degraded,
+    ];
+    for change in needed {
+        s.update_tabs("native", &with(&|t| t.title = "step 3".into()), 10_000);
+        assert_eq!(
+            s.update_tabs("native", &with(change), 10_100),
+            Some(SAVE_DEBOUNCE_MS),
+            "sooner than what was armed"
+        );
+        assert_eq!(s.update_tabs("native", &with(change), 10_200), None);
+        s.update_tabs("native", &t, 10_300);
+        s.changed(1);
+    }
+    assert_eq!(
+        s.update_tabs("native", &t[..1], 20_000),
+        Some(SAVE_DEBOUNCE_MS),
+        "a closed tab"
+    );
+    s.changed(1);
+    assert_eq!(
+        s.update("native", &p[..1], &w, &t[..1], 20_000),
+        Some(SAVE_DEBOUNCE_MS),
+        "a project"
+    );
+    s.changed(1);
+    // Without a worktree of its own the directory places the tab.
+    let placed = |cwd: &str| {
+        with(&|t| {
+            t.worktree = String::new();
+            t.cwd = cwd.into();
+        })
+    };
+    s.update_tabs("native", &placed("/src/a"), 30_000);
+    s.changed(1);
+    assert_eq!(
+        s.update_tabs("native", &placed("/src/b"), 30_000),
+        Some(SAVE_DEBOUNCE_MS)
+    );
+    assert_eq!(s.update_tabs("wsl:Nope", &t, 30_000), None);
+
+    // The last state is written whole, whatever part of it waited.
+    s.update("native", &p, &w, &with(&|t| t.title = "last".into()), 40_000);
+    assert!(s.flush(2).is_empty());
+    let doc = saved(&fs, "envs/native.json");
+    assert_eq!(
+        (doc.content.tabs[1].title.as_str(), doc.content.projects.len()),
+        ("last", 2)
+    );
+    assert_eq!(
+        doc.content,
+        capture(&native(), &p, &w, &with(&|t| t.title = "last".into()))
+    );
+}
+
+#[test]
+fn a_change_of_the_tabs_moves_the_live_agent_flag() {
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), native(), NOW);
+    let agent = TerminalInfo {
+        harness: Some("claude".into()),
+        ..tab("t_00000003")
+    };
+    s.update_tabs("native", std::slice::from_ref(&agent), 0);
+    assert!(s.had_live_agents("native"));
+    s.update_tabs("native", &[], 0);
+    assert!(!s.had_live_agents("native"));
+}
+
+/// The caller may write on another thread and quit meanwhile: every snapshot's last write is among those it runs then.
+#[test]
+fn the_changed_snapshots_are_given_out_once_and_a_failed_one_again() {
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), native(), NOW);
+    s.open(&ui(&fs), ubuntu("Ubuntu"), NOW);
+    let first = s.changed(1_000);
+    assert!(!first.is_empty());
+    assert!(s.changed(2_000).is_empty());
+    // While they are written what the terminals do waits as ever.
+    let quiet = tab("t_00000001");
+    s.update_tabs("native", std::slice::from_ref(&quiet), 0);
+    let second = s.changed(3_000);
+    let titled = TerminalInfo {
+        title: "step".into(),
+        ..quiet
+    };
+    assert_eq!(s.update_tabs("native", &[titled], 0), Some(QUIET_SAVE_MS));
+    assert_eq!(first.run(), Vec::<String>::new());
+    assert_eq!(writes(&fs), 2);
+    assert_eq!(saved(&fs, "envs/native.json").saved_ms, 3_000, "the newest");
+    assert_eq!(second.run(), Vec::<String>::new());
+    assert_eq!(writes(&fs), 0);
+
+    let (p, w, t) = lists();
+    s.update("native", &p, &w, &t, 0);
+    fs.0.fail_at.set(Some(FaultPoint::AfterTmp));
+    assert_eq!(s.changed(4_000).run().len(), 1);
+    fs.revive();
+    // The next event asks for the write again, though it changes nothing.
+    assert_eq!(s.update_tabs("native", &t, 500), Some(SAVE_DEBOUNCE_MS));
+    assert_eq!(s.changed(5_000).run(), Vec::<String>::new());
+    assert_eq!(saved(&fs, "envs/native.json").saved_ms, 5_000);
+    fs.take_ops();
+    // What the last write runs over writes nothing twice.
+    assert_eq!(s.writes().run(), Vec::<String>::new());
+    assert_eq!(writes(&fs), 0);
 }

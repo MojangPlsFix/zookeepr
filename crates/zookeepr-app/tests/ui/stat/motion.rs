@@ -460,20 +460,7 @@ fn ac_stat_13_twenty_status_events_in_a_second_repaint_the_glyph_at_most_four_ti
                 }
             };
             assert_eq!(d.cx.update(|cx| glyph(cx)), Some(TabStatus::Working));
-            // Every change of what the glyph shows, seen as the root view reports it.
-            let changes = Rc::new(Cell::new(0u32));
-            let last = Rc::new(Cell::new(d.cx.update(|cx| glyph(cx))));
-            d.cx.update(|cx| {
-                let (changes, last, glyph) = (changes.clone(), last.clone(), glyph.clone());
-                cx.observe(&root, move |_, cx| {
-                    let now = glyph(cx);
-                    if now != last.get() {
-                        last.set(now);
-                        changes.set(changes.get() + 1);
-                    }
-                })
-                .detach();
-            });
+            let (mut changes, mut last) = (0u32, Some(TabStatus::Working));
             // Blocked, done, working, blocked, …: every event differs from the one before it.
             let cycle = [
                 (Word::Blocked, Shown::Blocked),
@@ -484,10 +471,18 @@ fn ac_stat_13_twenty_status_events_in_a_second_repaint_the_glyph_at_most_four_ti
                 let (word, state) = cycle[n as usize % cycle.len()];
                 let item = status_event(&terminal, n, word, state);
                 d.deliver(item);
+                // Every change of what the glyph shows: with an event, or when a held one is due.
+                let mut look = |d: &mut Driver| {
+                    let now = d.cx.update(|cx| glyph(cx));
+                    changes += u32::from(now != last);
+                    last = now;
+                };
+                look(&mut d);
                 // The twentieth event lands at +950 ms; the count is read at +999 ms.
                 d.advance(Duration::from_millis(if n < 19 { 50 } else { 49 }));
+                look(&mut d);
             }
-            let in_a_second = changes.get();
+            let in_a_second = changes;
             assert!(
                 in_a_second <= hz,
                 "{in_a_second} glyph changes in 1 s, at most {hz} allowed"

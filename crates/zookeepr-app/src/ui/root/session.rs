@@ -10,14 +10,15 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::msg::{Activate, FocusRequested, Settings};
 
+use super::batch::Changes;
 use super::editing;
 use super::envs::setting_up;
 use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
 use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered, to_u16};
+use crate::conn::Inbox;
 use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS, Update};
-use crate::conn::{Inbox, Incoming};
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
 use crate::ui::tabs::Tabs;
@@ -26,6 +27,7 @@ use crate::ui::{actions, theme, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::{Distro, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
+use crate::vm::saver::Saver;
 use crate::vm::session::focus_worktree;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
@@ -109,7 +111,7 @@ impl RootView {
             ui,
             resize: panel_vm::Resize::default(),
             projects,
-            store,
+            store: store.map(Saver::new),
             clock: crate::ui::clock::WallClock::of(cx),
             save_task: None,
             snapshot: false,
@@ -150,6 +152,8 @@ impl RootView {
             updates: None,
             zoom_pill: None,
             image_paste: Default::default(),
+            drawn: Default::default(),
+            os_title: None,
         }
     }
 
@@ -179,12 +183,18 @@ impl RootView {
     #[cfg(feature = "ui-test")]
     pub fn deliver(&self, env: usize, item: crate::conn::Item) {
         if let Some(s) = self.session.as_ref() {
-            s.inbox.push(Incoming {
+            s.inbox.push(crate::conn::Incoming {
                 env,
                 link: s.envs[env].link_no(),
                 item,
             });
         }
+    }
+
+    /// The stream that feeds `terminal`'s mirror, while the shown environment has it attached.
+    #[cfg(feature = "ui-test")]
+    pub fn stream_of(&self, terminal: &str) -> Option<u32> {
+        self.session.as_ref()?.env().stream_of(terminal)
     }
 
     /// Whether items wait in the inbox for the event pump.
@@ -421,24 +431,6 @@ impl RootView {
         }));
     }
 
-    pub(super) fn on_batch(&mut self, batch: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
-        for incoming in batch {
-            let Some(s) = self.session.as_mut() else { return };
-            let Some(conn) = s.envs.get_mut(incoming.env) else {
-                continue;
-            };
-            let updates = conn.on_item(incoming.link, incoming.item, now);
-            for update in updates {
-                self.apply(incoming.env, update, window, cx);
-            }
-        }
-        self.refresh_paste_targets();
-        self.flush_deferred_toasts(window.is_window_active(), cx);
-        self.open_waiting(window, cx);
-        cx.notify();
-    }
-
     pub(super) fn apply(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let selected = env == s.selected;
@@ -480,19 +472,10 @@ impl RootView {
                 }
             }
             Update::StatusDue(due) => self.arm_status_release(env, due, cx),
-            Update::Terminals => {
-                s.envs[env].close_exited();
-                self.lists_changed(env, false, cx);
-                self.reread_versions(env, cx);
-                // Status events arrive as terminal changes: the rail badges and the window title follow
-                // (AC-RAIL-07, AC-TRAY-23).
-                self.refresh_rail(cx);
-                self.refresh_title(window, cx);
-                if selected {
-                    self.refresh_tabs(window, cx);
-                    self.dismiss_moot_dialog(window, cx);
-                    self.finish_jump(env, window, cx);
-                }
+            Update::Terminals | Update::Projects => {
+                let mut changes = Changes::default();
+                changes.note(env, update);
+                self.show_lists(&mut changes, window, cx);
             }
             Update::Relaunched(terminal) => {
                 // The visible tab's program started again (an early-exit retry, a resume): its stream ended with
@@ -502,15 +485,6 @@ impl RootView {
                     && !s.envs[env].plan.is_attached(&terminal)
                 {
                     self.show_tab(Some(terminal), window, cx);
-                }
-            }
-            Update::Projects => {
-                self.lists_changed(env, true, cx);
-                if selected {
-                    self.feed_tree(env, cx);
-                    self.refresh_tabs(window, cx);
-                    self.dismiss_moot_dialog(window, cx);
-                    self.finish_jump(env, window, cx);
                 }
             }
             Update::TerminalCreated { request, terminal } => {
@@ -583,6 +557,8 @@ impl RootView {
                     s.mirrors.lost_all(cx);
                     *s.tab_wire.borrow_mut() = None;
                 }
+                self.save(cx);
+                let Some(s) = self.session.as_mut() else { return };
                 // No answer comes for the lost link's `terminal.new`: its pending tabs and their keys go.
                 let lost = s.pending.take_env(env);
                 // A stopped core is not restarted while the app quits.

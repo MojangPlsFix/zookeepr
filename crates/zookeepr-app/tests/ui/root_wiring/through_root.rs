@@ -43,12 +43,12 @@ pub(super) fn config(fs: &MemConfig, distros: Vec<Distro>) -> AppConfig {
     )
 }
 
-/// A `core connect` stand-in that never answers (the attempt stays `Starting`); with `marker`, it creates that
+/// A `core connect` stand-in that never answers (the attempt stays `Starting`: the shell keeps its output open); with `marker`, it creates that
 /// file first, so a test sees whether the app ever started it.
 pub(crate) fn silent(label: &str, marker: Option<&Path>) -> Launch {
     #[cfg(unix)]
     let (program, args) = {
-        let mut args = vec!["-c".into(), r#"[ -n "$0" ] && touch "$0"; exec cat >/dev/null"#.into()];
+        let mut args = vec!["-c".into(), r#"[ -n "$0" ] && touch "$0"; cat >/dev/null; :"#.into()];
         args.push(marker.map_or_else(Default::default, |m| m.as_os_str().to_owned()));
         ("/bin/sh", args)
     };

@@ -1,19 +1,25 @@
 //! The environment snapshots' wiring (M2.D2, D9): at start every environment's `envs/*.json` fills its tree and
 //! tabs before its core answers (the tree is stale, drawn muted, until the core lists its projects); the lists the
-//! cores send are written back debounced, and on close. Nothing here connects or boots an environment; the start's
-//! boot rule reads the live-agent flag they hold (`vm/boot.rs`).
+//! cores send are written back debounced. Nothing here connects or boots an environment; the start's boot rule reads
+//! the live-agent flag they hold (`vm/boot.rs`).
+//!
+//! The writes of them and of `ui.json` run off the UI thread, each of which syncs the disk several times; only the last
+//! ones, before the process ends, run on it ([`RootView::flush`]).
 
 use std::ops::Range;
 use std::str::FromStr as _;
 use std::time::Duration;
 
-use gpui::Context;
+use gpui::{AppContext as _, Context};
 use zookeepr_proto::model::EnvId;
 
 use super::RootView;
+use super::batch::ListChange;
 use crate::ui::window::AppConfig;
-use crate::vm::env_snapshot::{self, EnvKey};
+use crate::vm::env_snapshot::{self, EnvKey, Snapshots, Writes};
 use crate::vm::rail::wsl_env_id;
+use crate::vm::saver::Saver;
+use crate::vm::ui_state::UiState;
 
 impl RootView {
     /// Opens the snapshots of the environments at `envs` (those added or registered anew) and seeds their
@@ -37,7 +43,7 @@ impl RootView {
                 name: conn.spec.name.clone(),
                 guid,
             };
-            let opened = snapshots.open(store, key, secs);
+            let opened = snapshots.open(store.store(), key, secs);
             for problem in &opened.problems {
                 tracing::error!(problem, "the project list kept for the next start was not loaded whole");
             }
@@ -54,43 +60,86 @@ impl RootView {
                 *stale = true;
             }
         }
-        for problem in snapshots.flush(now_ms) {
-            tracing::error!(problem, "the project list was not kept for the next start");
-        }
+        self.save(cx);
     }
 
-    /// Environment `env`'s lists changed (`projects`: its core listed projects or worktrees, so its tree is the
-    /// core's from now on): its snapshot follows, written by one debounced timer per burst.
-    pub(super) fn lists_changed(&mut self, env: usize, projects: bool, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
-        self.refresh_lists(cx);
-        self.sync_rail_search(cx);
+    /// Lists of environment `env` changed (`projects`: its core listed them, so its tree is the core's from now on): the
+    /// rail and the panel show it, and its snapshot follows.
+    pub(super) fn lists_changed(&mut self, env: usize, change: ListChange, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
-        if projects {
+        if change.projects {
             s.stale[env] = false;
         }
+        if change.terminals {
+            s.envs[env].close_exited();
+            // Statuses arrive as terminal changes: the badges count them (AC-RAIL-07).
+            self.refresh_rail(cx);
+        } else {
+            self.refresh_lists(cx);
+            self.sync_rail_search(cx);
+        }
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
         let (Some(snapshots), conn) = (s.snapshots.as_mut(), &s.envs[env]) else {
             return;
         };
-        let Some(delay) = snapshots.update(&conn.spec.id, conn.projects(), conn.worktrees(), &conn.terminals, now)
-        else {
-            return;
+        let armed = if change.projects {
+            snapshots.update(&conn.spec.id, conn.projects(), conn.worktrees(), &conn.terminals, now)
+        } else {
+            snapshots.update_tabs(&conn.spec.id, &conn.terminals, now)
         };
+        let Some(delay) = armed else { return };
         s.snapshot_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(delay)).await;
-            // The root may be gone; it flushed on close.
-            let _ = this.update(cx, |this, _| this.flush_snapshots());
+            // The root may be gone; it saved everything when the app quit.
+            let _ = this.update(cx, |this, cx| this.save(cx));
         }));
     }
 
-    /// Writes every snapshot that changed since its last write.
-    pub(super) fn flush_snapshots(&mut self) {
-        let now_ms = self.clock.unix_ms();
-        let Some(s) = self.session.as_mut() else { return };
-        s.snapshot_task = None;
-        let Some(snapshots) = s.snapshots.as_mut() else { return };
-        for problem in snapshots.flush(now_ms) {
-            tracing::error!(problem, "the project list was not kept for the next start");
+    /// Writes `ui.json` and the environment snapshots when they changed since their last write, off the UI thread.
+    pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
+        let (ui, snapshots) = self.give_saves();
+        if ui.is_none() && snapshots.is_empty() {
+            return;
         }
+        cx.background_spawn(async move { write(ui, snapshots) }).detach();
+    }
+
+    /// [`RootView::save`] on this thread, before the process ends: also what is being written is then on disk.
+    pub fn flush(&mut self) {
+        self.give_saves();
+        let snapshots = self.session.as_ref().and_then(|s| s.snapshots.as_ref());
+        write(self.store.clone(), snapshots.map(Snapshots::writes).unwrap_or_default());
+    }
+
+    /// Gives what changed to the savers; those to have write it.
+    fn give_saves(&mut self) -> (Option<Saver<UiState>>, Writes) {
+        let now_ms = self.clock.unix_ms();
+        let store = self
+            .store
+            .as_ref()
+            .filter(|store| self.ui != self.saved || store.failed());
+        if let Some(store) = store {
+            store.put(self.ui.clone(), now_ms / 1000);
+            self.saved = self.ui.clone();
+        }
+        let ui = store.cloned();
+        let Some(s) = self.session.as_mut() else {
+            return (ui, Writes::default());
+        };
+        s.snapshot_task = None;
+        (
+            ui,
+            s.snapshots.as_mut().map(|all| all.changed(now_ms)).unwrap_or_default(),
+        )
+    }
+}
+
+fn write(ui: Option<Saver<UiState>>, snapshots: Writes) {
+    if let Some(Err(error)) = ui.map(|ui| ui.write()) {
+        tracing::error!(%error, "the window state was not saved");
+    }
+    for problem in snapshots.run() {
+        tracing::error!(problem, "the project list was not kept for the next start");
     }
 }

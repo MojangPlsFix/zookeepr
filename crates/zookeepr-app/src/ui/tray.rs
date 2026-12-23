@@ -168,7 +168,7 @@ impl TrayApp {
         let root = cx.new(|cx| {
             let mut root = RootView::detached(ui, store, cx);
             if first_run {
-                root.flush();
+                root.save(cx);
             }
             root
         });
