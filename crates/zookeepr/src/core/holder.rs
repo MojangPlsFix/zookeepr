@@ -4,10 +4,24 @@
 //! Pure; the IO shells are `ipc::holder` (the holder process and the core's links to it).
 
 use std::collections::VecDeque;
+use std::io::ErrorKind;
 
 use zookeepr_proto::model::{TermState, TerminalRec};
 
 use super::holder_proto::Previous;
+
+/// Whether a takeover that failed with `kind` lost its connection, as one to a dying holder does (`InvalidInput`:
+/// Windows, connecting to a socket that is being closed). Anything else is a holder's answer.
+pub fn broke_off(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+            | ErrorKind::UnexpectedEof
+            | ErrorKind::InvalidInput
+    )
+}
 
 /// The output a holder keeps per terminal, for a core that comes back after a crash (~1 MiB).
 pub const TAIL_BYTES: usize = 1 << 20;

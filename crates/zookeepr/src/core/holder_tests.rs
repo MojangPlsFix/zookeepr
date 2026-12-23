@@ -266,3 +266,19 @@ fn tokens_match_only_exactly() {
     assert!(!token_matches("", ""), "an unset token never matches");
     assert!(!token_matches("xbc", "abc"));
 }
+
+#[test]
+fn only_a_lost_connection_means_a_holder_may_be_dying() {
+    for kind in [
+        ErrorKind::ConnectionReset,
+        ErrorKind::ConnectionAborted,
+        ErrorKind::BrokenPipe,
+        ErrorKind::UnexpectedEof,
+        ErrorKind::InvalidInput,
+    ] {
+        assert!(broke_off(kind), "{kind:?}");
+    }
+    for kind in [ErrorKind::InvalidData, ErrorKind::PermissionDenied, ErrorKind::Other] {
+        assert!(!broke_off(kind), "{kind:?}");
+    }
+}
