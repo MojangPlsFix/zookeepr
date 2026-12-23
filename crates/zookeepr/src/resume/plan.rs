@@ -150,7 +150,7 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
 fn typed(rec: &TerminalRec, world: &dyn World) -> Option<(Harness, Vec<String>)> {
     let typed = rec.typed_agent.as_ref().filter(|typed| !typed.resumed)?;
     let (harness, argv, path) = crate::agent::typed::resume_argv(typed)?;
-    path.is_none_or(|path| world.exists(path)).then_some((harness, argv))
+    path.is_none_or(|path| world.is_file(path)).then_some((harness, argv))
 }
 
 /// What makes two hand-typed agents one session: harness, id and file, and the cwd the shell comes back in.
@@ -181,8 +181,8 @@ pub enum Gate {
 /// The facts a decision reads from the system.
 pub trait World {
     fn is_dir(&self, path: &str) -> bool;
-    /// `path` exists (a hand-typed agent's session file).
-    fn exists(&self, path: &str) -> bool;
+    /// `path` is a file (a hand-typed agent's session file).
+    fn is_file(&self, path: &str) -> bool;
     /// `path` is a project worktree (a terminal whose worktree is gone belongs to nothing).
     fn is_worktree(&self, path: &str) -> bool;
     /// The process `pid` started at `start` still runs (Unix duplicate guard; always `false` elsewhere).

@@ -122,8 +122,8 @@ impl World for Real<'_> {
         Path::new(path).is_dir()
     }
 
-    fn exists(&self, path: &str) -> bool {
-        Path::new(path).exists()
+    fn is_file(&self, path: &str) -> bool {
+        Path::new(path).is_file()
     }
 
     fn is_worktree(&self, path: &str) -> bool {
@@ -181,7 +181,7 @@ impl Resumer {
     pub(crate) fn new(hub: Arc<Hub>, clock: Arc<DaemonClock>, info: DaemonInfo) -> Resumer {
         Resumer {
             hub,
-            rounds: Mutex::new(Rounds::numbered(clock.wall_ms())),
+            rounds: Mutex::new(Rounds::numbered(rounds::first_number())),
             clock,
             info,
             sched: Mutex::new(Sched::new(zookeepr_proto::msg::DEFAULT_MAX_PARALLEL_AGENTS)),

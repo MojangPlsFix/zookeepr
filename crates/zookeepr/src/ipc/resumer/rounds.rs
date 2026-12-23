@@ -15,9 +15,10 @@ use zookeepr_proto::model::Shown;
 use zookeepr_proto::msg::{Settings, UpdateBeforeResume};
 use zookeepr_proto::update::{RunningIn, SessionUpdateOp};
 
+use super::returns::returns_now;
 use super::{Resumer, lock};
 use crate::agent::harness::Harness;
-use crate::agent::update::rounds::{Do, Rounds, Seen, Versions};
+use crate::agent::update::rounds::{Do, Rounds, SETTLE_MS, Seen, Versions};
 use crate::agent::update::sessions;
 use crate::agent::update::sys::Left;
 use crate::ipc::agent_update::{self, Ready};
@@ -41,6 +42,16 @@ fn policy(settings: &Settings) -> UpdateBeforeResume {
         .update_before_resume
         .filter(|_| agents.check_updates)
         .unwrap_or_default()
+}
+
+/// Where a core's round numbers begin. Random, so that no word given to an earlier core fits, whatever the clock says.
+pub(super) fn first_number() -> u64 {
+    let mut bytes = [0; 8];
+    // Without a random number the clock's order is all there is.
+    match getrandom::fill(&mut bytes) {
+        Ok(()) => u64::from_le_bytes(bytes) >> 12,
+        Err(_) => crate::ipc::clock::real_wall_ms(),
+    }
 }
 
 fn internal(message: &str) -> ErrorBody {
@@ -170,10 +181,10 @@ impl Resumer {
     /// `agent.session_update`.
     pub(crate) fn word(&self, shared: &Arc<Shared>, op: SessionUpdateOp, about: &[(Harness, u64)]) {
         tracing::info!(?op, ?about, "the user's word on updates with sessions");
-        self.round(shared, |rounds, _| {
+        self.round(shared, |rounds, now| {
             let does = about
                 .iter()
-                .filter_map(|&(harness, round)| rounds.word(harness, op, round));
+                .filter_map(|&(harness, round)| rounds.word(harness, op, round, now));
             does.collect::<Vec<Do>>()
         });
         // One that waits for its agents may have been cancelled.
@@ -246,6 +257,19 @@ fn held_up(shared: &Shared, by: &[RunningIn]) -> bool {
     })
 }
 
+/// The agents of `harness` that run, and what they let an update do.
+fn look_at(shared: &Shared, harness: Harness) -> (Vec<RunningIn>, Seen) {
+    let running = agent_update::in_terminals(shared, harness);
+    let now = shared.clock.wall_ms();
+    let rested = running.iter().filter_map(|at| {
+        let agent = shared.terminals.agent_state(&at.terminal).ok()?;
+        Some(now.saturating_sub(agent.status.since_ms))
+    });
+    let rested = rested.min().unwrap_or(u64::MAX);
+    let seen = sessions::seen(&running, rested);
+    (running, seen)
+}
+
 /// Follows the agents of `harness` while its update waits for them, woken by every change of a terminal.
 fn watch(shared: &Arc<Shared>, harness: Harness) {
     let resumer = &shared.resumer;
@@ -259,10 +283,10 @@ fn watch(shared: &Arc<Shared>, harness: Harness) {
             return;
         }
         if !held_up(shared, &busy) {
-            let agents = sessions::seen(harness, &agent_update::in_terminals(shared, harness));
+            let agents = look_at(shared, harness).1;
             busy = match &agents {
                 Seen::Busy(busy) => busy.clone(),
-                Seen::Idle | Seen::Stuck(_) => Vec::new(),
+                Seen::Idle(_) | Seen::Stuck(_) => Vec::new(),
             };
             resumer.round(shared, |rounds, now| match rounds.waits(harness) {
                 Some(now_waits) if now_waits == number => rounds.seen(harness, agents, now),
@@ -299,16 +323,16 @@ fn update(shared: &Arc<Shared>, harness: Harness) {
 /// runs is such an error: the user was asked about the lost ones alone.
 fn end(shared: &Shared, ready: &Ready<'_>, ends_none: bool) -> Result<(), ErrorBody> {
     let harness = ready.harness();
-    let running = agent_update::in_terminals(shared, harness);
+    let (running, seen) = look_at(shared, harness);
     if ends_none && let Some(at) = running.first() {
         return Err(ErrorBody::new(
             ErrorCode::Conflict,
             format!("{} was started again in “{}”", harness.name(), at.title),
         ));
     }
-    match sessions::seen(harness, &running) {
-        Seen::Idle => {}
-        Seen::Busy(_) => {
+    match seen {
+        Seen::Idle(rested) if rested >= SETTLE_MS => {}
+        Seen::Idle(_) | Seen::Busy(_) => {
             return Err(ErrorBody::new(
                 ErrorCode::Busy,
                 format!("an agent of {} works", harness.name()),
@@ -319,7 +343,8 @@ fn end(shared: &Shared, ready: &Ready<'_>, ends_none: bool) -> Result<(), ErrorB
     let mut ids = Vec::with_capacity(running.len());
     for at in running {
         let parked = || shared.resumer.change(|sched| sched.park(&at.terminal, harness, 0));
-        match shared.terminals.suspend(&at.terminal, parked) {
+        let returns = || returns_now(shared, &at.terminal, harness);
+        match shared.terminals.suspend(&at.terminal, SETTLE_MS, returns, parked) {
             Ok(()) => ids.push(at.terminal),
             // It ended by itself, or the user stopped it: nothing of it comes back.
             Err(err) if err.code == ErrorCode::NotRunning || err.code == ErrorCode::TerminalNotFound => {}

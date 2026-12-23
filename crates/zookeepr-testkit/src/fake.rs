@@ -131,7 +131,7 @@ impl FakeHarness {
 
     /// Whether the session `id` exists (created by a launch).
     pub fn has_session(&self, id: &str) -> bool {
-        self.root.join("fake/sessions").join(id).is_dir()
+        self.root.join("fake/sessions").join(id).is_file()
     }
 
     fn log(&self, pid: u64, kind: &str) -> Vec<Value> {

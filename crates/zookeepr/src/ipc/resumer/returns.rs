@@ -3,12 +3,12 @@
 use std::io::ErrorKind;
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::TerminalRec;
+use zookeepr_proto::model::{TermState, TerminalRec};
 
 use super::Real;
 use crate::agent::harness::Harness;
 use crate::ipc::server::Shared;
-use crate::resume::plan::{Reported, World};
+use crate::resume::plan::{Reported, Respawn, World};
 use crate::resume::returns;
 
 /// Whether the session file of `id`, started in `cwd`, is there; `None` when zookeepr cannot tell.
@@ -28,8 +28,8 @@ impl World for Running<'_> {
     fn is_dir(&self, path: &str) -> bool {
         self.0.is_dir(path)
     }
-    fn exists(&self, path: &str) -> bool {
-        self.0.exists(path)
+    fn is_file(&self, path: &str) -> bool {
+        self.0.is_file(path)
     }
     fn is_worktree(&self, path: &str) -> bool {
         self.0.is_worktree(path)
@@ -48,6 +48,30 @@ impl World for Running<'_> {
 /// The terminals of `running` whose agent, ended now, comes back with its session.
 pub(crate) fn returning(shared: &Shared, running: &[TerminalRec]) -> Vec<(TerminalId, Harness)> {
     let on_disk = |harness, cwd: &str, id: &str| on_disk(shared, harness, cwd, id);
+    let settings = shared.prefs_now().0;
+    let inside = |argv: &[String], cwd: &str| shared.terminals.runs_inside(argv, cwd, &settings);
+    let starts = |respawn: &Respawn| match respawn {
+        Respawn::Typed { harness, argv, cwd } => shared
+            .agents
+            .typed_resume(*harness, argv.clone())
+            .is_some_and(|argv| inside(&argv, cwd)),
+        Respawn::Reported {
+            argv,
+            cwd,
+            in_shell: true,
+            ..
+        } => inside(argv, cwd),
+        _ => true,
+    };
     let gate = shared.resumer.gate(shared);
-    returns::returning(running, gate, &Running(Real::of(shared)), &on_disk)
+    returns::returning(running, gate, &Running(Real::of(shared)), &on_disk, &starts)
+}
+
+/// Whether terminal `id`'s agent of `harness`, ended now, comes back with its session, going by the records as they are:
+/// asked under the terminal's lock, right before its end ([`crate::term::registry::Terminals::suspend`]). The ones that
+/// ended before it count, so of two shells with one session only one ends.
+pub(super) fn returns_now(shared: &Shared, id: &TerminalId, harness: Harness) -> bool {
+    let mut records = shared.terminals.records();
+    records.retain(|rec| matches!(rec.state, TermState::Running | TermState::Pending));
+    returning(shared, &records).contains(&(id.clone(), harness))
 }
