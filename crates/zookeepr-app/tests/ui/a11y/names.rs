@@ -277,7 +277,7 @@ fn clickable(shot: &Shot, found: &mut BTreeSet<String>) {
 
 fn run(path: &Path) {
     let mut d = Scenario::new(path.scene).open();
-    let shot = d.capture();
+    let shot = d.layout();
     let present = shot.ids.iter().any(|b| b.visible && part(&b.id) == path.id);
     // Row actions show on the hovered row only; `clickable` saw them there.
     assert!(
@@ -307,9 +307,9 @@ fn run(path: &Path) {
             );
         }
         Effect::Closes(id) => {
-            assert!(d.capture().has_id(id), "{}: no {id} before the keys", path.id);
+            assert!(d.layout().has_id(id), "{}: no {id} before the keys", path.id);
             keys(&mut d);
-            assert!(!d.capture().has_id(id), "{}: {id} still there after the keys", path.id);
+            assert!(!d.layout().has_id(id), "{}: {id} still there after the keys", path.id);
         }
         Effect::Resets { grab, dx, dy } => {
             let edge = |d: &mut Driver| {
@@ -340,14 +340,16 @@ fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
         "interact",
         || {
             let mut found = BTreeSet::new();
+            // A FakeCore takes one root at a time: each scene's app is gone before the next opens.
             for scene in SCENES {
-                clickable(&Scenario::new(scene).render(), &mut found);
+                let mut d = Scenario::new(scene).open();
+                clickable(&d.layout(), &mut found);
+                // Row actions show on the hovered row only.
+                if scene == "c3-main" {
+                    d.hover(&format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty")));
+                    clickable(&d.layout(), &mut found);
+                }
             }
-            let mut hovered = Scenario::new("c3-main").open();
-            hovered.hover(&format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty")));
-            clickable(&hovered.capture(), &mut found);
-            // A FakeCore takes one root at a time.
-            drop(hovered);
             // The detection sees controls of every kind.
             for known in [
                 "rail.config",
@@ -357,6 +359,9 @@ fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
             ] {
                 assert!(found.contains(known), "{known} not seen as clickable: {found:?}");
             }
+
+            let listed: Vec<&str> = POINTER_ONLY.iter().map(|p| p.id).collect();
+            assert_eq!(CASED, listed, "every path has its case");
 
             let stops: BTreeSet<&str> = super::walk::FOCUS_IDS.iter().map(|id| part(id)).collect();
             let unreachable: Vec<&String> = found
@@ -371,60 +376,38 @@ fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
     );
 }
 
-/// Runs the `POINTER_ONLY` paths `pick` selects (split over cases to fit the per-case time budget).
-fn run_paths(name: &str, pick: impl Fn(&Path) -> bool) {
-    crate::harness::case(
-        name,
-        Some("AC-A11Y-06"),
-        "c3-main, c3-edit-project, f3-palette",
-        "interact",
-        || {
-            for path in POINTER_ONLY.iter().filter(|p| pick(p)) {
-                run(path);
+/// One case per `POINTER_ONLY` path: each opens its scene anew, and two openings leave no room in a case's time
+/// budget on a slow machine.
+macro_rules! path_cases {
+    ($($case:ident => $id:literal,)*) => {
+        /// The ids the path cases run, in the table's order.
+        const CASED: &[&str] = &[$($id),*];
+        $(
+            #[test]
+            fn $case() {
+                run_path(stringify!($case), $id);
             }
-        },
-    );
+        )*
+    };
 }
 
-#[test]
-fn ac_a11y_06_b_the_paths_of_c3_main_reach_their_controls() {
-    run_paths("ac_a11y_06_b_the_paths_of_c3_main_reach_their_controls", |p| {
-        p.scene == "c3-main" && !matches!(p.effect, Effect::Resets { .. }) && !header(p)
-    });
+path_cases! {
+    ac_a11y_06_path_tab_close => "tabs.tab.close",
+    ac_a11y_06_path_header_add => "panel.tree.header.add",
+    ac_a11y_06_path_header_filter => "panel.tree.header.filter",
+    ac_a11y_06_path_row_add => "panel.tree.row.actions.add.hit",
+    ac_a11y_06_path_row_more => "panel.tree.row.actions.more.hit",
+    ac_a11y_06_path_palette_row => "palette.row",
+    ac_a11y_06_path_palette_scrim => "palette.scrim",
+    ac_a11y_06_path_modal_custom_icon => "modal.icon.custom",
+    ac_a11y_06_path_modal_scrim => "modal.scrim",
+    ac_a11y_06_path_panel_resize => "panel.resize",
+    ac_a11y_06_path_panel_split => "panel.split",
 }
 
-/// The glyphs of the Projects header.
-fn header(p: &Path) -> bool {
-    p.id.starts_with("panel.tree.header")
-}
-
-#[test]
-fn ac_a11y_06_f_the_paths_of_the_projects_header_reach_their_controls() {
-    run_paths(
-        "ac_a11y_06_f_the_paths_of_the_projects_header_reach_their_controls",
-        header,
-    );
-}
-
-#[test]
-fn ac_a11y_06_c_the_paths_of_the_palette_reach_their_controls() {
-    run_paths("ac_a11y_06_c_the_paths_of_the_palette_reach_their_controls", |p| {
-        p.scene == "f3-palette"
-    });
-}
-
-#[test]
-fn ac_a11y_06_d_the_paths_of_the_edit_modal_reach_their_controls() {
-    run_paths("ac_a11y_06_d_the_paths_of_the_edit_modal_reach_their_controls", |p| {
-        p.scene == "c3-edit-project"
-    });
-}
-
-#[test]
-fn ac_a11y_06_e_the_drag_handles_reset_from_the_keyboard() {
-    run_paths("ac_a11y_06_e_the_drag_handles_reset_from_the_keyboard", |p| {
-        matches!(p.effect, Effect::Resets { .. })
-    });
+fn run_path(name: &str, id: &str) {
+    let path = POINTER_ONLY.iter().find(|p| p.id == id).expect("a listed path");
+    crate::harness::case(name, Some("AC-A11Y-06"), path.scene, "interact", || run(path));
 }
 
 /// The strip alone, for the zoom label.

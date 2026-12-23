@@ -568,6 +568,15 @@ impl Driver {
             .unwrap_or_else(|e| panic!("render_to_image: {e:#}"))
     }
 
+    /// The elements of a frame drawn now, none of its pixels: a [`Shot`] without an image. The software renderer
+    /// takes tens of milliseconds of a case's budget for a frame nobody looks at.
+    pub fn layout(&mut self) -> Shot {
+        self.cx.run_until_parked();
+        let (records, icons, _) = self.draw(false);
+        self.cx.run_until_parked();
+        self.shot(records, icons, None, String::new())
+    }
+
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).
     pub fn capture(&mut self) -> Shot {
         self.cx.run_until_parked();
@@ -599,6 +608,16 @@ impl Driver {
             );
         }
         super::report::record_adapter(self.backend, &adapter);
+        self.shot(records, icons, image, adapter)
+    }
+
+    fn shot(
+        &mut self,
+        records: Vec<UiIdRecord>,
+        icons: Vec<UiIconRecord>,
+        image: Option<RgbaImage>,
+        adapter: String,
+    ) -> Shot {
         let ids = IdBox::from_records(&self.scenario, records);
         let sprites = match image {
             Some(_) => self.cx.update(|cx| cx.global::<GlyphLog>().0.borrow().clone()),

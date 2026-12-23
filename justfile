@@ -568,6 +568,9 @@ if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
    && [[ -z ${VK_LOADER_DRIVERS_DISABLE:-}${VK_LOADER_DRIVERS_SELECT:-}${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-} ]]; then
     export VK_LOADER_DRIVERS_DISABLE='*dzn*'
 fi
+# The suite compares whole frames in its own code, against real cores: unoptimized it takes about a quarter longer and
+# twice the CPU time. Workspace crates only; dependencies are optimized anyway (Cargo.toml).
+export CARGO_PROFILE_DEV_OPT_LEVEL=1
 ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
 # The real core (with `test-hooks`: FakeCore seeds its statuses on the virtual clock), the FakeCore tabs' `zk-emit`,
 # the fake bridges' `zk-test-block` and the real cores' fake agent `zk-fake-harness` (unless prebuilt binaries are

@@ -268,10 +268,8 @@ fn disconnected(scenario: &str) -> Lost {
 
 impl Drop for Lost {
     fn drop(&mut self) {
+        // `home` then stops what it started.
         self.app.kill_bridges();
-        for pid in &self.home.pids {
-            kill_pid(*pid);
-        }
     }
 }
 

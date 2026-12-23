@@ -85,7 +85,7 @@ impl Driver {
 
     /// Logical bounds of `id` in the current frame (draws one frame to record ids).
     pub fn bounds_now(&mut self, id: &str) -> Rect {
-        self.capture().bounds_of(id)
+        self.layout().bounds_of(id)
     }
 
     fn point(&mut self, id: &str) -> Point<gpui::Pixels> {
