@@ -21,10 +21,12 @@ Need $linux 'run `just win` from WSL (it builds and stages the musl zookeepr)'
 
 # A running dev copy locks its files; stop only processes started from the staging directory (its core runs from the
 # dev home and keeps its terminals).
-# The app goes first: it starts a new `zookeepr core connect` for one that ends.
-foreach ($name in 'zookeepr-app', '*') {
-    Get-Process -Name $name -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith("$dest\", [StringComparison]::OrdinalIgnoreCase) } |
+# The app goes first: it starts a new `zookeepr core connect` for one that ends. Found through WMI: Get-Process has no
+# path for a process that never ran (a bridge the app was starting when it was stopped).
+foreach ($name in 'zookeepr-app.exe', '%') {
+    Get-CimInstance Win32_Process -Filter "Name LIKE '$name'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$dest\", [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } |
         Stop-Process -Force -PassThru | Wait-Process -Timeout 30
 }
 # Windows releases an exe a moment after its process is gone.
