@@ -649,19 +649,19 @@ criteria and mockup with it.
     environment count, as the rail's badges do. Built when it opens or its content changes, never by a timer; names follow
     the rule for hidden characters.
 
-- [ ] **Small findings of the last alpha 3 reviews**, none of them met in ordinary use: a core that refuses a confirmed
+- [x] **Small findings of the last alpha 3 reviews**, none of them met in ordinary use: a core that refuses a confirmed
   `Restart core` leaves its environment "starting" until the link ends; a native core of another protocol keeps the setup
   question from every other environment; an updater that removes its agent and fails is still offered until the last
   queued one ends; a user-wide `ZOOKEEPR_HOME` keeps the installed app from repairing its notification icon; the last
   lines of an updater can show stdout before stderr.
-- [ ] **Performance review leftovers** (agent, 2026-12-23; Fable's review of alpha 3).
+- [x] **Performance review leftovers** (agent, 2026-12-23; Fable's review of alpha 3).
   - Four or more terminals flooding at once delay the echo of the others (8 floods: p95 17 ms): all output of a holder
     shares one lock, one queue and one condvar (`ipc/holder/serve.rs`).
   - `workspace.json` is rewritten every 400 ms while statuses change; volatile status does not belong in it.
-  - Windows: a parent killed between starting a child suspended and resuming it leaves the child suspended for ever, with
-    its exe locked (seen twice with `core connect`; `win_job::spawn`, and by reading the core's `tree_windows.rs` and
-    `pty/windows.rs`). Attaching as its debugger closes the window but may look like malware to an antivirus, so it was
-    not taken; a start inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs std's unstable API.
+  - Windows: a parent killed between starting a child suspended and resuming it left the child suspended for ever, with
+    its exe locked (seen twice with `core connect`). Only the app can still leave one (what the core and the holder start is
+    born in their own job); closing that needs a `CreateProcessW` of its own with `PROC_THREAD_ATTRIBUTE_JOB_LIST`, about
+    150 lines, or std's unstable API. Left as it is: DECISIONS, "Leftovers of the alpha 3 reviews in the core".
   - A save of `ui.json` also writes the snapshots that could have waited up to 60 s (`ui/root/snapshots.rs`).
 - [ ] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
   used, the compatible updates are in, the rest of the duplicates come through GPUI.

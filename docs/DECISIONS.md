@@ -1516,3 +1516,47 @@ settings now?").
 
 **A line between the usage and the buttons below it** (user, 2026-12-23): the usage tells something, the gear, the update and
 the errors are pressed. It stands in the space that was there, so nothing moves.
+
+## Leftovers of the alpha 3 reviews in the core (agent, 2026-12-23)
+
+(The user put the two roadmap items into alpha 4, 2026-12-23; the details are the agent's. Amends "PTY holder now", D53's
+`workspace.json`, "what the cores send costs only what it changes" and AC-PERSIST-17.)
+
+- **Each terminal has its own way out of the PTY holder.** Its output is kept once, in its tail, with the position up to
+  which the core was given it; its reader takes no lock another terminal takes, but for a moment when it had nothing under
+  way. The holder's one writer sends the terminals in turn, at most 16 KiB each, so what one prints waits for one turn of
+  every flood and never behind all of their output. Answers (`written`, `spawned`, `stored`) go before any output.
+  - A terminal's reader waits when the core is 256 KiB behind with it, alone; before, all waited at 4 MiB together.
+  - The core gives **credit** (`credit`, and `window` in `hello`): a terminal it parses slower than the terminal prints gets
+    no turn past 256 KiB, so the core's one reader of the socket never waits for one terminal. The wire keeps version 1: a
+    holder of alpha 3 ignores both, and a core of alpha 3, which names no window, is sent everything as before.
+  - About 32 KiB wait in the socket (Unix; Windows keeps its default), since what is in there comes in order.
+  - A handover seals each terminal's rest and end before `bye`; a new core gets the tail and what comes after it. Nothing is
+    lost or doubled in either (AC-CORE-62).
+- **`workspace.json` is not rewritten for what an agent says while it works.** A change of its message alone (and the `seq`
+  that counts it) waits up to 60 s, and goes along with any other write and with a clean end. Everything else in a status is
+  written within 400 ms as before: the word, what it waits for, a result, whether it was seen, the reason and the time. A
+  core that crashes needs them: resume orders by the time, and a `done` counts as a result only after another word. The
+  document is neither copied nor serialized for a status any more, only once a write is due. No schema change.
+  - Not taken: statuses in a file of their own without `fsync`. A reboot would then lose results of the last minute.
+- **A save writes only the snapshots whose own time has come** (`envs/*.json`): each environment has its own time, and a save
+  of `ui.json` or of another environment no longer takes along what may wait 60 s. Losing a core, closing to the tray and
+  quitting still write everything.
+- **A core that refuses the confirmed `Restart core`** is as it was before the click: the banner offers it again with the
+  terminals it has now, and it gets the settings and the view it missed. One that is stopping refuses without counts; its end
+  reconnects.
+- **A native core of another protocol cannot tell whether the user was asked** about the agents' setup, so the question of
+  the other environments does not wait for it (AC-PANEL-48).
+- **An updater that fails and leaves no harness behind** takes the row's version and its Update away at once, not when the
+  last queued update ended. One that leaves the old version can be tried again.
+- **The notification icon** (Windows) is registered anew by any instance when the registered file is gone. An instance with
+  its own `ZOOKEEPR_HOME` leaves one that works; the installed app may have such a home too, set for the whole user.
+- **An updater's last lines** stand in the order they were read. The two pipes are read side by side so that a line of one
+  never lands inside the other's, and what was printed on both within a moment may change places. One pipe for both would
+  keep the order and mix half lines, which also hides less: a secret is known by the name before it.
+- **A child left suspended when its parent is killed** (Windows) stays possible in the app alone. What the core and the PTY
+  holder start is born in their own kill-on-close job and ends with them, also before it has a job of its own. The app cannot
+  have such a job: a browser it opens would end with it. Starting its bridges unsuspended would not help, because Windows
+  itself starts every process suspended inside `CreateProcessW` and a parent killed there leaves the same. Only
+  `PROC_THREAD_ATTRIBUTE_JOB_LIST` closes it: about 150 lines of `CreateProcessW` in the app's `win_job.rs` (pipes, quoting,
+  environment block, an own child type), or std's `spawn_with_attributes` once it is stable.

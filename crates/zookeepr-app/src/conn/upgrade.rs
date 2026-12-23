@@ -11,10 +11,10 @@ mod tests {
     use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, PTY_HOLDER, Persistence, Refused, RefusedCode, Welcome};
     use zookeepr_proto::msg::{ClientMsg, DaemonMsg, Reply, Request, Response, Settings, decode_client_msg};
 
-    use crate::conn::env::{EnvConn, EnvSpec, display};
+    use crate::conn::env::{EnvConn, EnvSpec, Update, display};
     use crate::conn::{Item, Launch, Wire};
-    use crate::vm::conn_state::{Banner, Phase};
-    use crate::vm::setup::SetupCall;
+    use crate::vm::conn_state::{Banner, EnvView, Phase};
+    use crate::vm::setup::{Known, SetupCall};
     use crate::vm::upgrade::Upgrade;
 
     const OLD: &str = "0.0.1+0ld0ld00";
@@ -222,6 +222,63 @@ mod tests {
         assert_eq!(names(&connect), ["core.settings", "display.set", "events.subscribe"]);
     }
 
+    /// AC-UPG-16: a core that refuses the confirmed restart is as it was before the click: the banner is back, and it
+    /// gets the settings and the view it missed. It was "starting" until its link ended.
+    #[test]
+    fn a_refused_restart_leaves_the_core_in_use() {
+        let view = |focused| EnvView {
+            visible: true,
+            focused,
+            ..EnvView::default()
+        };
+        for (code, counts, live) in [(ErrorCode::Internal, None, 0), (ErrorCode::Busy, Some(busy(4, 0)), 4)] {
+            let (mut c, link, rx) = conn();
+            c.on_item(link, welcome(OLD, 1), 1);
+            let guarded = requests(&rx)[0].id;
+            c.on_item(
+                link,
+                reply(guarded, Reply::Err(err(ErrorCode::Busy, Some(busy(1, 0))))),
+                2,
+            );
+            c.push_view(view(false));
+            requests(&rx);
+            assert!(c.restart_core());
+            let restart = requests(&rx)[0].id;
+            c.push_view(view(true));
+            assert!(!c.admits() && requests(&rx).is_empty());
+
+            let updates = c.on_item(link, reply(restart, Reply::Err(err(code, counts))), 3);
+            assert!(
+                matches!(updates[..], [Update::Phase, Update::Refused(_)]),
+                "{updates:?}"
+            );
+            assert!(c.admits(), "{code:?}");
+            let banner = Banner::Update {
+                live_terminals: live,
+                holder: true,
+            };
+            assert_eq!(c.state.banner(3, "Linux"), Some(banner));
+            assert_eq!(names(&requests(&rx)), ["core.settings", "display.set", "app.view"]);
+            assert!(c.restart_core(), "it can be tried again");
+        }
+
+        // A core that is stopping refuses without counts: its end reconnects.
+        let (mut c, link, rx) = conn();
+        c.on_item(link, welcome(OLD, 1), 1);
+        let guarded = requests(&rx)[0].id;
+        c.on_item(
+            link,
+            reply(guarded, Reply::Err(err(ErrorCode::Busy, Some(busy(1, 0))))),
+            2,
+        );
+        requests(&rx);
+        assert!(c.restart_core());
+        let restart = requests(&rx)[0].id;
+        c.on_item(link, reply(restart, Reply::Err(err(ErrorCode::Busy, None))), 3);
+        assert!(!c.admits() && requests(&rx).is_empty());
+        assert_eq!(c.state.banner(3, "Linux"), None);
+    }
+
     /// AC-PANEL-53: what a page asks for before the guarded restart is answered is not sent, so nothing waits for it.
     #[test]
     fn a_page_waits_for_nothing_before_the_guarded_answer() {
@@ -260,6 +317,7 @@ mod tests {
         }));
         c.on_item(link, refused, 1);
         assert_eq!(c.state.phase(), Phase::Refused { live_terminals: 2 });
+        assert_eq!(c.setup(), Known::Failed, "it holds up no question to the others");
         act(&mut c);
         c.core_status();
         c.add_project("/srv/repo");

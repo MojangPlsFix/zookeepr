@@ -275,8 +275,8 @@ impl Linked {
     }
 }
 
-/// Agents that work change their titles all the time: one write a minute keeps them, while a new tab is on disk within
-/// half a second.
+/// AC-PERSIST-33: agents that work change their titles all the time: one write a minute keeps them, also when `ui.json` is
+/// saved meanwhile, while a new tab is on disk within half a second.
 #[test]
 fn working_terminals_write_their_state_once_a_minute() {
     case(
@@ -306,6 +306,12 @@ fn working_terminals_write_their_state_once_a_minute() {
                 app.d.advance(Duration::from_millis(500));
             }
             assert_eq!(app.written(), 0);
+            let root = app.root.clone();
+            app.d.cx.update(|cx| root.update(cx, |root, cx| root.toggle_panel(cx)));
+            app.d.advance(Duration::from_millis(SAVE_DEBOUNCE_MS));
+            let ui = std::fs::read(app.dir.join("ui.json")).expect("ui.json");
+            let ui: Value = serde_json::from_slice(&ui).expect("whole");
+            assert_eq!((&ui["panel"]["visible"], app.written()), (&Value::Bool(false), 0));
             app.d.advance(Duration::from_millis(QUIET_SAVE_MS));
             assert_eq!(app.written(), 1);
             assert_eq!(app.titles(), vec!["step 49"; 10]);

@@ -477,7 +477,10 @@ fn only_hello_goes_out_before_the_core_answers() {
     }));
     c.on_item(link, refused, 1);
     assert!(c.restart_core(), "a refused connection still takes management requests");
-    assert_eq!(methods(&sent(&rx)).last().map(|(_, m)| m.as_str()), Some(CORE_RESTART));
+    assert_eq!(
+        methods(&sent(&rx)).last().map(|(_, m)| m.as_str()),
+        Some("core.restart")
+    );
     c.on_item(link, Item::Ended(String::new()), 2);
     let (tx, rx) = mpsc::channel();
     c.adopt(Wire::new(tx), 3);

@@ -633,6 +633,22 @@ pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
 mod tests {
     use super::*;
 
+    /// What the core or a PTY holder starts is suspended until it is in a job of its own. Killed in between, they leave
+    /// nothing suspended for ever: it is born in their own job, which ends with them.
+    #[test]
+    fn a_child_is_born_in_the_own_job_of_its_parent() {
+        use std::os::windows::process::CommandExt;
+        let own = sys_own_job().unwrap();
+        let mut suspended = std::process::Command::new("cmd");
+        let mut child = suspended.creation_flags(win::CREATE_SUSPENDED).spawn().unwrap();
+        let mut born_in = 0;
+        // SAFETY: both handles are open and `born_in` is a writable BOOL.
+        let asked = unsafe { IsProcessInJob(child.as_raw_handle(), (own.0).0, &raw mut born_in) };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(asked != 0 && born_in != 0);
+    }
+
     /// Whatever moment of a core's coming and going a connect meets, a launcher may start or wait for one.
     #[test]
     fn a_connect_while_a_listener_comes_and_goes_reads_as_no_core() {

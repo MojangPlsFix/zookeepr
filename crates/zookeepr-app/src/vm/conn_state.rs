@@ -387,6 +387,11 @@ impl ConnState {
         }
     }
 
+    /// The refusing core did not take the restart either: it stays, and so does the banner when it ends by itself.
+    pub fn restart_refused(&mut self) {
+        self.restart = Restart::None;
+    }
+
     /// When to spawn the next `core connect`, `now` being when the last attempt ended; `None` when nothing is to be
     /// attempted.
     pub fn retry_at(&self, now: u64) -> Option<u64> {
