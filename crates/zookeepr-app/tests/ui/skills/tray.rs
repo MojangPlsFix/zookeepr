@@ -4,7 +4,7 @@
 use serde_json::json;
 use zookeepr_app::vm::close::Action;
 use zookeepr_app::vm::conn_state::Phase;
-use zookeepr_app::vm::harness_versions::Progress;
+use zookeepr_app::vm::harness_versions::{Progress, Shown};
 
 use super::versions::{home_with_claude, launched, open_page, shown};
 use crate::conn::{App, Home};
@@ -57,8 +57,10 @@ fn ac_panel_54_updates_go_on_and_end_in_the_tray() {
     let mut app = App::open(&home);
     app.connected(&mut home);
     open_page(&mut app);
-    let rows = |a: &mut App| ["claude", "codex"].map(|key| shown(a, key).unwrap_or_default());
-    app.wait("both offers", |a| rows(a).iter().all(|row| row.update_to.is_some()));
+    let rows = |a: &mut App| ["claude", "codex"].map(|key| shown(a, key));
+    app.wait("both offers", |a| {
+        rows(a).iter().flatten().filter(|row| row.update_to.is_some()).count() == 2
+    });
     app.wait("the rows", |a| a.driver.capture().has_id("skills.update_all"));
     app.driver.click("skills.update_all");
     let updater = |name: &str| {
@@ -68,7 +70,7 @@ fn ac_panel_54_updates_go_on_and_end_in_the_tray() {
     };
     let claude = updater("claude");
     assert_eq!(
-        rows(&mut app).map(|row| row.progress),
+        rows(&mut app).map(|row| row.and_then(|row| row.progress)),
         [Some(Progress::Running), Some(Progress::Waiting)]
     );
     // The app reads every version again once the last one ended: Claude Code's too, which Codex's update does not run.
@@ -96,8 +98,7 @@ fn ac_panel_54_updates_go_on_and_end_in_the_tray() {
     });
     open_page(&mut app);
     app.wait("the new versions", |a| {
-        let rows = rows(a);
-        rows.iter().all(|row| row.progress.is_none())
-            && rows.map(|row| row.version.unwrap_or_default()) == ["2.1.360", "0.179.0"]
+        let ended = |row: Option<Shown>| row.filter(|row| row.progress.is_none())?.version;
+        rows(a).map(ended) == [Some("2.1.360".to_owned()), Some("0.179.0".to_owned())]
     });
 }
