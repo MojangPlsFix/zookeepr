@@ -575,7 +575,7 @@ pub(crate) fn width(grid: &GhosttyGridRef) -> Result<CellWidth, Error> {
 }
 
 /// The style of the cell at `grid`, which must be current.
-pub(crate) fn style(grid: &GhosttyGridRef) -> Result<GhosttyStyle, Error> {
+fn style(grid: &GhosttyGridRef) -> Result<GhosttyStyle, Error> {
     let none = GhosttyStyleColor {
         tag: 0,
         value: GhosttyStyleColorValue { palette: 0 },
@@ -610,7 +610,7 @@ pub(crate) fn graphemes(grid: &GhosttyGridRef) -> Result<Vec<u32>, Error> {
     Ok(buf)
 }
 
-pub(crate) fn color(c: GhosttyStyleColor) -> Color {
+fn color(c: GhosttyStyleColor) -> Color {
     match GhosttyStyleColorTag::from(c.tag) {
         // SAFETY: the tag says `palette` is the active union field (style.h).
         GhosttyStyleColorTag_GHOSTTY_STYLE_COLOR_PALETTE => Color::Palette(unsafe { c.value.palette }),

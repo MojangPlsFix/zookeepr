@@ -412,18 +412,6 @@ fn stale_temp_with_our_pid_does_not_block_publishing() {
 }
 
 #[test]
-fn flusher_thread_publishes_pending_bytes_on_shutdown() {
-    let dir = TempDir::new();
-    let writer = Writer::new(Env::system(), dir.file());
-    let flusher = writer.run_flusher().expect("spawn");
-    writer.schedule(bytes(&["cosmetic"]));
-    writer.shutdown().expect("flush");
-    flusher.join().expect("flusher exits after shutdown");
-    assert_eq!(fs::read(dir.file()).expect("read"), bytes(&["cosmetic"]));
-    assert_eq!(dir.names(), ["workspace.json"]);
-}
-
-#[test]
 fn synchronous_commit_is_on_disk_when_it_returns() {
     let dir = TempDir::new();
     let writer = Writer::new(Env::system(), dir.file());

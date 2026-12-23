@@ -39,12 +39,8 @@ impl Debouncer {
         self.wait_ms(now_ms) == Some(0)
     }
 
-    pub fn is_pending(&self) -> bool {
-        self.deadline_ms.is_some()
-    }
-
-    /// Forgets the pending change (it was published, synchronously or not).
-    pub fn clear(&mut self) {
-        self.deadline_ms = None;
+    /// Ends the wait: its change is on the way into the file. Returns the deadline it had.
+    pub fn take(&mut self) -> Option<u64> {
+        self.deadline_ms.take()
     }
 }

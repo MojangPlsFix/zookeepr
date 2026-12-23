@@ -1525,12 +1525,14 @@ browser: OSC 8 links and plain URLs, also across wrapped rows, `http` and `https
 that has the mouse, and a link whose text shows another address tells its target first (user, 2026-12-23).
 
 - **What tells its address** (agent, 2026-12-23): every OSC 8 link whose text is not its address, `PR #212` as well as
-  `https://good.example`, and an address that goes on out of view. Guessing which text looks like an address would be the
-  hole. Only a lone slash after the host makes no difference. A long address is cut after its host, never in it.
+  `https://good.example`, and an address that goes on out of view or under the find line. Guessing which text looks like
+  an address would be the hole. Only a lone slash after the host makes no difference. A long address is cut after its
+  host, never in it.
 - **A click opens what the screen shows** (agent, 2026-12-23, review): the link the last frame underlined, with its tooltip.
   Output not painted yet, or held back by synchronized output, neither opens nor changes a link; a click before the first
-  such frame opens nothing, and the next one does. Concealed text, and text that cannot be told from its background, is no
-  part of an address.
+  such frame opens nothing, and the next one does. The link and its tooltip are read from the painted frame and stay with it
+  while it is held. Text the user cannot see there is no part of an address: concealed, or under a contrast of 2:1 in the
+  colours it is painted with, whichever way the program set them. Our darkest text, faint `#6b6b6b`, has just more.
 - **Ctrl alone** (agent, 2026-12-23). Shift selects over a program that has the mouse, and AltGr is Ctrl+Alt on Windows.
   The program gets every click that is not on a link.
 - **What does not open** (agent, 2026-12-23): another scheme, also when the text of that link shows an `https` address; an
@@ -1741,8 +1743,11 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   written within 400 ms as before: the word, what it waits for, a result, whether it was seen, the reason and the time. A
   core that crashes needs them: resume orders by the time, and a `done` counts as a result only after another word. The
   document is neither copied nor serialized for a status any more, only once a write is due. No schema change.
-  - The due bytes and their deadline are taken, and the timer is armed, under the model's lock: a status that arrives beside
-    a write or beside a message keeps its own 400 ms.
+  - **One rule: `workspace.json` holds what the core accepted, or a deadline runs for it**, whatever fails or races. The
+    writer keeps that deadline and no bytes; they are made from the model when they are written, so no copy can miss a
+    change. A write that fails or never happens puts the deadline back. So does a refused durable change; when its bytes
+    may have reached the file before it failed, the file is written again with what the core kept. The timer is armed as
+    the model's lock is released, for every caller alike.
   - Not taken: statuses in a file of their own without `fsync`. A reboot would then lose results of the last minute.
 - **A save writes only the snapshots whose own time has come** (`envs/*.json`): each environment has its own time, and a save
   of `ui.json` or of another environment no longer takes along what may wait 60 s. Losing a core, closing to the tray and

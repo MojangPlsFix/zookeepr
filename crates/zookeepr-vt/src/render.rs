@@ -89,7 +89,7 @@ impl Attrs {
     }
 
     /// libghostty's `GhosttyStyleFlags` low byte (one `GHOSTTY_STYLE_FLAG_*` per bit) uses the same bit order.
-    pub(crate) const fn from_style_flags(flags: u16) -> Attrs {
+    const fn from_style_flags(flags: u16) -> Attrs {
         Attrs(flags as u8)
     }
 }
@@ -272,6 +272,11 @@ impl RenderState {
     /// Forces the next frame to read every row and report [`Dirty::Full`] (font, scale or theme changed).
     pub fn invalidate(&mut self) {
         self.invalidated = true;
+    }
+
+    /// The frame on the screen: the last one read.
+    pub fn last_frame(&self) -> Option<&Frame> {
+        self.last.as_ref()
     }
 
     /// When a hold that is in progress runs out, so the caller can schedule a frame then.

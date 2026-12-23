@@ -28,7 +28,7 @@ struct Fixture {
     timer: Mutex<Receiver<Cmd<Deadline>>>,
 }
 
-fn file() -> PathBuf {
+pub(super) fn file() -> PathBuf {
     PathBuf::from("/s/workspace.json")
 }
 
@@ -54,7 +54,7 @@ fn fixture() -> Fixture {
     }
 }
 
-fn record(n: u32) -> TerminalRec {
+pub(super) fn record(n: u32) -> TerminalRec {
     let dir = EnvPath("/r".to_owned());
     TerminalRec {
         id: TermId::from_u32(n),
@@ -77,7 +77,7 @@ fn record(n: u32) -> TerminalRec {
     }
 }
 
-fn says(word: Word, msg: &str) -> AgentStatus {
+pub(super) fn says(word: Word, msg: &str) -> AgentStatus {
     AgentStatus {
         word: Some(word),
         msg: Some(msg.to_owned()),

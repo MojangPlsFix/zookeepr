@@ -250,6 +250,95 @@ fn ac_term_14_concealed_text_is_no_part_of_a_link() {
     );
 }
 
+/// AC-TERM-14: what shows is decided by the colours the frame is painted with, however the program reached them.
+#[test]
+fn ac_term_14_the_painted_colours_decide_what_shows() {
+    case(
+        "ac_term_14_the_painted_colours_decide_what_shows",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let same = [
+                // Reverse video of the whole screen: the default background is the light grey then.
+                ("\x1b[?5h", "\x1b[38;2;208;208;208m"),
+                // The program's own default colours, and its own palette.
+                ("\x1b]11;#ffffff\x1b\\\x1b]10;#000000\x1b\\", "\x1b[38;2;255;255;255m"),
+                ("\x1b]4;5;#000000\x1b\\", "\x1b[35m"),
+                // Reverse video of the text, faint text, and a colour too dark to read.
+                ("", "\x1b[7;48;2;208;208;208m"),
+                ("", "\x1b[2;38;2;70;70;70m"),
+                ("", "\x1b[38;2;0;0;100m"),
+            ];
+            for (screen, suffix) in same {
+                let mut t = open();
+                t.feed(&format!("{screen}https://good.example{suffix}.evil.example\x1b[0m"));
+                assert_eq!(
+                    ctrl_click(&mut t, (9, 0), 1),
+                    ["https://good.example"],
+                    "{screen:?} {suffix:?}"
+                );
+                assert_eq!(ctrl_click(&mut t, (22, 0), 1), [""; 0], "{screen:?} {suffix:?}");
+            }
+            // Text that shows only because of the reverse video is part of it.
+            let mut t = open();
+            t.feed("\x1b[?5hhttps://good.example\x1b[30m/seen");
+            assert_eq!(ctrl_click(&mut t, (9, 0), 1), ["https://good.example/seen"]);
+        },
+    );
+}
+
+/// AC-TERM-15: a held frame (synchronized output) keeps the tooltip with the underline, where the link is on the
+/// screen, although the program has scrolled it away.
+#[test]
+fn ac_term_15_a_held_frame_keeps_the_tooltip() {
+    case(
+        "ac_term_15_a_held_frame_keeps_the_tooltip",
+        Some("AC-TERM-15"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("\x1b]8;;https://evil.example/login\x1b\\https://good.example\x1b]8;;\x1b\\");
+            hover(&mut t, (4, 0), CTRL);
+            assert!(tells(&mut t, "https://evil.example/login"));
+            let tip = |t: &mut Term| t.driver.capture().bounds_of("tooltip");
+            let at = tip(&mut t);
+            t.feed(&format!("\x1b[?2026h{}", "\r\n".repeat(30)));
+            assert!(tells(&mut t, "https://evil.example/login"), "underlined, but not told");
+            let now = tip(&mut t);
+            assert_eq!((at.x, at.y), (now.x, now.y));
+            assert_eq!(ctrl_click(&mut t, (4, 0), 1), ["https://evil.example/login"]);
+            t.feed("\x1b[?2026l");
+            assert!(!tells(&mut t, "https://evil.example/login"));
+            assert_eq!(ctrl_click(&mut t, (4, 0), 1), [""; 0]);
+        },
+    );
+}
+
+/// AC-TERM-15: an address that runs under the find line is not all to be seen, so it tells itself.
+#[test]
+fn ac_term_15_an_address_under_the_find_line_is_told() {
+    case(
+        "ac_term_15_an_address_under_the_find_line_is_told",
+        Some("AC-TERM-15"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            let cols = usize::from(t.update(|v, _| v.grid().0));
+            let url = format!("https://good.example.{}evil.example", "a".repeat(cols - 34));
+            t.feed(&url);
+            hover(&mut t, (0, 0), CTRL);
+            assert!(!tells(&mut t, &url));
+            hover(&mut t, (0, 0), Modifiers::default());
+            t.ime(|v, window, cx| v.open_find(window, cx));
+            hover(&mut t, (0, 0), CTRL);
+            assert!(tells(&mut t, &url));
+        },
+    );
+}
+
 /// AC-TERM-14: a click opens what the last frame showed. Output the screen does not show yet, or holds back
 /// (synchronized output), opens nothing, and neither does it change what the shown address opens.
 #[test]
