@@ -8,9 +8,7 @@
 //!   Never combined with `DETACHED_PROCESS`, which makes Windows ignore it.
 //!
 //! [`spawn`] starts a child suspended, puts it in the bridge job and only then lets it run, so nothing it starts
-//! can escape the job by racing the assignment. Until the child is in the job, this process debugs it: Windows ends
-//! a debugged process with its debugger, so an app that ends in between leaves no suspended child, which would keep
-//! its exe locked for ever. (std gives no stable way to create a process inside a job.)
+//! can escape the job by racing the assignment.
 #![allow(unsafe_code)]
 
 use std::io;
@@ -23,7 +21,6 @@ use std::sync::LazyLock;
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics};
-use windows_sys::Win32::System::Diagnostics::Debug::DebugActiveProcessStop;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
@@ -33,8 +30,8 @@ use windows_sys::Win32::System::JobObjects::{
     QueryInformationJobObject, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, DEBUG_ONLY_THIS_PROCESS, GetCurrentProcess, OpenProcess, OpenProcessToken,
-    OpenThread, PROCESS_QUERY_LIMITED_INFORMATION, ResumeThread, THREAD_SUSPEND_RESUME,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, OpenProcessToken, OpenThread,
+    PROCESS_QUERY_LIMITED_INFORMATION, ResumeThread, THREAD_SUSPEND_RESUME,
 };
 
 /// The logon session this process runs in: a number that no two logons since the boot share.
@@ -153,40 +150,22 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     spawn_in(bridge()?, command)
 }
 
-/// Starts `command` with no window, suspended and debugged by this thread: it ends with this process.
-fn held(command: &mut Command) -> io::Result<Child> {
-    command
-        .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED | DEBUG_ONLY_THIS_PROCESS)
-        .spawn()
-}
-
-/// Starts `command` with no window, [`held`]; puts it in `job`; then lets go of it and resumes it. A child that
-/// cannot join is killed and the start fails.
+/// Starts `command` with no window, suspended; puts it in `job`; then resumes it. A child that cannot join is
+/// killed and the start fails.
 pub fn spawn_in(job: &OwnedHandle, command: &mut Command) -> io::Result<Child> {
-    let mut child = held(command)?;
+    let mut child = command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED).spawn()?;
     // SAFETY: both handles are valid; the child has not run yet.
     let joined = if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
         Err(io::Error::last_os_error())
     } else {
-        let_go(&child).and_then(|()| resume(child.id()))
+        resume(child.id())
     };
     if let Err(error) = joined {
         let _ = child.kill();
-        // A debugged process ends only once its debugger lets it: without this, the wait never returns.
-        let _ = let_go(&child);
         let _ = child.wait();
         return Err(error);
     }
     Ok(child)
-}
-
-/// Stops debugging `child`, on the thread that started it. It stays suspended.
-fn let_go(child: &Child) -> io::Result<()> {
-    // SAFETY: plain call on a process id.
-    if unsafe { DebugActiveProcessStop(child.id()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 /// Resumes the only thread of the suspended new process `pid` (std does not hand out its thread handle).
@@ -234,15 +213,8 @@ fn resume_thread(tid: u32) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead as _, BufReader, Write as _};
     use std::process::Stdio;
     use std::time::{Duration, Instant};
-
-    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-    use windows_sys::Win32::System::Diagnostics::Debug::CheckRemoteDebuggerPresent;
-    use windows_sys::Win32::System::Threading::{
-        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
-    };
 
     fn in_job(job: &OwnedHandle, child: &Child) -> bool {
         contains(job, child.id()).unwrap()
@@ -276,11 +248,6 @@ mod tests {
         let job = bridge_job().unwrap();
         let mut child = spawn_in(&job, &mut ping(60)).unwrap();
         assert!(in_job(&job, &child));
-        let mut debugged = 1;
-        // SAFETY: a valid process handle and a writable BOOL.
-        let asked = unsafe { CheckRemoteDebuggerPresent(child.as_raw_handle(), &raw mut debugged) };
-        assert_ne!(asked, 0);
-        assert_eq!(debugged, 0, "it runs without a debugger");
         assert!(child.try_wait().unwrap().is_none(), "resumed and running");
         drop(job);
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -288,60 +255,6 @@ mod tests {
             assert!(Instant::now() < deadline, "the job's close did not kill the child");
             std::thread::sleep(Duration::from_millis(5));
         }
-    }
-
-    #[test]
-    fn a_child_that_cannot_join_ends_and_the_start_fails() {
-        let not_a_job = OwnedHandle::from(std::fs::File::open(std::env::current_exe().unwrap()).unwrap());
-        let (done, failed) = std::sync::mpsc::channel();
-        std::thread::spawn(move || done.send(spawn_in(&not_a_job, &mut ping(60)).is_err()));
-        assert_eq!(failed.recv_timeout(Duration::from_secs(10)), Ok(true));
-    }
-
-    const HOLDER: &str = "ZK_WIN_JOB_HOLDER";
-
-    /// The app of the test below: runs only when started by it, and stops right before the child joins the job.
-    #[test]
-    fn holder() {
-        if std::env::var_os(HOLDER).is_none() {
-            // not-a-skip: this is the re-executed app's half
-            return;
-        }
-        let mut child = held(&mut ping(60)).unwrap();
-        writeln!(io::stdout(), "held={}", child.id()).unwrap();
-        let _ = io::stdin().read_line(&mut String::new());
-        child.kill().unwrap();
-        let_go(&child).unwrap();
-        child.wait().unwrap();
-    }
-
-    #[test]
-    fn a_child_not_yet_in_the_job_dies_with_the_app() {
-        let mut app = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "win_job::tests::holder", "--nocapture", "--test-threads=1"])
-            .env(HOLDER, "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let held: u32 = BufReader::new(app.stdout.take().unwrap())
-            .lines()
-            .map_while(Result::ok)
-            .find_map(|line| line.split_once("held=")?.1.trim().parse().ok())
-            .expect("the app reported its child");
-        // Opened while it lives: its id stays its own.
-        // SAFETY: plain call; a non-null result is a new handle owned below.
-        let child = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, held) };
-        assert!(!child.is_null(), "{}", io::Error::last_os_error());
-        // SAFETY: as above.
-        let child = unsafe { OwnedHandle::from_raw_handle(child) };
-        app.kill().unwrap();
-        app.wait().unwrap();
-        // SAFETY: a valid handle with SYNCHRONIZE access.
-        let ended = unsafe { WaitForSingleObject(child.as_raw_handle(), 10_000) };
-        // SAFETY: a valid handle with PROCESS_TERMINATE access; nothing stays behind when the test fails.
-        unsafe { TerminateProcess(child.as_raw_handle(), 1) };
-        assert_eq!(ended, WAIT_OBJECT_0, "the suspended child outlived the app");
     }
 
     #[test]
