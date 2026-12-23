@@ -364,8 +364,8 @@ menu_item_height = 28       # f3:108
 toast_width = 364           # f3:112
 taskbar_logo = 24           # f3:330 app icon in the taskbar pin
 tray_icon = 16              # D28a 16 px tray icon; f3:332
-attention_dot = 5           # agent 2026-12-23: the dot on the icon while an agent needs the user, in 16ths of the icon
-attention_dot_gap = 1       # the clear ring around it, in 16ths
+attention_dot = 4           # agent 2026-12-23: the dot in status.blocked.color on the icon while an agent needs the user, in 16ths of the icon
+attention_dot_gap = 1       # the clear ground around it, in 16ths, whole pixels
 toast_icon = 16             # f3:344
 
 [metrics.logo]

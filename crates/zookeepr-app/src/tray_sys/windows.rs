@@ -696,17 +696,17 @@ mod tests {
     #[test]
     fn the_system_draws_the_raster_at_every_scale() {
         for side in [16, 20, 24, 32] {
-            for (variant, ink, taskbar) in [(Variant::White, 255.0, 0x20), (Variant::Black, 0.0, 0xe0)] {
+            for (variant, taskbar) in [(Variant::White, 0x20), (Variant::Black, 0xe0)] {
                 let raster = raster(DevMark(false), true, side).expect("raster");
                 let icon = sys_icon(&raster, variant);
                 assert!(!icon.is_null());
                 let got = drawn(icon, side, taskbar);
                 for (at, (got, want)) in got.chunks(4).zip(raster.bgra(variant).chunks(4)).enumerate() {
                     let alpha = f32::from(want[3]) / 255.0;
-                    let want = alpha * ink + (1.0 - alpha) * f32::from(taskbar);
-                    for channel in &got[..3] {
-                        let off = (f32::from(*channel) - want).abs();
-                        assert!(off <= 2.0, "{side} px, pixel {at}: {got:?}, want {want}");
+                    for (channel, ink) in got[..3].iter().zip(want) {
+                        let blended = alpha * f32::from(*ink) + (1.0 - alpha) * f32::from(taskbar);
+                        let off = (f32::from(*channel) - blended).abs();
+                        assert!(off <= 2.0, "{side} px, pixel {at}: {got:?}, want {want:?}");
                     }
                 }
                 // SAFETY: made above and used by nothing else.
