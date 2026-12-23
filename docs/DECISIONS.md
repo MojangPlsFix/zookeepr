@@ -1555,8 +1555,8 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
     does not tell what it does, keeps the update from starting, and the row names its tab.
   - (agent, 2026-12-23) All sessions of the harness in that environment end, because agents may share files or a helper
     process (omp does): replacing them under one that runs breaks it. `Update agents` never ends a session.
-  - (agent, 2026-12-23) `zookeepr agent update` still refuses while sessions are open and says where to update instead. A
-    program running as the user gets no command that ends all agents at once.
+  - (agent, 2026-12-23) `zookeepr agent update` still refuses while sessions are open and says where to update instead: an
+    agent that ran it would end itself with the others.
 - **How no session is lost or doubled** (agent, 2026-12-23). The core decides everything in one state machine
   (`agent/update/rounds.rs`); the app only asks and shows. Before a session is ended, `workspace.json` says on disk that it is to
   be resumed, so a core killed at any later point finds it as a lost one. The updater's process is recorded before it may run
