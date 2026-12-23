@@ -1,14 +1,17 @@
 //! What an update may end ([`Terminals::suspend`]): decided on the terminal's own facts at the moment of its end, so an
 //! agent whose shell could not start it again, or whose session changed since it was looked at, is left running.
 
+#[cfg(target_os = "linux")]
 use zookeepr_proto::agent::SessionReport;
+#[cfg(target_os = "linux")]
 use zookeepr_proto::model::Word;
 
 use super::*;
 
 const U: &str = "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
 
-/// The app hears that the session of a typed agent became known, once.
+/// The hook of the agent typed into `id` names its session.
+#[cfg(target_os = "linux")]
 fn reported(f: &Fixture, id: &TerminalId, seq: u64) {
     let report = serde_json::from_value::<SessionReport>(serde_json::json!({
         "terminal": id, "harness": "codex", "session_id": U, "seq": seq
@@ -86,7 +89,11 @@ fn a_shell_that_cannot_start_an_agent_runs_none() {
         ..Settings::default()
     };
     let argv = ["codex".to_owned(), "resume".to_owned(), U.to_owned()];
-    let known = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
+    let known = if cfg!(windows) {
+        r"C:\Windows\System32\cmd.exe"
+    } else {
+        "/bin/sh"
+    };
     assert!(
         !f.terms.runs_inside(&argv, "/w", &settings(known)),
         "a server that resumes none"

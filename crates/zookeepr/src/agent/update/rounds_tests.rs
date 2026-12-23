@@ -335,6 +335,7 @@ fn an_update_waits_until_all_have_been_idle_for_a_while() {
 #[test]
 fn a_wait_ends_with_the_app_or_its_time() {
     let mut rounds = waiting();
+    assert_eq!(WAIT_MS, 600_000, "as the row says");
     assert_eq!(rounds.tick(WAIT_MS - 1), []);
     assert!(rounds.waits(H).is_some());
     assert_eq!(rounds.tick(WAIT_MS), []);
