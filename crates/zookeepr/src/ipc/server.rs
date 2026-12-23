@@ -37,6 +37,7 @@ use crate::term::registry::Terminals;
 use crate::term::{Host, Records, Watch};
 
 mod facts;
+mod follow;
 mod git;
 mod holding;
 mod model;
@@ -231,7 +232,7 @@ impl Shared {
     }
 
     /// Applies an app push; a change is committed to `core.json` before this returns.
-    pub(crate) fn apply_prefs(&self, push: Push) -> Result<(), String> {
+    fn apply_prefs(&self, push: Push) -> Result<(), String> {
         let mut prefs = self.prefs.lock().unwrap_or_else(PoisonError::into_inner);
         if !prefs.apply(push) {
             return Ok(());

@@ -117,7 +117,7 @@ impl Terminals {
         let new = typed::validate(report).map_err(|why| ErrorBody::bad_request(why.message()))?;
         let entry = self.find(&report.terminal)?;
         let mut info = lock(&entry.info);
-        if info.kind != TerminalKind::Shell || info.exit.is_some() || info.removed {
+        if info.kind != TerminalKind::Shell || info.exit.is_some() || info.removed || info.suspended {
             return Err(ErrorBody::new(
                 ErrorCode::NotRunning,
                 format!("terminal {} is not a running shell tab", report.terminal),

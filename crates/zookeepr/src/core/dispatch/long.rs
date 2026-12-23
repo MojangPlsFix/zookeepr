@@ -4,10 +4,11 @@ use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::Request;
-use zookeepr_proto::update::{AGENT_UPDATE, UpdateParams};
+use zookeepr_proto::update::{AGENT_UPDATE, SessionUpdateParams, UpdateParams};
 use zookeepr_proto::worktree::{WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeCreate, WorktreeRemove};
 
 use super::{Action, Conn, Method, caller, send};
+use crate::agent::update::named;
 
 /// A decoded long operation. `caller` is the connection's `hello` caller (the default project, `caller_inside`); `by`
 /// records the agent terminal a create starts (M3.A12).
@@ -52,6 +53,15 @@ pub(super) fn on_request(method: Method, conn: &Conn, req: &Request) -> Action {
     };
     match op {
         Ok(op) => Action::Long { id: req.id, op },
+        Err(err) => send(req.id, Err(err)),
+    }
+}
+
+/// `agent.session_update`: answered at once; how the updates go on is told in the `core` event.
+pub(super) fn session_update(req: &Request) -> Action {
+    let asked = req.params::<SessionUpdateParams>();
+    match asked.and_then(|params| Ok((named(&params.harnesses)?, params.update))) {
+        Ok((harnesses, update)) => Action::SessionUpdate(req.id, harnesses, update),
         Err(err) => send(req.id, Err(err)),
     }
 }

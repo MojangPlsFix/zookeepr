@@ -17,6 +17,7 @@ use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
 use crate::model::{StatusView, TermState};
 use crate::notify::{Attention, Notify};
+use crate::update::SessionUpdate;
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
 /// envelope, so a client of a mismatched `proto` cannot use it.
@@ -277,6 +278,10 @@ pub struct AgentSettings {
     /// `[agents] check_updates` (User decisions 2026-12-22): the daemon asks the harnesses' publishers, at most daily,
     /// which version is the newest; `false` asks nothing.
     pub check_updates: bool,
+    /// `[agents] update_before_resume` (User decisions 2026-12-22): whether an outdated agent is updated before its lost
+    /// sessions come back. Absent from an app that cannot ask: they come back at once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_before_resume: Option<UpdateBeforeResume>,
 }
 
 impl Default for AgentSettings {
@@ -284,8 +289,22 @@ impl Default for AgentSettings {
         Self {
             codex_no_daemon: AutoBool::Auto,
             check_updates: true,
+            update_before_resume: None,
         }
     }
+}
+
+/// What happens to an outdated agent before its lost sessions come back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateBeforeResume {
+    /// The app asks, once per start of the core.
+    Ask,
+    Always,
+    /// Also a word a newer build sends: nothing is updated or held back on a guess.
+    #[default]
+    #[serde(other)]
+    Never,
 }
 
 /// A switch that is `"auto"` (decided by a probe), `true` or `false` on the wire.
@@ -519,6 +538,9 @@ pub struct CoreEvent {
     pub persistence: Persistence,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// The harnesses that are updated with their sessions, or wait for the word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updates: Vec<SessionUpdate>,
 }
 
 /// The caller resolved from the handshake.

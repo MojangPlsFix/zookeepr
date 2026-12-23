@@ -12,11 +12,12 @@ use std::time::{Duration, SystemTime};
 
 use zookeepr_app::vm::config::{
     CodexNoDaemon, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, FileStamp, LineHeight, Problem,
-    Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, check, should_reload,
+    Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
 };
 use zookeepr_app::vm::metrics::TerminalFont;
 use zookeepr_proto::msg::{
-    AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
+    AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
+    UsageSwitches,
 };
 
 #[path = "fast_config/change.rs"]
@@ -192,6 +193,7 @@ fn mutators() -> Vec<Mutator> {
         (Section::Agents, |c| c.agents.codex_no_daemon = CodexNoDaemon::On),
         (Section::Agents, |c| c.agents.codex_no_daemon = CodexNoDaemon::Off),
         (Section::Agents, |c| c.agents.check_updates = false),
+        (Section::Agents, |c| c.agents.update_before_resume = UpdateFirst::Never),
         (Section::Notify, |c| c.notify.os_toasts = false),
         (Section::Usage, |c| c.usage.show_remaining = true),
         (Section::Usage, |c| c.usage.claude.enabled = false),
@@ -711,12 +713,16 @@ fn boxed_fs_forwards_to_the_disk() {
 // ---------------------------------------------------------------------------------------------------------------
 // `core.settings` from the config (AC-PROTO-41)
 
-/// The daemon-relevant keys reach `core.settings`: defaults equal the wire defaults, each key maps to its field,
+/// The daemon-relevant keys reach `core.settings`: defaults equal the wire defaults (but this app can ask before the
+/// restore, which one that leaves `update_before_resume` out cannot), each key maps to its field,
 /// and `[shell]` follows the core's OS.
 #[test]
 fn core_settings_follow_config() {
     for os in [CoreOs::Windows, CoreOs::Unix] {
-        assert_eq!(Config::default().core_settings(os), Settings::default());
+        let mut wire = Settings::default();
+        assert_eq!(wire.agents.update_before_resume, None);
+        wire.agents.update_before_resume = Some(UpdateBeforeResume::Ask);
+        assert_eq!(Config::default().core_settings(os), wire);
     }
     let (config, warnings) = parse(
         r#"
@@ -735,6 +741,7 @@ fn core_settings_follow_config() {
         [agents]
         codex_no_daemon = true
         check_updates = false
+        update_before_resume = "always"
         [usage.claude]
         enabled = false
         poll = false
@@ -764,7 +771,8 @@ fn core_settings_follow_config() {
             },
             agents: AgentSettings {
                 codex_no_daemon: AutoBool::Fixed(true),
-                check_updates: false
+                check_updates: false,
+                update_before_resume: Some(UpdateBeforeResume::Always)
             },
             usage: UsageSwitches {
                 claude: ClaudeUsage {
@@ -793,6 +801,15 @@ fn core_settings_follow_config() {
         off.core_settings(CoreOs::Unix).agents.codex_no_daemon,
         AutoBool::Fixed(false)
     );
+    for (word, want) in [
+        ("ask", UpdateBeforeResume::Ask),
+        ("always", UpdateBeforeResume::Always),
+        ("never", UpdateBeforeResume::Never),
+    ] {
+        let (config, _) = parse(&format!("[agents]\nupdate_before_resume = \"{word}\"\n")).expect("parse");
+        let agents = config.core_settings(CoreOs::Unix).agents;
+        assert_eq!(agents.update_before_resume, Some(want));
+    }
     // Only `[usage.claude]` switched: the other providers stay on.
     let (claude, _) = parse("[usage.claude]\npoll = false\n").expect("parse");
     let usage = claude.core_settings(CoreOs::Unix).usage;

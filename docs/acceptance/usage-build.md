@@ -752,7 +752,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-BUILD-08 — Crate boundary checks
 - **Statement:** `just boundary-check` exits 0 on the tree and exits non-zero, naming the violated rule, on each fixture manifest that breaks one rule. The rules are:
   - `cargo tree -p zookeepr-app -e normal,build --target all` contains no `zookeepr v` package, and no `ureq` or `uds_windows`;
-  - `cargo tree -p zookeepr-proto --target all` contains none of `ghostty-vt-sys`, `zookeepr-vt`, `ureq`, `rustls`, `ring`, `rustix`, `windows-sys` or `uds_windows`;
+  - `cargo tree -p zookeepr-proto --target all` contains none of `ghostty-vt-sys`, `zookeepr-vt`, `ureq`, `rustls`, `aws-lc-rs`, `ring`, `rustix`, `windows-sys` or `uds_windows`;
   - the only direct dependent of `ghostty-vt-sys` is `zookeepr-vt`;
   - `zookeepr-testkit` is in no normal or build edge: `cargo tree --workspace -e normal,build -i zookeepr-testkit` prints nothing (AC-BUILD-02);
   - no workspace crate depends, directly or transitively, on `tokio`.
@@ -762,10 +762,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M0
 
 #### AC-BUILD-09 — HTTP/TLS stack
-- **Statement:** `cargo tree -p zookeepr` contains `ureq 3.*`, `rustls 0.23.*` and `ring`, for both `--target x86_64-unknown-linux-musl` and `--target x86_64-pc-windows-msvc`. It contains none of `aws-lc-rs`, `aws-lc-sys`, `openssl`, `openssl-sys` or `native-tls`. Both targets build in CI.
+- **Statement:** `cargo tree -p zookeepr` contains `ureq 3.*`, `rustls 0.23.*` and `aws-lc-rs`, for both `--target x86_64-unknown-linux-musl` and `--target x86_64-pc-windows-msvc`. It contains none of `ring`, `openssl`, `openssl-sys` or `native-tls`. Both targets build in CI.
 - **Verify:** integration (CI)
-- **Test:** `justfile::boundary-check` (rule `tls-stack`)
-- **Source:** D51 (ureq 3, rustls, ring); PLAN §Toolchain pins; M4.Q7
+- **Test:** `justfile::boundary-check` (rule `tls-stack`); fixture `ci/boundary-fixtures/core-depends-on-ring.toml`
+- **Source:** D51 (ureq 3, rustls, aws-lc-rs); PLAN §Toolchain pins; M4.Q7
 - **Milestone:** M4
 
 #### AC-BUILD-10 — CI matrix shape

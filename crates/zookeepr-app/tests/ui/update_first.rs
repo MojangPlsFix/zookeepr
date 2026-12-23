@@ -1,0 +1,163 @@
+//! `Update agents before they resume?` through the root (AC-MODAL-39): when it is asked, what it names, how it follows the
+//! cores and what each way out sends. The scene's cores tell what the test delivers; the whole way over real cores is
+//! E2E-37.
+
+use serde_json::{Value, json};
+use zookeepr_app::conn::Item;
+use zookeepr_app::ui::root::RootView;
+use zookeepr_app::vm::close::Action;
+use zookeepr_app::vm::session_updates::BODY;
+use zookeepr_proto::msg::{DaemonMsg, Event};
+
+use crate::harness::render::Driver;
+use crate::harness::{Scenario, case};
+
+const SCENE: &str = "s-update-first";
+
+/// The `core` event of the environment shown, with these rounds.
+fn tell(d: &mut Driver, updates: Value) {
+    let core =
+        json!({"seq": 1_000_000, "ev": "core", "safe_mode": false, "persistence": "durable", "updates": updates});
+    let event: Event = serde_json::from_value(core).expect("a core event");
+    d.deliver(Item::Msg(DaemonMsg::Event(event)));
+}
+
+fn round(harness: &str, name: &str, phase: &str, sessions: u32) -> Value {
+    json!({"harness": harness, "name": name, "phase": phase, "from": "2.1.356", "to": "2.1.360", "sessions": sessions})
+}
+
+fn read<R>(d: &mut Driver, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
+    let read = |view: gpui::AnyView, _: &mut gpui::Window, cx: &mut gpui::App| {
+        let root = view.downcast::<RootView>().unwrap_or_else(|_| panic!("the root"));
+        f(root.read(cx), cx)
+    };
+    d.cx.update_window(d.window, read).expect("the window")
+}
+
+fn asked(d: &mut Driver) -> Option<String> {
+    read(d, |root, cx| {
+        let dialog = root.dialog(cx)?;
+        matches!(dialog.action, Action::UpdateFirst { .. }).then(|| dialog.body.clone())
+    })
+}
+
+fn two() -> Value {
+    json!([
+        round("claude", "Claude Code", "asking", 3),
+        round("codex", "Codex", "asking", 1)
+    ])
+}
+
+#[test]
+fn ac_modal_39_the_question_names_what_waits_and_follows_the_cores() {
+    case(
+        "ac_modal_39_the_question_names_what_waits_and_follows_the_cores",
+        Some("AC-MODAL-39"),
+        SCENE,
+        "interact, text",
+        || {
+            let mut d = Scenario::new(SCENE).open();
+            assert_eq!(asked(&mut d), None);
+            // Not over something else that is open.
+            d.keys("ctrl-shift-p");
+            tell(&mut d, two());
+            assert_eq!(asked(&mut d), None);
+            d.keys("escape");
+            let env = "Ubuntu";
+            let lines = |claude: u32| {
+                format!(
+                    "{BODY}\nClaude Code in {env}: 2.1.356 → 2.1.360, {claude} sessions\n\
+                     Codex in {env}: 2.1.356 → 2.1.360, 1 session"
+                )
+            };
+            assert_eq!(asked(&mut d), Some(lines(3)));
+            let dump = d.text_dump();
+            for word in [
+                "Update agents before they resume?",
+                "Update and resume",
+                "Resume without updating",
+            ] {
+                assert!(dump.has(word), "{word}");
+            }
+            let shot = d.capture();
+            for button in ["dialog.btn:cancel", "dialog.btn:action"] {
+                shot.assert_inside(button, "dialog");
+            }
+            assert!(!shot.has_id("dialog.btn:alternate"));
+            // A tab was closed: the open question says so and stays.
+            tell(
+                &mut d,
+                json!([
+                    round("claude", "Claude Code", "asking", 2),
+                    round("codex", "Codex", "asking", 1)
+                ]),
+            );
+            assert_eq!(asked(&mut d), Some(lines(2)));
+            // Nothing waits any more: it goes without an answer, and the terminal has the keys again.
+            tell(&mut d, json!([round("claude", "Claude Code", "updating", 2)]));
+            assert_eq!(asked(&mut d), None);
+            assert!(read(&mut d, |root, cx| root.dialog(cx).is_none()));
+        },
+    );
+}
+
+#[test]
+fn ac_modal_39_every_way_out_is_an_answer() {
+    case(
+        "ac_modal_39_every_way_out_is_an_answer",
+        Some("AC-MODAL-39"),
+        SCENE,
+        "interact",
+        || {
+            for way in ["escape", "enter"] {
+                let mut d = Scenario::new(SCENE).open();
+                tell(&mut d, two());
+                assert!(asked(&mut d).is_some());
+                d.keys(way);
+                assert_eq!(asked(&mut d), None, "{way}");
+            }
+        },
+    );
+}
+
+/// AC-STATE-28: a failed one is told in the notice bar with its reason, once.
+#[test]
+fn ac_state_28_a_failed_update_is_told_once() {
+    case(
+        "ac_state_28_a_failed_update_is_told_once",
+        Some("AC-STATE-28"),
+        SCENE,
+        "interact, text",
+        || {
+            let mut d = Scenario::new(SCENE).open();
+            let mut failed = round("claude", "Claude Code", "failed", 0);
+            failed["error"] =
+                json!({"code": "timeout", "message": "the updater of Claude Code did not end within 10 min"});
+            tell(&mut d, json!([failed]));
+            let env = "Ubuntu";
+            let says =
+                format!("Claude Code in {env} was not updated: The updater of Claude Code did not end within 10 min.");
+            let notice = |d: &mut Driver| read(d, |root, _| root.notice().map(|notice| notice.text.clone()));
+            assert_eq!(notice(&mut d), Some(says));
+            d.click("term.notice.action:Dismiss");
+            tell(&mut d, json!([failed, round("codex", "Codex", "waiting", 0)]));
+            assert_eq!(notice(&mut d), None);
+        },
+    );
+}
+
+#[test]
+fn ac_modal_39_golden_s_update_first() {
+    case(
+        "ac_modal_39_golden_s_update_first",
+        Some("AC-MODAL-39"),
+        SCENE,
+        "golden",
+        || {
+            let mut d = Scenario::new(SCENE).open();
+            tell(&mut d, two());
+            assert!(asked(&mut d).is_some());
+            d.capture().golden();
+        },
+    );
+}

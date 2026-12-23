@@ -276,6 +276,7 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
         ("shell.windows", &["Automatic", "Path"]),
         ("shell.unix", &["Automatic", "/nix/st…h-4.0/bin/fish"]),
         ("agents.codex_no_daemon", &["Automatic", "On", "Off"]),
+        ("agents.update_before_resume", &["Ask", "Always", "Never"]),
         ("log.level", &["Error", "Warn", "Info", "Debug", "Trace"]),
     ] {
         assert_eq!(labels(row(&page, path)), shown, "{path}");

@@ -471,8 +471,9 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.attach` | `{id, cols, rows, owner}` → `{stream}` | app |
 | `terminal.update` | `{id, title?, order?, seen?}` → record | app (rename, reorder, seen) |
 | `agent.mark_unread` | `{id}` → ok; the agent's seen result is unseen again until its tab is left and entered (D39); `conflict` without a finished turn. A core that takes it lists it in `welcome.features` | app |
-| `agent.versions` | `{harnesses?}` → `{harnesses:[{harness, name, installed?, latest?, checked_ms?, state:"current"\|"newer"\|"unknown", updatable, manual?:{reason, command?}, updating?, running?:[{terminal, title}], warning?}], check}`: the installed harnesses; asks a publisher whose answer is a day old first. A core that takes it lists `agent.update` in `welcome.features` | Agents page, `agent update --check` |
+| `agent.versions` | `{harnesses?}` → `{harnesses:[{harness, name, installed?, latest?, checked_ms?, state:"current"\|"newer"\|"unknown", updatable, manual?:{reason, command?}, updating?, running?:[{terminal, title, busy?, returns?, in_shell?}], warning?}], check}`: the installed harnesses; asks a publisher whose answer is a day old first. A core that takes it lists `agent.update` in `welcome.features` | Agents page, `agent update --check` |
 | `agent.update` | `{harnesses}` or `{all:true}` → `op`, then `{results:[{harness, name, outcome:"updated"\|"current"\|"manual"\|"refused"\|"failed", from?, to?, manual?, running?, error?, log?}]}`; one harness after the other ([Agent versions and updates](#agent-versions-and-updates)) | Agents page, `agent update` |
+| `agent.session_update` | `{harnesses, update}` → `{}`: the user's answer. `true`: end the open sessions of each (or keep the lost ones waiting), update it and resume them; `false`: resume without updating, or call off a wait. The state comes with `core` `updates`. A core that takes it lists the method in `welcome.features` | the question, Agents page |
 | `terminal.resume` | `{id}` of an agent → record (`conflict` if running, `not_an_agent` for a shell or command) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
@@ -499,7 +500,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |
 | `usage.changed` | `{env, readings}` | only on change (1 % rounding) |
-| `core` | `{safe_mode, resuming:[ids], persistence, warnings}` | banners |
+| `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, phase:"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, in_shell?}], error?}]}`; `updates`: the harnesses updated together with their sessions | banners; `Update agents before they resume?`; Agents page |
 
 ### Errors and backpressure
 
@@ -535,7 +536,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 
 - **Linux/WSL** (`pty/unix.rs`, ~300 lines): `rustix::pty::openpt(RDWR|NOCTTY|CLOEXEC)`, `grantpt`, `unlockpt`, `ptsname`; slave opened `O_RDWR|O_NOCTTY|O_CLOEXEC`; `IUTF8`; `TIOCSWINSZ`; spawn via `Command::pre_exec(setsid; ioctl(0, TIOCSCTTY))`. Descriptor model: **one nonblocking master** (flags are shared by `dup`s, so both sides are nonblocking by design) plus a per-terminal cancel `eventfd`/pipe. The reader blocks in `poll([master POLLIN, cancel])`, then reads until `EAGAIN`; the writer blocks in `poll([master POLLOUT, cancel])` when the kernel buffer is full. Idle terminals cost zero wakeups; `EAGAIN` is never treated as failure. **Reaping is independent of EOF**: the waiter thread `waitpid`s the direct child; on its exit the reader drains for up to 200 ms (bounded final output), then the terminal is closed and the exit event sent, even if a background descendant still holds the slave open (that descendant gets `SIGHUP` via `killpg`). Kill = `killpg(SIGHUP)` + foreground group, `SIGKILL` after 500 ms. Foreground/cwd on demand via `tcgetpgrp` + `/proc/<pgid>/{comm,cwd}`; never polled.
 - **Windows** (`pty/conpty.rs`, ~350 lines): load `CreatePseudoConsole`/`ResizePseudoConsole`/`ClosePseudoConsole` from the bundled `conpty\conpty.dll` by **full path** (`LoadLibraryExW`), `OpenConsole.exe` at `conpty\x64\`; fallback kernel32 → `welcome.warnings += "conpty_inbox"` (status degraded). `dwFlags = 0` (no `INHERIT_CURSOR` hang). Child: `EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED`, `STARTF_USESTDHANDLES` with invalid handles, assign to the terminal's job, resume. `PATH`+`PATHEXT` resolution, agents per [Harness table](#harness-table) (real `.exe` or node entry before any shim); `.cmd`/`.bat` via `cmd.exe /d /s /c` using std's BatBadBut-safe escaping. Close order: waiter calls `ClosePseudoConsole` while the reader keeps draining. Ctrl+C = byte `0x03`; hard kill = `TerminateJobObject`. All non-PTY helpers (`git.exe`, `wsl.exe`) use `CREATE_NO_WINDOW`.
-- **Bundled ConPTY**: `Microsoft.Windows.Console.ConPTY` **1.24.260710001** nupkg (S4 confirmed OSC 7/133/7501/9 and the DA1/DSR/CPR/`OSC 7501;?` replies pass both ways; 1.24.261001001 and 1.25.261109001 also pass and are upgrade candidates); sha256-pinned in `just fetch`. Inbox ConPTY fails the round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), hence "status degraded". `conpty.dll` silently falls back to inbox conhost without `x64\OpenConsole.exe`, so check that file exists before loading. OpenConsole sends DA1 at start, so `WRITE_PTY` is wired before the first read.
+- **Bundled ConPTY**: `Microsoft.Windows.Console.ConPTY` **1.25.261221001** nupkg (OSC 7/133/7501/9 and the DA1/DSR/CPR/`OSC 7501;?` replies pass both ways); sha256-pinned in `just fetch`. Inbox ConPTY fails the round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), hence "status degraded". `conpty.dll` silently falls back to inbox conhost without `x64\OpenConsole.exe`, so check that file exists before loading. OpenConsole sends DA1 at start, so `WRITE_PTY` is wired before the first read.
 
 ### Shell integration (D21)
 
@@ -862,6 +863,7 @@ Agents resume through the harness resume argv with the stored id (D41), with the
 - **Update:** the harness's gate is taken, then the running agents are read (a start holds the same gate until its terminal is listed, so neither slips past the other; a read of `--version` holds it too, and during an update the last one read is told). The updater runs as an agent launch does (login shell, its `PATH`), without a terminal's variables, a terminal or input, for at most 10 min, in a session (Unix) or Job Object (Windows) of its own that ends with it, with the core's stop too. Its last 8 lines are kept without escape sequences and secrets. Then the version is read again.
 - **Managed installs** (`install.rs`): Homebrew, Nix, Scoop, WinGet, Chocolatey, mise, asdf, Volta, npm under a system prefix, a distro package, or anything whose file or folder is not the user's own: text, never a run.
 - The updater is not run for a harness being started, and a start is refused while it runs; a due auto-resume is postponed by 1 s until the update is done.
+- **With its sessions** (User decisions 2026-12-22). `agent/update/rounds.rs` is a pure state machine per harness: lost sessions wait for a `--version`, the user's word and the updater; open ones for their agents to be idle, their end and the updater; every branch ends in "resume". `ipc/resumer/rounds.rs` does its steps on threads of their own and tells the state in the `core` event; `resume/sched.rs` holds the waiting terminals, which stay `pending` in `workspace.json` throughout. `agent/update/sessions.rs` decides which agents may be ended. `vm/session_updates.rs` holds the app's words and its one question.
 - **Agents page:** `conn/env/harnesses.rs` sends the requests, one update at a time per core; `vm/harness_versions.rs` keeps the answers and decides what a row says and offers (AC-PANEL-53 to 56).
 
 ### Conventions (D43, D44)
@@ -1078,6 +1080,7 @@ harness_hooks = true               # User decisions 2026-12-19: false = no sessi
 [agents]
 codex_no_daemon = "auto"           # D40: "auto" probes `codex --help`; true | false
 check_updates = true               # User decisions 2026-12-22: ask the harnesses' publishers daily for their newest version
+update_before_resume = "ask"       # User decisions 2026-12-22: "ask" | "always" | "never": update an outdated harness before its lost sessions resume
 
 [app]
 start_at_login = true              # D12: background tray client at login
@@ -1134,7 +1137,7 @@ A wrong value falls back alone, to the one in force before; it and an unknown ke
   "run_dir": "/run/user/1000/zookeepr",
   "settings": { "shell": "auto", "scrollback_lines": 10000, "resume": { "enabled": true, "max_parallel_agents": 2 },
                 "shell_integration": true,
-                "agents": { "codex_no_daemon": "auto", "check_updates": true },
+                "agents": { "codex_no_daemon": "auto", "check_updates": true, "update_before_resume": "ask" },
                 "usage": { "claude": { "poll": true } } },
   "display": { "fg": "#d0d0d0", "bg": "#000000", "cursor": "#d0d0d0", "cell": [8, 17], "grid": [130, 48] } }
 
@@ -1160,7 +1163,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `workspace.json` (+`.bak`) | 3 | core → core | the core refuses to start; both files untouched | the ladder (1 → 2 → 3) migrates it and publishes it, the old bytes in `.bak` |
 | `core.json` (+`.bak`) | 1 | core → next core | refuses to start on a higher version or unknown value; unknown top-level keys (another feature's) are carried over, and under `settings` and `display` a push replaces only what it changes: keys and words this build does not know stay, at any depth | ladder |
 | `usage.json` (+`.bak`) | 1 | core → next core | starts without readings and never writes the file | ladder |
-| `agent-versions.json` (+`.bak`) | 1 | core → next core | starts without answers, keeps new ones in memory and never writes the file | ladder |
+| `agent-versions.json` (+`.bak`) | 2 | core → next core | starts without answers, keeps new ones in memory and never writes the file | ladder (1 → 2: no installed versions and no running updaters known) |
 | `setup.json` | 1 | core → next core | the page shows the state and offers nothing; every change is refused (`conflict`), and the start writes nothing | ladder |
 | `resume/programs/<terminal>.json` | 1 (none: 1) | core → the same core, or one adopting the terminal | not read and not replaced: that run keeps its records in memory; the start sweep removes it once no record names the terminal | ladder |
 | `<default state dir>/hooks/<instance8>.json` | 1 (none: 1) | core → every instance of the user, of any build | counts as keeping every config dir while its `home` exists (every version keeps `home`); the same instance's older build does not write over it; that instance's own opt-out removes it, or keeps in it the dirs it could not change | ladder |
@@ -1212,9 +1215,9 @@ Load: a **missing** or unparsable primary → recover from `.bak` (a populated w
 | libghostty-vt | 1.1.0 source + deps tarballs, Windows GNU zip; sha256 (+ minisign when available) | `justfile fetch` → `third_party/` |
 | Zig | **0.17.1** (confirmed by S1; Linux builds only, no Zig on Windows) | CI env `ZIG_VERSION`, `AGENTS.md` |
 | GPUI | `gpui = "=0.3.0"` and `gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }` (the published crate enables neither Linux backend by default) (D25) | `Cargo.toml` |
-| ConPTY | `Microsoft.Windows.Console.ConPTY` **1.24.260710001** (D20, confirmed by S4; upgrade candidates 1.24.261001001, 1.25.261109001), sha256 | `justfile fetch` |
+| ConPTY | `Microsoft.Windows.Console.ConPTY` **1.25.261221001** (D20), sha256 | `justfile fetch` |
 | Fonts | exact upstream files + sha256; Symbols NF ≥ v3.5.1 | `assets/fonts/`, `licenses/` |
-| Key crates | `rustix`, `windows-sys`, `uds_windows =1.2.1`, `ureq 3` + `rustls 0.23` (ring), `serde`, `serde_json`, `toml`, `clap`, `tracing`, `ttf-parser` | `Cargo.lock`, `--locked` |
+| Key crates | `rustix`, `windows-sys`, `uds_windows =1.2.1`, `ureq 3` + `rustls 0.23` (aws-lc-rs), `serde`, `serde_json`, `toml`, `clap`, `tracing`, `ttf-parser` | `Cargo.lock`, `--locked` |
 | Mutation testing (D18a) | `cargo-mutants` 27.1.0 and `cargo-nextest` 0.9.152 (M0.B10 pins), installed with `cargo install --locked <crate>@=<pin>`; the tiny `mutants` crate (≥ 0.0.3) for `#[mutants::skip]` | `justfile` (`CARGO_MUTANTS_VERSION`, `NEXTEST_VERSION`), `DECISIONS.md`, `Cargo.lock` |
 
 Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`, `panic = "unwind"`; `[profile.dev.package."*"] opt-level = 2`; never `target-cpu=native` (D18). Windows `+crt-static`.
@@ -1510,7 +1513,7 @@ Ranked by impact × likelihood.
 | 0c | Windows toast AUMID or Start-menu shortcut missing | Medium: notifications fail | Install shortcut with matching AUMID; test installed and dev-shortcut paths, document uninstalled dev behavior | M3 + M5 |
 | 1 | GPUI fails the gate: idle wakeups (one audit: 743 ms CPU/idle min), no guaranteed WARP adapter (D3D11 path doesn't request WARP explicitly), WSLg/llvmpipe glitches | High: UI stack swap | explicit `x11` + `wayland` features; the spike logs compositor, adapter/backend and private memory and must meet the [budget matrix](#performance-budgets) incl. ≥ 30 fps on P2; prefer a small documented backend fix in `PATCHES.md`; the winit + wgpu + glyphon fallback (D25) shares GPUI's wgpu paths, so it is adopted only after it passes the same gate on the failing configuration | M0 GPUI spike |
 | 2 | OSC 7501 status breaks in transport or integration (callback wiring, probe reply path, ConPTY passthrough) although the 1.1.0 API exists | High: no status | M0 S1 callback + probe test on Linux; M0 S4 bidirectional ConPTY test; recorded harness streams in CI | M0 build + ConPTY spikes |
-| 3 | Zig 0.17 static musl and Windows MSVC builds unproven (Herdr used 0.16); `ring` cross-C for musl; musl malloc slows parsing | High: no daemon binary | spike both targets; prebuilt DLL on Windows; `zig cc` for ring; measure and add an allocator if needed. **M0 outcome:** S1 and S2 passed (musl 321–325 MB/s, no allocator needed; Windows DLL mode links with `+crt-static`) | M0 build spike (done) |
+| 3 | Zig 0.17 static musl and Windows MSVC builds unproven (Herdr used 0.16); `aws-lc-sys` cross-C for musl; musl malloc slows parsing | High: no daemon binary | spike both targets; prebuilt DLL on Windows; `zig cc` for ring; measure and add an allocator if needed. **M0 outcome:** S1 and S2 passed (musl 321–325 MB/s, no allocator needed; Windows DLL mode links with `+crt-static`) | M0 build spike (done) |
 | 4 | ConPTY drops OSC 7/133/7501 or their replies (inbox certainly; bundled version-dependent) | High for Windows-native status | test 1.24.260710001 vs newest 1.25.x both directions; pin + hash; degraded banner on inbox fallback (D20). **M0 outcome:** bundled 1.24.260710001 passes, inbox fails the round trip | M0 ConPTY spike (done) |
 | 5 | Detached daemon lands in the GUI's kill job, or an outer launcher job forbids breakaway | High: closing the app (or the launcher) kills every terminal | `BREAKAWAY_OK` on our bridge job, explicit breakaway, post-launch membership check, never accept the app's kill job (`breakaway_denied`); an outer kill-on-close job is accepted and reported as `persistence:"degraded"` (S5: it does not fail the spawn). S5 passed the real GUI → bridge → daemon chain from Explorer, WT and VS Code (`docs/spikes/d-wsl.md`) | M0 detach spike (done) |
 | 5a | WSL keeper launched via interop is not detached on the Windows side, or interop is missing (`WSL_INTEROP` unset) | High: headless WSL agents die with the last WSL window | daemon-owned keeper launched through `/run/WSL/1_interop`, relaunch with backoff, `persistence:"degraded"` surfaced everywhere; S5 headless test passed (every WSL window closed, 200 s past idle, same daemon and PTY) | M0 keepalive spike (done) |

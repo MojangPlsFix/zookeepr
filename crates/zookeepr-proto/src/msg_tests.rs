@@ -44,7 +44,8 @@ fn settings_default_to_the_config_defaults() {
 fn settings_keep_what_is_pushed() {
     let s: Settings = serde_json::from_value(json!({
         "shell":"/bin/fish","shell_integration":false,"scrollback":{"lines":1000},
-        "resume":{"max_parallel_agents":4},"agents":{"codex_no_daemon":true,"check_updates":false},
+        "resume":{"max_parallel_agents":4},
+        "agents":{"codex_no_daemon":true,"check_updates":false,"update_before_resume":"always"},
         "usage":{"claude":{"poll":false},"copilot":{"enabled":false}},"unknown":1}))
     .unwrap();
     assert_eq!((s.shell.as_str(), s.shell_integration), ("/bin/fish", false));
@@ -64,8 +65,12 @@ fn settings_keep_what_is_pushed() {
         }
     );
     assert_eq!(
-        (s.agents.codex_no_daemon, s.agents.check_updates),
-        (AutoBool::Fixed(true), false)
+        (
+            s.agents.codex_no_daemon,
+            s.agents.check_updates,
+            s.agents.update_before_resume
+        ),
+        (AutoBool::Fixed(true), false, Some(UpdateBeforeResume::Always))
     );
     assert_eq!(
         s.usage.claude,

@@ -3,6 +3,7 @@
 //! app methods: `core.settings`, `display.set`, `app.view`, `app.activate` and `status.app` (AC-PROTO-37,
 //! AC-PROTO-39, AC-PROTO-41 decision parts).
 
+use crate::core::info::Waiting;
 use serde_json::{Map, Value, json};
 use zookeepr_proto::error::{ErrorBody, ErrorCode, PROTO_MISMATCH_HINT};
 use zookeepr_proto::handshake::{ConnState, Handshake, Persistence, RefusedCode, Role};
@@ -249,7 +250,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("errors.list"), Some(Method::ErrorsList));
     assert_eq!(Method::route("errors.clear"), Some(Method::ErrorsClear));
     assert_eq!(Method::route("errors.app"), Some(Method::ErrorsApp));
-    assert_eq!(METHODS.len(), 62);
+    assert_eq!(METHODS.len(), 63);
 }
 
 #[test]
@@ -727,7 +728,11 @@ fn subscribe_is_handed_to_the_registry() {
 
 #[test]
 fn snapshot_carries_seq_and_empty_collections() {
-    let r = snapshot(11, 41, &info(), Live::default(), &[TerminalId::from_u32(3)], Vec::new());
+    let waiting = Waiting {
+        resuming: vec![TerminalId::from_u32(3)],
+        ..Waiting::default()
+    };
+    let r = snapshot(11, 41, &info(), Live::default(), &waiting, Vec::new());
     assert_eq!(r.id, 11);
     let Reply::Ok(v) = r.reply else {
         panic!("expected ok");

@@ -623,7 +623,7 @@ criteria and mockup with it.
 
 ### Alpha 4: update agents before their sessions come back
 
-- [ ] **Ask before the restore** (user; amends D41). After a restart of the PC no agent runs, which is the safe moment to
+- [x] **Ask before the restore** (user; amends D41). After a restart of the PC no agent runs, which is the safe moment to
   update. When lost agent sessions are about to resume and a stored check says their harness has a newer version, the
   app asks once per start: **Update and resume** or **Resume without updating**, with the harnesses, versions and
   environments. Then the sessions come back as today.
@@ -634,7 +634,7 @@ criteria and mockup with it.
   - No app attached: nothing to ask, resume without updating. A core that dies while asking or updating asks again or
     resumes, and never loses or doubles a session.
   - A setting: ask (default), always update, never.
-- [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
+- [x] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
   them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
 
 - [x] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
@@ -663,12 +663,10 @@ criteria and mockup with it.
     `pty/windows.rs`). Attaching as its debugger closes the window but may look like malware to an antivirus, so it was
     not taken; a start inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs std's unstable API.
   - A save of `ui.json` also writes the snapshots that could have waited up to 60 s (`ui/root/snapshots.rs`).
-- [ ] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
+- [x] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
   used, the compatible updates are in, the rest of the duplicates come through GPUI.
-  - `rustls` stays at 0.23.46 and `ureq`, which asks for a newer one, at 3.5.0: from 0.23.48 its ring provider is deprecated for lacking post-quantum key exchange. Move to
-    aws-lc-rs (amends D51) after checking the musl build, the Windows build and the binary size.
-  - ConPTY 1.24 → 1.25 (stable 2026-12-22): it carries every Windows terminal, so it needs the native suites and a DEV
-    version of its own.
+  - `rustls` 0.23.46 → 0.23.49 and `ureq` 3.5.0 → 3.6.0 on aws-lc-rs instead of ring (amends D51).
+  - ConPTY 1.24 → 1.25.261221001 (amends D20): the native suites pass; a DEV version of its own is still to be tried by hand.
   - `blocking` with smol-rs/blocking#84 has no release yet; the vendored copy stays (PATCHES.md).
 
 Both moved here on 2026-12-23 (user):

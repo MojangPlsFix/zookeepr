@@ -97,6 +97,8 @@ pub struct Host {
     versions: BTreeMap<String, HarnessVersions>,
     /// The harnesses the page asked to update, by environment.
     pub updates: Vec<(String, String)>,
+    /// What it asked for a harness with open sessions: to update it (`true`) or not to wait any more.
+    pub sessions: Vec<(String, String, bool)>,
     log: Vec<Req>,
     /// Distros the start confirmation started.
     pub started: Vec<String>,
@@ -185,6 +187,7 @@ impl Host {
                 self.answer(&env, &call, cx);
             }
             Command::InstallAll => panic!("Set up all is the root's (tests/ui/setup.rs)"),
+            Command::Sessions { env, key, update } => self.sessions.push((env, key, update)),
             Command::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command)),
             Command::Update(harnesses) => {
                 for (env, harness) in harnesses {
@@ -293,7 +296,11 @@ fn row(harness: &str, state: SetupState) -> SetupRow {
     };
     SetupRow {
         harness: harness.into(),
-        name: harness.to_uppercase(),
+        name: match harness {
+            "claude" => "Claude Code".into(),
+            "codex" => "Codex".into(),
+            _ => harness.to_owned(),
+        },
         state,
         action: Some(action),
         note: note.map(str::to_owned),
@@ -334,6 +341,11 @@ pub fn open(states: States) -> Opened {
 
 /// [`open`] in a window of this size.
 pub fn open_in(states: States, size: (f32, f32)) -> Opened {
+    open_scene("s4-skills", states, size)
+}
+
+/// [`open_in`] for the scenario `id`.
+pub fn open_scene(id: &str, states: States, size: (f32, f32)) -> Opened {
     let backend = Backend::selected();
     let (mut cx, missing) = new_context(backend);
     cx.update(|cx| bind_keys(cx).unwrap_or_else(|e| panic!("bind_keys: {e:?}")));
@@ -352,6 +364,7 @@ pub fn open_in(states: States, size: (f32, f32)) -> Opened {
             states,
             versions: BTreeMap::new(),
             updates: Vec::new(),
+            sessions: Vec::new(),
             log: Vec::new(),
             started: Vec::new(),
             closed: 0,
@@ -361,7 +374,7 @@ pub fn open_in(states: States, size: (f32, f32)) -> Opened {
     });
     let host = host.unwrap_or_else(|| panic!("host view was not built"));
     let fixture = Fixture {
-        id: "s4-skills".into(),
+        id: id.into(),
         available: "M3".into(),
         base: None,
         scene: "skills-host".into(),

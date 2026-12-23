@@ -7,6 +7,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Layout, Platform};
 use zookeepr_proto::mgmt::{CoreStatus, StartClass};
 use zookeepr_proto::msg::CoreEvent;
+use zookeepr_proto::update::SessionUpdate;
 
 use super::keeper;
 use crate::agent::harness;
@@ -195,15 +196,25 @@ impl DaemonInfo {
     }
 
     /// The `core` banner of the `events.subscribe` snapshot, and the `core` event when persistence or the
-    /// terminals waiting to be resumed (`resuming`) move.
-    pub fn core_event(&self, live: Live, resuming: &[TerminalId]) -> CoreEvent {
+    /// sessions that are `waiting` move.
+    pub fn core_event(&self, live: Live, waiting: &Waiting) -> CoreEvent {
         CoreEvent {
             safe_mode: live.safe_mode,
-            resuming: resuming.to_vec(),
+            resuming: waiting.resuming.clone(),
             persistence: self.persistence(live),
             warnings: self.warnings.clone(),
+            updates: waiting.updates.clone(),
         }
     }
+}
+
+/// What the `core` banner says of the sessions that are not there yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Waiting {
+    /// The terminals waiting to be resumed.
+    pub resuming: Vec<TerminalId>,
+    /// The harnesses updated together with their sessions.
+    pub updates: Vec<SessionUpdate>,
 }
 
 /// The daemon's environment: `native` on a host, `wsl:<distro>` inside WSL (an empty distro name is no distro, as
@@ -366,10 +377,14 @@ mod tests {
         assert_eq!(s.persistence_note, None);
         assert!(!info.core_status(Live::default()).app_attached);
 
-        let e = info.core_event(LIVE, &[]);
-        assert!(e.safe_mode && e.resuming.is_empty());
-        let waiting = [TerminalId::from_u32(7)];
-        assert_eq!(info.core_event(LIVE, &waiting).resuming, waiting);
+        let e = info.core_event(LIVE, &Waiting::default());
+        assert!(e.safe_mode && e.resuming.is_empty() && e.updates.is_empty());
+        let waiting = Waiting {
+            resuming: vec![TerminalId::from_u32(7)],
+            updates: vec![SessionUpdate::default()],
+        };
+        let told = info.core_event(LIVE, &waiting);
+        assert_eq!((told.resuming, told.updates), (waiting.resuming, waiting.updates));
         assert_eq!(
             (e.persistence, e.warnings),
             (Persistence::Degraded, vec!["w".to_owned()])
@@ -380,7 +395,9 @@ mod tests {
             ..LIVE
         };
         assert!(
-            !info.welcome(left).safe_mode && !info.core_status(left).safe_mode && !info.core_event(left, &[]).safe_mode
+            !info.welcome(left).safe_mode
+                && !info.core_status(left).safe_mode
+                && !info.core_event(left, &Waiting::default()).safe_mode
         );
     }
 
@@ -409,7 +426,10 @@ mod tests {
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["persistence_note"], OUTER_KILL_JOB_NOTE);
         assert_eq!(info.welcome(LIVE).warnings, ["w", OUTER_KILL_JOB]);
-        assert_eq!(info.core_event(LIVE, &[]).persistence, Persistence::Degraded);
+        assert_eq!(
+            info.core_event(LIVE, &Waiting::default()).persistence,
+            Persistence::Degraded
+        );
         assert!(OUTER_KILL_JOB_NOTE.starts_with("Closing the program that started zookeepr"));
     }
 
@@ -429,7 +449,7 @@ mod tests {
             assert_eq!(info.persistence(live), expected);
             assert_eq!(info.welcome(live).persistence, expected);
             assert_eq!(info.core_status(live).persistence, expected);
-            assert_eq!(info.core_event(live, &[]).persistence, expected);
+            assert_eq!(info.core_event(live, &Waiting::default()).persistence, expected);
         }
         // Interop exists but no keeper is connected (launching, or every launch failing): `keeper_down`.
         assert_eq!(

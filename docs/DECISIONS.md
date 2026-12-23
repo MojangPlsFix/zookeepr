@@ -44,7 +44,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.24.260710001** (Herdr's tested pin), confirmed by S4: OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". Newer upgrade candidates that also pass the same gate: 1.24.261001001 and 1.25.261109001 (not needed; the pin stays). See `docs/spikes/c-conpty.md`. |
+| D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.25.261221001** (since 2026-12-23, [below](#agent-decision-2026-12-23-conpty-125); before it 1.24.260710001, Herdr's tested pin, confirmed by S4): OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". See `docs/spikes/c-conpty.md`. |
 | D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a cwd prompt for cmd. Existing prompt hooks are preserved. |
 | D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
 | D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off, no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
@@ -85,7 +85,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D38 | Status comes from **OSC 7501 (Program Status Protocol) only**, parsed by libghostty-vt in the daemon, with the `OSC 7501;?` probe answered. No hooks are installed in v1 for status (**[user, 2026-12-19]** session hooks that only report a hand-typed agent's session for resume are installed; see User decisions 2026-12-19). Lifecycle follows the spec: working and blocked are cleared on process exit or OSC 133 A; done and error stay until seen (**[agent, 2026-12-20]** a shell tab's agent that ended, and a program lost with its terminal, take the rest of their status along; see Agent decisions 2026-12-20). An omp-specific OSC 133 deviation is allowed only if M3 testing proves it necessary. Only root records are shown; child `id` records are ignored. The sanitized `msg` is kept for tooltips and attention rows. The daemon tracks a **completion generation**, which advances only on an actual result (`done`, `error`, or `idle` after `working` from harnesses that never report done). It does not advance on `working → blocked`. `agent wait --until turn-end` waits on that generation and returns the reason (`done`, `error`, `interrupted`, `blocked`, `exited`). |
 | D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. There is no "Clear status" action. |
 | D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed (**[user, 2026-12-20]** amended: an authenticated OSC 7577 record of any program, Codex included, resumes its terminal with the reported argv and cwd, and the Codex id comes from that record's `codex resume <uuid>`; see User decisions 2026-12-20 "Programs resume through OSC 7577"). Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
-| D41 | **Auto-resume** happens on daemon start for terminals that were lost (reboot, a PTY holder that died; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** **[user, 2026-12-20]** A terminal whose program reported an authenticated OSC 7577 record resumes that command first, before the table and the hand-typed agent (User decisions 2026-12-20 "Programs resume through OSC 7577"). |
+| D41 | **Auto-resume** (amended 2026-12-23: agents whose harness has a newer version may be updated first, see "Agents are updated before their sessions come back") happens on daemon start for terminals that were lost (reboot, a PTY holder that died; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** **[user, 2026-12-20]** A terminal whose program reported an authenticated OSC 7577 record resumes that command first, before the table and the hand-typed agent (User decisions 2026-12-20 "Programs resume through OSC 7577"). |
 | D42 | WSL after a reboot: when the app starts (normally at login, in the tray, per D12), it boots only the distros that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
 
 ## Agent control (agents drive the app)
@@ -105,7 +105,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D48 | **Match Orca, plus a manual reload.** **[user]** Sources: Claude uses the live `rate_limits` from a launch-scoped statusline injected via `--settings`. It chains only a **user-scoped** statusline. If the repo's project or local settings define one, zookeepr doesn't inject (it never runs repo commands, D34), and polling covers that project. plus `GET api.anthropic.com/api/oauth/usage`. Codex uses `GET chatgpt.com/backend-api/wham/usage` with the existing token. We deliberately differ from Orca here: no automatic `codex app-server` fallback, because app-server may refresh tokens, which would break D51. Copilot uses `gh api /copilot_internal/user`, falling back to Copilot CLI's `copilot-user-cache.json`. |
 | D49 | Usage runs in **each environment's daemon**, which reads that environment's credentials locally, so no UNC paths are used. Only token-free readings reach the app. The app shows the selected environment's accounts. |
 | D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22). |
-| D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the ring provider. |
+| D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the aws-lc-rs provider (since 2026-12-23, [below](#agent-decision-2026-12-23-tls-on-aws-lc)); before it ring. |
 
 ## Persistence and paths
 
@@ -1330,7 +1330,8 @@ job blocks the release.
     last answer stays. With the key off nothing is asked, by `--check` neither, and an update still runs; (agent) an
     answer from before does not count then, neither for a row nor for what `--all` leaves alone.
   - **No update while an agent of that harness runs in that environment**, typed ones included; the answer names the
-    terminals. (agent) One zookeepr cannot see (outside its terminals, or typed, started by `node`, and reporting neither
+    terminals. (Since 2026-12-23 the Agents page can end idle ones, update and bring them back: "Agents are updated before
+    their sessions come back".) (agent) One zookeepr cannot see (outside its terminals, or typed, started by `node`, and reporting neither
     status nor session) does not count.
   - (agent) A spawn, `worktree create --agent` and `agent resume` **fail** with `busy` while their harness is updated
     instead of waiting: an update may take ten minutes, a caller gives up after ten seconds, and the agent would then
@@ -1366,8 +1367,8 @@ job blocks the release.
       answered for joins: the bar then offers what is left.
     - **A core that is asked to restart into the app's build counts as starting** on the page and for `Set up all`, since
       it takes no request yet. The page reads it once it serves, also when it was busy and stays as it is.
-    - `Update` is not offered while an agent of the harness is known to run: the row names the terminals by their titles
-      instead. The open page reads the versions again when an agent starts or ends. It compares the terminals' records
+    - `Update` is not offered while an agent of the harness is known to run that zookeepr cannot bring back: the row names
+      the terminals by their titles instead. With others it is `Update and resume` (2026-12-23). The open page reads the versions again when an agent starts or ends. It compares the terminals' records
       with what they were when it asked, not with the answer: the core also finds agents typed into a shell that report
       no status, which no record shows. Such an agent's end shows when the page opens again.
     - The app asks one core for one update after the other, because two updaters may use one package manager; the later
@@ -1549,6 +1550,55 @@ Large histories never block typing; a full-screen program has no history, so its
   is read per turn; at 50,000 matches it stops and the count ends in `+`, since every frame with new output checks every
   match found. It compares bytes: `a` finds `A`, but `ü` does not find `Ü`.
 
+## Agents are updated before their sessions come back (user decisions, 2026-12-22 and 2026-12-23)
+
+Amends D41 and "Agent versions and updates in one place" (2026-12-22). AC-RESUME-37, AC-RESUME-38, AC-AGENT-54, AC-PANEL-57,
+AC-MODAL-39, AC-STATE-28; E2E-37.
+
+- **Ask before the restore** (user, 2026-12-22). After a restart of the PC no agent runs, the safe moment to update. When lost
+  sessions are about to resume and a stored check says that their harness has a newer version, the app asks once per start:
+  `Update and resume` or `Resume without updating`, the Agents page's words (user, 2026-12-23), naming harnesses, versions and
+  environments. The sessions then come back as always.
+  - **Only the agents of such a harness wait** (user, 2026-12-22). Shells and all other agents start at once, and the start
+    never waits for the network. (agent, 2026-12-23) The versions read last are kept with the published ones
+    (`agent-versions.json`, version 2), so a core whose harnesses are current runs and asks nothing. When the store says that
+    one is outdated, its `--version` is read in the background first: an update made elsewhere asks nothing either.
+  - **A setting** (user, 2026-12-22): `[agents] update_before_resume = "ask"`, `"always"` or `"never"`.
+  - **Every way out ends in resumed sessions** (user, 2026-12-22): declined, failed, hanging past its 10 minutes, no app, the
+    app closed while it asks, the core restarted or killed at any point. No session is lost, resumed twice, or resumed while its
+    updater replaces the program.
+  - (agent, 2026-12-23) No app for 15 s: they resume without updating. While one is attached the question has no time limit,
+    also in the tray without a window: an answer the user did not give must not be guessed, and everything else runs. An app
+    that cannot ask (alpha 3) sends no `update_before_resume`, and its core then never waits. `always` updates without an app.
+  - (agent, 2026-12-23) One question covers all environments. It waits at most 8 s for one that is still starting, never
+    opens over something else that is open, follows what changes while it is open, and closes unanswered when nothing waits any
+    more. Escape and a click beside it mean `Resume without updating`, which is focused at first: a stray key ends no wait
+    with a download.
+  - (agent, 2026-12-23) Resuming a session by hand while it waits starts it; `agent resume --all` answers "without
+    updating".
+- **Update with sessions open** (user, 2026-12-22). For a harness whose agents are all idle or done, `Update and resume` on
+  the Agents page ends them, updates, and resumes them in the same tabs. The row says how many (user, 2026-12-23). A working
+  or blocked agent is never interrupted: the update waits for it, says for whom, and `Cancel` calls it off.
+  - (agent, 2026-12-23) After a wait all of them must have been idle for 5 s: an agent that stops for a moment between two
+    tool calls is not done.
+  - (agent, 2026-12-23) The row says before the click what is lost: text not sent yet, and for an agent typed into a shell
+    whatever else runs in that tab, since its shell starts anew too. There is no second question.
+  - (agent, 2026-12-23) Nothing is ended that zookeepr could not bring back: an agent without a known session, or one that
+    does not tell what it does, keeps the update from starting, and the row names its tab.
+  - (agent, 2026-12-23) All sessions of the harness in that environment end, because agents may share files or a helper
+    process (omp does): replacing them under one that runs breaks it. `Update agents` never ends a session.
+  - (agent, 2026-12-23) `zookeepr agent update` still refuses while sessions are open and says where to update instead: an
+    agent that ran it would end itself with the others.
+- **How no session is lost or doubled** (agent, 2026-12-23). The core decides everything in one state machine
+  (`agent/update/rounds.rs`); the app only asks and shows. Before a session is ended, `workspace.json` says on disk that it is to
+  be resumed, so a core killed at any later point finds it as a lost one. The updater's process is recorded before it may run
+  (`agent-versions.json`). A core that finds the updater of the one before it alive starts nothing of that harness until it
+  ends or its 10 minutes are over; then it is stopped and the version is read again. On Windows it ends with its core.
+- **One harness once per environment, different ones at the same time** (user, 2026-12-22); each harness's sessions come back
+  when its own update is done. `Update agents` still takes turns, as before.
+- **A failure is said once** (agent, 2026-12-23): in the notice bar with its reason, or on the row when the page is open, where
+  it stays until the next try. The sessions are back on the installed version by then.
+
 ## The tray menu tells what is going on (user, 2026-12-22)
 
 Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit and stop all (AC-TRAY-28 to AC-TRAY-31).
@@ -1585,3 +1635,49 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
 - **Sharp at every scale** (agent, 2026-12-23): the Windows tray thread is per-monitor DPI aware, so the system draws the menu
   at the taskbar's scale, and the icon is the shipped raster of that size (16, 20, 24 or 32 px; one in between is shrunk from
   the next larger). Before, it was the 16 px mark stretched.
+
+## Agent decision (2026-12-23): ConPTY 1.25
+
+(user, 2026-12-23: newer versions of the libraries; the rest agent, 2026-12-23. Amends D20.)
+
+- **1.25.261221001 of Windows Terminal v1.25.3551.0 replaces 1.24.260710001.** 1.25.261218001, three days older and still
+  the newest on nuget.org, is not taken: its Terminal release was withdrawn from the Store for its AVX instructions.
+- **Checked against a second source.** The nupkg has the hash GitHub's release API states, `OpenConsole.exe` is
+  byte-identical to the one in the release's Terminal zip, and both files carry a valid Microsoft signature. The licence texts
+  are the same.
+- **What changes for a terminal**: the console host asks for the cursor's real place after a resize and after a sequence it
+  does not know, so programs using the console API (PowerShell) no longer draw at an old one; the start does not wait for the DA1
+  answer; scrolling through the console API and newlines after LNM are translated correctly; a wide character at a narrow edge no
+  longer hangs the host. Flags stay 0. Kitty keyboard sequences are not translated by the host under ConPTY.
+- **What it costs**: PowerShell waits for one more answer of the core per line that holds an unknown sequence such as OSC 7501
+  (about 0.1 ms). A core that does not answer delays that line by up to 0.5 s.
+- Every native suite passes on both, and start, echo, memory and throughput are the same (`docs/spikes/c-conpty.md`,
+  "1.24 against 1.25").
+- **A new pin reaches an existing Windows build.** `ci/fetch.ps1` kept the dates of the nupkg, older than the last build, so cargo
+  left the previous host beside the binaries and tests ran on it. The unpacked files now get the current date.
+
+## Agent decision (2026-12-23): TLS on aws-lc
+
+(user, 2026-12-23: newer versions of the libraries; the rest agent, 2026-12-23. Amends D51.)
+
+- **`rustls` 0.23.49 with the aws-lc-rs provider and `ureq` 3.6.0** replace 0.23.46 with ring and 3.5.0. rustls deprecated its
+  ring provider for lacking post-quantum key exchange; aws-lc offers X25519MLKEM768 first. ureq also keeps the deadline now
+  while it connects through a proxy.
+- **Unchanged**: the hard-coded hosts, no redirects, the `User-Agent`, the size and time limits, and certificates checked by the
+  platform's verifier. Both shipped binaries reach the hosts of D51 and refuse a self-signed, expired, wrong-name and
+  untrusted-root certificate as before.
+- **aws-lc is built small** (`opt-level = "s"` for `aws-lc-sys` alone, which upstream turns into `OPENSSL_SMALL` without AVX-512).
+  The full build adds 2.27 MB to the Linux core, more than it is worth for a few requests an hour. Development builds use the
+  same setting, so the tests run the code that ships.
+
+  | | ring | aws-lc, full | aws-lc, small |
+  |---|---|---|---|
+  | Linux core (musl) | 10.08 MB | 12.36 MB | 10.83 MB |
+  | Windows core, as packaged | 9.15 MB | not built | 9.58 MB |
+
+- **No new build tool.** The musl core builds through `zig cc` and the Windows one with MSVC on machines without CMake and NASM: the
+  crate compiles with `cc`, and rustls turns on its prebuilt NASM objects, which on Windows keep the AVX-512 code.
+- **AWS-LC's licence ships as its own file**: `cargo-about` puts only templates without the authors into the notices.
+- **What would change this**: a build that needs CMake or NASM after an update, or a core more than about 2 MB larger than with ring.
+- **No other dependency goes.** Without ring the core holds one `getrandom` less. The other duplicates come through GPUI. clap's
+  colours would save 8 KB and eight crates, but they set the headings of `--help` in bold.

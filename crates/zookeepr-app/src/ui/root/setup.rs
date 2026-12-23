@@ -87,8 +87,8 @@ impl RootView {
     }
 
     /// The open question closes without an answer.
-    fn withdraw_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.asks_setup(cx) {
+    pub(super) fn withdraw_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asks(cx) {
             self.close_dialog(cx);
             self.restore_invoker(window, cx);
             cx.notify();
@@ -130,8 +130,11 @@ impl RootView {
             || self.update_card().is_some()
     }
 
-    /// Opens what waited for a window with nothing else open: the question first, else what the update notice has to say.
+    /// Opens what waited for a window with nothing else open: the question sessions wait for first, then the setup's, else
+    /// what the update notice has to say.
     pub(super) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tell_failed_updates(cx);
+        self.ask_update_first(window, cx);
         self.ask_setup(window, cx);
         self.show_unseen_update(cx);
     }
@@ -162,6 +165,11 @@ impl RootView {
     pub(super) fn asks_setup(&self, cx: &gpui::App) -> bool {
         self.dialog(cx)
             .is_some_and(|dialog| matches!(dialog.action, close::Action::Agents(_)))
+    }
+
+    /// Whether the open dialog is a question about the agents of every environment.
+    pub(super) fn asks(&self, cx: &gpui::App) -> bool {
+        self.asks_setup(cx) || self.asks_update_first(cx)
     }
 
     /// The user's answer to the question, for every environment connected now ([`Plan::All`]), or to the bar, for what

@@ -255,6 +255,10 @@ impl EnvConn {
                             return Vec::new();
                         }
                         self.plan.forget(&terminal);
+                        if self.resuming.iter().any(|id| id.as_str() == terminal) {
+                            // Right after a loss: the tab attaches again once its terminal runs.
+                            return Vec::new();
+                        }
                         refused(TERMINAL_ATTACH, &err)
                     }
                     Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
@@ -305,19 +309,20 @@ impl EnvConn {
         };
         match pending {
             Pending::Subscribe => {
+                let mut updates = vec![Update::Subscribed, Update::Phase];
                 if let Some(core) = value
                     .get("core")
                     .and_then(|c| serde_json::from_value::<CoreEvent>(c.clone()).ok())
                 {
                     // The list that follows is the first one: nothing to read again.
                     self.apply_core(&core, false);
+                    updates.extend(self.sessions_told(&core.updates));
                 } else if let Some(degraded) = value.pointer("/core/persistence").and_then(Value::as_str) {
                     self.state.set_degraded(degraded != "durable");
                 }
                 self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
                 self.request(PROJECT_LIST, json!({}), Pending::ProjectList);
                 self.read_errors();
-                let mut updates = vec![Update::Subscribed, Update::Phase];
                 // The cached readings (AC-USE-21): absent from an older core, which has none to show.
                 if value.get("usage").is_some_and(|usage| self.set_usage(usage.clone())) {
                     updates.push(Update::Usage);
@@ -639,6 +644,7 @@ impl EnvConn {
                 if marked {
                     updates.push(Update::Terminals);
                 }
+                updates.extend(self.sessions_told(&core.updates));
                 updates
             }
             EventBody::AppActivate(target) => vec![Update::Activate(target)],

@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{Shown, TermState};
 use zookeepr_proto::msg::{EventBody, RecordKind, TerminalClosed, TerminalTarget};
 
 use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, program, record, upsert};
+use crate::agent::update::sessions::Told;
 use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::status;
 use crate::term::ExitWait;
@@ -66,6 +67,70 @@ impl Terminals {
             Kill::NotRunning if entry.is_none() && decided.is_none() => Err(not_found(id)),
             Kill::NotRunning => Err(not_running(id)),
         }
+    }
+
+    /// Ends the idle agent in terminal `id` so that it comes back: its record is `pending` (durably) with the session it
+    /// holds now before anything of it ends, so whatever happens from here on, this core or the next one resumes it.
+    /// `queued` runs in between: the terminal is pending work before it leaves the live ones. Refused with `busy`, and
+    /// nothing changed, when the agent works, is blocked or tells no status: decided under the lock its reports take.
+    /// `not_running` when it has ended, or ends for good, by itself.
+    pub fn suspend(&self, id: &TerminalId, queued: impl FnOnce()) -> Result<(), ErrorBody> {
+        let _life = lock(&self.lifecycle);
+        let entry = self.find(id)?;
+        {
+            let mut info = lock(&entry.info);
+            if info.exit.is_some() {
+                return Err(not_running(id));
+            }
+            if !matches!(status::shown(&info.status), Some(Shown::Idle | Shown::Done)) {
+                return Err(ErrorBody::new(
+                    ErrorCode::Busy,
+                    format!("the agent in {id} is not idle"),
+                ));
+            }
+            let mut took = false;
+            self.records.update(id, &mut |stored| {
+                took = stored.state == TermState::Running;
+                if took {
+                    stored.state = TermState::Pending;
+                    stored.retry = None;
+                    if let Some(typed) = &mut stored.typed_agent {
+                        typed.resumed = false;
+                    }
+                }
+            })?;
+            if !took {
+                return Err(not_running(id));
+            }
+            info.suspended = true;
+            if let Some(program) = &entry.program {
+                program.freeze();
+            }
+        }
+        queued();
+        kill(&entry.session);
+        Ok(())
+    }
+
+    /// Waits until none of `ids` is live, at most `within`; whether they all ended.
+    pub fn wait_ended(&self, ids: &[TerminalId], within: Duration) -> bool {
+        let until = Instant::now() + within;
+        while ids.iter().any(|id| self.is_live(id)) {
+            if Instant::now() >= until {
+                return false;
+            }
+            thread::sleep(DISCARD_POLL);
+        }
+        true
+    }
+
+    /// What the program of terminal `id` told of its session.
+    pub fn told(&self, id: &TerminalId) -> Told {
+        let entry = self.find(id).ok();
+        let program = entry.as_ref().and_then(|entry| entry.program.as_ref());
+        program
+            .and_then(|program| program.told())
+            .map_or(Told::Nothing, Told::Resumes)
     }
 
     /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close

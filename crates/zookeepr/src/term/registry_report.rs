@@ -53,7 +53,8 @@ impl Report {
     fn status(&self, terminal: &TerminalId, event: Event<'_>) {
         let now = self.host.wall_ms();
         let mut info = lock(&self.info);
-        if info.removed {
+        // A suspended agent's last words (its shell's prompt, a harness that says goodbye) end nothing: it comes back.
+        if info.removed || (info.suspended && event != Event::Exited) {
             return;
         }
         // The prompt's return: a program that reported may have ended (its record goes after the exit grace).
@@ -399,6 +400,7 @@ mod tests {
             exit: None,
             state: None,
             removed: false,
+            suspended: false,
             flush: None,
             status,
             marks: Marks::default(),
