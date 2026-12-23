@@ -195,6 +195,7 @@ fn a_search_finds_rows_of_every_category() {
     assert!(!shown.searching() && shown.is_chosen("Log"));
     assert_eq!(in_view(&shown), ["log.level", "errors.open", "logs.open"]);
     shown.search("arch");
+    assert_eq!(shown.query(), "arch");
     shown.choose("Usage");
     assert_eq!((shown.query(), shown.category()), ("", "Usage"));
     assert_eq!(in_view(&shown), usage);
