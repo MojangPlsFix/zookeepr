@@ -48,6 +48,9 @@
 #codex_no_daemon = "auto"
 # Ask the makers of your installed agents, at most once a day, whether a newer version exists. Nothing about you is sent.
 #check_updates = true
+# When agents come back after a restart and a newer version of them is known: "ask" whether to update first,
+# "always" do, or "never".
+#update_before_resume = "ask"
 
 [notify]
 # Operating system toasts for agents that need attention.

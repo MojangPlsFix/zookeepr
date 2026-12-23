@@ -111,7 +111,7 @@ pub(super) fn ready(shared: &Shared, harness: Harness) -> Result<Option<Ready<'s
     let place = place(shared);
     let found = survey(shared, &[harness], &place).pop();
     let Some(found) = found else {
-        return Err(missing(harness));
+        return Err(missing(shared, harness));
     };
     let latest = latest(shared, &found).map(|(version, _)| version);
     let known = state(found.version.as_ref(), latest.as_ref());
@@ -142,7 +142,11 @@ impl Ready<'_> {
     }
 }
 
-fn missing(harness: Harness) -> ErrorBody {
+/// Why nothing was read of `harness`: its updater may still run from before this core, or it is not there.
+fn missing(shared: &Shared, harness: Harness) -> ErrorBody {
+    if let Err(err) = shared.updates.gate.check(harness) {
+        return err;
+    }
     ErrorBody::new(
         ErrorCode::HarnessNotFound,
         format!("{} was not found on this environment's PATH", harness.program()),
@@ -171,8 +175,18 @@ pub fn versions(shared: &Shared, params: &VersionsParams) -> Result<AgentVersion
             warning: too_old(harness, found.version.as_ref()),
         }
     });
+    // One whose updater runs since before this core was never read here.
+    let unread = wanted.iter().filter(|harness| {
+        shared.updates.gate.updating(**harness) && !found.iter().any(|found| found.harness == **harness)
+    });
+    let unread = unread.map(|harness| HarnessVersion {
+        harness: harness.key().to_owned(),
+        name: harness.name().to_owned(),
+        updating: true,
+        ..HarnessVersion::default()
+    });
     Ok(AgentVersions {
-        harnesses: rows.collect(),
+        harnesses: rows.chain(unread).collect(),
         check: shared.updates.online() && checks(shared),
     })
 }
@@ -187,7 +201,7 @@ pub fn update(shared: &Shared, params: &UpdateParams) -> Result<AgentUpdated, Er
         .filter_map(|harness| match found.iter().find(|found| found.harness == harness) {
             Some(found) => Some(update_one(shared, found, &place, params.all)),
             None if params.all => None,
-            None => Some(refused(row(harness), missing(harness))),
+            None => Some(refused(row(harness), missing(shared, harness))),
         })
         .collect();
     Ok(AgentUpdated { results })

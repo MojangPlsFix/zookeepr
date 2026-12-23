@@ -64,12 +64,15 @@ pub const LOG_LEVELS: [Word; 5] = [
     Word::Text("trace"),
 ];
 
+/// `[agents] update_before_resume`.
+pub const UPDATE_FIRST: [Word; 3] = [Word::Text("ask"), Word::Text("always"), Word::Text("never")];
+
 /// The limits of the cell metrics as the user writes them: `0.8`, not its nearest `f32`.
 const LINE_HEIGHT: (f64, f64) = (0.8, 2.0);
 const _: () = assert!(LINE_HEIGHT.0 as f32 == LINE_HEIGHT_MIN && LINE_HEIGHT.1 as f32 == LINE_HEIGHT_MAX);
 
 /// Every key, in file order.
-pub const SETTINGS: [Setting; 24] = [
+pub const SETTINGS: [Setting; 25] = [
     setting("app.start_at_login", Kind::Switch),
     setting("app.check_updates", Kind::Switch),
     setting("terminal.font_size", Kind::Whole { min: 6, max: 96 }),
@@ -100,6 +103,7 @@ pub const SETTINGS: [Setting; 24] = [
         Kind::Choice(&[Word::Text("auto"), Word::Flag(true), Word::Flag(false)]),
     ),
     setting("agents.check_updates", Kind::Switch),
+    setting("agents.update_before_resume", Kind::Choice(&UPDATE_FIRST)),
     setting("notify.os_toasts", Kind::Switch),
     setting("usage.show_remaining", Kind::Switch),
     setting("usage.claude.enabled", Kind::Switch),

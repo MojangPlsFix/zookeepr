@@ -1,7 +1,7 @@
 //! The template and the defaults: the template parses to the defaults, documents every setting, and the sections
 //! are the top-level keys.
 
-use zookeepr_app::vm::config::{CodexNoDaemon, Config, Section, TEMPLATE, keys};
+use zookeepr_app::vm::config::{CodexNoDaemon, Config, Section, TEMPLATE, UpdateFirst, keys};
 use zookeepr_app::vm::metrics::TerminalFont;
 
 use super::parse;
@@ -119,6 +119,7 @@ fn defaults_match_plan_sketch() {
     assert!(c.resume.harness_hooks);
     assert_eq!(c.agents.codex_no_daemon, CodexNoDaemon::Auto);
     assert!(c.agents.check_updates);
+    assert_eq!(c.agents.update_before_resume, UpdateFirst::Ask);
     assert!(c.notify.os_toasts);
     assert!(!c.usage.show_remaining);
     assert!(c.usage.claude.enabled && c.usage.claude.poll && c.usage.claude.statusline);

@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::vm::metrics::TerminalFont;
 use crate::vm::wsl_id;
 use zookeepr_proto::msg::{
-    AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
+    AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
+    UsageSwitches,
 };
 
 mod check;
@@ -260,6 +261,18 @@ pub struct Agents {
     pub codex_no_daemon: CodexNoDaemon,
     /// The cores ask the agents' publishers for their newest version, at most daily.
     pub check_updates: bool,
+    /// Whether an outdated agent is updated before its sessions come back after a restart.
+    pub update_before_resume: UpdateFirst,
+}
+
+/// Value of `[agents] update_before_resume`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateFirst {
+    #[default]
+    Ask,
+    Always,
+    Never,
 }
 
 impl Default for Agents {
@@ -267,6 +280,7 @@ impl Default for Agents {
         Self {
             codex_no_daemon: CodexNoDaemon::Auto,
             check_updates: true,
+            update_before_resume: UpdateFirst::Ask,
         }
     }
 }
@@ -492,6 +506,11 @@ impl Config {
                     CodexNoDaemon::Off => AutoBool::Fixed(false),
                 },
                 check_updates: self.agents.check_updates,
+                update_before_resume: Some(match self.agents.update_before_resume {
+                    UpdateFirst::Ask => UpdateBeforeResume::Ask,
+                    UpdateFirst::Always => UpdateBeforeResume::Always,
+                    UpdateFirst::Never => UpdateBeforeResume::Never,
+                }),
             },
             usage: UsageSwitches {
                 claude: ClaudeUsage {
