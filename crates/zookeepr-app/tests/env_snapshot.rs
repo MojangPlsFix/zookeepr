@@ -3,11 +3,11 @@
 //! `<state>/envs/`, and two distros through rename, unregister and re-register. AC-PROJ-33, AC-PROJ-34,
 //! AC-PROJ-35. Hermetic and part of the mutation suite (`fast_env_snapshot`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 use zookeepr_app::vm::env_chooser;
@@ -24,11 +24,15 @@ const GUID_A: &str = "{A0000000-0000-4000-8000-00000000000A}";
 const GUID_B: &str = "{B0000000-0000-4000-8000-00000000000B}";
 const GUID_C: &str = "{C0000000-0000-4000-8000-00000000000C}";
 
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().expect("held for one step")
+}
+
 /// Files in memory; every read is recorded.
 #[derive(Clone, Default)]
 struct Mem {
-    files: Rc<RefCell<BTreeMap<PathBuf, Vec<u8>>>>,
-    reads: Rc<RefCell<Vec<PathBuf>>>,
+    files: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
+    reads: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl Mem {
@@ -38,20 +42,20 @@ impl Mem {
     }
 
     fn bytes(&self, file: &str) -> Option<Vec<u8>> {
-        self.files.borrow().get(&Path::new(STATE).join(file)).cloned()
+        lock(&self.files).get(&Path::new(STATE).join(file)).cloned()
     }
 }
 
 impl UiFs for Mem {
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
-        self.reads.borrow_mut().push(path.to_path_buf());
-        Ok(self.files.borrow().get(path).cloned())
+        lock(&self.reads).push(path.to_path_buf());
+        Ok(lock(&self.files).get(path).cloned())
     }
     fn create_dir_all(&self, _: &Path) -> io::Result<()> {
         Ok(())
     }
     fn create_new_synced(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        let mut files = self.files.borrow_mut();
+        let mut files = lock(&self.files);
         if files.contains_key(path) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -59,13 +63,13 @@ impl UiFs for Mem {
         Ok(())
     }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        let mut files = self.files.borrow_mut();
+        let mut files = lock(&self.files);
         let bytes = files.remove(from).ok_or(io::ErrorKind::NotFound)?;
         files.insert(to.to_path_buf(), bytes);
         Ok(())
     }
     fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()> {
-        if self.files.borrow().contains_key(to) {
+        if lock(&self.files).contains_key(to) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         self.rename(from, to)
@@ -74,8 +78,7 @@ impl UiFs for Mem {
         Ok(())
     }
     fn remove(&self, path: &Path) -> io::Result<()> {
-        self.files
-            .borrow_mut()
+        lock(&self.files)
             .remove(path)
             .map(drop)
             .ok_or(io::ErrorKind::NotFound.into())
@@ -316,7 +319,7 @@ fn stopped_env_renders_from_cache_without_boot() {
     before.update(&key.id, &projects, &worktrees, &[], 0);
     before.flush(1);
     let spawned = registry.spawns.get();
-    fs.reads.borrow_mut().clear();
+    lock(&fs.reads).clear();
 
     // The next start, Ubuntu stopped: the model is built from the snapshot alone.
     let mut snapshots = Snapshots::default();
@@ -355,7 +358,7 @@ fn stopped_env_renders_from_cache_without_boot() {
         "a stopped distro is never connected"
     );
     assert_eq!(registry.spawns.get(), spawned, "no wsl.exe");
-    let reads = fs.reads.borrow().clone();
+    let reads = lock(&fs.reads).clone();
     assert!(!reads.is_empty());
     for read in &reads {
         let text = read.to_string_lossy();

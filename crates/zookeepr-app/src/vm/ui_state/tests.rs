@@ -1,32 +1,51 @@
 //! `ui.json` store and decisions over an in-memory, fault-injecting filesystem (AC-PERSIST-20; the AC-PERSIST-02
 //! to 08 procedure for the app store), plus window placement and the panel column.
 
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::sync::{Mutex, MutexGuard};
 
 use super::*;
 
 pub(crate) const PID: u32 = 4242;
 pub(crate) const NOW: u64 = 1_765_612_345;
 
+/// What a test sets and reads in a filesystem that any thread may use.
+#[derive(Default)]
+pub(crate) struct Slot<T>(Mutex<T>);
+
+impl<T> Slot<T> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, T> {
+        self.0.lock().expect("a slot is held for one step")
+    }
+
+    pub(crate) fn set(&self, value: T) {
+        *self.lock() = value;
+    }
+}
+
+impl<T: Copy> Slot<T> {
+    fn get(&self) -> T {
+        *self.lock()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Mem {
-    files: RefCell<BTreeMap<PathBuf, Vec<u8>>>,
-    dirs: RefCell<BTreeSet<PathBuf>>,
-    ops: RefCell<Vec<String>>,
+    files: Slot<BTreeMap<PathBuf, Vec<u8>>>,
+    dirs: Slot<BTreeSet<PathBuf>>,
+    ops: Slot<Vec<String>>,
     /// A fault at this point is a crash: it and every later operation fail, so no cleanup happens.
-    pub(crate) crash_at: Cell<Option<FaultPoint>>,
+    pub(crate) crash_at: Slot<Option<FaultPoint>>,
     /// A fault at this point fails only that step; the store's cleanup still runs.
-    pub(crate) fail_at: Cell<Option<FaultPoint>>,
-    dead: Cell<bool>,
-    pub(crate) unreadable: RefCell<Option<PathBuf>>,
+    pub(crate) fail_at: Slot<Option<FaultPoint>>,
+    dead: Slot<bool>,
+    pub(crate) unreadable: Slot<Option<PathBuf>>,
     /// The next `create_new_synced` of this path fails with this kind (once).
-    create_fails: RefCell<Option<(PathBuf, io::ErrorKind)>>,
+    create_fails: Slot<Option<(PathBuf, io::ErrorKind)>>,
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Fs(pub(crate) Rc<Mem>);
+pub(crate) struct Fs(pub(crate) Arc<Mem>);
 
 fn name(path: &Path) -> String {
     path.file_name()
@@ -39,29 +58,29 @@ impl Fs {
         if self.0.dead.get() {
             return Err(io::Error::other("crashed"));
         }
-        self.0.ops.borrow_mut().push(text);
+        self.0.ops.lock().push(text);
         Ok(())
     }
 
     fn has_dir(&self, path: &Path) -> bool {
-        path.parent().is_some_and(|dir| self.0.dirs.borrow().contains(dir))
+        path.parent().is_some_and(|dir| self.0.dirs.lock().contains(dir))
     }
 
     pub(crate) fn get(&self, file: &str) -> Option<Vec<u8>> {
-        self.0.files.borrow().get(&dir().join(file)).cloned()
+        self.0.files.lock().get(&dir().join(file)).cloned()
     }
 
     pub(crate) fn put(&self, file: &str, bytes: &[u8]) {
-        self.0.dirs.borrow_mut().insert(dir());
-        self.0.files.borrow_mut().insert(dir().join(file), bytes.to_vec());
+        self.0.dirs.lock().insert(dir());
+        self.0.files.lock().insert(dir().join(file), bytes.to_vec());
     }
 
     pub(crate) fn names(&self) -> Vec<String> {
-        self.0.files.borrow().keys().map(|p| name(p)).collect()
+        self.0.files.lock().keys().map(|p| name(p)).collect()
     }
 
     pub(crate) fn take_ops(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.ops.borrow_mut())
+        std::mem::take(&mut *self.0.ops.lock())
     }
 
     pub(crate) fn revive(&self) {
@@ -74,27 +93,27 @@ impl Fs {
 impl UiFs for Fs {
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
         self.op(format!("read {}", name(path)))?;
-        if self.0.unreadable.borrow().as_deref() == Some(path) {
+        if self.0.unreadable.lock().as_deref() == Some(path) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
-        Ok(self.0.files.borrow().get(path).cloned())
+        Ok(self.0.files.lock().get(path).cloned())
     }
 
     fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
         self.op(format!("mkdir {}", name(dir)))?;
-        self.0.dirs.borrow_mut().insert(dir.to_path_buf());
+        self.0.dirs.lock().insert(dir.to_path_buf());
         Ok(())
     }
 
     fn create_new_synced(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         self.op(format!("create {}", name(path)))?;
-        if let Some((_, kind)) = self.0.create_fails.borrow_mut().take_if(|(p, _)| p == path) {
+        if let Some((_, kind)) = self.0.create_fails.lock().take_if(|(p, _)| p == path) {
             return Err(io::Error::from(kind));
         }
         if !self.has_dir(path) {
             return Err(io::Error::from(io::ErrorKind::NotFound));
         }
-        let mut files = self.0.files.borrow_mut();
+        let mut files = self.0.files.lock();
         if files.contains_key(path) {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
         }
@@ -104,7 +123,7 @@ impl UiFs for Fs {
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         self.op(format!("rename {} {}", name(from), name(to)))?;
-        let mut files = self.0.files.borrow_mut();
+        let mut files = self.0.files.lock();
         let bytes = files.remove(from).ok_or(io::ErrorKind::NotFound)?;
         files.insert(to.to_path_buf(), bytes);
         Ok(())
@@ -112,7 +131,7 @@ impl UiFs for Fs {
 
     fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()> {
         self.op(format!("rename_noreplace {} {}", name(from), name(to)))?;
-        let mut files = self.0.files.borrow_mut();
+        let mut files = self.0.files.lock();
         if files.contains_key(to) {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
         }
@@ -129,7 +148,7 @@ impl UiFs for Fs {
         self.op(format!("remove {}", name(path)))?;
         self.0
             .files
-            .borrow_mut()
+            .lock()
             .remove(path)
             .map(drop)
             .ok_or(io::ErrorKind::NotFound.into())
@@ -286,7 +305,7 @@ fn only_an_existing_temp_is_removed_and_retried() {
     let fs = published_old();
     let before = fs.get(FILE_NAME);
     let tmp = dir().join("ui.json.tmp.4242");
-    *fs.0.create_fails.borrow_mut() = Some((tmp, io::ErrorKind::PermissionDenied));
+    *fs.0.create_fails.lock() = Some((tmp, io::ErrorKind::PermissionDenied));
     let err = store(&fs).save(&new_state(), NOW).expect_err("create fails");
     assert_eq!(
         (err.stage, err.source.kind()),
@@ -353,7 +372,7 @@ fn garbage_current_file_is_quarantined_not_backed_up() {
 fn recovery_from_bak_and_quarantine() {
     // AC-PERSIST-06: a missing primary loads `.bak`; the next save republishes ui.json.
     let fs = published_old();
-    fs.0.files.borrow_mut().remove(&dir().join(FILE_NAME));
+    fs.0.files.lock().remove(&dir().join(FILE_NAME));
     let got = loaded(&fs);
     assert_eq!((got.state, got.source), (UiState::default(), Source::Backup));
     assert!(got.quarantined.is_empty());
@@ -423,7 +442,7 @@ fn newer_or_unreadable_files_block_saving() {
     for unreadable in ["ui.json", "ui.json.bak"] {
         let fs = Fs::default();
         fs.put("ui.json.bak", b"{\"version\":1}");
-        *fs.0.unreadable.borrow_mut() = Some(dir().join(unreadable));
+        *fs.0.unreadable.lock() = Some(dir().join(unreadable));
         let mut s = store(&fs);
         let got = s.load(NOW);
         assert_eq!(got.source, Source::Refused, "{unreadable}");

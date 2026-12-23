@@ -522,22 +522,24 @@ impl EnvConn {
         self.on_reply(id, pending, reply)
     }
 
-    /// Lists `info`; whether it is a terminal that was not running and now is, under the same id (a retried or
-    /// resumed program): the daemon dropped the old program's streams, so nothing is attached to it.
-    fn upsert_terminal(&mut self, info: TerminalInfo) -> bool {
+    /// Lists `info`: nothing to tell for a record that arrives equal. A terminal that was not running and now is, under
+    /// the same id (a retried or resumed program), is relaunched: the daemon dropped the old program's streams, so
+    /// nothing is attached to it.
+    fn upsert_terminal(&mut self, info: TerminalInfo) -> Vec<Update> {
         // The record is whole and newer than any status held for it.
         self.pace.forget(info.id.as_str());
+        let mut updates = vec![Update::Terminals];
         match self.terminals.iter_mut().find(|t| t.id == info.id) {
+            Some(slot) if *slot == info => return Vec::new(),
             Some(slot) => {
-                let relaunched = !slot.running && info.running;
+                if !slot.running && info.running {
+                    updates.push(Update::Relaunched(info.id.as_str().to_owned()));
+                }
                 *slot = info;
-                relaunched
             }
-            None => {
-                self.terminals.push(info);
-                false
-            }
+            None => self.terminals.push(info),
         }
+        updates
     }
 
     /// The terminals as the core listed them: nothing held for the old list applies any more.
@@ -561,14 +563,7 @@ impl EnvConn {
                 kind: RecordKind::Terminal,
                 value,
             } => match self.skipped.row::<TerminalInfo>("terminal", value) {
-                Some(info) => {
-                    let id = info.id.as_str().to_owned();
-                    let mut updates = vec![Update::Terminals];
-                    if self.upsert_terminal(info) {
-                        updates.push(Update::Relaunched(id));
-                    }
-                    updates
-                }
+                Some(info) => self.upsert_terminal(info),
                 None => Vec::new(),
             },
             EventBody::Remove {
@@ -586,13 +581,11 @@ impl EnvConn {
             EventBody::Upsert {
                 kind: RecordKind::Project,
                 value,
-            } => match self.skipped.row::<ProjectView>("project", value) {
-                Some(view) => {
-                    self.upsert_project(view);
-                    vec![Update::Projects]
-                }
-                None => Vec::new(),
-            },
+            } => {
+                let view = self.skipped.row::<ProjectView>("project", value);
+                let changed = view.is_some_and(|view| self.upsert_project(view));
+                changed.then_some(Update::Projects).into_iter().collect()
+            }
             EventBody::Remove {
                 kind: RecordKind::Project,
                 id,
@@ -604,13 +597,11 @@ impl EnvConn {
             EventBody::Upsert {
                 kind: RecordKind::Worktree,
                 value,
-            } => match self.skipped.row::<Worktree>("worktree", value) {
-                Some(worktree) => {
-                    self.upsert_worktree(worktree);
-                    vec![Update::Projects]
-                }
-                None => Vec::new(),
-            },
+            } => {
+                let worktree = self.skipped.row::<Worktree>("worktree", value);
+                let changed = worktree.is_some_and(|worktree| self.upsert_worktree(worktree));
+                changed.then_some(Update::Projects).into_iter().collect()
+            }
             EventBody::Remove {
                 kind: RecordKind::Worktree,
                 id,
@@ -620,6 +611,10 @@ impl EnvConn {
             }
             EventBody::Status { terminal, status } => {
                 let view = self.skipped.row("status", status);
+                // Said before, shown or held.
+                if view.is_some() && self.status_now(terminal.as_str()) == view.as_ref() {
+                    return Vec::new();
+                }
                 match (self.terminals.iter_mut().find(|t| t.id == terminal), view) {
                     (Some(info), Some(view)) => match self.pace.offer(terminal.as_str(), now, view) {
                         Offer::Apply(view) => {
@@ -633,8 +628,13 @@ impl EnvConn {
                 }
             }
             EventBody::Core(core) => {
-                let mut updates = vec![Update::Phase];
-                if self.apply_core(&core, true) {
+                let before = self.state.clone();
+                let marked = self.apply_core(&core, true);
+                let mut updates = Vec::new();
+                if self.state != before {
+                    updates.push(Update::Phase);
+                }
+                if marked {
                     updates.push(Update::Terminals);
                 }
                 updates

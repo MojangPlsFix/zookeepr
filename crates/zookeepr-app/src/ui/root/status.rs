@@ -8,6 +8,7 @@ use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
+use super::batch::Changes;
 use crate::ui::status::Spinner;
 use crate::vm::conn_state::Phase;
 use crate::vm::projects::tab_worktree;
@@ -83,13 +84,12 @@ impl RootView {
         };
         let updates = conn.release_statuses(now);
         let next = conn.next_status_due();
-        for update in updates {
-            self.apply(env, update, window, cx);
-        }
+        let mut changes = Changes::default();
+        self.apply_updates(env, updates, &mut changes, window, cx);
+        self.settle(changes, window, cx);
         if let Some(due) = next {
             self.arm_status_release(env, due, cx);
         }
-        cx.notify();
     }
 
     /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped
@@ -135,9 +135,13 @@ impl RootView {
     }
 
     /// The OS window's title follows the selected environment's connection and the blocked count.
-    pub(super) fn refresh_title(&self, window: &mut Window, cx: &gpui::App) {
-        if let Some(title) = self.title(cx) {
+    pub(super) fn refresh_title(&mut self, window: &mut Window, cx: &gpui::App) {
+        let title = self.title(cx);
+        if title != self.os_title
+            && let Some(title) = title
+        {
             window.set_window_title(&title);
+            self.os_title = Some(title);
         }
     }
 

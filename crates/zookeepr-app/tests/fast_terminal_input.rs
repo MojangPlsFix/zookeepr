@@ -612,6 +612,15 @@ fn drain_turns_last_the_spec_pacing() {
     assert!(!turn.more(t + DRAIN_PACING));
 }
 
+/// An echo is parsed with the batch that brings it; output in a flow waits for a turn, or two would run in a row.
+#[test]
+fn output_after_a_quiet_frame_is_parsed_at_once() {
+    let ms = Duration::from_millis;
+    assert!(feeds_at_once(None), "the first output");
+    assert!(feeds_at_once(Some(ms(16))) && feeds_at_once(Some(ms(500))));
+    assert!(!feeds_at_once(Some(ms(15))) && !feeds_at_once(Some(Duration::ZERO)));
+}
+
 #[path = "fast_terminal_input/glyphs.rs"]
 mod glyphs;
 

@@ -7,6 +7,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use super::batch::Drawn;
 use super::{
     COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
     PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar, bar_action,
@@ -421,6 +422,7 @@ impl RootView {
             return ui_id(root, "window.root").into_any_element();
         }
         if let Some(s) = self.session.take() {
+            self.drawn = Drawn::of(&s, cx);
             let element = self.render_connected(root, &s, window, cx);
             self.session = Some(s);
             return element;

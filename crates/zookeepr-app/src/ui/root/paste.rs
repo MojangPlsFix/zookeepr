@@ -47,7 +47,7 @@ pub(super) fn automount_root(conn: &EnvConn) -> Option<&str> {
 }
 
 impl RootView {
-    /// The views' paste targets follow the cores' lists (called after each batch of link items).
+    /// The views' paste targets follow the cores' lists (called after each batch that may have changed one).
     pub(super) fn refresh_paste_targets(&self) {
         if let Some(s) = &self.session {
             s.mirrors.set_targets(targets(s));

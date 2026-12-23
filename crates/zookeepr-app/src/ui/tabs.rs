@@ -253,7 +253,9 @@ impl Tabs {
 
     /// A new daemon snapshot of the current worktree's tabs, or a chrome change.
     pub fn set_input(&mut self, input: StripInput, cx: &mut Context<Self>) {
-        self.model.set_input(input);
+        if !self.model.set_input(input) {
+            return;
+        }
         let tabs = self.model.tabs();
         self.focus.retain(|id, _| tabs.iter().any(|t| t.id == *id));
         cx.notify();

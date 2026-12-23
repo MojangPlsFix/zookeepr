@@ -1481,3 +1481,23 @@ job blocks the release.
   Windows registration of the AppUserModelID is one per user, and every instance wrote its own icon path there; a deleted
   test home left the installed app's notifications without an icon. An instance with its own `ZOOKEEPR_HOME` now writes it
   only where none is, and sends its icon with each notification.
+
+## Agent decision (2026-12-23): what the cores send costs only what it changes
+
+(agent, 2026-12-23; carries out findings 1 to 3 of the performance review of alpha 3. Amends D53 and PLAN §Atomic writes for
+the app's own files.)
+
+- **The window is drawn again only for what it shows.** A record or status that arrives equal is no update, a list or view
+  that would draw the same asks for no frame, and the lists are rebuilt once per batch of events. `activity`, the output of
+  hidden tabs and the titles of tabs in other worktrees draw nothing.
+- **Output of the visible terminal is parsed with its batch** when the terminal was quiet for a frame's time, for at most
+  the 6 ms of one turn, so the one frame that follows shows it. In a flow of output, and for what is left, it waits for turns
+  of its own as before, and input and painting come between two batches. A typed key asks for no frame unless it ends a
+  selection or leaves the scrollback: that frame came before the echo and held it up.
+- **`ui.json` and `envs/*.json` are written off the UI thread**, one writer at a time for each file, always the newest state.
+  Quitting and the restart into an update write what is left on the UI thread, after a write still under way.
+- **A snapshot waits up to 60 s for what the next start does not need**: a tab's title, status, directory and last activity,
+  which the core tells again on connect. Everything else in it (projects, worktrees, tabs, whether a terminal runs, its
+  harness) is still written within 400 ms and takes the waiting changes with it. Losing the core, closing to the tray and
+  quitting write at once, so only a crash of the app loses anything: at most that minute of titles and statuses, seen only
+  while a core does not answer.

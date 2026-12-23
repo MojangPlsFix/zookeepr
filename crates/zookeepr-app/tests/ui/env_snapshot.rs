@@ -18,7 +18,7 @@ use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::env_snapshot::{EnvKey, Snapshots};
 use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState};
-use zookeepr_app::vm::ui_state::UiStore;
+use zookeepr_app::vm::ui_state::{UiFs, UiStore};
 use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{Settings, TerminalInfo};
 
@@ -52,7 +52,7 @@ fn worktree(env: &str, id: &str, project: &str, path: &str, main: bool) -> Workt
     .expect("worktree")
 }
 
-fn tab(env: &str, id: &str, worktree: &str) -> TerminalInfo {
+pub(crate) fn tab(env: &str, id: &str, worktree: &str) -> TerminalInfo {
     serde_json::from_value(
         json!({"id": id, "title": format!("tab {id}"), "env": env, "cwd": worktree,
                                   "worktree": worktree, "kind": "shell", "running": true,
@@ -103,8 +103,18 @@ fn native_key() -> EnvKey {
 
 /// The app root over the persisted state in `dir` (`ui.json`, `envs/`), with `config` as its [`AppConfig`].
 pub(crate) fn open(backend: Backend, dir: &Path, config: Option<AppConfig>) -> (Driver, Entity<RootView>) {
+    open_on(Box::new(StdUiFs), backend, dir, config)
+}
+
+/// [`open`] with the app's state files on `fs`.
+pub(crate) fn open_on(
+    fs: Box<dyn UiFs>,
+    backend: Backend,
+    dir: &Path,
+    config: Option<AppConfig>,
+) -> (Driver, Entity<RootView>) {
     let (mut cx, missing) = new_context(backend);
-    let mut store = UiStore::new(Box::new(StdUiFs), dir, std::process::id());
+    let mut store = UiStore::new(fs, dir, std::process::id());
     let loaded = store.load(0);
     let notifies = Rc::new(Cell::new(0));
     let slot = Rc::new(RefCell::new(None));

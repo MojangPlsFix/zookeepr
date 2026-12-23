@@ -252,8 +252,12 @@ impl ProjectsView {
         cx.notify();
     }
 
-    /// Replaces the data; a current worktree that moved because its worktree went away is announced.
+    /// Replaces the data; a current worktree that moved because its worktree went away is announced. Equal data changes
+    /// nothing.
     pub fn refresh(&mut self, projects: &[ProjectView], worktrees: &[Worktree], cx: &mut Context<Self>) {
+        if self.tree.projects() == projects && self.tree.worktrees() == worktrees {
+            return;
+        }
         if self.tree.refresh(projects, worktrees)
             && let Some(id) = self.tree.selected_id()
         {

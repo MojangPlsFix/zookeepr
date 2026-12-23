@@ -626,6 +626,15 @@ impl DrainTurn {
     }
 }
 
+/// Output that comes sooner than this (about a frame) after the turn before it belongs to a flow.
+const FLOW: Duration = Duration::from_millis(16);
+
+/// Whether new output of the shown terminal is parsed at once, in the batch that brought it: an echo is, `quiet` after
+/// the last turn ended (`None`: there was none). In a flow that would put two turns in a row, and frames would wait.
+pub fn feeds_at_once(quiet: Option<Duration>) -> bool {
+    quiet.is_none_or(|quiet| quiet >= FLOW)
+}
+
 /// Cells the Nerd Font icon in cell `x` of `row` is fitted into (PLAN §Rendering pipeline 3): `None` when the cell
 /// holds no icon (not one Private Use codepoint of the bundled symbols font, or a sprite); 2 for a wide cell, or a
 /// narrow one followed by a blank cell or the row's end; else 1.

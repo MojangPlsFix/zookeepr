@@ -605,11 +605,24 @@ impl TabStrip {
         }
     }
 
-    /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, a drag in progress ends.
-    pub fn set_input(&mut self, input: StripInput) {
-        let hovered = self.hovered.take();
-        *self = TabStrip::new(input);
-        self.hovered = hovered;
+    /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, a drag in progress ends. False for
+    /// one that shows what the strip shows already: then nothing changes.
+    pub fn set_input(&mut self, input: StripInput) -> bool {
+        let next = TabStrip {
+            widths: self.widths.clone(),
+            hovered: self.hovered.clone(),
+            drag: self.drag.clone(),
+            ..TabStrip::new(input)
+        };
+        if next == *self {
+            return false;
+        }
+        *self = TabStrip {
+            widths: Vec::new(),
+            drag: None,
+            ..next
+        };
+        true
     }
 
     /// What hovering `tab` says: its whole title, and on the second line where it is.

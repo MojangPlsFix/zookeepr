@@ -138,19 +138,27 @@ impl EnvConn {
         self.live_request(PROJECT_REMOVE, json!({ "id": id }), pending)
     }
 
-    pub(super) fn upsert_project(&mut self, view: ProjectView) {
+    /// False for a record that arrives equal.
+    pub(super) fn upsert_project(&mut self, view: ProjectView) -> bool {
+        if self.projects.contains(&view) {
+            return false;
+        }
         self.projects.retain(|p| p.project.id != view.project.id);
         self.projects.push(view);
         self.projects.sort_by_key(|p| p.project.order);
         self.sort_worktrees();
+        true
     }
 
-    pub(super) fn upsert_worktree(&mut self, worktree: Worktree) {
+    /// False for a record that arrives equal.
+    pub(super) fn upsert_worktree(&mut self, worktree: Worktree) -> bool {
         match self.worktrees.iter_mut().find(|w| w.id == worktree.id) {
+            Some(slot) if *slot == worktree => return false,
             Some(slot) => *slot = worktree,
             None => self.worktrees.push(worktree),
         }
         self.sort_worktrees();
+        true
     }
 
     /// Project order, then worktree order; worktrees of an unknown project last.

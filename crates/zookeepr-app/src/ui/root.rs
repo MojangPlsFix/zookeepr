@@ -65,11 +65,14 @@ use crate::vm::keymap::Keymap;
 use crate::vm::metrics::{TerminalFont, ZoomStep};
 use crate::vm::panel as panel_vm;
 use crate::vm::rail::{EnvState, NativeOs, RailAction, wsl_env_id};
+use crate::vm::saver::Saver;
 use crate::vm::search::Search;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
-use crate::vm::ui_state::{UiState, UiStore};
+use crate::vm::ui_state::UiState;
 
 mod agents;
+/// The cores' updates, batch by batch, and what of them is drawn.
+mod batch;
 mod commands;
 /// The banner about problems in `config.toml` (AC-CONFIG-01).
 mod config;
@@ -97,7 +100,7 @@ mod settings;
 mod setup;
 /// The Agents page (M3.U12).
 mod skills;
-/// The environment snapshots (`envs/*.json`, M2.D2).
+/// The environment snapshots (`envs/*.json`, M2.D2), and the writes of them and of `ui.json`.
 mod snapshots;
 /// Agent status: glyphs, badges, the spinner timer (M3.U3, M3.U4, M3.U10).
 mod status;
@@ -419,9 +422,9 @@ pub struct RootView {
     /// The panel's edge drag (M1.U25); its width shows until release.
     resize: panel_vm::Resize,
     projects: Entity<ProjectsView>,
-    /// The state last written (or loaded); `flush` writes only when `ui` differs.
+    /// The state last loaded or given to `store` to write; it gets `ui` only when that differs.
     saved: UiState,
-    store: Option<UiStore>,
+    store: Option<Saver<UiState>>,
     /// The wall clock ages and saves read (`ui::clock`): the test clock under the harness.
     clock: crate::ui::clock::WallClock,
     save_task: Option<Task<()>>,
@@ -499,6 +502,10 @@ pub struct RootView {
     zoom_pill: Option<zoom::ZoomPill>,
     /// The image paste in flight.
     image_paste: paste::ImagePaste,
+    /// What the last frame showed of the lists, but for what the views draw.
+    drawn: batch::Drawn,
+    /// The bound window's title as last set.
+    os_title: Option<String>,
 }
 
 impl RootView {

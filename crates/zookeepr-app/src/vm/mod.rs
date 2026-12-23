@@ -39,6 +39,7 @@ pub mod projects;
 pub mod rail;
 pub mod remove;
 pub mod resume;
+pub mod saver;
 pub mod scroll_step;
 pub mod scrollbar;
 pub mod search;

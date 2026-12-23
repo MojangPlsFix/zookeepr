@@ -37,6 +37,7 @@ mod panel_header;
 mod perf;
 mod projects;
 mod rail;
+mod redraws;
 mod resume;
 mod root_wiring;
 mod scale;
