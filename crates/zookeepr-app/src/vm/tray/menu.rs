@@ -1,8 +1,8 @@
 //! What the tray icon says (AC-TRAY-02, AC-TRAY-28 to 31): its menu, the counts of its tooltip and whether an agent needs
 //! the user.
 //!
-//! - Top to bottom: the agents that need the user, at most [`AGENTS`], the longest waiting first, then `+N more`; the
-//!   counts of the others; each provider's tightest limit; Open, Settings and an update when there is one; the two ways to
+//! - Top to bottom: how many agents wait for the user's answer before they come back; the agents that need the user, at
+//!   most [`AGENTS`], the longest waiting first, then `+N more`; the counts of the others; each provider's tightest limit; Open, Settings and an update when there is one; the two ways to
 //!   quit. What has nothing to say has no row.
 //! - Only environments whose terminals are live count, as in the rail's badges.
 //! - [`Menu`] follows the app's lists and tells whether a change shows. The platform keeps only the [`View`] and sends
@@ -33,6 +33,10 @@ pub const QUIT: &str = "Quit (terminals keep running)";
 pub const QUIT_STOP: &str = "Quit and stop all terminals";
 /// `copy.tray_quit_stop_count`.
 const QUIT_STOP_COUNT: &str = "Quit and stop all terminals ({n})";
+/// `copy.tray_answer`.
+const ANSWER: &str = "1 agent waits for your answer";
+/// `copy.tray_answer_count`.
+const ANSWER_COUNT: &str = "{n} agents wait for your answer";
 /// `copy.tray_more`.
 const MORE: &str = "+{n} more";
 
@@ -47,6 +51,7 @@ const UPDATE_ID: i32 = 7;
 const BOTTOM_LINE_ID: i32 = 8;
 const QUIT_ID: i32 = 9;
 const QUIT_STOP_ID: i32 = 10;
+const ANSWER_ID: i32 = 11;
 /// The first agent row's.
 const FIRST_AGENT_ID: i32 = 100;
 
@@ -74,7 +79,7 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
     pub rows: Vec<Row>,
-    /// `2 blocked · 3 working · 1 done`; empty while no agent is any of it.
+    /// `2 agents wait for your answer · 2 blocked · 3 working · 1 done`; empty while no agent is any of it.
     pub counts: String,
     /// An agent needs the user: the icon's dot.
     pub attention: bool,
@@ -99,6 +104,8 @@ pub enum Action {
     Settings,
     /// The window with the update card.
     Update,
+    /// The window with the question sessions wait for.
+    Question,
     /// The window with this tab, as a click on its notification.
     Tab {
         env: String,
@@ -111,6 +118,9 @@ pub enum Action {
 pub struct Facts<'a> {
     /// The terminals of every environment on the rail.
     pub sessions: &'a [Session],
+    /// The resuming ones among them that wait for the user's answer
+    /// ([`crate::vm::session_updates::SessionUpdates::unanswered`]).
+    pub unanswered: usize,
     /// Each provider's tightest limit ([`crate::vm::usage::tightest_line`]).
     pub usage: Option<&'a str>,
     /// The newer version there is.
@@ -155,10 +165,20 @@ impl Menu {
             .into_iter()
             .filter(|s| s.status.is_some_and(counts_blocked))
             .collect();
-        let others = counts(facts.sessions);
+        let others = counts(facts.sessions, facts.unanswered);
+        let answer = match facts.unanswered {
+            0 => None,
+            1 => Some(ANSWER.to_owned()),
+            n => Some(ANSWER_COUNT.replace("{n}", &n.to_string())),
+        };
         let listed = |env: &str, tab: &str| facts.sessions.iter().any(|s| s.tab == tab && s.env == env);
         self.agents.retain(|(_, env, tab)| listed(env, tab));
         let mut rows = Vec::new();
+        rows.extend(answer.iter().map(|text| Row {
+            id: ANSWER_ID,
+            kind: Kind::Item,
+            text: text.clone(),
+        }));
         for agent in waiting.iter().take(AGENTS) {
             rows.push(Row {
                 id: self.id_of(agent),
@@ -183,7 +203,7 @@ impl Menu {
         if let Some(usage) = facts.usage {
             row(USAGE_ID, Kind::Note, usage);
         }
-        if !waiting.is_empty() || !others.is_empty() || facts.usage.is_some() {
+        if answer.is_some() || !waiting.is_empty() || !others.is_empty() || facts.usage.is_some() {
             row(TOP_LINE_ID, Kind::Separator, "");
         }
         row(OPEN_ID, Kind::Default, OPEN);
@@ -204,8 +224,13 @@ impl Menu {
         let blocked = count(waiting.len(), TabStatus::Blocked);
         let view = View {
             rows,
-            counts: join(blocked.into_iter().chain((!others.is_empty()).then_some(others))),
-            attention: !waiting.is_empty(),
+            attention: answer.is_some() || !waiting.is_empty(),
+            counts: join(
+                answer
+                    .into_iter()
+                    .chain(blocked)
+                    .chain((!others.is_empty()).then_some(others)),
+            ),
         };
         let changed = view != self.view;
         self.view = view;
@@ -217,6 +242,7 @@ impl Menu {
         Some(match id {
             // The window lists them all under Attention.
             MORE_ID | OPEN_ID => Action::Command(TrayCommand::Open),
+            ANSWER_ID => Action::Question,
             SETTINGS_ID => Action::Settings,
             UPDATE_ID => Action::Update,
             QUIT_ID => Action::Command(TrayCommand::Quit),
@@ -260,12 +286,13 @@ fn label(agent: &Session) -> String {
     join(parts.into_iter().filter(|part| !part.is_empty()))
 }
 
-/// The agents that do not need the user: `3 working · 1 done`. An idle one is the normal state and goes unmentioned, as on
-/// the rail.
-fn counts(sessions: &[Session]) -> String {
+/// The agents that do not need the user: `3 working · 1 done`; `unanswered` of the resuming ones do. An idle one is the
+/// normal state and goes unmentioned, as on the rail.
+fn counts(sessions: &[Session], unanswered: usize) -> String {
     let of = |status| {
         let agents = sessions.iter().filter(|s| !s.stale && s.status == Some(status));
-        count(agents.count(), status)
+        let told = if status == TabStatus::Resuming { unanswered } else { 0 };
+        count(agents.count().saturating_sub(told), status)
     };
     let shown = [TabStatus::Working, TabStatus::Resuming, TabStatus::Done];
     join(shown.into_iter().filter_map(of))

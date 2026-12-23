@@ -2,6 +2,7 @@
 //! cores and what each way out sends. The scene's cores tell what the test delivers; the whole way over real cores is
 //! E2E-37.
 
+use gpui::{Context, Entity, Window};
 use serde_json::{Value, json};
 use zookeepr_app::conn::Item;
 use zookeepr_app::ui::root::{Errand, RootView};
@@ -224,4 +225,94 @@ fn ac_tray_30_settings_from_the_tray_come_before_the_question() {
             assert!(asked(&mut d).is_some_and(|body| body.contains("2 sessions")));
         },
     );
+}
+
+/// AC-TRAY-32: the tray says how many agents wait for the answer, with the window open and closed, until it is given; a
+/// click brings the question up over whatever the window shows.
+#[test]
+fn ac_tray_32_the_tray_leads_to_the_question() {
+    case(
+        "ac_tray_32_the_tray_leads_to_the_question",
+        Some("AC-TRAY-32"),
+        SCENE,
+        "interact",
+        || {
+            let mut d = Scenario::new(SCENE).open();
+            let root = crate::tree::root_of(&mut d);
+            let row = |d: &mut Driver| {
+                read_root(d, &root, |root, _| {
+                    let view = root.tray_view();
+                    let row = view.rows.iter().find(|row| row.text.contains("for your answer"));
+                    assert_eq!(view.tooltip("").contains("for your answer"), row.is_some());
+                    row.map(|row| (row.id, row.text.clone(), view.attention))
+                })
+            };
+            let says = |text: &str| Some((11, text.to_owned(), true));
+            let errand = |d: &mut Driver| {
+                let action = read_root(d, &root, |root, _| root.tray_action(11));
+                let errand = read_root(d, &root, |root, cx| root.tray_errand(action.expect("an action"), cx));
+                errand.expect("an errand")
+            };
+            let in_window = |d: &mut Driver, f: &dyn Fn(&mut RootView, &mut Window, &mut Context<RootView>)| {
+                d.cx.update_window(d.window, |_, window, cx| {
+                    root.update(cx, |root, cx| f(root, window, cx))
+                })
+                .expect("the window");
+                d.cx.run_until_parked();
+            };
+            let click = |d: &mut Driver| {
+                let errand = std::cell::Cell::new(Some(errand(d)));
+                in_window(d, &|root, window, cx| {
+                    root.run_errand(errand.take().expect("once"), window, cx)
+                });
+            };
+            assert_eq!(row(&mut d), None);
+
+            // With the window open: over the settings page, and over a palette.
+            in_window(&mut d, &|root, window, cx| {
+                root.run_errand(Errand::Settings, window, cx)
+            });
+            tell(&mut d, two());
+            assert_eq!(row(&mut d), says("4 agents wait for your answer"));
+            assert_eq!(asked(&mut d), None);
+            click(&mut d);
+            assert!(asked(&mut d).is_some());
+            assert!(read(&mut d, |root, _| root.settings().is_none()));
+            click(&mut d);
+            assert!(asked(&mut d).is_some(), "it is there already");
+            tell(&mut d, json!([]));
+            assert_eq!((row(&mut d), asked(&mut d)), (None, None));
+            d.keys("ctrl-shift-p");
+            tell(&mut d, two());
+            assert_eq!(asked(&mut d), None);
+            click(&mut d);
+            assert!(asked(&mut d).is_some());
+
+            // Closed to the tray: the core's word is all there is.
+            d.cx.update(|cx| root.update(cx, |root, cx| root.detach_window(cx)));
+            tell(&mut d, json!([round("claude", "Claude Code", "asking", 1)]));
+            assert_eq!(row(&mut d), says("1 agent waits for your answer"));
+            let later = errand(&mut d);
+            d.cx.update(|cx| root.update(cx, |root, _| root.queue_errand(Some(later))));
+            in_window(&mut d, &|root, window, cx| root.attach_window(window, cx));
+            assert!(asked(&mut d).is_some());
+            d.keys("enter");
+            assert_eq!(asked(&mut d), None);
+            assert_eq!(row(&mut d), None, "answered, though the core has not said so yet");
+
+            // A click in a menu that was still open closes nothing.
+            in_window(&mut d, &|root, window, cx| {
+                root.run_errand(Errand::Settings, window, cx)
+            });
+            in_window(&mut d, &|root, window, cx| {
+                root.run_errand(Errand::Question, window, cx)
+            });
+            assert!(read(&mut d, |root, _| root.settings().is_some()));
+        },
+    );
+}
+
+/// The root as it is, with a window or without one.
+fn read_root<R>(d: &mut Driver, root: &Entity<RootView>, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
+    d.cx.update(|cx| f(root.read(cx), cx))
 }

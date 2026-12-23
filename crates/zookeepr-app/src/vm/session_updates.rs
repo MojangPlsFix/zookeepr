@@ -99,6 +99,11 @@ impl SessionUpdates {
         self.asking().next().is_some()
     }
 
+    /// How many sessions wait for the user's answer.
+    pub fn unanswered(&self) -> usize {
+        self.asking().map(|one| one.sessions as usize).sum()
+    }
+
     /// The failed ones the user is to be told of, once.
     pub fn take_failed(&mut self) -> Vec<SessionUpdate> {
         std::mem::take(&mut self.untold)

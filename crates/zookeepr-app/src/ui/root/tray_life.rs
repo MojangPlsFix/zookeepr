@@ -260,6 +260,8 @@ impl RootView {
             }
             // The tray menu shows the selected environment's limits, as the rail does.
             Update::Usage if selected => self.refresh_rail(cx),
+            // It tells how many sessions wait for the user's answer.
+            Update::Versions => self.refresh_tray(&self.sessions_now(cx), cx),
             Update::Stopped(result) => self.record_stop(env, result, cx),
             // What it names is shown once the window it asks for is bound.
             Update::Activate(target) => {

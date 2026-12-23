@@ -72,16 +72,20 @@ fn ac_tray_02_the_whole_menu() {
         agent("third", Blocked, 30),
         agent("finished", Done, 3),
         agent("back", Resuming, 4),
+        agent("asked", Resuming, 4),
+        agent("asked-too", Resuming, 4),
         agent("quiet", Idle, 5),
     ];
     let menu = of(Facts {
         sessions: &sessions,
+        unanswered: 2,
         usage: Some("Claude 42 % · Codex 82 %"),
         update: Some("0.2.0"),
         terminals: 7,
     });
     let command = |c| Some(Action::Command(c));
     let want = [
+        (Kind::Item, "2 agents wait for your answer", Some(Action::Question)),
         (Kind::Item, "Claude Code · zookeepr › first", opens("first")),
         (Kind::Item, "Claude Code · zookeepr › second", opens("second")),
         (Kind::Item, "Claude Code · zookeepr › third", opens("third")),
@@ -116,6 +120,8 @@ fn ac_tray_02_the_whole_menu() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
     let spec: toml::Table = toml::from_str(&std::fs::read_to_string(path).expect("ui-spec")).expect("toml");
     for (key, text) in [
+        ("tray_answer", ANSWER),
+        ("tray_answer_count", ANSWER_COUNT),
         ("tray_more", MORE),
         ("tray_open", OPEN),
         ("tray_settings", SETTINGS),
@@ -205,6 +211,49 @@ fn ac_tray_29_tooltip_and_dot() {
     assert_eq!(Menu::default().view().tooltip("zookeepr"), "zookeepr");
 }
 
+/// AC-TRAY-32: sessions that wait for the user's answer are no resuming ones: a row of their own says it, the icon has its
+/// dot and the tooltip tells them first.
+#[test]
+fn ac_tray_32_sessions_that_wait_for_an_answer() {
+    let sessions = ["a", "b", "c"].map(|tab| agent(tab, TabStatus::Resuming, 1));
+    let blocked = [agent("d", TabStatus::Blocked, 1)];
+    let menu = |sessions: &[Session], unanswered| {
+        of(Facts {
+            sessions,
+            unanswered,
+            ..Facts::default()
+        })
+    };
+    let top = |menu: &Menu| menu.view().rows[0].text.clone();
+    let two = menu(&sessions, 2);
+    assert_eq!(texts(&two)[..3], ["2 agents wait for your answer", "1 resuming", "-"]);
+    assert!(two.view().attention);
+    assert_eq!(
+        two.view().tooltip("zookeepr"),
+        "zookeepr · 2 agents wait for your answer · 1 resuming"
+    );
+    assert_eq!(two.action(two.view().rows[0].id), Some(Action::Question));
+
+    let one = menu(&sessions[..1], 1);
+    assert_eq!(texts(&one)[..3], ["1 agent waits for your answer", "-", OPEN]);
+    // The core told of the round before the lists did.
+    assert_eq!(texts(&menu(&[], 1)), texts(&one));
+    let both = menu(&[&blocked[..], &sessions[..1]].concat(), 1);
+    assert_eq!(both.view().counts, "1 agent waits for your answer · 1 blocked");
+
+    // Answered: they resume, and nobody has to do anything.
+    let answered = menu(&sessions, 0);
+    assert_eq!(
+        (top(&answered).as_str(), answered.view().attention),
+        ("3 resuming", false)
+    );
+    assert_eq!(
+        answered.action(ANSWER_ID),
+        Some(Action::Question),
+        "in a menu still open"
+    );
+}
+
 /// AC-TRAY-28: names lose their hidden characters and long ones are cut.
 #[test]
 fn ac_tray_28_names_are_cleaned_and_cut() {
@@ -281,6 +330,7 @@ fn ac_tray_31_only_what_shows_is_a_change() {
     let sessions = [agent("a", TabStatus::Blocked, 5), agent("b", TabStatus::Idle, 6)];
     let facts = |sessions| Facts {
         sessions,
+        unanswered: 0,
         usage: Some("Claude 42 %"),
         update: None,
         terminals: 2,

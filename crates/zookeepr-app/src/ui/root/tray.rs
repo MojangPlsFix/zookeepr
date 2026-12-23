@@ -18,6 +18,8 @@ pub enum Errand {
     Update,
     /// The settings page.
     Settings,
+    /// The question sessions wait for before they come back.
+    Question,
 }
 
 impl RootView {
@@ -42,9 +44,11 @@ impl RootView {
             .and_then(|u| u.offer())
             .map(|offer| offer.version.to_string());
         let live = self.session.iter().flat_map(|s| &s.envs).filter(|e| e.terminals_live());
+        let unanswered = live.clone().map(|e| e.versions.sessions.unanswered()).sum();
         let terminals = live.flat_map(|e| &e.terminals).filter(|t| t.running).count();
         let changed = self.tray.follow(Facts {
             sessions,
+            unanswered,
             usage: usage.as_deref(),
             update: update.as_deref(),
             terminals,
@@ -60,6 +64,7 @@ impl RootView {
             Action::Tab { env, tab } => click_target(&env, Some(&tab), &self.sessions_now(cx)).map(Errand::Tab),
             Action::Update => Some(Errand::Update),
             Action::Settings => Some(Errand::Settings),
+            Action::Question => Some(Errand::Question),
             Action::Command(_) => None,
         }
     }
@@ -83,6 +88,15 @@ impl RootView {
                 self.withdraw_question(window, cx);
                 self.dismiss_overlays(cx);
                 self.open_settings(window, cx);
+            }
+            // Answered meanwhile, in the menu that was still open: whatever the window shows stays.
+            Errand::Question if !self.has_unanswered() || self.asks_update_first(cx) => {}
+            Errand::Question => {
+                self.close_pages(cx);
+                self.dismiss_overlays(cx);
+                self.drop_update_card();
+                self.leave_settings(window, cx);
+                self.open_waiting(window, cx);
             }
         }
     }
