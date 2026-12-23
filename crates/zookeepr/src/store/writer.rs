@@ -32,6 +32,29 @@ pub struct Writer {
     wake: Condvar,
 }
 
+/// Bytes whose time has come.
+#[must_use = "bytes that are not published are lost"]
+pub struct Due<'a> {
+    bytes: Vec<u8>,
+    writer: &'a Writer,
+    _publishing: MutexGuard<'a, ()>,
+}
+
+impl Due<'_> {
+    /// Returns whether they were published. A failure is kept for `take_background_error` and retried after another
+    /// window.
+    pub fn publish(self) -> bool {
+        match publish(&self.writer.env, &self.writer.file, &self.bytes) {
+            Ok(()) => true,
+            Err(e) => {
+                self.writer.restore(self.bytes);
+                lock(&self.writer.state).background_error = Some(e);
+                false
+            }
+        }
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -98,27 +121,25 @@ impl Writer {
         publish(&self.env, &self.file, &bytes).inspect_err(|_| self.restore(bytes))
     }
 
-    /// Publishes the pending cosmetic bytes if their debounce deadline has passed. Returns whether it published.
-    /// A failure is kept for `take_background_error` and retried after another window.
-    pub fn poll(&self) -> bool {
-        let _publishing = lock(&self.publish_lock);
-        let bytes = {
-            let mut st = lock(&self.state);
-            if !st.debounce.is_due(self.env.clock.mono_ms()) {
-                return false;
-            }
-            st.debounce.clear();
-            st.pending.take()
-        };
-        let Some(bytes) = bytes else { return false };
-        match publish(&self.env, &self.file, &bytes) {
-            Ok(()) => true,
-            Err(e) => {
-                self.restore(bytes);
-                lock(&self.state).background_error = Some(e);
-                false
-            }
+    /// Takes the pending cosmetic bytes if their debounce deadline has passed. A change from now on starts a deadline
+    /// of its own, and every other publication waits until these are published.
+    pub fn take_due(&self) -> Option<Due<'_>> {
+        let publishing = lock(&self.publish_lock);
+        let mut st = lock(&self.state);
+        if !st.debounce.is_due(self.env.clock.mono_ms()) {
+            return None;
         }
+        st.debounce.clear();
+        Some(Due {
+            bytes: st.pending.take()?,
+            writer: self,
+            _publishing: publishing,
+        })
+    }
+
+    /// Publishes what [`Writer::take_due`] takes. Returns whether it published.
+    pub fn poll(&self) -> bool {
+        self.take_due().is_some_and(Due::publish)
     }
 
     /// Puts unpublished bytes back (unless newer ones arrived) and restarts the debounce window.

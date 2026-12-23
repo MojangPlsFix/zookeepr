@@ -1715,6 +1715,8 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   written within 400 ms as before: the word, what it waits for, a result, whether it was seen, the reason and the time. A
   core that crashes needs them: resume orders by the time, and a `done` counts as a result only after another word. The
   document is neither copied nor serialized for a status any more, only once a write is due. No schema change.
+  - The due bytes and their deadline are taken, and the timer is armed, under the model's lock: a status that arrives beside
+    a write or beside a message keeps its own 400 ms.
   - Not taken: statuses in a file of their own without `fsync`. A reboot would then lose results of the last minute.
 - **A save writes only the snapshots whose own time has come** (`envs/*.json`): each environment has its own time, and a save
   of `ui.json` or of another environment no longer takes along what may wait 60 s. Losing a core, closing to the tray and
