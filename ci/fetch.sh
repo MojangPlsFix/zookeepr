@@ -94,6 +94,13 @@ unpack_conpty() {
     cp "$work/build/native/runtimes/x64/OpenConsole.exe" "$tp/conpty/x64/OpenConsole.exe"
     rm -rf "$work"
 }
-unpack_stamped "$nupkg" "$CONPTY_NUPKG_SHA256:$CONPTY_DLL_SHA256:$CONPTY_OPENCONSOLE_SHA256" "conpty/x64/OpenConsole.exe" unpack_conpty
+# Every version unpacks into the same folder, so only the files themselves say which one is there: after a switch of
+# branches they may be another pin's.
+conpty_current() {
+    [[ -f $tp/conpty/conpty.dll && -f $tp/conpty/x64/OpenConsole.exe &&
+        $(sha_of "$tp/conpty/conpty.dll") == "$CONPTY_DLL_SHA256" &&
+        $(sha_of "$tp/conpty/x64/OpenConsole.exe") == "$CONPTY_OPENCONSOLE_SHA256" ]]
+}
+conpty_current || unpack_conpty
 
 echo "fetch: third_party/ is up to date (libghostty-vt $v, ConPTY $CONPTY_VERSION)"

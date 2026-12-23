@@ -2,6 +2,7 @@
 # `just fetch-selftest` (ROADMAP M0.B4; AC-BUILD-04, AC-PTY-03): the artifacts `just fetch` left in third_party/ match
 # the justfile pins, and a copy of ci/fetch.sh, run in sandboxes under a temp dir against a local file:// mirror,
 #   - works from a filled cache with no download at all (and again once every stamp is current);
+#   - replaces the ConPTY files another branch's pin left in the shared folder;
 #   - downloads all four artifacts from a correct mirror;
 #   - refuses an artifact with one byte flipped in the mirror or in the cache, and an altered pin (one hex digit),
 #     leaving nothing at the artifact's final path (no ConPTY files for the nupkg and the two ConPTY file pins).
@@ -97,6 +98,17 @@ done
 run_fetch "$work/offline"
 ((rc == 0 && $(downloads) == 0)) || { cat "$root.log" >&2; fail "cached rerun: exit $rc, $(downloads) downloads"; }
 echo "ok   cached third_party/ needs no network (first run and rerun)"
+
+# Another branch's `just fetch` left the files of its pin in the shared folder; this pin's stamps are from before that.
+for p in conpty/conpty.dll conpty/x64/OpenConsole.exe; do
+    flip "$root/third_party/$p"
+    run_fetch "$work/offline"
+    ((rc == 0 && $(downloads) == 0)) || { cat "$root.log" >&2; fail "other pin's $p: exit $rc, $(downloads) downloads"; }
+    [[ $(sha_of "$root/third_party/conpty/conpty.dll") == "$CONPTY_DLL_SHA256" &&
+        $(sha_of "$root/third_party/conpty/x64/OpenConsole.exe") == "$CONPTY_OPENCONSOLE_SHA256" ]] ||
+        fail "other pin's $p was kept"
+done
+echo "ok   the ConPTY files of another pin are replaced"
 
 # 3. A correct mirror: every artifact is downloaded and verified (so the refusals below are the hash checks).
 sandbox

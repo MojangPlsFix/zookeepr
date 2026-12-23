@@ -716,6 +716,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-BUILD-04 — Pinned third-party artifacts are hash-checked
 - **Statement:**
   - **Hash failure.** `just fetch` downloads the libghostty-vt 1.1.0 source and deps tarballs, the Windows zip and the ConPTY nupkg, and checks each SHA-256 recorded in the `justfile`. A tampered artifact (one byte flipped in a local mirror) makes `just fetch` exit non-zero and leaves no file at the artifact's final path in `third_party/`.
+  - **Another pin.** ConPTY files that are not the pinned ones, as after a switch of branches, are replaced from the cached nupkg.
   - **Version.** With correct artifacts, the daemon's `welcome` reports `"ghostty":"1.1.0"`.
 - **Verify:** integration
 - **Test:** `justfile::fetch-selftest`; `ci/fetch-selftest.sh`; `crates/zookeepr/tests/attach_e2e.rs::welcome_reports_ghostty_1_1_0`
