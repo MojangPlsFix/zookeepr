@@ -3,6 +3,8 @@
 
 use std::collections::VecDeque;
 
+use crate::exec::tree::Pipe;
+
 /// Bytes of output kept while the updater runs.
 const KEPT: usize = 8 * 1024;
 /// Lines shown.
@@ -54,10 +56,26 @@ pub fn is_secret_name(name: &str) -> bool {
 pub struct Tail {
     kept: VecDeque<u8>,
     dropped: bool,
+    /// The unfinished line of each pipe: both are read at once, and a line of one never lands inside the other's.
+    open: [Vec<u8>; 2],
 }
 
 impl Tail {
-    pub fn push(&mut self, chunk: &[u8]) {
+    pub fn push(&mut self, pipe: Pipe, chunk: &[u8]) {
+        let open = &mut self.open[pipe as usize];
+        open.extend_from_slice(chunk);
+        let whole = match open.iter().rposition(|&b| b == b'\n') {
+            // A line without an end is not held forever.
+            _ if open.len() > KEPT => open.len(),
+            Some(end) => end + 1,
+            None => return,
+        };
+        let rest = open.split_off(whole);
+        let lines = std::mem::replace(open, rest);
+        self.keep(&lines);
+    }
+
+    fn keep(&mut self, chunk: &[u8]) {
         let chunk = if chunk.len() > KEPT {
             self.dropped = true;
             &chunk[chunk.len() - KEPT..]
@@ -71,7 +89,13 @@ impl Tail {
     }
 
     /// The last lines that say something, `home` shortened to `~` and every one of `secrets` hidden.
-    pub fn lines(&self, home: &str, secrets: &[String]) -> Vec<String> {
+    pub fn lines(&mut self, home: &str, secrets: &[String]) -> Vec<String> {
+        for mut open in std::mem::take(&mut self.open) {
+            if !open.is_empty() {
+                open.push(b'\n');
+                self.keep(&open);
+            }
+        }
         let bytes: Vec<u8> = self.kept.iter().copied().collect();
         let text = String::from_utf8_lossy(&bytes);
         // What was cut off may have begun a token: its rest, up to the next space, is not shown.
@@ -214,7 +238,7 @@ mod tests {
 
     fn lines(output: &str) -> Vec<String> {
         let mut tail = Tail::default();
-        tail.push(output.as_bytes());
+        tail.push(Pipe::Out, output.as_bytes());
         tail.lines("/home/ada", &["hunter2hunter2".to_owned()])
     }
 
@@ -234,8 +258,26 @@ mod tests {
         assert_eq!(lines(""), Vec::<String>::new());
         // A home of `/` (a container's root) is no prefix to shorten.
         let mut tail = Tail::default();
-        tail.push(b"open /etc/npmrc");
+        tail.push(Pipe::Out, b"open /etc/npmrc");
         assert_eq!(tail.lines("/", &[]), ["open /etc/npmrc"]);
+    }
+
+    #[test]
+    fn a_line_of_one_pipe_never_lands_inside_the_others() {
+        let mut tail = Tail::default();
+        for (pipe, chunk) in [
+            (Pipe::Err, "npm ERR! "),
+            (Pipe::Out, "Continue?\nfetching "),
+            (Pipe::Err, "NPM_TOKEN="),
+            (Pipe::Out, "2 of 3"),
+            (Pipe::Err, "abc\nend"),
+        ] {
+            tail.push(pipe, chunk.as_bytes());
+        }
+        assert_eq!(
+            tail.lines("", &[]),
+            ["Continue?", "npm ERR! NPM_TOKEN=***", "fetching 2 of 3", "end"]
+        );
     }
 
     #[test]
@@ -272,20 +314,20 @@ mod tests {
     fn a_huge_line_is_cut_and_its_torn_start_never_shows() {
         let mut tail = Tail::default();
         // A token torn by the bound: its rest has no prefix to know it by.
-        tail.push(b"npm_");
-        tail.push(&vec![b'q'; KEPT - 10]);
-        tail.push(b" then failed\n");
+        tail.push(Pipe::Out, b"npm_");
+        tail.push(Pipe::Out, &vec![b'q'; KEPT - 10]);
+        tail.push(Pipe::Out, b" then failed\n");
         assert_eq!(tail.lines("", &[]), ["then failed"]);
         assert!(tail.kept.len() <= KEPT);
 
         let mut tail = Tail::default();
-        tail.push(&vec![b'q'; 3 * KEPT]);
+        tail.push(Pipe::Out, &vec![b'q'; 3 * KEPT]);
         assert_eq!(tail.kept.len(), 8192);
         assert_eq!(tail.lines("", &[]), Vec::<String>::new());
 
         // What fits is whole, from its first word.
         let mut tail = Tail::default();
-        tail.push(format!("first\n{}\n", " ".repeat(KEPT - 7)).as_bytes());
+        tail.push(Pipe::Out, format!("first\n{}\n", " ".repeat(KEPT - 7)).as_bytes());
         assert_eq!(tail.lines("", &[]), ["first"]);
 
         let wide = lines(&"word ".repeat(100));

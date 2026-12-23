@@ -174,7 +174,7 @@ pub fn version_of(located: &Located, place: &Place, stop: &AtomicBool) -> Option
 pub fn run_updater(found: &Found, updates: &Updates, place: &Place, stop: &AtomicBool) -> (End, Vec<String>) {
     let tail = Arc::new(Mutex::new(Tail::default()));
     let sink = Arc::clone(&tail);
-    let output: Output = Arc::new(move |_, chunk| lock(&sink).push(chunk));
+    let output: Output = Arc::new(move |pipe, chunk| lock(&sink).push(pipe, chunk));
     let run = Tree {
         argv: &found.located.launched(updates.argv),
         env: &place.env,
