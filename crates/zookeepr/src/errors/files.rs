@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use zookeepr_proto::errors::{APP_FILE, CORE_FILE, ErrorsFile, ErrorsList, LOCK_FILE, MAX_ERRORS, SCHEMA};
+use zookeepr_proto::errors::{APP_FILE, CORE_FILE, ErrorsFile, ErrorsList, LOCK_FILE, SCHEMA, tidy};
 
 use crate::store::{self, Env, Parsed, bak_path, parse, publish, to_bytes};
 
@@ -61,8 +61,12 @@ impl Files {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(ErrorsFile::default()),
             Err(err) => return Err(format!("cannot read {}: {err}", path.display())),
         };
-        match parse(&bytes, &SCHEMA) {
-            Parsed::Ok { value, .. } => Ok(value),
+        match parse::<ErrorsFile>(&bytes, &SCHEMA) {
+            Parsed::Ok { mut value, .. } => {
+                // Any process of the user may have written it, and what is read here ends up in a terminal.
+                value.errors = tidy(value.errors);
+                Ok(value)
+            }
             Parsed::TooNew(_) => Err(format!("{} was written by a newer zookeepr", path.display())),
             Parsed::Unusable(_) => Ok(ErrorsFile::default()),
         }
@@ -71,14 +75,19 @@ impl Files {
     /// Changes `name`; one written by a newer build stays as it is.
     pub fn change(&self, name: &str, change: impl FnOnce(&mut ErrorsFile)) -> Result<(), String> {
         let path = self.dir.join(name);
+        let _lock = self.lock().map_err(|err| format!("{}: {err}", path.display()))?;
+        Files::change_locked(&path, change)
+    }
+
+    /// [`Files::change`] on `path` with `errors.lock` held.
+    fn change_locked(path: &Path, change: impl FnOnce(&mut ErrorsFile)) -> Result<(), String> {
         let failed = |err: &dyn std::fmt::Display| format!("{}: {err}", path.display());
-        let _lock = self.lock().map_err(|err| failed(&err))?;
         let env = Env::system();
-        let loaded = store::load::<ErrorsFile>(&env, &path, &SCHEMA).map_err(|err| err.to_string())?;
+        let loaded = store::load::<ErrorsFile>(&env, path, &SCHEMA).map_err(|err| err.to_string())?;
         let mut file = loaded.value.unwrap_or_default();
         change(&mut file);
         let bytes = to_bytes(&file).map_err(|err| failed(&err))?;
-        publish(&env, &path, &bytes).map_err(|err| failed(&err))
+        publish(&env, path, &bytes).map_err(|err| failed(&err))
     }
 
     /// Empties both files, the copies of their last versions with them; how many errors there were.
@@ -86,14 +95,16 @@ impl Files {
         let mut cleared = 0;
         for name in [CORE_FILE, APP_FILE] {
             let path = self.dir.join(name);
-            if !path.exists() {
+            let bak = bak_path(&path);
+            // A copy without its file still holds errors: the next change would bring them back.
+            if !path.exists() && !bak.exists() {
                 continue;
             }
-            self.change(name, |file| {
+            let _lock = self.lock().map_err(|err| format!("{}: {err}", path.display()))?;
+            Files::change_locked(&path, |file| {
                 cleared += file.errors.len();
                 file.errors.clear();
             })?;
-            let bak = bak_path(&path);
             gone(fs::remove_file(&bak)).map_err(|err| format!("cannot remove {}: {err}", bak.display()))?;
         }
         Ok(cleared)
@@ -102,15 +113,14 @@ impl Files {
     /// Keeps `list` as the errors of the Windows app, in place of the ones it sent before.
     pub fn keep_app(&self, list: ErrorsList) -> Result<(), String> {
         self.change(APP_FILE, |file| {
-            file.errors = list.errors;
-            file.errors.truncate(MAX_ERRORS);
+            file.errors = tidy(list.errors);
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use zookeepr_proto::errors::KeptError;
+    use zookeepr_proto::errors::{KeptError, MAX_ERRORS};
 
     use super::*;
 
@@ -180,6 +190,29 @@ mod tests {
         }
     }
 
+    /// AC-ERR-03: a copy whose file is gone would come back with the next change, so it is cleared too; a newer
+    /// build's stays.
+    #[test]
+    fn a_copy_without_its_file_is_cleared() {
+        let dir = Dir::new("orphan");
+        let files = Files::new(&dir.0);
+        for _ in 0..2 {
+            files.change(CORE_FILE, |file| file.errors.push(error("a"))).unwrap();
+        }
+        let path = dir.0.join(CORE_FILE);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(files.clear(), Ok(1));
+        assert!(!bak_path(&path).exists());
+        files.change(CORE_FILE, |_| {}).unwrap();
+        assert_eq!(files.read(CORE_FILE).unwrap().errors, []);
+
+        fs::remove_file(&path).unwrap();
+        let newer = r#"{"version":2,"errors":[]}"#;
+        fs::write(bak_path(&path), newer).unwrap();
+        assert!(files.clear().is_err());
+        assert_eq!(fs::read_to_string(bak_path(&path)).unwrap(), newer);
+    }
+
     /// AC-ERR-03: a copy that is not there is no failure, one that stays is.
     #[test]
     fn a_copy_that_stays_fails_the_clearing() {
@@ -238,5 +271,10 @@ mod tests {
         assert_eq!(files.read(APP_FILE).unwrap().errors.len(), MAX_ERRORS);
         files.keep_app(list(1)).unwrap();
         assert_eq!(files.read(APP_FILE).unwrap().errors, [error("0")]);
+        let long = ErrorsList {
+            errors: vec![error(&"x".repeat(1_000_000))],
+        };
+        files.keep_app(long).unwrap();
+        assert!(fs::metadata(dir.0.join(APP_FILE)).unwrap().len() < 1000);
     }
 }

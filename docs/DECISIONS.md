@@ -1295,6 +1295,9 @@ job blocks the release.
     `zookeepr agent hooks remove` (the uninstaller's) takes the whole setup but an edited skill, and the record, so a
     reinstall asks again.
   - Without `ZOOKEEPR_HOME` Claude Code's skill folder follows the login shell's `CLAUDE_CONFIG_DIR`, as its hook does.
+    `setup.json` keeps every such folder, so Remove and the uninstall find the skill of an earlier start too.
+  - "Install all" puts a setup an earlier build completed on record without writing it, so it follows the running build
+    too. Installing one harness by name decides nothing for the others.
 - **Agent versions and updates in one place** **[user]** (amends D44, D50 and `docs/security.md`; AC-AGENT-51 to 53,
   AC-CLI-46, AC-SEC-18, AC-PERSIST-29). Each environment's core reads the installed version of every harness, asks its
   publisher for the newest one, and runs the harness's own updater when the user asks (`agent.versions`, `agent.update`,
@@ -1402,6 +1405,10 @@ job blocks the release.
   (`err`, `error`, `problem`, `step`, `ended`), then cleaned: paths, addresses, quoted values, long tokens and the account
   name go. Text of git, an agent, another program or the user is logged as `detail`, which is never kept and is cut from
   the shown log lines. A list of what to remove would miss the next secret; this one has to name what may stay.
+- **The files are not trusted when they are printed.** Any process of the user can write them, so control and hidden
+  characters go and each text is cut to 300 characters when they are read, and when `errors.app` stores the app's, which
+  only an app connection may send. The core does not clean the app's text of secrets a second time: the app did, and a
+  second pass would take out what stands for the first one's finds (`<state>/core.json`).
 - **Equal** means the same message; numbers of six digits and more (times, process ids) may differ.
 - **A refusal is no error.** A dirty worktree or a busy agent is a warning in the log and a notice in the window. An
   `internal` answer, or any failure of what the app does on its own, is an error. One already told in a notice is in the

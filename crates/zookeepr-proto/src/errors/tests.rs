@@ -121,6 +121,18 @@ fn values_tokens_and_accounts_are_left_out() {
             ("Authorization: Bearer abc def", "Authorization: <token> def"),
             ("sent Bearer abc def", "sent Bearer <token> def"),
             ("crate::token::read failed", "crate::token::read failed"),
+            // What stands before a secret is cleaned like the rest.
+            (
+                "GET https://mira:pw@host/x?token=abc failed",
+                "GET <url> <token> failed",
+            ),
+            (
+                "GET https://mira:pw@host/x?a=b&api_key= abc now",
+                "GET <url> <token> now",
+            ),
+            ("mira:pw@host?token=abc failed", "<address> <token> failed"),
+            ("GET acme/x?token=abc failed", "GET … <token> failed"),
+            ("key:hunter2;token:abc failed", "key: <token> failed"),
             ("bad sk-ant-x1 and ghp_abcd", "bad <token> and <token>"),
             ("sk-abc is short", "sk-abc is short"),
             ("id 0f8fad5b-d9cb-469f-a165-70867728950e", "id <token>"),
@@ -245,6 +257,35 @@ fn a_crash_is_told_by_its_place() {
         Raw::at("x", Some("crates/zookeepr/build.rs"), None).place,
         "crates/zookeepr/build.rs"
     );
+}
+
+/// AC-ERR-04: an entry of another process is one short line per text, and one of ours stays as it is.
+#[test]
+fn an_entry_of_another_process_is_tidied() {
+    let long = "é".repeat(MAX_MESSAGE);
+    let ours = KeptError {
+        place: "crates/zookeepr/src/a.rs:1".into(),
+        ..error(&long, 1)
+    };
+    let theirs = KeptError {
+        place: "a\u{1b}[2J".into(),
+        build: "b\u{85}c\u{2028}d".into(),
+        system: format!("{long}x"),
+        ..error("one\r\ntwo\u{202e}", 1)
+    };
+    let tidied = tidy(vec![ours.clone(), theirs]);
+    assert_eq!(tidied[0], ours);
+    let cut = format!("{}…", "é".repeat(MAX_MESSAGE - 1));
+    assert_eq!(
+        tidied[1],
+        KeptError {
+            place: "a [2J".into(),
+            build: "b c d".into(),
+            system: cut,
+            ..error("one  two ", 1)
+        }
+    );
+    assert_eq!(tidy(vec![ours; MAX_ERRORS + 1]).len(), MAX_ERRORS);
 }
 
 fn error(message: &str, at: u64) -> KeptError {

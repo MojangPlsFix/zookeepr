@@ -170,7 +170,7 @@ fn command(req: &ExecRequest) -> Command {
 }
 
 /// Keeps `cmd` off the daemon's terminal and, on Windows, from opening a console window.
-pub(super) fn detached(cmd: &mut Command) {
+fn detached(cmd: &mut Command) {
     // Own session, so its own process group (a timeout kills grandchildren too) and no controlling terminal (a
     // shell started interactive, as the login-shell probe does, cannot stop on taking the daemon's terminal).
     #[cfg(unix)]

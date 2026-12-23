@@ -133,6 +133,10 @@ fn the_shared_skill_goes_with_the_last_harness_that_is_set_up() {
     assert!(!shared(&[], Off, SkillState::NotInstalled));
     assert!(!shared(&[], Missing, installed));
     assert!(!shared(&[(PI, false)], Current, installed));
+    // Pi is off the `PATH`: what the user chose for it counts.
+    let away = |chosen: &[(Harness, bool)]| skill_shared(&record(chosen), &[facts(CODEX, Current, installed)], CODEX);
+    assert!(away(&[(PI, true)]));
+    assert!(!away(&[(PI, false)]) && !away(&[(Harness::Claude, true), (CODEX, true)]));
     // Neither itself nor a harness with another skill root counts.
     let all = [
         facts(CODEX, Current, installed),
@@ -209,6 +213,11 @@ fn install_all_takes_every_incomplete_one_and_says_what_became_of_it() {
     assert_eq!(to_install(&before, None), [CODEX, PI]);
     assert_eq!(to_install(&before, Some(&[CODEX])), [CODEX]);
     assert_eq!(to_install(&before, Some(&[Harness::Claude])), []);
+    // What was complete already is on record from now on, but not one whose removal just failed.
+    assert_eq!(to_record(&before, None), [Harness::Claude, CODEX, Harness::Omp, PI]);
+    assert_eq!(to_record(&before, Some(&[Harness::Claude])), [Harness::Claude]);
+    let stuck = [facts(PI, broken(true), SkillState::NotInstalled)];
+    assert_eq!(to_record(&rows(&record(&[(PI, false)]), &stuck, &[]), None), []);
 
     let mut all = mixed();
     all[1] = facts(CODEX, HookPart::Current, SkillState::Installed);
@@ -285,6 +294,19 @@ fn the_start_follows_what_is_set_up_and_nothing_else() {
     record.remove(PI, true);
     assert_eq!((record.hooks(&found), record.skill_roots()), (vec![], vec![]));
     assert!(!record.follows());
+}
+
+#[test]
+fn each_folder_claude_codes_skill_is_kept_in_is_on_record_once() {
+    let mut record = Record::default();
+    record.install(&[CODEX], &[CODEX]);
+    record.claude_skill_in(Path::new("/a"));
+    assert!(record.claude_skills.is_empty(), "no skill of Claude Code's is kept");
+    record.install(&[Harness::Claude], &[Harness::Claude]);
+    for dir in ["/a", "/b", "/a"] {
+        record.claude_skill_in(Path::new(dir));
+    }
+    assert_eq!(record.claude_skills, ["/a", "/b"].map(PathBuf::from));
 }
 
 #[test]

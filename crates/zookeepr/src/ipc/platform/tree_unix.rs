@@ -4,7 +4,7 @@
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Child;
+use std::process::{Child, Command};
 
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions};
 
@@ -13,9 +13,12 @@ const PASSES: usize = 5;
 
 pub struct ProcessTree(Pid);
 
-/// The tree of `child`, which leads its own session.
-pub fn sys_process_tree(child: &Child) -> io::Result<ProcessTree> {
-    Ok(ProcessTree(Pid::from_child(child)))
+/// Starts `command` without a terminal as the leader of a session of its own: its tree.
+pub fn sys_spawn_tree(command: &mut Command) -> io::Result<(Child, ProcessTree)> {
+    crate::pty::sys_new_session(command);
+    let child = command.spawn()?;
+    let tree = ProcessTree(Pid::from_child(&child));
+    Ok((child, tree))
 }
 
 impl ProcessTree {

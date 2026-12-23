@@ -454,7 +454,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `setup.answer` | `{answer:"choose"\|"not_now"}` → the `setup.status` shape; records that the user saw the offer | the question, the bar, opening the page |
 | `errors.list` | `{}` → `{errors:[…]}`, the core's kept errors. A core that keeps them lists the method in `welcome.features` | the app's list |
 | `errors.clear` | `{}` → `{cleared}`: empties `errors.json` and `app-errors.json` of the environment; clients get the event `errors {cleared:true}` (`{cleared:false}` after a new error) | the app's list, `zookeepr errors --clear` |
-| `errors.app` | `{errors:[…]}` → ok: the Windows app's errors, stored as `app-errors.json` of a WSL distro | app |
+| `errors.app` | `{errors:[…]}` → ok: the Windows app's errors, stored as `app-errors.json` of a WSL distro, each text cut to 300 characters and without control characters; `bad_request` from a connection that is no app | app |
 | `core.resume_all` | → ok, leaves safe mode, resumes every `Lost`/`Stopped{safe_mode}` terminal | app banner, `agent resume --all` |
 | `op.result` | `{op}` → final result or `pending` | CLI after a timeout |
 | `display.set` | `{fg, bg, cursor, palette, cell:[w,h], grid:[cols,rows]}` → ok | app on connect / theme / font change |

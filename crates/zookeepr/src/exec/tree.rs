@@ -67,17 +67,9 @@ pub fn run(tree: &Tree<'_>, output: &Output) -> Result<End, ExecError> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    super::sys::detached(&mut command);
     let started = Instant::now();
-    let mut child = command.spawn().map_err(|err| ExecError::Spawn(err.to_string()))?;
-    let processes = match platform::sys_process_tree(&child) {
-        Ok(processes) => processes,
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(ExecError::Io(err.to_string()));
-        }
-    };
+    let (mut child, processes) =
+        platform::sys_spawn_tree(&mut command).map_err(|err| ExecError::Spawn(err.to_string()))?;
     let readers = [
         child.stdout.take().map(|pipe| read(pipe, Pipe::Out, output)),
         child.stderr.take().map(|pipe| read(pipe, Pipe::Err, output)),

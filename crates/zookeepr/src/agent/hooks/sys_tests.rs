@@ -368,6 +368,35 @@ fn a_removal_finds_the_hooks_of_an_earlier_codex_home() {
     assert_eq!(kept[0].dirs, config_dirs(&terminal, CODEX));
 }
 
+/// One Codex home by two names, `~/.codex` and the `CODEX_HOME` it links to: its hook goes once, and the trust recorded
+/// under either name with it.
+#[cfg(unix)]
+#[test]
+fn a_folder_with_two_names_is_cleaned_once() {
+    let tmp = Scratch::new("hooks-two-names");
+    let (home, target) = (tmp.path().join("home"), tmp.path().join("dotfiles"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    std::os::unix::fs::symlink(&target, home.join(".codex")).unwrap();
+    let default = super::super::roots(None, &home, &|_| None);
+    let var = target.to_string_lossy().into_owned();
+    let named = super::super::roots(None, &home, &|name| (name == "CODEX_HOME").then(|| var.clone()));
+    let real = RealHome {
+        registry: tmp.path().join("registry"),
+        defaults: default.clone(),
+    };
+    let me = (tmp.path(), "aaaaaaaa");
+    on(&default, &real, me, CODEX);
+    on(&named, &real, me, CODEX);
+    let config = || fs::read_to_string(target.join("config.toml")).unwrap();
+    assert_eq!(config().matches("trusted_hash").count(), 2, "{}", config());
+    assert_eq!(
+        off(&named, &real, me),
+        [(Harness::Codex, named.codex.clone(), Done::Removed)]
+    );
+    assert!(!config().contains("trusted_hash"), "{}", config());
+}
+
 /// AC-RESUME-36: without a record (an install from alpha 2) the harnesses' default folders are covered, whatever
 /// the removing terminal names; a `~/.codex` trust written by the path as written goes too.
 #[test]

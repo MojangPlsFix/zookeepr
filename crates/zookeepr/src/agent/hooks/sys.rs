@@ -167,13 +167,28 @@ fn codex_trust(hooks_json: &Path, text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The names Codex may have keyed its trust in `dir` by: as written (`~/.codex`), and canonical (a `CODEX_HOME`).
-fn codex_names(dir: &Path) -> Vec<PathBuf> {
-    owners::union(&[&[dir.to_path_buf()], &[canonical(dir)]])
-}
-
 fn canonical(dir: &Path) -> PathBuf {
     plain(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()))
+}
+
+/// Whether `a` and `b` name one folder, however each is spelled (a symlink, a junction, letter case on Windows).
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || canonical(a) == canonical(b)
+}
+
+/// The folders of `dirs`, each once, by the first name it has there, with every name Codex may have keyed its trust
+/// there by: as written (`~/.codex`), and canonical (a `CODEX_HOME`).
+fn folders(dirs: &[PathBuf]) -> Vec<(&Path, Vec<PathBuf>)> {
+    let mut folders: Vec<(&Path, PathBuf, Vec<PathBuf>)> = Vec::new();
+    for dir in dirs {
+        let real = canonical(dir);
+        match folders.iter_mut().find(|(_, known, _)| *known == real) {
+            Some((_, _, names)) if names.contains(dir) => {}
+            Some((_, _, names)) => names.push(dir.clone()),
+            None => folders.push((dir, real.clone(), owners::union(&[std::slice::from_ref(dir), &[real]]))),
+        }
+    }
+    folders.into_iter().map(|(dir, _, names)| (dir, names)).collect()
 }
 
 /// `harness`'s `hooks.json` and the trust in `config.toml` in `dir` ([`codex`]), whose keys name it as `names` do
@@ -342,20 +357,19 @@ fn install_all(roots: &Roots, os: Os, harnesses: &[Harness]) -> Vec<Synced> {
 /// Removes our session hooks of `harnesses` from each of `dirs` that holds one, but leaves those in `kept`
 /// ([`owners::kept`]) as they are; returns what happened to each hook found.
 fn remove_all(dirs: &[PathBuf], os: Os, kept: &[PathBuf], harnesses: &[Harness]) -> Vec<Synced> {
-    let remove = |harness: Harness, dir: &Path| {
-        if kept.iter().any(|k| k == dir) {
-            return Done::Shared;
+    let mut all = Vec::new();
+    for (dir, names) in folders(dirs) {
+        let shared = kept.iter().any(|kept| same_dir(kept, dir));
+        for &harness in harnesses.iter().filter(|harness| holds(**harness, dir)) {
+            let done = if shared {
+                Done::Shared
+            } else {
+                carry_out(harness, dir, plan(harness, dir, &names, os, false), false)
+            };
+            all.push((harness, dir.to_path_buf(), done));
         }
-        carry_out(harness, dir, plan(harness, dir, &codex_names(dir), os, false), false)
-    };
-    dirs.iter()
-        .flat_map(|dir| {
-            harnesses
-                .iter()
-                .filter(move |harness| holds(**harness, dir))
-                .map(move |harness| (*harness, dir.clone(), remove(*harness, dir)))
-        })
-        .collect()
+    }
+    all
 }
 
 /// The config dir in `roots` of each of `harnesses` with a hook.
