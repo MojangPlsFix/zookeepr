@@ -649,6 +649,12 @@ criteria and mockup with it.
     environment count, as the rail's badges do. Built when it opens or its content changes, never by a timer; names follow
     the rule for hidden characters.
 
+- [ ] **Small findings of the last alpha 3 reviews**, none of them met in ordinary use: a core that refuses a confirmed
+  `Restart core` leaves its environment "starting" until the link ends; a native core of another protocol keeps the setup
+  question from every other environment; an updater that removes its agent and fails is still offered until the last
+  queued one ends; a user-wide `ZOOKEEPR_HOME` keeps the installed app from repairing its notification icon; the last
+  lines of an updater can show stdout before stderr.
+
 ### Later, after alpha 4 (user, 2026-12-22)
 
 - [ ] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
