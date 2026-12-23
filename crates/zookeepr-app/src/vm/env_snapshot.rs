@@ -359,6 +359,8 @@ struct Entry {
     saved: Option<Content>,
     /// What it should hold.
     current: Content,
+    /// Another registration took its id: no lists reach it any more, only what is left to write.
+    retired: bool,
 }
 
 /// Snapshots given to their savers, to be written on any thread.
@@ -385,7 +387,7 @@ impl Writes {
     }
 }
 
-/// The app's snapshot files, one per environment it knows. Changes are written once per burst, at most
+/// The app's snapshot files, one entry and so one writer per file, whatever its environment is called. Changes are written once per burst, at most
 /// [`SAVE_DEBOUNCE_MS`] after the first change the next start needs and [`QUIET_SAVE_MS`] after any other (the caller
 /// arms one timer per [`Snapshots::update`] that asks for it, in place of the one before, and then has the
 /// [`Snapshots::changed`] ones written); a file that is missing or not yet this environment's (a new name, recovered from
@@ -398,7 +400,8 @@ pub struct Snapshots {
 }
 
 impl Snapshots {
-    /// Opens environment `key`'s snapshot next to `ui`'s file, over the same filesystem.
+    /// Opens environment `key`'s snapshot next to `ui`'s file, over the same filesystem. A file that is open already (its
+    /// distro was renamed) stays with its one writer: its entry, with all that is not written yet, becomes `key`'s.
     pub fn open(&mut self, ui: &UiStore, key: EnvKey, unix_secs: u64) -> Opened {
         let Some(relative) = key.relative() else {
             return Opened {
@@ -406,11 +409,22 @@ impl Snapshots {
                 ..Opened::default()
             };
         };
-        if let Some(at) = self.entries.iter().position(|e| e.key.id == key.id) {
-            // Its file may still be written; a failure shows with the next write.
-            let _ = self.entries.remove(at).saver.write();
+        if let Some(at) = self.position(&key.id) {
+            self.entries[at].retired = true;
         }
         let mut store = ui.sibling::<EnvSnapshot>(&relative);
+        let mut open = self.entries.iter_mut();
+        if let Some(entry) = open.find(|e| e.saver.store().file() == store.file()) {
+            let nothing = relabel(Content::default(), &entry.key);
+            let cached = (entry.current != nothing).then(|| entry.current.clone());
+            entry.current = relabel(std::mem::take(&mut entry.current), &key);
+            entry.key = key;
+            entry.retired = false;
+            return Opened {
+                cached,
+                ..Opened::default()
+            };
+        }
         let loaded = store.load(unix_secs);
         let mut opened = Opened {
             problems: loaded.problems,
@@ -439,8 +453,14 @@ impl Snapshots {
             saver: Saver::new(store),
             saved,
             current,
+            retired: false,
         });
         opened
+    }
+
+    /// The entry environment `id`'s lists go to.
+    fn position(&self, id: &str) -> Option<usize> {
+        self.entries.iter().position(|e| !e.retired && e.key.id == id)
     }
 
     /// Environment `id`'s lists changed at `now` (ms): the snapshot follows them. `Some(delay)` asks the caller to
@@ -453,7 +473,7 @@ impl Snapshots {
         tabs: &[TerminalInfo],
         now: u64,
     ) -> Option<u64> {
-        let at = self.entries.iter().position(|e| e.key.id == id)?;
+        let at = self.position(id)?;
         let entry = &mut self.entries[at];
         entry.current = capture(&entry.key, projects, worktrees, tabs);
         self.arm(at, now)
@@ -461,7 +481,7 @@ impl Snapshots {
 
     /// [`Snapshots::update`] when only the tabs changed.
     pub fn update_tabs(&mut self, id: &str, tabs: &[TerminalInfo], now: u64) -> Option<u64> {
-        let at = self.entries.iter().position(|e| e.key.id == id)?;
+        let at = self.position(id)?;
         let current = &mut self.entries[at].current;
         current.had_live_agents = live_agents(tabs);
         current.tabs = kept_tabs(tabs);
@@ -484,7 +504,8 @@ impl Snapshots {
     /// Whether environment `id`'s snapshot has live agents: as cached until its core's lists arrive, then as they
     /// say. `false` for an environment without a snapshot.
     pub fn had_live_agents(&self, id: &str) -> bool {
-        self.entries.iter().any(|e| e.key.id == id && e.current.had_live_agents)
+        self.position(id)
+            .is_some_and(|at| self.entries[at].current.had_live_agents)
     }
 
     /// When the armed write is due, if one is.

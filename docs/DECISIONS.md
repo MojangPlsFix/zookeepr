@@ -1495,9 +1495,12 @@ the app's own files.)
   of its own as before, and input and painting come between two batches. A typed key asks for no frame unless it ends a
   selection or leaves the scrollback: that frame came before the echo and held it up.
 - **`ui.json` and `envs/*.json` are written off the UI thread**, one writer at a time for each file, always the newest state.
+  A renamed distro keeps its registration and so its file: the new name takes over the writer and what it had not written yet.
   Quitting and the restart into an update write what is left on the UI thread, after a write still under way.
 - **A snapshot waits up to 60 s for what the next start does not need**: a tab's title, status, directory and last activity,
   which the core tells again on connect. Everything else in it (projects, worktrees, tabs, whether a terminal runs, its
   harness) is still written within 400 ms and takes the waiting changes with it. Losing the core, closing to the tray and
   quitting write at once, so only a crash of the app loses anything: at most that minute of titles and statuses, seen only
-  while a core does not answer.
+  while a core does not answer. These writes hold the newest status, also one the strip was still to show (AC-STAT-13).
+- **Cached agents are old news until the core has listed its terminals**: listed projects alone say nothing about them. Until
+  then none is in Attention or counted on the rail and in the title, and a jump to a tab waits.

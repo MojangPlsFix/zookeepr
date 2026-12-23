@@ -113,6 +113,7 @@ impl EnvConn {
         self.watchdog = None;
         self.link = None;
         self.answered = false;
+        self.terminals_listed = false;
         self.welcome = None;
         self.setup = None;
         self.upgrade = Upgrade::Current;
@@ -547,6 +548,7 @@ impl EnvConn {
         self.pace.clear();
         if let Some(terminals) = self.skipped.rows("terminal", list) {
             self.terminals = terminals;
+            self.terminals_listed = true;
         }
     }
 

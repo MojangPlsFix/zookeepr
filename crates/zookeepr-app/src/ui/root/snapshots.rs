@@ -106,7 +106,8 @@ impl RootView {
     }
 
     /// [`RootView::save`] on this thread, before the process ends: also what is being written is then on disk.
-    pub fn flush(&mut self) {
+    pub fn flush(&mut self, cx: &mut Context<Self>) {
+        self.release_every_status(cx);
         self.give_saves();
         let snapshots = self.session.as_ref().and_then(|s| s.snapshots.as_ref());
         write(self.store.clone(), snapshots.map(Snapshots::writes).unwrap_or_default());

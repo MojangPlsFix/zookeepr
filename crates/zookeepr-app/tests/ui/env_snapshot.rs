@@ -10,17 +10,19 @@ use std::time::Duration;
 
 use gpui::{AppContext as _, Entity};
 use serde_json::json;
-use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::env::EnvSpec;
+use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::{AppConfig, StdUiFs};
 use zookeepr_app::vm::conn_state::Phase;
+use zookeepr_app::vm::distro_list::Registered;
 use zookeepr_app::vm::env_snapshot::{EnvKey, Snapshots};
 use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::ui_state::{UiFs, UiStore};
+use zookeepr_proto::handshake::{Handshake, Persistence};
 use zookeepr_proto::model::{ProjectView, Worktree};
-use zookeepr_proto::msg::{Settings, TerminalInfo};
+use zookeepr_proto::msg::{DaemonMsg, Event, EventBody, RecordKind, Reply, Response, Settings, TerminalInfo};
 
 use crate::harness::{
     Backend, Spec, case,
@@ -30,6 +32,7 @@ use crate::harness::{
 };
 use crate::panel::state_dir;
 use crate::root_wiring::through_root::silent;
+use crate::state_banner::welcome;
 use crate::tree::{has_ink, part, row};
 
 const WINDOW: (f32, f32) = (1280.0, 800.0);
@@ -589,7 +592,7 @@ fn ac_rail_19_selection_per_environment_survives_a_restart() {
                 Some(ut[2]),
                 "the worktree's tab"
             );
-            driver.cx.update(|cx| root.update(cx, |r, _| r.flush()));
+            driver.cx.update(|cx| root.update(cx, |r, cx| r.flush(cx)));
             let ui: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(dir.join("ui.json")).expect("ui.json")).expect("json");
             assert_eq!(ui["selected_env"].as_str(), Some("wsl:Ubuntu"));
@@ -611,6 +614,154 @@ fn ac_rail_19_selection_per_environment_survives_a_restart() {
             driver.click("rail.env:native");
             assert_eq!(current_worktree(&mut driver, &root).as_deref(), Some(nw[1]));
             assert_eq!(active_tab(&mut driver, &root).as_deref(), Some(nt[2]));
+        },
+    );
+}
+
+/// A connected core has listed its projects but not yet its terminals: the cached agents are old news still. None asks
+/// for attention or is counted, and a jump to a tab waits for the list that says whether the tab exists.
+#[test]
+fn cached_agents_are_old_news_until_the_terminals_are_listed() {
+    case(
+        "cached_agents_are_old_news_until_the_terminals_are_listed",
+        None,
+        "c3-main",
+        "interact",
+        || {
+            let dir = state_dir("env-snapshot-terminals-late");
+            let (w, t) = (["w_000000a1", "w_000000a2"], ["t_00000001", "t_00000002", "t_00000003"]);
+            let (projects, worktrees, mut tabs) = lists("native", "p_0000000a", w, t);
+            let state = |state: &str| {
+                serde_json::from_value(json!({"word": state, "state": state, "seq": 1, "since_ms": 1})).expect("status")
+            };
+            tabs[1].harness = Some("claude".into());
+            tabs[1].status = Some(state("blocked"));
+            seed(&dir, native_key(), (projects, worktrees, tabs.clone()));
+            let (mut driver, root) = open(Backend::NoGpu, &dir, None);
+            connect(
+                &mut driver,
+                &root,
+                vec![spec("native", "native", Some(silent("native", None)))],
+            );
+            let send = |driver: &mut Driver, items: Vec<Item>| {
+                driver
+                    .cx
+                    .update(|cx| root.update(cx, |root, _| items.into_iter().for_each(|item| root.deliver(0, item))));
+                driver.cx.run_until_parked();
+            };
+            let ok = |id, value| {
+                Item::Msg(DaemonMsg::Response(Response {
+                    id,
+                    reply: Reply::Ok(value),
+                }))
+            };
+            let row = format!("panel.attention.row:{}", t[1]);
+            let blocked = |driver: &mut Driver| driver.cx.update(|cx| root.read(cx).rail_envs(cx)[0].blocked);
+
+            // Asked for while the core still starts: the jump waits.
+            driver.keys("ctrl-shift-o");
+            driver.type_text(&format!("tab {}", t[2]));
+            driver.keys("enter");
+            assert_eq!(active_tab(&mut driver, &root).as_deref(), Some(t[0]));
+
+            let Handshake::Welcome(welcome) = welcome(Persistence::Durable, false) else {
+                unreachable!("a welcome")
+            };
+            let build = Item::Build(welcome.build.clone());
+            send(&mut driver, vec![build, Item::Msg(DaemonMsg::Welcome(welcome))]);
+            // The third request is `events.subscribe` (after `core.settings` and `display.set`), the fourth the list.
+            send(&mut driver, vec![ok(3, json!({"seq": 0}))]);
+            let project = EventBody::Upsert {
+                kind: RecordKind::Project,
+                value: json!(project("native", "p_0000000a", "renamed")),
+            };
+            send(
+                &mut driver,
+                vec![Item::Msg(DaemonMsg::Event(Event { seq: 1, body: project }))],
+            );
+            assert!(!stale(&mut driver, &root), "the tree is the core's");
+            assert!(!driver.capture().has_id(&row), "an old result asks for nothing");
+            assert_eq!(blocked(&mut driver), 0);
+            assert_eq!(active_tab(&mut driver, &root).as_deref(), Some(t[0]), "the jump waits");
+
+            send(&mut driver, vec![ok(4, json!(tabs))]);
+            assert!(driver.capture().has_id(&row), "the core says it is blocked");
+            assert_eq!(blocked(&mut driver), 1);
+            assert_eq!(
+                active_tab(&mut driver, &root).as_deref(),
+                Some(t[2]),
+                "the jump is made"
+            );
+        },
+    );
+}
+
+/// A distro renamed while its newest state is not on disk yet: the new name goes on with that state, in the one file of
+/// the registration.
+#[test]
+fn a_renamed_distro_keeps_what_was_not_written_yet() {
+    case(
+        "a_renamed_distro_keeps_what_was_not_written_yet",
+        None,
+        "s-wsl-stopped",
+        "interact",
+        || {
+            let dir = state_dir("env-snapshot-rename");
+            let key = |name: &str| EnvKey {
+                id: format!("wsl:{name}"),
+                name: name.into(),
+                guid: Some(ARCH_GUID.into()),
+            };
+            let (w, t) = (["w_000000b1", "w_000000b2"], ["t_00000011", "t_00000012", "t_00000013"]);
+            let (projects, worktrees, tabs) = lists("wsl:Arch", "p_0000000b", w, t);
+            let mut renamed = tabs[0].clone();
+            seed(&dir, key("Arch"), (projects, worktrees, tabs));
+            let mut config = config(vec![Distro {
+                name: "Arch".into(),
+                state: EnvState::Connected,
+                guid: Some(ARCH_GUID.into()),
+            }]);
+            config.set_distro_query(std::sync::Arc::new(|_| Some(false)));
+            let (mut driver, root) = open(Backend::NoGpu, &dir, Some(config));
+            connect(
+                &mut driver,
+                &root,
+                vec![
+                    spec("native", "native", None),
+                    spec("wsl:Arch", "Arch", Some(silent("Arch", None))),
+                ],
+            );
+            renamed.title = "newest".into();
+            let upsert = Item::Msg(DaemonMsg::Event(Event {
+                seq: 1,
+                body: EventBody::Upsert {
+                    kind: RecordKind::Terminal,
+                    value: json!(renamed),
+                },
+            }));
+            driver
+                .cx
+                .update(|cx| root.update(cx, |root, _| root.deliver(1, upsert)));
+            driver.cx.run_until_parked();
+            let now = vec![Registered {
+                name: "Arch-Work".into(),
+                guid: ARCH_GUID.into(),
+                setting_up: false,
+            }];
+            driver
+                .cx
+                .update(|cx| root.update(cx, |root, cx| root.distros_registered(now, cx)));
+            driver.cx.run_until_parked();
+
+            driver.click("rail.env:wsl:Arch-Work");
+            let shown = driver.cx.update(|cx| root.read(cx).terminals()[0].title.clone());
+            assert_eq!(shown, "newest", "shown under the new name");
+            let file = dir.join(key("Arch").relative().expect("a file"));
+            let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(file).expect("written")).expect("json");
+            assert_eq!(
+                (&doc["name"], &doc["tabs"][0]["title"]),
+                (&json!("Arch-Work"), &json!("newest"))
+            );
         },
     );
 }

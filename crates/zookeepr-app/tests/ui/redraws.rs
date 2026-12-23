@@ -263,13 +263,15 @@ impl Linked {
         self.writes.swap(0, Ordering::Relaxed)
     }
 
-    fn titles(&self) -> Vec<String> {
+    fn tabs(&self) -> Vec<Value> {
         let text = std::fs::read(self.dir.join("envs/native.json")).expect("written");
         let doc: Value = serde_json::from_slice(&text).expect("whole");
-        let tabs = doc["tabs"].as_array().expect("tabs");
-        tabs.iter()
-            .map(|tab| tab["title"].as_str().expect("a title").to_owned())
-            .collect()
+        doc["tabs"].as_array().expect("tabs").clone()
+    }
+
+    fn titles(&self) -> Vec<String> {
+        let title = |tab: &Value| tab["title"].as_str().expect("a title").to_owned();
+        self.tabs().iter().map(title).collect()
     }
 }
 
@@ -356,6 +358,51 @@ fn quitting_or_losing_the_core_right_after_a_change_keeps_it() {
             let ui = std::fs::read(app.dir.join("ui.json")).expect("ui.json");
             let ui: Value = serde_json::from_slice(&ui).expect("whole");
             assert_eq!(ui["panel"]["visible"], false);
+        },
+    );
+}
+
+/// The strip shows a status at most every quarter of a second, but what is stored when the core goes, the window closes
+/// or the app quits is the newest one, not the one the strip still shows.
+#[test]
+fn the_newest_status_is_stored_though_the_strip_still_shows_the_one_before() {
+    case(
+        "the_newest_status_is_stored_though_the_strip_still_shows_the_one_before",
+        None,
+        "c3-main",
+        "interact",
+        || {
+            type End = fn(&mut Linked);
+            let ends: [(&str, End); 3] = [
+                ("lost", |app| app.send(Item::Ended("gone".into()))),
+                ("closed", |app| {
+                    let root = app.root.clone();
+                    app.d.cx.update(|cx| root.update(cx, |root, cx| root.detach_window(cx)));
+                    app.d.cx.run_until_parked();
+                }),
+                ("quit", |app| {
+                    let root = app.root.clone();
+                    app.d.cx.update(|cx| root.update(cx, |root, cx| root.quitting(cx)));
+                }),
+            ];
+            for (name, end) in ends {
+                let mut app = Linked::open(&format!("redraws-held-{name}"));
+                let mut agent = tab("native", "t_00000001", "/src/a");
+                agent.harness = Some("claude".into());
+                app.send(upsert(&agent));
+                app.send(status(&agent, "working", 1));
+                app.send(status(&agent, "blocked", 2));
+                let shown = app.d.cx.update(|cx| {
+                    let info = &app.root.read(cx).terminals()[0];
+                    info.status.as_ref().and_then(|view| view.status.word)
+                });
+                assert_eq!(shown, Some(zookeepr_proto::model::Word::Working), "held");
+                end(&mut app);
+                assert_eq!(app.tabs()[0]["status"]["state"], "blocked", "{name}");
+                app.written();
+                app.d.advance(Duration::from_millis(QUIET_SAVE_MS));
+                assert_eq!(app.written(), 0, "{name}: nothing is left to write");
+            }
         },
     );
 }

@@ -120,6 +120,7 @@ impl RootView {
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
     /// written, and every connection is told `app.view{visible:false,focused:false}`. The connections stay.
     pub fn detach_window(&mut self, cx: &mut Context<Self>) {
+        self.release_every_status(cx);
         self.save(cx);
         self.window = None;
         self.os_title = None;
@@ -201,7 +202,8 @@ impl RootView {
         }
     }
 
-    /// Every status environment `env` holds shows now: no window paints the glyphs (tray-only), so none is paced.
+    /// Every status environment `env` holds shows now: no window paints the glyphs (tray-only, or it is about to go), so
+    /// none is paced.
     pub(super) fn release_held_statuses(&mut self, env: usize, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let released = self
@@ -211,6 +213,13 @@ impl RootView {
             .map(|conn| conn.release_all_statuses(now));
         for update in released.into_iter().flatten() {
             self.apply_headless(env, update, cx);
+        }
+    }
+
+    /// [`RootView::release_held_statuses`] of every environment, before a save that is to hold the newest ones.
+    pub(super) fn release_every_status(&mut self, cx: &mut Context<Self>) {
+        for env in 0..self.session.as_ref().map_or(0, |s| s.envs.len()) {
+            self.release_held_statuses(env, cx);
         }
     }
 

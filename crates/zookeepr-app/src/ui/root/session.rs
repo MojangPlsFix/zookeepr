@@ -557,6 +557,12 @@ impl RootView {
                     s.mirrors.lost_all(cx);
                     *s.tab_wire.borrow_mut() = None;
                 }
+                // Stored are the newest statuses, not those the glyphs were still to change from.
+                let now = self.now_ms(cx);
+                let Some(s) = self.session.as_mut() else { return };
+                for update in s.envs[env].release_all_statuses(now) {
+                    self.apply(env, update, window, cx);
+                }
                 self.save(cx);
                 let Some(s) = self.session.as_mut() else { return };
                 // No answer comes for the lost link's `terminal.new`: its pending tabs and their keys go.
