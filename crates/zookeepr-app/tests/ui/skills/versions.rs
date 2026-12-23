@@ -1,6 +1,6 @@
 //! The harnesses' versions and updates on the Agents page (AC-PANEL-53 to AC-PANEL-56): what a row says and offers, over
-//! the [`host`] whose fake daemons answer with given rows, and `Update all` on the real root over FakeCore's real cores,
-//! fake harnesses and fake publishers (`s-agent-updates`, `s-agent-updating`).
+//! the [`host`] whose fake daemons answer with given rows, and the real root over FakeCore's real cores, fake harnesses
+//! and fake publishers (`s-agent-updates`, `s-agent-updating`).
 
 use std::time::{Duration, Instant};
 
@@ -270,10 +270,10 @@ fn ac_panel_56_the_setup_and_the_update_stay_apart_in_the_smallest_window() {
 }
 
 #[test]
-fn ac_panel_54_update_all_covers_the_connected_environments_alone() {
+fn ac_panel_53_the_rows_say_what_the_cores_know() {
     case(
-        "ac_panel_54_update_all_covers_the_connected_environments_alone",
-        Some("AC-PANEL-54"),
+        "ac_panel_53_the_rows_say_what_the_cores_know",
+        Some("AC-PANEL-53"),
         "s-agent-updates",
         "interact",
         || {
@@ -293,35 +293,14 @@ fn ac_panel_54_update_all_covers_the_connected_environments_alone() {
                 d.text_dump()
                     .has("Codex 0.150.0 is too old to report its status to zookeepr (0.163.0 or newer does).")
             );
-            d.click("skills.update_all");
-            let start = Instant::now();
-            let page = loop {
-                let page = settled_page(&mut d);
-                if !page.offers_updates() {
-                    break page;
-                }
-                assert!(start.elapsed() < Duration::from_secs(60), "the updates never ended");
-                std::thread::sleep(Duration::from_millis(5));
-            };
-            for (env, key, now) in [
-                ("native", "claude", "2.1.360"),
-                ("native", "codex", "0.179.0"),
-                ("wsl:Ubuntu", "claude", "2.1.360"),
-                ("wsl:Ubuntu", "codex", "0.179.0"),
-            ] {
-                assert_eq!(version(&page, env, key).as_deref(), Some(now), "{env} {key}");
-            }
-            // The distro that does not run was not started for it.
-            let shot = d.capture();
-            assert!(shot.has_id("skills.notice:wsl:Arch") && !shot.has_id("skills.update_all"));
         },
     );
 }
 
 #[test]
-fn ac_panel_54_updates_of_one_environment_take_turns() {
+fn ac_panel_54_update_all_covers_the_connected_environments_which_take_turns() {
     case(
-        "ac_panel_54_updates_of_one_environment_take_turns",
+        "ac_panel_54_update_all_covers_the_connected_environments_which_take_turns",
         Some("AC-PANEL-54"),
         "s-agent-updating",
         "interact",
@@ -336,27 +315,34 @@ fn ac_panel_54_updates_of_one_environment_take_turns() {
             assert_eq!(progress("native", "codex"), None);
             assert_eq!(progress("wsl:Ubuntu", "claude"), Some(Progress::Running));
             assert_eq!(progress("wsl:Ubuntu", "codex"), Some(Progress::Waiting));
+            // Nothing is left to ask for, and the distro that does not run was not started for it.
+            assert!(page.updates_run() && d.capture().has_id("skills.notice:wsl:Arch"));
         },
     );
 }
 
-/// A home whose core finds Claude Code 2.1.356, published as 2.1.360, and Codex. Every launch of them, Claude Code's
-/// updater too, goes on once its control pipe says so.
+/// A home whose core finds Claude Code 2.1.356, published as 2.1.360, and Codex 0.170.0, published as 0.179.0. Every
+/// launch of them, their updaters too, goes on once its control pipe says so.
 pub(super) fn home_with_claude() -> (Home, FakeHarness) {
     let home = Home::new();
     for dir in ["test", "state"] {
         std::fs::create_dir_all(home.root.join(dir)).expect("a dir");
     }
-    let answers =
-        json!({"published": {"https://downloads.claude.ai/claude-code-releases/latest": [{"body": "2.1.360"}]}});
+    let answers = json!({"published": {
+        "https://downloads.claude.ai/claude-code-releases/latest": [{"body": "2.1.360"}],
+        "https://releases.openai.com/codex/channels/latest": [{"body": {"tag_name": "0.179.0"}}],
+    }});
     std::fs::write(home.root.join("test/http.json"), answers.to_string()).expect("http.json");
     std::fs::write(home.state().join("setup.json"), r#"{"version":1,"answer":"not_now"}"#).expect("setup.json");
     let fake = home.harnesses(&["claude", "codex"]);
     fake.plan(
-        "[[launch]]\nharness = \"claude\"\nargv = [\"update\"]\nscript = \"up.zkfake\"\n[default]\nscript = \"agent.zkfake\"\n\
-         [claude]\nversion = \"2.1.356\"\n",
+        "[[launch]]\nharness = \"claude\"\nargv = [\"update\"]\nscript = \"claude.zkfake\"\n\
+         [[launch]]\nharness = \"codex\"\nargv = [\"update\"]\nscript = \"codex.zkfake\"\n\
+         [default]\nscript = \"agent.zkfake\"\n\
+         [claude]\nversion = \"2.1.356\"\n[codex]\nversion = \"0.170.0\"\n",
     );
-    fake.script("up.zkfake", "wait ctl\nversion 2.1.360\nexit 0\n");
+    fake.script("claude.zkfake", "wait ctl\nversion 2.1.360\nexit 0\n");
+    fake.script("codex.zkfake", "wait ctl\nversion 0.179.0\nexit 0\n");
     fake.script("agent.zkfake", "print up\nwait ctl\nexit 0\n");
     (home, fake)
 }
@@ -381,10 +367,14 @@ pub(super) fn open_page(app: &mut App) {
     assert!(ran.expect("a window"));
 }
 
-/// What the open page says of Claude Code.
-pub(super) fn claude(app: &mut App) -> Option<Shown> {
+/// What the open page says of `harness`.
+pub(super) fn shown(app: &mut App, harness: &str) -> Option<Shown> {
     let page = app.read(|r, cx| r.skills_page(cx))?;
-    page.sections()[0].shown("claude")
+    page.sections()[0].shown(harness)
+}
+
+fn claude(app: &mut App) -> Option<Shown> {
+    shown(app, "claude")
 }
 
 /// AC-PANEL-53, AC-PANEL-55: an agent that runs keeps its harness from being updated until it is gone, and the open page

@@ -58,10 +58,11 @@ impl EnvConn {
             }
             HarnessCall::Update(harness) => {
                 self.versions.update_ended(&harness, read(answer));
-                if let Some(next) = self.versions.next().map(str::to_owned) {
-                    self.send_update(&next);
-                }
-                self.read_versions();
+                // Read once, after the last one: a read runs every harness, and the next update would wait for it.
+                match self.versions.next().map(str::to_owned) {
+                    Some(next) => self.send_update(&next),
+                    None => self.read_versions(),
+                };
             }
         }
         vec![Update::Versions]
@@ -156,14 +157,15 @@ mod tests {
         let refused = Reply::Err(ErrorBody::new(ErrorCode::Internal, "no"));
         assert_eq!(c.on_item(link, reply(asked[0].id, refused), 1), [Update::Versions]);
         let asked = requests(&rx);
-        let asked: Vec<_> = asked.iter().map(|req| (req.m.as_str(), &req.p)).collect();
+        assert_eq!(asked.len(), 1, "the versions are read after the last one: {asked:?}");
         assert_eq!(
-            asked,
-            [
-                ("agent.update", &json!({"harnesses": ["omp"]})),
-                ("agent.versions", &json!({}))
-            ]
+            (asked[0].m.as_str(), &asked[0].p),
+            ("agent.update", &json!({"harnesses": ["omp"]}))
         );
+        let refused = Reply::Err(ErrorBody::new(ErrorCode::Internal, "no"));
+        c.on_item(link, reply(asked[0].id, refused), 2);
+        let asked: Vec<String> = requests(&rx).into_iter().map(|req| req.m).collect();
+        assert_eq!(asked, ["agent.versions"]);
     }
 
     #[test]
