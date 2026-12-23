@@ -1286,8 +1286,8 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 538 |
-| … exercised by at least one E2E journey (§7.2) | 226 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 541 |
+| … exercised by at least one E2E journey (§7.2) | 229 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
 | … in neither, assigned below (§7.3) | 244 |
 
