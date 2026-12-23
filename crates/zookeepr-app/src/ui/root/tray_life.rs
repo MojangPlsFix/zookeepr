@@ -12,6 +12,7 @@ use super::{
     CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
     RootView, TabsEvent, Update, ViewInput, view_for,
 };
+use crate::ui::press::released;
 use crate::ui::terminal_view::yield_now;
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
@@ -27,6 +28,7 @@ pub(super) fn pump(inbox: Inbox, cx: &mut Context<RootView>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {
             let batch = inbox.next().await;
+            released(cx).await;
             let Ok(window) = this.read_with(cx, |root, _| root.window) else {
                 break;
             };

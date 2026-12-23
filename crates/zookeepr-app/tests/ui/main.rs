@@ -36,6 +36,7 @@ mod palette_modes;
 mod panel;
 mod panel_header;
 mod perf;
+mod press;
 mod projects;
 mod rail;
 mod redraws;

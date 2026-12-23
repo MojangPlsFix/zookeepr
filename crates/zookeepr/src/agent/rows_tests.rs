@@ -21,6 +21,7 @@ fn info(harness: Option<&str>, status: Option<StatusView>) -> TerminalInfo {
         status,
         state: None,
         last_active_ms: None,
+        session: false,
     }
 }
 

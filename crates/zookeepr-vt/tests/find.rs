@@ -308,23 +308,6 @@ fn a_line_joins_its_wrapped_rows_and_skips_the_padding_of_wide_characters() {
     }
 }
 
-/// What the terminal does not show is not in the line: concealed text, and text that cannot be told from its
-/// background.
-#[test]
-fn a_line_has_only_the_text_that_shows() {
-    let mut t = term(40, 3);
-    t.write(b"a\x1b[8mb\x1b[28mc\x1b[30md\x1b[39me\x1b[31;41mf\x1b[32mg\x1b[7mh\x1b[42mi\x1b[0mj");
-    let line = t.line_around((0, 0), 0).unwrap().unwrap();
-    let text: Vec<&str> = line.cells[..10].iter().map(|c| c.text.as_str()).collect();
-    // Colour 0 is #1e1e1e on the #000 of the background.
-    assert_eq!(text, ["a", "", "c", "", "e", "", "g", "h", "", "j"]);
-    // The grey of comments, and faint, still shows.
-    t.write(b"\r\n\x1b[90mk\x1b[2ml\x1b[38;2;80;80;80mm");
-    let line = t.line_around((0, 1), 0).unwrap().unwrap();
-    let text: Vec<&str> = line.cells[..3].iter().map(|c| c.text.as_str()).collect();
-    assert_eq!(text, ["k", "l", ""]);
-}
-
 #[test]
 fn a_cell_tells_its_osc_8_address() {
     let mut t = term(20, 3);

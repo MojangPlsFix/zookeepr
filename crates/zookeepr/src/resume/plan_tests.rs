@@ -32,8 +32,8 @@ impl World for Fake {
     fn is_dir(&self, path: &str) -> bool {
         self.dirs.contains(path)
     }
-    fn exists(&self, path: &str) -> bool {
-        self.dirs.contains(path) || self.files.contains(path)
+    fn is_file(&self, path: &str) -> bool {
+        self.files.contains(path)
     }
     fn is_worktree(&self, path: &str) -> bool {
         self.worktrees.contains(path)

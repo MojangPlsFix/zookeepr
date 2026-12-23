@@ -421,14 +421,12 @@ fn an_updater_left_behind_that_hangs_is_stopped() {
     let mut app = app(&inst, Some("ask"));
     phase(&mut app, "updating");
     inst.clock().advance(Duration::from_secs(10 * 60));
-    // It changed nothing, so the next core asks.
-    phase(&mut app, "asking");
-    assert!(!alive(&left));
-    answer(&mut app, false);
+    // It changed nothing, and it was what the user had said yes to: nobody asks again.
     wait_for("the sessions back", PATIENCE, || {
         inst.clock().advance(Duration::from_secs(1));
         (started(&inst, KEY) == times(&[&sessions[0], &sessions[1]], 2)).then_some(())
     });
+    assert!(!alive(&left) && told(&mut app).is_empty());
 }
 
 /// AC-AGENT-55: a result nobody has seen is still there when its session comes back from the update.
@@ -588,6 +586,64 @@ fn a_working_agent_is_waited_for_and_the_wait_can_be_cancelled() {
     assert_eq!(updaters(&inst).len(), 1);
 }
 
+/// An agent that ended its turn a moment ago may go on by itself: Update waits for it as after a wait.
+#[test]
+fn an_agent_that_was_just_done_is_not_ended_yet() {
+    let inst = rig("version 1.2.0\n", InstanceBuilder::virtual_clock);
+    let mut app = app(&inst, Some("ask"));
+    let agent = spawn(&inst, KEY);
+    idle(&inst, std::slice::from_ref(&agent));
+    inst.clock().advance(Duration::from_secs(60));
+    report(&inst, &agent.0, "working");
+    report(&inst, &agent.0, "idle");
+    answer(&mut app, true);
+    inst.clock().advance(Duration::from_secs(4));
+    assert!(phase(&mut app, "waiting")["waiting_for"].is_null());
+    assert_eq!((states(&inst), updaters(&inst).len()), (vec![json!("running")], 0));
+    // It does go on, and rests again.
+    report(&inst, &agent.0, "working");
+    waits_for_someone(&mut app);
+    inst.clock().advance(Duration::from_secs(4));
+    report(&inst, &agent.0, "idle");
+    inst.clock().advance(Duration::from_secs(4));
+    assert_eq!(states(&inst), ["running"], "not five seconds since");
+    wait_for("the session back", PATIENCE, || {
+        inst.clock().advance(Duration::from_secs(1));
+        (started(&inst, KEY) == times(&[&agent.1], 2)).then_some(())
+    });
+}
+
+/// A wait outlives neither the app nor ten minutes: nothing has ended, and the row says why.
+#[test]
+fn a_wait_ends_with_the_app_or_its_time() {
+    let inst = rig("version 1.2.0\n", InstanceBuilder::virtual_clock);
+    let agent = spawn(&inst, KEY);
+    idle(&inst, std::slice::from_ref(&agent));
+    report(&inst, &agent.0, "working");
+    for closed in [true, false] {
+        let mut asks = app(&inst, Some("ask"));
+        answer(&mut asks, true);
+        waits_for_someone(&mut asks);
+        let (mut app, why) = if closed {
+            drop(asks);
+            wait_for("the app gone", PATIENCE, || {
+                (inst.daemon().core_status()["app_attached"] == false).then_some(())
+            });
+            (app(&inst, Some("ask")), "the app was closed while the update waited")
+        } else {
+            inst.clock().advance(Duration::from_secs(10 * 60));
+            (asks, "not all its agents were done within 10 minutes")
+        };
+        assert_eq!(phase(&mut app, "failed")["error"]["message"], why);
+        // Whatever the agent does now ends nothing.
+        report(&inst, &agent.0, "idle");
+        inst.clock().advance(Duration::from_secs(60));
+        assert_eq!((states(&inst), updaters(&inst).len()), (vec![json!("running")], 0));
+        answer(&mut app, false);
+        report(&inst, &agent.0, "working");
+    }
+}
+
 /// An agent zookeepr could not bring back keeps every session of its harness open, and the user is told which.
 #[test]
 fn a_session_that_would_not_come_back_is_never_ended() {
@@ -607,10 +663,7 @@ fn a_session_that_would_not_come_back_is_never_ended() {
     });
     answer(&mut app, true);
     let failed = phase(&mut app, "failed");
-    assert_eq!(
-        failed["error"]["message"],
-        format!("zookeepr cannot bring back {NAME} in “by hand”")
-    );
+    assert_eq!(failed["error"]["message"], "“by hand” has no session to come back to");
     assert_eq!((states(&inst), updaters(&inst).len()), (vec![json!("running"); 2], 0));
 }
 

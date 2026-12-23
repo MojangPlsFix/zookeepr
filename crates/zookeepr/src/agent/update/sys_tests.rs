@@ -196,6 +196,30 @@ mod unix {
         assert_eq!(next(), None, "not zookeepr's to update");
     }
 
+    /// The end of the core ends its reads: what they did not find is not kept, on neither way there.
+    #[test]
+    fn a_read_the_core_stopped_says_nothing() {
+        let home = Scratch::new("stopped");
+        let file = home.path().join("agent-versions.json");
+        let service = Service::default();
+        service.open(&store::Env::system(), &file);
+        let answers = [reply("1.2.0"), reply("1.3.0")];
+        service.connect(Some(Arc::new(answers.into_iter().fold(Fixture::new(), Fixture::reply))));
+        let found = look_at(home.path(), "echo 1.1.0");
+        service.ask(std::slice::from_ref(&found), 7);
+        let known = |service: &Service| {
+            service
+                .outdated(Harness::Pi)
+                .map(|(from, to)| (from.to_string(), to.to_string()))
+        };
+        assert_eq!(known(&service), Some(("1.1.0".to_owned(), "1.2.0".to_owned())));
+        service.close();
+        let unread = Found { version: None, ..found };
+        service.note_installed(&unread, None);
+        service.ask(&[unread], 7 + DAY_MS);
+        assert_eq!(known(&service), Some(("1.1.0".to_owned(), "1.3.0".to_owned())));
+    }
+
     /// An updater is in the file while it runs, so the core after one that died finds it and waits for its end.
     #[test]
     fn a_running_updater_is_found_by_the_next_core() {

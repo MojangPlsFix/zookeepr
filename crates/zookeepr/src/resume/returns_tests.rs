@@ -22,7 +22,7 @@ impl World for Fake {
     fn is_dir(&self, path: &str) -> bool {
         self.there.contains(path)
     }
-    fn exists(&self, path: &str) -> bool {
+    fn is_file(&self, path: &str) -> bool {
         self.there.contains(path)
     }
     fn is_worktree(&self, path: &str) -> bool {
@@ -72,7 +72,13 @@ fn shell(n: u32, harness: &str, path: Option<&str>) -> TerminalRec {
 
 /// Whether `rec` alone comes back as an agent of [`H`], with its session file `on_disk`.
 fn back(rec: &TerminalRec, world: &Fake, on_disk: Option<bool>) -> bool {
-    let back = returning(std::slice::from_ref(rec), Gate::Resume, world, &|_, _, _| on_disk);
+    let back = returning(
+        std::slice::from_ref(rec),
+        Gate::Resume,
+        world,
+        &|_, _, _| on_disk,
+        &|_| true,
+    );
     back == [(rec.id.clone(), H)]
 }
 
@@ -141,7 +147,7 @@ fn a_session_two_shells_hold_returns_once_and_none_without_the_resume() {
     let mut other = agent("claude", V);
     other.id = TerminalId::from_u32(3);
     let running = [shell(1, "claude", None), shell(2, "claude", None), other];
-    let returning = |gate| returning(&running, gate, &world(), &|_, _, _| Some(true));
+    let returning = |gate| returning(&running, gate, &world(), &|_, _, _| Some(true), &|_| true);
     let ids: Vec<TerminalId> = returning(Gate::Resume).into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids, [TerminalId::from_u32(1), TerminalId::from_u32(3)]);
     assert!(returning(Gate::Disabled).is_empty() && returning(Gate::SafeMode).is_empty());
@@ -153,4 +159,15 @@ fn only_a_harness_with_known_files_loses_a_typed_session() {
     let none = |_: Harness, _: &str, _: &str| None;
     assert!(typed_there(Harness::Pi, &pi, "/w", &world(), &none));
     assert!(!typed_there(H, &shell(1, "claude", None), "/w", &world(), &none));
+}
+
+/// A shell that cannot run the resume helper comes back alone, whatever it holds.
+#[test]
+fn an_agent_whose_shell_cannot_start_it_does_not_return() {
+    let running = [shell(1, "claude", None), agent("claude", V)];
+    let direct = |respawn: &Respawn| matches!(respawn, Respawn::Agent { .. });
+    let mut other = running;
+    other[1].id = TerminalId::from_u32(2);
+    let back = returning(&other, Gate::Resume, &world(), &|_, _, _| Some(true), &direct);
+    assert_eq!(back, [(TerminalId::from_u32(2), H)]);
 }

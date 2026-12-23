@@ -48,6 +48,28 @@ pub(crate) struct Watch {
     frozen: AtomicBool,
 }
 
+/// Holds a terminal's records as they are ([`Watch::freeze`]).
+pub(super) struct Frozen<'a> {
+    watch: &'a Watch,
+    stays: bool,
+}
+
+impl Frozen<'_> {
+    /// The terminal ends: they stay so, and resume also when it had only just been resumed.
+    pub(super) fn keep(mut self) {
+        self.watch.settle();
+        self.stays = true;
+    }
+}
+
+impl Drop for Frozen<'_> {
+    fn drop(&mut self) {
+        if !self.stays {
+            self.watch.frozen.store(false, Ordering::Release);
+        }
+    }
+}
+
 /// Where a captured session id goes: the terminal's sink.
 pub(super) trait Sessions: Send + Sync {
     fn session(&self, terminal: &TerminalId, session: &str);
@@ -380,12 +402,20 @@ impl Watch {
         }
     }
 
-    /// The terminal ends and comes back: what its records name now resumes, also when it had only just been resumed,
-    /// and neither a last report nor the owners' end changes them.
-    pub(super) fn freeze(&self) {
-        self.settle();
-        let _programs = lock(&self.programs);
-        self.frozen.store(true, Ordering::Release);
+    /// The terminal is about to end and come back: what its records name now is stored, and neither a last report nor the
+    /// owners' end changes it, until the guard is dropped. Not under the terminal's info lock, which storing a session
+    /// takes.
+    pub(super) fn freeze(&self) -> Frozen<'_> {
+        {
+            let _programs = lock(&self.programs);
+            self.frozen.store(true, Ordering::Release);
+        }
+        // One taken right before may not be stored yet.
+        self.keep();
+        Frozen {
+            watch: self,
+            stays: false,
+        }
     }
 
     /// Removes the records file: the terminal ended and nothing resumes it.

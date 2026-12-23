@@ -188,7 +188,7 @@ fn a_row_says_what_an_update_does_to_the_open_sessions() {
     let idle = at("api", json!({}));
     assert_eq!(
         ends(std::slice::from_ref(&idle)),
-        "1 open session ends and comes back in its tab. Text not sent yet is lost."
+        "1 open session ends and comes back in its tab. Unsent text and earlier output are lost."
     );
     let all = [
         idle,
@@ -197,12 +197,18 @@ fn a_row_says_what_an_update_does_to_the_open_sessions() {
     ];
     assert_eq!(
         ends(&all),
-        "3 open sessions end and come back in their tabs. Text not sent yet is lost. Anything else running in the same \
-         tab ends too. The update waits while “docs” and “fix” are busy."
+        "3 open sessions end and come back in their tabs. Unsent text and earlier output are lost. Anything else in the \
+         tab ends too. Waits while “docs” and “fix” are busy."
     );
-    assert!(ends(&all[..2]).ends_with("The update waits while “docs” is busy."));
-    assert_eq!(waits_for(&all[1..]), "Starts once “docs” and “fix” are done.");
-    assert_eq!(waits_for(&all[..1]), "Starts once “api” is done.");
+    assert!(ends(&all[..2]).ends_with(" Waits while “docs” is busy."));
+    assert_eq!(
+        waits_for(&all[1..]),
+        "Starts once “docs” and “fix” are done. Waits 10 minutes at most."
+    );
+    assert_eq!(
+        waits_for(&all[..1]),
+        "Starts once “api” is done. Waits 10 minutes at most."
+    );
     assert_eq!(waits_for(&[]), "Starts in a moment.");
 }
 

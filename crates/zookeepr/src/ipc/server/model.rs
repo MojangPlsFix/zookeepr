@@ -1,6 +1,7 @@
 //! The daemon's workspace model behind its lock: the `project.*` / `worktree.*` service, the terminals' records,
 //! the debounced `workspace.json` writes and the fan-out of model changes as `upsert` / `remove` events.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use crate::core::dispatch::StopKind;
 use crate::core::lifecycle::final_state;
 use crate::ipc::hub::Hub;
 use crate::model::{Outcome, Service};
+use crate::store::{Due, to_bytes};
 use crate::term::{Host, Records, control};
 
 /// The daemon's workspace model (M1.D11), with random project ids.
@@ -59,23 +61,33 @@ impl Shared {
 /// The workspace model `project.*` and the terminals' records run on: `None` without one (or once the drain took
 /// it back), when nothing persists. Its events are published after its lock is released.
 pub(crate) struct Model {
-    slot: Mutex<Option<Projects>>,
+    slot: Mutex<Slot>,
     hub: Arc<Hub>,
     /// Told about the terminal events that trigger a git refresh (M2.G5).
     git: Arc<Git>,
 }
 
+#[derive(Default)]
+struct Slot {
+    projects: Option<Projects>,
+    /// The deadline the timer was armed for, on the writer's clock.
+    armed: Option<u64>,
+}
+
 impl Model {
     pub(super) fn new(hub: Arc<Hub>, git: Arc<Git>) -> Model {
         Model {
-            slot: Mutex::new(None),
+            slot: Mutex::default(),
             hub,
             git,
         }
     }
 
-    pub(crate) fn lock(&self) -> MutexGuard<'_, Option<Projects>> {
-        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) fn lock(&self) -> Held<'_> {
+        Held {
+            slot: self.slot.lock().unwrap_or_else(PoisonError::into_inner),
+            hub: &self.hub,
+        }
     }
 
     /// Broadcasts model changes as `upsert` / `remove` events. Callers hold the model lock: events built under it
@@ -88,7 +100,7 @@ impl Model {
         }
     }
 
-    /// Runs `change` on the model, publishes its events and arms the timer for what waits; `None` without a model.
+    /// Runs `change` on the model, publishes its events; `None` without a model.
     fn change<T>(
         &self,
         change: impl FnOnce(&mut Projects) -> Result<Outcome<T>, ErrorBody>,
@@ -99,7 +111,6 @@ impl Model {
         if let Ok(done) = &done {
             self.publish(&done.events);
         }
-        self.arm_flush(model.writer().wait_ms());
         Some(done.map(|done| done.value))
     }
 
@@ -144,33 +155,57 @@ impl Model {
             .unwrap_or_default()
     }
 
-    /// Arms the timer for a debounced write due in `wait_ms`, if one is pending. The caller holds the model lock since
-    /// before it read the wait: a longer one read earlier would take the place of a shorter one armed meanwhile.
-    pub(crate) fn arm_flush(&self, wait_ms: Option<u64>) {
-        if let Some(ms) = wait_ms {
-            self.hub
-                .flush_at(WORKSPACE_FLUSH, Instant::now() + Duration::from_millis(ms));
-        }
-    }
-
-    /// The timer reached a debounce deadline: the due write is published (a failure is retried after another
-    /// window).
+    /// The timer reached the deadline: what waits is published (a failure is retried after another window).
     pub(super) fn flush_due(&self) {
         let mut guard = self.lock();
-        let Some(model) = guard.as_mut() else { return };
-        model.hand_over_due();
+        // That timer is used up.
+        guard.slot.armed = None;
+        let Some(model) = guard.as_ref() else { return };
         let writer = Arc::clone(model.writer());
-        // Taken under the lock: a change after these bytes has a deadline of its own.
-        let due = writer.take_due();
+        let due = writer.take_due(|| to_bytes(model.workspace()));
         drop(guard);
-        if let Some(due) = due {
-            due.publish();
-        }
-        if let Some(err) = writer.take_background_error() {
+        if let Some(Err(err)) = due.map(|due| due.and_then(Due::publish)) {
             tracing::warn!(%err, "cannot publish workspace.json; retrying");
+            // Arms the timer for that.
+            drop(self.lock());
         }
-        let _model = self.lock();
-        self.arm_flush(writer.wait_ms());
+    }
+}
+
+/// The model behind its lock ([`Model::lock`]). Whoever changed it, and whether that worked or not, the timer is armed
+/// for what waits before the lock is released: there is no way to leave a change without one.
+pub(crate) struct Held<'a> {
+    slot: MutexGuard<'a, Slot>,
+    hub: &'a Hub,
+}
+
+impl Deref for Held<'_> {
+    type Target = Option<Projects>;
+
+    fn deref(&self) -> &Option<Projects> {
+        &self.slot.projects
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Option<Projects> {
+        &mut self.slot.projects
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let Some(writer) = self.slot.projects.as_ref().map(|model| model.writer()) else {
+            return;
+        };
+        let deadline = writer.deadline_ms();
+        if deadline != self.slot.armed {
+            if let Some(wait) = writer.wait_ms() {
+                let at = Instant::now() + Duration::from_millis(wait);
+                self.hub.flush_at(WORKSPACE_FLUSH, at);
+            }
+            self.slot.armed = deadline;
+        }
     }
 }
 
@@ -316,3 +351,7 @@ mod tests {
 #[cfg(test)]
 #[path = "model_tests.rs"]
 mod flush_tests;
+
+#[cfg(test)]
+#[path = "model_random_tests.rs"]
+mod random_tests;

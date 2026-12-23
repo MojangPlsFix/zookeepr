@@ -19,6 +19,7 @@ use super::tray_life;
 use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered, to_u16};
 use crate::conn::Inbox;
 use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS, Update};
+use crate::ui::press::released;
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
 use crate::ui::tabs::Tabs;
@@ -404,6 +405,7 @@ impl RootView {
                 .background_executor()
                 .spawn(async move { launch.distro_running() })
                 .await;
+            released(cx).await;
             let _ = this.update(cx, |this, cx| {
                 if env_chooser::reconnects_after_loss(running) {
                     this.schedule_retry(env, cx);
@@ -677,6 +679,7 @@ impl RootView {
             let wait = Duration::from_millis(at - now);
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
+                released(cx).await;
                 let _ = this.update_in(cx, |this, window, cx| this.refresh_phase(window, cx));
             })
         });

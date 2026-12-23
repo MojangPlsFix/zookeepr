@@ -617,6 +617,14 @@ impl Driver {
         self.shot(records, icons, None, String::new())
     }
 
+    /// Where the pointer goes for `id`: its centre in a frame drawn now. Nothing runs after that frame, so what a real
+    /// core sends meanwhile cannot move `id` before the pointer gets there.
+    pub(super) fn aim(&mut self, id: &str) -> (f32, f32) {
+        self.cx.run_until_parked();
+        let (records, icons, _) = self.draw(false);
+        self.shot(records, icons, None, String::new()).bounds_of(id).center()
+    }
+
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).
     pub fn capture(&mut self) -> Shot {
         self.cx.run_until_parked();

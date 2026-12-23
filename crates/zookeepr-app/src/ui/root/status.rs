@@ -54,6 +54,7 @@ impl RootView {
         let wait = Duration::from_millis(due.saturating_sub(self.now_ms(cx)));
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
+            crate::ui::press::released(cx).await;
             // The root may be gone; nothing is left to show then.
             let Ok(window) = this.read_with(cx, |root, _| root.window) else {
                 return;

@@ -189,6 +189,8 @@ zk_journey! {
         ], || {
             ctl(&inst, busy, "emit 7501 state=idle app=claude-code");
             says(&inst, busy, "idle");
+            // Nobody is ended who was done a moment ago.
+            inst.clock().advance(Duration::from_secs(5));
             app.click_shown(UPDATE);
             let updater = updating(&inst, 0, &agents, 1);
             let state = until(&mut app, "the row's progress", |state| {

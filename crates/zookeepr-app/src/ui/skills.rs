@@ -144,6 +144,7 @@ impl SkillsView {
         self.passing = self.page.summary_passes().then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(SUMMARY_MS)).await;
+                crate::ui::press::released(cx).await;
                 // The page may be gone, and the summary with it.
                 let _ = this.update(cx, |this, cx| {
                     this.page.drop_summary();

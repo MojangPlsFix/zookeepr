@@ -52,7 +52,7 @@ fn say(rounds: &mut Rounds, harness: Harness, update: bool) -> Option<Do> {
         (Some(Phase::Failed), false) => SessionUpdateOp::Read,
         (_, false) => SessionUpdateOp::Cancel,
     };
-    rounds.word(harness, op, number.unwrap_or_default())
+    rounds.word(harness, op, number.unwrap_or_default(), 0)
 }
 
 /// A start at 100 whose question about [`H`] is open, with the app attached.
@@ -239,8 +239,6 @@ fn resuming_everything_leaves_no_question_for_later() {
     assert_eq!(rounds.resume_all(), [Do::Resume(H)]);
     assert_eq!(rounds.looked(H, Some(versions())), None);
     assert!(rounds.holds(O), "its files are being replaced");
-    assert_eq!(rounds.left_ended(O), Some(Do::Resume(O)));
-    assert!(rounds.is_empty());
 }
 
 #[test]
@@ -257,34 +255,21 @@ fn a_question_goes_with_the_last_session_that_waits() {
     assert!(rounds.holds(H));
 }
 
+/// Its end is the start's answer, whatever it did: no second question follows, under any setting.
 #[test]
 fn an_updater_the_core_before_left_holds_its_harness() {
-    // Nothing of it waits: no more than its end matters.
-    let mut rounds = Rounds::default();
-    rounds.left(H);
-    assert_eq!(rounds.start(Vec::new(), ASK, 0), []);
-    assert!(rounds.holds(H));
-    assert_eq!(told(&rounds, H), Some((SessionPhase::Updating, 1)));
-    assert_eq!(rounds.left_ended(H), Some(Do::Resume(H)));
-    assert!(!rounds.holds(H));
-    assert_eq!(rounds.left_ended(H), None);
-
-    // It is asked about only once that one ended, if it is still outdated then.
-    let mut rounds = Rounds::default();
-    rounds.left(H);
-    assert_eq!(
-        rounds.start(vec![(H, versions()), (O, versions())], ASK, 0),
-        [Do::Look(O)]
-    );
-    assert_eq!(rounds.left_ended(H), Some(Do::Look(H)));
-    assert!(rounds.holds(H));
-    assert_eq!(rounds.looked(H, None), Some(Do::Resume(H)));
-
-    let mut rounds = Rounds::default();
-    rounds.left(H);
-    assert_eq!(rounds.start(vec![(H, versions())], NEVER, 0), []);
-    assert!(rounds.holds(H), "its files are being replaced, whatever the setting");
-    assert_eq!(rounds.left_ended(H), Some(Do::Resume(H)));
+    for policy in [ASK, ALWAYS, NEVER] {
+        let mut rounds = Rounds::default();
+        rounds.left(H);
+        assert!(rounds.holds(H));
+        assert_eq!(told(&rounds, H), Some((SessionPhase::Updating, 1)));
+        let looks = rounds.start(vec![(H, versions()), (O, versions())], policy, 0);
+        assert!(!looks.contains(&Do::Look(H)));
+        assert_eq!(looks.len(), usize::from(policy != NEVER), "the other is looked at");
+        assert!(rounds.holds(H), "its files are being replaced, whatever the setting");
+        assert_eq!(rounds.left_ended(H), Some(Do::Resume(H)));
+        assert_eq!((rounds.holds(H), rounds.left_ended(H)), (false, None));
+    }
 }
 
 #[test]
@@ -292,9 +277,9 @@ fn idle_sessions_end_at_once_and_come_back_after_the_update() {
     let mut rounds = Rounds::default();
     assert_eq!(say(&mut rounds, H, true), Some(Do::Watch(H)));
     assert!(!rounds.holds(H), "until they end, its agents start as ever");
-    assert_eq!(rounds.seen(H, Seen::Idle, 1_000), Some(Do::Update(H)));
+    assert_eq!(rounds.seen(H, Seen::Idle(SETTLE_MS), 1_000), Some(Do::Update(H)));
     assert_eq!((rounds.waits(H), rounds.holds(H)), (None, true));
-    assert_eq!(rounds.seen(H, Seen::Idle, 1_001), None, "ended once");
+    assert_eq!(rounds.seen(H, Seen::Idle(SETTLE_MS), 1_001), None, "ended once");
     assert_eq!(say(&mut rounds, H, false), None, "too late");
     assert_eq!(rounds.updated(H, done(UpdateOutcome::Updated)), None, "they still end");
     assert_eq!(rounds.ended(H, Ok(())), []);
@@ -305,40 +290,77 @@ fn idle_sessions_end_at_once_and_come_back_after_the_update() {
     // It turned out to be current: nothing ended.
     let mut rounds = Rounds::default();
     say(&mut rounds, H, true);
-    rounds.seen(H, Seen::Idle, 1_000);
+    rounds.seen(H, Seen::Idle(SETTLE_MS), 1_000);
     assert_eq!(rounds.moot(H), Some(Do::Resume(H)));
     assert!(rounds.is_empty());
 }
 
 #[test]
-fn a_working_agent_holds_the_update_up_until_all_have_been_idle_for_a_while() {
+fn an_update_waits_until_all_have_been_idle_for_a_while() {
     let mut rounds = waiting();
     let shown = rounds.shown(|_| 0).remove(0);
     assert_eq!(
         (shown.phase, shown.waiting_for),
         (SessionPhase::Waiting, busy("t_00000001"))
     );
-    assert_eq!(rounds.wake(), None, "no timer while one works");
-    assert_eq!(rounds.seen(H, Seen::Idle, 2_000), None);
+    assert_eq!(rounds.wake(), Some(WAIT_MS), "no other timer while one works");
+    assert_eq!(rounds.seen(H, Seen::Idle(0), 2_000), None);
     assert!(rounds.shown(|_| 0)[0].waiting_for.is_empty());
     assert_eq!(rounds.wake(), Some(2_000 + SETTLE_MS));
     // It goes on by itself: the time starts again.
     assert_eq!(rounds.seen(H, Seen::Busy(busy("t_00000001")), 3_000), None);
-    assert_eq!(rounds.wake(), None);
-    assert_eq!(rounds.seen(H, Seen::Idle, 4_000), None);
-    assert_eq!(rounds.seen(H, Seen::Idle, 4_500), None);
+    assert_eq!(rounds.wake(), Some(WAIT_MS));
+    assert_eq!(rounds.seen(H, Seen::Idle(100), 4_100), None);
+    assert_eq!(
+        rounds.wake(),
+        Some(4_000 + SETTLE_MS),
+        "since it is, not since it was looked at"
+    );
     assert_eq!(rounds.tick(3_999 + SETTLE_MS), []);
-    assert_eq!(rounds.seen(H, Seen::Idle, 3_999 + SETTLE_MS), None);
-    assert_eq!((rounds.tick(4_000 + SETTLE_MS), rounds.wake()), (vec![], None));
-    assert_eq!(rounds.seen(H, Seen::Idle, 4_000 + SETTLE_MS), Some(Do::Update(H)));
+    assert_eq!(rounds.wake(), Some(4_000 + SETTLE_MS));
+    assert_eq!((rounds.tick(4_000 + SETTLE_MS), rounds.wake()), (vec![], Some(WAIT_MS)));
+    assert_eq!(
+        rounds.seen(H, Seen::Idle(SETTLE_MS), 4_000 + SETTLE_MS),
+        Some(Do::Update(H))
+    );
 
-    // One that works again right when the time is up is waited for like any other.
+    // The same without a wait: one that ended its turn a moment ago may go on.
+    let mut rounds = Rounds::default();
+    say(&mut rounds, H, true);
+    assert_eq!(rounds.seen(H, Seen::Idle(SETTLE_MS - 1), 10_000), None);
+    assert_eq!(rounds.seen(H, Seen::Idle(SETTLE_MS), 10_001), Some(Do::Update(H)));
+}
+
+/// Nobody expects its end much later, or without the app: the wait is over, nothing has ended, and that is told.
+#[test]
+fn a_wait_ends_with_the_app_or_its_time() {
     let mut rounds = waiting();
-    rounds.seen(H, Seen::Idle, 2_000);
-    rounds.tick(2_000 + SETTLE_MS);
-    assert_eq!(rounds.seen(H, Seen::Busy(busy("t_00000001")), 8_000), None);
-    assert_eq!(rounds.seen(H, Seen::Idle, 9_000), None);
-    assert_eq!(rounds.wake(), Some(9_000 + SETTLE_MS));
+    assert_eq!(WAIT_MS, 600_000, "as the row says");
+    assert_eq!(rounds.tick(WAIT_MS - 1), []);
+    assert!(rounds.waits(H).is_some());
+    assert_eq!(rounds.tick(WAIT_MS), []);
+    let over = |rounds: &Rounds| {
+        assert!(rounds.waits(H).is_none() && !rounds.holds(H) && rounds.wake().is_none());
+        let told = rounds.shown(|_| 0).remove(0);
+        assert_eq!((told.phase, told.waiting_for.len()), (SessionPhase::Failed, 0));
+        told.error.unwrap().message
+    };
+    assert_eq!(over(&rounds), "not all its agents were done within 10 minutes");
+    let mut rounds = waiting();
+    rounds.app(true, 5_000);
+    assert!(rounds.waits(H).is_some());
+    rounds.app(false, 6_000);
+    assert_eq!(over(&rounds), "the app was closed while the update waited");
+    // One whose sessions end or have ended goes on.
+    let mut rounds = Rounds::default();
+    say(&mut rounds, H, true);
+    rounds.seen(H, Seen::Idle(SETTLE_MS), 1_000);
+    rounds.app(false, 2_000);
+    assert_eq!((rounds.tick(WAIT_MS), rounds.holds(H)), (vec![], true));
+    // Going back to waiting does not start the time again.
+    rounds.ended(H, Err(err(ErrorCode::Busy)));
+    rounds.tick(WAIT_MS);
+    assert!(rounds.waits(H).is_none());
 }
 
 #[test]
@@ -349,7 +371,11 @@ fn a_wait_can_be_cancelled_and_asked_for_again() {
     assert_eq!(rounds.waits(H), Some(first));
     assert_eq!(say(&mut rounds, H, false), None);
     assert!(rounds.waits(H).is_none() && rounds.shown(|_| 0).is_empty());
-    assert_eq!(rounds.seen(H, Seen::Idle, 9_000), None, "nothing ends any more");
+    assert_eq!(
+        rounds.seen(H, Seen::Idle(SETTLE_MS), 9_000),
+        None,
+        "nothing ends any more"
+    );
     assert_eq!(say(&mut rounds, H, true), Some(Do::Watch(H)));
     assert_ne!(rounds.waits(H), Some(first), "another wait");
 }
@@ -359,19 +385,22 @@ fn an_agent_that_began_to_work_keeps_the_update_waiting() {
     let mut rounds = Rounds::default();
     say(&mut rounds, H, true);
     let first = rounds.waits(H).unwrap();
-    rounds.seen(H, Seen::Idle, 1_000);
+    rounds.seen(H, Seen::Idle(SETTLE_MS), 1_000);
     // Those that had ended come back at once, and somebody looks at them from then on.
     let again = [Do::Resume(H), Do::Watch(H)];
     assert_eq!(rounds.ended(H, Err(err(ErrorCode::Busy))), again);
     assert!(!rounds.holds(H) && rounds.waits(H).is_some_and(|now| now != first));
     assert_eq!(
-        rounds.seen(H, Seen::Idle, 2_000),
+        rounds.seen(H, Seen::Idle(0), 2_000),
         None,
         "not before all were idle for a while"
     );
     assert_eq!(rounds.wake(), Some(2_000 + SETTLE_MS));
     rounds.tick(2_000 + SETTLE_MS);
-    assert_eq!(rounds.seen(H, Seen::Idle, 2_000 + SETTLE_MS), Some(Do::Update(H)));
+    assert_eq!(
+        rounds.seen(H, Seen::Idle(SETTLE_MS), 2_000 + SETTLE_MS),
+        Some(Do::Update(H))
+    );
     // One that cannot be ended is told.
     let failed = rounds.ended(H, Err(err(ErrorCode::Internal)));
     assert_eq!(failed, [Do::Resume(H)]);
@@ -400,25 +429,25 @@ fn a_word_for_another_round_changes_nothing() {
     let asked = rounds.shown(|_| 1)[0].round;
     assert!(asked > 100);
     for op in [Start, Cancel, Read] {
-        assert_eq!(rounds.word(H, op, asked), None, "{op:?}");
+        assert_eq!(rounds.word(H, op, asked, 0), None, "{op:?}");
     }
-    assert_eq!(rounds.word(H, Update, asked - 1), None);
+    assert_eq!(rounds.word(H, Update, asked - 1, 0), None);
     assert_eq!(told(&rounds, H), Some((SessionPhase::Asking, 1)));
     // The last session was resumed by hand while the answer was on its way.
     rounds.keep(|_| 0);
-    assert_eq!((rounds.word(H, Update, asked), rounds.is_empty()), (None, true));
+    assert_eq!((rounds.word(H, Update, asked, 0), rounds.is_empty()), (None, true));
 
-    assert_eq!(rounds.word(H, Start, 0), Some(Do::Watch(H)));
+    assert_eq!(rounds.word(H, Start, 0, 0), Some(Do::Watch(H)));
     let waits = rounds.shown(|_| 1)[0].round;
     assert_ne!(waits, asked);
     for (op, round) in [(Resume, waits), (Update, waits), (Read, waits), (Cancel, asked)] {
-        assert_eq!(rounds.word(H, op, round), None);
+        assert_eq!(rounds.word(H, op, round, 0), None);
         assert!(rounds.waits(H).is_some(), "{op:?} {round}");
     }
     rounds.seen(H, Seen::Stuck(err(ErrorCode::Conflict)), 0);
-    rounds.word(H, Cancel, waits);
+    rounds.word(H, Cancel, waits, 0);
     assert_eq!(told(&rounds, H), Some((SessionPhase::Failed, 1)), "nobody read it yet");
-    rounds.word(H, Read, waits);
+    rounds.word(H, Read, waits, 0);
     assert!(rounds.is_empty());
 }
 
@@ -534,7 +563,7 @@ fn every_way_ends_with_the_sessions_back() {
                 3 => Vec::from_iter(say(&mut rounds, H, next(2) == 0)),
                 4 => {
                     let seen = [
-                        Seen::Idle,
+                        Seen::Idle(SETTLE_MS),
                         Seen::Busy(busy("t_00000001")),
                         Seen::Stuck(err(ErrorCode::Conflict)),
                     ];

@@ -97,8 +97,8 @@ fn ac_panel_57_a_row_says_what_becomes_of_its_open_sessions() {
                 let dump = t.driver.text_dump();
                 for says in [
                     "Update and resume",
-                    "2 open sessions end and come back in their tabs. Text not sent yet is lost.",
-                    "Runs in “notes”. Quit it there to update.",
+                    "2 open sessions end and come back in their tabs. Unsent text and earlier output are lost.",
+                    "“notes” has no session to come back to. Send it a message or close it, then update.",
                 ] {
                     assert!(dump.has(says), "{says}: {dump:?}");
                 }
@@ -126,18 +126,19 @@ fn ac_panel_57_the_update_waits_can_be_cancelled_and_tells_its_end() {
                 json!({"phase": "waiting", "waiting_for": [at("t_3", "docs", json!({"busy": true}))]}),
             );
             let dump = t.driver.text_dump();
-            assert!(dump.has("Starts once “docs” is done.") && dump.has("Cancel"));
+            assert!(dump.has("Starts once “docs” is done. Waits 10 minutes at most.") && dump.has("Cancel"));
             t.driver.keys("enter");
             assert_eq!(asked(&mut t), [one(true), one(false)], "the focus is on it still");
             t.versions("native", |versions| {
                 versions.sessions_told(&[]);
             });
-            let whole = "1 open session ends and comes back in its tab. Text not sent yet is lost. Anything else running in \
-                         the same tab ends too. The update waits while “docs” is busy.";
+            let whole = "1 open session ends and comes back in its tab. Unsent text and earlier output are lost. Anything \
+                         else in the tab ends too. Waits while “docs” is busy.";
             assert!(t.driver.text_dump().has(whole));
 
             tell(&mut t, "claude", json!({"phase": "updating", "sessions": 2}));
-            assert!(t.driver.text_dump().has("Updating…"));
+            let dump = t.driver.text_dump();
+            assert!(dump.has("Updating…") && dump.has("Its sessions come back when this ends, within 10 minutes."));
             t.driver.click(&update("claude"));
             assert_eq!(asked(&mut t).len(), 2, "it runs");
             let error = json!({"code": "timeout", "message": "the updater of Claude Code did not end within 10 min"});

@@ -113,21 +113,23 @@ impl SessionUpdates {
 /// `copy.skills_sessions_end`: what Update does with the open sessions `at`.
 pub fn ends(at: &[RunningIn]) -> String {
     let mut text = match at.len() {
-        1 => "1 open session ends and comes back in its tab. Text not sent yet is lost.".to_owned(),
-        count => format!("{count} open sessions end and come back in their tabs. Text not sent yet is lost."),
+        1 => "1 open session ends and comes back in its tab.".to_owned(),
+        count => format!("{count} open sessions end and come back in their tabs."),
     };
+    text.push_str(" Unsent text and earlier output are lost.");
     if at.iter().any(|at| at.in_shell) {
-        text.push_str(" Anything else running in the same tab ends too.");
+        text.push_str(" Anything else in the tab ends too.");
     }
     let busy: Vec<&RunningIn> = at.iter().filter(|at| at.busy).collect();
     if !busy.is_empty() {
-        let is = if busy.len() == 1 { "is" } else { "are" };
-        text.push_str(&format!(
-            " The update waits while {} {is} busy.",
-            titles(busy.into_iter())
-        ));
+        let is = is(busy.len());
+        text.push_str(&format!(" Waits while {} {is} busy.", titles(busy.into_iter())));
     }
     text
+}
+
+fn is(count: usize) -> &'static str {
+    if count == 1 { "is" } else { "are" }
 }
 
 /// `copy.skills_waits_for`: whom an update waits for.
@@ -135,12 +137,24 @@ pub fn waits_for(at: &[RunningIn]) -> String {
     if at.is_empty() {
         return "Starts in a moment.".to_owned();
     }
-    format!(
-        "Starts once {} {} done.",
-        titles(at.iter()),
-        if at.len() == 1 { "is" } else { "are" }
-    )
+    let is = is(at.len());
+    format!("Starts once {} {is} done. Waits 10 minutes at most.", titles(at.iter()))
 }
+
+/// `copy.skills_sessions_stuck`: the tabs among `at` that keep an update from ending the others, and what helps.
+pub fn stands_in_the_way(at: &[RunningIn]) -> String {
+    let stuck: Vec<&RunningIn> = at.iter().filter(|at| !at.returns).collect();
+    let (has, it) = if stuck.len() == 1 {
+        ("has", "it")
+    } else {
+        ("have", "them")
+    };
+    let names = titles(stuck.into_iter());
+    format!("{names} {has} no session to come back to. Send {it} a message or close {it}, then update.")
+}
+
+/// `copy.skills_sessions_updating`: beside an update whose sessions have ended.
+pub const COME_BACK: &str = "Its sessions come back when this ends, within 10 minutes.";
 
 /// One environment of the rail.
 #[derive(Clone, Copy, Debug)]

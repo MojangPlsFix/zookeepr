@@ -120,6 +120,7 @@ mod tests {
             status: None,
             state: None,
             last_active_ms: None,
+            session: false,
         }
     }
 

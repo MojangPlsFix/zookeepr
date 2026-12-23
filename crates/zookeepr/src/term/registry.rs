@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -25,7 +25,7 @@ use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::Key;
 use super::session::{Session, Sink, VtEvent};
-use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
+use super::spawn::{self, Lookup, Os, Program};
 use super::{Facts, Host, Records, Watch};
 use crate::agent::harness::{Harness, captures_session};
 use crate::core::dispatch::TerminalUpdate;
@@ -140,6 +140,8 @@ struct Info {
     last_active_ms: u64,
     /// A shell tab's hand-typed agent as its record holds it (D41).
     typed: Option<TypedAgent>,
+    /// An agent terminal's record names its session.
+    session: bool,
     /// The prompt returned since the latest root report ([`report::returned`]).
     prompt_back: bool,
 }
@@ -322,33 +324,17 @@ impl Terminals {
                 cwd.display()
             )));
         }
-        let passwd = passwd_shell();
-        let shell = ShellFacts {
-            os: Os::HOST,
-            configured: settings::configured_shell(settings),
-            passwd_shell: passwd.as_deref(),
-        };
-        let login_path = self.facts.probe.as_deref().and_then(|probe| probe.login_path());
-        let base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), login_path.map(OsStr::new));
-        let mut env = spawn::env(
-            base,
-            &EnvFacts {
-                os: Os::HOST,
-                terminal: &id,
-                env: &self.facts.env,
-                socket: &self.facts.socket,
-                bin_dir: &self.facts.bin_dir,
-            },
-        );
-        let shell_dir = if settings.shell_integration {
-            self.scripts()
-        } else {
-            None
-        };
-        let plain_env = matches!(&origin, Origin::Resume { run, .. } if run.inside.is_some()).then(|| env.clone());
-        let mut launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
-            .map_err(|err| spawn_failed(err.to_string()))?;
-        let integrated = shell_dir.is_some();
+        let inside = matches!(&origin, Origin::Resume { run, .. } if run.inside.is_some());
+        let mut launched = self.launch(program, &id, settings)?;
+        if !inside {
+            launched.plain_env = None;
+        }
+        let typed::Launched {
+            mut launch,
+            plain_env,
+            mut env,
+            integrated,
+        } = launched;
         let shell = typed::Shell {
             launch: &mut launch,
             plain_env,
@@ -365,6 +351,7 @@ impl Terminals {
         if let Some(first) = launch.argv.first_mut() {
             *first = resolved.into_os_string();
         }
+        let session = agent.as_ref().is_some_and(records::holds_session);
         // An agent is named by its harness, never by the login shell that wraps it.
         let program = match &agent {
             Some(_) => typed.harness.clone().unwrap_or_default(),
@@ -469,6 +456,7 @@ impl Terminals {
             marks,
             last_active_ms: self.host.wall_ms(),
             typed: typed.typed,
+            session,
             prompt_back: false,
         }));
         let key = {

@@ -2,18 +2,19 @@
 //! hook or extension reports (`agent.report_session`), stored on the record at once, and the launch that brings it
 //! back inside a resumed shell ([`crate::agent::relaunch`]). The decisions live in [`crate::agent::typed`].
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use zookeepr_proto::agent::SessionReport;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TypedAgent};
-use zookeepr_proto::msg::TerminalKind;
+use zookeepr_proto::msg::{Settings, TerminalKind};
 
-use super::super::Facts;
-use super::super::spawn::{Launch, Os, Program};
-use super::{Origin, Terminals, lock};
+use super::super::spawn::{self, EnvFacts, Launch, Os, Program, ShellFacts};
+use super::super::{Facts, Relaunch};
+use super::records::{record, upsert};
+use super::{Files, Origin, Terminals, lock, passwd_shell, settings};
 use crate::agent::relaunch::{self, LaunchFile, Wrapped};
 use crate::agent::{relaunch_sys, typed};
 
@@ -92,16 +93,7 @@ fn relaunch(
             |err| tracing::warn!(terminal = %id, %err, "cannot write the launch file; the shell resumes alone"),
         )
         .ok()?;
-    let wrapped = relaunch::wrap(relaunch::Start {
-        os: Os::HOST,
-        launch: &launch.argv,
-        login: launch.login,
-        integrated,
-        plain_env,
-        env: env.to_vec(),
-        helper: &resume.helper.to_string_lossy(),
-        file: path.as_os_str(),
-    });
+    let wrapped = wrap(resume, launch, plain_env, env, integrated, path.as_os_str());
     if wrapped.is_none() {
         tracing::warn!(terminal = %id, "the shell cannot run the resume helper; it resumes without its agent");
         let _ = std::fs::remove_file(&path);
@@ -109,7 +101,109 @@ fn relaunch(
     wrapped
 }
 
+/// The shell of `launch` around the resume helper, which reads the launch file `file`.
+fn wrap(
+    resume: &Relaunch,
+    launch: &Launch,
+    plain_env: Vec<(OsString, OsString)>,
+    env: &[(OsString, OsString)],
+    integrated: bool,
+    file: &OsStr,
+) -> Option<Wrapped> {
+    relaunch::wrap(relaunch::Start {
+        os: Os::HOST,
+        launch: &launch.argv,
+        login: launch.login,
+        integrated,
+        plain_env,
+        env: env.to_vec(),
+        helper: &resume.helper.to_string_lossy(),
+        file,
+    })
+}
+
+/// How a terminal's program starts: its argv and environment, shell integration applied, and the environment before that.
+pub(super) struct Launched {
+    pub(super) launch: Launch,
+    pub(super) plain_env: Option<Vec<(OsString, OsString)>>,
+    pub(super) env: Vec<(OsString, OsString)>,
+    pub(super) integrated: bool,
+}
+
 impl Terminals {
+    /// How `program` starts in terminal `id` under `settings`.
+    pub(super) fn launch(
+        &self,
+        program: Program<'_>,
+        id: &TerminalId,
+        settings: &Settings,
+    ) -> Result<Launched, ErrorBody> {
+        let passwd = passwd_shell();
+        let shell = ShellFacts {
+            os: Os::HOST,
+            configured: settings::configured_shell(settings),
+            passwd_shell: passwd.as_deref(),
+        };
+        let login_path = self.facts.probe.as_deref().and_then(|probe| probe.login_path());
+        let base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), login_path.map(OsStr::new));
+        let mut env = spawn::env(
+            base,
+            &EnvFacts {
+                os: Os::HOST,
+                terminal: id,
+                env: &self.facts.env,
+                socket: &self.facts.socket,
+                bin_dir: &self.facts.bin_dir,
+            },
+        );
+        let shell_dir = if settings.shell_integration {
+            self.scripts()
+        } else {
+            None
+        };
+        let plain_env = Some(env.clone());
+        let launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
+            .map_err(|err| ErrorBody::new(ErrorCode::SpawnFailed, err.to_string()))?;
+        Ok(Launched {
+            launch,
+            plain_env,
+            env,
+            integrated: shell_dir.is_some(),
+        })
+    }
+
+    /// Whether a shell that starts under `settings` can run `argv` inside it in `cwd` ([`start`]): what brings a
+    /// hand-typed agent back. Its shell may be none zookeepr knows, or be gone.
+    pub fn runs_inside(&self, argv: &[String], cwd: &str, settings: &Settings) -> bool {
+        let Some(resume) = &self.facts.resume else {
+            return false;
+        };
+        let file = LaunchFile {
+            argv: argv.to_vec(),
+            cwd: cwd.to_owned(),
+        };
+        // Only its shape matters: nothing is started.
+        let id = TerminalId::from_u32(0);
+        let Ok(shell) = self.launch(Program::Shell, &id, settings) else {
+            return false;
+        };
+        let plain_env = shell.plain_env.unwrap_or_default();
+        let file_name = resume.dir.join(id.as_str());
+        let wrapped = wrap(
+            resume,
+            &shell.launch,
+            plain_env,
+            &shell.env,
+            shell.integrated,
+            file_name.as_os_str(),
+        );
+        file.runnable()
+            && wrapped.is_some_and(|wrapped| {
+                let program = wrapped.argv.first().cloned().unwrap_or_default();
+                spawn::resolve(Os::HOST, &program, &wrapped.env, &crate::pty::executable).is_some()
+            })
+    }
+
     /// `agent.report_session`: the session hook or extension of the agent typed into shell tab `report.terminal`
     /// names its session. A valid report newer than the one held replaces the record's `typed_agent` (durably)
     /// at once; a terminal that is not a running shell tab, or a report that does not validate, is refused.
@@ -126,7 +220,10 @@ impl Terminals {
         let kept = typed::accept(info.typed.as_ref(), new).map_err(|why| ErrorBody::bad_request(why.message()))?;
         self.records
             .update(&report.terminal, &mut |rec| rec.typed_agent = Some(kept.clone()))?;
-        info.typed = Some(kept);
+        let first = info.typed.replace(kept).is_none();
+        if first {
+            self.host.publish(&upsert(&record(&entry.id, &info, &self.facts)));
+        }
         Ok(())
     }
 

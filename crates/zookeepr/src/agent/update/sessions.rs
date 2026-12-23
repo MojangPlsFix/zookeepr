@@ -7,7 +7,6 @@ use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 use zookeepr_proto::update::RunningIn;
 
 use super::rounds::Seen;
-use crate::agent::harness::Harness;
 
 /// The running agent in terminal `info`; `returns`: it comes back with its session ([`crate::resume::returns`]).
 pub fn session(info: &TerminalInfo, returns: bool) -> RunningIn {
@@ -22,26 +21,27 @@ pub fn session(info: &TerminalInfo, returns: bool) -> RunningIn {
     }
 }
 
-/// What `running`, all agents of `harness`, let an update do.
-pub fn seen(harness: Harness, running: &[RunningIn]) -> Seen {
+/// What `running`, all agents of a harness, let an update do; `rested`: how long the one that worked last has been idle, ms.
+pub fn seen(running: &[RunningIn], rested: u64) -> Seen {
     let stuck: Vec<&str> = running
         .iter()
         .filter(|at| !at.returns)
         .map(|at| at.title.as_str())
         .collect();
     if !stuck.is_empty() {
+        let has = if stuck.len() == 1 { "has" } else { "have" };
         let error = ErrorBody::new(
             ErrorCode::Conflict,
-            format!(
-                "zookeepr cannot bring back {} in “{}”",
-                harness.name(),
-                stuck.join("”, “")
-            ),
+            format!("“{}” {has} no session to come back to", stuck.join("”, “")),
         );
-        return Seen::Stuck(error.with_hint("quit it there, then update"));
+        return Seen::Stuck(error.with_hint("send it a message or close it, then update"));
     }
     let busy: Vec<RunningIn> = running.iter().filter(|at| at.busy).cloned().collect();
-    if busy.is_empty() { Seen::Idle } else { Seen::Busy(busy) }
+    if busy.is_empty() {
+        Seen::Idle(rested)
+    } else {
+        Seen::Busy(busy)
+    }
 }
 
 #[cfg(test)]

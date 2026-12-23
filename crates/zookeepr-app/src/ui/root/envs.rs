@@ -136,6 +136,7 @@ impl RootView {
         s.retry[env] = Some(cx.spawn(async move |this, cx| {
             let distro = name.clone();
             let running = cx.background_executor().spawn(async move { query(&distro) }).await;
+            crate::ui::press::released(cx).await;
             let _ = this.update(cx, |this, cx| {
                 let state = env_chooser::shown_state(running);
                 if !env_chooser::connects(state, false) {

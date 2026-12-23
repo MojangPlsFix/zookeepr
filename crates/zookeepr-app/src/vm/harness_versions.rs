@@ -81,8 +81,10 @@ pub struct HarnessVersions {
     outrun: bool,
     /// The comparison with what is published is void, and was not asked for again yet.
     unpublished: bool,
-    /// The running terminals when the last question was asked, with the harness each showed and what its agent told.
-    seen: Vec<(TerminalId, Option<String>, Option<State>)>,
+    /// The running terminals when the last question was asked, and what each has told since.
+    seen: Vec<Agent>,
+    /// The session of an agent the last answer could not bring back may be there since ([`HarnessVersions::follow`]).
+    moved: bool,
     /// The harness keys whose update this app asked for and that has not ended: the first one runs, since two updaters
     /// may use one package manager.
     updating: Vec<String>,
@@ -92,15 +94,44 @@ pub struct HarnessVersions {
     pub sessions: SessionUpdates,
 }
 
-/// A running terminal: the harness it shows and what its agent tells.
-type Agent<'a> = (&'a TerminalId, Option<&'a str>, Option<State>);
+/// A running terminal as the versions depend on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Agent {
+    id: TerminalId,
+    /// The harness it shows.
+    harness: Option<String>,
+    /// What its agent tells.
+    state: Option<State>,
+    /// How many turns ended.
+    turns: u32,
+    /// Its session is known.
+    session: bool,
+}
+
+impl Agent {
+    fn is(&self, other: &Agent) -> bool {
+        self.id == other.id && self.harness == other.harness
+    }
+
+    /// Whether the session of one that was `then` may be there only since: it first tells what it does, a turn of it
+    /// ended, or its session became known.
+    fn may_return_since(&self, then: &Agent) -> bool {
+        let rests = matches!(self.state, Some(State::Idle | State::Done));
+        (then.state.is_none() && self.state.is_some())
+            || (rests && (self.state, self.turns) != (then.state, then.turns))
+            || (self.session && !then.session)
+    }
+}
 
 /// The running ones of `terminals`.
-fn running(terminals: &[TerminalInfo]) -> impl Iterator<Item = Agent<'_>> {
+fn running(terminals: &[TerminalInfo]) -> impl Iterator<Item = Agent> {
     let running = terminals.iter().filter(|info| info.running);
-    running.map(|info| {
-        let state = info.status.as_ref().and_then(|status| status.state);
-        (&info.id, info.harness.as_deref(), state)
+    running.map(|info| Agent {
+        id: info.id.clone(),
+        harness: info.harness.clone(),
+        state: info.status.as_ref().and_then(|status| status.state),
+        turns: info.status.as_ref().map_or(0, |status| status.status.completion_gen),
+        session: info.session,
     })
 }
 
@@ -119,9 +150,8 @@ impl HarnessVersions {
         }
         self.asking = true;
         self.unpublished = false;
-        self.seen = running(terminals)
-            .map(|(id, harness, state)| (id.clone(), harness.map(str::to_owned), state))
-            .collect();
+        self.moved = false;
+        self.seen = running(terminals).collect();
         true
     }
 
@@ -286,48 +316,41 @@ impl HarnessVersions {
     /// Whether the versions are to be asked for again: what is published became void, or an agent started or ended since,
     /// going by the `terminals` there now: one that shows a harness, or one the answer names. Compared with what was seen
     /// then and never with the answer: the core also knows agents typed into a shell that no terminal's record shows, which
-    /// would then look gone for ever. An agent the core could not bring back is asked about again when it first tells what it
-    /// does and when a turn of it ends: its session may be there now.
+    /// would then look gone for ever. An agent the core could not bring back is asked about again when its session may be there
+    /// ([`HarnessVersions::follow`]).
     pub fn outdated(&self, terminals: &[TerminalInfo]) -> bool {
         let Some(answer) = &self.answer else {
             return self.unpublished;
         };
-        let named = |id: &TerminalId| {
+        let counts = |agent: &Agent| {
             let mut named = answer.harnesses.iter().flat_map(|row| &row.running);
-            named.find(|at| at.terminal == *id)
+            agent.harness.is_some() || named.any(|at| at.terminal == agent.id)
         };
-        let seen = || {
-            self.seen
-                .iter()
-                .map(|(id, harness, state)| (id, harness.as_deref(), *state))
-        };
-        let new = |(id, harness, state): Agent<'_>| match seen().find(|then| then.0 == id && then.1 == harness) {
-            None => harness.is_some() || named(id).is_some(),
-            Some((.., then)) => {
-                let news = state != then && (then.is_none() || matches!(state, Some(State::Idle | State::Done)));
-                news && named(id).is_some_and(|at| !at.returns)
-            }
-        };
-        let gone = |(id, harness, _): Agent<'_>| {
-            let counts = harness.is_some() || named(id).is_some();
-            counts && !running(terminals).any(|now| now.0 == id && now.1 == harness)
-        };
-        self.unpublished || running(terminals).any(new) || seen().any(gone)
+        let new = |now: Agent| counts(&now) && !self.seen.iter().any(|then| then.is(&now));
+        let gone = |then: &Agent| counts(then) && !running(terminals).any(|now| now.is(then));
+        self.unpublished || self.moved || running(terminals).any(new) || self.seen.iter().any(gone)
     }
 
-    /// Which of the agents the last answer names work or are blocked, going by `terminals` now; whether that changed.
+    /// Takes in what the agents tell in `terminals` now: which of those the last answer names work or are blocked (whether
+    /// that changed), and whether one it could not bring back may return now.
     pub fn follow(&mut self, terminals: &[TerminalInfo]) -> bool {
         let mut changed = false;
-        let rows = self.answer.iter_mut().flat_map(|answer| &mut answer.harnesses);
-        for at in rows.flat_map(|row| &mut row.running) {
-            let state = running(terminals)
-                .find(|now| *now.0 == at.terminal)
-                .and_then(|now| now.2);
-            let busy = match state {
-                Some(state) => matches!(state, State::Working | State::Blocked),
-                None => at.busy,
-            };
-            changed |= std::mem::replace(&mut at.busy, busy) != busy;
+        for now in running(terminals) {
+            let rows = self.answer.iter_mut().flat_map(|answer| &mut answer.harnesses);
+            // What an answer on its way says of it is not known.
+            let mut returns = !self.asking;
+            for at in rows.flat_map(|row| &mut row.running).filter(|at| at.terminal == now.id) {
+                returns &= at.returns;
+                let busy = match now.state {
+                    Some(state) => matches!(state, State::Working | State::Blocked),
+                    None => at.busy,
+                };
+                changed |= std::mem::replace(&mut at.busy, busy) != busy;
+            }
+            if let Some(then) = self.seen.iter_mut().find(|then| then.is(&now)) {
+                self.moved |= !returns && now.may_return_since(then);
+                *then = now;
+            }
         }
         changed
     }
@@ -383,6 +406,13 @@ impl HarnessVersions {
             ..Shown::default()
         };
         if progress.is_some() {
+            if self.sessions.updates(&row.harness) {
+                shown.notes.push(Note {
+                    text: session_updates::COME_BACK.to_owned(),
+                    alert: false,
+                    detail: String::new(),
+                });
+            }
             return shown;
         }
         let mut note = |text: String, alert| {
@@ -405,7 +435,9 @@ impl HarnessVersions {
                     note(sentence(&manual.reason), false);
                     shown.command.clone_from(&manual.command);
                 }
-                None if !row.running.is_empty() => note(runs_in(&row.running), false),
+                None if row.running.iter().any(|at| !at.returns) => {
+                    note(session_updates::stands_in_the_way(&row.running), false)
+                }
                 None => {}
             }
         }
@@ -459,13 +491,6 @@ pub fn titles<'a>(at: impl ExactSizeIterator<Item = &'a RunningIn>) -> String {
         (_, 0) => named.join(""),
         _ => format!("{} and {more} more", named.join(", ")),
     }
-}
-
-/// Why there is no Update while agents run in `at`.
-fn runs_in(at: &[RunningIn]) -> String {
-    let names = titles(at.iter());
-    let them = if at.len() == 1 { "it" } else { "them" };
-    format!("Runs in {names}. Quit {them} there to update.")
 }
 
 #[cfg(test)]

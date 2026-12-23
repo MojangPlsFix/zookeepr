@@ -695,12 +695,9 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
             return result(request, shared.git.branches(shared, &params));
         }
     };
-    // Metadata changes are debounced: the timer publishes them.
-    let pending = model.writer().wait_ms();
     if let Ok((_, events)) = &outcome {
         shared.projects.publish(events);
     }
-    shared.projects.arm_flush(pending);
     drop(guard);
     if !hidden_closed.is_empty() {
         shared.terminals.discard(&hidden_closed, ExitWait::real(CLOSE_WAIT));

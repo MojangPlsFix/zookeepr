@@ -49,6 +49,7 @@ use crate::{
         frame_rate::FrameRate,
         input_hold::{HeldInput, InputHold},
         keymap::Keymap,
+        links::Placed,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
         scroll_step::ScrollStep,
         terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
@@ -130,7 +131,7 @@ pub struct TerminalView {
     pointer: Option<links::Pointer>,
     /// A press with Ctrl on a link: the link as the screen showed it, or `None` when the click opens nothing (the screen
     /// did not show it yet, or a double click goes on).
-    link_press: Option<Option<links::Shown>>,
+    link_press: Option<Option<Placed>>,
     /// The open find line, and how many of the top rows it covers.
     find: Option<find::FindLine>,
     find_covers: u64,
@@ -716,7 +717,6 @@ impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let focus = self.focus.clone();
-        self.refresh_link(cx);
         self.refresh_find(cx);
         let screen = div()
             .id("term.view")
@@ -762,6 +762,6 @@ impl Render for TerminalView {
             .size_full()
             .child(screen)
             .children(self.find_line(window, cx))
-            .children(self.link_tip())
+            .children(self.link_tip(cx))
     }
 }

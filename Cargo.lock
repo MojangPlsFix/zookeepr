@@ -1928,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "ghostty-vt-sys"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 
 [[package]]
 name = "gif"
@@ -7454,7 +7454,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "clap",
  "getrandom 0.4.4",
@@ -7482,7 +7482,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr-app"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "embed-resource",
  "futures",
@@ -7516,7 +7516,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr-proto"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "proptest",
  "serde",
@@ -7525,7 +7525,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr-testkit"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "rustix",
  "serde_json",
@@ -7541,7 +7541,7 @@ dependencies = [
 
 [[package]]
 name = "zookeepr-vt"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "ghostty-vt-sys",
 ]
