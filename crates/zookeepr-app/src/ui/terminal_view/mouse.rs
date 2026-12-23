@@ -13,6 +13,7 @@ use zookeepr_vt::input::{Key as VtKey, KeyEvent, MouseAction, MouseButton, Mouse
 use zookeepr_vt::text::{Pos, Scroll};
 
 use super::{TerminalEvent, TerminalView, button, mods, report};
+use crate::ui::press;
 use crate::vm::metrics::WHEEL_LINES_PER_NOTCH;
 use crate::vm::terminal_input::{
     self, ALT_SCREEN, ALTERNATE_SCROLL, Button, Drag, MOUSE_TRACKING, Phase, PressRoute, SelectStep, WheelRoute,
@@ -86,6 +87,8 @@ impl TerminalView {
     }
 
     pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing here moves from under the pointer, and its output goes on.
+        press::end(cx);
         window.focus(&self.focus, cx);
         let Some(b) = button(event.button) else { return };
         if b == Button::Left && self.press_link(event.position, event.modifiers, event.click_count) {

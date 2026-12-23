@@ -19,7 +19,9 @@ pub fn follow_distros(root: &Entity<RootView>, cx: &mut App) {
     let root = root.downgrade();
     cx.spawn(async move |cx| {
         loop {
-            for now in readings.next().await {
+            let read = readings.next().await;
+            crate::ui::press::released(cx).await;
+            for now in read {
                 if root.update(cx, |root, cx| root.distros_registered(now, cx)).is_err() {
                     return;
                 }

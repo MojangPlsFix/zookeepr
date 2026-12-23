@@ -73,6 +73,7 @@ impl RootView {
                 let wait = Duration::from_millis(at.saturating_sub(now));
                 cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor().timer(wait).await;
+                    crate::ui::press::released(cx).await;
                     // The window may be gone: another one asks when it opens.
                     let _ = this.update_in(cx, |this, window, cx| this.open_waiting(window, cx));
                 })

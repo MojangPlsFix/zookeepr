@@ -35,6 +35,7 @@ impl Errors {
         let watch = cx.spawn(async move |this, cx| {
             loop {
                 changed.next().await;
+                crate::ui::press::released(cx).await;
                 if this.update(cx, |root, cx| root.read_app_errors(cx)).is_err() {
                     return;
                 }

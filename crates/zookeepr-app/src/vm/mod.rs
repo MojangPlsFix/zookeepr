@@ -37,6 +37,7 @@ pub mod new_worktree;
 pub mod palette;
 pub mod panel;
 pub mod paste;
+pub mod press;
 pub mod projects;
 pub mod rail;
 pub mod remove;

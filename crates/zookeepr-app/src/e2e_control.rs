@@ -32,9 +32,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, IntoElement, KeyUpEvent, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput, Point, Render, Window, WindowOptions,
-    px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, IntoElement, KeyUpEvent, Keystroke,
+    OperatingSystem, PlatformInput, Render, Window, WindowOptions, px, size,
 };
 use serde_json::{Value, json};
 
@@ -43,15 +42,14 @@ use crate::conn::instance::{self, Instance};
 use crate::tray_sys::TrayEvent;
 use crate::ui::fonts;
 use crate::ui::root::{RootView, Toasts};
-use crate::ui::test_ids::{UiIdRecord, UiIds};
+use crate::ui::test_ids::UiIdRecord;
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::ui::window::{self, AppConfig};
 use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::e2e_control::{
     Backend, KEYBOARD_LAYOUT, Layout, MirrorFacts, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp,
-    centre, event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry,
-    test_envs,
+    event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry, test_envs,
 };
 use crate::vm::tray::TITLE;
 use crate::vm::tray::menu::{Kind, Row};
@@ -457,45 +455,11 @@ impl Driver {
             Request::Type { text } => self.type_text(&text),
             Request::Click { ui_id } => {
                 let window = self.need_window()?;
-                let position = self.point(window, &ui_id)?;
-                self.mouse(
-                    window,
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        ..Default::default()
-                    }),
-                )?;
-                self.mouse(
-                    window,
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        button: MouseButton::Left,
-                        position,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                )?;
-                self.mouse(
-                    window,
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                )?;
-                Ok(Value::Null)
+                self.click(window, &ui_id)
             }
             Request::Hover { ui_id } => {
                 let window = self.need_window()?;
-                let position = self.point(window, &ui_id)?;
-                self.mouse(
-                    window,
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        ..Default::default()
-                    }),
-                )?;
-                Ok(Value::Null)
+                self.hover(window, &ui_id)
             }
             Request::Action { action } => {
                 let window = self.need_window()?;
@@ -730,13 +694,7 @@ impl Driver {
     }
 
     fn draw(&mut self, window: AnyWindowHandle) {
-        let drawn = self.cx.update_window(window, |_, window, cx| {
-            UiIds::clear(cx);
-            window.refresh();
-            window.draw(cx).clear(cx);
-            UiIds::take(cx)
-        });
-        if let Ok(ids) = drawn {
+        if let Some(ids) = pointer::drawn(&mut self.cx, window) {
             self.ids = ids;
             self.undrawn = false;
         }
@@ -752,29 +710,6 @@ impl Driver {
             })
             .map_err(|e| format!("dispatch: {e:#}"))
     }
-
-    fn mouse(&mut self, window: AnyWindowHandle, event: PlatformInput) -> Result<(), String> {
-        self.cx
-            .update_window(window, |_, window, cx| {
-                window.dispatch_event(event, cx);
-            })
-            .map_err(|e| format!("dispatch: {e:#}"))?;
-        self.pump();
-        Ok(())
-    }
-
-    /// The centre of the first visible `ui_id` of a fresh frame.
-    fn point(&mut self, window: AnyWindowHandle, ui_id: &str) -> Result<Point<gpui::Pixels>, String> {
-        self.draw(window);
-        self.settle();
-        let record = self
-            .ids
-            .iter()
-            .find(|r| r.visible && r.id.as_ref() == ui_id)
-            .ok_or_else(|| format!("no visible ui_id {ui_id:?}"))?;
-        let (x, y) = centre(rect(record));
-        Ok(Point { x: px(x), y: px(y) })
-    }
 }
 
 /// The tray icon.
@@ -783,6 +718,10 @@ mod icon;
 /// The `query` snapshot.
 #[path = "e2e_control/query.rs"]
 mod query;
+
+/// Clicks and hovers.
+#[path = "e2e_control/pointer.rs"]
+mod pointer;
 
 /// The keyboard layout hook and `press` (E2E-34).
 #[path = "e2e_control/keyboard.rs"]
