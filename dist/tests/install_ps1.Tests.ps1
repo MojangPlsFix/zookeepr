@@ -209,6 +209,7 @@ class Stub {
         function New-Update([string]$Name, $Release) {
             $dir = Join-Path $ctx.Sb.Root $Name
             New-Item -ItemType Directory $dir | Out-Null
+            New-Item -ItemType File (Join-Path $dir '.zookeepr-update') | Out-Null
             $zip = 'zookeepr-0.0.2-windows-x86_64.zip'
             Copy-Item $Release.Zip (Join-Path $dir $zip)
             (Get-Content $Release.Sums -Raw).Replace('0.0.1', '0.0.2') | Set-Content (Join-Path $dir 'SHA256SUMS') -Encoding ASCII
@@ -332,9 +333,12 @@ class Stub {
             # A folder install.ps1 did not make is not updated.
             Remove-Item (Join-Path $sb.Install 'install-options.json')
             $dir = New-Update 'foreign' $r1
+            Remove-Item (Join-Path $dir '.zookeepr-update')
             $r = Invoke-Installer @('-Update', $dir, '-InstallDir', $sb.Install)
             Assert-True ($r.Code -ne 0 -and (Get-Version) -eq 'v2') "updated a folder of someone else: $($r.Out)"
             Assert-True ((Get-Content (Join-Path $dir 'error.txt') -Raw) -match 'not installed by') 'the reason was not reported'
+            # Nor does the app take the folder for its own, which it would empty.
+            Assert-True (-not (Test-Path (Join-Path $dir '.zookeepr-update'))) 'a folder of the user was marked'
         }
     }
 

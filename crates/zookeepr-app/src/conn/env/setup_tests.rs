@@ -20,7 +20,15 @@ fn refused(id: u64, message: &str) -> Item {
 #[track_caller]
 fn ended(updates: Vec<Update>) -> (SetupCall, Result<SetupStatus, String>) {
     match <[Update; 1]>::try_from(updates) {
-        Ok([Update::Setup { call, result }]) => (call, result),
+        Ok(
+            [
+                Update::Setup {
+                    call,
+                    result,
+                    void: false,
+                },
+            ],
+        ) => (call, result),
         other => panic!("{other:?}"),
     }
 }
@@ -146,6 +154,58 @@ fn a_changed_hook_setting_reads_the_setup_again() {
     assert_eq!(pushed(&mut c, &settings), ["core.settings", "setup.status"]);
 }
 
+/// AC-PANEL-48: what was told under another `harness_hooks` is over the moment it changes, and an answer still on its way
+/// tells only that its call ended; what is asked after the change counts.
+#[test]
+fn a_changed_hook_setting_voids_what_was_told_and_what_is_on_its_way() {
+    let (mut c, rx, link) = live();
+    c.welcome.as_mut().unwrap().features.push(SETUP_STATUS.to_owned());
+    let asks = |c: &mut EnvConn, call: SetupCall| {
+        assert!(c.request_setup(call));
+        last_request(&rx).id
+    };
+    let told = |updates: Vec<Update>| match <[Update; 1]>::try_from(updates) {
+        Ok([Update::Setup { call, void, .. }]) => (call, void),
+        other => panic!("{other:?}"),
+    };
+    let read = asks(&mut c, SetupCall::Status);
+    c.on_item(link, ok(read, pi(true)), 5);
+    let mut settings = Settings::default();
+    settings.agents.check_updates = false;
+    assert!(!c.push_settings(settings.clone()));
+    assert!(matches!(c.setup(), Known::Status(_)), "another setting");
+
+    let read = asks(&mut c, SetupCall::Status);
+    let install = asks(&mut c, SetupCall::Install(None));
+    settings.resume.harness_hooks = false;
+    assert!(c.push_settings(settings));
+    let again = last_request(&rx);
+    assert_eq!(again.m, "setup.status");
+    assert_eq!(c.setup(), Known::Nothing);
+    assert_eq!(told(c.on_item(link, ok(read, pi(true)), 6)), (SetupCall::Status, true));
+    let ended = c.on_item(link, refused(install, "disk full"), 6);
+    assert_eq!(told(ended), (SetupCall::Install(None), true));
+    assert_eq!(c.setup(), Known::Nothing);
+    assert_eq!(
+        told(c.on_item(link, ok(again.id, pi(true)), 7)),
+        (SetupCall::Status, false)
+    );
+    assert!(matches!(c.setup(), Known::Status(_)));
+}
+
+/// AC-PANEL-52: the skill alone does not depend on the hooks, so nothing an alpha 2 core tells is void.
+#[test]
+fn a_changed_hook_setting_leaves_an_alpha_2_core_alone() {
+    let (mut c, rx, link) = live();
+    assert!(c.request_setup(SetupCall::Status));
+    let read = last_request(&rx).id;
+    let mut settings = Settings::default();
+    settings.resume.harness_hooks = false;
+    assert!(!c.push_settings(settings));
+    let (call, _) = ended(c.on_item(link, ok(read, json!({"targets": []})), 5));
+    assert_eq!(call, SetupCall::Status);
+}
+
 /// AC-PANEL-52
 #[test]
 fn an_alpha_2_core_is_asked_for_its_skill_alone() {
@@ -198,6 +258,7 @@ fn a_lost_link_ends_what_it_was_asked_and_forgets_what_it_told() {
     let lost = Update::Setup {
         call: SetupCall::Install(None),
         result: Err("the connection ended".into()),
+        void: false,
     };
     assert!(updates.contains(&lost), "{updates:?}");
     assert_eq!(c.setup(), Known::Nothing);

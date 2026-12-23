@@ -528,6 +528,35 @@ fn a_rows_other_action_waits_for_its_update() {
 }
 
 /// Its updater took the program away and failed: the core lists the harness no more, and the page says why all the same.
+/// AC-PANEL-35: the rows of a void status offer nothing until the next one, also one whose action is under way, and keep
+/// the focus.
+#[test]
+fn a_void_status_offers_nothing_until_the_next_one() {
+    let row = |key: &str| Stop::Row {
+        env: "native".into(),
+        key: key.into(),
+    };
+    let action = |key: &str| Stop::Action {
+        env: "native".into(),
+        key: key.into(),
+    };
+    let mut page = fixture_page();
+    assert!(page.focus_on(&action("codex")));
+    assert!(page.activate_focused().is_some());
+    page.void("native");
+    assert_eq!(page.focused(), Some(row("codex")));
+    for key in ["claude", "codex"] {
+        assert_eq!(page.activate(&action(key)), None, "{key}");
+    }
+    assert!(page.offers_all(), "Ubuntu's status holds");
+    page.void("wsl:Ubuntu");
+    assert!(!page.offers_all());
+    let next = status(&[("claude", Installed, REMOVE), ("codex", NotInstalled, INSTALL)]);
+    answered(&mut page, "native", &next);
+    assert_eq!(page.focused(), Some(action("codex")));
+    assert!(page.activate_focused().is_some());
+}
+
 #[test]
 fn a_failed_update_is_told_of_a_harness_that_is_gone() {
     let mut store = both();

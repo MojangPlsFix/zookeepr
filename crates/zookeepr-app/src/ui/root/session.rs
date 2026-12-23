@@ -211,17 +211,6 @@ impl RootView {
         }
     }
 
-    /// After a config reload: `core.settings` from `config` once to every connected core; the others get it
-    /// with their next connect (AC-PROTO-41, AC-PROTO-46).
-    pub fn push_settings(&mut self, config: &AppConfig) {
-        let Some(s) = self.session.as_mut() else { return };
-        for conn in &mut s.envs {
-            if let Some(settings) = config.settings_for(&conn.spec.id) {
-                conn.push_settings(settings);
-            }
-        }
-    }
-
     fn start_session(
         &mut self,
         envs: Vec<EnvSpec>,
@@ -616,7 +605,7 @@ impl RootView {
                     self.ask_refused_close(&id, window, cx);
                 }
             }
-            Update::Setup { call, result } => self.setup_answered(env, &call, &result, cx),
+            Update::Setup { call, result, void } => self.setup_answered(env, &call, &result, void, cx),
             Update::Refused(notice) => {
                 if selected {
                     self.notice = Some(notice);

@@ -105,6 +105,7 @@ impl EnvConn {
                 Pending::Setup(call) => Some(Update::Setup {
                     call: call.clone(),
                     result: Err(LINK_ENDED.to_owned()),
+                    void: false,
                 }),
                 _ => None,
             })
@@ -184,7 +185,7 @@ impl EnvConn {
                 }
                 (Some(pending), reply) => {
                     self.ops.retain(|_, id| *id != response.id);
-                    self.on_reply(pending, reply)
+                    self.on_reply(response.id, pending, reply)
                 }
                 (None, Reply::Err(err)) if response.id >= TAB_UPDATE_IDS => {
                     log_refusal(&Pending::Fire(TERMINAL_UPDATE), &err);
@@ -217,7 +218,8 @@ impl EnvConn {
         vec![Update::Phase]
     }
 
-    fn on_reply(&mut self, pending: Pending, reply: Reply) -> Vec<Update> {
+    /// The answer `reply` to request `id`.
+    fn on_reply(&mut self, id: u64, pending: Pending, reply: Reply) -> Vec<Update> {
         let value = match reply {
             Reply::Ok(value) => value,
             Reply::Op(_) => return Vec::new(),
@@ -280,7 +282,7 @@ impl EnvConn {
                         message: err.message,
                     }],
                     Pending::Harness(call) => self.harness_answer(call, Err(err.message)),
-                    Pending::Setup(call) => self.setup_answered(call, Err(err.message)),
+                    Pending::Setup(call) => self.setup_answered(id, call, Err(err.message)),
                     Pending::PutFile { terminal } => vec![Update::FilePut {
                         terminal,
                         result: Err(err.message),
@@ -496,7 +498,7 @@ impl EnvConn {
                 }],
             },
             Pending::Harness(call) => self.harness_answer(call, Ok(value)),
-            Pending::Setup(call) => self.setup_answered(call, Ok(value)),
+            Pending::Setup(call) => self.setup_answered(id, call, Ok(value)),
             Pending::Errors => {
                 let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
                 vec![Update::Errors(errors)]
@@ -517,7 +519,7 @@ impl EnvConn {
             zookeepr_proto::msg::OpOutcome::Ok(value) => Reply::Ok(value),
             zookeepr_proto::msg::OpOutcome::Err(err) => Reply::Err(err),
         };
-        self.on_reply(pending, reply)
+        self.on_reply(id, pending, reply)
     }
 
     /// Lists `info`; whether it is a terminal that was not running and now is, under the same id (a retried or

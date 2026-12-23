@@ -3,31 +3,40 @@
 //! What is offered and how the summary reads is decided in `vm/setup.rs`.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use zookeepr_proto::setup::SetupStatus;
 
 use super::{RootView, Session, bar, bar_action};
+use crate::conn::env::EnvConn;
 use crate::ui::{tabs, test_ids::ui_id, theme};
 use crate::vm::close;
-use crate::vm::rail::NATIVE_ID;
+use crate::vm::rail::{EnvState, NATIVE_ID};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::setup::{self, Env, Known, Offer, Plan, RUNNING, Reply, Run, SetupCall};
+
+/// The state of an environment for what is asked of its core: a connected one that is being restarted into this app's
+/// build takes no request yet, so it is starting.
+pub(super) fn serving(rail: EnvState, conn: Option<&EnvConn>) -> EnvState {
+    match rail {
+        EnvState::Connected if conn.is_some_and(|conn| !conn.admits()) => EnvState::Starting,
+        state => state,
+    }
+}
 
 /// The rail's environments with what each core told of its setup.
 fn envs_of<'a>(s: &'a Session, cx: &gpui::App) -> Vec<Env<'a>> {
     let rail = &s.rail.read(cx).model().envs;
     rail.iter()
-        .map(|env| Env {
-            id: env.id.clone(),
-            name: env.name.clone(),
-            state: env.state,
-            known: s
-                .envs
-                .iter()
-                .find(|conn| conn.spec.id == env.id)
-                .map_or(Known::Nothing, |conn| conn.setup()),
+        .map(|env| {
+            let conn = s.envs.iter().find(|conn| conn.spec.id == env.id);
+            Env {
+                id: env.id.clone(),
+                name: env.name.clone(),
+                state: serving(env.state, conn),
+                known: conn.map_or(Known::Nothing, EnvConn::setup),
+            }
         })
         .collect()
 }
@@ -46,27 +55,59 @@ impl RootView {
         conn.is_some_and(|conn| conn.request_setup(call))
     }
 
-    /// Environment `env` connected: what is set up there is read, window or not. An older core has nothing to offer.
+    /// Environment `env` connected: what is set up there is read, window or not.
     pub(super) fn read_setup(&mut self, env: usize) {
-        if let Some(conn) = self.session.as_mut().map(|s| &mut s.envs[env])
-            && conn.sets_up()
-        {
-            conn.request_setup(SetupCall::Status);
+        if let Some(s) = self.session.as_mut() {
+            s.envs[env].read_setup();
         }
     }
 
-    /// `call` of environment `env` ended: the page and a running "Set up all" follow.
+    /// `harness_hooks` changed: what the page shows and the question offers was so before it. Both come back with what
+    /// the cores tell now.
+    pub(super) fn void_setup(&mut self, cx: &mut Context<Self>) {
+        if let (Some(view), Some(s)) = (self.skills.clone(), &self.session) {
+            let void = s.envs.iter().filter(|conn| conn.setup() == Known::Nothing);
+            view.update(cx, |view, cx| {
+                view.update_page(cx, |page| void.for_each(|conn| page.void(&conn.spec.id)))
+            });
+        }
+        if let Some(window) = self.window.filter(|_| self.asks_setup(cx)) {
+            let root = cx.weak_entity();
+            // Before any key or click that follows.
+            cx.defer(move |cx| {
+                // The window may be gone, and the question with it.
+                let _ = cx.update_window(window, |_, window, cx| {
+                    root.update(cx, |root, cx| root.withdraw_question(window, cx))
+                });
+            });
+        }
+        cx.notify();
+    }
+
+    /// The open question closes without an answer.
+    fn withdraw_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asks_setup(cx) {
+            self.close_dialog(cx);
+            self.restore_invoker(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// `call` of environment `env` ended: a running "Set up all" follows, and the page unless what is told is `void`.
     pub(super) fn setup_answered(
         &mut self,
         env: usize,
         call: &SetupCall,
         result: &Result<SetupStatus, String>,
+        void: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(id) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
             return;
         };
-        self.page_answered(env, call, result, cx);
+        if !void {
+            self.page_answered(env, call, result, cx);
+        }
         let answer = result.as_ref().map_err(String::as_str);
         if let Some(run) = &mut self.setup_run
             && run.answered(&id, call, answer)
@@ -94,23 +135,24 @@ impl RootView {
     }
 
     /// Asks the question when it is due: once connected cores have told, with a window, and with nothing else open. An
-    /// open one says what `Set up all` writes by now (`harness_hooks` may have changed), and starts over when that is
-    /// something else.
+    /// open one is withdrawn when something else is offered by now (an environment that was answered for joined): what
+    /// is offered then comes by itself.
     fn ask_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let asked = self.dialog.clone().filter(|_| self.asks_setup(cx));
-        if self.setup_run.is_some() || (asked.is_none() && self.covered()) {
+        let asked = self.asks_setup(cx);
+        if !asked && (self.setup_run.is_some() || self.covered()) {
             return;
         }
-        let Some(Offer::Question { hooks }) = setup::offer(&self.setup_envs(cx), NATIVE_ID) else {
-            return;
+        let question = match setup::offer(&self.setup_envs(cx), NATIVE_ID) {
+            None => return,
+            Some(Offer::Question { hooks }) => Some(setup::question(hooks)),
+            Some(Offer::Bar(_)) => None,
         };
-        let question = setup::question(hooks);
-        match asked {
-            None => self.open_dialog(question, window, cx),
-            Some(view) if *view.read(cx).dialog() != question => {
-                view.update(cx, |view, cx| view.ask_anew(question, cx));
+        if asked {
+            if self.dialog(cx) != question.as_ref() {
+                self.withdraw_question(window, cx);
             }
-            Some(_) => {}
+        } else if let Some(question) = question {
+            self.open_dialog(question, window, cx);
         }
     }
 

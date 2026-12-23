@@ -22,8 +22,8 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Settings,
-    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
+    APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH,
+    TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::setup::SetupStatus;
@@ -73,6 +73,7 @@ mod kept;
 mod lenient;
 mod projects;
 mod refusal;
+mod settings;
 mod setup;
 mod statuses;
 
@@ -297,10 +298,12 @@ pub enum Update {
         code: ErrorCode,
         message: String,
     },
-    /// `call` ended: what is set up, or why not; also when the link ended before the answer.
+    /// `call` ended: what is set up, or why not; also when the link ended before the answer. `void`: `harness_hooks`
+    /// changed since it was asked, so it tells what the call did but not what is set up now.
     Setup {
         call: SetupCall,
         result: Result<SetupStatus, String>,
+        void: bool,
     },
     /// [`EnvConn::versions`] changed.
     Versions,
@@ -370,6 +373,8 @@ pub struct EnvConn {
     pub versions: HarnessVersions,
     /// What the core told of its agents' setup on this connection; `Err`: it could not.
     setup: Option<Result<SetupStatus, String>>,
+    /// The first request id under the `harness_hooks` of now: an answer about the setup to an older one is void.
+    setup_from: u64,
 }
 
 impl EnvConn {
@@ -404,6 +409,7 @@ impl EnvConn {
             usage: UsageStore::default(),
             versions: HarnessVersions::default(),
             setup: None,
+            setup_from: 0,
         }
     }
 
@@ -582,6 +588,11 @@ impl EnvConn {
         true
     }
 
+    /// Whether the core takes the app's requests: connected, and not being restarted into this app's build.
+    pub fn admits(&self) -> bool {
+        self.state.accepts_input() && self.upgrade.connects()
+    }
+
     /// A request that needs a live connection; false (nothing sent) when there is none.
     fn live_request(&mut self, method: &str, params: Value, pending: Pending) -> bool {
         self.state.accepts_input() && self.request(method, params, pending)
@@ -690,26 +701,6 @@ impl EnvConn {
         }
         self.state.set_update(None);
         self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire(CORE_RESTART))
-    }
-
-    /// `core.settings` with `settings` after a config reload; a core that is not connected gets them when it is.
-    /// What the setup of its agents is made of follows `harness_hooks`, so a changed one reads that again.
-    pub fn push_settings(&mut self, settings: Settings) {
-        let hooks = settings.resume.harness_hooks;
-        let old = self.settings.replace(settings);
-        if self.state.accepts_input() {
-            self.send_settings();
-            if self.sets_up() && old.is_none_or(|old| old.resume.harness_hooks != hooks) {
-                self.request_setup(SetupCall::Status);
-            }
-        }
-    }
-
-    fn send_settings(&mut self) {
-        if let Some(settings) = &self.settings {
-            let params = serde_json::to_value(settings).unwrap_or(Value::Null);
-            self.request(CORE_SETTINGS, params, Pending::Fire(CORE_SETTINGS));
-        }
     }
 
     /// `app.view`, when it differs from the last one on this connection.

@@ -240,12 +240,12 @@ impl RootView {
         self.lists.row = row.map(str::to_owned);
     }
 
-    /// The environment (index) and tab `agent.mark_unread` acts on now: the noted row, else the visible tab, when
-    /// its agent has a seen result and its connected core takes the request.
+    /// The environment (index) and tab `agent.mark_unread` acts on now: the noted row, else the visible tab
+    /// unless a page covers it, when its agent has a seen result and its connected core takes the request.
     pub(super) fn mark_target(&self, cx: &gpui::App) -> Option<(usize, String)> {
         let s = self.session.as_ref()?;
-        let env = s.env().spec.id.as_str();
-        let visible = s.active.as_deref().map(|tab| (env, tab));
+        let visible = self.seen_terminal();
+        let visible = visible.map(|(at, tab)| (s.envs[at].spec.id.as_str(), tab));
         let listed = self.lists.model.read(cx).sessions();
         let found = mark_target(listed, self.lists.row.as_deref(), visible)?;
         let at = s.envs.iter().position(|e| e.spec.id == found.env)?;

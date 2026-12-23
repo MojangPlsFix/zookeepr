@@ -49,7 +49,7 @@ pub const BY_HAND: &str = "zookeepr cannot replace this installation. Update it 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Memory {
-    /// The newer release last found, so that it shows again without asking.
+    /// The newer release last found, so that it shows again without asking; once it runs, until there is a newer one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offer: Option<Release>,
     /// The newest version a notification was raised for.
@@ -220,7 +220,10 @@ impl Updates {
         if self.busy() {
             return None;
         }
-        self.memory.offer = answer.newer;
+        // The running version's own release stays: should an installer put the version before it back, that one has
+        // something to say why about.
+        let own = self.memory.offer.take().filter(|offer| offer.version == self.running);
+        self.memory.offer = answer.newer.or(own);
         let version = self.offer()?.version.clone();
         if self.memory.notified.as_ref().is_some_and(|told| *told >= version) {
             return None;
@@ -310,14 +313,6 @@ impl Updates {
 
     fn settle(&mut self) {
         self.memory.seen = Some(self.running.clone());
-        if self
-            .memory
-            .offer
-            .as_ref()
-            .is_some_and(|offer| offer.version <= self.running)
-        {
-            self.memory.offer = None;
-        }
     }
 }
 

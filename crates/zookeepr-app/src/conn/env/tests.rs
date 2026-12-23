@@ -4,7 +4,7 @@ use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::frame::{Decoder, Frame, Kind, Origin, Payload};
 use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence};
 use zookeepr_proto::msg::{
-    ClientMsg, DISPLAY_SET, DaemonMsg, Event, EventBody, RecordKind, Reply, Response, decode_client_msg,
+    CORE_SETTINGS, ClientMsg, DISPLAY_SET, DaemonMsg, Event, EventBody, RecordKind, Reply, Response, decode_client_msg,
 };
 
 use super::*;

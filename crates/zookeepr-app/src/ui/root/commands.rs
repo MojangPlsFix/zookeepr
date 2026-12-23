@@ -92,7 +92,7 @@ impl RootView {
             },
             CONFIG_RELOAD => {
                 if AppConfig::reload(cx, Trigger::Action) {
-                    self.push_settings(AppConfig::get(cx));
+                    self.push_settings(cx);
                 }
             }
             SIDEBAR_TOGGLE => self.toggle_panel(cx),
