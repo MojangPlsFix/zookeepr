@@ -162,6 +162,48 @@ Server 2025, with pwsh 7 and with a bare client.
   - use `STARTF_USESTDHANDLES` with null handles;
   - wire `WRITE_PTY` before the first read, because of the startup DA1.
 
+## 1.24 against 1.25 (2026-12-23)
+
+The pin moved to **1.25.261221001** (release asset of Windows Terminal `v1.25.3551.0`): nupkg
+`96fed34fb8bc8b48eca8b092ca5a11ea39235938ad92827490a108877dcff237`, `conpty.dll` 1.25.2612.21001
+`e8df1f6736d612ce87e98f297df525886cd2e084c63957fef9788c514e3b4eed`, `x64\OpenConsole.exe`
+`2e5cc8d417a065b55815b5ad8e9ade134a7fe6f964025f4ca7a81f32fd67d952`. AC-PTY-01 and AC-PTY-02: **PASS**
+(`conpty_passthrough`, `int_pty_windows`). The inbox result is unchanged.
+
+Windows 11 Pro 10.0.26300, Ryzen 7 9800X3D, the same binaries with only `conpty\` exchanged. Other builds ran on the machine,
+so compare the columns, not the absolute numbers. The first five rows come from a bare host that alternates the versions, the
+others from `just perf`, 1.25 and then 1.24.
+
+| Measure | 1.24.260710001 | 1.25.261221001 |
+|---|---|---|
+| Start to the first output of `cmd`, p50 / p95 (n = 60) | 27.8 / 33.6 ms | 27.5 / 36.0 ms |
+| Key to echo in `cmd`, p50 / p95 (n = 330) | 0.08 / 0.29 ms | 0.08 / 0.43 ms |
+| Console host, private memory: idle / after 12 MB of output | 2.40 / 2.54 MB | 2.38 / 2.50 MB |
+| Console host, CPU time for 100 MB, median of 5 | 1.83 s | 1.61 s |
+| pwsh, 3000 lines with an OSC 7501 each, median of 4 | 0.72 s | 0.91 s (one CPR per line) |
+| `cat` 100 MB: core / bare host | 38 / 35 MB/s | 34 / 37 MB/s |
+| Attach paint, full scrollback, p95 | 14.0 ms | 12.7 ms |
+| Core memory, 0 / 1 / 4 terminals | 1.8 / 10.5 / 37.2 MB | 1.8 / 10.7 / 37.1 MB |
+| Idle wakeups of the core and the bridge | 0 | 0 |
+| Size of the two files | 1.18 MB | 1.21 MB |
+| `test-int` pty, INT-16, core, job and holder targets | 177 of 177 | 177 of 177 |
+| `just e2e --tier fast`; E2E-13 full | 49 of 49; 6 of 6 | 49 of 49; 6 of 6 |
+
+**Closing while the program still starts.** In both versions a pseudoconsole closed within some 10 ms of the start can leave the
+child running, and Windows then shows "cmd.exe - Application Error 0xc0000142" (its console is gone while its DLLs load) until
+the child ends. One run closed alternately on both versions, so equally often, until its time ran out; it did not record the
+number of attempts. Children left after 5 s, by the delay before the close:
+
+| Delay | 1.24 | 1.25 |
+|---|---|---|
+| 0 ms | 18 | 16 |
+| 4 ms | 11 | 4 |
+| 8 ms | 3 | 1 |
+| 12 ms | 2 | 1 |
+
+So 1.25 is not worse, and perhaps better from 4 ms on; one run on a loaded machine does not prove it. The core ends the terminal's
+job after its grace, which ends such a child too. A probe must set `SetErrorMode(3)` and wait for output before it closes.
+
 ## Reproduce
 
 Push to `spike/s4`, or dispatch `.github/workflows/spike-s4.yml`. It runs `just fetch`, fetches the two newer nupkgs

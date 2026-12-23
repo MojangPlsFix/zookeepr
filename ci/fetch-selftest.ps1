@@ -114,6 +114,7 @@ function ExpectAbsent($case, $root, $paths) {
 try {
     # 2. Cached: no download at all, everything unpacked; a second run with current stamps is a no-op.
     $root = Sandbox -Cache
+    $started = (Get-Date).AddSeconds(-2)
     $msg = RunFetch $root $offline
     if ($null -ne $msg) { Fail "cached: $msg" }
     if ($global:ZkSelftestDownloads.Count -ne 0) { Fail "cached: downloaded $($global:ZkSelftestDownloads -join ', ')" }
@@ -121,6 +122,9 @@ try {
         if (-not (Test-Path (Join-Path $root "third_party\$p"))) { Fail "cached: third_party\$p was not unpacked" }
     }
     if ((Sha256 (Join-Path $root 'third_party\conpty\conpty.dll')) -ne (Pin 'CONPTY_DLL_SHA256')) { Fail 'cached: conpty.dll hash' }
+    foreach ($p in 'conpty\conpty.dll', 'conpty\x64\OpenConsole.exe') {
+        if ((Get-Item (Join-Path $root "third_party\$p")).LastWriteTime -lt $started) { Fail "cached: third_party\$p keeps the nupkg's date, so a build does not see it change" }
+    }
     $msg = RunFetch $root $offline
     if ($null -ne $msg -or $global:ZkSelftestDownloads.Count -ne 0) { Fail "cached rerun: $msg $($global:ZkSelftestDownloads -join ', ')" }
     Ok 'cached third_party\ needs no network (first run and rerun)'

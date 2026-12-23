@@ -44,7 +44,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.24.260710001** (Herdr's tested pin), confirmed by S4: OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". Newer upgrade candidates that also pass the same gate: 1.24.261001001 and 1.25.261109001 (not needed; the pin stays). See `docs/spikes/c-conpty.md`. |
+| D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.25.261221001** (since 2026-12-23, [below](#agent-decision-2026-12-23-conpty-125); before it 1.24.260710001, Herdr's tested pin, confirmed by S4): OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". See `docs/spikes/c-conpty.md`. |
 | D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a cwd prompt for cmd. Existing prompt hooks are preserved. |
 | D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
 | D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off, no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
@@ -105,7 +105,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D48 | **Match Orca, plus a manual reload.** **[user]** Sources: Claude uses the live `rate_limits` from a launch-scoped statusline injected via `--settings`. It chains only a **user-scoped** statusline. If the repo's project or local settings define one, zookeepr doesn't inject (it never runs repo commands, D34), and polling covers that project. plus `GET api.anthropic.com/api/oauth/usage`. Codex uses `GET chatgpt.com/backend-api/wham/usage` with the existing token. We deliberately differ from Orca here: no automatic `codex app-server` fallback, because app-server may refresh tokens, which would break D51. Copilot uses `gh api /copilot_internal/user`, falling back to Copilot CLI's `copilot-user-cache.json`. |
 | D49 | Usage runs in **each environment's daemon**, which reads that environment's credentials locally, so no UNC paths are used. Only token-free readings reach the app. The app shows the selected environment's accounts. |
 | D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22). |
-| D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the ring provider. |
+| D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the aws-lc-rs provider (since 2026-12-23, [below](#agent-decision-2026-12-23-tls-on-aws-lc)); before it ring. |
 
 ## Persistence and paths
 
@@ -1553,3 +1553,49 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
 - **Sharp at every scale** (agent, 2026-12-23): the Windows tray thread is per-monitor DPI aware, so the system draws the menu
   at the taskbar's scale, and the icon is the shipped raster of that size (16, 20, 24 or 32 px; one in between is shrunk from
   the next larger). Before, it was the 16 px mark stretched.
+
+## Agent decision (2026-12-23): ConPTY 1.25
+
+(user, 2026-12-23: newer versions of the libraries; the rest agent, 2026-12-23. Amends D20.)
+
+- **1.25.261221001 of Windows Terminal v1.25.3551.0 replaces 1.24.260710001.** 1.25.261218001, three days older and still
+  the newest on nuget.org, is not taken: its Terminal release was withdrawn from the Store for its AVX instructions.
+- **Checked against a second source.** The nupkg has the hash GitHub's release API states, `OpenConsole.exe` is
+  byte-identical to the one in the release's Terminal zip, and both files carry a valid Microsoft signature. The licence texts
+  are the same.
+- **What changes for a terminal**: the console host asks for the cursor's real place after a resize and after a sequence it
+  does not know, so programs using the console API (PowerShell) no longer draw at an old one; the start does not wait for the DA1
+  answer; scrolling through the console API and newlines after LNM are translated correctly; a wide character at a narrow edge no
+  longer hangs the host. Flags stay 0. Kitty keyboard sequences are not translated by the host under ConPTY.
+- **What it costs**: PowerShell waits for one more answer of the core per line that holds an unknown sequence such as OSC 7501
+  (about 0.1 ms). A core that does not answer delays that line by up to 0.5 s.
+- Every native suite passes on both, and start, echo, memory and throughput are the same (`docs/spikes/c-conpty.md`,
+  "1.24 against 1.25").
+- **A new pin reaches an existing Windows build.** `ci/fetch.ps1` kept the dates of the nupkg, older than the last build, so cargo
+  left the previous host beside the binaries and tests ran on it. The unpacked files now get the current date.
+
+## Agent decision (2026-12-23): TLS on aws-lc
+
+(user, 2026-12-23: newer versions of the libraries; the rest agent, 2026-12-23. Amends D51.)
+
+- **`rustls` 0.23.49 with the aws-lc-rs provider and `ureq` 3.6.0** replace 0.23.46 with ring and 3.5.0. rustls deprecated its
+  ring provider for lacking post-quantum key exchange; aws-lc offers X25519MLKEM768 first. ureq also keeps the deadline now
+  while it connects through a proxy.
+- **Unchanged**: the hard-coded hosts, no redirects, the `User-Agent`, the size and time limits, and certificates checked by the
+  platform's verifier. Both shipped binaries reach the hosts of D51 and refuse a self-signed, expired, wrong-name and
+  untrusted-root certificate as before.
+- **aws-lc is built small** (`opt-level = "s"` for `aws-lc-sys` alone, which upstream turns into `OPENSSL_SMALL` without AVX-512).
+  The full build adds 2.27 MB to the Linux core, more than it is worth for a few requests an hour. Development builds use the
+  same setting, so the tests run the code that ships.
+
+  | | ring | aws-lc, full | aws-lc, small |
+  |---|---|---|---|
+  | Linux core (musl) | 10.08 MB | 12.36 MB | 10.83 MB |
+  | Windows core, as packaged | 9.15 MB | not built | 9.58 MB |
+
+- **No new build tool.** The musl core builds through `zig cc` and the Windows one with MSVC on machines without CMake and NASM: the
+  crate compiles with `cc`, and rustls turns on its prebuilt NASM objects, which on Windows keep the AVX-512 code.
+- **AWS-LC's licence ships as its own file**: `cargo-about` puts only templates without the authors into the notices.
+- **What would change this**: a build that needs CMake or NASM after an update, or a core more than about 2 MB larger than with ring.
+- **No other dependency goes.** Without ring the core holds one `getrandom` less. The other duplicates come through GPUI. clap's
+  colours would save 8 KB and eight crates, but they set the headings of `--help` in bold.
