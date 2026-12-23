@@ -219,9 +219,11 @@ fn attachments(f: &Value, env: &str, window_open: bool, out: &mut Vec<String>) {
     }
 }
 
-/// I6: exactly the selected environment's last `app.view` is visible (window open), naming the visible tab.
+/// I6: exactly the selected environment's last `app.view` is visible (window open), naming the visible tab: none
+/// while a page covers it.
 fn app_views(f: &Value, env: &str, window_open: bool, out: &mut Vec<String>) {
-    let visible_tab = f["active"]["id"].as_str().filter(|_| f["active"]["pending"] != true);
+    let seen = f["active"]["pending"] != true && f["covered"] != true;
+    let visible_tab = f["active"]["id"].as_str().filter(|_| seen);
     for e in f["envs"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let view = &e["app_view"];
         if view.is_null() {
@@ -549,6 +551,18 @@ mod tests {
         assert_eq!(
             v,
             ["native's last app.view names tab \"t2\", the window shows Some(\"t1\")"]
+        );
+        let covered = |tab: Value| {
+            broken(|s| {
+                s["facts"]["envs"] = envs(json!(["t1"]), json!([]));
+                s["facts"]["covered"] = json!(true);
+                s["facts"]["envs"][0]["app_view"]["visible_terminal"] = tab;
+            })
+        };
+        assert!(covered(Value::Null).is_empty());
+        assert_eq!(
+            covered(json!("t1")),
+            ["native's last app.view names tab \"t1\", the window shows None"]
         );
         let v = broken(|s| {
             s["window_open"] = json!(false);

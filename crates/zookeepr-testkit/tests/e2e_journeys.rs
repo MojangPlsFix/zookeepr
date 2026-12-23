@@ -59,6 +59,9 @@ mod e2e_32_resume_app;
 #[cfg(target_os = "linux")]
 #[path = "journeys/e2e_36_update.rs"]
 mod e2e_36_update;
+// Agents updated before their sessions come back, and with them open (E2E-37).
+#[path = "journeys/e2e_37_update_first.rs"]
+mod e2e_37_update_first;
 #[path = "journeys/life_steps.rs"]
 mod life_steps;
 
