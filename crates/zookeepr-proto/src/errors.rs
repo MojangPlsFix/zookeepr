@@ -173,10 +173,15 @@ impl ErrorsFile {
         let run = self.run.as_ref()?;
         // Another build took its place: the update or uninstall ended it.
         let ended_with_it = last.session != run.session || last.build != run.build;
-        let told = self.errors.iter().any(|e| e.crash && e.last_ms >= last.since_ms);
+        // What that run said of the one before it is not its own end.
+        let own = |e: &KeptError| e.crash && e.message != UNCLEAN_END && e.last_ms >= last.since_ms;
+        let told = self.errors.iter().any(own);
         (!ended_with_it && !told).then_some(last)
     }
 }
+
+/// What a run tells of the one before it when [`ErrorsFile::begin`] returns that one.
+pub const UNCLEAN_END: &str = "zookeepr-app did not close normally the last time: it crashed or was ended";
 
 /// `errors.list`'s answer and `errors.app`'s params.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

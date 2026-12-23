@@ -425,6 +425,22 @@ fn a_run_that_never_closed_is_told_once() {
     assert!(before.begin(run(20, "1", "s")).is_some(), "an earlier run's crash");
 }
 
+/// AC-ERR-05: crashes one after another are each told, though every run but the first told of the one before it.
+#[test]
+fn every_crash_in_a_row_is_told() {
+    let mut file = ErrorsFile::default();
+    file.begin(run(10, "1", "s"));
+    for at in [20, 30, 40] {
+        assert!(file.begin(run(at, "1", "s")).is_some(), "the crash before {at}");
+        let told = KeptError {
+            crash: true,
+            ..error(UNCLEAN_END, at + 1)
+        };
+        add(&mut file.errors, told);
+    }
+    assert_eq!((file.errors.len(), file.errors[0].count), (1, 3));
+}
+
 fn decoded(url: &str) -> String {
     let mut bytes = Vec::new();
     let mut rest = url.bytes();

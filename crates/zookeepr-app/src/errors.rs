@@ -14,7 +14,9 @@ use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
-use zookeepr_proto::errors::{APP_FILE, ErrorsFile, Keeper, LOCK_FILE, Raw, Recorder, Run, SCHEMA, Scrub, add};
+use zookeepr_proto::errors::{
+    APP_FILE, ErrorsFile, Keeper, LOCK_FILE, Raw, Recorder, Run, SCHEMA, Scrub, UNCLEAN_END, add,
+};
 use zookeepr_proto::layout::Platform;
 use zookeepr_proto::statefile::{Parsed, bak_path, parse};
 
@@ -168,10 +170,7 @@ pub fn begin_run(session: String) {
             session,
         };
         match service.files.change(|file| file.begin(now)) {
-            Ok(Some(_)) => tracing::error!(
-                target: "panic",
-                "zookeepr-app did not close normally the last time: it crashed or was ended"
-            ),
+            Ok(Some(_)) => tracing::error!(target: "panic", "{UNCLEAN_END}"),
             Ok(None) => {}
             Err(why) => tracing::warn!("cannot note the start of the app: {why}"),
         }
