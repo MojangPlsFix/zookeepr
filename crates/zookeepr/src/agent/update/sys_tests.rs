@@ -226,13 +226,13 @@ mod unix {
         left[0].end();
         assert_eq!(running.join().unwrap(), End::Exited(None));
         assert!(!left[0].runs());
-        let after = Service::default();
-        after.open(&env, &file);
-        assert!(after.left().is_empty());
         assert!(
             !std::fs::read_to_string(&file).unwrap().contains("updaters"),
             "forgotten"
         );
+        let after = Service::default();
+        after.open(&env, &file);
+        assert!(after.left().is_empty());
     }
 
     /// What a newer build keeps in the file stays; this one keeps its answers to itself.

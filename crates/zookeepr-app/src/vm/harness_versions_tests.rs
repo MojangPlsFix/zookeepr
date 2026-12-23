@@ -375,8 +375,35 @@ fn a_row_follows_the_update_of_its_sessions() {
         (1, Some("Not updated: It hung."))
     );
     assert_eq!(row.notes.last().unwrap().detail, "last");
+    // Each harness has one end, its last.
+    let codex = round("failed", json!({"harness": "codex", "name": "Codex", "to": "0.179.0"}));
+    assert_eq!(store.sessions_told(&[round("failed", json!({})), codex]), Some(true));
+    let ends = store.ended.iter().map(|end| (end.name.as_str(), end.to.as_deref()));
+    let want = [("Claude Code", Some("2.1.360")), ("Codex", Some("0.179.0"))];
+    assert_eq!(ends.collect::<Vec<_>>(), want);
     store.sessions_told(&[round("waiting", json!({}))]);
     assert_eq!(shown(&store).1, ["Starts in a moment."]);
     store.lost();
     assert!(!shown(&store).0.waits);
+}
+
+/// The word beside the version says what a press does, else how far the update is.
+#[test]
+fn a_row_has_one_word_for_its_update() {
+    let of = |update: bool, sessions, waits, progress| {
+        let shown = Shown {
+            update_to: update.then(|| "1.1".to_owned()),
+            sessions,
+            waits,
+            progress,
+            ..Shown::default()
+        };
+        shown.word()
+    };
+    assert_eq!(of(false, 0, false, None), None);
+    assert_eq!(of(true, 0, false, None), Some(UPDATE));
+    assert_eq!(of(true, 1, false, None), Some(UPDATE_SESSIONS));
+    assert_eq!(of(false, 0, true, None), Some(CANCEL));
+    assert_eq!(of(true, 1, false, Some(Progress::Waiting)), Some(WAITING));
+    assert_eq!(of(false, 0, false, Some(Progress::Running)), Some(UPDATING));
 }

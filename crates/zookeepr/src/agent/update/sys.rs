@@ -250,6 +250,14 @@ pub struct Left {
 }
 
 impl Left {
+    fn of(updater: &Updater) -> Option<Left> {
+        Some(Left {
+            harness: Harness::from_key(&updater.harness)?,
+            process: (updater.pid, updater.start),
+            until_ms: updater.until_ms,
+        })
+    }
+
     pub fn runs(&self) -> bool {
         platform::sys_session_runs(self.process)
     }
@@ -284,17 +292,10 @@ impl Service {
             return Vec::new();
         }
         let boot = platform::sys_boot_facts().id;
-        let mut left = Vec::new();
-        answers.file.updaters.retain(|updater| {
-            let found = Harness::from_key(&updater.harness).map(|harness| Left {
-                harness,
-                process: (updater.pid, updater.start),
-                until_ms: updater.until_ms,
-            });
-            let found = found.filter(|found| updater.boot == boot && found.runs());
-            left.extend(found);
-            found.is_some()
+        answers.file.keep_running(boot.as_deref(), |updater| {
+            Left::of(updater).is_some_and(|left| left.runs())
         });
+        let left = answers.file.updaters.iter().filter_map(Left::of).collect();
         if let Err(err) = answers.save() {
             tracing::warn!(%err, "cannot forget an ended updater");
         }
@@ -304,9 +305,7 @@ impl Service {
     /// The updater of `harness` ended.
     pub fn forget_updater(&self, harness: Harness) {
         let mut answers = lock(&self.answers);
-        let before = answers.file.updaters.len();
-        answers.file.updaters.retain(|updater| updater.harness != harness.key());
-        if answers.file.updaters.len() != before
+        if answers.file.forget(harness.key())
             && let Err(err) = answers.save()
         {
             tracing::warn!(%err, "cannot forget an ended updater");
@@ -318,8 +317,7 @@ impl Service {
         let (pid, start) = pty::sys_pid_start(pid).ok_or("its process cannot be read")?;
         let limit = u64::try_from(update_timeout().as_millis()).unwrap_or(u64::MAX);
         let mut answers = lock(&self.answers);
-        answers.file.updaters.retain(|updater| updater.harness != harness.key());
-        answers.file.updaters.push(Updater {
+        answers.file.note(Updater {
             harness: harness.key().to_owned(),
             pid,
             start,

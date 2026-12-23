@@ -74,6 +74,27 @@ impl Default for VersionsFile {
     }
 }
 
+impl VersionsFile {
+    /// `updater` runs now, the only one of its harness.
+    pub fn note(&mut self, updater: Updater) {
+        self.forget(&updater.harness);
+        self.updaters.push(updater);
+    }
+
+    /// The updater of `harness` ended; whether one was noted.
+    pub fn forget(&mut self, harness: &str) -> bool {
+        let before = self.updaters.len();
+        self.updaters.retain(|updater| updater.harness != harness);
+        self.updaters.len() < before
+    }
+
+    /// Keeps the updaters of the boot `boot` that `runs` finds still there.
+    pub fn keep_running(&mut self, boot: Option<&str>, runs: impl Fn(&Updater) -> bool) {
+        self.updaters
+            .retain(|updater| updater.boot.as_deref() == boot && runs(updater));
+    }
+}
+
 /// The `source` of `published`.
 fn source(published: &Published) -> String {
     match published.field {
@@ -230,5 +251,35 @@ mod tests {
         assert_eq!(outdated(&file), None, "current");
         assert!(file.installed("claude", &LATEST, None));
         assert_eq!(outdated(&file), None, "not zookeepr's to update");
+    }
+
+    /// One updater a harness; after a reboot, or once its process is gone, it is no longer there.
+    #[test]
+    fn the_updaters_noted_are_those_that_run() {
+        let updater = |harness: &str, pid, boot: &str| Updater {
+            harness: harness.to_owned(),
+            pid,
+            start: 7,
+            boot: Some(boot.to_owned()),
+            until_ms: 9,
+        };
+        let mut file = VersionsFile::default();
+        for (harness, pid, boot) in [
+            ("pi", 1, "b"),
+            ("omp", 2, "b"),
+            ("codex", 3, "a"),
+            ("claude", 4, "b"),
+            ("pi", 5, "b"),
+        ] {
+            file.note(updater(harness, pid, boot));
+        }
+        let pids = |file: &VersionsFile| file.updaters.iter().map(|one| one.pid).collect::<Vec<_>>();
+        assert_eq!(pids(&file), [2, 3, 4, 5]);
+        file.keep_running(Some("b"), |one| one.pid != 4);
+        assert_eq!(pids(&file), [2, 5]);
+        assert!(file.forget("omp") && !file.forget("omp"));
+        assert_eq!(pids(&file), [5]);
+        file.keep_running(None, |_| true);
+        assert_eq!(pids(&file), [0; 0]);
     }
 }

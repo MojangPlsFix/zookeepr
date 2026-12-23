@@ -197,6 +197,22 @@ fn the_setting_answers_for_the_user() {
     assert!(rounds.holds(O) && rounds.waits(H).is_some());
 }
 
+/// "Resume everything" answers each question; an update that runs is not one.
+#[test]
+fn resuming_everything_answers_every_question() {
+    let mut rounds = Rounds::default();
+    let outdated = [H, O, Harness::Pi].map(|harness| (harness, versions()));
+    rounds.start(outdated.to_vec(), ASK, 100);
+    rounds.app(true, 200);
+    for harness in [H, O, Harness::Pi] {
+        rounds.looked(harness, Some(versions()));
+    }
+    rounds.answer(Harness::Pi, true);
+    assert!(!rounds.is_empty());
+    assert_eq!(rounds.resume_all(), [Do::Resume(H), Do::Resume(O)]);
+    assert!(rounds.holds(Harness::Pi) && !rounds.holds(H) && !rounds.is_empty());
+}
+
 #[test]
 fn a_question_goes_with_the_last_session_that_waits() {
     let mut rounds = asking();
