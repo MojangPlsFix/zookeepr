@@ -9,7 +9,7 @@
 //!   `ZOOKEEPR_TEST_UI_BACKEND` asks for a renderer. Its loop is pumped by control requests and by wake-ups from
 //!   the real connection threads (the scheduler unparks this thread, docs/spikes/b-gpui.md §5). Timers run on
 //!   the virtual clock, which moves with `advance` and while a `wait` request waits.
-//! - The platform services are recorded: the tray is a model (host present, the menu of `vm::tray::MENU`, an
+//! - The platform services are recorded: the tray is a model (host present, its menu in every query, an
 //!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. Every OS
 //!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
 //!   native environment is shown, plus the pseudo distros of `ZOOKEEPR_TEST_ENVS` (E2E.md §2.10): each is listed
@@ -23,7 +23,6 @@
 //!
 //! The protocol (requests, replies, predicates) is `vm::e2e_control`.
 
-use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::{BufRead as _, StdoutLock, Write as _};
@@ -54,7 +53,8 @@ use crate::vm::e2e_control::{
     centre, event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry,
     test_envs,
 };
-use crate::vm::tray::{MENU, MenuItem};
+use crate::vm::tray::TITLE;
+use crate::vm::tray::menu::{Kind, Row};
 
 pub use crate::vm::e2e_control::{FLAG, STDIO};
 
@@ -194,19 +194,6 @@ fn read_stdin() -> Receiver<String> {
     rx
 }
 
-/// The real tray when a session bus is given (Linux): `None` for the recorded one.
-#[cfg(target_os = "linux")]
-fn real_tray(mailbox: &Mailbox) -> Option<Result<Option<crate::tray_sys::Handle>, String>> {
-    std::env::var_os("DBUS_SESSION_BUS_ADDRESS")
-        .filter(|v| !v.is_empty())
-        .map(|_| crate::tray_sys::start(crate::vm::dev_mark::DevMark::default(), mailbox.sink()))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn real_tray(_: &Mailbox) -> Option<Result<Option<crate::tray_sys::Handle>, String>> {
-    None
-}
-
 /// The real notifications beside the recorded ones when a session bus is given (Linux).
 #[cfg(target_os = "linux")]
 fn real_toasts(mailbox: &Mailbox) -> Option<crate::notify_sys::Handle> {
@@ -274,15 +261,6 @@ fn host_os() -> OperatingSystem {
     }
 }
 
-/// The recorded tray icon: dropped when the app exits through the tray lifecycle.
-struct Icon(Rc<Cell<bool>>);
-
-impl Drop for Icon {
-    fn drop(&mut self) {
-        self.0.set(true);
-    }
-}
-
 /// An empty window that takes OS focus for `window focus false`.
 struct Thief;
 
@@ -340,15 +318,7 @@ impl Driver {
         cx.allow_parking();
         let exited = Rc::new(Cell::new(false));
         let mailbox = Mailbox::default();
-        let (host, tray, icon): (TrayHost, &'static str, Box<dyn Any>) = match real_tray(&mailbox) {
-            Some(Ok(Some(handle))) => (TrayHost::Present, "sni", Box::new((handle, Icon(exited.clone())))),
-            Some(Ok(None)) => (TrayHost::Absent, "sni", Box::new(Icon(exited.clone()))),
-            Some(Err(e)) => {
-                tracing::error!(error = e, "no tray icon, closing the window quits");
-                (TrayHost::Absent, "sni", Box::new(Icon(exited.clone())))
-            }
-            None => (TrayHost::Present, "recorded", Box::new(Icon(exited.clone()))),
-        };
+        let (host, tray, icon) = icon::start(&mailbox, exited.clone());
         let listen = mailbox.clone();
         let toasts: Rc<RefCell<Vec<Value>>> = Rc::default();
         let recorded = toasts.clone();
@@ -384,7 +354,7 @@ impl Driver {
                     first_run,
                     envs,
                     options: window::window_options,
-                    icon: Some(icon),
+                    icon: Some(Box::new(icon)),
                     config,
                 },
             );
@@ -554,6 +524,18 @@ impl Driver {
                 };
                 self.log(json!({"tray": name}));
                 self.mailbox.push(TrayEvent::Command(command));
+                self.pump();
+                Ok(Value::Null)
+            }
+            Request::TrayRow { label } => {
+                let root = self.cx.update(|cx| self.app.read(cx).root().clone());
+                let id = self.cx.update(|cx| {
+                    let rows = &root.read(cx).tray_view().rows;
+                    rows.iter().find(|row| row.text == label).map(|row| row.id)
+                });
+                let id = id.ok_or_else(|| format!("no tray menu row {label:?}"))?;
+                self.log(json!({"tray": "row", "label": label}));
+                self.mailbox.push(TrayEvent::Menu(id));
                 self.pump();
                 Ok(Value::Null)
             }
@@ -795,6 +777,9 @@ impl Driver {
     }
 }
 
+/// The tray icon.
+#[path = "e2e_control/icon.rs"]
+mod icon;
 /// The `query` snapshot.
 #[path = "e2e_control/query.rs"]
 mod query;

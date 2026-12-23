@@ -406,3 +406,6 @@ fn the_newest_status_is_stored_though_the_strip_still_shows_the_one_before() {
         },
     );
 }
+
+#[path = "redraws/tray.rs"]
+mod tray;

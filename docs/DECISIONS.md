@@ -24,7 +24,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D9 | The app owns: the environment list and order, the selection, window geometry and UI prefs (`ui.json`), fonts, rendering, and `config.toml`. It also keeps a cached last snapshot per environment (`envs/native.json`, `envs/wsl-<hash8 of registration GUID, else of name>.json`; the logical id `wsl:<distro>` and its last-known name are stored inside the file, because `:` is not a valid Windows filename character), which it uses to draw stopped environments, the cross-environment AGENTS list, and the D42 boot rule. It pushes daemon-relevant settings, plus the known environment list, to each daemon on connect. Only one `zookeepr-app` instance runs at a time (`app.lock`). A second launch asks the running app, through the native core, to focus its window, then exits. |
 | D10 | Daemon lifecycle: any client autostarts the daemon detached (guarded by `spawn.lock`, then `core.lock`). It exits after **60 s with no live terminals and no clients**. Connections that identify as `keepalive` or `reporter` in the handshake don't count as clients; the roles exist for lifecycle accounting, not security. On Windows, terminal children run in a kill-on-close Job Object, so they never outlive their PTY holder (the daemon before 2026-12-19) as orphans. The app's own bridge job is `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`. The daemon is always spawned detached with explicit breakaway, and its job membership is checked after launch. Falling back into the app's kill job is never accepted. On Linux, a `systemd-run --user` transient service gets an explicit, allowlisted bootstrap env (instance paths, env id) via `--setenv` and an instance-namespaced unit name. It keeps systemd's default cgroup cleanup; no `KillMode=process`. Crash-loop markers and lifecycle changes that affect resume eligibility are committed **synchronously, before any recovery spawn**; only cosmetic metadata is debounced. Terminals run in a PTY holder that outlives a core crash or upgrade (amended 2026-12-19, "PTY holder now"; was: no holder processes, no live handover); a terminal lost with its holder or a reboot is **auto-resumed**. **[user: auto-resume]** **[user, 2026-12-14, S5]** An outer launcher job that denies breakaway does not make the spawn fail: the daemon leaves the app's job and lands in the outer job. That is accepted; a daemon whose own job has `KILL_ON_JOB_CLOSE` reports `persistence: "degraded"` with the warning "terminals won't survive closing <launcher>". The app's own kill job is still never accepted (`breakaway_denied`), and neither is a launcher whose own job refuses breakaway. See `docs/spikes/d-wsl.md` (P4). |
 | D11 | Upgrades (terminals keep running across a restart since 2026-12-19, see "PTY holder now"): the daemon runs from a versioned copy (`…/zookeepr/core/<ver>-<hash8>/`). The app requires an **exact protocol match** (no N−1 support in v1; scope review). On a mismatch it offers "Restart core". An outdated core with 0 live terminals restarts silently, through an atomic daemon-side `restart_if_idle`. That call stops admitting new work first, then returns `busy` if any terminal, pending recovery, pending launch or mutation exists. With live terminals the app shows "Restart core (N terminals keep running)" (amended 2026-12-19, "PTY holder now"; was "…; agents resume") and never restarts silently. `hello`, `core status` and `core stop/restart` use a small **stable management envelope** that every protocol version accepts, so a client of any version can still stop or restart a mismatched core. |
-| D12 | **Runs in the background, like Spotify.** **[user]** Closing the window hides `zookeepr-app` to the **system tray** (Windows notification area; Linux StatusNotifierItem). The window and its GPU resources are destroyed, and the process stays as a small tray client that keeps receiving daemon events. The tray menu has Open, Quit (the app exits, the cores keep running) and "Quit and stop all terminals" (also a palette action). The app **starts at login in the background** by default (tray only, toggle `app.start_at_login`; a Windows `HKCU\…\Run` entry or Linux `~/.config/autostart/zookeepr.desktop`). After a reboot this resumes agents without opening the window (D41/D42). If no tray host exists (a bare Linux WM), closing the window quits the app as before, and the cores keep running. Closing a tab kills that terminal, after a confirmation if its agent is working or blocked. |
+| D12 | **Runs in the background, like Spotify.** **[user]** Closing the window hides `zookeepr-app` to the **system tray** (Windows notification area; Linux StatusNotifierItem). The window and its GPU resources are destroyed, and the process stays as a small tray client that keeps receiving daemon events. The tray menu has Open, Quit (the app exits, the cores keep running) and "Quit and stop all terminals" (also a palette action); what else it tells is "The tray menu tells what is going on" (2026-12-22). The app **starts at login in the background** by default (tray only, toggle `app.start_at_login`; a Windows `HKCU\…\Run` entry or Linux `~/.config/autostart/zookeepr.desktop`). After a reboot this resumes agents without opening the window (D41/D42). If no tray host exists (a bare Linux WM), closing the window quits the app as before, and the cores keep running. Closing a tab kills that terminal, after a confirmation if its agent is working or blocked. |
 
 ## Binaries, crates, toolchain
 
@@ -1566,3 +1566,40 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
   when its own update is done. `Update agents` still takes turns, as before.
 - **A failure is said once** (agent, 2026-12-23): in the notice bar with its reason, or on the row when the page is open, where
   it stays until the next try. The sessions are back on the installed version by then.
+
+## The tray menu tells what is going on (user, 2026-12-22)
+
+Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit and stop all (AC-TRAY-28 to AC-TRAY-31).
+
+- **Top to bottom** (user, 2026-12-22): the agents that need the user, at most three, longest waiting first, then `+N more`,
+  each with its name, project and worktree; a click opens that tab, as a toast does. One line of counts, such as
+  `3 working · 1 done`. One line with each provider's tightest limit (`Claude 42 % · Codex 82 %`) from the readings already
+  there: opening the menu asks nobody. Then Open zookeepr, Settings and `Update to <version>` when there is one, then
+  `Quit (terminals keep running)` and `Quit and stop all terminals (N)`, so the difference is in the words.
+- **The icon** gets a small mark while an agent needs the user, and its tooltip the counts (user, 2026-12-22). Agents of every
+  connected environment count, as the rail's badges do. Never by a timer; names follow the rule for hidden characters.
+- **An agent's name is its program's**, as in a toast's last line: `Claude Code · zookeepr › ui-mockups` (agent, 2026-12-23).
+  Outside every project the folder stands for both. Each of the three names is cut at 32 characters.
+- **Idle agents are not mentioned** (agent, 2026-12-23): they are the normal state, the rail does not count them either, and with
+  only idle agents there is no line. An agent that is coming back counts as `resuming`. The blocked ones, unseen errors
+  included, are the rows above the line, so only the tooltip counts them: `zookeepr · 2 blocked · 3 working · 1 done`.
+- **The limits are those of the environment shown last**, as on the rail (D49), and follow `show_remaining`. A provider in error
+  has no number and is left out (agent, 2026-12-23).
+- **`+N more` opens the window**, whose Attention section lists them all. `Update to <version>` opens the update card and does
+  not start the update: that ends the app, and the card says what is new. Settings from the tray closes a palette or dialog
+  that is open in the window as Cancel, as going to another environment does (agent, 2026-12-23).
+- **N is the number of running terminals** of the connected environments, which are what the item stops; without one the item
+  has no number (agent, 2026-12-23).
+- **The mark is a dot in `status.blocked.color`** in the top left corner, the one the Huddle leaves free (agent, 2026-12-23;
+  amends D28a and AC-TRAY-07 for the dot alone). First it had the icon's own white or black, but at 16 px, the size of a
+  taskbar at 100 %, it read as a part of the elephant. The rail shows the same state in the same colour, and the tooltip and
+  the menu say it in words, so colour is not alone. It is 4/16 of the icon wide, so that at 16 px the animals keep every
+  pixel, with at least one whole pixel of clear ground on every side. On the dev build's tile that ground is cut out of the
+  tile: amber on a white tile is hard to see.
+- **What costs something** (agent, 2026-12-23): the menu's text is made again with the lists it is read from, and handed to the
+  icon only when a row, a count or the dot differs. Windows makes the menu itself when it is opened; Linux announces what
+  changed and the desktop reads it when it needs it. A row keeps its id, so a click in a menu that was open while the agents
+  changed opens the tab it named.
+- **Sharp at every scale** (agent, 2026-12-23): the Windows tray thread is per-monitor DPI aware, so the system draws the menu
+  at the taskbar's scale, and the icon is the shipped raster of that size (16, 20, 24 or 32 px; one in between is shrunk from
+  the next larger). Before, it was the 16 px mark stretched.

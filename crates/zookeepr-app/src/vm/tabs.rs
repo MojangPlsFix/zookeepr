@@ -342,6 +342,16 @@ pub fn sanitize_title(raw: &str) -> String {
     title
 }
 
+/// `raw` cleaned as a title, at most `max` grapheme clusters, the last one `…` when it is cut.
+pub fn short_name(raw: &str, max: usize) -> String {
+    let mut name = clean(raw);
+    if name.graphemes(true).nth(max).is_some() {
+        cut(&mut name, max.saturating_sub(1));
+        name.push('…');
+    }
+    name
+}
+
 /// The tab tooltip's second line, `project › worktree`, each name cleaned as a title; `None` when either is empty.
 pub fn place_line(project: &str, worktree: &str) -> Option<String> {
     let [project, worktree] = [project, worktree].map(clean);

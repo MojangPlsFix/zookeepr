@@ -113,10 +113,12 @@ zk_journey! {
         app.add_folder_project("proj");
         let tab = new_shell_tab(&mut app);
 
-        j.step("window close: the tray menu is Open / Quit / Quit and stop all terminals", &["AC-TRAY-02"], || {
+        j.step("window close: the tray menu is Open, Settings and the two ways to quit", &["AC-TRAY-02"], || {
             app.window_close();
             let state = app.wait(json!({"path": "$.window_open", "eq": false}));
-            let expected = [copy("tray_open"), "-".to_owned(), copy("tray_quit"), copy("tray_quit_stop")];
+            // One shell runs, no agent and no reading.
+            let stop = copy("tray_quit_stop_count").replace("{n}", "1");
+            let expected = [copy("tray_open"), copy("tray_settings"), "-".to_owned(), copy("tray_quit"), stop];
             assert_eq!(state["tray_menu"], json!(expected), "{state:#}");
             #[cfg(target_os = "linux")]
             {

@@ -242,6 +242,23 @@ pub fn short_line(reading: &Reading, remaining: bool) -> String {
         .join(" · ")
 }
 
+/// Each provider's rail percentage in one line (`copy.tray_usage`): `Claude 42 % · Codex 82 %`. A provider in error has
+/// none; `None` when no provider has a value.
+pub fn tightest_line(readings: &[Reading], remaining: bool) -> Option<String> {
+    let values: Vec<String> = shown_readings(readings)
+        .into_iter()
+        .filter_map(|shown| match shown {
+            Shown::Values(reading) => Some((reading.provider, usage::headline(reading)?)),
+            Shown::Error(_) => None,
+        })
+        .map(|(provider, window)| {
+            let value = shown_percent(percent(window), remaining);
+            format!("{} {value} %", provider_name(provider))
+        })
+        .collect();
+    (!values.is_empty()).then(|| values.join(" · "))
+}
+
 /// Whether `text` fits `room` logical px at the rail's value size (the short line replaces the percentage only
 /// where it fits; the 32 px rail button never has the room, AC-USAGE-11).
 pub fn fits(text: &str, room: f32) -> bool {

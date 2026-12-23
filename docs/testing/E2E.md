@@ -236,6 +236,7 @@ t.run_cli(["worktree", "current"])                                 // really ins
 | `wait {predicate, deadline_ms}` | pumps until a `query` predicate holds (JSONPath + value), or fails with the last state; the time it waits passes on the app's virtual clock (a user watching the window), as does each `AppDriver::idle` poll step of a journey's own polling loop |
 | `window close` / `window focus true\|false` / `window size w h` | close to tray, OS focus change, resize |
 | `tray open\|quit\|quit_and_stop` | tray menu items (D12) |
+| `tray_row <label>` | clicks the tray menu's row that reads so |
 | `toast activate <id>` | clicks a recorded notification (AC-NOTIF-09) |
 | `advance <ms>` | moves the app's virtual clock (§2.8) |
 | `shot <name>` | PNG into `artifacts/` (gpu backends only; journeys never gate on pixels) |
@@ -387,7 +388,7 @@ The catalogue of what must hold in every settled state of the real app (decision
 | I3 | The strip is the shown environment's terminals of the selected worktree plus its pending tabs | step (membership; order is not checked) |
 | I4 | The visible tab (window open, program running, connected, not pending) is in the strip, attached, has a mirror, holds no input, and a shell shows its prompt | step; `check_invariants()` adds the echo probe |
 | I5 | At most 3 attachments with the window open (D8: the visible tab and an LRU of 2) | step (total across environments) |
-| I6 | With the window open only the shown environment's last `app.view` is visible, naming the visible tab, none while a page covers it; tray-only none | step (the views the app sent); the daemon's `status.app` in journeys |
+| I6 | With the window open only the shown environment's last `app.view` is visible, naming the visible tab, or none while a page covers it; tray-only none | step (the views the app sent); the daemon's `status.app` in journeys |
 | I7 | Typed keys reach only the visible tab's PTY | `check_invariants()` probe (echo on the visible tab) |
 | I8 | An open dialog, palette step or notice belongs to the shown environment (its target lives there, it opened there); a dialog acts on something shown | step |
 | I9 | Every drawn dialog or modal button lies inside the window, and a click resolves it | step (inside); clicks in E2E-18 |
@@ -764,7 +765,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 - **Setup:** Linux uses `FakeSessionBus`, with a fake StatusNotifierWatcher for the tray-host cases and without it for the no-host case. Windows uses the recording PlatformServices.
 - **Steps:**
-  1. **Tray menu.** `window close`, then the tray menu model is Open / Quit / Quit and stop all terminals (AC-TRAY-02).
+  1. **Tray menu.** `window close`, then the tray menu is Open zookeepr, Settings, Quit (terminals keep running) and Quit and stop all terminals (1) (AC-TRAY-02).
   2. **Second launch.** It sends `app.activate` through the native core; the first app shows its window, and the second exits 0 (AC-CORE-38, AC-TRAY-25).
   3. **Quit.** `tray quit`: the app exits 0 within 2 s and every bridge exits, while each daemon keeps its pid and terminals (AC-CORE-42, AC-TRAY-03). A later blocked status raises no notification (AC-TRAY-21).
   4. **Quit and stop all.** Relaunch, then `tray quit_and_stop`: each core gets `core.stop`, terminals become `Stopped{user}`, and the daemons exit (AC-CORE-43, AC-CLI-18). The next start resumes nothing (AC-RESUME-07).

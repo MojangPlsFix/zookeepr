@@ -107,6 +107,8 @@ mod status;
 mod tabs;
 /// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
 mod toasts;
+/// The tray menu's content, and where a click outside the window leads.
+mod tray;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
 mod tree;
@@ -123,6 +125,7 @@ mod zoom;
 
 pub use distros::follow_distros;
 pub use toasts::Toasts;
+pub use tray::Errand;
 pub use updates::{Jobs as UpdateJobs, follow_updates};
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
@@ -239,6 +242,8 @@ pub enum RootEvent {
     SelectWorktree(String),
     /// A row action of the tree (`worktree.remove`, `project.remove` on `Delete`) with the row's id as target.
     RowAction { action: &'static str, target: String },
+    /// The tray icon says something new ([`RootView::tray_view`]).
+    Tray,
     /// Tray-only, `app.activate` or `focus_requested` arrived: the app shows its window again (M1.U23).
     ShowWindow,
     /// An update is installed, or waits for the app to go: quit, leaving the cores running.
@@ -511,6 +516,8 @@ pub struct RootView {
     drawn: batch::Drawn,
     /// The bound window's title as last set.
     os_title: Option<String>,
+    /// What the tray icon says.
+    tray: crate::vm::tray::menu::Menu,
 }
 
 impl RootView {

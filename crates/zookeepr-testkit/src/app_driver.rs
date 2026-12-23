@@ -542,6 +542,13 @@ impl AppDriver {
         self.after(&format!("tray {item}"));
     }
 
+    /// The tray menu's row that reads `label`.
+    #[track_caller]
+    pub fn tray_row(&mut self, label: &str) {
+        self.request(json!({"cmd": "tray_row", "label": label}));
+        self.after(&format!("tray row {label}"));
+    }
+
     /// Clicks the recorded notification `toast`. With the checks on, the click must land (I12): the toast's
     /// environment selected and its terminal the visible tab, then every invariant.
     #[track_caller]

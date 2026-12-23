@@ -42,6 +42,10 @@ const STEP_WAIT: Duration = Duration::from_secs(5);
 const BARRIER_WAIT: Duration = Duration::from_secs(5);
 /// How long a stopping core waits for each holder's `bye`.
 const STOP_WAIT: Duration = Duration::from_secs(3);
+/// How often, and how far apart, a holder whose connection broke off is asked whether it still listens (one second):
+/// one that is dying drops its connections before its listener.
+const PROBES: usize = 20;
+const PROBE_EVERY: Duration = Duration::from_millis(50);
 /// Stack size of the reader, delivery and writer threads (PLAN §Threading model).
 const THREAD_STACK: usize = 128 * 1024;
 
@@ -278,7 +282,7 @@ impl Holders {
                     );
                     found.old.extend(old.terminals);
                 }
-                Err(err) if super::live(&self.layout, &key) => {
+                Err(err) if self.outlives(&key, &err) => {
                     return Err(io::Error::new(
                         err.kind(),
                         format!(
@@ -293,6 +297,17 @@ impl Holders {
             }
         }
         Ok(found)
+    }
+
+    /// Whether holder `key` still listens after its takeover failed with `err`.
+    fn outlives(&self, key: &str, err: &io::Error) -> bool {
+        let live = || super::live(&self.layout, key);
+        live()
+            && (!rules::broke_off(err.kind())
+                || (1..PROBES).all(|_| {
+                    thread::sleep(PROBE_EVERY);
+                    live()
+                }))
     }
 
     fn connect(&self, key: &str) -> io::Result<Reached> {
@@ -312,7 +327,8 @@ impl Holders {
         let welcome: proto::Welcome = match proto::read(&mut reader)? {
             Some(frame) if frame.kind == proto::WELCOME => frame.parse()?,
             Some(frame) if frame.kind == proto::MISMATCH => return Ok(Reached::Old(frame.parse()?)),
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "the holder sent no welcome")),
+            Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "the holder sent no welcome")),
+            None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the holder hung up")),
         };
         let mut tails = HashMap::new();
         let mut screens = HashMap::new();

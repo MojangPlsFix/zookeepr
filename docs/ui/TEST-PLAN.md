@@ -534,10 +534,10 @@ Setup for all of them:
 **MAN-TRAY-WIN (Windows 10 22H2 and 11, light and dark taskbar)**
 1. Start the app with fixture `c3-main` and close the window with the caption ×. Expect: the window disappears; the process keeps running in Task Manager; the "Huddle" icon is in the notification area (overflow allowed).
 2. Switch Settings → Personalization → Colors → "Choose your default Windows mode" to Light, then Dark. Expect: the 16 px tray icon is the black variant on light and the white variant on dark, pixel-sharp with no blur (compare at 100 %, 125 %, 150 %, 200 % display scale).
-3. Right-click the tray icon. Expect: the items "Open zookeepr" (default/bold), separator, "Quit", "Quit and stop all terminals", in that order, with no other items.
+3. Right-click the tray icon, with an agent that needs you, one that works and none. Expect: the menu of AC-TRAY-02, "Open zookeepr" bold, text as sharp as other menus at each scale; the dot on the icon and the counts in the tooltip only while they apply. Click an agent's row with the window closed: its tab opens.
 4. Click "Open zookeepr". Expect: the window reopens with the same selection.
-5. Close the window again, then tray → Quit. Expect: the app process exits; `zookeepr core status` still lists the cores running.
-6. Relaunch, then tray → "Quit and stop all terminals". Expect: the confirmation dialog (fixture `s-confirm-quit-stop-all` copy) appears; confirming exits the app and `core status` shows no cores.
+5. Close the window again, then tray → "Quit (terminals keep running)". Expect: the app process exits; `zookeepr core status` still lists the cores running.
+6. Relaunch, then tray → "Quit and stop all terminals (N)". Expect: the confirmation dialog (fixture `s-confirm-quit-stop-all` copy) appears; confirming exits the app and `core status` shows no cores.
 
 **MAN-TRAY-LINUX (KDE Plasma 6 Wayland; GNOME 46 with the AppIndicator extension; a bare WM without an SNI host, e.g. i3 on X11)**
 1. Repeat steps 1, 3, 4, 5 and 6 of MAN-TRAY-WIN on KDE and GNOME. Expect the same.
