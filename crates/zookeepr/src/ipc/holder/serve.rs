@@ -282,7 +282,10 @@ impl Holder {
         };
         let holder = Arc::clone(self);
         let writing = platform::sys_try_clone(&stream).and_then(|writer| {
-            platform::sys_send_buffer(&writer, SOCKET_QUEUE)?;
+            if let Err(err) = platform::sys_send_buffer(&writer, SOCKET_QUEUE) {
+                // It works all the same, with more in the queue.
+                eprintln!("zookeepr core holder: the socket keeps its buffer: {err}");
+            }
             thread::Builder::new()
                 .name("zk-hold-out".to_owned())
                 .stack_size(THREAD_STACK)
