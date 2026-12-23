@@ -1199,6 +1199,15 @@ job blocks the release.
     in `hidden` match in any case, as in the rail. The first one hidden goes below the comments in an empty list. The write
     stays on the UI thread: a program that holds the file can keep it waiting for 195 ms, which is rare and costs less
     than a queue of edits behind the page.
+  - (agent) One answer to "which terminal does the user see" (`ui/root/view.rs`) decides what counts as seen and which
+    tab raises no notification. A tab under the settings page, the Agents page or the error list is not seen: they stand
+    in its place or over most of it. Dialogs, the palette and the popovers leave it readable, so it is. `app.view` goes out
+    once a change of place is complete, never for a tab on the way. A click on a notification closes the Agents page and
+    the error list, which would hide the tab it opens.
+  - (agent) A value being typed is saved when the page goes for any reason, a chord or the closed window too, like leaving
+    its field. When it cannot be saved then, the notice bar says why.
+  - (agent) Taking an item out of a list keeps the comments between it and its neighbours: one about the next item must
+    not go, and one about the item itself on the same line then stays too.
 
 ## User decisions (2026-12-22): mark as unread, quiet helpers
 

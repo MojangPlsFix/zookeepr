@@ -28,7 +28,8 @@ pub fn config_with(text: &str, distros: Vec<Distro>) -> AppConfig {
     config_over(MemConfig::new(text), distros)
 }
 
-fn config_over(file: MemConfig, distros: Vec<Distro>) -> AppConfig {
+/// [`config`] over `file`, which the test keeps to edit it.
+pub fn config_over(file: MemConfig, distros: Vec<Distro>) -> AppConfig {
     AppConfig::new(
         Box::new(file),
         ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),

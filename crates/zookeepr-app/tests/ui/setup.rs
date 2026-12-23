@@ -14,13 +14,14 @@ use zookeepr_app::conn::env::EnvSpec;
 use zookeepr_app::ui::root::{RootView, UpdateJobs};
 use zookeepr_app::vm::close::Action;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
-use zookeepr_app::vm::setup::Offer;
+use zookeepr_app::vm::setup::{BODY, BODY_NO_HOOKS, Offer};
 use zookeepr_app::vm::skills::Body;
 use zookeepr_proto::release::{Answer, Release, Version};
 use zookeepr_proto::setup::{SetupState, SetupStatus};
 
 use crate::conn::{App, Home};
-use crate::harness::fake_core::{Client, config};
+use crate::harness::config::MemConfig;
+use crate::harness::fake_core::{Client, config_over};
 use crate::pal::terminal_focused;
 
 const FAKE: &str = "wsl:Fake";
@@ -37,6 +38,11 @@ fn home(harnesses: &[&str]) -> Home {
 
 /// The app over the environments `specs`, `wsl:Off` stopped among them when `distros`.
 fn open(specs: Vec<EnvSpec>) -> App {
+    open_over(MemConfig::default(), specs)
+}
+
+/// [`open`] with `file` as the `config.toml`.
+fn open_over(file: MemConfig, specs: Vec<EnvSpec>) -> App {
     let running = specs.iter().any(|spec| spec.id == FAKE);
     let distro = |name: &str, state| Distro {
         name: name.into(),
@@ -53,7 +59,7 @@ fn open(specs: Vec<EnvSpec>) -> App {
         name: "Off".into(),
         launch: None,
     });
-    App::open_envs(specs, Some(config(distros)))
+    App::open_envs(specs, Some(config_over(file, distros)))
 }
 
 /// `native` with Claude Code and `wsl:Fake` with Codex and Pi, both connected.
@@ -269,6 +275,27 @@ fn ac_panel_48_choose_opens_the_page() {
         Some(format!("Set up Claude Code in {OS}. Skipped: Off (stopped).").as_str())
     );
     assert_eq!(notice(&mut app), "");
+}
+
+/// AC-PANEL-48: the open question says what its answer writes, also after `harness_hooks` changed under it; it then
+/// starts over, so a key pressed for the old one agrees to nothing.
+#[test]
+fn ac_panel_48_the_open_question_follows_the_hook_setting() {
+    let mut native = home(&["claude"]);
+    let file = MemConfig::default();
+    let mut app = open_over(file.clone(), vec![native.spec()]);
+    app.connected(&mut native);
+    wait_question(&mut app);
+    for (text, body) in [("[resume]\nharness_hooks = false\n", BODY_NO_HOOKS), ("", BODY)] {
+        app.driver.keys("tab");
+        assert_ne!(app.driver.capture().focus(), Some("dialog.btn:alternate"));
+        file.put(text);
+        run(&mut app, "config.reload");
+        app.wait(&format!("the question to say {body:?}"), |a| {
+            a.read(|r, cx| r.dialog(cx).is_some_and(|dialog| dialog.body == body))
+        });
+        assert_eq!(app.driver.capture().focus(), Some("dialog.btn:alternate"));
+    }
 }
 
 /// AC-PANEL-48: it waits for what is open, and for a window.

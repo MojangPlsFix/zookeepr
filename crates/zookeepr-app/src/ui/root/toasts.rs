@@ -56,7 +56,7 @@ impl Toasts {
 
 impl RootView {
     /// An `attention` or `notify` update from environment `env`: a toast unless `notify.os_toasts` is off, the
-    /// terminal's tab is shown in the focused window (`focused`) or a `notify` is rate-limited.
+    /// user sees the terminal ([`RootView::sees`]) in the focused window (`focused`) or a `notify` is rate-limited.
     pub(super) fn raise_toast(&mut self, env: usize, update: &Update, focused: bool, cx: &mut Context<Self>) {
         if !cx.has_global::<Toasts>() {
             return;
@@ -69,7 +69,7 @@ impl RootView {
             Update::Notify(notify) => notify.terminal.as_ref().map(|t| t.as_str()),
             _ => return,
         };
-        let watched = focused && env == s.selected && terminal.is_some() && s.active.as_deref() == terminal;
+        let watched = focused && terminal.is_some_and(|terminal| self.sees(&env_id, terminal));
         let sessions = self.toast_sessions(cx);
         let facts = Facts {
             enabled: AppConfig::get(cx).config().notify.os_toasts,
@@ -94,17 +94,14 @@ impl RootView {
         if !cx.has_global::<Toasts>() || !cx.global::<Toasts>().notifier.has_deferred() {
             return;
         }
-        let Some(s) = self.session.as_ref() else { return };
         let sessions = self.toast_sessions(cx);
         let enabled = AppConfig::get(cx).config().notify.os_toasts;
         let now_ms = self.now_ms(cx);
-        let (selected, active) = (s.selected, s.active.as_deref());
-        let envs: Vec<&str> = s.envs.iter().map(|e| e.spec.id.as_str()).collect();
         let facts_of = |env: &str, attention: &Attention| {
             let terminal = attention.terminal.as_str();
             Facts {
                 enabled,
-                watched: focused && envs.get(selected) == Some(&env) && active == Some(terminal),
+                watched: focused && self.sees(env, terminal),
                 now_ms,
                 session: sessions.iter().find(|x| x.env == env && x.tab == terminal),
             }
@@ -142,6 +139,7 @@ impl RootView {
             return;
         }
         if let Some(target) = self.toast_target(id, cx) {
+            self.close_pages(cx);
             self.open_session(target, window, cx);
         }
     }

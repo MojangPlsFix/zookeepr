@@ -79,6 +79,13 @@ impl ConfirmView {
         self.slides.open(cx);
     }
 
+    /// `dialog` in the place of the open one, with the focus where it starts.
+    pub fn ask_anew(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        self.state = DialogState::of(&dialog);
+        self.dialog = dialog;
+        cx.notify();
+    }
+
     pub fn dialog(&self) -> &Dialog {
         &self.dialog
     }

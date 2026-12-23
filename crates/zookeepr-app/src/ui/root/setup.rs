@@ -81,8 +81,7 @@ impl RootView {
         self.window.is_none()
             || self.palette.is_some()
             || self.dialog.is_some()
-            || self.page_open()
-            || self.settings.is_some()
+            || self.terminal_covered()
             || self.edit_modal().is_some()
             || self.usage.is_some()
             || self.update_card().is_some()
@@ -94,13 +93,24 @@ impl RootView {
         self.show_unseen_update(cx);
     }
 
-    /// Asks the question when it is due: once connected cores have told, with a window, and with nothing else open.
+    /// Asks the question when it is due: once connected cores have told, with a window, and with nothing else open. An
+    /// open one says what `Set up all` writes by now (`harness_hooks` may have changed), and starts over when that is
+    /// something else.
     fn ask_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.covered() || self.setup_run.is_some() {
+        let asked = self.dialog.clone().filter(|_| self.asks_setup(cx));
+        if self.setup_run.is_some() || (asked.is_none() && self.covered()) {
             return;
         }
-        if let Some(Offer::Question { hooks }) = setup::offer(&self.setup_envs(cx), NATIVE_ID) {
-            self.open_dialog(setup::question(hooks), window, cx);
+        let Some(Offer::Question { hooks }) = setup::offer(&self.setup_envs(cx), NATIVE_ID) else {
+            return;
+        };
+        let question = setup::question(hooks);
+        match asked {
+            None => self.open_dialog(question, window, cx),
+            Some(view) if *view.read(cx).dialog() != question => {
+                view.update(cx, |view, cx| view.ask_anew(question, cx));
+            }
+            Some(_) => {}
         }
     }
 

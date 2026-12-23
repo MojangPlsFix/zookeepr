@@ -53,9 +53,8 @@ impl RootView {
             return true;
         }
         if let Some(step) = ScrollStep::from_action(id) {
-            // The skills page, the error list and the settings cover the terminal: there is no visible one to scroll.
-            if !self.page_open()
-                && self.settings.is_none()
+            // A covered terminal is not there to scroll.
+            if !self.terminal_covered()
                 && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
             {
                 view.update(cx, |view, cx| view.scroll_step(step, cx));

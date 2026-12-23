@@ -13,7 +13,6 @@ use crate::ui::titlebar;
 use crate::vm::close::{
     ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
 };
-use crate::vm::conn_state::{ViewInput, view_for};
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
@@ -196,36 +195,6 @@ impl RootView {
         }
         self.push_views(window, cx);
         cx.notify();
-    }
-
-    /// `app.view` on every connection (AC-PROTO-38).
-    pub(super) fn push_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let project = self
-            .projects
-            .read(cx)
-            .tree()
-            .selected_project()
-            .map(|p| p.project.id.as_str().to_owned());
-        let focused = window.is_window_active();
-        // Under the settings page no terminal is seen, so none of its results are.
-        let covered = self.settings.is_some();
-        let Some(s) = self.session.as_mut() else { return };
-        let selected_env = s.env().spec.id.clone();
-        let input = ViewInput {
-            shown: true,
-            focused,
-            selected_env: &selected_env,
-            selected_project: project.as_deref(),
-            visible_terminal: s.active.as_deref(),
-        };
-        let input = ViewInput {
-            visible_terminal: input.visible_terminal.filter(|id| !covered && !s.pending.contains(id)),
-            ..input
-        };
-        let views: Vec<_> = s.envs.iter().map(|e| view_for(&e.spec.id, &input)).collect();
-        for (conn, view) in s.envs.iter_mut().zip(views) {
-            conn.push_view(view);
-        }
     }
 
     /// The worktree path a new tab opens in (`Tree::new_tab_target`), made current. Without any worktree (no
