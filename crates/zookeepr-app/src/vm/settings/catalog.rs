@@ -164,7 +164,7 @@ pub const SECTIONS: [Section; 6] = [
             Item::Action(Action {
                 id: "skills.open",
                 title: "Agents page",
-                about: "Set up your agents and update them.",
+                about: "Set up the skill and session hook of your agents, and update the agents.",
                 button: "Open",
                 name: "Open Agents page",
             }),

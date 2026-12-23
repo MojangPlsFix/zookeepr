@@ -338,6 +338,45 @@ fn saved(dir: &Path) -> serde_json::Value {
     serde_json::from_str(&text).expect("ui.json is JSON")
 }
 
+/// The way back stands in the strip also while there is no worktree to name beside it.
+#[test]
+fn ac_panel_29_the_panel_comes_back_without_a_project() {
+    case(
+        "ac_panel_29_the_panel_comes_back_without_a_project",
+        Some("AC-PANEL-29"),
+        "f3-empty",
+        "interact, layout",
+        || {
+            let mut driver = Scenario::new("f3-empty").open();
+            driver.click("panel.head.hide");
+            let shot = driver.capture();
+            shot.assert_absent("panel");
+            shot.assert_inside("tabs.show_panel", "tabs.worktree");
+            let (label, tool) = (shot.bounds_of("tabs.worktree"), shot.bounds_of("tabs.show_panel"));
+            let around =
+                metric("strip", "collapsed_label_padding_left") + metric("strip", "collapsed_label_padding_right");
+            assert_eq!(label.w, tool.w + around + 1.0, "no gap for a name");
+            // The work column has the panel's way to a first project meanwhile.
+            shot.assert_inside("term.empty", "term");
+            driver.click("term.add_project");
+            let root = crate::tree::root_of(&mut driver);
+            assert!(driver.cx.update(|cx| root.read(cx).palette().is_some()));
+            driver.keys("escape");
+            driver.click("tabs.show_panel");
+            let shot = driver.capture();
+            assert!(shot.has_id("panel") && shot.has_id("panel.tree.add_project"));
+            shot.assert_absent("term.add_project");
+            drop(driver);
+
+            // Too narrow for the panel there is no tool, so nothing stands before the tabs.
+            let mut narrow = Scenario::new("f3-empty").size(420.0, 400.0).open();
+            let shot = narrow.capture();
+            shot.assert_absent("tabs.worktree");
+            shot.assert_inside("term.add_project", "term");
+        },
+    );
+}
+
 #[test]
 fn ac_panel_29_toggle_collapses_and_visibility_survives_restart() {
     case(

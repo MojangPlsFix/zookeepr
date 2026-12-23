@@ -57,6 +57,9 @@ pub const DONE_DOT: f32 = 6.0;
 /// Distance between two neighbouring groups: usage and settings at the bottom, the search and the environments at the
 /// top. layout-c3 puts its 4 px `.gap` spacer inside a flex column that already has a 4 px gap, so they are 12 px apart.
 pub const GROUP_SPACING: f32 = GAP + GROUP_GAP + GAP;
+/// `metrics.rail.divider_bottom`: the line between what the usage group tells and the buttons, above the first of these
+/// in the space of [`GROUP_SPACING`]; the usage numbers end nearer to their button's edge than the icons.
+pub const DIVIDER_BOTTOM: f32 = 4.0;
 
 /// `[limits] usage_warn_pct` / `usage_crit_pct` (D51).
 pub const USAGE_WARN_PCT: u8 = 80;

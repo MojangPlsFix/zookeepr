@@ -556,15 +556,15 @@ impl Tabs {
                 .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
                 .overflow_hidden()
                 .children(show_panel)
-                .child(
+                .children((!text.is_empty()).then(|| {
                     div()
                         .flex_none()
                         .whitespace_nowrap()
                         .font(ui_font(400))
                         .text_size(px(zoom.scaled(TITLE_SIZE)))
                         .text_color(theme::MUTED)
-                        .child(text.to_string()),
-                )
+                        .child(text.to_string())
+                }))
                 .hairlines(theme::Sides::RIGHT, theme::LINE, window),
             "tabs.worktree",
         )

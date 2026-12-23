@@ -217,16 +217,15 @@ impl RootView {
         cx.notify();
     }
 
-    /// The current worktree's name, shown before the tabs while the panel is collapsed.
+    /// The current worktree's name, shown before the tabs while the panel is collapsed. Without one the show-panel tool
+    /// still stands there: it is the way back.
     pub(super) fn worktree_label(&self, cx: &gpui::App) -> Option<String> {
         if self.panel_shown() {
             return None;
         }
-        self.projects
-            .read(cx)
-            .tree()
-            .selected()
-            .map(|w| w.display_name().to_owned())
+        let projects = self.projects.read(cx);
+        let name = projects.tree().selected().map(|w| w.display_name().to_owned());
+        name.or_else(|| (!self.squeezed()).then(String::new))
     }
 
     /// Takes the window's current restore bounds into the state (on open and on every move or resize).

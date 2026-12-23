@@ -9,8 +9,8 @@ use image::RgbaImage;
 use zookeepr_app::{
     ui::rail::{Rail, RailAction},
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, DONE_DOT, Distro, EnvState, GAP, GROUP_SPACING, NativeOs, PADDING_BOTTOM,
-        PADDING_TOP, RailInput, RailModel, Stop, Tooltip, UsageInput, UsageReading, WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, DIVIDER_BOTTOM, DONE_DOT, Distro, EnvState, GAP, GROUP_SPACING, NativeOs,
+        PADDING_BOTTOM, PADDING_TOP, RailInput, RailModel, Stop, Tooltip, UsageInput, UsageReading, WIDTH,
     },
 };
 use zookeepr_proto::usage::Provider;
@@ -377,6 +377,11 @@ fn ac_rail_03_order_groups_and_bottom_edge() {
             );
             // layout-c3: 12 px between the groups (a 4 px spacer inside a 4 px flex gap).
             assert_near(&shot, "usage → settings", config.y - copilot.bottom(), GROUP_SPACING);
+            // A line between what is told and what is pressed.
+            let line = shot.bounds_of("rail.divider");
+            assert_near(&shot, "line → settings", config.y - line.bottom(), DIVIDER_BOTTOM);
+            assert_eq!((line.x, line.w, line.h), (config.x, BUTTON, 1.0));
+            shot.probe_region(line, token("line"));
             // The environments are far above: flexible space between the groups.
             assert!(claude.y - shot.bounds_of("rail.env:wsl:Arch").bottom() > 100.0);
         },
@@ -395,6 +400,7 @@ fn ac_rail_03_without_usage_settings_keep_the_bottom() {
             input.usage.clear();
             let shot = open("f3-empty", &input).driver.capture();
             shot.assert_absent("rail.usage:claude");
+            shot.assert_absent("rail.divider");
             let config = shot.bounds_of("rail.config");
             assert_near(&shot, "settings bottom", config.bottom(), C3.1 - PADDING_BOTTOM);
         },

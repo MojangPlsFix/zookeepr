@@ -166,6 +166,7 @@ usage_button_height = 40    # c3:47; f3:30
 usage_icon = 14             # c3:48
 usage_gap = 4               # c3:41 gap 4px (icon to value)
 group_gap = 4               # c3:52 .gap height 4px (between search, usage group, config)
+divider_bottom = 4          # user 2026-12-23: a 1 px line (`colors.line`, as wide as a button) in the 12 px between the usage group and the buttons below it, this far above the first of them
 badge_right = 2             # c3:45 (f3:28 uses 0: CONFLICT)
 badge_bottom = 1            # c3:45
 done_dot = 6                # user 2026-12-18: done-unseen dot (status.done.color) at the badge offsets while no agent is blocked (AC-RAIL-07)

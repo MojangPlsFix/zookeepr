@@ -392,10 +392,10 @@ pub fn tab_width(title_width: f32, status: bool, active: bool) -> f32 {
 /// The collapsed-panel label's width, whole px: padding · tool · gap · name · padding · right hairline (no tool
 /// and gap without `toggle`).
 pub fn label_width(text_width: f32, toggle: bool) -> f32 {
-    let tool = if toggle {
-        COLLAPSED_TOGGLE_WIDTH + COLLAPSED_LABEL_GAP
-    } else {
-        0.0
+    let tool = match toggle {
+        true if text_width > 0.0 => COLLAPSED_TOGGLE_WIDTH + COLLAPSED_LABEL_GAP,
+        true => COLLAPSED_TOGGLE_WIDTH,
+        false => 0.0,
     };
     (COLLAPSED_LABEL_PADDING_LEFT + tool + text_width + COLLAPSED_LABEL_PADDING_RIGHT + HAIRLINE).ceil()
 }

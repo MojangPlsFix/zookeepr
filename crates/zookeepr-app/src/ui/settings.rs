@@ -657,7 +657,8 @@ impl SettingsView {
                     .items_center()
                     .justify_between()
                     .child(ui_id(title, "settings.title"))
-                    .child(div().relative().size(px(CLOSE_SIZE)).child(glyph).child(close)),
+                    // The glyph last: the button's hover fill is under it.
+                    .child(div().relative().size(px(CLOSE_SIZE)).child(close).child(glyph)),
             )
             .children(self.page().broken.clone().map(|why| {
                 ui_id(

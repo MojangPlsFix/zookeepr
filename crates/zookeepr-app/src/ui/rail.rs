@@ -29,8 +29,8 @@ use crate::{
     },
     vm::a11y::Name,
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DONE_DOT, ENV_ICON, GAP, GROUP_SPACING, Nav, NavKey,
-        PADDING_BOTTOM, PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, GAP, GROUP_SPACING, Nav,
+        NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH,
         USAGE_GAP, USAGE_ICON, WIDTH,
     },
     vm::usage::{provider_icon, provider_id},
@@ -381,12 +381,26 @@ impl Render for Rail {
         let config = self.simple_button(Stop::Config, Icon::Config, self.model.settings_open, window, cx);
 
         let group = || div().flex().flex_col().items_center();
-        // The search, then the environments; at the bottom the usage group (absent until a reading exists), the update
+        // The search, then the environments; at the bottom the usage group with its line (absent until a reading exists),
+        // the update
         // (only while there is one), settings.
         let top = group()
             .children(search.map(|search| group().pb(px(GROUP_SPACING)).child(search)))
             .child(group().gap(px(GAP)).children(envs));
-        let usage = (!usage.is_empty()).then(|| group().gap(px(GAP)).pb(px(GROUP_SPACING)).children(usage));
+        let usage = (!usage.is_empty()).then(|| {
+            let line = div()
+                .absolute()
+                .bottom(px(DIVIDER_BOTTOM))
+                .w(px(BUTTON))
+                .h(theme::hairline(window))
+                .bg(theme::LINE);
+            group()
+                .relative()
+                .gap(px(GAP))
+                .pb(px(GROUP_SPACING))
+                .children(usage)
+                .child(ui_id(line, "rail.divider"))
+        });
         let update = update.map(|update| group().pb(px(GAP)).child(update));
         let errors = errors.map(|errors| group().pb(px(GAP)).child(errors));
         let bottom = group().children(usage).children(update).children(errors).child(config);

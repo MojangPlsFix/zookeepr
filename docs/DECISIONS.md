@@ -1505,3 +1505,14 @@ the app's own files.)
   while a core does not answer. These writes hold the newest status, also one the strip was still to show (AC-STAT-13).
 - **Cached agents are old news until the core has listed its terminals**: listed projects alone say nothing about them. Until
   then none is in Attention or counted on the rail and in the title, and a jump to a tab waits.
+
+## Without a project the hidden panel leaves a way on (user report, 2026-12-23)
+
+With no project and the panel hidden the window was black, and the button that shows the panel was missing. The button
+now stands in the strip without a worktree name too, and while the panel is hidden the work column says `No projects added.`
+with `Add project…` (agent). With the panel shown it stays black, as the user chose on 2026-12-14. The settings row of the
+Agents page names the skill and the session hook, so that a search for "skill" finds it (user: "where is the skills in
+settings now?").
+
+**A line between the usage and the buttons below it** (user, 2026-12-23): the usage tells something, the gear, the update and
+the errors are pressed. It stands in the space that was there, so nothing moves.

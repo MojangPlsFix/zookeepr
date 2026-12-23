@@ -17,6 +17,7 @@ use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
 use crate::ui::icons::icon;
 use crate::ui::motion::Leaving;
+use crate::ui::projects::{EMPTY_ACTION, EMPTY_LINE};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::window::dev_mark;
@@ -28,6 +29,9 @@ use crate::vm::palette::NEW_TAB_PLACEHOLDER;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
 use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
+
+/// Between the line and the action of a work column without a project.
+const EMPTY_GAP: f32 = 4.0;
 
 impl RootView {
     /// The connection banner above the terminal (`term.banner:<key>`).
@@ -143,6 +147,15 @@ impl RootView {
                 .items_center()
                 .justify_center()
                 .child(self.new_tab_action(cx))
+        } else if !self.panel_shown() && self.projects.read(cx).tree().count().is_none() {
+            // The panel says so while it is shown.
+            body.flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(EMPTY_GAP))
+                .child(ui_id(div().text_color(theme::MUTED).child(EMPTY_LINE), "term.empty"))
+                .child(Self::add_project_action(cx))
         } else {
             body
         };
@@ -168,6 +181,21 @@ impl RootView {
                     this.run_action("tab.new", window, cx);
                 })),
             "term.new_tab",
+        )
+    }
+
+    /// `Add project…` (`term.add_project`) while the panel, which has it otherwise, is hidden.
+    fn add_project_action(cx: &mut Context<Self>) -> impl IntoElement {
+        ui_id(
+            div()
+                .id("term.add_project")
+                .role(Role::Button)
+                .aria_label(EMPTY_ACTION)
+                .text_color(theme::FG)
+                .hover(|s| s.text_color(theme::FG_STRONG))
+                .child(EMPTY_ACTION)
+                .on_click(cx.listener(|this, _, window, cx| this.open_add_project(window, cx))),
+            "term.add_project",
         )
     }
 

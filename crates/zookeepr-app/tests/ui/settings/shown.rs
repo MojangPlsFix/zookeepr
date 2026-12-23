@@ -214,6 +214,12 @@ fn ac_config_16_the_search_finds_settings_of_every_category() {
             assert!(cleared(&mut d));
             assert_eq!(chosen(&mut d), Some("Log"));
 
+            // The Agents page is found by what it sets up.
+            d.click(SEARCH);
+            d.type_text("skill");
+            assert_eq!(drawn(&d.capture(), "settings.row:"), ["skills.open"]);
+            d.keys("escape");
+
             // A shortcut is found by its keys and stays while it gets others.
             d.click(SEARCH);
             d.type_text("ctrl+shift+p");

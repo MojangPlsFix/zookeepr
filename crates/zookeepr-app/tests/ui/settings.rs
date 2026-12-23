@@ -7,7 +7,7 @@ use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::config::TEMPLATE;
 
 use crate::config::{edit, file};
-use crate::harness::{Backend, Scenario, a11y::A11yTree, case, fake_core::real_id, render::Driver};
+use crate::harness::{Backend, Scenario, Spec, a11y::A11yTree, case, fake_core::real_id, render::Driver};
 use crate::pal;
 
 const FONT: &str = "settings.control:terminal.font_size";
@@ -583,4 +583,22 @@ fn ac_config_14_golden_s_settings_broken() {
 #[test]
 fn ac_config_14_golden_s_settings_record() {
     golden("ac_config_14_golden_s_settings_record", "s-settings-record");
+}
+
+/// The close button keeps its glyph under the pointer, on the hover fill.
+#[test]
+fn ac_config_07_the_close_button_shows_its_glyph_under_the_pointer() {
+    case(
+        "ac_config_07_the_close_button_shows_its_glyph_under_the_pointer",
+        Some("AC-CONFIG-07"),
+        "s-rail-settings",
+        "interact, probe",
+        || {
+            let mut d = Scenario::new("s-rail-settings").open();
+            d.hover("settings.close");
+            let shot = d.capture();
+            let glyph = [("settings.close", zookeepr_app::icons::Icon::Close, 12.0)];
+            assert!(shot.icons_inked(&glyph, Spec::get().color("muted")));
+        },
+    );
 }
