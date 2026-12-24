@@ -200,7 +200,8 @@ mod tests {
     fn a_session_whose_leader_runs_ends_whole() {
         let mut command = Command::new("/bin/sh");
         command
-            .args(["-c", "env -i sleep 60 & echo; wait"])
+            // The leader does not end by itself when what it waits for is ended before it.
+            .args(["-c", "env -i sleep 60 & echo; wait; exec sleep 60"])
             .stdout(std::process::Stdio::piped());
         let (mut child, tree) = sys_spawn_tree(&mut command).unwrap();
         let process = crate::pty::sys_pid_start(child.id()).unwrap();
@@ -210,7 +211,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(!child.wait().unwrap().success());
-        assert!(members(tree.0).is_empty());
+        // Killed, and gone as soon as the kernel gets to it.
+        while !members(tree.0).is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// Once the leader is gone its id may name a session of somebody else.

@@ -515,8 +515,12 @@ impl Holders {
                     sent &= link.send(&proto::frame(proto::SCREEN, id, &screen.encode())).is_ok();
                 }
             }
+            // Before `done` leaves: `stored` may be read before this thread runs again.
+            link.step(Step::Sent);
             sent &= link.send(&proto::frame(proto::DONE, 0, &[])).is_ok();
-            link.step(if sent { Step::Sent } else { Step::Lost });
+            if !sent {
+                link.step(Step::Lost);
+            }
         }
         for link in &links {
             let state = link.wait_past(Handover::Sent, STEP_WAIT);

@@ -3,7 +3,7 @@
 
 #[cfg(target_os = "linux")]
 use std::fs;
-use std::fs::OpenOptions;
+use std::fs::{OpenOptions, TryLockError};
 use std::process::Child;
 use std::time::{Duration, Instant};
 
@@ -113,8 +113,20 @@ impl DaemonHandle {
 
     /// SIGKILL of the core, then of every PTY holder of its home: the terminals are lost as in a reboot or a holder
     /// crash, so the next core resumes them (D41). [`DaemonHandle::kill9`] alone leaves them running in the holder.
+    /// `spawn.lock` is held meanwhile: an app that reconnects at once would start a core that still finds the holders.
     #[track_caller]
     pub fn kill9_with_holders(&self) {
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.home.layout().spawn_lock())
+            .must("open spawn.lock");
+        match lock.try_lock() {
+            // A test that holds it already keeps every launcher waiting as well.
+            Ok(()) | Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(err)) => panic!("take spawn.lock: {err}"),
+        }
         self.kill9();
         self.home.kill_holders();
     }

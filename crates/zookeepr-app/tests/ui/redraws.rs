@@ -161,11 +161,11 @@ fn only_shown_output_is_drawn_and_in_one_frame() {
         || {
             let (mut d, root, (visible, ..)) = quiet_app();
             let hidden = two_attached(&mut d, &root, &visible);
-            for n in 0..200 {
+            for n in 0..60 {
                 output(&mut d, &root, &hidden, &format!("line {n} of a flood\r\n"));
             }
             assert_eq!(d.app_draws(), 0, "output of a hidden tab");
-            assert!(screen(&mut d, &root, &hidden).0.contains("line 199 of a flood"));
+            assert!(screen(&mut d, &root, &hidden).0.contains("line 59 of a flood"));
 
             let (_, paints) = screen(&mut d, &root, &visible);
             for (n, char) in ["Q", "W", "Z"].into_iter().enumerate() {

@@ -62,7 +62,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (on the WSL side for a WSL tab) and pastes the path, which Claude Code, Codex, omp and Pi attach. Dropped files paste as paths, quoted for the shell or agent in front.
 
-**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50); the static `zookeepr` core is 8.4 MB.
+**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50).
 
 **Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
 
@@ -91,7 +91,7 @@ status reports. Other programs still run in terminals.
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
 - The Linux app needs a Vulkan driver and `libxkbcommon-x11`, also on Wayland.
 - Screen contents are not saved: a resumed agent redraws its own history.
-- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: scrollback search, clickable plain URLs, saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
+- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
 
 At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
@@ -113,7 +113,7 @@ It stops if zookeepr is running and does not touch `PATH`. Signing is not requir
 For a specific version, or to put zookeepr on your `PATH`:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.4 -AddToPath
+& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.5 -AddToPath
 ```
 
 **Verify the installer first.** The one-liner runs `install.ps1` before anything checks it (the script then checks the zip). To check the script too, download it with `SHA256SUMS`, compare, then run it:
@@ -223,7 +223,7 @@ The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`
 | Tray › **Open zookeepr**, or start the app again | opens | — | as they were |
 | Tray › **Quit (terminals keep running)** | closes | exits | keep running; they are there next time |
 | Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; agents and tabs come back at the next start (see below) |
-| `zookeepr core stop` | stays | exits | all stopped; **not** resumed next time |
+| `zookeepr core stop` | stays | stays, and starts a new core | all stopped; **not** resumed |
 | No tray on this system, and you close the window | closes | exits | keep running |
 
 Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
@@ -243,7 +243,7 @@ The screen contents and scrollback are not saved: a resumed terminal is new, and
 
 A resume that fails (the program exits with an error within 10 seconds) is retried five times with growing delays, then the tab shows **Could not resume**. If the core itself crashed three times within five minutes, nothing resumes and a banner says **Core crashed repeatedly** with **Resume all**.
 
-After a reboot, zookeepr starts at login (tray only) and resumes your agents without opening a window; on Windows it also starts the WSL distros that had live agents. Turn all resuming off with `enabled = false` under `[resume]`.
+After a reboot, zookeepr starts at login (tray only) and resumes your agents without opening a window; on Windows it also starts the WSL distros that had live agents. Agents with a newer version wait for your answer first (a row in the tray menu); **Settings › Agents** turns that question off. Turn all resuming off with `enabled = false` under `[resume]`.
 
 ### When terminals will not survive: `persistence: "degraded"`
 

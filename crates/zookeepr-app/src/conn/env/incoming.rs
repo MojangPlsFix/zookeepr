@@ -266,8 +266,8 @@ impl EnvConn {
                             return Vec::new();
                         }
                         self.plan.forget(&terminal);
-                        if self.resuming.iter().any(|id| id.as_str() == terminal) {
-                            // Right after a loss: the tab attaches again once its terminal runs.
+                        if err.code == ErrorCode::TerminalNotFound {
+                            // Nothing runs in the tab: its own bar says so, or it attaches again once its terminal is back.
                             return Vec::new();
                         }
                         refused(TERMINAL_ATTACH, &err)

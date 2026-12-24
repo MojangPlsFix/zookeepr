@@ -588,7 +588,8 @@ ui-test *args:
     set -euo pipefail
     {{ UI_PREAMBLE }}
     filters=() repeat=1 elapsed=0
-    # Twice the runner's cores: most cases wait for a core's process or for their turn on one. Windows stays at 4.
+    # Twice the runner's cores: most cases wait for a core's process or for their turn on one. Windows runs 4, and 3 on
+    # a hosted runner's 4 cores: starting processes keeps those busy, and a case shares them with its cores.
     threads=8
     set -- {{ args }}
     while (($#)); do
@@ -613,6 +614,7 @@ ui-test *args:
             | while IFS= read -r dir; do printf '%s:' "$(cygpath -u "$dir")"; done)
         run_ui=(env -C crates/zookeepr-app "PATH=$libs$PATH" "$(cygpath -u "$exe")")
         threads=4
+        (($(nproc) > 4)) || threads=3
     fi
     rm -rf target/ui-timings
     budget=$(sed -n 's/^suite_budget_s *= *\([0-9]*\).*/\1/p' docs/ui/ui-spec.toml)

@@ -167,7 +167,8 @@ fn a_start_drops_a_plain_shells_status_only() {
 #[test]
 fn a_shell_that_falls_back_keeps_no_unseen_result() {
     let dir = std::env::temp_dir().join(format!("zk-relaunch-{}", std::process::id()));
-    let refused = PathBuf::from("/nonexistent/zk-relaunch");
+    // Below a file: refused to root as well.
+    let refused = PathBuf::from("/dev/null/zk-relaunch");
     for (dir, word) in [(refused, None), (dir.clone(), Some(Word::Done))] {
         let before = lost_shell();
         let mut f = fixture(vec![before.clone()], None);

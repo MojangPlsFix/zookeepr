@@ -290,17 +290,35 @@ fn assert_fits(scene: &str, overlay: &str) {
 }
 
 #[test]
-fn ac_modal_41_dialogs_fit_the_narrowest_window() {
+fn ac_modal_41_the_quit_dialog_fits_the_narrowest_window() {
     case(
-        "ac_modal_41_dialogs_fit_the_narrowest_window",
+        "ac_modal_41_the_quit_dialog_fits_the_narrowest_window",
         Some("AC-MODAL-41"),
         "s-confirm-quit-stop-all",
         "layout",
-        || {
-            for scene in ["s-confirm-quit-stop-all", "s-confirm-remove-worktree", "f3-confirm"] {
-                assert_fits(scene, "dialog");
-            }
-        },
+        || assert_fits("s-confirm-quit-stop-all", "dialog"),
+    );
+}
+
+#[test]
+fn ac_modal_41_the_remove_dialog_fits_the_narrowest_window() {
+    case(
+        "ac_modal_41_the_remove_dialog_fits_the_narrowest_window",
+        Some("AC-MODAL-41"),
+        "s-confirm-remove-worktree",
+        "layout",
+        || assert_fits("s-confirm-remove-worktree", "dialog"),
+    );
+}
+
+#[test]
+fn ac_modal_41_the_close_dialog_fits_the_narrowest_window() {
+    case(
+        "ac_modal_41_the_close_dialog_fits_the_narrowest_window",
+        Some("AC-MODAL-41"),
+        "f3-confirm",
+        "layout",
+        || assert_fits("f3-confirm", "dialog"),
     );
 }
 
@@ -316,17 +334,24 @@ fn ac_modal_41_the_usage_popover_fits_the_narrowest_window() {
 }
 
 #[test]
-fn ac_modal_41_the_edit_modal_fits_the_narrowest_window() {
+fn ac_modal_41_the_edit_modals_icons_fit_the_narrowest_window() {
     case(
-        "ac_modal_41_the_edit_modal_fits_the_narrowest_window",
+        "ac_modal_41_the_edit_modals_icons_fit_the_narrowest_window",
+        Some("AC-MODAL-41"),
+        "c3-edit-custom-icon",
+        "layout",
+        || assert_fits("c3-edit-custom-icon", "modal"),
+    );
+}
+
+#[test]
+fn ac_modal_41_the_edit_modals_colors_fit_the_narrowest_window() {
+    case(
+        "ac_modal_41_the_edit_modals_colors_fit_the_narrowest_window",
         Some("AC-MODAL-41"),
         "c3-edit-custom-color",
         "layout",
-        || {
-            for scene in ["c3-edit-custom-icon", "c3-edit-custom-color"] {
-                assert_fits(scene, "modal");
-            }
-        },
+        || assert_fits("c3-edit-custom-color", "modal"),
     );
 }
 
