@@ -2,13 +2,99 @@
 //! however many events it holds, and the window is drawn again only for what it shows: a view that shows a change asks
 //! for its own redraw, and the root for the little it draws of the lists itself ([`Drawn`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use gpui::{Context, Window};
 
 use super::search::searchable;
 use super::{Incoming, RootView, Session, Update};
 use crate::vm::resume::{self, Bar};
+use crate::vm::terminal_input::DrainTurn;
+use crate::vm::trust;
+
+/// Output of a server that its mirrors have not parsed yet, in bytes, past which no more of it is taken. A core keeps to
+/// 1 MiB for each terminal beside its paints; one that does not has the rest of it wait in its own link.
+const BEHIND: usize = 32 << 20;
+
+/// A batch as it is worked through. The native core's and the distros' items all have their turn in it. A server's are
+/// taken while the turn lasts and its output is parsed; the rest waits for the next one, after input and painting, so a
+/// server cannot make the window stand still. Its first item always has its turn.
+pub(super) struct Batch {
+    items: std::iter::Enumerate<std::vec::IntoIter<Incoming>>,
+    turn: DrainTurn,
+    /// The servers that had an item in this turn.
+    begun: BTreeSet<usize>,
+    /// Those whose turn is over.
+    stopped: BTreeSet<usize>,
+    held: Vec<(usize, Incoming)>,
+}
+
+impl Batch {
+    pub(super) fn new(items: Vec<Incoming>) -> Batch {
+        Batch {
+            items: items.into_iter().enumerate(),
+            turn: DrainTurn::start(Instant::now()),
+            begun: BTreeSet::new(),
+            stopped: BTreeSet::new(),
+            held: Vec::new(),
+        }
+    }
+
+    /// The next item and what it changes in `s`; at the end the rest goes back.
+    pub(super) fn next(&mut self, s: &mut Session, now: u64, changes: &mut Changes) -> Option<(usize, Vec<Update>)> {
+        for (at, incoming) in self.items.by_ref() {
+            let env = incoming.env;
+            let Some(conn) = s.envs.get(env) else { continue };
+            if trust::is_server(&conn.spec.id) {
+                let behind = env == s.selected && s.mirrors.waiting() >= BEHIND;
+                let over = self.begun.contains(&env) && !self.turn.more(Instant::now());
+                // In order: nothing of it overtakes what was held.
+                if behind || over || self.stopped.contains(&env) {
+                    self.stopped.insert(env);
+                    self.held.push((at, incoming));
+                    continue;
+                }
+                self.begun.insert(env);
+            }
+            return Some((env, receive(s, incoming, now, changes)));
+        }
+        if !self.held.is_empty() {
+            s.inbox.give_back(std::mem::take(&mut self.held));
+        }
+        None
+    }
+}
+
+/// What `incoming` changes. A terminal's id belongs to one environment: a server's is not listed while another one has it,
+/// and leaves its list when the native core or a distro lists it.
+fn receive(s: &mut Session, incoming: Incoming, now: u64, changes: &mut Changes) -> Vec<Update> {
+    let Incoming { env, link, item } = incoming;
+    let selected = env == s.selected;
+    let (before, rest) = s.envs.split_at_mut(env);
+    let Some((conn, after)) = rest.split_first_mut() else {
+        return Vec::new();
+    };
+    let server = trust::is_server(&conn.spec.id);
+    let mut updates = conn.receive(link, item, now, |id| {
+        let mut others = before.iter().chain(after.iter());
+        others.any(|other| other.terminals.iter().any(|t| t.id.as_str() == id))
+    });
+    if server {
+        // They fill what is open in the window, which is another environment's.
+        if !selected {
+            updates.retain(|update| !matches!(update, Update::Completed { .. } | Update::BranchesFailed { .. }));
+        }
+    } else if updates.iter().any(|update| matches!(update, Update::Terminals)) {
+        let others = before.iter_mut().chain(after.iter_mut());
+        for other in others.filter(|other| trust::is_server(&other.spec.id)) {
+            if other.disown(|id| conn.terminals.iter().any(|t| t.id.as_str() == id)) {
+                changes.note(other.index, Update::Terminals);
+            }
+        }
+    }
+    updates
+}
 
 /// Which of an environment's lists changed.
 #[derive(Clone, Copy, Debug, Default)]
@@ -82,13 +168,13 @@ impl RootView {
     pub(super) fn on_batch(&mut self, batch: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let mut changes = Changes::default();
-        for incoming in batch {
+        let mut batch = Batch::new(batch);
+        loop {
             let Some(s) = self.session.as_mut() else { return };
-            let Some(conn) = s.envs.get_mut(incoming.env) else {
-                continue;
+            let Some((env, updates)) = batch.next(s, now, &mut changes) else {
+                break;
             };
-            let updates = conn.on_item(incoming.link, incoming.item, now);
-            self.apply_updates(incoming.env, updates, &mut changes, window, cx);
+            self.apply_updates(env, updates, &mut changes, window, cx);
         }
         self.settle(changes, window, cx);
         self.flush_deferred_toasts(window.is_window_active(), cx);

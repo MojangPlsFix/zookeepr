@@ -26,9 +26,9 @@ pub mod paste_path;
 mod upgrade;
 
 use std::io::{BufReader, BufWriter, Write as _};
-use std::process::Child;
+use std::process::{Child, ChildStdin};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
@@ -119,16 +119,28 @@ pub struct Incoming {
 
 /// The sending half of a link: frames queued for its writer thread. Sending on a link that ended is a no-op.
 #[derive(Clone, Debug)]
-pub struct Wire(Sender<Vec<u8>>);
+pub struct Wire {
+    tx: Sender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
 
 impl Wire {
     pub fn new(tx: Sender<Vec<u8>>) -> Wire {
-        Wire(tx)
+        Wire {
+            tx,
+            queued: Arc::default(),
+        }
+    }
+
+    /// The bytes no writer has taken off the queue yet: a server that stops reading makes them grow.
+    pub fn queued(&self) -> usize {
+        self.queued.load(Ordering::Relaxed)
     }
 
     fn send(&self, bytes: Vec<u8>) {
+        self.queued.fetch_add(bytes.len(), Ordering::Relaxed);
         // The writer is gone only when the link ended; the reader reports that.
-        let _ = self.0.send(bytes);
+        let _ = self.tx.send(bytes);
     }
 
     fn frame(&self, frame: Frame) {
@@ -209,18 +221,20 @@ impl Link {
     /// bridge, and a failed deploy or start arrives as [`Item::Ended`].
     pub fn spawn(launch: &Launch, inbox: &Inbox, env: usize, link: u64) -> std::io::Result<Link> {
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let wire = Wire::new(tx);
+        let queued = Queued {
+            rx,
+            bytes: Arc::clone(&wire.queued),
+        };
         let pid = Arc::new(AtomicU32::new(0));
         if launch.deploy.is_none() {
             let child = launch.start()?;
             pid.store(child.id(), Ordering::Release);
             let zookeepr = launch.zookeepr.clone();
-            pump(child, rx, inbox, env, link, move || {
+            pump(child, queued, inbox, env, link, move || {
                 zookeepr.as_deref().and_then(native_build)
             })?;
-            return Ok(Link {
-                wire: Wire::new(tx),
-                pid,
-            });
+            return Ok(Link { wire, pid });
         }
         let launch = launch.clone();
         let inbox = inbox.clone();
@@ -232,7 +246,7 @@ impl Link {
                 let started = launch.open().and_then(|Opened { child, build }| {
                     started_pid.store(child.id(), Ordering::Release);
                     tracing::info!(target: "deploy", "bridge[{}] link {link} started, pid {}", launch.label, child.id());
-                    pump(child, rx, &inbox, env, link, move || Some(build)).map_err(|e| e.to_string())
+                    pump(child, queued, &inbox, env, link, move || Some(build)).map_err(|e| e.to_string())
                 });
                 if let Err(why) = started {
                     tracing::warn!(target: "deploy", "{why}");
@@ -243,18 +257,21 @@ impl Link {
                     });
                 }
             })?;
-        Ok(Link {
-            wire: Wire::new(tx),
-            pid,
-        })
+        Ok(Link { wire, pid })
     }
 }
 
-/// The writer and reader threads of a started bridge `child`: frames from `rx` to its stdin, frames from its
+/// The frames of a [`Wire`], for its writer.
+struct Queued {
+    rx: mpsc::Receiver<Vec<u8>>,
+    bytes: Arc<AtomicUsize>,
+}
+
+/// The writer and reader threads of a started bridge `child`: frames from `queued` to its stdin, frames from its
 /// stdout to `inbox`, after the [`Item::Build`] that `build` (run on the reader thread) knows.
 fn pump(
     mut child: Child,
-    rx: mpsc::Receiver<Vec<u8>>,
+    queued: Queued,
     inbox: &Inbox,
     env: usize,
     link: u64,
@@ -270,11 +287,16 @@ fn pump(
         .stack_size(THREAD_STACK)
         .spawn(move || {
             let mut out = BufWriter::new(stdin);
-            while let Ok(bytes) = rx.recv() {
-                let mut ok = out.write_all(&bytes).is_ok();
+            let write = |out: &mut BufWriter<ChildStdin>, bytes: Vec<u8>| {
+                let ok = out.write_all(&bytes).is_ok();
+                queued.bytes.fetch_sub(bytes.len(), Ordering::Relaxed);
+                ok
+            };
+            while let Ok(bytes) = queued.rx.recv() {
+                let mut ok = write(&mut out, bytes);
                 // Coalesce what is already queued into one flush.
-                while ok && let Ok(more) = rx.try_recv() {
-                    ok = out.write_all(&more).is_ok();
+                while ok && let Ok(more) = queued.rx.try_recv() {
+                    ok = write(&mut out, more);
                 }
                 if !ok || out.flush().is_err() {
                     break;
@@ -421,6 +443,11 @@ mod tests {
             dir.join("home/.local/share/zookeepr/bin/zookeepr").exists(),
             "it started after the deploy"
         );
+        link.wire.data(1, b"written");
+        while link.wire.queued() > 0 {
+            assert!(start.elapsed() < std::time::Duration::from_secs(20), "never written");
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
         drop(link);
         assert!(Link::adopted(Wire::new(mpsc::channel().0)).pid().is_none());
         let _ = std::fs::remove_dir_all(&dir);

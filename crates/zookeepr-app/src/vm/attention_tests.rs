@@ -5,7 +5,7 @@ use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
 use super::*;
 use crate::vm::tabs::{Harness, TabStatus};
 
-const UBUNTU: &str = "wsl:Ubuntu";
+pub(super) const UBUNTU: &str = "wsl:Ubuntu";
 const NATIVE: &str = "native";
 
 fn ui_spec() -> toml::Table {
@@ -42,7 +42,14 @@ fn tab_id(fixture: &str) -> String {
 }
 
 /// A session of `env` in project `project` (by name) labelled `label`.
-fn session(env: &str, tab: &str, harness: Harness, project: Option<&str>, label: &str, msg: Option<&str>) -> Session {
+pub(super) fn session(
+    env: &str,
+    tab: &str,
+    harness: Harness,
+    project: Option<&str>,
+    label: &str,
+    msg: Option<&str>,
+) -> Session {
     Session {
         env: env.into(),
         env_label: if env == UBUNTU {
@@ -68,7 +75,7 @@ fn session(env: &str, tab: &str, harness: Harness, project: Option<&str>, label:
 }
 
 /// base-c3's three agents (FIXTURES §2, §7.11).
-fn c3() -> Vec<Session> {
+pub(super) fn c3() -> Vec<Session> {
     vec![
         session(
             UBUNTU,
@@ -90,14 +97,14 @@ fn c3() -> Vec<Session> {
     ]
 }
 
-fn attention(terminal: &str, reason: AttentionReason) -> Attention {
+pub(super) fn attention(terminal: &str, reason: AttentionReason) -> Attention {
     Attention {
         terminal: terminal.parse().expect("terminal id"),
         reason,
     }
 }
 
-fn notify(terminal: Option<&str>, title: Option<&str>, body: &str) -> Notify {
+pub(super) fn notify(terminal: Option<&str>, title: Option<&str>, body: &str) -> Notify {
     Notify {
         terminal: terminal.map(|t| t.parse().expect("terminal id")),
         title: title.map(str::to_owned),
@@ -105,16 +112,17 @@ fn notify(terminal: Option<&str>, title: Option<&str>, body: &str) -> Notify {
     }
 }
 
-fn facts(session: Option<&Session>, now_ms: u64) -> Facts<'_> {
+pub(super) fn facts(session: Option<&Session>, now_ms: u64) -> Facts<'_> {
     Facts {
         enabled: true,
         watched: false,
         now_ms,
         session,
+        server: None,
     }
 }
 
-fn notifier() -> Notifier {
+pub(super) fn notifier() -> Notifier {
     Notifier::new(Route::FdoAppIcon)
 }
 
@@ -242,6 +250,7 @@ fn replay(id: &str) -> Vec<(u64, Option<Toast>, bool, String)> {
                     watched: focused && tab == tab_id("t_update_ui_plan"),
                     now_ms: at,
                     session: Some(&*session),
+                    server: None,
                 };
                 toast = n.on_attention(UBUNTU, &attention(&tab, reason), facts);
             }

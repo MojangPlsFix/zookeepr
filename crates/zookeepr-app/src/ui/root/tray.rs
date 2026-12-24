@@ -7,6 +7,7 @@ use gpui::{App, Context, Window};
 use super::{RootEvent, RootView};
 use crate::vm::agents::Session;
 use crate::vm::attention::click_target;
+use crate::vm::rail::RailAction;
 use crate::vm::session::Target;
 use crate::vm::tray::menu::{Action, Facts, View};
 use crate::vm::usage;
@@ -90,8 +91,9 @@ impl RootView {
                 self.open_settings(window, cx);
             }
             // Answered meanwhile, in the menu that was still open: whatever the window shows stays.
-            Errand::Question if !self.has_unanswered() || self.asks_update_first(cx) => {}
+            Errand::Question if !self.sessions_wait() || self.asks_update_first(cx) => {}
             Errand::Question => {
+                self.show_asking_server(window, cx);
                 self.close_pages(cx);
                 // The setup's question closes unanswered: it comes back after this one's answer.
                 self.withdraw_question(window, cx);
@@ -100,6 +102,27 @@ impl RootView {
                 self.leave_settings(window, cx);
                 self.open_waiting(window, cx);
             }
+        }
+    }
+
+    /// Whether sessions wait for an answer anywhere, also on a server that asks only while it is selected.
+    fn sessions_wait(&self) -> bool {
+        let mut envs = self.session.iter().flat_map(|s| &s.envs);
+        envs.any(|conn| conn.versions.sessions.asks())
+    }
+
+    /// The user wants the question that only a server has now: it is selected, so that it may ask.
+    fn show_asking_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_unanswered() {
+            return;
+        }
+        let envs = self.session.iter().flat_map(|s| &s.envs);
+        let id = envs
+            .filter(|conn| conn.versions.sessions.asks())
+            .map(|conn| conn.spec.id.clone())
+            .next();
+        if let Some(id) = id {
+            self.rail_action(RailAction::SelectEnv(id), window, cx);
         }
     }
 

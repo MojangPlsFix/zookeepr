@@ -6,7 +6,7 @@
 
 use gpui::{AppContext as _, Context, Task, Window};
 
-use super::batch::Changes;
+use super::batch::{Batch, Changes};
 use super::focus::Focus;
 use super::{
     CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, Update,
@@ -14,6 +14,7 @@ use super::{
 };
 use crate::ui::press::released;
 use crate::ui::terminal_view::yield_now;
+use crate::vm::trust::Asked;
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
 pub(super) const DETACHED_CHROME: Chrome = if cfg!(windows) {
@@ -175,20 +176,33 @@ impl RootView {
     fn on_batch_headless(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let mut changes = Changes::default();
-        for incoming in batch {
+        let mut batch = Batch::new(batch);
+        loop {
             let Some(s) = self.session.as_mut() else { return };
-            let Some(conn) = s.envs.get_mut(incoming.env) else {
-                continue;
+            let Some((env, updates)) = batch.next(s, now, &mut changes) else {
+                break;
             };
-            for update in conn.on_item(incoming.link, incoming.item, now) {
-                if let Some(update) = changes.note(incoming.env, update) {
+            for update in updates {
+                if let Some(update) = changes.note(env, update) {
                     self.keep_lists(&mut changes, cx);
-                    self.apply_headless(incoming.env, update, cx);
+                    self.apply_headless(env, update, cx);
                 }
             }
         }
         self.keep_lists(&mut changes, cx);
         self.flush_deferred_toasts(false, cx);
+    }
+
+    /// Asks for the window, which is to show `focus`, unless only its tab gets a mark ([`RootView::heed`]).
+    fn ask_window(&mut self, focus: Focus, cx: &mut Context<Self>) {
+        let asked = self.heed(&focus, cx);
+        if asked == Asked::Mark {
+            return;
+        }
+        self.lists.focus_jump = Some(focus);
+        if asked == Asked::Raise {
+            cx.emit(RootEvent::ShowWindow);
+        }
     }
 
     /// The changed lists without a window: the rail, which the toasts and the title count read, the tree and the
@@ -264,14 +278,8 @@ impl RootView {
             Update::Versions => self.refresh_tray(&self.sessions_now(cx), cx),
             Update::Stopped(result) => self.record_stop(env, result, cx),
             // What it names is shown once the window it asks for is bound.
-            Update::Activate(target) => {
-                self.lists.focus_jump = Some(Focus::activate(env, target));
-                cx.emit(RootEvent::ShowWindow);
-            }
-            Update::FocusRequested(target) => {
-                self.lists.focus_jump = Some(Focus::requested(env, target));
-                cx.emit(RootEvent::ShowWindow);
-            }
+            Update::Activate(target) => self.ask_window(Focus::activate(env, target), cx),
+            Update::FocusRequested(target) => self.ask_window(Focus::requested(env, target), cx),
             Update::Errors(errors) => self.env_errors(env, errors, cx),
             Update::ErrorsCleared => self.clear_app_errors(cx),
             // Tray-only nothing is watched: every toast the vm allows is raised (AC-NOTIF-08).

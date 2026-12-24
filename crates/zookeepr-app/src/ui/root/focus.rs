@@ -6,6 +6,7 @@ use zookeepr_proto::msg::{Activate, FocusRequested};
 use super::RootView;
 use crate::vm::rail::RailAction;
 use crate::vm::session::focus_worktree;
+use crate::vm::trust::{self, Asked};
 
 /// What an `app.activate` or `focus_requested` from environment `env` (index into the session's) asks to show.
 pub(super) struct Focus {
@@ -45,11 +46,42 @@ impl Focus {
 }
 
 impl RootView {
-    pub(super) fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = self.session.as_mut() {
-            s.activations += 1;
+    /// What `focus` may do ([`Raised::asked`]). A tab that is not to be shown gets its mark here.
+    ///
+    /// [`Raised::asked`]: crate::vm::trust::Raised::asked
+    pub(super) fn heed(&mut self, focus: &Focus, cx: &mut Context<Self>) -> Asked {
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else {
+            return Asked::Raise;
+        };
+        let selected = focus.env == s.selected;
+        let Some(conn) = s.envs.get_mut(focus.env) else {
+            return Asked::Raise;
+        };
+        let asked = conn.raised.asked(trust::is_server(&conn.spec.id), selected, now);
+        if asked == Asked::Mark && focus.terminal.as_deref().is_some_and(|tab| conn.mark(tab)) {
+            self.refresh_rail(cx);
         }
-        window.activate_window();
+        asked
+    }
+
+    /// Whether tab `terminal` of environment `env` has the mark of one that asked to be shown.
+    #[cfg(feature = "ui-test")]
+    pub fn is_marked(&self, env: usize, terminal: &str) -> bool {
+        self.session.as_ref().is_some_and(|s| s.envs[env].is_marked(terminal))
+    }
+
+    pub(super) fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
+        match self.heed(&focus, cx) {
+            Asked::Raise => {
+                if let Some(s) = self.session.as_mut() {
+                    s.activations += 1;
+                }
+                window.activate_window();
+            }
+            Asked::Show => {}
+            Asked::Mark => return,
+        }
         self.show_focus(focus, window, cx);
         self.push_views(window, cx);
     }

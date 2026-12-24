@@ -1998,6 +1998,17 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
 - **What a server sends is shown and decides nothing on this computer**: none of its paths is opened or loaded here (AC-ENV-25),
   it gets none of the app's errors (AC-ERR-07), and what waits for the app is limited. A program there raises the window or
   changes the tab only while that server is selected, else its tab gets a mark: the focus catches what the user types.
+  (agent, 2026-12-24, slice D:)
+  - What waits from one link is limited to about 32 MiB, and its reader waits beyond that, whichever core it is: a core that
+    keeps to its windows never has more than a few MiB here. Waiting ends no link and loses nothing.
+  - A server's items have their turn only as long as a frame allows and while its output is parsed; the native core and the
+    distros go on as before.
+  - A terminal id belongs to one environment: the native core and the distros come first, then whoever has it.
+  - A server raises ten notifications at once, then one in 5 s, and the window once in 5 s while it is selected.
+  - The mark of a tab that asked for the focus is the glyph of a finished agent, until the tab is seen.
+  - A question that takes the keys (`Set up your agents?`, `Update agents before they resume?`) comes for a server only while
+    it is selected. A server neither clears the app's own errors nor activates the app.
+  - Records, texts, requests on their way and unread input have limits ten times over what a busy core reaches (AC-SSH-62).
 - **An older app never replaces a server's core**: with the same protocol it connects, with another it says that zookeepr on this
   computer needs the update. Two computers can use one server.
 - **Signing in as root is allowed**, and said once: agents there can change everything on that server.

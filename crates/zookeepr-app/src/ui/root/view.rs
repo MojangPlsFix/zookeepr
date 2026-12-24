@@ -36,6 +36,18 @@ impl RootView {
         });
     }
 
+    /// The user sees tab `id` of the selected environment: a mark it had ([`super::focus`]) goes.
+    fn seen(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let marked = self.session.as_mut().is_some_and(|s| {
+            let at = s.selected;
+            s.envs[at].unmark(id)
+        });
+        if marked {
+            self.refresh_rail(cx);
+            self.refresh_tabs(window, cx);
+        }
+    }
+
     /// `app.view` on every connection (AC-PROTO-38).
     fn send_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Closed meanwhile: the cores were told that nothing is visible.
@@ -50,6 +62,9 @@ impl RootView {
             .map(|p| p.project.id.as_str().to_owned());
         let focused = window.is_window_active();
         let visible = self.seen_terminal().map(|(_, id)| id.to_owned());
+        if focused && let Some(id) = &visible {
+            self.seen(id, window, cx);
+        }
         let Some(s) = self.session.as_mut() else { return };
         let selected_env = s.env().spec.id.clone();
         let input = ViewInput {

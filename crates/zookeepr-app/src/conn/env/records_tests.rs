@@ -83,3 +83,44 @@ fn a_record_is_the_connections_whatever_env_it_names() {
         );
     }
 }
+
+/// AC-SSH-33: an icon that is a file is loaded without a click, from this computer's disk or a share that asks for the
+/// user's sign-in. A server's is none; a glyph stays, and so does the image of the other environments.
+#[test]
+fn a_servers_image_icon_is_never_loaded_here() {
+    let image = json!({"image": r"\\evil\share\x.png"});
+    let glyph = json!({"nf": "nf-fa-star"});
+    let with = |icon: &Value, group: &Value| {
+        let mut record = project("p_0000000a");
+        record["icon"] = icon.clone();
+        record["groups"] = json!([{"name": "g", "icon": group}, {"name": "h"}]);
+        record
+    };
+    for (env, kept) in [
+        ("ssh:build", false),
+        ("vm:x", false),
+        ("native", true),
+        ("wsl:Ubuntu", true),
+    ] {
+        let (mut c, rx, link) = live();
+        c.spec.id = env.to_owned();
+        if env == "vm:x" {
+            // No connection has such an id; its record would not even be read.
+            assert_eq!(super::owned(with(&image, &image), env)["icon"], Value::Null);
+            continue;
+        }
+        let shown = |c: &EnvConn| {
+            let project = &c.projects().last().expect("a project").project;
+            (project.icon.is_some(), project.groups[0].icon.is_some())
+        };
+        c.on_item(link, upsert(RecordKind::Project, with(&image, &image)), 2);
+        assert_eq!(shown(&c), (kept, kept), "{env}: told");
+        c.on_item(link, upsert(RecordKind::Project, with(&glyph, &image)), 2);
+        assert_eq!(shown(&c), (true, kept), "{env}: a glyph");
+        assert!(c.add_project("/srv/app"));
+        c.on_item(link, ok(last_request(&rx).id, with(&image, &glyph)), 3);
+        assert_eq!(shown(&c), (kept, true), "{env}: answered");
+        let listed = super::owned(json!([with(&image, &image)]), env);
+        assert_eq!(listed[0]["icon"].is_null(), !kept, "{env}: listed");
+    }
+}

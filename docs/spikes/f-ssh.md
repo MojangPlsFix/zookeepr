@@ -248,6 +248,8 @@ never decides anything on the PC.**
 | T7 | Harness keys and names from a core are kept for the life of the process | `vm/tabs/harness.rs` | limit count and length |
 | T8, fixed in slice 0 | `welcome.env` (id, kind, automount root) and each record's `env` are the core's own claim; pasting uses the latter | `ui/root/paste.rs` | the connection says which environment it is |
 | T9 | Notifications are limited per terminal (one in 5 s), and a server can invent terminals; one for an unknown terminal does not name its environment | `vm/attention.rs` | limit per server, always name it |
+| T10, found and fixed in slice D | Events that decide without being asked: `errors {cleared}` empties the app's own error list; a `core` event with a new round opens a question that takes the keys, again and again; a completed path may be `\\host\share`, which the add-project step gives to the native core | `conn/env/incoming.rs`, `ui/root/{update_first,setup}.rs`, `vm/palette/text.rs` | dropped; asked only while that server is selected; only its own paths |
+| T11, found and fixed in slice D | Sizes: a paint of 65535 x 65535 cells takes the memory at once; lists, texts and invented event names without end; events that make the app ask, never answered; input never read | `ui/terminal_view.rs`, `conn/env/*`, `conn/mod.rs` | limits (AC-SSH-35, AC-SSH-62) |
 
 **Already right** [read]: titles, messages and notifications lose control and hidden characters, and toast XML is escaped; links
 open only for `http(s)`, on Ctrl+click, and show their address when the text differs; clipboard access by programs (OSC 52) and

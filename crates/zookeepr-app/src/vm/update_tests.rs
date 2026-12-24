@@ -378,6 +378,7 @@ fn the_notification_is_told_apart() {
         watched: false,
         now_ms: 0,
         session: None,
+        server: None,
     };
     let tab = notifier.on_notify("native", &tab, facts).expect("a toast");
     let toast = notifier.on_update("zookeepr 0.2.0 is available".into(), TOAST_BODY, 0);

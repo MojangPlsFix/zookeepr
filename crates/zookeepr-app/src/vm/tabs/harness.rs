@@ -3,23 +3,38 @@
 //! presentation of gets the neutral icon and the display name the core gave it (`harness_descriptors`).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use zookeepr_proto::handshake::HarnessDescriptor;
 
-use super::Harness;
+use super::{Harness, short_name};
 use crate::icons::Icon;
 
 /// The core's display names of the harnesses without a presentation, by key. A [`Harness::Other`] holds its key for
 /// the process's life, so both are kept for as long; a core names a handful.
 static DESCRIBED: Mutex<BTreeMap<&'static str, &'static str>> = Mutex::new(BTreeMap::new());
 
+/// The longest key and name of a harness, in characters.
+const NAME_MAX: usize = 64;
+/// How many keys and names are kept for the process's life; all the cores of a user bring a few.
+const KEPT_MAX: usize = 1_024;
+/// What a harness beyond that is.
+const UNNAMED: Harness = Harness::Other("agent");
+
 fn described() -> MutexGuard<'static, BTreeMap<&'static str, &'static str>> {
     DESCRIBED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn keep(text: &str) -> &'static str {
-    Box::leak(text.into())
+/// `text` for the process's life; `None` once [`KEPT_MAX`] are kept.
+fn keep(text: &str) -> Option<&'static str> {
+    static KEPT: AtomicUsize = AtomicUsize::new(0);
+    has_room(KEPT.fetch_add(1, Ordering::Relaxed)).then(|| &*Box::leak(text.into()))
+}
+
+/// Whether one more is kept beside `kept`.
+fn has_room(kept: usize) -> bool {
+    kept < KEPT_MAX
 }
 
 impl Harness {
@@ -83,15 +98,26 @@ impl Harness {
         Harness::ALL.into_iter().find(|h| h.id() == key)
     }
 
+    /// Whether the app has a presentation of harness `key`.
+    pub fn is_built_in(key: &str) -> bool {
+        Harness::built_in(key).is_some()
+    }
+
+    /// Whether harness `key` has a name, the app's or one a core gave it.
+    pub fn is_named(key: &str) -> bool {
+        Harness::is_built_in(key) || described().get(key).is_some_and(|name| *name != key)
+    }
+
     /// The harness of the user's choice `id`: a built-in one or one a core described.
     pub fn from_id(id: &str) -> Option<Harness> {
         Harness::built_in(id).or_else(|| described().get_key_value(id).map(|(key, _)| Harness::Other(key)))
     }
 
-    /// The harness of the key a core sent; any key is one.
+    /// The harness of the key a core sent; any key is one, but for what no harness is called.
     pub fn of_key(key: &str) -> Harness {
         Harness::from_id(key).unwrap_or_else(|| {
-            let key = keep(key);
+            let kept = Some(key).filter(|key| key.chars().count() <= NAME_MAX).and_then(keep);
+            let Some(key) = kept else { return UNNAMED };
             described().insert(key, key);
             Harness::Other(key)
         })
@@ -102,8 +128,13 @@ impl Harness {
     pub fn describe(harnesses: &[HarnessDescriptor]) {
         let mut names = described();
         for harness in harnesses {
-            if names.get(harness.key.as_str()) != Some(&harness.name.as_str()) {
-                names.insert(keep(&harness.key), keep(&harness.name));
+            let name = short_name(&harness.name, NAME_MAX);
+            if harness.key.chars().count() > NAME_MAX || names.get(harness.key.as_str()) == Some(&name.as_str()) {
+                continue;
+            }
+            let key = names.get_key_value(harness.key.as_str()).map(|(key, _)| *key);
+            if let (Some(key), Some(name)) = (key.or_else(|| keep(&harness.key)), keep(&name)) {
+                names.insert(key, name);
             }
         }
     }
@@ -150,5 +181,34 @@ mod tests {
             ("harness:zk-test-harness", &Lead::Icon(Icon::Shell))
         );
         assert_eq!(jump::launch_harness(other.action()), None, "no quick-launch action");
+    }
+
+    /// What a core calls a harness is kept while the app runs: neither long texts nor text without end.
+    #[test]
+    fn a_core_cannot_have_names_kept_without_end() {
+        let longest = "k".repeat(NAME_MAX);
+        assert_eq!(Harness::of_key(&longest).id(), longest);
+        assert_eq!(Harness::of_key(&format!("{longest}k")), UNNAMED);
+        let describe = |key: &str, name: &str| {
+            let (key, name) = (key.to_owned(), name.to_owned());
+            Harness::describe(&[HarnessDescriptor { key, name }]);
+        };
+        assert!(!Harness::is_named(&longest) && Harness::is_named("claude"));
+        describe(&longest, &format!("A\u{202e}\nB{}", "n".repeat(500)));
+        assert!(Harness::is_named(&longest));
+        let name = Harness::of_key(&longest).name();
+        assert!(name.starts_with('A') && !name.contains(['\n', '\u{202e}']), "{name:?}");
+        assert_eq!(name.chars().count(), NAME_MAX);
+        describe(&format!("{longest}k"), "Too long");
+        assert_eq!(Harness::from_id(&format!("{longest}k")), None);
+
+        assert!(has_room(KEPT_MAX - 1) && !has_room(KEPT_MAX));
+        let kept = (0..2 * KEPT_MAX).filter(|n| Harness::of_key(&format!("zk-flood-{n}")) != UNNAMED);
+        assert!((KEPT_MAX / 2..=KEPT_MAX).contains(&kept.count()));
+        describe("zk-late", "Late");
+        assert_eq!(Harness::from_id("zk-late"), None);
+        describe(&longest, "Renamed");
+        assert_eq!(Harness::of_key(&longest).name(), name, "nothing more is kept");
+        assert_eq!(Harness::of_key("claude"), Harness::Claude);
     }
 }
