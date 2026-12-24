@@ -57,12 +57,18 @@ pub(crate) fn release(d: &mut Driver, (x, y): (f32, f32)) {
     );
 }
 
-/// The frame the app drew for the last event is the one a fresh draw gives: the move is on screen at once.
-/// Returns the fresh frame.
+/// Up to the panel's edge, the frame the app drew for the last event is the one a fresh draw gives: the move is on
+/// screen at once. The terminal beside it is not compared: its program may draw between the two. Returns the fresh frame.
 fn assert_on_screen(d: &mut Driver, what: &str) -> Shot {
     let shown = d.presented();
     let fresh = d.capture();
-    assert!(&shown == fresh.pixels(), "{what}: the drawn frame lags the drag");
+    let edge = fresh.bounds_of("panel.resize");
+    let width = (edge.x + edge.w).ceil() as u32;
+    let panel = |frame: &image::RgbaImage| image::imageops::crop_imm(frame, 0, 0, width, frame.height()).to_image();
+    assert!(
+        panel(&shown) == panel(fresh.pixels()),
+        "{what}: the drawn frame lags the drag"
+    );
     fresh
 }
 
