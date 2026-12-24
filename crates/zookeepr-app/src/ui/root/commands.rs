@@ -7,6 +7,7 @@ use zookeepr_proto::usage::USAGE_REFRESH;
 use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS};
 use super::editing;
 use super::flows;
+use super::programs::own;
 use super::search::SESSION_GOTO;
 use super::servers;
 use super::{
@@ -23,6 +24,7 @@ use crate::vm::find::EDIT_FIND;
 use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
 use crate::vm::palette::{Mode, Palette};
+use crate::vm::programs;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::scroll_step::ScrollStep;
 use crate::vm::setup::Plan;
@@ -38,6 +40,9 @@ impl RootView {
         {
             self.quick_launch(harness, window, cx);
             return true;
+        }
+        if let Some(name) = programs::of_action(id) {
+            return self.session.is_some() && self.start_program(name, window, cx);
         }
         if id == actions::PALETTE_OPEN || id == AGENT_MARK_UNREAD {
             self.note_row(window, cx);
@@ -78,6 +83,7 @@ impl RootView {
                 };
                 let mut items = actions::command_items_with_envs(&self.keymap, &chooser, &|id| self.handles(id, cx));
                 if let Some(s) = &self.session {
+                    programs::add_actions(&mut items, own(cx), &self.keymap);
                     items.extend(jump::worktree_items(
                         s.env().projects(),
                         &s.env().listed_worktrees(),
@@ -151,7 +157,8 @@ impl RootView {
         true
     }
 
-    /// Whether [`RootView::run_action`] runs `id` now; the palettes list exactly these actions.
+    /// Whether [`RootView::run_action`] runs `id` now; the palettes list exactly these actions, and those of the user's
+    /// own programs beside them.
     /// Always: the palette, panel, tree, zoom, Add project and logs actions; with the [`AppConfig`] global the
     /// config actions; once connected the search and the tab, worktree and quit actions.
     pub fn handles(&self, id: &str, cx: &gpui::App) -> bool {

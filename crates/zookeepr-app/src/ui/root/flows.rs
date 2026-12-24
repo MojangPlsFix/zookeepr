@@ -224,7 +224,7 @@ impl RootView {
                 self.open_worktree(worktree.id.as_str(), window, cx);
                 // A new worktree opens one focused shell tab (user 2026-12-14); a reused one is only opened.
                 if created {
-                    self.open_tab(Some(worktree.path.as_str()), window, cx);
+                    self.open_tab(Some(worktree.path.as_str()), &[], window, cx);
                 } else {
                     self.focus_terminal(window, cx);
                 }

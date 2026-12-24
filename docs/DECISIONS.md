@@ -2118,3 +2118,27 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   text of a changed host.
 - **The command for a changed host** is made only of a plain host name and file name: a jump host can write to the same stream,
   and the user may paste the command into a shell.
+
+## Own programs in the new-tab menu (user and agent, 2026-12-24)
+
+(The user, 2026-12-22: `[[programs]]` in `config.toml`, a name and a command, adds entries behind the built-in ones to the
+new-tab menu and the palette; small and simple; no harness and no resume command, D4. The rest is the agent's.)
+
+- **An entry is `name` and `command`, nothing else.** The command is a list, or a line split at white space with single or double
+  quotes around a part. No shell reads either: `$`, `~`, `|` and `\` are themselves, so a Windows path needs no escape beyond
+  TOML's. Who wants a shell writes `["sh", "-c", "…"]`.
+- **It starts like the shell tab does**, `terminal.new` with that `argv` in the current worktree of the selected environment, on
+  Windows, in WSL and on a server alike. The core finds the program on the `PATH` its terminals have.
+- **An entry shows in every environment**, installed there or not. The core tells only which harnesses it has, and a second
+  lookup for this is not small. One that is missing gives its tab up and the notice says `Could not open the terminal: lazygit:
+  command not found`, as for every tab that cannot start. No key limits an entry to some environments.
+- **With an entry `+` always opens the menu**, also where the shell was the only choice and opened at once. The program started
+  last from the menu is chosen the next time, like a built-in one.
+- **Its action is `program.<name>`**, so `[keys]` gives it a shortcut as it does any action, and it has its row under Keyboard
+  shortcuts on the settings page. There is no default one. The entries themselves are changed in the file only.
+- **A tab is called what every command's tab is**: the title the program sets, else the program's name, not the entry's, which
+  would hide a title for good.
+- **After a restart it is a command like any other** (D41): a fresh shell that says the command was not run again, unless the
+  program reports how to resume itself (OSC 7577). `Restart` below a program that failed opens a shell too, as for any command.
+- **A wrong entry is left out alone** and named in the banner with its line; of two with one name the first counts. What a
+  command says is not repeated there or in the log, since it may hold a token.

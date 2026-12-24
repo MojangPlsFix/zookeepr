@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use zookeepr_app::vm::config::servers::Entry;
 use zookeepr_app::vm::config::{
     CodexNoDaemon, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, FileStamp, LineHeight, Problem,
-    Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
+    Program, Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
 };
 use zookeepr_app::vm::metrics::TerminalFont;
 use zookeepr_proto::msg::{
@@ -27,6 +27,8 @@ mod change;
 mod edit;
 #[path = "fast_config/problems.rs"]
 mod problems;
+#[path = "fast_config/programs.rs"]
+mod programs;
 #[path = "fast_config/std_fs.rs"]
 mod std_fs;
 #[path = "fast_config/template.rs"]
@@ -195,6 +197,12 @@ fn mutators() -> Vec<Mutator> {
                 name: Some("Build box".to_owned()),
             };
             c.servers.insert("build".to_owned(), entry);
+        }),
+        (Section::Programs, |c| {
+            c.programs.push(Program {
+                name: "Dev server".to_owned(),
+                command: ["npm", "run", "dev"].map(str::to_owned).to_vec(),
+            });
         }),
         (Section::Resume, |c| c.resume.enabled = false),
         (Section::Resume, |c| c.resume.max_parallel_agents = 7),

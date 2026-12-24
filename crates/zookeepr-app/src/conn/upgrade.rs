@@ -133,7 +133,7 @@ mod tests {
     /// The user acts on everything a connection offers: shows a tab, opens one, pushes its view and settings.
     fn act(c: &mut EnvConn) {
         c.show(Some("t_00000001"), (100, 30));
-        c.new_terminal(Some("/w"), Some((100, 30)));
+        c.new_terminal(Some("/w"), &[], Some((100, 30)));
         c.push_view(crate::vm::conn_state::EnvView {
             visible: true,
             ..Default::default()

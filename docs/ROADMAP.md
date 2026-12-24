@@ -683,9 +683,10 @@ Both moved here on 2026-12-23 (user):
 
 ### Later, after alpha 4 (user, 2026-12-22)
 
-- [ ] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
+- [x] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
   built-in ones and to the palette, for example lazygit or an agent zookeepr does not know. App only: `terminal.new` takes
   an `argv` already. It adds no harness and no resume command (D4); a program that reports OSC 7501 gets a status.
+  (DECISIONS "Own programs in the new-tab menu".)
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 

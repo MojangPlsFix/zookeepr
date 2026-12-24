@@ -4,6 +4,7 @@
 use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
+use super::programs;
 use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
 use super::{RootEvent, RootView};
 use crate::conn::env::Place;
@@ -220,14 +221,20 @@ impl RootView {
         Some(path)
     }
 
-    /// `terminal.new` in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
+    /// `terminal.new` of `argv` (empty: the shell) in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
     /// exists wait in it and go out after its first paint, never to the previous tab. False when nothing was sent.
-    pub(super) fn open_tab(&mut self, cwd: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn open_tab(
+        &mut self,
+        cwd: Option<&str>,
+        argv: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let zoom = self.ui.zoom_state().terminal;
         let Some(s) = self.session.as_mut() else { return false };
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
-        let Some(request) = s.envs[env].new_terminal(cwd, grid) else {
+        let Some(request) = s.envs[env].new_terminal(cwd, argv, grid) else {
             return false;
         };
         let key = s.pending.open(env, request, s.active.clone());
@@ -454,6 +461,8 @@ impl RootView {
                 self.refresh_tabs(window, cx);
             }
             TabsEvent::Close(id) => self.close_tab(&id, window, cx),
+            // The user's own programs make a menu of a shell alone.
+            TabsEvent::NewTab(_) if !programs::own(cx).is_empty() => self.choose_tab(window, cx),
             TabsEvent::NewTab(harness) => {
                 // A shell-only chooser is no chooser, but the programs on PATH are read again all the same.
                 if let Some(s) = self.session.as_mut() {
@@ -618,7 +627,7 @@ impl RootView {
             return;
         };
         if harness == Harness::Shell {
-            self.open_tab(Some(&path), window, cx);
+            self.open_tab(Some(&path), &[], window, cx);
             return;
         }
         let selected = self.projects.read(cx).tree().selected_id().map(str::to_owned);
@@ -635,10 +644,7 @@ impl RootView {
             self.start_tab(harness, window, cx);
             return;
         }
-        let entries = tabs_vm::chooser_entries(s.env().harnesses());
-        if let Some(chooser) = tabs_vm::Chooser::new(entries, self.ui.new_tab_kind()) {
-            self.open_chooser(chooser, window, cx);
-        }
+        self.choose_tab(window, cx);
     }
 
     /// Restart of an exited tab: a new shell where the tab belongs (its worktree), replacing the exited one.
@@ -648,7 +654,7 @@ impl RootView {
             return;
         };
         let cwd = tab_worktree(&info.worktree, &info.cwd).to_owned();
-        if self.open_tab(Some(&cwd), window, cx)
+        if self.open_tab(Some(&cwd), &[], window, cx)
             && let Some(s) = self.session.as_mut()
         {
             s.envs[s.selected].close_terminal(id);

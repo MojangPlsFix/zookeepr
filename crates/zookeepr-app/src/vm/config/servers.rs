@@ -197,7 +197,7 @@ impl Listed {
 }
 
 /// `name` as an entry holds it; nothing for an empty one.
-fn named(name: &str) -> Option<String> {
+pub(super) fn named(name: &str) -> Option<String> {
     let name: String = name.chars().filter(|c| !c.is_control()).collect();
     Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }

@@ -14,6 +14,7 @@ use crate::ui::window::AppConfig;
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::panel;
+use crate::vm::programs;
 use crate::vm::rail::{EnvState, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::shortcuts::Shortcuts;
@@ -26,9 +27,13 @@ pub(super) struct OpenSettings {
     invoker: Option<FocusHandle>,
 }
 
-/// Every action a shortcut can be set for, with its title.
-fn action_titles() -> Vec<(&'static str, &'static str)> {
-    actions::ACTIONS.iter().map(|a| (a.id, a.title)).collect()
+/// Every action a shortcut can be set for, with its title; those of the programs of `config` last.
+fn action_titles(config: &Config) -> Vec<(&'static str, &'static str)> {
+    let own = config
+        .programs
+        .iter()
+        .map(|p| (programs::action(p), programs::title(p)));
+    actions::ACTIONS.iter().map(|a| (a.id, a.title)).chain(own).collect()
 }
 
 impl RootView {
@@ -158,7 +163,7 @@ impl RootView {
             broken: config.loader().broken(),
             distros: &distros,
             servers: &servers,
-            actions: &action_titles(),
+            actions: &action_titles(config.config()),
             keymap: &self.keymap,
         }))
     }
@@ -236,7 +241,7 @@ impl RootView {
         ask(&Shortcuts {
             keys: &config.keys,
             layout: self.keymap.layout(),
-            actions: &action_titles(),
+            actions: &action_titles(config),
         })
     }
 

@@ -11,7 +11,7 @@ use crate::ui::skills::SkillsEvent;
 use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
-use crate::vm::{jump, tabs as tabs_vm};
+use crate::vm::{jump, programs, tabs as tabs_vm};
 
 impl RootView {
     /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the current worktree's project.
@@ -72,7 +72,8 @@ impl RootView {
         }
     }
 
-    /// The new-tab chooser in the palette (AC-TABS-21): the programs on PATH, the last-used kind preselected.
+    /// The new-tab chooser in the palette (AC-TABS-21, AC-TABS-29): the programs on PATH and the user's own, the last
+    /// used one preselected.
     pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_tab_worktree(window, cx).is_none() {
             return;
@@ -81,19 +82,22 @@ impl RootView {
         if let Some(s) = self.session.as_mut() {
             s.envs[s.selected].core_status();
         }
-        let items = jump::harness_items(&chooser.entries, &self.keymap);
+        let items = self.chooser_items(&chooser.entries, cx);
         let mut palette = Palette::open(Mode::NewTab, items);
         palette.select(&jump::harness_key(chooser.preselected()));
+        if let Some(own) = self.ui.new_tab_program() {
+            palette.select(own);
+        }
         self.open_palette(palette, window, cx);
     }
 
-    /// The selected environment's programs changed: an open new-tab chooser lists them now.
+    /// The selected environment's programs or the user's own changed: an open new-tab chooser lists them now.
     pub(super) fn refresh_chooser(&mut self, cx: &mut Context<Self>) {
         let (Some(view), Some(s)) = (self.palette.clone(), self.session.as_ref()) else {
             return;
         };
         let entries = tabs_vm::chooser_entries(s.env().harnesses());
-        let items = jump::harness_items(&entries, &self.keymap);
+        let items = self.chooser_items(&entries, cx);
         view.update(cx, |view, cx| view.replace_chooser(items, cx));
     }
 
@@ -111,6 +115,12 @@ impl RootView {
             }
             self.start_tab(harness, window, cx);
             return true;
+        }
+        if let Some(name) = programs::of_row(key) {
+            if self.ui.record_new_tab_program(key) {
+                self.changed(cx);
+            }
+            return self.start_program(name, window, cx);
         }
         false
     }

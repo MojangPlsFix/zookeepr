@@ -39,6 +39,7 @@ mod panel;
 mod panel_header;
 mod perf;
 mod press;
+mod programs;
 mod projects;
 mod quit_stop;
 mod rail;

@@ -43,6 +43,16 @@
 # destination = "dev@build.example"
 # name = "Build box"
 
+# Programs of your own for the menu of the + button and the palette, below the built-in ones, each as an entry like these.
+# command is a list, or a line split at spaces ("quotes" keep a part together); no shell reads it. A program that is not
+# installed in an environment says so in the tab. "program.<name>" under [keys] gives one a shortcut.
+# [[programs]]
+# name = "lazygit"
+# command = "lazygit"
+# [[programs]]
+# name = "Dev server"
+# command = ["npm", "run", "dev"]
+
 [resume]
 # Resume agents after a core restart.
 #enabled = true

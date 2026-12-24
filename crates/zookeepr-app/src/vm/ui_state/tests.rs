@@ -858,7 +858,17 @@ fn the_last_new_tab_kind_is_remembered() {
     let back: UiState = serde_json::from_str(&json).expect("parse");
     assert_eq!(back.new_tab_kind(), Some(Harness::Codex));
     let unknown: UiState = serde_json::from_str(r#"{"last_new_tab_kind":"emacs"}"#).expect("parse");
-    assert_eq!(unknown.new_tab_kind(), None);
+    assert_eq!((unknown.new_tab_kind(), unknown.new_tab_program()), (None, None));
+    // AC-TABS-29: one of the user's own programs too, until another is chosen.
+    let mut own = back;
+    assert!(own.record_new_tab_program("program:lazygit"));
+    assert!(!own.record_new_tab_program("program:lazygit"));
+    assert_eq!(
+        (own.new_tab_kind(), own.new_tab_program()),
+        (None, Some("program:lazygit"))
+    );
+    assert!(own.record_new_tab_kind(Harness::Codex));
+    assert_eq!(own.new_tab_program(), None);
     assert!(
         !serde_json::to_string(&UiState::default())
             .expect("serialise")

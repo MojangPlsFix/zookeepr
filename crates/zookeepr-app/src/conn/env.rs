@@ -628,13 +628,15 @@ impl EnvConn {
         self.state.accepts_input() && self.request(method, params, pending)
     }
 
-    /// `terminal.new` (the default shell) in `cwd`, started at `grid` (cols, rows: the terminal area it will show
-    /// in, so the shell never starts at a default size and is resized at once); the request id its answer names,
-    /// `None` when nothing was sent.
-    pub fn new_terminal(&mut self, cwd: Option<&str>, grid: Option<(u16, u16)>) -> Option<u64> {
+    /// `terminal.new` of `argv` (empty: the default shell) in `cwd`, started at `grid` (cols, rows: the area it will
+    /// show in, so it is not resized at once); the request id its answer names, `None` when nothing was sent.
+    pub fn new_terminal(&mut self, cwd: Option<&str>, argv: &[String], grid: Option<(u16, u16)>) -> Option<u64> {
         let mut params = json!({});
         if let Some(cwd) = cwd {
             params["cwd"] = json!(cwd);
+        }
+        if !argv.is_empty() {
+            params["argv"] = json!(argv);
         }
         if let Some((cols, rows)) = grid {
             params["cols"] = json!(cols);
