@@ -1205,7 +1205,7 @@ DECISIONS 2026-12-17: no self-hosted runner. As Orca does (`windows-wsl-e2e.yml`
 
 `crates/zookeepr-testkit/tests/ssh_lifetime.rs` proves what becomes of a core and its terminals after the last logout. That takes logind, PAM and a user manager, so it signs in to a real server: `ZOOKEEPR_TEST_SSH_SERVER` names a directory whose `config` (for `ssh -F`) knows four hosts, one per case: `plain`, `linger`, `killed` (logind ends the processes of this user at logout) and `root`. Without the variable the tests skip for `ssh-server`.
 
-- **CI** (`systemd-linux`, nightly): `ci/ssh-server.sh local <dir>` makes the runner such a server, with three users of its own and an sshd on `127.0.0.1:2222` that uses the distro's configuration.
+- **CI** (`systemd-linux`, nightly): `ci/ssh-server.sh local <dir>` makes the runner such a server, with four users of its own and an sshd on `127.0.0.1:2222` that uses the distro's configuration.
 - **Another machine**, one that may be thrown away: run `ci/ssh-server.sh users <key.pub>` there as root, and write the `config` by hand. `ci/ssh-server.sh remove` undoes it.
 - The core is the static one of `just e2e-build-wsl`. Each test copies it into a folder of its own, which is `$HOME` of everything it starts, and removes both. Each waits 14 s after the logout, since a user manager lives on for 10 s; no two tests use one user, because the login of one would be the last login of the other.
 
