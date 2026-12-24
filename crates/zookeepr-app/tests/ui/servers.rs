@@ -193,6 +193,67 @@ impl App {
     }
 }
 
+/// AC-KEY-17: after `+` was clicked and the dialog cancelled, what is typed opens nothing.
+#[test]
+fn typing_after_a_cancelled_server_adds_none() {
+    case(
+        "typing_after_a_cancelled_server_adds_none",
+        Some("AC-KEY-17"),
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start("# mine\n");
+            app.d.click("rail.add");
+            assert_eq!(app.d.capture().focus(), Some("server.address"));
+            app.d.keys("escape");
+            app.d.capture();
+            app.d.type_text("git status").keys("enter");
+            assert_eq!(app.d.capture().focus(), None);
+            assert_eq!(app.file.text(), "# mine\n");
+        },
+    );
+}
+
+/// AC-RAIL-14: a press that travels within the button, or comes back to it, selects; one released beside the rail does not.
+#[test]
+fn a_press_that_travels_on_an_environment_selects_it() {
+    case(
+        "a_press_that_travels_on_an_environment_selects_it",
+        Some("AC-RAIL-14"),
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start(TWO);
+            let first = app.selected();
+            let (x, y) = app.d.hold("rail.env:ssh:b");
+            app.d
+                .drag_to((x + 6.0, y))
+                .drag_to((x + 200.0, y))
+                .release((x + 200.0, y));
+            assert_eq!(app.selected(), first, "released beside the rail");
+
+            for (id, path) in [
+                ("ssh:b", &[(3.0, 0.0)][..]),
+                ("ssh:a", &[(-9.0, 9.0), (10.0, -10.0)]),
+                ("ssh:b", &[(0.0, -40.0), (0.0, 4.0)]),
+            ] {
+                let (x, y) = app.d.hold(&format!("rail.env:{id}"));
+                let mut at = (x, y);
+                for (dx, dy) in path {
+                    at = (x + dx, y + dy);
+                    app.d.drag_to(at);
+                }
+                app.d.release(at);
+                assert_eq!(app.selected(), id, "{path:?}");
+            }
+            assert_eq!(
+                app.read(|root, _| root.ui_state().env_order.clone()),
+                Vec::<String>::new()
+            );
+        },
+    );
+}
+
 fn row(id: &str, state: EnvState) -> (String, EnvState) {
     (id.to_owned(), state)
 }

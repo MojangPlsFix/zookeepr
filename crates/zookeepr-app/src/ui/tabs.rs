@@ -53,6 +53,7 @@ use crate::{
     },
 };
 
+use crate::vm::tabs::DragEnd;
 pub use crate::vm::tabs::TabsEvent;
 use tooltip::tab_tooltip;
 pub(crate) use tooltip::{link_tooltip, note_tooltip, tooltip};
@@ -293,10 +294,14 @@ impl Tabs {
         sent
     }
 
-    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+    /// The button came up, `on_strip` or beside it. GPUI takes a press that travels a few px for a drag and drops its
+    /// click, so one that ends on its own tab activates it like a click.
+    fn finish_drag(&mut self, on_strip: bool, cx: &mut Context<Self>) {
         if self.model.dragging() {
-            if self.model.end_drag(&mut *self.requests) {
-                cx.emit(TabsEvent::Moved);
+            match self.model.end_drag(&mut *self.requests) {
+                DragEnd::Moved => cx.emit(TabsEvent::Moved),
+                DragEnd::OnItself(id) if on_strip => cx.emit(TabsEvent::Activate(id)),
+                DragEnd::OnItself(_) | DragEnd::Back => {}
             }
             cx.notify();
         }
@@ -343,6 +348,8 @@ impl Tabs {
                         theme::FG_STRONG,
                     ))
                     .id(SharedString::from(format!("tabs.tab.close:{id}")))
+                    // A press here is none on the tab: it neither drags nor activates it.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         cx.emit(TabsEvent::Close(close_id.clone()));
@@ -775,8 +782,11 @@ impl Render for Tabs {
                         cx.notify();
                     }
                 }))
-                .on_drop(cx.listener(|this, _: &DraggedTab, _, cx| this.finish_drag(cx)))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_drag(cx)))
+                .on_drop(cx.listener(|this, _: &DraggedTab, _, cx| this.finish_drag(true, cx)))
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.finish_drag(false, cx)),
+                )
                 .child(strip),
             "tabs",
         )

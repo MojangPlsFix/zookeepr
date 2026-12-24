@@ -9,7 +9,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, ClipboardItem, Context, Entity, Subscription, Task, Window};
+use gpui::{
+    App, AppContext as _, BorrowAppContext as _, ClipboardItem, Context, Entity, FocusHandle, Subscription, Task,
+    Window,
+};
 use zookeepr_proto::release::{Answer, Source, Version};
 
 use super::{RootEvent, RootView, Toasts};
@@ -18,7 +21,7 @@ use crate::ui::tray::Mailbox;
 use crate::ui::update_card::{CardEvent, UpdateCard};
 use crate::ui::window::{AppConfig, native_launch, state_dir};
 use crate::update_sys;
-use crate::vm::rail::{BUTTON, Stop, UpdateButton};
+use crate::vm::rail::{BUTTON, UpdateButton};
 use crate::vm::update::{Action, CHECK_EVERY_MS, COMMAND, TITLE, TOAST_BODY, Updates};
 use crate::vm::usage::on_trigger;
 
@@ -41,6 +44,8 @@ enum Event {
 
 struct OpenCard {
     view: Entity<UpdateCard>,
+    /// What had the keys when it took them.
+    invoker: Option<FocusHandle>,
     _events: Subscription,
 }
 
@@ -318,7 +323,11 @@ impl RootView {
                 });
             });
         });
-        updates.card = Some(OpenCard { view, _events: events });
+        updates.card = Some(OpenCard {
+            view,
+            invoker: None,
+            _events: events,
+        });
         self.updates_changed(cx);
     }
 
@@ -328,8 +337,11 @@ impl RootView {
             self.close_update(window, cx);
             return;
         }
+        let invoker = self.chrome_focus(window, cx);
         self.open_update(cx);
-        if let Some(view) = self.update_card().cloned() {
+        if let Some(card) = self.updates.as_mut().and_then(|updates| updates.card.as_mut()) {
+            card.invoker = invoker;
+            let view = card.view.clone();
             view.update(cx, |view, cx| view.focus_button(window, cx));
         }
     }
@@ -365,7 +377,7 @@ impl RootView {
         self.updates_changed(cx);
     }
 
-    /// The card goes; news on it were seen. Focus it held goes to the rail's button, or to the terminal.
+    /// The card goes; news on it were seen. Focus it held goes back to where it was.
     fn close_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(updates) = self.updates.as_mut() else { return };
         let Some(open) = updates.card.take() else { return };
@@ -373,10 +385,7 @@ impl RootView {
         updates.vm.card_closed();
         self.updates_changed(cx);
         if focused {
-            let rail = self.session.as_ref().map(|s| s.rail.clone());
-            if !rail.is_some_and(|rail| rail.update(cx, |rail, cx| rail.focus_stop(&Stop::Update, window, cx))) {
-                self.focus_shown(window, cx);
-            }
+            self.refocus(open.invoker, window, cx);
         }
     }
 

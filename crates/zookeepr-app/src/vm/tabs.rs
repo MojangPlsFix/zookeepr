@@ -561,6 +561,19 @@ struct Drag {
     /// Pointer x minus the tab's left edge when the drag began.
     grab: f32,
     to: usize,
+    /// The pointer is over the tab in its own slot.
+    on_itself: bool,
+}
+
+/// What a drag came to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DragEnd {
+    /// The tab went to another slot.
+    Moved,
+    /// The pointer never left the tab `id`, or came back to it.
+    OnItself(String),
+    /// Beside the tab, which stays in its slot.
+    Back,
 }
 
 /// The strip's state: tabs in the daemon's order, measured title widths, hover and a drag in progress.
@@ -767,7 +780,12 @@ impl TabStrip {
     /// Starts dragging tab `id`, held `grab` px right of its left edge.
     pub fn begin_drag(&mut self, id: &str, grab: f32) {
         if let Some(from) = self.index(id) {
-            self.drag = Some(Drag { from, grab, to: from });
+            self.drag = Some(Drag {
+                from,
+                grab,
+                to: from,
+                on_itself: true,
+            });
         }
     }
 
@@ -791,6 +809,11 @@ impl TabStrip {
                 best = (slot + 1, distance);
             }
         }
+        let start: f32 = (0..from).map(|i| self.width(i)).sum();
+        let on_itself = best.0 == from && (start..start + self.width(from)).contains(&pointer);
+        if let Some(drag) = &mut self.drag {
+            drag.on_itself = on_itself;
+        }
         match &mut self.drag {
             Some(drag) if drag.to != best.0 => {
                 drag.to = best.0;
@@ -800,15 +823,20 @@ impl TabStrip {
         }
     }
 
-    /// Ends a drag: a tab dropped in a new slot moves there and its order is sent (AC-TABS-14). True when it
-    /// moved.
-    pub fn end_drag(&mut self, requests: &mut dyn TabRequests) -> bool {
+    /// Ends a drag: a tab dropped in a new slot moves there and its order is sent (AC-TABS-14).
+    pub fn end_drag(&mut self, requests: &mut dyn TabRequests) -> DragEnd {
         match self.drag.take() {
             Some(Drag { from, to, .. }) if from != to => {
                 self.move_tab(from, to, requests);
-                true
+                DragEnd::Moved
             }
-            _ => false,
+            Some(Drag {
+                from, on_itself: true, ..
+            }) => self
+                .tabs
+                .get(from)
+                .map_or(DragEnd::Back, |tab| DragEnd::OnItself(tab.id.clone())),
+            _ => DragEnd::Back,
         }
     }
 

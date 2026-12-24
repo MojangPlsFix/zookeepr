@@ -1,6 +1,10 @@
 //! Where the keyboard focus goes. Without a focused view that is drawn no key reaches the window's root, and so no shortcut
 //! works (AC-KEY-17): whoever cannot say where the focus goes leaves it to [`RootView::focus_shown`], and so does GPUI once
 //! the focused view is not drawn any more.
+//!
+//! What opens over the page remembers its invoker, the [`RootView::chrome_focus`] of that moment. A press with the pointer
+//! gives a button of the chrome no focus (`ui::tabs::keep_focus`), so what it opened returns the keys to where they were;
+//! only a button reached with the keyboard gets them back.
 
 use gpui::{Context, FocusHandle, Focusable as _, Window};
 

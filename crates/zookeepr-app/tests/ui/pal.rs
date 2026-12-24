@@ -51,6 +51,19 @@ pub(crate) fn terminal_focused(driver: &mut Driver) -> bool {
     })
 }
 
+/// The keyboard goes from the tree back to the button `id` of the rail.
+#[track_caller]
+pub(crate) fn walk_to(driver: &mut Driver, id: &str) {
+    driver.keys("ctrl-shift-e");
+    for _ in 0..30 {
+        if driver.capture().focus() == Some(id) {
+            return;
+        }
+        driver.keys("shift-tab");
+    }
+    panic!("Shift+Tab never reaches {id}");
+}
+
 pub(crate) fn palette_focused(driver: &mut Driver) -> bool {
     focus(driver, |r, window, cx| {
         r.palette()

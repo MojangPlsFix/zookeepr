@@ -25,6 +25,7 @@ use crate::{
         fonts::{tabular_font, ui_font},
         icons,
         root::UiZoom,
+        tabs::keep_focus,
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
     },
@@ -149,16 +150,19 @@ impl Rail {
         }
     }
 
-    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+    /// The button came up, `on_envs` or beside them. GPUI takes a press that travels a few px for a drag and drops its
+    /// click, so one that ends at its own place selects like a click.
+    fn finish_drag(&mut self, on_envs: bool, cx: &mut Context<Self>) {
         let Some((id, to)) = self.drag.take() else { return };
-        if self.model.envs.get(to).is_some_and(|env| env.id != id) {
-            cx.emit(RailAction::Move { id, to });
+        match self.model.envs.get(to) {
+            Some(env) if env.id != id => cx.emit(RailAction::Move { id, to }),
+            Some(_) if on_envs => cx.emit(RailAction::SelectEnv(id)),
+            _ => {}
         }
         cx.notify();
     }
 
-    /// Moves keyboard focus to `stop`, e.g. back to `rail.config` when the settings page closes
-    /// (AC-RAIL-15). False when the rail has no such button.
+    /// Moves keyboard focus to `stop`, as the arrow keys do; false when the rail has no such button.
     pub fn focus_stop(&self, stop: &Stop, window: &mut Window, cx: &mut App) -> bool {
         match self.focus.get(stop) {
             Some(handle) => {
@@ -295,7 +299,7 @@ impl Rail {
                 }
             }))
             .tooltip(move |_, cx| cx.new(|_| RailTooltip(tooltip.clone())).into());
-        ui_focus_id(button, id, focused).into_any_element()
+        ui_focus_id(keep_focus(button), id, focused).into_any_element()
     }
 
     fn icon(icon: Icon, size: f32, tone: Tone, id: String) -> AnyElement {
@@ -493,8 +497,11 @@ impl Render for Rail {
                     .on_drag_move::<DraggedEnv>(cx.listener(|this, event: &DragMoveEvent<DraggedEnv>, _, cx| {
                         this.drag_to(f32::from(event.event.position.y - event.bounds.origin.y), cx);
                     }))
-                    .on_drop(cx.listener(|this, _: &DraggedEnv, _, cx| this.finish_drag(cx)))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_drag(cx))),
+                    .on_drop(cx.listener(|this, _: &DraggedEnv, _, cx| this.finish_drag(true, cx)))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.finish_drag(false, cx)),
+                    ),
                 "rail.envs",
             ))
             .children(add.map(|add| group().pt(px(GAP)).child(add)));

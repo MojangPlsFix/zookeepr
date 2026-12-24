@@ -37,10 +37,18 @@ fn ac_tabs_14_drag_reorders_through_terminal_update() {
             assert_near(&shot, "zsh first", zsh.x, STRIP_X);
             assert_near(&shot, "nvim second", nvim.x, zsh.right());
             assert_near(&shot, "update last", update.x, nvim.right());
-            // A drag released where it started sends nothing.
+            assert!(opened.take_events().contains(&TabsEvent::Moved));
+            // One released where it started sends nothing and is a click, however far it went.
             let zsh = shot.bounds_of("tabs.tab:t_zsh");
             opened.drag((zsh.x + 20.0, 16.0), &[zsh.x + 30.0, zsh.x + 22.0]);
             assert!(opened.take_sent().is_empty());
+            assert_eq!(opened.take_events(), [TabsEvent::Activate("t_zsh".into())]);
+            // From its close button it is one on that button only.
+            opened.driver.hover("tabs.tab:t_zsh");
+            let close = opened.driver.capture().bounds_of("tabs.tab.close:t_zsh");
+            let x = close.x + 2.0;
+            opened.drag((x, close.y + close.h / 2.0), &[x + 3.0, x + 6.0]);
+            assert_eq!(opened.take_events(), [TabsEvent::Close("t_zsh".into())]);
         },
     );
 }
