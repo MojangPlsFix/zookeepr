@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::{CWD, FileType, Mode};
 use zookeepr::pty::{Exit, Size, Spawn};
+use zookeepr::term::attach::{Key, Outlet};
 use zookeepr::term::queue::{INPUT_CAP, MAX_INPUT, send_error};
 use zookeepr::term::{Session, Sink};
 use zookeepr_proto::error::ErrorCode;
@@ -516,4 +517,34 @@ fn settings_scrollback_lines_cap_the_vt() {
         hundred <= PAGE_ROWS_AT_80_COLS,
         "{hundred} scrollback rows under a 100-line limit"
     );
+}
+
+/// A client that takes everything and shows nothing.
+struct Deaf;
+
+impl Outlet for Deaf {
+    fn send(&self, _: Vec<u8>) -> bool {
+        true
+    }
+
+    fn after_written(&self, done: Box<dyn FnOnce() + Send>) -> bool {
+        thread::spawn(done);
+        true
+    }
+}
+
+/// AC-PTY-35: no console host stands behind a Unix terminal, so a taller one still shows more of its scrollback.
+#[test]
+fn a_taller_terminal_shows_more_scrollback() {
+    let temp = Temp::new();
+    let term = Term::start(
+        &temp,
+        "for i in $(seq 60); do echo line-$i; done; printf '$ '; exec cat",
+    );
+    term.wait_screen("the prompt", |screen| screen.contains("\n$"));
+    let key = Key { conn: 1, stream: 1 };
+    let taller = Size { cols: 80, rows: 40 };
+    term.session.attach(key, Arc::new(Deaf), true, taller, (0, 0));
+    assert!(term.screen().starts_with("line-22\n"), "{}", term.screen());
+    assert_eq!(term.session.vt().cursor().unwrap(), (2, 39));
 }

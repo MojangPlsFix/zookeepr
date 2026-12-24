@@ -40,6 +40,11 @@ pub(crate) use windows::snapshots;
 #[cfg(windows)]
 pub use windows::{Front, Kill, Processes, Pty, foreground_of, front_of, hostname, profile_dir};
 
+/// Whether a console host stands between a program and its terminal, with a screen of its own and no scrollback:
+/// ConPTY. A terminal that grows then gets its rows below, where the host has them ([`Terminal::
+/// set_resize_pulls_scrollback`](zookeepr_vt::Terminal::set_resize_pulls_scrollback)).
+pub const CONSOLE_HOST: bool = cfg!(windows);
+
 /// The bytes of an OS string for the PTY holder's wire: Unix, exactly its bytes; Windows, its UTF-8 (an unpaired
 /// surrogate becomes U+FFFD).
 pub fn os_bytes(text: &std::ffi::OsStr) -> Vec<u8> {

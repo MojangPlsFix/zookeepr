@@ -159,6 +159,7 @@ impl RootView {
     /// unless the close itself opens something else.
     pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_given_up(window, cx);
+        self.follow_unstopped(window, cx);
         self.follow_question(window, cx);
         let covered = self.covered();
         if std::mem::replace(&mut self.was_covered, covered) && !covered {

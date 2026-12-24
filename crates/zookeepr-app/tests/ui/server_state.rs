@@ -42,7 +42,46 @@ fn unreachable() -> End {
     End::Unreachable("connect to host build port 22: Connection timed out".into())
 }
 
-/// AC-SSH-48: every reason shows its text and its button over the terminal, once, and the rail tells what the app does.
+/// A state's name, what ended the connection, a part of the text, the first button and the rail's state.
+type Told = (&'static str, End, &'static str, &'static str, EnvState);
+
+/// Every one of `ends` shows its text and its button over the terminal, once, and the rail tells what the app does.
+fn each_is_told(ends: Vec<Told>) {
+    for (name, end, says, button, state) in ends {
+        let mut app = App::start(SERVER);
+        app.d.click("rail.env:ssh:build");
+        assert_eq!(
+            (app.banner(), app.state()),
+            (None, EnvState::Starting),
+            "the panel tells the first attempt"
+        );
+        app.deliver(1, Item::Installing(40));
+        app.picture("installing");
+        app.fail(1, end);
+        let (_, text, actions) = app.banner().expect("a banner");
+        assert!(text.contains(says), "{text}");
+        assert_eq!(
+            (actions.first().map(String::as_str), app.state()),
+            (Some(button), state)
+        );
+        app.picture(name);
+        // The button is there once.
+        assert!(!app.d.capture().has_id("panel.notice.action:stopped"));
+        if button == "Show details" {
+            app.d.click("term.banner.action:Show details");
+            assert!(app.read(|root, _| root.ask_view().is_some()));
+            app.picture("changed-details");
+        } else if button != "Remove server" {
+            app.d.click(&format!("term.banner.action:{button}"));
+            assert_eq!(app.attempts.borrow().len(), 1, "a click may ask");
+        } else {
+            app.d.click("term.banner.action:Remove server");
+            assert!(app.d.capture().has_id("dialog.btn:action"));
+        }
+    }
+}
+
+/// AC-SSH-48: what a click or time may mend.
 #[test]
 fn every_state_of_a_server_is_told() {
     case(
@@ -51,7 +90,7 @@ fn every_state_of_a_server_is_told() {
         "s-server-state",
         "interact",
         || {
-            for (name, end, says, button, state) in [
+            each_is_told(vec![
                 (
                     "sign-in",
                     End::SignIn,
@@ -80,6 +119,21 @@ fn every_state_of_a_server_is_told() {
                     "Try now",
                     EnvState::Away,
                 ),
+            ]);
+        },
+    );
+}
+
+/// AC-SSH-48: what needs something else first.
+#[test]
+fn a_server_that_no_click_mends_is_told() {
+    case(
+        "a_server_that_no_click_mends_is_told",
+        None,
+        "s-server-state",
+        "interact",
+        || {
+            each_is_told(vec![
                 (
                     "unsupported",
                     End::Unsupported("Linux riscv64".into()),
@@ -98,38 +152,7 @@ fn every_state_of_a_server_is_told() {
                     EnvState::Stopped,
                 ),
                 ("newer", End::NewerCore, "Build box", "Try again", EnvState::Stopped),
-            ] {
-                let mut app = App::start(SERVER);
-                app.d.click("rail.env:ssh:build");
-                assert_eq!(
-                    (app.banner(), app.state()),
-                    (None, EnvState::Starting),
-                    "the panel tells the first attempt"
-                );
-                app.deliver(1, Item::Installing(40));
-                app.picture("installing");
-                app.fail(1, end);
-                let (_, text, actions) = app.banner().expect("a banner");
-                assert!(text.contains(says), "{text}");
-                assert_eq!(
-                    (actions.first().map(String::as_str), app.state()),
-                    (Some(button), state)
-                );
-                app.picture(name);
-                // The button is there once.
-                assert!(!app.d.capture().has_id("panel.notice.action:stopped"));
-                if button == "Show details" {
-                    app.d.click("term.banner.action:Show details");
-                    assert!(app.read(|root, _| root.ask_view().is_some()));
-                    app.picture("changed-details");
-                } else if button != "Remove server" {
-                    app.d.click(&format!("term.banner.action:{button}"));
-                    assert_eq!(app.attempts.borrow().len(), 1, "a click may ask");
-                } else {
-                    app.d.click("term.banner.action:Remove server");
-                    assert!(app.d.capture().has_id("dialog.btn:action"));
-                }
-            }
+            ]);
         },
     );
 }
@@ -212,7 +235,30 @@ fn programs_are_kept_after_a_logout_by_a_click() {
     );
 }
 
-/// AC-SSH-56: a server that answers no more does not hold up "Quit and stop all terminals"; the app stays and names it.
+/// Two servers that are connected, and this computer, which is not.
+fn silent_servers() -> App {
+    let mut app = App::start(&format!("{SERVER}[servers.web]\ndestination = \"dev@web\"\n"));
+    app.welcome(1, 1000);
+    app.welcome(2, 1000);
+    app
+}
+
+/// "Quit and stop all terminals", confirmed; then `stopped` answer by ending as a core that stops does, and the other
+/// servers nothing for as long as the app waits.
+fn stop_all(app: &mut App) {
+    assert!(app.run("core.stop"));
+    app.d.click("dialog.btn:action");
+    app.d.advance(Duration::from_secs(4));
+    assert!(app.read(|root, cx| root.quit_progress() == Some(QuitProgress::Waiting) && root.dialog(cx).is_none()));
+    app.d.advance(Duration::from_secs(2));
+}
+
+fn tries(app: &mut App, id: &str) -> bool {
+    app.read(|root, _| root.bridge_pids().iter().any(|(env, _)| env == id))
+}
+
+/// AC-SSH-56: servers that answer no more do not hold up "Quit and stop all terminals"; the app names them and asks, with
+/// the focus on Quit, which ends it and starts nothing again.
 #[test]
 fn a_silent_server_does_not_hold_up_the_stop() {
     case(
@@ -221,16 +267,58 @@ fn a_silent_server_does_not_hold_up_the_stop() {
         "s-server-state",
         "interact",
         || {
-            let mut app = App::start(SERVER);
-            app.welcome(1, 1000);
-            assert!(app.run("core.stop"));
-            app.d.click("dialog.btn:action");
-            app.d.advance(Duration::from_secs(4));
-            assert!(app.read(|root, _| root.quit_progress() == Some(QuitProgress::Waiting) && root.notice().is_none()));
-            app.d.advance(Duration::from_secs(2));
-            let told = app.read(|root, _| root.notice().map(|notice| notice.text.clone()));
-            assert_eq!(told.as_deref(), Some("Could not stop Build box: it does not answer"));
-            assert_eq!(app.read(|root, _| root.quit_progress()), None);
+            let mut app = silent_servers();
+            stop_all(&mut app);
+            let (title, body) = app.read(|root, cx| {
+                let dialog = root.dialog(cx).expect("the question");
+                (dialog.title.clone(), dialog.body.clone())
+            });
+            assert_eq!(title, "Quit zookeepr?");
+            assert_eq!(body, "Build box and web do not answer. What runs there goes on.");
+            app.picture("unstopped");
+            // Their connections end while the user reads.
+            app.fail(1, End::Lost);
+            app.fail(2, End::Lost);
+            app.d.advance(Duration::from_secs(60));
+            assert!(app.read(|root, cx| root.dialog(cx).is_some()), "asked until he answers");
+            assert!(!tries(&mut app, "ssh:build") && !tries(&mut app, "ssh:web"));
+            app.d.keys("enter");
+            app.d.advance(Duration::from_secs(60));
+            assert_eq!(app.read(|root, _| root.quit_progress()), Some(QuitProgress::Exit));
+            assert!(!tries(&mut app, "ssh:build"), "nothing is started again");
+        },
+    );
+}
+
+/// AC-SSH-56: the app that stays, by the button or by closing the question, connects again what stopped.
+#[test]
+fn an_app_that_stays_after_a_stop_connects_again() {
+    case(
+        "an_app_that_stays_after_a_stop_connects_again",
+        None,
+        "s-server-state",
+        "interact",
+        || {
+            let mut app = silent_servers();
+            for close in ["cancel", "escape"] {
+                stop_all(&mut app);
+                app.fail(1, End::Lost);
+                assert!(!tries(&mut app, "ssh:build"));
+                match close {
+                    "cancel" => app.d.click("dialog.btn:cancel"),
+                    key => app.d.keys(key),
+                };
+                app.d.advance(Duration::from_secs(1));
+                assert!(app.read(|root, cx| root.dialog(cx).is_none()), "{close}");
+                assert_eq!(app.read(|root, _| root.quit_progress()), None);
+                assert!(tries(&mut app, "ssh:build"), "{close}: connected again");
+                // The other one is lost now, as at any other time.
+                app.fail(2, End::Lost);
+                app.d.advance(Duration::from_secs(1));
+                assert!(tries(&mut app, "ssh:web"), "{close}");
+                app.welcome(1, 1000);
+                app.welcome(2, 1000);
+            }
         },
     );
 }

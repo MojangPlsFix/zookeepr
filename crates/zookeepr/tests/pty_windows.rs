@@ -24,6 +24,9 @@ use zookeepr_proto::handshake::{Persistence, Role};
 use zookeepr_proto::model::{AgentStatus, Creator, EnvId, EnvPath, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
 
+#[path = "pty_windows/grown.rs"]
+mod grown;
+
 const SIZE: Size = Size { cols: 120, rows: 30 };
 const PATIENCE: Duration = Duration::from_secs(20);
 const DA1: &[u8] = b"\x1b[c";

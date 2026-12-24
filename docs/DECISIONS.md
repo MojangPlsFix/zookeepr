@@ -2060,7 +2060,13 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
     on Linux (release build, one server away, no window focus): at most 70 ms of CPU in 2 min for the app and its `ssh` while it
     is tried every 30 s, then 10 to 30 ms for each attempt, and not one wake-up between two of them.
   - *Nothing waits for a server*: not the start, not the questions about setting up agents or updating them, and not
-    "Quit and stop all terminals", where one that does not answer within 5 s keeps the app open and is named.
+    "Quit and stop all terminals", which waits 5 s for its answer.
+  - *What did not stop is a question* (user, 2026-12-24): "*name* does not answer. What runs there goes on.", with `Quit`
+    (focused) and `Keep zookeepr open`. Until the answer nothing that stopped is started again, since a core that starts
+    resumes the agents the user has just stopped. `Quit` ends the app; keeping it open, also by closing the question or the
+    window, connects everything again as after any loss. An environment of this computer that fails to stop is named with its
+    reason in the same question. (Agent:) a server whose connection ends before it answers counts as silent, not as
+    stopped; without a window one opens for the question; a late answer that leaves nothing running quits the app.
   - *A server that is away is not counted* in the tray and the closing dialog, which says that what runs there goes on.
   - *The offer after a logout warning* is one banner with "Keep them running". Where only an administrator may change it, it shows
     the command, "Copy command" and "Try again", as the same request finishes the job.
@@ -2187,3 +2193,29 @@ new-tab menu and the palette; small and simple; no harness and no resume command
   program reports how to resume itself (OSC 7577). `Restart` below a program that failed opens a shell too, as for any command.
 - **A wrong entry is left out alone** and named in the banner with its line; of two with one name the first counts. What a
   command says is not repeated there or in the log, since it may hold a token.
+
+## A Windows terminal that grows (agent, 2026-12-24)
+
+(The user put the roadmap item "`cmd.exe` after the window grows" into alpha 6. Amends D20 and "ConPTY 1.25".)
+
+- **A resize brings no scrollback back in a terminal behind ConPTY.** The console host has a screen and no scrollback: it adds
+  rows below and leaves the cursor and every line where they are, and tells nobody. Our VT pulled scrollback down, so the
+  next thing `cmd.exe` printed at an absolute position landed on old output. libghostty has a switch for this
+  (`RESIZE_PULL_SCROLLBACK`), which is off in such terminals. It also covers a wider window that unwraps long lines.
+- **What the user sees**: a window that grows shows empty rows below the prompt of a Windows shell, not older output. The
+  scrollback keeps everything. Terminals of WSL, servers and Linux still bring older output down.
+- **The core and the app each set it.** The app resizes its mirror itself, before the core answers, so it goes by the core's
+  OS: on for the native environment of a Windows computer. No protocol change. An app beside an older core shows the right
+  screen until the next attach paints the core's.
+- **Measured** on Windows with the bundled host (1.25), reading the host's own screen buffer after two commands, in `cmd.exe`,
+  Windows PowerShell and pwsh 7. 21 cases each: growing once, four times, slowly and at once, during output, columns and rows
+  together, wrapped lines, shrinking, and Git's `less`.
+  - *Before*, 12 of 21 differed from the host in every shell. PowerShell asks for the cursor first and went on at the right place, but
+    the rows above were others than the host's.
+  - *After*, none does, but for one thing we show better: when a line starts above the screen, a wider window shows it whole, where the
+    host has only its rest.
+  - Growing within the last lines of an output, at 24 moments: 21 wrong before, none after.
+- **A terminal taken over** by a new core is right after `core restart`, also from a holder of alpha 4. Where an older core had already
+  moved the screen before the update, the first command after it can still land on old output.
+- **Not changed**: after a core *crashed*, the screen is rebuilt from the output's tail at the last size and may differ from the
+  host's, in `cmd.exe` until it has scrolled through (as in alpha 4).

@@ -41,7 +41,7 @@ use super::{flow, owner};
 use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
-use crate::pty::{Exit, Processes, Pty, Size, Spawn};
+use crate::pty::{self, Exit, Processes, Pty, Size, Spawn};
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
 /// and from [`Session::flush`]. Calls from the reader thread ([`Sink::event`] other than from a flush, and
@@ -357,7 +357,7 @@ impl Parts {
                 }
             }
         });
-        let vt = Terminal::with_scrollback(
+        let mut vt = Terminal::with_scrollback(
             size.cols,
             size.rows,
             hooks,
@@ -365,6 +365,8 @@ impl Parts {
             usize::try_from(scrollback.max_bytes).unwrap_or(usize::MAX),
         )
         .map_err(io::Error::other)?;
+        vt.set_resize_pulls_scrollback(!pty::CONSOLE_HOST)
+            .map_err(io::Error::other)?;
         let shared = Arc::new_cyclic(|weak: &Weak<Shared>| {
             let weak = weak.clone();
             let on_written: OnWritten = Arc::new(move |key, seq| {

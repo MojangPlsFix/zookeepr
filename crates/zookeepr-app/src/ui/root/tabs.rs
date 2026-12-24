@@ -6,14 +6,15 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::programs;
 use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
-use super::{RootEvent, RootView};
+use super::{RootEvent, RootView, native_host};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, Subject, TabClose, TabFacts, close_refused, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
 };
+use crate::vm::config::CoreOs;
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
@@ -153,8 +154,11 @@ impl RootView {
         let font = self.font;
         let Some(s) = self.session.as_mut() else { return };
         if let Some(id) = &id {
-            let open = s.envs[s.selected].state.accepts_input();
-            s.mirrors.ensure(id, &keymap, font, zoom, open, window, cx);
+            let env = &s.envs[s.selected];
+            let open = env.state.accepts_input();
+            let console_host = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
+            s.mirrors
+                .ensure(id, &keymap, font, zoom, open, console_host, window, cx);
         }
         let grid = s.attach_grid(font, zoom);
         let conn = &mut s.envs[s.selected];
@@ -340,7 +344,12 @@ impl RootView {
             }
             Action::QuitAndStop => self.quit_and_stop(cx),
             // As the tray's Quit.
-            Action::Quit => cx.emit(RootEvent::Quit),
+            Action::Quit => {
+                // What did not stop is left alone, and nothing that did is started again.
+                s.quit = Some(QuitStop::start(&[], |_| true));
+                cx.emit(RootEvent::Quit);
+            }
+            Action::StayOpen => self.stay_open(cx),
             Action::Paste { terminal, text } => {
                 if let Some(view) = s.mirrors.view(&terminal) {
                     view.update(cx, |v, cx| v.paste_confirmed(text, cx));
