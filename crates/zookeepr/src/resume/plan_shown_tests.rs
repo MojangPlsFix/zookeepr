@@ -5,10 +5,9 @@ use super::*;
 /// An agent tab whose harness's hook reported session `id` with `file` since it was started with [`U`].
 fn moved(n: u32, harness: &str, id: &str, file: Option<&str>, since_ms: u64) -> TerminalRec {
     let mut tab = agent(n, harness, U, since_ms);
-    tab.typed_agent = typed_shell(n, harness, id, 0).typed_agent;
-    if let Some(typed) = tab.typed_agent.as_mut() {
-        typed.path = file.map(str::to_owned);
-    }
+    let mut told = typed_shell(n, harness, id, 0).typed_agent.expect("a report");
+    told.path = file.map(str::to_owned);
+    typed::show(&mut tab, &told);
     tab
 }
 
@@ -53,18 +52,34 @@ fn an_agent_tab_comes_back_with_the_session_it_showed_last() {
     again.typed_agent.as_mut().unwrap().resumed = true;
     assert_eq!(session(&again), shown(V, None));
     // A report that does not validate, or another program's, changes nothing; nor does a record of an older build.
-    let mut foreign = moved(1, "claude", V, None, 0);
-    foreign.typed_agent = moved(1, "codex", V, None, 0).typed_agent;
+    let mut foreign = agent(1, "claude", U, 0);
+    foreign.typed_agent = moved(1, "codex", U, None, 0).typed_agent;
     let bad = moved(1, "claude", "x; touch pwned", None, 0);
     for rec in [foreign, bad, agent(1, "claude", U, 0)] {
         assert_eq!(session(&rec), AgentSession::Own(U.into()));
     }
     // A Codex whose hook named its session guesses none.
-    let mut codex = moved(1, "codex", V, None, 9);
-    codex.kind = agent(1, "codex", "", 0).kind;
+    let mut codex = agent(1, "codex", "", 9);
+    typed::show(&mut codex, moved(1, "codex", V, None, 0).typed_agent.as_ref().unwrap());
     assert_eq!(session(&codex), shown(V, None));
     let both = plan(&[codex, agent(2, "codex", "", 0)], Gate::Resume, false, &world);
     assert_eq!((both.agents, both.stops), (vec![id(1), id(2)], vec![]));
+}
+
+/// AC-RESUME-40: a core of 0.1.0-alpha.4 keeps the report as it was and writes the session it starts on the kind.
+#[test]
+fn a_report_an_older_core_went_on_from_is_over() {
+    let world = Fake::new(&["/w"]);
+    let mut tab = moved(1, "claude", V, Some("/h/s.jsonl"), 0);
+    // That core resumes what the tab showed.
+    assert_eq!(tab.kind, agent(1, "claude", V, 0).kind);
+    tab.kind = agent(1, "claude", U, 0).kind;
+    assert!(typed::shown(&tab).is_none());
+    assert_eq!(typed::session(&tab).map(|session| session.id), Some(U));
+    let Decision::Respawn(Respawn::Agent { session, .. }) = decide(&tab, &world) else {
+        panic!("it is lost");
+    };
+    assert_eq!(session, Some(AgentSession::Own(U.into())));
 }
 
 #[test]
@@ -87,11 +102,7 @@ fn one_conversation_comes_back_in_one_tab() {
     };
     let open = |n| vec![(id(n), SESSION_OPEN)];
     let own = |since_ms| agent(1, "claude", U, since_ms);
-    let same = |since_ms| {
-        let mut tab = moved(2, "claude", U, None, since_ms);
-        tab.kind = agent(2, "claude", V, 0).kind;
-        tab
-    };
+    let same = |since_ms| moved(2, "claude", U, None, since_ms);
     // The tab used last has it, whichever session it began with; the other one waits for the user.
     assert_eq!(outcome(&[own(5), same(9)]), (vec![id(2)], open(1), vec![], vec![]));
     assert_eq!(outcome(&[own(9), same(5)]), (vec![id(1)], open(2), vec![], vec![]));
@@ -129,7 +140,6 @@ fn a_conversation_another_tab_has_open_is_not_opened_again() {
     let world = Fake::new(&["/w", "/w/sub"]);
     let mine = agent(1, "claude", U, 0);
     let mut other = moved(2, "claude", U, None, 0);
-    other.kind = agent(2, "claude", V, 0).kind;
     let alone = Decision::Respawn(Respawn::Shell { cwd: "/w/sub".into() });
     let typed = typed_shell(3, "claude", U, 0);
     for (state, taken) in [

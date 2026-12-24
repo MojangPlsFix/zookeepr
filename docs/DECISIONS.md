@@ -1881,18 +1881,29 @@ installed automatically" (2026-12-19), which decided the same for agents typed i
   restart of the PC, a lost PTY holder, "Quit and stop all terminals", `Update and resume` and the manual `Resume` alike. It holds
   for every harness whose hook reports the session: Claude Code, Codex, omp and Pi.
 - **The same record and the same checks as for a typed agent** (agent): `agent.report_session` stores `typed_agent` on the agent
-  tab's record once it shows another session than its own, and it is validated again before anything is launched. The id the tab was started with stays on its
-  `kind`: it finds the flags of the launch, and an older core still knows it. `agent/typed.rs` (`session`) is the one place
+  tab's record once it shows another session than its own, and it is validated again before anything is launched. The session's id
+  goes on the record's `kind` too, in the same write ("Older and newer cores" below); the flags of the launch are found in the
+  recorded launch itself. `agent/typed.rs` (`session`) is the one place
   that says which session a tab has; the resume plan, the update rounds, the duplicate guards, `agent resume` and `agent list` ask it. The resume argv is the
   harness table's; omp and Pi get the file their hook named, since `--session-id` takes only ids like zookeepr's.
 - **An OSC 7577 record still wins** (2026-12-20). When it names another Codex thread than the hook did, what the hook said is over.
 - **A reported session whose file is not there starts a new, empty one** (agent), with the user's flags where AC-RESUME-35
-  repeats them. Claude Code names the file at `/clear` and writes it with the first message, so that is what the tab showed. The cleared
-  conversation is not brought back in its place: the user left it, might go on in it by mistake, and `/resume` still
+  repeats them. That is what the tab showed: nobody had written to it. The left
+  conversation is not brought back in its place: the user might go on in it by mistake, and `/resume` still
   lists it. A file that cannot be looked at (no permission, a drive that is away) is no missing one: the harness is asked to resume it, and
   a failure is retried and then shown, as ever.
   - `Update and resume` still does not end a tab that was cleared and not written to since, and names it: a missing file alone does not prove that
     nothing was written.
+- **What Claude Code does** (agent; 2.1.357 run without a login in a config dir of its own, against a stand-in for its API):
+  - After `/clear` the file is there at once, and `--resume` opens it, empty as it was. A session started and never written to
+    has none and is refused, as before.
+  - A conversation of another worktree chosen in `/resume`, or one moved with `/cd`, stays in or goes to **that** folder's directory
+    under `projects/`, while the hook names the file it would have in the tab's folder, which is not there. `--resume <id>` finds it from
+    the tab's folder all the same. So a file that is not where it was named is looked for in the other
+    folders' directories before the session counts as empty, for a shown session, for a tab's own and for one typed into a shell; the tab still
+    starts in its own folder. A conversation of an unrelated project cannot be chosen in `/resume`: it copies a `cd` command instead.
+  - `--resume <id>` is refused for a session whose file is there in one case only: copies of it in two or more unrelated folders and none
+    in the tab's repository. Claude Code makes no such copies itself, so nothing is done about it: the tab says `Could not resume`.
 - **One conversation comes back in one tab** (agent). When several show it, the one used last gets it. Another agent tab ends
   `stopped{session_open}` with `Resume`, `Shell` and `Close tab`, and keeps its record; another shell comes back alone, as
   before. Not taken: the conversation it was started with, which it did not show, or an empty one, which would lose its record.
@@ -1902,13 +1913,18 @@ installed automatically" (2026-12-19), which decided the same for agents typed i
   terminal and runs the same hook. The tab's own agent starts up once, with zookeepr's id, so a `startup` report with another id is
   refused. One that resumes a session inside another agent is not told apart: Claude Code gives its hooks nothing that would.
 - **Older and newer cores** (agent): a record of 0.1.0-alpha.4 has no reported session and resumes the one it was started with; so does
-  an agent that was cleared under that core, until its next report. That version ignores the field and resumes the session
-  the tab was started with. Nothing is lost on disk either way.
+  an agent that was cleared under that core, until its next report. That version ignores the report on an agent tab but resumes the id
+  on its `kind`, so it goes on with what the tab showed. When it puts another id there, the report is over: it counts only while both name one session.
+  - Not taken: a new field that the older core would drop with its first write. alpha.4 refuses a `workspace.json` with a field it does not
+    know (D53) and would not start at all.
+  - Left as it is: an id that is no UUID cannot go on the `kind` (alpha.4 would refuse it), so such a report stays valid after that core went
+    on. Claude Code, Codex and omp use UUIDs. Two tabs that show one conversation both open it under alpha.4, which has no guard for it.
 - **`zookeepr core stop` without a core** (agent) marks what the next start would bring back as `stopped{user}`: after "Quit and
   stop all terminals", and so after an uninstall and a reinstall, nothing comes back by itself (AC-RESUME-07). That covers records a
   crash or a reboot left as `running` too. It holds `spawn.lock` and `core.lock` meanwhile, as a launcher and a core do: it waits up to 15 s for a
   core that starts or still ends, and stops one that serves by then. It starts none, and the answer and exit code stay
-  (`no core is running`, 3), which the uninstallers read. Where no core ever ran it creates nothing.
+  (`no core is running`, 3), which the uninstallers read. Where no core ever ran it creates nothing. When it cannot change the records
+  (a newer build's), it says on a line of its own that the next start may bring terminals back, and both uninstallers pass that on.
 
 ## Windows programs of WSL terminals outlive the app (user report, 2026-12-24)
 

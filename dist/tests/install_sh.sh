@@ -388,6 +388,13 @@ case_uninstall_stops_the_core_and_removes_the_hooks() {
     printf '#!/bin/sh\n[ "$1" = core ] || exit 0\necho "no core is running (refused)"\nexit 3\n' >"$home/$share/zookeepr/bin/zookeepr"
     out=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall with no core failed"
     grep -q 'core stop failed' <<<"$out" && bad "no core is reported as a failure: $out"
+    grep -q 'bring terminals back' <<<"$out" && bad "a hint about terminals nobody gave: $out"
+    # That it could not stop the records either is passed on (AC-RESUME-07).
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    printf '#!/bin/sh\n[ "$1" = core ] || exit 0\necho "no core is running (refused)"\necho "zookeepr core stop: the next start may bring terminals back: too new" >&2\nexit 3\n' >"$home/$share/zookeepr/bin/zookeepr"
+    out=$(run "$rel/install.sh" --uninstall 2>&1) || bad "uninstall with records it cannot stop failed"
+    grep -q 'the next start may bring terminals back: too new' <<<"$out" || bad "no hint about the terminals: $out"
+    grep -q 'core stop failed' <<<"$out" && bad "no core is reported as a failure: $out"
     true
 }
 

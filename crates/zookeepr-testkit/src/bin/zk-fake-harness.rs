@@ -34,7 +34,7 @@ mod imp {
     use serde_json::{Value, json};
     use zookeepr_testkit::emit::AnsiMix;
     use zookeepr_testkit::fake_harness::{
-        Mode, claude_transcript, invocation, last_session, personality, session_line, version_line,
+        Mode, claude_finds, claude_transcript, invocation, last_session, personality, session_line, version_line,
     };
     use zookeepr_testkit::fake_hooks as hooks;
     use zookeepr_testkit::procs;
@@ -413,8 +413,8 @@ mod imp {
                     eprintln!("no such session: {id}");
                     return Ok(1);
                 }
-                // Claude Code resumes from its transcript in this dir's project store, as the real one does.
-                if name == "claude" && !transcript(&home, id).is_file() {
+                let config = hooks::config_dir(&home, "claude", "CLAUDE_CONFIG_DIR");
+                if name == "claude" && !claude_finds(&config, &cwd(), id) {
                     eprintln!("No conversation found with session ID: {id}");
                     return Ok(1);
                 }
