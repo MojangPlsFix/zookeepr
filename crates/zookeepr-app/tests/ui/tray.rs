@@ -379,11 +379,11 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
         None,
         "nothing stops before the confirmation"
     );
-    let body = t.read(|r, cx| r.dialog(cx).map(|d| d.body.clone()));
-    assert_eq!(
-        body.as_deref(),
-        Some("1 terminal ends. Everything running in a terminal is lost.")
-    );
+    // The core may tell of the terminal before it has listed them all: the question counts once it has.
+    let says = "1 terminal ends. Everything running in a terminal is lost.";
+    t.wait("the count", |t| {
+        t.read(|r, cx| r.dialog(cx).is_some_and(|d| d.body == says))
+    });
     // Cancel has focus; Tab moves over the plain Quit to the action.
     t.keys(&["tab", "tab", "enter"]);
     t.wait("every core's answer", |t| {
