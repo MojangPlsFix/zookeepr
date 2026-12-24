@@ -14,11 +14,13 @@ use super::server_words;
 
 /// `copy.server_connecting`.
 const CONNECTING: &str = "Connecting to {name}";
+/// `copy.server_installing`: in the panel, which has the server's name above.
+const INSTALLING: &str = "Installing zookeepr, {percent} %";
 /// `copy.server_away`: no answer, no address, nobody listens; then a connection that ended.
 const AWAY: &str = "{name} does not answer. zookeepr keeps trying.";
 const NOT_FOUND: &str = "{name} was not found on the network. zookeepr keeps trying.";
 const CLOSED: &str = "{name} takes no SSH connections now. zookeepr keeps trying.";
-const LOST: &str = "The connection to {name} is lost. Programs there keep running, and zookeepr connects again.";
+const LOST: &str = "The connection to {name} is lost. zookeepr connects again.";
 /// `copy.server_waits`: an attempt of the app's own needed an answer.
 const SIGN_IN: &str = "{name} needs you to sign in.";
 const UNKNOWN: &str = "This computer does not know {name} yet. Connect and compare its fingerprint.";
@@ -27,8 +29,7 @@ const RETURN: &str = "After a restart of the server its agents come back once zo
 /// `copy.server_logout`: a server that ends programs at logout; while that is changed; and what the change can come to.
 const ENDS: &str = "Programs on {name} end when you disconnect.";
 const CHANGING: &str = "Changing {name} so that its programs keep running…";
-const NOT_ALLOWED: &str =
-    "{name} does not let you change that programs end when you disconnect. Run {command} there once, then try again.";
+const NOT_ALLOWED: &str = "On {name} only an administrator may change this. Run {command} there once, then try again.";
 const CANNOT: &str = "Programs on {name} end when you disconnect. zookeepr cannot change that there.";
 const LATER: &str =
     "What is open on {name} now still ends when you disconnect. What you start from now on keeps running.";
@@ -194,7 +195,13 @@ pub fn logout_banner(server: &Server, offered: bool, linger: &Linger) -> ServerB
 pub fn panel_notice(name: &str, state: EnvState, installing: Option<u8>, told: bool) -> Option<Notice> {
     let (kind, text, action) = match state {
         EnvState::Connected => return None,
-        EnvState::Starting => (NOTICE_STARTING, connecting(name, installing), None),
+        EnvState::Starting => {
+            let text = match installing {
+                None => connecting(name, None),
+                Some(percent) => INSTALLING.replace("{percent}", &percent.to_string()),
+            };
+            (NOTICE_STARTING, text, None)
+        }
         EnvState::Away | EnvState::Stopped => {
             let connect = (!told).then(|| CONNECT.to_owned());
             (NOTICE_STOPPED, "Not connected".to_owned(), connect)
@@ -361,7 +368,7 @@ mod tests {
         );
         assert_eq!(action(EnvState::Connected, false), None);
         let installing = panel_notice("box", EnvState::Starting, Some(7), false).expect("a line");
-        assert!(installing.text.contains("7 %"));
+        assert_eq!(installing.text, "Installing zookeepr, 7 %");
     }
 
     /// AC-SSH-54: what becomes of the agents is told while nobody can see them.
@@ -385,6 +392,7 @@ mod tests {
         let list = |ours: &[&str]| toml::Value::from(ours.to_vec());
         for (key, ours) in [
             ("server_connecting", toml::Value::from(CONNECTING)),
+            ("server_installing", toml::Value::from(INSTALLING)),
             ("server_away", list(&[AWAY, NOT_FOUND, CLOSED, LOST])),
             ("server_waits", list(&[SIGN_IN, UNKNOWN])),
             ("server_return", toml::Value::from(RETURN)),
