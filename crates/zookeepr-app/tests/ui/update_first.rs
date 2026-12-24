@@ -169,13 +169,15 @@ fn ac_modal_39_it_comes_once_what_covered_it_closes() {
                 ("settings", |d| run(d, "settings.open"), escape),
                 ("the Agents page", |d| run(d, "skills.open"), escape),
             ];
+            let mut d = Scenario::new(SCENE).open();
             for (way, open, close) in ways {
-                let mut d = Scenario::new(SCENE).open();
                 open(&mut d);
                 tell(&mut d, two());
                 assert_eq!(asked(&mut d), None, "{way}: over it");
                 close(&mut d);
                 assert!(asked(&mut d).is_some(), "{way}: closed");
+                tell(&mut d, json!([]));
+                assert_eq!(asked(&mut d), None, "{way}: nothing waits any more");
             }
         },
     );

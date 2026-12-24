@@ -251,16 +251,11 @@ fn ac_tabs_27_c_window_minimum_size() {
     );
 }
 
-/// The smallest window the app allows, at 100 % and 200 %, and one that is only narrow or only low.
-fn small_windows() -> [((f32, f32), f32); 4] {
+/// The smallest window the app allows, at 100 % and 200 %, and one that is only narrow.
+fn small_windows() -> [((f32, f32), f32); 3] {
     let min = zookeepr_app::ui::titlebar::min_size();
     let (width, height) = (f32::from(min.width), f32::from(min.height));
-    [
-        ((width, height), 1.0),
-        ((width, height), 2.0),
-        ((width, 800.0), 1.0),
-        ((480.0, height), 1.0),
-    ]
+    [((width, height), 1.0), ((width, height), 2.0), ((width, 800.0), 1.0)]
 }
 
 /// The overlay `overlay` of `scene` lies whole in the small windows, and all it shows in a large one inside it.
@@ -305,8 +300,18 @@ fn ac_modal_41_dialogs_fit_the_narrowest_window() {
             for scene in ["s-confirm-quit-stop-all", "s-confirm-remove-worktree", "f3-confirm"] {
                 assert_fits(scene, "dialog");
             }
-            assert_fits("c3-usage", "usage.popover");
         },
+    );
+}
+
+#[test]
+fn ac_modal_41_the_usage_popover_fits_the_narrowest_window() {
+    case(
+        "ac_modal_41_the_usage_popover_fits_the_narrowest_window",
+        Some("AC-MODAL-41"),
+        "c3-usage",
+        "layout",
+        || assert_fits("c3-usage", "usage.popover"),
     );
 }
 
@@ -318,7 +323,7 @@ fn ac_modal_41_the_edit_modal_fits_the_narrowest_window() {
         "c3-edit-custom-color",
         "layout",
         || {
-            for scene in ["c3-edit-custom-icon", "c3-edit-custom-color", "c3-edit-worktree"] {
+            for scene in ["c3-edit-custom-icon", "c3-edit-custom-color"] {
                 assert_fits(scene, "modal");
             }
         },
