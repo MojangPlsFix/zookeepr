@@ -10,11 +10,12 @@ use zookeepr_testkit::fake_harness::claude_transcript;
 use zookeepr_testkit::relay::Relay;
 use zookeepr_testkit::{Instance, Journey, Must as _, Sshd, eventually, skip_without, wait_for, zk_journey};
 
-use crate::app_steps::{connected, shows};
+use crate::app_steps::{connected, copy, shows};
 use crate::env_steps::{echo_product, live_shell, screen_has, select_env};
 use crate::git_steps::until;
 use crate::life_steps::argv;
-use crate::server_steps::{SERVER, furnish, launch, tabs};
+use crate::mouse_steps::{dialog, press};
+use crate::server_steps::{SERVER, agent_tab, furnish, launch, running_from, tabs};
 
 const PATIENCE: Duration = zookeepr_testkit::PATIENCE;
 
@@ -95,21 +96,7 @@ zk_journey! {
         let shell = work(&mut app);
         app.type_text("echo before >> ~/ran\n");
         echo_product(&mut app, 6, 7);
-        app.action("tab.new_claude");
-        // The welcome of a core that just started may not name the programs yet: then the chooser asks which one.
-        let chooses = until(&mut app, "the server's claude", |state| {
-            let programs = state["palette"]["results"].as_array();
-            let chooses = programs.is_some_and(|rows| rows.contains(&json!("harness:claude")));
-            (chooses || tabs(state).len() == 2).then_some(chooses)
-        });
-        if chooses {
-            app.type_text("claude");
-            app.keys("enter");
-        }
-        let agent = until(&mut app, "the agent's tab", |state| {
-            let active = state["active_tab"].as_str()?;
-            (tabs(state).len() == 2 && active != shell && !active.starts_with("pending:")).then(|| active.to_owned())
-        });
+        let agent = agent_tab(&mut app, &shell);
         let first = wait_for("the agent's start", PATIENCE, || fake.launches().first().cloned());
         let session = argv(&first).get(1).cloned().must("the session");
         // The fake keeps its transcripts beside itself; the core looks where its isolated instance has them.
@@ -121,8 +108,19 @@ zk_journey! {
         }
         app.click_shown(&format!("tabs.tab:{shell}"));
 
+        j.step("the tray and the closing dialog count what runs on the server", &["AC-SSH-56"], || {
+            let stop = copy("tray_quit_stop_count").replace("{n}", "2");
+            until(&mut app, "both terminals in the tray", |state| {
+                state["tray_menu"].as_array()?.contains(&json!(stop)).then_some(())
+            });
+            app.tray("quit_and_stop");
+            let state = dialog(&mut app, &copy("confirm_title_quit_stop"));
+            let body = state["dialog"]["body"].as_str().must("the question");
+            assert!(body.starts_with("1 agent and 1 other terminal"), "{body}");
+            press(&mut app, "cancel");
+        });
         j.step("the network is cut: the server is told to be away, its tree stays, and the others work", &[
-            "AC-SSH-23", "AC-SSH-48", "AC-SSH-50",
+            "AC-SSH-23", "AC-SSH-48", "AC-SSH-50", "AC-SSH-56",
         ], || {
             relay.cut();
             let since = Instant::now();
@@ -135,6 +133,14 @@ zk_journey! {
             app.action("tab.new_shell");
             assert_eq!(tabs(&app.query()).len(), 2, "no terminal comes from there");
             assert_eq!(select_env(&mut app, "native")["phase"], "connected");
+            app.add_folder_project("here");
+            live_shell(&mut app);
+            app.tray("quit_and_stop");
+            let state = dialog(&mut app, &copy("confirm_title_quit_stop"));
+            let body = state["dialog"]["body"].as_str().must("the question");
+            assert!(body.starts_with("1 terminal"), "{body}");
+            assert!(body.ends_with("Build box is not connected: what runs there goes on."), "{body}");
+            press(&mut app, "cancel");
             select_env(&mut app, SERVER);
         });
         j.step("the network is back: the same terminals with their text, and nothing runs that was typed meanwhile", &[
@@ -186,6 +192,13 @@ zk_journey! {
             assert!(!shows(&state, "term.banner:server_away"), "{state:#}");
             eventually("the shell is there again", PATIENCE, || tabs(&app.query()).contains(&shell));
             assert_eq!(lines(&ran), ["before", "after"]);
+        });
+        j.step("Quit and stop all terminals ends them on the server too", &["AC-SSH-56"], || {
+            app.tray("quit_and_stop");
+            dialog(&mut app, &copy("confirm_title_quit_stop"));
+            app.click_shown("dialog.btn:action");
+            app.wait_exit(PATIENCE).must("the app quits");
+            eventually("nothing runs on the server", PATIENCE, || running_from(&home.join(".zookeepr-home")).is_empty());
         });
     }
 }

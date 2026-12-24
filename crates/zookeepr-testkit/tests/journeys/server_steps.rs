@@ -1,12 +1,14 @@
 //! What journeys with a server over SSH share: the testkit's `sshd` as the server and the real core there.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::fake::FakeHarness;
 use zookeepr_testkit::{Instance, Must as _, Sshd, bin_dir};
+
+use crate::git_steps::until;
 
 /// The environment of [`zookeepr_testkit::sshd::HOST`].
 pub const SERVER: &str = "ssh:box";
@@ -55,4 +57,31 @@ pub fn launch(inst: &Instance, sshd: &Sshd) -> AppDriver {
 pub fn tabs(state: &Value) -> Vec<String> {
     let strip = state["facts"]["strip"].as_array().must("the strip").iter();
     strip.filter_map(|id| id.as_str().map(str::to_owned)).collect()
+}
+
+/// A `claude` beside the tab `shell`, which was the only one; returns its tab.
+#[track_caller]
+pub fn agent_tab(app: &mut AppDriver, shell: &str) -> String {
+    app.action("tab.new_claude");
+    // The welcome of a core that just started may not name the programs yet: then the chooser asks which one.
+    let chooses = until(app, "the server's claude", |state| {
+        let programs = state["palette"]["results"].as_array();
+        let chooses = programs.is_some_and(|rows| rows.contains(&json!("harness:claude")));
+        (chooses || tabs(state).len() == 2).then_some(chooses)
+    });
+    if chooses {
+        app.type_text("claude");
+        app.keys("enter");
+    }
+    until(app, "the agent's tab", |state| {
+        let active = state["active_tab"].as_str()?;
+        (tabs(state).len() == 2 && active != shell && !active.starts_with("pending:")).then(|| active.to_owned())
+    })
+}
+
+/// The programs that run from below `dir`.
+pub fn running_from(dir: &Path) -> Vec<PathBuf> {
+    let processes = std::fs::read_dir("/proc").must("the processes").flatten();
+    let programs = processes.filter_map(|p| std::fs::read_link(p.path().join("exe")).ok());
+    programs.filter(|program| program.starts_with(dir)).collect()
 }

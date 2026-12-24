@@ -2,24 +2,15 @@
 //! server and the real core there. Everything goes through the window; the journey looks at the server's home only to see
 //! what is left at the end.
 
-use std::path::{Path, PathBuf};
-
 use serde_json::json;
 use zookeepr_testkit::sshd::HOST;
 use zookeepr_testkit::{Must as _, Sshd, skip_without, zk_journey};
 
 use crate::app_steps::{connected, copy, shows};
-use crate::env_steps::{echo_product, live_shell, open_worktree, screen_has};
+use crate::env_steps::{echo_product, live_shell, screen_has};
 use crate::git_steps::until;
 use crate::mouse_steps::{dialog, press};
-use crate::server_steps::{SERVER, furnish, launch, tabs};
-
-/// The programs that run from below `dir`.
-fn running_from(dir: &Path) -> Vec<PathBuf> {
-    let processes = std::fs::read_dir("/proc").must("the processes").flatten();
-    let programs = processes.filter_map(|p| std::fs::read_link(p.path().join("exe")).ok());
-    programs.filter(|program| program.starts_with(dir)).collect()
-}
+use crate::server_steps::{SERVER, agent_tab, furnish, launch, running_from, tabs};
 
 zk_journey! {
     id = "E2E-38", milestone = "M5", platforms = "linux", tier = "fast",
@@ -55,19 +46,14 @@ zk_journey! {
             let state = until(&mut app, "the worktree", |state| {
                 (state["worktrees"].as_array()?.len() == 1).then(|| state.clone())
             });
-            open_worktree(&mut app, state["worktrees"][0]["id"].as_str().must("its id"));
+            assert!(state["selected_worktree"].is_string(), "{state:#}");
             let shell = live_shell(&mut app);
             app.type_text("pwd\n");
             let work = home.join("work").display().to_string();
             until(&mut app, "the server's folder", |state| screen_has(state, &work).then_some(()));
             echo_product(&mut app, 6, 7);
-            app.action("tab.new_claude");
-            let state = until(&mut app, "the agent's tab", |state| {
-                let tabs = tabs(state);
-                let active = state["active_tab"].as_str()?;
-                (tabs.len() == 2 && active != shell && !active.starts_with("pending:")).then(|| state.clone())
-            });
-            (shell, state["active_tab"].as_str().must("the agent").to_owned())
+            let agent = agent_tab(&mut app, &shell);
+            (shell, agent)
         });
         j.step("the window closed and opened again shows both, still running", &["AC-SSH-47"], || {
             app.window_close();
