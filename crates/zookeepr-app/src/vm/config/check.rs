@@ -10,6 +10,7 @@ use toml::de::{DeTable, DeValue};
 
 use super::{Config, FILE_NAME, Section, keys};
 use crate::vm::keymap::{ALLOWED_CHORDS, Keymap, KeymapWarning};
+use crate::vm::programs;
 
 /// The most characters of a wrong value a problem shows.
 const SHOWN_VALUE: usize = 40;
@@ -54,7 +55,8 @@ pub struct Unparsable {
     pub what: String,
 }
 
-/// Checks `text` over `before`, the settings in force; `actions` lists every action id `[keys]` may name.
+/// Checks `text` over `before`, the settings in force; `actions` lists every action id `[keys]` may name beside those of
+/// the file's own programs.
 pub fn check(text: &str, before: &Config, actions: &[&'static str]) -> Result<Checked, Unparsable> {
     let file = DeTable::parse(text).map_err(|e| Unparsable {
         line: e.span().map(|span| line_of(text, span.start)),
@@ -62,20 +64,23 @@ pub fn check(text: &str, before: &Config, actions: &[&'static str]) -> Result<Ch
     })?;
     let mut walk = Walk {
         text,
-        actions,
+        actions: actions.to_vec(),
         problems: Vec::new(),
         set: BTreeSet::new(),
     };
+    let entries = file.get_ref().get(Section::Programs.name());
+    let programs = entries.map(|entries| walk.programs(entries)).unwrap_or_default();
+    walk.actions.extend(programs.iter().map(programs::action));
     let mut table = table_of(&Config::default());
     walk.section(file.get_ref(), "", &mut table, &table_of(before));
     // Every leaf was checked against its kind, so the schema takes the table (`fast_config` proves it per key).
-    let config = table.try_into().map_err(|e: toml::de::Error| Unparsable {
+    let config: Config = table.try_into().map_err(|e: toml::de::Error| Unparsable {
         line: None,
         what: e.message().to_owned(),
     })?;
     walk.problems.sort_by_key(|(at, _)| *at);
     Ok(Checked {
-        config,
+        config: Config { programs, ..config },
         problems: walk.problems.into_iter().map(|(_, problem)| problem).collect(),
         set: walk.set,
     })
@@ -91,7 +96,7 @@ pub(super) fn line_of(text: &str, at: usize) -> usize {
 
 pub(super) struct Walk<'a> {
     text: &'a str,
-    actions: &'a [&'static str],
+    actions: Vec<&'static str>,
     /// With the byte offset each is about.
     problems: Vec<(usize, Problem)>,
     set: BTreeSet<String>,
@@ -128,6 +133,10 @@ impl Walk<'_> {
                 self.report(at, None, what, IGNORED.to_owned());
                 continue;
             };
+            if key == Section::Programs.name() {
+                // Read before the rest: `[keys]` may name them.
+                continue;
+            }
             let old = before.get(name);
             match (slot, value.get_ref()) {
                 (Value::Table(slot), DeValue::Table(file)) if key == Section::Keys.name() => {

@@ -29,6 +29,7 @@ use zookeepr_proto::statefile::{self, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
 use crate::vm::metrics::{ZoomState, ZoomStep};
+use crate::vm::programs;
 use crate::vm::tabs::Harness;
 use crate::vm::update::Memory;
 
@@ -67,8 +68,8 @@ pub struct UiState {
     pub selected_env: Option<String>,
     /// Per environment id: what was selected in it (AC-RAIL-19).
     pub selection: BTreeMap<String, EnvSelection>,
-    /// The program of the last tab made from the new-tab chooser (`claude`, `shell`, …): preselected on the next
-    /// open (AC-TABS-21).
+    /// The program of the last tab made from the new-tab chooser (`claude`, `shell`, …, or the row of one of the
+    /// user's own): preselected on the next open (AC-TABS-21, AC-TABS-29).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_new_tab_kind: Option<String>,
     /// The update notice's memory (D55).
@@ -142,6 +143,21 @@ impl UiState {
     /// The program the new-tab chooser preselects; `None` (the first entry, the shell) when unset or unknown.
     pub fn new_tab_kind(&self) -> Option<Harness> {
         self.last_new_tab_kind.as_deref().and_then(Harness::from_id)
+    }
+
+    /// As [`Self::record_new_tab_kind`], for the row `key` of one of the user's own programs.
+    pub fn record_new_tab_program(&mut self, key: &str) -> bool {
+        let changed = self.last_new_tab_kind.as_deref() != Some(key);
+        if changed {
+            self.last_new_tab_kind = Some(key.to_owned());
+        }
+        changed
+    }
+
+    /// The row of the user's own program the new-tab chooser preselects, while the file still has it.
+    pub fn new_tab_program(&self) -> Option<&str> {
+        let key = self.last_new_tab_kind.as_deref()?;
+        programs::of_row(key).map(|_| key)
     }
 
     /// The tab last visible in `worktree` of `env`.

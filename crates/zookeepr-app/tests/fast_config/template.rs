@@ -6,7 +6,7 @@ use zookeepr_app::vm::metrics::TerminalFont;
 
 use super::parse;
 
-/// Dotted paths of every non-table value, skipping the free-form `[keys]` table.
+/// Dotted paths of every non-table value, skipping what the user names himself: `[keys]` and `[[programs]]`.
 fn leaves(table: &toml::Table, prefix: &str, out: &mut Vec<String>) {
     for (k, v) in table {
         let path = if prefix.is_empty() {
@@ -17,6 +17,7 @@ fn leaves(table: &toml::Table, prefix: &str, out: &mut Vec<String>) {
         match v {
             toml::Value::Table(t) if path != "keys" => leaves(t, &path, out),
             toml::Value::Table(_) => {}
+            _ if path == "programs" => {}
             _ => out.push(path),
         }
     }
@@ -84,11 +85,12 @@ fn every_key_has_its_entry() {
 #[test]
 fn template_has_every_section_header_and_comments_the_settings() {
     for s in Section::ALL {
-        assert!(
-            TEMPLATE.lines().any(|l| l == format!("[{}]", s.name())),
-            "missing [{}]",
-            s.name()
-        );
+        // A list has no header without an entry: an example stands for it.
+        let header = match s {
+            Section::Programs => "# [[programs]]".to_owned(),
+            _ => format!("[{}]", s.name()),
+        };
+        assert!(TEMPLATE.lines().any(|l| l == header), "missing [{}]", s.name());
     }
     // As written the file sets nothing: a future default change reaches users who never edited it.
     let table: toml::Table = TEMPLATE.parse().expect("table");
@@ -114,7 +116,7 @@ fn defaults_match_plan_sketch() {
     assert_eq!((c.shell.windows.as_str(), c.shell.unix.as_str()), ("auto", "auto"));
     assert!(c.shell_integration.enabled);
     assert!(c.environments.hidden.is_empty());
-    assert!(c.servers.is_empty());
+    assert!(c.servers.is_empty() && c.programs.is_empty());
     assert!(c.resume.enabled);
     assert_eq!(c.resume.max_parallel_agents, 2);
     assert!(c.resume.harness_hooks);
@@ -141,7 +143,7 @@ fn section_names_are_exactly_the_top_level_keys() {
     names.sort();
     keys.sort();
     assert_eq!(names, keys);
-    assert_eq!(Section::ALL.len(), 13);
+    assert_eq!(Section::ALL.len(), 14);
 }
 
 #[test]

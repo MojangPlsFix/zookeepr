@@ -95,6 +95,8 @@ mod layout;
 mod links;
 mod overlays;
 mod paste;
+/// The user's own programs in the new-tab menu and the palette.
+mod programs;
 /// `Quit and stop all terminals`: the question, the stop and its answers.
 mod quit_stop;
 mod render;

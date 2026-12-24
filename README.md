@@ -215,6 +215,25 @@ Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shi
 
 The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `edit.find`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
 
+### Your own programs in the `+` menu
+
+`[[programs]]` entries in `config.toml` add programs to the menu of `+` (`Ctrl+Shift+T`) and to the palette, below the built-in ones, for example lazygit or an agent zookeepr does not know:
+
+```toml
+[[programs]]
+name = "lazygit"
+command = "lazygit"
+
+[[programs]]
+name = "Dev server"
+command = ["npm", "run", "dev"]
+
+[keys]
+"program.lazygit" = "Ctrl+Shift+6"   # optional
+```
+
+The command is a list, or a line that is split at spaces (quotes keep a part together). No shell reads it; for pipes or variables use one, such as `["sh", "-c", "…"]`. It runs in the current worktree of the environment you are in, and where the program is not installed, zookeepr says so. After a restart such a tab comes back as a shell, like any other command.
+
 ## Quit semantics
 
 | You do | The window | The app | Terminals |

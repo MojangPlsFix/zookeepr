@@ -39,6 +39,7 @@ pub mod palette;
 pub mod panel;
 pub mod paste;
 pub mod press;
+pub mod programs;
 pub mod projects;
 pub mod quit_stop;
 pub mod rail;

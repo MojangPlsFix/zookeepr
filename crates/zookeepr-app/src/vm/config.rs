@@ -21,6 +21,7 @@ mod edit;
 pub mod keys;
 mod load;
 mod notice;
+mod programs;
 pub mod servers;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
@@ -30,6 +31,7 @@ pub use load::{
     watched_dirs,
 };
 pub use notice::Notice;
+pub use programs::Program;
 
 /// File name inside the config directory (PLAN §Paths).
 pub const FILE_NAME: &str = "config.toml";
@@ -379,6 +381,8 @@ pub struct Config {
     pub environments: Environments,
     /// The Linux servers over SSH, by their keys ([`Config::servers`]).
     pub servers: BTreeMap<String, servers::Entry>,
+    /// The user's own programs, in file order.
+    pub programs: Vec<Program>,
     pub resume: Resume,
     pub agents: Agents,
     pub notify: Notify,
@@ -398,6 +402,7 @@ pub enum Section {
     ShellIntegration,
     Environments,
     Servers,
+    Programs,
     Resume,
     Agents,
     Notify,
@@ -409,13 +414,14 @@ pub enum Section {
 
 impl Section {
     /// Every section in file order.
-    pub const ALL: [Section; 13] = [
+    pub const ALL: [Section; 14] = [
         Section::App,
         Section::Terminal,
         Section::Shell,
         Section::ShellIntegration,
         Section::Environments,
         Section::Servers,
+        Section::Programs,
         Section::Resume,
         Section::Agents,
         Section::Notify,
@@ -434,6 +440,7 @@ impl Section {
             Section::ShellIntegration => "shell_integration",
             Section::Environments => "environments",
             Section::Servers => "servers",
+            Section::Programs => "programs",
             Section::Resume => "resume",
             Section::Agents => "agents",
             Section::Notify => "notify",
@@ -548,6 +555,7 @@ impl Config {
                 Section::ShellIntegration => self.shell_integration != new.shell_integration,
                 Section::Environments => self.environments != new.environments,
                 Section::Servers => self.servers != new.servers,
+                Section::Programs => self.programs != new.programs,
                 Section::Resume => self.resume != new.resume,
                 Section::Agents => self.agents != new.agents,
                 Section::Notify => self.notify != new.notify,

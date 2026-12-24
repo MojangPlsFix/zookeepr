@@ -52,6 +52,7 @@ use crate::vm::config::{
 use crate::vm::dev_mark::DevMark;
 use crate::vm::distro_list::{Changes, DistroList, Registered};
 use crate::vm::keymap::Keymap;
+use crate::vm::programs;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 
@@ -426,10 +427,11 @@ impl AppConfig {
         self.generation
     }
 
-    /// `[keys]` over the default bindings; `known` is every action id of the registry.
+    /// `[keys]` over the default bindings; `known` is every action id of the registry, beside the file's own programs.
     pub fn keymap(&self, known: impl IntoIterator<Item = &'static str>) -> Keymap {
         // What it warns about is among the problems of the load.
-        Keymap::from_config(&self.config().keys, known).0
+        let own = self.config().programs.iter().map(programs::action);
+        Keymap::from_config(&self.config().keys, known.into_iter().chain(own)).0
     }
 
     /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start, or as a

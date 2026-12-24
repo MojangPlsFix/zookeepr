@@ -651,6 +651,7 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `palette.open` | `Ctrl+Shift+P` | |
 | `tab.new` | `Ctrl+Shift+T` | chooser; Enter = last kind |
 | `tab.new_shell` / `tab.new_claude` / `tab.new_codex` / `tab.new_omp` / `tab.new_pi` | `Ctrl+Shift+1` / `2` / `3` / `4` / `5` | quick launch in the current worktree; only programs on PATH (user, 2026-12-14); the digit row on any layout |
+| `program.<name>` | none | a tab of the `[[programs]]` entry of that name (AC-TABS-29) |
 | `tab.close` | `Ctrl+Shift+W` | D12 confirmation rule |
 | `tab.next` / `tab.prev` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | positional, left to right within the worktree, like a browser (D29); no MRU, no second scheme |
 | `tab.move_left` / `tab.move_right` | palette; drag in the strip | persisted tab order (daemon) |
@@ -1105,6 +1106,10 @@ enabled = true                     # the one global switch
 
 [environments]
 hidden = []                        # env ids not shown; docker-desktop* always hidden (D37)
+
+[[programs]]                       # none by default: own entries of the new-tab menu and the palette (AC-CONFIG-17, AC-TABS-29)
+name = "lazygit"
+command = "lazygit"                # a line split without a shell, or a list: ["npm", "run", "dev"]
 
 [resume]
 enabled = true                     # D41

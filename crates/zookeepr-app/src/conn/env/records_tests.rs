@@ -54,7 +54,7 @@ fn a_record_is_the_connections_whatever_env_it_names() {
         ] {
             assert_ne!(c.on_item(link, upsert(kind, of(value)), 2), [], "{named} {kind:?}");
         }
-        assert!(c.new_terminal(Some("/w"), None).is_some());
+        assert!(c.new_terminal(Some("/w"), &[], None).is_some());
         let answer = ok(last_request(&rx).id, of(terminal("t_00000004")));
         assert!(matches!(
             c.on_item(link, answer, 3)[..],

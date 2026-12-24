@@ -492,7 +492,7 @@ fn only_hello_goes_out_before_the_core_answers() {
 fn requests_need_a_live_connection() {
     let (mut c, rx, link) = conn();
     sent(&rx);
-    assert_eq!(c.new_terminal(None, None), None, "not welcomed yet");
+    assert_eq!(c.new_terminal(None, &[], None), None, "not welcomed yet");
     c.show(Some("t_a"), (80, 24));
     assert!(sent(&rx).is_empty(), "attach waits for the connection");
     c.on_item(link, welcome(Persistence::Durable), 1);
@@ -503,7 +503,7 @@ fn requests_need_a_live_connection() {
         methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
         Some(TERMINAL_ATTACH.to_owned())
     );
-    let request = c.new_terminal(Some("/srv"), Some((122, 41))).expect("sent");
+    let request = c.new_terminal(Some("/srv"), &[], Some((122, 41))).expect("sent");
     let frames = sent(&rx);
     let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
         panic!()
@@ -527,12 +527,12 @@ fn requests_need_a_live_connection() {
     );
     assert_eq!(c.terminals.len(), 1);
     // A refused `terminal.new` names its request too.
-    let request = c.new_terminal(None, None).expect("sent");
+    let request = c.new_terminal(None, &["x".into()], None).expect("sent");
     let frames = sent(&rx);
     let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
         panic!()
     };
-    assert_eq!(req.p, json!({}), "no size before the terminal area was measured");
+    assert_eq!(req.p, json!({"argv": ["x"]}), "no size before the area was measured");
     let refused = DaemonMsg::Response(Response {
         id: request,
         reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("no shell")),

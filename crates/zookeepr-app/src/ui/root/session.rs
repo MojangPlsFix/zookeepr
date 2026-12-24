@@ -336,6 +336,7 @@ impl RootView {
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.open_snapshots(known..count, cx);
         self.follow_hidden(cx);
+        self.refresh_chooser(cx);
         self.updates_config_changed(cx);
         self.refresh_rail(cx);
         self.sync_settings(cx);

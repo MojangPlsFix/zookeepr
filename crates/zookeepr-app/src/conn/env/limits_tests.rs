@@ -79,13 +79,13 @@ fn a_server_cannot_have_another_environments_terminal() {
     c.receive(link, ok(last_request(&rx).id, listed), NOW, UNIX, taken);
     assert_eq!(ids(&c), ["t_own", "t_two"]);
 
-    let request = c.new_terminal(Some("/w"), None).expect("sent");
+    let request = c.new_terminal(Some("/w"), &[], None).expect("sent");
     let updates = c.receive(link, ok(last_request(&rx).id, terminal("t_victim")), NOW, UNIX, taken);
     assert!(
         matches!(&updates[..], [_, Update::TerminalNewFailed { request: r, .. }] if *r == request),
         "{updates:?}"
     );
-    let request = c.new_terminal(Some("/w"), None).expect("sent");
+    let request = c.new_terminal(Some("/w"), &[], None).expect("sent");
     let updates = c.receive(link, ok(last_request(&rx).id, terminal("t_new")), NOW, UNIX, taken);
     let made = Update::TerminalCreated {
         request,
@@ -344,7 +344,7 @@ fn a_server_that_never_answers_loses_its_link() {
 #[test]
 fn a_server_cannot_name_operations_without_end() {
     let (mut c, rx, link) = server();
-    c.new_terminal(None, None).expect("sent");
+    c.new_terminal(None, &[], None).expect("sent");
     let id = last_request(&rx).id;
     let op = |n: usize| {
         let reply = Reply::Op(format!("op_{n}").parse().unwrap());
