@@ -527,7 +527,7 @@ jobs:
       actions: read
       packages: read
     env:
-      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `cargo nextest` is a cargo subcommand: the toolchain is only there to dispatch it, nothing is compiled.
@@ -661,7 +661,7 @@ jobs:
       contents: read
       packages: read
     env:
-      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust

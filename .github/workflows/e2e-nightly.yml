@@ -160,7 +160,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     env:
-      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston
       ZOOKEEPR_TEST_SCALE: nightly
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
@@ -395,7 +395,7 @@ jobs:
       options: --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined
     timeout-minutes: 60
     env:
-      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
       - name: bootstrap
@@ -481,7 +481,7 @@ jobs:
       matrix:
         git: [2.31.8, 2.36.6, distro, latest]
     env:
-      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
       GIT_SUITES: binary(/^(git_status|git_refresh|git_refresh_e2e|worktree_create|worktree_remove|worktree_matrix|cli_worktree|projects_git|projects_folder|project_metadata|project_order|no_fs_watchers|repo_inertness)$/)
     steps:
