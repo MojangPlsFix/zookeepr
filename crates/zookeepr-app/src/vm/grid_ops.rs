@@ -372,26 +372,23 @@ mod tests {
                 assert_eq!(over.seen(&cell(0xffffff), x, y, black).is_empty(), !under, "{x} {y}");
             }
         }
-        // The cursor is over both, two cells wide here.
+        // The cursor is over the fill, and here two cells wide: on the last filled one and the next.
         let cursor = |style, color| {
             let at = CursorBox {
-                x: 2,
+                x: 3,
                 y: 1,
                 cells: 2,
                 style,
             };
             over(span(), vec![], Some((at, Rgb::hex(color))))
         };
-        for (x, y, under) in [(1, 1, false), (2, 1, true), (3, 1, true), (4, 1, false), (2, 0, false)] {
+        for (x, y, under) in [(1, 1, false), (3, 1, true), (4, 1, true), (5, 1, false), (4, 0, false)] {
             let seen = cursor(CursorStyle::Block, 0).seen(&cell(0), x, y, black).to_owned();
             assert_eq!(seen.is_empty(), under, "{x} {y}");
         }
-        assert_eq!(
-            cursor(CursorStyle::Block, 0xd0d0d0).seen(&cell(0xffffff), 2, 1, black),
-            "x"
-        );
+        assert_eq!(cursor(CursorStyle::Block, 0xd0d0d0).seen(&cell(0), 3, 1, black), "x");
         for style in [CursorStyle::Bar, CursorStyle::Underline, CursorStyle::Hollow] {
-            assert_eq!(cursor(style, 0).seen(&cell(0xffffff), 2, 1, black), "x", "{style:?}");
+            assert_eq!(cursor(style, 0).seen(&cell(0xffffff), 3, 1, black), "x", "{style:?}");
         }
     }
 
