@@ -485,6 +485,7 @@ impl Builder<'_> {
             EnvState::Connected => ("Connected", Some((ServerAct::Disconnect, DISCONNECT))),
             EnvState::Starting => ("Connecting", Some((ServerAct::Disconnect, DISCONNECT))),
             EnvState::Stopped => ("Not connected", Some((ServerAct::Connect, CONNECT))),
+            EnvState::Away => ("Does not answer", Some((ServerAct::Disconnect, DISCONNECT))),
         };
         let link = link.map(|(what, label)| cell(what, label, true));
         let shown = self.shown_switch(id, name, hidden);

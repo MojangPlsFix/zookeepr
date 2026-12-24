@@ -3,6 +3,7 @@
 use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_LIST};
+use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
@@ -31,6 +32,7 @@ fn action(method: &str) -> Option<&'static str> {
         TERMINAL_UPDATE => "change the tab",
         CORE_RESUME_ALL => "resume the terminals",
         CORE_RESTART => "restart the core",
+        CORE_LINGER => "keep the programs running",
         USAGE_REFRESH => "reload the usage",
         AGENT_MARK_UNREAD => "mark the agent as unread",
         PROJECT_UPDATE => "move the project",
@@ -76,6 +78,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::Hide { .. } => WORKTREE_HIDE,
         Pending::CoreStatus => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
+        Pending::Linger => CORE_LINGER,
         Pending::Harness(HarnessCall::Versions) => AGENT_VERSIONS,
         Pending::Harness(HarnessCall::Update(_)) => AGENT_UPDATE,
         Pending::Setup(SetupCall::Status) => SETUP_STATUS,

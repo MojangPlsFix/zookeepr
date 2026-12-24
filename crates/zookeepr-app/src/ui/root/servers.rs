@@ -109,7 +109,7 @@ impl RootView {
         match id {
             SERVER_ADD => self.session.is_some() && cx.has_global::<AppConfig>(),
             SERVER_EDIT | SERVER_REMOVE => self.selected_server(cx).is_some(),
-            SERVER_CONNECT => state() == Some(EnvState::Stopped),
+            SERVER_CONNECT => matches!(state(), Some(EnvState::Stopped | EnvState::Away)),
             SERVER_DISCONNECT => state().is_some_and(|state| state != EnvState::Stopped),
             ENV_MOVE_UP | ENV_MOVE_DOWN => self.moved_place(id == ENV_MOVE_DOWN, cx).is_some(),
             _ => false,

@@ -127,7 +127,7 @@ pub enum Content {
 pub fn content(state: EnvState) -> Content {
     match state {
         EnvState::Connected => Content::Live,
-        EnvState::Starting | EnvState::Stopped => Content::Cached,
+        EnvState::Starting | EnvState::Stopped | EnvState::Away => Content::Cached,
     }
 }
 
@@ -144,25 +144,15 @@ pub struct Notice {
 /// `copy.server_connect`.
 pub const CONNECT: &str = "Connect";
 
-/// A server's: `Not connected` + `Connect`, or `Connecting to Build box`. The action connects without another question.
-fn server_notice(name: &str, state: EnvState) -> Option<Notice> {
-    let (kind, text, action) = match state {
-        EnvState::Connected => return None,
-        EnvState::Stopped => (NOTICE_STOPPED, "Not connected".to_owned(), Some(CONNECT.to_owned())),
-        EnvState::Starting => (NOTICE_STARTING, format!("Connecting to {name}"), None),
-    };
-    Some(Notice { kind, text, action })
-}
-
 /// `Arch is stopped` + `Start Arch`, or `Starting Arch`; nothing for a connected or native environment. `name` is the
 /// environment's.
 pub fn notice(env_id: &str, name: &str, state: EnvState) -> Option<Notice> {
     if matches!(env_id.parse(), Ok(EnvId::Ssh(_))) {
-        return server_notice(name, state);
+        return super::server_state::panel_notice(name, state, None, false);
     }
     let name = wsl_id::distro_of(env_id)?;
     match state {
-        EnvState::Connected => None,
+        EnvState::Connected | EnvState::Away => None,
         EnvState::Stopped => Some(Notice {
             kind: NOTICE_STOPPED,
             text: format!("{name} is stopped"),
@@ -422,7 +412,12 @@ mod tests {
             })
         );
         assert_eq!(notice("wsl:Arch", "x", EnvState::Connected), None);
-        for state in [EnvState::Connected, EnvState::Starting, EnvState::Stopped] {
+        for state in [
+            EnvState::Connected,
+            EnvState::Starting,
+            EnvState::Stopped,
+            EnvState::Away,
+        ] {
             assert_eq!(notice("native", "x", state), None);
             assert_eq!(notice("wsl:", "x", state), None);
         }
@@ -440,11 +435,7 @@ mod tests {
             told(EnvState::Starting),
             Some(("starting", "Connecting to Build box".into(), None))
         );
-        let lost = Phase::Disconnected { since: 1 };
-        assert_eq!(server_state(lost, true, false), EnvState::Starting);
-        assert_eq!(server_state(lost, true, true), EnvState::Stopped);
-        assert_eq!(server_state(Phase::Starting, false, false), EnvState::Stopped);
-        assert_eq!(server_state(Phase::Connected, true, true), EnvState::Connected);
+        assert_eq!(told(EnvState::Away), told(EnvState::Stopped));
     }
 
     #[test]

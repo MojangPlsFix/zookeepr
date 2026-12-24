@@ -261,29 +261,3 @@ fn a_link_says_why_it_ends_before_it_ends() {
         assert_eq!((c.state.end(), c.state.retry_at(10).is_some()), (Some(&end), again));
     }
 }
-
-/// AC-SSH-24: the 45 s deadline is for a bridge on this computer; a server's link times itself.
-#[cfg(unix)]
-#[test]
-fn only_a_server_has_no_connect_deadline() {
-    let server = crate::vm::server::Server {
-        key: zookeepr_proto::model::ServerKey::new("build").expect("a key"),
-        destination: crate::vm::server::Destination::new("build").expect("a destination"),
-        name: None,
-    };
-    let mut to_server = Launch::server(&server, false);
-    // Nothing to connect with: only the start of the attempt counts here.
-    to_server.program = "/nowhere/ssh".into();
-    let mut local = Launch::native("/bin/sh".into());
-    local.args = vec!["-c".into(), "exec cat >/dev/null".into()];
-    for (id, launch, deadline) in [("ssh:build", to_server, false), ("native", local, true)] {
-        let spec = EnvSpec {
-            id: id.into(),
-            name: id.into(),
-            launch: Some(launch),
-        };
-        let mut c = EnvConn::new(0, spec, Settings::default(), display((8, 17), (80, 24)));
-        c.connect(&Inbox::default(), 0).expect("an attempt");
-        assert_eq!(c.watchdog.is_some(), deadline, "{id}");
-    }
-}

@@ -2048,6 +2048,24 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   `LogLevel=INFO` is set, since the reason of a failure is read from what `ssh` says. Where `sha256sum` is missing, POSIX
   `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
   out for an older one. `ZOOKEEPR_SSH_CONFIG=<file>` makes `ssh` use that config instead of the user's, for tests and trials.
+- **While a server is away** (agent, slice F):
+  - *One text and one button over the terminal*, with the next sensible step; the panel says "Not connected" and has a button
+    only where no banner tells why. An attempt of the app's own that needs an answer says "*name* needs you to sign in.", not
+    that a sign-in failed: nobody tried one.
+  - *The last reason stays until the server is connected.* The app's own attempts change neither the text nor the rail, or both
+    would flicker every few seconds; only an attempt the user started shows that it runs.
+  - *After 10 min it is tried every 5 min* instead of every 30 s, since each attempt is a new `ssh`. When the window gets the
+    focus or another environment is selected, a server that would wait longer than 5 s is tried at once and the waits start
+    again: that covers a PC that slept and a laptop without its network, without listening to the system for either. Measured
+    on Linux (release build, one server away, no window focus): at most 70 ms of CPU in 2 min for the app and its `ssh` while it
+    is tried every 30 s, then 10 to 30 ms for each attempt, and not one wake-up between two of them.
+  - *Nothing waits for a server*: not the start, not the questions about setting up agents or updating them, and not
+    "Quit and stop all terminals", where one that does not answer within 5 s keeps the app open and is named.
+  - *A server that is away is not counted* in the tray and the closing dialog, which says that what runs there goes on.
+  - *The offer after a logout warning* is one banner with "Keep them running". Where only an administrator may change it, it shows
+    the command, "Copy command" and "Try again", as the same request finishes the job.
+  - *The keys never go with a button that disappears.* A button that is gone after its click left the window without a focus, so no
+    shortcut worked until the next click; the terminal gets it now, in every environment.
 - **Files and links of a server** (agent, 2026-12-24, slice G):
   - Pasted or dropped files and a pasted picture are sent to the server over its connection, and their paths there are pasted
     as for a file dropped there. All of them or none: one that cannot go stops the paste, and the notice names it.

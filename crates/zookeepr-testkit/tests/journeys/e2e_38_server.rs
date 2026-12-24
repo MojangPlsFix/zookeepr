@@ -2,74 +2,15 @@
 //! server and the real core there. Everything goes through the window; the journey looks at the server's home only to see
 //! what is left at the end.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-use serde_json::{Value, json};
-use zookeepr_testkit::app_driver::AppDriver;
-use zookeepr_testkit::fake::FakeHarness;
+use serde_json::json;
 use zookeepr_testkit::sshd::HOST;
-use zookeepr_testkit::{Instance, Must as _, Sshd, bin_dir, skip_without, zk_journey};
+use zookeepr_testkit::{Must as _, Sshd, skip_without, zk_journey};
 
 use crate::app_steps::{connected, copy, shows};
 use crate::env_steps::{echo_product, live_shell, screen_has};
 use crate::git_steps::until;
 use crate::mouse_steps::{dialog, press};
-
-const SERVER: &str = "ssh:box";
-
-/// A repository with one commit in the server's home, and a `claude` there.
-fn furnish(sshd: &Sshd) -> PathBuf {
-    let home = sshd.home();
-    let repo = home.join("work");
-    std::fs::create_dir_all(&repo).must("create the repository");
-    let identity = ["-c", "user.name=zk", "-c", "user.email=zk@example.invalid"];
-    for args in [
-        &["init", "-q", "-b", "main"][..],
-        &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "work"]].concat(),
-    ] {
-        let status = Command::new("git")
-            .args(args)
-            .current_dir(&repo)
-            .status()
-            .must("run git");
-        assert!(status.success(), "git {args:?}: {status}");
-    }
-    // Beside the home, as an isolated core runs nothing out of the user's.
-    let tools = home.with_file_name("tools");
-    let fake = FakeHarness::install_at(&tools, &bin_dir().join("zk-fake-harness"), &["claude"]);
-    fake.plan("[default]\nscript = \"wait.zkfake\"\n");
-    fake.script("wait.zkfake", "emit 7501 state=idle app=claude-code\nwait ctl\n");
-    // Bash's and zsh's: the core runs the login shell of whoever runs the test.
-    for profile in [".bash_profile", ".zprofile"] {
-        std::fs::write(home.join(profile), format!("PATH={}/fakebin:$PATH\n", tools.display()))
-            .must("write the login's PATH");
-    }
-    home
-}
-
-/// The app of `inst`, whose `ssh` knows the server and whose bundle holds the core under test.
-fn launch(inst: &Instance, sshd: &Sshd) -> AppDriver {
-    let bundle = inst.path("install/linux");
-    if !bundle.exists() {
-        std::fs::create_dir_all(&bundle).must("create the bundle's folder");
-        std::fs::copy(bin_dir().join("zookeepr"), bundle.join("zookeepr")).must("bundle the core");
-    }
-    let path = format!("{}:/usr/bin:/bin", sshd.client_dir().display());
-    AppDriver::launch_env(inst, &[], &[("PATH".to_owned(), path)])
-}
-
-fn tabs(state: &Value) -> Vec<String> {
-    let strip = state["facts"]["strip"].as_array().must("the strip").iter();
-    strip.filter_map(|id| id.as_str().map(str::to_owned)).collect()
-}
-
-/// The programs that run from below `dir`.
-fn running_from(dir: &Path) -> Vec<PathBuf> {
-    let processes = std::fs::read_dir("/proc").must("the processes").flatten();
-    let programs = processes.filter_map(|p| std::fs::read_link(p.path().join("exe")).ok());
-    programs.filter(|program| program.starts_with(dir)).collect()
-}
+use crate::server_steps::{SERVER, agent_tab, furnish, launch, running_from, tabs};
 
 zk_journey! {
     id = "E2E-38", milestone = "M5", platforms = "linux", tier = "fast",
@@ -78,7 +19,7 @@ zk_journey! {
             Ok(sshd) => sshd,
             Err(why) => return skip_without("sshd", &why),
         };
-        let home = furnish(&sshd);
+        let home = furnish(&sshd).0;
         let inst = j.instance(|b| b);
         let mut app = launch(&inst, &sshd);
         connected(&mut app);
@@ -102,19 +43,18 @@ zk_journey! {
             app.wait(json!({"path": "$.palette.path", "eq": "Add project ›"}));
             app.type_text("~/work");
             app.keys("enter");
+            let state = until(&mut app, "the worktree", |state| {
+                (state["worktrees"].as_array()?.len() == 1).then(|| state.clone())
+            });
+            assert!(state["selected_worktree"].is_string(), "{state:#}");
             // Without a click in between: the button that had the focus went with the first project (AC-KEY-17).
             let shell = live_shell(&mut app);
             app.type_text("pwd\n");
             let work = home.join("work").display().to_string();
             until(&mut app, "the server's folder", |state| screen_has(state, &work).then_some(()));
             echo_product(&mut app, 6, 7);
-            app.action("tab.new_claude");
-            let state = until(&mut app, "the agent's tab", |state| {
-                let tabs = tabs(state);
-                let active = state["active_tab"].as_str()?;
-                (tabs.len() == 2 && active != shell && !active.starts_with("pending:")).then(|| state.clone())
-            });
-            (shell, state["active_tab"].as_str().must("the agent").to_owned())
+            let agent = agent_tab(&mut app, &shell);
+            (shell, agent)
         });
         j.step("the window closed and opened again shows both, still running", &["AC-SSH-47"], || {
             app.window_close();

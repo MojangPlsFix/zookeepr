@@ -74,6 +74,13 @@ impl RootView {
             cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
                 this.follow_cover(window, cx)
             }),
+            // A focused button that goes with what it did (the panel's `Connect`, `Add project…`) would take the keys
+            // with it.
+            cx.on_focus_lost(window, |this, window, cx| {
+                if !this.covered() {
+                    this.focus_terminal(window, cx);
+                }
+            }),
         ];
         if let Some(s) = &self.session {
             subs.push(
@@ -90,6 +97,9 @@ impl RootView {
                 // The focus trace `just perf-budget` reads: the unfocused-window idle rows (AC-BUD-03) hold only
                 // while the last record says `active=false`.
                 tracing::info!(target: "zookeepr::perf", active = window.is_window_active(), "window activation");
+                if window.is_window_active() {
+                    this.hurry_servers(cx);
+                }
                 this.push_views(window, cx)
             }));
             // Minimized or hidden: the working glyph stops turning (AC-PERF-02).

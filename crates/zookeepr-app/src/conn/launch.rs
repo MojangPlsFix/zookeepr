@@ -110,6 +110,11 @@ impl Launch {
         matches!(self.deploy, Some(Before::Server(_)))
     }
 
+    /// Whether its `ssh` may ask the user, who started it then.
+    pub(super) fn asks(&self) -> bool {
+        matches!(&self.deploy, Some(Before::Server(ssh)) if ssh.asking)
+    }
+
     /// `<zookeepr> core connect` for the native environment.
     pub fn native(zookeepr: PathBuf) -> Launch {
         Launch {
@@ -387,7 +392,8 @@ mod tests {
         );
         let launch = Launch::ssh(&server, plain);
         assert_eq!(launch.label, "ssh:build");
-        assert!(launch.times_itself() && launch.distro_running().is_none());
+        assert!(launch.times_itself() && launch.distro_running().is_none() && !launch.asks());
+        assert!(Launch::ssh(&server, ssh).asks() && !Launch::native("/z".into()).asks());
         let distro = Launch::wsl(Deploy::wsl("Ubuntu", bundle, None));
         assert!(!distro.times_itself() && !Launch::native("/z".into()).times_itself());
     }

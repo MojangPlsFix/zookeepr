@@ -544,7 +544,7 @@ impl RootView {
     /// The banner shown now, if any.
     pub fn banner(&self, cx: &Context<Self>) -> Option<Banner> {
         let s = self.session.as_ref()?;
-        s.env().state.banner(self.now_ms(cx), &s.env().spec.name)
+        s.env().banner(self.now_ms(cx))
     }
 
     /// The visible tab.

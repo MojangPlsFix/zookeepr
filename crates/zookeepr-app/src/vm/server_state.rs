@@ -1,0 +1,451 @@
+//! What the window says about a server that is not connected, or whose programs do not outlive the connection: the banner
+//! over the terminal with its next step, the panel's line and the rail's note (AC-SSH-48, AC-SSH-54, AC-SSH-55). Pure.
+//!
+//! The dialog that adds a server says more about a first connection (`vm/server_words.rs`). Here the server was reached
+//! before, and usually nobody asked: most attempts are the app's own.
+
+use zookeepr_proto::linger::{LingerResult, LingerState};
+
+use super::conn_state::Phase;
+use super::env_chooser::{self, CONNECT, NOTICE_STARTING, NOTICE_STOPPED, Notice};
+use super::rail::EnvState;
+use super::server::{End, Server};
+use super::server_words;
+
+/// `copy.server_connecting`.
+const CONNECTING: &str = "Connecting to {name}";
+/// `copy.server_installing`: in the panel, which has the server's name above.
+const INSTALLING: &str = "Installing zookeepr, {percent} %";
+/// `copy.server_away`: no answer, no address, nobody listens; then a connection that ended.
+const AWAY: &str = "{name} does not answer. zookeepr keeps trying.";
+const NOT_FOUND: &str = "{name} was not found on the network. zookeepr keeps trying.";
+const CLOSED: &str = "{name} takes no SSH connections now. zookeepr keeps trying.";
+const LOST: &str = "The connection to {name} is lost. zookeepr connects again.";
+/// `copy.server_waits`: an attempt of the app's own needed an answer.
+const SIGN_IN: &str = "{name} needs you to sign in.";
+const UNKNOWN: &str = "This computer does not know {name} yet. Connect and compare its fingerprint.";
+/// `copy.server_changed`.
+const CHANGED: &str = "The identity of {name} has changed, so zookeepr does not connect.";
+/// `copy.server_return`: the note of a server that is away.
+const RETURN: &str = "After a restart of the server its agents come back once zookeepr is connected.";
+/// `copy.server_logout`: a server that ends programs at logout; while that is changed; and what the change can come to.
+const ENDS: &str = "Programs on {name} end when you disconnect.";
+const CHANGING: &str = "Changing {name} so that its programs keep running…";
+const NOT_ALLOWED: &str = "On {name} only an administrator may change this. Run {command} there once, then try again.";
+const CANNOT: &str = "Programs on {name} end when you disconnect. zookeepr cannot change that there.";
+const LATER: &str =
+    "What is open on {name} now still ends when you disconnect. What you start from now on keeps running.";
+/// `copy.server_actions`.
+const TRY_NOW: &str = "Try now";
+const TRY_AGAIN: &str = "Try again";
+const REMOVE: &str = "Remove server";
+const KEEP: &str = "Keep them running";
+const COPY: &str = "Copy command";
+const DETAILS: &str = "Show details";
+
+/// What a button of the banner does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Connect now, and let `ssh` ask.
+    Connect,
+    /// The dialog about the server's changed identity.
+    Details,
+    /// Ask to remove the server.
+    Remove,
+    /// `core.linger`.
+    KeepRunning,
+    Copy(String),
+}
+
+/// The banner of a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerBanner {
+    /// The `ui_id` key: `term.banner:<key>`.
+    pub key: &'static str,
+    pub text: String,
+    pub actions: Vec<(&'static str, Act)>,
+}
+
+/// What came of asking a server to keep the user's programs after a logout.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Linger {
+    /// Not asked, or without an answer.
+    #[default]
+    Untold,
+    Asked,
+    Told(LingerResult),
+}
+
+/// A server's connection.
+#[derive(Clone, Copy, Debug)]
+pub struct Link<'a> {
+    pub server: &'a Server,
+    pub phase: Phase,
+    /// Why it was last not connected, since then not connected again.
+    pub reason: Option<&'a End>,
+    /// The user started the last attempt.
+    pub asked: bool,
+    /// That attempt still runs.
+    pub asking: bool,
+    pub installing: Option<u8>,
+}
+
+/// The rail's state of a server; `linked`: the app connects it.
+pub fn rail_state(link: &Link<'_>, linked: bool) -> EnvState {
+    match (link.phase, link.reason) {
+        (Phase::Connected, _) => EnvState::Connected,
+        _ if !linked => EnvState::Stopped,
+        (_, Some(end)) if !link.asking => {
+            if end.retries() {
+                EnvState::Away
+            } else {
+                EnvState::Stopped
+            }
+        }
+        (phase, _) => env_chooser::env_state(phase, linked),
+    }
+}
+
+fn named(text: &str, server: &Server) -> String {
+    text.replace("{name}", server.name())
+}
+
+/// The banner of a server that is not connected; `None` before its first attempt ended, which the panel tells.
+pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
+    let Link { server, asked, .. } = *link;
+    let end = link.reason.filter(|_| link.phase != Phase::Connected)?;
+    if link.asking || link.installing.is_some() {
+        return Some(ServerBanner {
+            key: "server_connecting",
+            text: connecting(server.name(), link.installing),
+            actions: Vec::new(),
+        });
+    }
+    let own = |text| (named(text, server), CONNECT);
+    let (key, (text, label)) = match end {
+        End::Lost => ("server_lost", (named(LOST, server), TRY_NOW)),
+        End::Unreachable(words) => {
+            let text = if words.contains("resolve hostname") {
+                NOT_FOUND
+            } else if words.contains("Connection refused") {
+                CLOSED
+            } else {
+                AWAY
+            };
+            ("server_away", (named(text, server), TRY_NOW))
+        }
+        End::SignIn if !asked => ("server_sign_in", own(SIGN_IN)),
+        End::UnknownHost if !asked => ("server_unknown", own(UNKNOWN)),
+        End::ChangedHost(_) => {
+            return Some(ServerBanner {
+                key: "server_changed",
+                text: named(CHANGED, server),
+                actions: vec![(DETAILS, Act::Details), (TRY_AGAIN, Act::Connect)],
+            });
+        }
+        End::Unsupported(_) => {
+            return Some(ServerBanner {
+                key: "server_unsupported",
+                text: server_words::failure(server, end),
+                actions: vec![(REMOVE, Act::Remove)],
+            });
+        }
+        End::SignIn => ("server_sign_in", failed(server, end)),
+        End::UnknownHost => ("server_unknown", failed(server, end)),
+        End::Ssh(_) => ("server_ssh", failed(server, end)),
+        End::NotInstalled(_) => ("server_not_installed", failed(server, end)),
+        End::NewerCore => ("server_newer", failed(server, end)),
+    };
+    Some(ServerBanner {
+        key,
+        text,
+        actions: vec![(label, Act::Connect)],
+    })
+}
+
+/// `copy.server_connecting`, or how much of the program is there.
+fn connecting(name: &str, installing: Option<u8>) -> String {
+    match installing {
+        None => CONNECTING.replace("{name}", name),
+        Some(_) => server_words::progress(name, installing),
+    }
+}
+
+fn failed(server: &Server, end: &End) -> (String, &'static str) {
+    (server_words::failure(server, end), TRY_AGAIN)
+}
+
+/// The banner of a connected server that ends the user's programs when he disconnects; `offered`: its core can change that.
+pub fn logout_banner(server: &Server, offered: bool, linger: &Linger) -> ServerBanner {
+    let keep = |label| (label, Act::KeepRunning);
+    let (text, actions) = match linger {
+        Linger::Untold => (ENDS.to_owned(), offered.then(|| keep(KEEP)).into_iter().collect()),
+        Linger::Asked => (CHANGING.to_owned(), Vec::new()),
+        Linger::Told(LingerResult { state, command }) => match (state, command) {
+            (LingerState::NotAllowed, Some(command)) => {
+                let command = super::status::sanitize_msg(command);
+                (
+                    NOT_ALLOWED.replace("{command}", &command),
+                    vec![(COPY, Act::Copy(command)), keep(TRY_AGAIN)],
+                )
+            }
+            (LingerState::NotAllowed | LingerState::NoLoginctl, _) => (CANNOT.to_owned(), Vec::new()),
+            (LingerState::Kept | LingerState::NextStart | LingerState::Unknown, _) => {
+                (LATER.to_owned(), vec![keep(TRY_AGAIN)])
+            }
+        },
+    };
+    ServerBanner {
+        key: "server_logout",
+        text: named(&text, server),
+        actions,
+    }
+}
+
+/// The panel's line of a server in rail state `state`; `told`: the banner says why, and has the button.
+pub fn panel_notice(name: &str, state: EnvState, installing: Option<u8>, told: bool) -> Option<Notice> {
+    let (kind, text, action) = match state {
+        EnvState::Connected => return None,
+        EnvState::Starting => {
+            let text = match installing {
+                None => connecting(name, None),
+                Some(percent) => INSTALLING.replace("{percent}", &percent.to_string()),
+            };
+            (NOTICE_STARTING, text, None)
+        }
+        EnvState::Away | EnvState::Stopped => {
+            let connect = (!told).then(|| CONNECT.to_owned());
+            (NOTICE_STOPPED, "Not connected".to_owned(), connect)
+        }
+    };
+    Some(Notice { kind, text, action })
+}
+
+/// The rail's note of a connected server whose programs end with the connection.
+pub fn ends(server: &Server) -> String {
+    named(ENDS, server)
+}
+
+/// The rail's note of a server that is away: what `ssh` said, and what becomes of its agents.
+pub fn note(link: &Link<'_>) -> Option<String> {
+    let end = link
+        .reason
+        .filter(|end| link.phase != Phase::Connected && end.retries())?;
+    Some(match end {
+        End::Unreachable(words) if !words.is_empty() => format!("{words}\n{RETURN}"),
+        _ => RETURN.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use zookeepr_proto::model::ServerKey;
+
+    use super::*;
+    use crate::vm::server::Destination;
+
+    fn server() -> Server {
+        Server {
+            key: ServerKey::new("build").unwrap(),
+            destination: Destination::new("dev@build.example").unwrap(),
+            name: Some("Build box".into()),
+        }
+    }
+
+    fn link<'a>(server: &'a Server, reason: Option<&'a End>, asked: bool) -> Link<'a> {
+        Link {
+            server,
+            phase: Phase::Disconnected { since: 0 },
+            reason,
+            asked,
+            asking: false,
+            installing: None,
+        }
+    }
+
+    fn every_end() -> [End; 11] {
+        [
+            End::SignIn,
+            End::UnknownHost,
+            End::ChangedHost(Default::default()),
+            End::Unreachable("connect to host h port 22: Connection timed out".into()),
+            End::Unreachable("Could not resolve hostname h: Name or service not known".into()),
+            End::Unreachable("connect to host h port 22: Connection refused".into()),
+            End::Ssh("This computer has no ssh. Install the OpenSSH client.".into()),
+            End::Unsupported("Linux aarch64".into()),
+            End::NotInstalled("The server runs no programs from /h.".into()),
+            End::NewerCore,
+            End::Lost,
+        ]
+    }
+
+    /// AC-SSH-48: each reason has its own words with the server's name, and at least one button.
+    #[test]
+    fn every_reason_has_its_text_and_one_next_step() {
+        let server = server();
+        for asked in [false, true] {
+            let mut texts = Vec::new();
+            for end in every_end() {
+                let banner = banner(&link(&server, Some(&end), asked)).expect("a banner");
+                assert!(!banner.actions.is_empty(), "{end:?}");
+                assert!(!banner.text.contains('{'), "{}", banner.text);
+                // The words of this computer's `ssh` are about no server.
+                assert!(
+                    banner.text.contains("Build box") || matches!(end, End::Ssh(_)),
+                    "{}",
+                    banner.text
+                );
+                // What the app tries again by itself says so, and the other way round.
+                let says = banner.text.contains("keeps trying") || banner.text.contains("connects again");
+                assert_eq!(says, end.retries(), "{}", banner.text);
+                texts.push(banner.text);
+            }
+            texts.sort();
+            texts.dedup();
+            assert_eq!(texts.len(), every_end().len());
+        }
+    }
+
+    #[test]
+    fn an_attempt_of_the_apps_own_asks_for_a_click_and_the_users_says_what_went_wrong() {
+        let server = server();
+        let text = |end: &End, asked| {
+            let banner = banner(&link(&server, Some(end), asked)).expect("a banner");
+            (banner.text, banner.actions[0].clone())
+        };
+        assert_eq!(
+            text(&End::SignIn, false),
+            ("Build box needs you to sign in.".into(), ("Connect", Act::Connect))
+        );
+        let (refused, action) = text(&End::SignIn, true);
+        assert!(refused.contains("did not accept"), "{refused}");
+        assert_eq!(action, ("Try again", Act::Connect));
+        assert!(text(&End::UnknownHost, false).0.contains("compare its fingerprint"));
+        assert!(text(&End::UnknownHost, true).0.contains("was not confirmed"));
+        assert_eq!(
+            text(&End::Unsupported("Linux aarch64".into()), false).1,
+            ("Remove server", Act::Remove)
+        );
+    }
+
+    #[test]
+    fn a_running_attempt_of_the_user_takes_the_place_of_the_reason() {
+        let (server, end) = (server(), End::SignIn);
+        let mut asking = link(&server, Some(&end), true);
+        asking.asking = true;
+        let shown = banner(&asking).expect("a banner");
+        assert_eq!(
+            (shown.text.as_str(), shown.actions.len()),
+            ("Connecting to Build box", 0)
+        );
+        asking.installing = Some(40);
+        assert!(banner(&asking).expect("a banner").text.contains("40 %"));
+        // Before the first attempt ended the panel tells it, and a connected server has none.
+        assert_eq!(banner(&link(&server, None, false)), None);
+        asking.phase = Phase::Connected;
+        assert_eq!(banner(&asking), None);
+    }
+
+    #[test]
+    fn a_server_that_is_away_is_none_that_starts() {
+        let server = server();
+        let state = |end: Option<&End>, asking, linked| {
+            let mut link = link(&server, end, asking);
+            link.asking = asking;
+            rail_state(&link, linked)
+        };
+        assert_eq!(state(None, false, true), EnvState::Starting);
+        assert_eq!(state(Some(&End::Lost), false, true), EnvState::Away);
+        assert_eq!(state(Some(&End::SignIn), false, true), EnvState::Stopped);
+        assert_eq!(state(Some(&End::Lost), true, true), EnvState::Starting);
+        assert_eq!(state(Some(&End::Lost), false, false), EnvState::Stopped);
+        let mut connected = link(&server, None, false);
+        connected.phase = Phase::Connected;
+        assert_eq!(rail_state(&connected, true), EnvState::Connected);
+    }
+
+    #[test]
+    fn the_panel_has_the_button_only_where_no_banner_has_it() {
+        let action = |state, told| panel_notice("box", state, None, told).map(|n| (n.text, n.action));
+        assert_eq!(
+            action(EnvState::Stopped, false),
+            Some(("Not connected".into(), Some("Connect".into())))
+        );
+        for state in [EnvState::Stopped, EnvState::Away] {
+            assert_eq!(action(state, true), Some(("Not connected".into(), None)));
+        }
+        assert_eq!(
+            action(EnvState::Starting, false),
+            Some(("Connecting to box".into(), None))
+        );
+        assert_eq!(action(EnvState::Connected, false), None);
+        let installing = panel_notice("box", EnvState::Starting, Some(7), false).expect("a line");
+        assert_eq!(installing.text, "Installing zookeepr, 7 %");
+    }
+
+    /// AC-SSH-54: what becomes of the agents is told while nobody can see them.
+    #[test]
+    fn the_note_of_a_server_that_is_away_speaks_of_its_agents() {
+        let server = server();
+        let told = |end: &End| note(&link(&server, Some(end), false));
+        assert_eq!(
+            told(&End::Unreachable("No route to host".into())).as_deref(),
+            Some("No route to host\nAfter a restart of the server its agents come back once zookeepr is connected.")
+        );
+        assert!(told(&End::Lost).is_some_and(|note| !note.contains('\n')));
+        assert!(told(&End::Unreachable(String::new())).is_some_and(|note| !note.contains('\n')));
+        assert_eq!(told(&End::SignIn), None);
+    }
+
+    #[test]
+    fn copy_matches_the_spec() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+        let spec: toml::Table = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let list = |ours: &[&str]| toml::Value::from(ours.to_vec());
+        for (key, ours) in [
+            ("server_connecting", toml::Value::from(CONNECTING)),
+            ("server_installing", toml::Value::from(INSTALLING)),
+            ("server_away", list(&[AWAY, NOT_FOUND, CLOSED, LOST])),
+            ("server_waits", list(&[SIGN_IN, UNKNOWN])),
+            ("server_changed", toml::Value::from(CHANGED)),
+            ("server_return", toml::Value::from(RETURN)),
+            ("server_logout", list(&[ENDS, CHANGING, NOT_ALLOWED, CANNOT, LATER])),
+            (
+                "server_actions",
+                list(&[TRY_NOW, TRY_AGAIN, REMOVE, KEEP, COPY, DETAILS]),
+            ),
+        ] {
+            assert_eq!(spec["copy"][key], ours, "copy.{key}");
+        }
+    }
+
+    /// AC-SSH-55: what each answer of `core.linger` leaves to do.
+    #[test]
+    fn each_answer_about_logout_has_its_next_step() {
+        let server = server();
+        let told = |state, command: Option<&str>| {
+            let result = LingerResult {
+                state,
+                command: command.map(str::to_owned),
+            };
+            let banner = logout_banner(&server, true, &Linger::Told(result));
+            let labels: Vec<_> = banner.actions.iter().map(|(label, _)| *label).collect();
+            (banner, labels)
+        };
+        let (banner, labels) = told(LingerState::NotAllowed, Some("sudo loginctl enable-linger dev\n"));
+        assert!(
+            banner.text.contains("Run sudo loginctl enable-linger dev there once"),
+            "{}",
+            banner.text
+        );
+        assert_eq!(labels, [COPY, TRY_AGAIN]);
+        assert_eq!(banner.actions[0].1, Act::Copy("sudo loginctl enable-linger dev".into()));
+        assert_eq!(told(LingerState::NoLoginctl, None).1, [""; 0]);
+        for state in [LingerState::NextStart, LingerState::Unknown] {
+            let (banner, labels) = told(state, None);
+            assert!(banner.text.contains("still ends"), "{}", banner.text);
+            assert_eq!(labels, [TRY_AGAIN]);
+        }
+        assert!(logout_banner(&server, false, &Linger::Untold).actions.is_empty());
+    }
+}

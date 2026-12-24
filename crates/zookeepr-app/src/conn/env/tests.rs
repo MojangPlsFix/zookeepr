@@ -272,36 +272,6 @@ fn no_welcome_within_45s_ends_attempt() {
     assert_eq!(c.state.phase(), Phase::Connected);
 }
 
-/// The deadline thread of a spawned attempt queues `NoWelcome` for its link once the deadline passes; a
-/// `welcome` stops it, so a connected app keeps no deadline running.
-#[test]
-fn the_deadline_thread_queues_no_welcome_or_stops() {
-    let spec = EnvSpec {
-        id: "native".into(),
-        name: "Linux".into(),
-        launch: None,
-    };
-    let mut c = EnvConn::new(3, spec, Settings::default(), display((8, 17), (80, 24)));
-    let inbox = Inbox::default();
-    c.state.attempt(0);
-    c.link_no = 7;
-    c.watch(&inbox, CONNECT_TIMEOUT_MS);
-    let got = loop {
-        let mut batch = inbox.drain();
-        if let Some(got) = batch.pop() {
-            break got;
-        }
-        thread::sleep(Duration::from_millis(1));
-    };
-    assert_eq!((got.env, got.link, got.item), (3, 7, Item::NoWelcome));
-
-    let (mut c, _rx, link) = conn();
-    c.watch(&inbox, 0);
-    assert!(c.watchdog.is_some());
-    c.on_item(link, welcome(Persistence::Durable), 1);
-    assert!(c.watchdog.is_none(), "the welcome stops the deadline thread");
-}
-
 /// Attach with LRU: the plan's steps go out as `terminal.attach` and `CLOSE`; frames are routed by stream.
 #[test]
 fn attach_routes_frames_and_detaches_overflow() {

@@ -5,6 +5,7 @@ use zookeepr_proto::worktree::{BranchInfo, WORKTREE_BRANCHES, WORKTREE_REMOVE, W
 
 use super::tests::{conn, last_request, live, ok, sent, welcome};
 use super::*;
+use crate::conn::Inbox;
 use crate::vm::conn_state::Banner;
 use crate::vm::remove::NoticeKind;
 use zookeepr_proto::handshake::Persistence;
@@ -247,7 +248,7 @@ fn changed_settings_are_pushed_to_a_live_core() {
 #[test]
 fn every_link_gets_the_next_number() {
     let (mut c, _rx, first) = conn();
-    let (tx, _second_rx) = mpsc::channel();
+    let (tx, _second_rx) = std::sync::mpsc::channel();
     let second = c.adopt(Wire::new(tx), 1);
     assert_eq!((first, second), (1, 2));
     assert_eq!(c.bridge_pid(), None, "an adopted wire has no bridge");

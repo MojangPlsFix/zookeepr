@@ -348,8 +348,10 @@ fn body_for(env: &EnvInfo) -> Body {
     let server = env.label.strip_prefix(SERVER_LABEL);
     match (env.state, server) {
         (EnvState::Connected, _) => Body::Loading,
-        (EnvState::Stopped, Some(name)) => Body::Stopped(format!("Connect to {name} to set up its agents")),
-        (EnvState::Stopped, None) => Body::Stopped(start_line(&env.id)),
+        (EnvState::Stopped | EnvState::Away, Some(name)) => {
+            Body::Stopped(format!("Connect to {name} to set up its agents"))
+        }
+        (EnvState::Stopped | EnvState::Away, None) => Body::Stopped(start_line(&env.id)),
         (EnvState::Starting, name) => Body::Starting(starting_line(&env.id, name.unwrap_or_default())),
     }
 }

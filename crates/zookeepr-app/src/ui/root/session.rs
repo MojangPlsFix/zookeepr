@@ -571,11 +571,7 @@ impl RootView {
         let Some(s) = self.session.as_ref() else { return };
         let state = |id: &str| {
             let i = s.envs.iter().position(|e| e.spec.id == id)?;
-            let (conn, linked) = (&s.envs[i].state, s.linked[i]);
-            Some(match conn.end() {
-                Some(end) => env_chooser::server_state(conn.phase(), linked, !end.retries()),
-                None => env_chooser::env_state(conn.phase(), linked),
-            })
+            Some(s.envs[i].rail_state(s.linked[i]))
         };
         let config = cx.try_global::<AppConfig>();
         let input = RailInput {
@@ -610,7 +606,7 @@ impl RootView {
             notes: s
                 .envs
                 .iter()
-                .filter_map(|e| Some((e.spec.id.clone(), e.state.note(now, &e.spec.name)?)))
+                .filter_map(|e| Some((e.spec.id.clone(), e.note(now)?)))
                 .collect(),
             blocked: self.blocked_per_env(),
             done: self.done_per_env(),

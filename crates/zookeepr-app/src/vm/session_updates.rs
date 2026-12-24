@@ -9,6 +9,7 @@ use crate::vm::conn_state::RESTART_CORE;
 use crate::vm::harness_versions::titles;
 use crate::vm::rail::EnvState;
 use crate::vm::remove::sentence;
+use crate::vm::trust::is_server;
 
 /// `copy.update_first_title`, `copy.update_first_body` and `copy.update_first_answers`.
 pub const TITLE: &str = "Update agents before they resume?";
@@ -247,16 +248,20 @@ fn line(one: &SessionUpdate, env: Option<&str>) -> String {
 }
 
 /// Whether the question waits for a version one of `envs` still reads, so that one question names them all: a core tells
-/// each within the 10 s its `--version` has.
+/// each within the 10 s its `--version` has. A server is not waited for.
 pub fn checking(envs: &[Env<'_>]) -> bool {
-    let mut served = envs.iter().filter(|env| env.state == EnvState::Connected);
+    let mut served = envs
+        .iter()
+        .filter(|env| env.state == EnvState::Connected && !is_server(env.id));
     served.any(|env| env.sessions.checks())
 }
 
 /// When the question, due since `since`, may be asked at `now`: `None` now, else at the time given. An environment that
-/// is starting may have something to ask too.
+/// is starting may have something to ask too; a server that is being connected is asked about when it comes.
 pub fn asked_at(envs: &[Env<'_>], since: u64, now: u64) -> Option<u64> {
-    let starting = envs.iter().any(|env| env.state == EnvState::Starting);
+    let starting = envs
+        .iter()
+        .any(|env| env.state == EnvState::Starting && !is_server(env.id));
     Some(since.saturating_add(WAIT_MS)).filter(|&at| starting && now < at)
 }
 

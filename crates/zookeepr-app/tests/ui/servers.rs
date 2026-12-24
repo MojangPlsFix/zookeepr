@@ -11,6 +11,7 @@ use gpui::Entity;
 use serde_json::json;
 use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
+use zookeepr_app::vm::conn_state::Banner;
 use zookeepr_app::vm::rail::EnvState;
 use zookeepr_app::vm::server::End;
 use zookeepr_proto::msg::{DaemonMsg, Settings};
@@ -24,11 +25,11 @@ const PICTURES: &str = "ZK_SERVER_PICTURES";
 /// One attempt to connect: the address and whether `ssh` may ask.
 type Attempts = Rc<RefCell<Vec<(String, bool)>>>;
 
-struct App {
-    d: Driver,
+pub(crate) struct App {
+    pub(crate) d: Driver,
     root: Entity<RootView>,
     file: MemConfig,
-    attempts: Attempts,
+    pub(crate) attempts: Attempts,
     _home: Home,
 }
 
@@ -68,7 +69,7 @@ fn zookeepr(dir: &Path) -> Launch {
 }
 
 impl App {
-    fn start(text: &str) -> App {
+    pub(crate) fn start(text: &str) -> App {
         let file = MemConfig::new(text);
         let mut app_config = config(&file, Vec::new());
         let attempts = Attempts::default();
@@ -117,18 +118,23 @@ impl App {
         self.d.capture();
     }
 
-    fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
+    pub(crate) fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
         let root = self.root.clone();
         self.d.cx.update(|cx| f(root.read(cx), cx))
     }
 
-    fn rail(&mut self) -> Vec<(String, EnvState)> {
+    pub(crate) fn rail(&mut self) -> Vec<(String, EnvState)> {
         self.read(|root, cx| root.rail_envs(cx).into_iter().map(|e| (e.id, e.state)).collect())
     }
 
     fn selected(&mut self) -> String {
         self.read(|root, _| root.selected_env().map(str::to_owned))
             .expect("an environment")
+    }
+
+    pub(crate) fn shown_banner(&mut self) -> Option<Banner> {
+        let root = self.root.clone();
+        self.d.cx.update(|cx| root.update(cx, |root, cx| root.banner(cx)))
     }
 
     /// What the open dialog says: its error, else its line.
@@ -143,18 +149,18 @@ impl App {
     }
 
     /// The link of environment `env` brings `item`.
-    fn deliver(&mut self, env: usize, item: Item) {
+    pub(crate) fn deliver(&mut self, env: usize, item: Item) {
         let root = self.root.clone();
         self.d.cx.update(|cx| root.read(cx).deliver(env, item));
         self.d.capture();
     }
 
-    fn fail(&mut self, env: usize, end: End) {
+    pub(crate) fn fail(&mut self, env: usize, end: End) {
         self.deliver(env, Item::Why(end));
         self.deliver(env, Item::Ended("it ended".into()));
     }
 
-    fn welcome(&mut self, env: usize, uid: u32) {
+    pub(crate) fn welcome(&mut self, env: usize, uid: u32) {
         let welcome = json!({
             "proto": 2, "build": "0.1.0+00000000", "pid": 7, "started_ms": 0, "ghostty": "x", "safe_mode": false,
             "live_terminals": 0, "persistence": "durable",
@@ -164,7 +170,7 @@ impl App {
         self.deliver(env, Item::Msg(DaemonMsg::Welcome(welcome)));
     }
 
-    fn run(&mut self, action: &str) -> bool {
+    pub(crate) fn run(&mut self, action: &str) -> bool {
         let root = self.root.clone();
         let ran = self.d.cx.update_window(self.d.window, |_, window, cx| {
             root.update(cx, |r, cx| r.run_action(action, window, cx))
@@ -173,7 +179,7 @@ impl App {
         ran.expect("the window")
     }
 
-    fn picture(&mut self, name: &str) {
+    pub(crate) fn picture(&mut self, name: &str) {
         if let Some(dir) = std::env::var_os(PICTURES) {
             let dir = std::path::Path::new(&dir).join(name);
             std::fs::create_dir_all(&dir).expect("the folder");

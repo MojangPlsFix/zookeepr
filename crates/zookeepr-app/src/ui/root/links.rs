@@ -3,12 +3,15 @@
 
 use std::time::Duration;
 
-use gpui::Context;
+use gpui::{ClipboardItem, Context, Window};
 
 use super::RootView;
+use crate::conn::{Before, Launch};
 use crate::ui::press::released;
 use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser;
+use crate::vm::server_state::Act;
+use crate::vm::settings::ServerAct;
 
 impl RootView {
     /// One `core connect` attempt for environment `env`; a failed spawn schedules the next.
@@ -30,7 +33,8 @@ impl RootView {
     /// reconnects at its backoff time.
     pub(super) fn after_loss(&mut self, env: usize, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
-        let Some(launch) = s.envs[env].spec.launch.clone().filter(|l| l.deploy.is_some()) else {
+        let distro = |l: &Launch| matches!(l.deploy, Some(Before::Distro(_)));
+        let Some(launch) = s.envs[env].spec.launch.clone().filter(distro) else {
             self.schedule_retry(env, cx);
             return;
         };
@@ -68,6 +72,42 @@ impl RootView {
             // The root may be gone; nothing is left to reconnect then.
             let _ = this.update(cx, |this, cx| this.spawn_link(env, cx));
         }));
+    }
+
+    /// The user is back (the window has the focus, or he selected another environment): servers that are away are tried
+    /// now, not when their long wait is over. A computer that slept or had no network finds them so.
+    pub(super) fn hurry_servers(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        let away: Vec<usize> = (0..s.envs.len())
+            .filter(|&env| s.retry[env].is_some() && s.envs[env].state.hurry(now))
+            .collect();
+        for env in away {
+            self.spawn_link(env, cx);
+        }
+    }
+
+    /// A button on the banner of the selected server.
+    pub(super) fn server_banner_act(&mut self, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected_env().map(str::to_owned) else {
+            return;
+        };
+        match act {
+            Act::Connect => self.server_act(&id, ServerAct::Connect, window, cx),
+            Act::Details => {
+                if let Some(env) = self.env_at(&id) {
+                    self.show_changed_host(env, cx);
+                }
+            }
+            Act::Remove => self.server_act(&id, ServerAct::Remove, window, cx),
+            Act::KeepRunning => {
+                if let Some(s) = self.session.as_mut() {
+                    s.envs[s.selected].keep_running();
+                }
+                cx.notify();
+            }
+            Act::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
+        }
     }
 
     /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens

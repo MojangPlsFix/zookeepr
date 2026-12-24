@@ -92,6 +92,8 @@ pub enum EnvState {
     Connected,
     Starting,
     Stopped,
+    /// A server that does not answer. The app tries again by itself, and nothing waits for it.
+    Away,
 }
 
 /// A registered distro as the app keeps it: its name, whether it is usable, and its registration GUID (which names
@@ -278,7 +280,7 @@ impl EnvButton {
     /// Icon ink (AC-RAIL-04/05, AC-STATE-06).
     pub fn tone(&self) -> Tone {
         match (self.state, self.selected) {
-            (EnvState::Stopped | EnvState::Starting, _) => Tone::Faint,
+            (EnvState::Stopped | EnvState::Starting | EnvState::Away, _) => Tone::Faint,
             (EnvState::Connected, true) => Tone::FgStrong,
             (EnvState::Connected, false) => Tone::Muted,
         }
@@ -736,13 +738,14 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
                 EnvState::Connected => "",
                 EnvState::Starting if server => " (connecting)",
                 EnvState::Stopped if server => " (not connected)",
+                EnvState::Away => " (does not answer)",
                 EnvState::Starting => " (starting)",
                 EnvState::Stopped => " (stopped)",
             };
             // A stopped or starting environment's cached agents are of unknown state (DECISIONS 2026-12-16).
             let count = |counts: &BTreeMap<String, u32>| match state {
                 EnvState::Connected => counts.get(&id).copied().unwrap_or(0),
-                EnvState::Starting | EnvState::Stopped => 0,
+                EnvState::Starting | EnvState::Stopped | EnvState::Away => 0,
             };
             let done = count(&input.done);
             let note = [done_text(done), input.notes.get(&id).cloned()]

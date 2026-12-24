@@ -11,6 +11,7 @@ use zookeepr_proto::skill::{SkillState, SkillStatus, SkillTarget};
 
 use crate::vm::close::{Action, Alternate, Dialog};
 use crate::vm::rail::EnvState;
+use crate::vm::trust::is_server;
 
 /// `copy.setup_title`, and `copy.setup_answers`.
 pub const TITLE: &str = "Set up your agents?";
@@ -180,13 +181,13 @@ pub fn offered(envs: &[Env<'_>]) -> Vec<Offered> {
         .collect()
 }
 
-/// How the app offers what [`offered`] lists. Nothing before the connected cores and `native` have told, unless one
-/// cannot: whether the user was ever asked is theirs to say.
+/// How the app offers what [`offered`] lists. Nothing before the connected cores and `native` have told, servers aside, unless
+/// one cannot: whether the user was ever asked is theirs to say.
 pub fn offer(envs: &[Env<'_>], native: &str) -> Option<Offer> {
     let waits = |env: &Env<'_>| match env.state {
-        EnvState::Connected => env.known == Known::Nothing,
+        EnvState::Connected => env.known == Known::Nothing && !is_server(&env.id),
         EnvState::Starting => env.id == native && env.known != Known::Failed,
-        EnvState::Stopped => false,
+        EnvState::Stopped | EnvState::Away => false,
     };
     let offered = offered(envs);
     if offered.is_empty() || envs.iter().any(waits) {
@@ -320,6 +321,7 @@ impl Run {
             let name = &env.name;
             match (env.state, env.known) {
                 (EnvState::Stopped, _) => run.skipped.add(place, format!("{name} (stopped)")),
+                (EnvState::Away, _) => run.skipped.add(place, format!("{name} (does not answer)")),
                 (EnvState::Starting, _) => run.skipped.add(place, format!("{name} (still starting)")),
                 (EnvState::Connected, Known::SkillOnly) => {
                     run.skipped.add(place, format!("{name} (older core, restart it first)"));
