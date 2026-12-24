@@ -13,6 +13,8 @@
 //! and resolves a chosen id against that snapshot; a [`StartPrompt`]
 //! does the same for the single `env.start` accept row. Nothing parses an environment id out of an item id.
 
+use zookeepr_proto::model::EnvId;
+
 use crate::vm::{
     conn_state::Phase,
     palette::{Palette, PaletteItem},
@@ -139,8 +141,25 @@ pub struct Notice {
     pub action: Option<String>,
 }
 
-/// `Arch is stopped` + `Start Arch`, or `Starting Arch`; nothing for a connected or native environment.
-pub fn notice(env_id: &str, state: EnvState) -> Option<Notice> {
+/// `copy.server_connect`.
+pub const CONNECT: &str = "Connect";
+
+/// A server's: `Not connected` + `Connect`, or `Connecting to Build box`. The action connects without another question.
+fn server_notice(name: &str, state: EnvState) -> Option<Notice> {
+    let (kind, text, action) = match state {
+        EnvState::Connected => return None,
+        EnvState::Stopped => (NOTICE_STOPPED, "Not connected".to_owned(), Some(CONNECT.to_owned())),
+        EnvState::Starting => (NOTICE_STARTING, format!("Connecting to {name}"), None),
+    };
+    Some(Notice { kind, text, action })
+}
+
+/// `Arch is stopped` + `Start Arch`, or `Starting Arch`; nothing for a connected or native environment. `name` is the
+/// environment's.
+pub fn notice(env_id: &str, name: &str, state: EnvState) -> Option<Notice> {
+    if matches!(env_id.parse(), Ok(EnvId::Ssh(_))) {
+        return server_notice(name, state);
+    }
     let name = wsl_id::distro_of(env_id)?;
     match state {
         EnvState::Connected => None,
@@ -222,6 +241,15 @@ pub fn env_state(phase: Phase, linked: bool) -> EnvState {
     }
 }
 
+/// [`env_state`] of a server; `waits`: its last connection ended for a reason only the user can change, so none comes
+/// about by itself.
+pub fn server_state(phase: Phase, linked: bool, waits: bool) -> EnvState {
+    if waits && phase != Phase::Connected {
+        return EnvState::Stopped;
+    }
+    env_state(phase, linked)
+}
+
 /// Something the app does to an environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvOp {
@@ -272,6 +300,8 @@ mod tests {
         RailModel::build(&RailInput {
             native: Some(EnvState::Connected),
             host: NativeOs::Windows,
+            servers: Vec::new(),
+            add_server: false,
             distros: distros
                 .iter()
                 .map(|(name, state)| Distro {
@@ -376,7 +406,7 @@ mod tests {
     #[test]
     fn notice_per_state() {
         assert_eq!(
-            notice("wsl:Arch", EnvState::Stopped),
+            notice("wsl:Arch", "x", EnvState::Stopped),
             Some(Notice {
                 kind: "stopped",
                 text: "Arch is stopped".into(),
@@ -384,18 +414,37 @@ mod tests {
             })
         );
         assert_eq!(
-            notice("wsl:Arch", EnvState::Starting),
+            notice("wsl:Arch", "x", EnvState::Starting),
             Some(Notice {
                 kind: "starting",
                 text: "Starting Arch".into(),
                 action: None
             })
         );
-        assert_eq!(notice("wsl:Arch", EnvState::Connected), None);
+        assert_eq!(notice("wsl:Arch", "x", EnvState::Connected), None);
         for state in [EnvState::Connected, EnvState::Starting, EnvState::Stopped] {
-            assert_eq!(notice("native", state), None);
-            assert_eq!(notice("wsl:", state), None);
+            assert_eq!(notice("native", "x", state), None);
+            assert_eq!(notice("wsl:", "x", state), None);
         }
+    }
+
+    #[test]
+    fn a_server_is_connected_not_started() {
+        let told = |state| notice("ssh:build", "Build box", state).map(|n| (n.kind, n.text, n.action));
+        assert_eq!(told(EnvState::Connected), None);
+        assert_eq!(
+            told(EnvState::Stopped),
+            Some(("stopped", "Not connected".into(), Some("Connect".into())))
+        );
+        assert_eq!(
+            told(EnvState::Starting),
+            Some(("starting", "Connecting to Build box".into(), None))
+        );
+        let lost = Phase::Disconnected { since: 1 };
+        assert_eq!(server_state(lost, true, false), EnvState::Starting);
+        assert_eq!(server_state(lost, true, true), EnvState::Stopped);
+        assert_eq!(server_state(Phase::Starting, false, false), EnvState::Stopped);
+        assert_eq!(server_state(Phase::Connected, true, true), EnvState::Connected);
     }
 
     #[test]

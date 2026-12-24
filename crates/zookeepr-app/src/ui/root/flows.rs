@@ -174,6 +174,7 @@ impl RootView {
             | Action::QuitAndStop
             | Action::Quit
             | Action::Paste { .. }
+            | Action::RemoveServer { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => return,
         };

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
+use zookeepr_app::vm::config::servers::Entry;
 use zookeepr_app::vm::config::{
     CodexNoDaemon, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, FileStamp, LineHeight, Problem,
     Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
@@ -187,6 +188,13 @@ fn mutators() -> Vec<Mutator> {
         (Section::ShellIntegration, |c| c.shell_integration.enabled = false),
         (Section::Environments, |c| {
             c.environments.hidden = vec!["wsl:Arch".to_owned(), "native".to_owned()]
+        }),
+        (Section::Servers, |c| {
+            let entry = Entry {
+                destination: "dev@build.example".to_owned(),
+                name: Some("Build box".to_owned()),
+            };
+            c.servers.insert("build".to_owned(), entry);
         }),
         (Section::Resume, |c| c.resume.enabled = false),
         (Section::Resume, |c| c.resume.max_parallel_agents = 7),

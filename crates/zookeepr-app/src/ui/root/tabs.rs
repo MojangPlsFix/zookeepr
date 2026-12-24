@@ -346,6 +346,7 @@ impl RootView {
             Action::RemoveWorktree(_)
             | Action::RemoveProject { .. }
             | Action::HideWorktree(_)
+            | Action::RemoveServer { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => {}
         }
@@ -378,6 +379,7 @@ impl RootView {
             match action {
                 Some(Action::Agents(reply)) => this.setup_reply(reply, Plan::All, window, cx),
                 Some(Action::UpdateFirst { update, named }) => this.update_first(update, named, cx),
+                Some(Action::RemoveServer { key, uninstall }) => this.remove_server(&key, uninstall, window, cx),
                 Some(action) => this.perform(action, &env, cx),
                 None => {}
             }

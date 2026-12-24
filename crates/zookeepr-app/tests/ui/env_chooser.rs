@@ -77,6 +77,8 @@ fn rail(selected: &str, arch: EnvState) -> Vec<EnvButton> {
                 guid: None,
             },
         ],
+        servers: Vec::new(),
+        add_server: false,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some(selected.into()),
@@ -201,6 +203,7 @@ impl Render for Host {
         let host = cx.entity().downgrade();
         let notice = env_chooser::notice(
             &self.selected,
+            "",
             self.state_of(&self.selected).unwrap_or(EnvState::Connected),
         );
         let panel = div()
@@ -347,7 +350,13 @@ fn ac_pal_chooser_lists_environments_and_selects_one() {
             // Visible environments only: no docker-desktop row (AC-RAIL-22), in rail order.
             assert_eq!(
                 t.titles(),
-                ["Environment: Windows", "Environment: Ubuntu", "Environment: Arch"]
+                [
+                    "Environment: Windows",
+                    "Environment: Ubuntu",
+                    "Environment: Arch",
+                    "Move environment up",
+                    "Move environment down"
+                ]
             );
             let shot = t.driver.capture();
             for key in ["env.select.0", "env.select.1", "env.select.2"] {
