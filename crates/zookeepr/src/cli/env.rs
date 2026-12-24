@@ -226,8 +226,10 @@ mod tests {
     #[test]
     fn a_picture_is_named_from_the_callers_folder() {
         let icon = asked("env edit box --icon box.png")["op"]["icon"].clone();
-        let there = Path::new("/w").join("box.png");
-        assert_eq!(icon, there.to_str().expect("a text"));
+        assert_eq!(
+            Path::new(icon.as_str().expect("a text")),
+            Path::new("/w").join("box.png")
+        );
     }
 
     #[test]
