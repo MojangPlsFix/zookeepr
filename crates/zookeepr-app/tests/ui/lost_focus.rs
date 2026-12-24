@@ -55,6 +55,14 @@ fn after_the_first_project_and_after_the_last_tab_by_mouse() {
 
     let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("a tab");
     app.driver.click(&format!("tabs.tab.close:{tab}"));
+    // A shell that still runs a program of its start-up files is asked about.
+    app.wait("the question or no tab", |a| {
+        a.read(|r, cx| r.dialog(cx).is_some() || r.tab_ids(cx).is_empty())
+    });
+    if app.read(|r, cx| r.dialog(cx).is_some()) {
+        app.driver.capture();
+        app.driver.click("dialog.btn:action");
+    }
     app.wait("no tab", |a| a.read(|r, cx| r.tab_ids(cx)).is_empty());
     a_tab_opens(&mut app);
 }
