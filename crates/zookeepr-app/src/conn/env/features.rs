@@ -1,11 +1,21 @@
 //! The requests only some cores take (`welcome.features`): offered only where they are listed.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
 
-use super::{EnvConn, Pending};
+use super::{EnvConn, Pending, Update};
+use crate::vm::paste::send::Part;
+
+/// The core's answer `value` to a part for `terminal`.
+pub(super) fn part_put(terminal: String, value: Value) -> Update {
+    let put = serde_json::from_value::<TerminalFilesPut>(value);
+    Update::PartPut {
+        terminal,
+        result: put.map(|put| put.paths).map_err(|err| err.to_string()),
+    }
+}
 
 impl EnvConn {
     /// Whether the core takes `terminal.put_file` (`welcome.features`): only then is a clipboard image put there.
@@ -47,5 +57,21 @@ impl EnvConn {
             terminal: terminal.to_owned(),
         };
         self.live_request(TERMINAL_PUT_FILE, params, pending)
+    }
+
+    /// `terminal.put_part` of `part` for `terminal`; the answer comes as [`Update::PartPut`]. False (nothing sent) without
+    /// a live connection.
+    pub fn put_part(&mut self, terminal: &str, part: Part) -> bool {
+        let mut params = json!({ "id": terminal, "data": part.data, "last": part.last });
+        if let Some(total) = part.total {
+            params["total"] = total.into();
+        }
+        if let Some(name) = part.name {
+            params["name"] = name.into();
+        }
+        let pending = Pending::PutPart {
+            terminal: terminal.to_owned(),
+        };
+        self.live_request(TERMINAL_PUT_PART, params, pending)
     }
 }

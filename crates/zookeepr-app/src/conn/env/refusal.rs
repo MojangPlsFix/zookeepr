@@ -9,7 +9,7 @@ use zookeepr_proto::msg::{
     CORE_RESUME_ALL, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
 };
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
@@ -87,6 +87,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::Setup(SetupCall::Answer { .. }) => SETUP_ANSWER,
         Pending::UsageRefresh => USAGE_REFRESH,
         Pending::PutFile { .. } => TERMINAL_PUT_FILE,
+        Pending::PutPart { .. } => TERMINAL_PUT_PART,
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }

@@ -27,18 +27,35 @@ pub(super) type ImagePaste = Uploads<Task<()>>;
 /// Every listed terminal's paste target ([`PasteTarget::new`] over its core's `welcome` and the tab's harness).
 fn targets(s: &Session) -> HashMap<String, PasteTarget> {
     let mut out = HashMap::new();
-    for conn in &s.envs {
+    for (env, conn) in s.envs.iter().enumerate() {
         let welcome = conn.welcome.as_ref();
         let shell = welcome.map_or("", |w| w.env.shell.as_str());
         let root = automount_root(conn);
         let takes_files = conn.takes_files();
         for t in &conn.terminals {
             let harness = Some(tab_harness(t)).filter(|h| *h != Harness::Shell);
-            let target = PasteTarget::new(&t.env, shell, cfg!(windows), root, harness, takes_files);
+            let mut target = PasteTarget::new(&t.env, shell, cfg!(windows), root, harness, takes_files);
+            name_server(&mut target, conn);
             out.insert(t.id.as_str().to_owned(), target);
+        }
+        // A tab of a server whose terminal is still being made must not take this computer's paths either.
+        for tab in s.pending.of_env(env) {
+            let mut target = PasteTarget::new(&conn.spec.id, shell, cfg!(windows), root, None, false);
+            if name_server(&mut target, conn) {
+                out.insert(tab.key.clone(), target);
+            }
         }
     }
     out
+}
+
+/// Gives a server's target the name the user gave it; false for any other environment's.
+fn name_server(target: &mut PasteTarget, conn: &EnvConn) -> bool {
+    target
+        .server
+        .as_mut()
+        .map(|name| name.clone_from(&conn.spec.name))
+        .is_some()
 }
 
 /// The automount root `conn`'s core reported (`welcome`); `None` before that and outside a distro.
@@ -54,7 +71,7 @@ impl RootView {
         }
     }
 
-    fn paste_notice(&mut self, kind: NoticeKind, text: String, cx: &mut Context<Self>) {
+    pub(super) fn paste_notice(&mut self, kind: NoticeKind, text: String, cx: &mut Context<Self>) {
         self.notice = Some(Notice::new(kind, text));
         cx.notify();
     }
@@ -70,11 +87,19 @@ impl RootView {
         match event {
             TerminalEvent::Zoom(steps) => self.zoom_terminal_by(*steps, cx),
             TerminalEvent::OpenLink(url) => cx.open_url(url),
+            TerminalEvent::SendFiles(paths) => self.send_files(tab, paths.clone(), cx),
             TerminalEvent::PasteRefused(text) => {
                 self.open_dialog(paste::confirm_dialog(tab, text.clone()), window, cx);
             }
-            TerminalEvent::PasteNotice(text) => self.paste_notice(NoticeKind::Error, text.clone(), cx),
-            TerminalEvent::PasteImage(image) => self.put_image(tab, image.clone(), cx),
+            TerminalEvent::Refused(text) => self.paste_notice(NoticeKind::Error, text.clone(), cx),
+            TerminalEvent::PasteImage(image) => {
+                let target = self.session.as_ref().and_then(|s| s.mirrors.target(tab));
+                if target.is_some_and(|target| target.server.is_some()) {
+                    self.send_picture(tab, image.clone(), cx);
+                } else {
+                    self.put_image(tab, image.clone(), cx);
+                }
+            }
         }
     }
 

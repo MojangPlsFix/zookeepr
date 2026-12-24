@@ -98,6 +98,7 @@ mod paste;
 mod quit_stop;
 mod render;
 mod search;
+mod send;
 /// Linux servers over SSH: their dialog and what it does.
 mod servers;
 mod session;
@@ -494,6 +495,8 @@ pub struct RootView {
     zoom_pill: Option<zoom::ZoomPill>,
     /// The image paste in flight.
     image_paste: paste::ImagePaste,
+    /// The files on their way to servers.
+    sends: send::Sends,
     /// What the last frame showed of the lists, but for what the views draw.
     drawn: batch::Drawn,
     /// Whether something covered what opens on its own when last looked ([`RootView::follow_cover`]).

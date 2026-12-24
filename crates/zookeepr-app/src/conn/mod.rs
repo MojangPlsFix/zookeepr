@@ -22,6 +22,7 @@ pub mod env;
 mod inbox;
 pub mod instance;
 mod launch;
+pub mod local_files;
 pub mod mirror;
 pub mod paste_path;
 #[cfg(test)]

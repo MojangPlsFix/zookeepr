@@ -48,6 +48,7 @@ mod scale;
 mod scroll;
 mod scrollbars;
 mod search;
+mod server_files;
 mod server_state;
 mod servers;
 mod settings;

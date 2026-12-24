@@ -80,8 +80,9 @@ impl Terminals {
         }
     }
 
-    /// Connection `conn` is gone: its streams end.
+    /// Connection `conn` is gone: its streams end, and the files it did not finish sending go.
     pub fn disconnect(&self, conn: u64) {
+        self.drop_uploads(|of, _| of == conn);
         let mut ended: Vec<Arc<Entry>> = Vec::new();
         {
             let mut inner = self.lock();

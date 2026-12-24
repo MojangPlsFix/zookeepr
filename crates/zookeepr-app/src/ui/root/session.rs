@@ -119,6 +119,7 @@ impl RootView {
             updates: None,
             zoom_pill: None,
             image_paste: Default::default(),
+            sends: Default::default(),
             drawn: Default::default(),
             was_covered: false,
             os_title: None,
@@ -524,6 +525,7 @@ impl RootView {
             Update::Errors(errors) => self.env_errors(env, errors, cx),
             Update::ErrorsCleared => self.clear_app_errors(cx),
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
+            Update::PartPut { terminal, result } => self.part_put(env, &terminal, result, cx),
             // OS notifications (M3.U9); the attention badges follow the status records instead.
             update @ (Update::Notify(_) | Update::Attention(_)) => {
                 let focused = window.is_window_active();

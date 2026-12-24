@@ -3,7 +3,11 @@
 //! The link under the pointer is underlined, and a click opens it in the browser while Ctrl alone is held: an OSC 8 link,
 //! or an address in the text, over soft-wrapped rows. Only `http` and `https`. The text of an OSC 8 link is whatever the
 //! program wrote, so its address is told before the first click unless the text is that address.
+//!
+//! In a terminal on a server an address of the server itself, or a file there, is a link that says why it does not open
+//! from here ([`refused`]): this computer's own would answer in its place.
 
+use std::net::Ipv6Addr;
 use std::ops::Range;
 
 use zookeepr_proto::text::{hidden, joiner};
@@ -149,10 +153,53 @@ fn unseen(c: char) -> bool {
 
 /// What follows `http://` or `https://`.
 fn after_scheme(text: &str) -> Option<&str> {
-    ["https://", "http://"].into_iter().find_map(|scheme| {
-        let head = text.get(..scheme.len())?;
-        head.eq_ignore_ascii_case(scheme).then(|| &text[scheme.len()..])
-    })
+    ["https://", "http://"]
+        .into_iter()
+        .find_map(|scheme| after(text, scheme))
+}
+
+fn after<'a>(text: &'a str, scheme: &str) -> Option<&'a str> {
+    let head = text.get(..scheme.len())?;
+    head.eq_ignore_ascii_case(scheme).then(|| &text[scheme.len()..])
+}
+
+/// The scheme of a file's address.
+const FILE: &str = "file://";
+
+/// Whether `url` is a link: it may open, or, with `files`, names a file.
+fn is_link(url: &str, files: bool) -> bool {
+    let file = || after(url, FILE).is_some_and(|rest| rest.contains('/')) && url.len() <= MAX_LEN;
+    openable(url) || files && file() && !url.chars().any(unseen)
+}
+
+/// Why `url`, in a terminal on server `server`, does not open from here: it names the server itself, or a file there.
+pub fn refused(url: &str, server: &str) -> Option<String> {
+    let what = if after(url, FILE).is_some() {
+        "file"
+    } else if names_its_reader(url) {
+        "address"
+    } else {
+        return None;
+    };
+    Some(format!("This {what} is on {server}, not on this PC."))
+}
+
+/// Whether the host of `url` is, for whoever reads it, the own machine: `localhost`, `127.0.0.1`, `[::1]`, and the
+/// `0.0.0.0` that programs print when they listen on every address.
+fn names_its_reader(url: &str) -> bool {
+    let rest = after_scheme(url).unwrap_or_default();
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some((v6, _)) = host.strip_prefix('[').and_then(|host| host.split_once(']')) {
+        return v6.parse::<Ipv6Addr>().is_ok_and(|ip| {
+            let v4 = ip.to_ipv4_mapped();
+            ip.is_loopback() || ip.is_unspecified() || v4.is_some_and(|ip| ip.is_loopback() || ip.is_unspecified())
+        });
+    }
+    let host = host.split(':').next().unwrap_or_default().to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    // Browsers read `127.1` too.
+    let number = host.chars().all(|c| c.is_ascii_digit() || c == '.');
+    host == "localhost" || host.ends_with(".localhost") || number && matches!(host.split('.').next(), Some("127" | "0"))
 }
 
 /// Whether `text` is the address `url`. A lone slash after the host makes no difference; after a path it can.
@@ -163,9 +210,9 @@ fn is_address(text: &str, url: &str) -> bool {
 }
 
 /// The link at `line.at` that the program set with OSC 8 to `url`; `same` says whether another cell carries it too.
-/// OSC 8 addresses are encoded (ASCII), so one with other letters is none.
-pub fn from_osc8(line: &Line, url: String, mut same: impl FnMut(&LineCell) -> bool) -> Option<Link> {
-    if !openable(&url) || !url.is_ascii() {
+/// OSC 8 addresses are encoded (ASCII), so one with other letters is none. `files`: a file's address is a link too.
+pub fn from_osc8(line: &Line, url: String, files: bool, mut same: impl FnMut(&LineCell) -> bool) -> Option<Link> {
+    if !is_link(&url, files) || !url.is_ascii() {
         return None;
     }
     let from = (0..line.at).rev().take_while(|i| same(&line.cells[*i])).last();
@@ -182,22 +229,22 @@ pub fn from_osc8(line: &Line, url: String, mut same: impl FnMut(&LineCell) -> bo
     })
 }
 
-/// The address in the text of `line` around `line.at`.
-pub fn from_text(line: &Line) -> Option<Link> {
+/// The address in the text of `line` around `line.at`; with `files` also a file's.
+pub fn from_text(line: &Line, files: bool) -> Option<Link> {
     let part = |i: &usize| line.cells.get(*i).is_some_and(|c| in_address(&c.text));
     if !part(&line.at) {
         return None;
     }
     let from = (0..line.at).rev().take_while(part).last().unwrap_or(line.at);
     let to = (line.at..).find(|i| !part(i)).unwrap_or(line.at);
-    let starts = |i: &usize| starts_address(&line.cells, *i);
+    let starts = |i: &usize| starts_address(&line.cells, *i, files);
     let start = (from..=line.at).rev().find(starts)?;
     let end = (line.at..to).find(|i| *i != start && starts(i)).unwrap_or(to);
     let cells = &line.cells[start..end];
     let cells = &cells[..trimmed(cells)];
     let on = &line.cells[line.at];
     let url: String = cells.iter().map(|c| c.text.as_str()).collect();
-    (cells.contains(on) && openable(&url)).then(|| Link {
+    (cells.contains(on) && is_link(&url, files)).then(|| Link {
         reach: reach(cells),
         url,
         tell: false,
@@ -213,12 +260,14 @@ fn in_address(text: &str) -> bool {
 
 /// Whether an address starts at cell `i` of `cells`. One right behind `/` or `=` is part of the address around it
 /// (`web.archive.org/web/https://…`, `?next=https://…`).
-fn starts_address(cells: &[LineCell], i: usize) -> bool {
-    if !cells[i].text.eq_ignore_ascii_case("h") || i > 0 && matches!(cells[i - 1].text.as_str(), "/" | "=") {
+fn starts_address(cells: &[LineCell], i: usize, files: bool) -> bool {
+    if !matches!(cells[i].text.as_str(), "h" | "H" | "f" | "F")
+        || i > 0 && matches!(cells[i - 1].text.as_str(), "/" | "=")
+    {
         return false;
     }
     let head: String = cells[i..].iter().take(8).map(|c| c.text.as_str()).collect();
-    after_scheme(&head).is_some()
+    after_scheme(&head).is_some() || files && after(&head, FILE).is_some()
 }
 
 /// How many cells of `cells` the address keeps: not the marks that end a sentence or close what stood around it.
@@ -279,7 +328,7 @@ mod tests {
     }
 
     fn url(text: &str, under: &str) -> Option<String> {
-        from_text(&line(text, 500, under)).map(|l| l.url)
+        from_text(&line(text, 500, under), false).map(|l| l.url)
     }
 
     #[test]
@@ -358,6 +407,73 @@ mod tests {
         assert_eq!(url("file:///etc/passwd", "etc"), None);
     }
 
+    /// AC-SSH-59: what names the server that shows it, in any spelling a browser takes, does not open this computer's own.
+    #[test]
+    fn an_address_of_the_server_itself_says_why_it_does_not_open() {
+        for host in [
+            "localhost",
+            "LocalHost:3000",
+            "app.localhost:80",
+            "localhost.",
+            "127.0.0.1:8080",
+            "127.8.0.1",
+            "127.1:9",
+            "0.0.0.0:5173",
+            "0:5173",
+            "[::1]:3000",
+            "[0:0:0:0:0:0:0:1]",
+            "[::]:80",
+            "[::ffff:127.0.0.1]",
+            "[::ffff:0.0.0.0]:1",
+        ] {
+            for url in [
+                format!("http://{host}"),
+                format!("https://{host}/x?a#b"),
+                format!("http://{host}?a"),
+            ] {
+                let why = refused(&url, "Build box");
+                assert_eq!(
+                    why.as_deref(),
+                    Some("This address is on Build box, not on this PC."),
+                    "{url}"
+                );
+            }
+        }
+        for url in [
+            "https://a.example/localhost",
+            "https://a.example/?u=http://localhost",
+            "https://localhost.example",
+            "https://mylocalhost",
+            "https://127.example",
+            "https://10.0.0.127",
+            "https://[2001:db8::1]:3000",
+            "https://[::ffff:10.0.0.1]",
+        ] {
+            assert_eq!(refused(url, "Build box"), None, "{url}");
+        }
+    }
+
+    /// AC-SSH-59: a file's address is a link only where it can say that the file is on the server.
+    #[test]
+    fn a_file_of_a_server_is_a_link_that_says_so() {
+        let text = "report: file:///srv/out/index.html.";
+        let found = |under, files| from_text(&line(text, 500, under), files).map(|l| l.url);
+        assert_eq!(found("srv", true).as_deref(), Some("file:///srv/out/index.html"));
+        assert_eq!((found("srv", false), found("report", true)), (None, None));
+        let osc8 = |url: &str| from_osc8(&line("index", 500, "index"), url.to_owned(), true, |_| true).map(|l| l.tell);
+        assert_eq!(osc8("file://box/srv/a%20b"), Some(true));
+        assert_eq!(
+            refused("FILE://box/srv/a", "Build box").as_deref(),
+            Some("This file is on Build box, not on this PC.")
+        );
+        let long = |len: usize| format!("file:///{}", "a".repeat(len - 8));
+        assert!(is_link(&long(MAX_LEN), true) && !is_link(&long(MAX_LEN + 1), true));
+        for no in ["file://", "file:/etc", "file:///a b", "file:///\u{202e}a", "ssh://a/b"] {
+            assert!(!is_link(no, true), "{no}");
+        }
+        assert!(is_link("https://a.example", true) && !is_link("file:///x", false));
+    }
+
     #[test]
     fn a_character_that_hides_ends_an_address() {
         assert!(in_address("e\u{301}") && in_address("漢") && in_address("%"));
@@ -383,16 +499,16 @@ mod tests {
     fn an_osc_8_link_reaches_as_far_as_its_cells_do() {
         let url = || "https://a.example".to_owned();
         for under in ["docs", "cs"] {
-            let l = from_osc8(&line("docs", 500, under), url(), |_| true).expect("a link");
+            let l = from_osc8(&line("docs", 500, under), url(), false, |_| true).expect("a link");
             assert_eq!(l.reach, [(7, 0..4)], "{under}");
-            let l = from_osc8(&line("a docs b", 500, under), url(), |c| (2..6).contains(&c.x)).expect("a link");
+            let l = from_osc8(&line("a docs b", 500, under), url(), false, |c| (2..6).contains(&c.x)).expect("a link");
             assert_eq!(l.reach, [(7, 2..6)], "{under}");
         }
     }
 
     #[test]
     fn an_address_reaches_over_wrapped_rows_and_wide_characters() {
-        let l = from_text(&line("ab https://a.example/漢字 end", 10, "a.example")).expect("a link");
+        let l = from_text(&line("ab https://a.example/漢字 end", 10, "a.example"), false).expect("a link");
         assert_eq!(l.url, "https://a.example/漢字");
         assert_eq!(l.reach, [(7, 3..10), (8, 0..10), (9, 0..5)]);
         let span = |row, from, to| Span { row, from, to };
@@ -406,7 +522,7 @@ mod tests {
         let link = |text: &str, target: &str| {
             let l = line(&format!("a {text} b"), 500, text);
             let cells = 2..2 + text.chars().count() as u16;
-            from_osc8(&l, target.to_owned(), |c| cells.contains(&c.x)).map(|l| (l.tell, l.reach))
+            from_osc8(&l, target.to_owned(), false, |c| cells.contains(&c.x)).map(|l| (l.tell, l.reach))
         };
         let whole = |text: &str| vec![(7, 2..2 + text.chars().count() as u16)];
         for (text, target, tell) in [
@@ -445,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_link_partly_out_of_view_tells_its_address() {
-        let link = || from_text(&line("https://a.example/123456", 10, "ttps")).expect("a link");
+        let link = || from_text(&line("https://a.example/123456", 10, "ttps"), false).expect("a link");
         assert_eq!(link().reach.len(), 3);
         for (offset, rows, covered, tell) in [
             (7, 3, 0, false),

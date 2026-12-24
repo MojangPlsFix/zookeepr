@@ -573,6 +573,8 @@ fn serve() -> i32 {
     // running across its restart), and a WSL one says where the drives are mounted.
     info.features
         .push(zookeepr_proto::terminal::TERMINAL_PUT_FILE.to_owned());
+    info.features
+        .push(zookeepr_proto::terminal::TERMINAL_PUT_PART.to_owned());
     info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
     info.features.push(zookeepr_proto::mgmt::CORE_STOP_RESUME.to_owned());
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());

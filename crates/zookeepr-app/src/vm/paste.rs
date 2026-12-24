@@ -45,6 +45,8 @@ pub struct PasteTarget {
     pub shell: ShellKind,
     /// Set for a terminal in a WSL distro: the app's Windows paths are translated into it.
     pub wsl: Option<WslTarget>,
+    /// The name of the server a terminal runs on, which has none of this computer's files and addresses.
+    pub server: Option<String>,
     /// The harness in front ([`crate::vm::status::harness_of`]): its input box takes paths its own way.
     pub harness: Option<Harness>,
     /// The terminal's core takes `terminal.put_file`.
@@ -63,18 +65,23 @@ impl PasteTarget {
         harness: Option<Harness>,
         takes_files: bool,
     ) -> PasteTarget {
+        let mut server = None;
         let (shell, wsl) = match env.parse() {
             Ok(EnvId::Wsl(distro)) => {
                 let automount_root = automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned();
                 (ShellKind::Posix, Some(WslTarget { distro, automount_root }))
             }
-            Ok(EnvId::Ssh(_)) => (ShellKind::Posix, None),
+            Ok(EnvId::Ssh(key)) => {
+                server = Some(key.to_string());
+                (ShellKind::Posix, None)
+            }
             Ok(EnvId::Native) | Err(_) if host_windows => (windows_shell(shell), None),
             Ok(EnvId::Native) | Err(_) => (ShellKind::Posix, None),
         };
         PasteTarget {
             shell,
             wsl,
+            server,
             harness,
             takes_files,
         }
@@ -99,21 +106,21 @@ pub enum Clip {
     /// Its text, as a text paste.
     Text(String),
     /// Copied files (Explorer `Ctrl+C`, `CF_HDROP`), pasted like a drop of them.
-    Files(Vec<String>),
+    Files,
     /// An image and nothing else: [`image_route`] decides.
     Image,
     /// Nothing pasteable: the chord goes to the program as its own key.
     Nothing,
 }
 
-/// What a paste chord pastes from a clipboard of text entries `texts`, copied `files` and (`image`) an image:
+/// What a paste chord pastes from a clipboard of text entries `texts`, copied files (`files`) and an image (`image`):
 /// the text, else the files, else the image (DECISIONS 2026-12-18 and 2026-12-19).
-pub fn clip<'a>(texts: impl IntoIterator<Item = &'a str>, files: Vec<String>, image: bool) -> Clip {
+pub fn clip<'a>(texts: impl IntoIterator<Item = &'a str>, files: bool, image: bool) -> Clip {
     let text: String = texts.into_iter().collect();
     if !text.is_empty() {
         Clip::Text(text)
-    } else if !files.is_empty() {
-        Clip::Files(files)
+    } else if files {
+        Clip::Files
     } else if image {
         Clip::Image
     } else {
@@ -404,6 +411,7 @@ pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<
     Ok(png)
 }
 
+pub mod send;
 pub mod uploads;
 
 #[cfg(test)]

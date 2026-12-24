@@ -48,7 +48,7 @@ impl TerminalView {
         self.paste_target = Some(target);
     }
 
-    fn target(&self) -> PasteTarget {
+    pub(super) fn target(&self) -> PasteTarget {
         self.paste_target.as_ref().and_then(|f| f()).unwrap_or_else(|| {
             let shell = if cfg!(windows) {
                 ShellKind::PowerShell
@@ -58,6 +58,7 @@ impl TerminalView {
             PasteTarget {
                 shell,
                 wsl: None,
+                server: None,
                 harness: None,
                 takes_files: false,
             }
@@ -97,22 +98,27 @@ impl TerminalView {
         let files = entries
             .iter()
             .find_map(|e| match e {
-                ClipboardEntry::ExternalPaths(p) => Some(path_strings(p)),
+                ClipboardEntry::ExternalPaths(p) => Some(p),
                 _ => None,
             })
-            .unwrap_or_default();
+            .filter(|p| !p.paths().is_empty());
         let image = entries.iter().find_map(|e| match e {
             ClipboardEntry::Image(image) => Some(image),
             _ => None,
         });
-        match paste::clip(texts, files, image.is_some()) {
+        match paste::clip(texts, files.is_some(), image.is_some()) {
             Clip::Text(text) => self.paste_text(text, PasteKind::Text, false, cx),
-            Clip::Files(files) => self.paste_paths(&files, cx),
+            Clip::Files => {
+                if let Some(files) = files {
+                    self.drop_paths(files, cx);
+                }
+            }
             Clip::Image => {
                 let target = self.target();
-                let Some(image) =
-                    image.filter(|_| paste::image_route(target.harness, target.takes_files) == ImageRoute::PastePath)
-                else {
+                // For a server the host says why when it is not connected: the program there has no clipboard to read.
+                let put = target.server.is_some()
+                    || paste::image_route(target.harness, target.takes_files) == ImageRoute::PastePath;
+                let Some(image) = image.filter(|_| put) else {
                     return false;
                 };
                 cx.emit(TerminalEvent::PasteImage(ClipImage {
@@ -137,15 +143,17 @@ impl TerminalView {
         self.paste(cx);
     }
 
-    /// Files dropped on the terminal (GPUI's external drop), pasted like copied files.
+    /// Copied files, or files dropped on the terminal (GPUI's external drop): their paths, which a server gets once it has
+    /// the files.
     pub(super) fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        self.paste_paths(&path_strings(paths), cx);
-    }
-
-    fn paste_paths(&mut self, paths: &[String], cx: &mut Context<Self>) {
-        match crate::conn::paste_path::paths_paste(paths, &self.target()) {
+        let target = self.target();
+        if target.server.is_some() {
+            cx.emit(TerminalEvent::SendFiles(paths.paths().to_vec()));
+            return;
+        }
+        match crate::conn::paste_path::paths_paste(&path_strings(paths), &target) {
             Ok(text) => self.paste_text(text, PasteKind::Paths, false, cx),
-            Err(refusal) => cx.emit(TerminalEvent::PasteNotice(refusal.to_string())),
+            Err(refusal) => cx.emit(TerminalEvent::Refused(refusal.to_string())),
         }
     }
 
@@ -153,7 +161,16 @@ impl TerminalView {
     pub fn paste_image_path(&mut self, path: &str, cx: &mut Context<Self>) {
         match paste::put_path_text(path, &self.target()) {
             Ok(text) => self.paste_text(text, PasteKind::Paths, false, cx),
-            Err(refusal) => cx.emit(TerminalEvent::PasteNotice(refusal.to_string())),
+            Err(refusal) => cx.emit(TerminalEvent::Refused(refusal.to_string())),
+        }
+    }
+
+    /// The files of a [`TerminalEvent::SendFiles`] are at `paths` on the terminal's machine: pasted as if they were
+    /// dropped there.
+    pub fn paste_sent_files(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        match paste::paths_text(paths, &self.target()) {
+            Ok(text) => self.paste_text(text, PasteKind::Paths, false, cx),
+            Err(refusal) => cx.emit(TerminalEvent::Refused(refusal.to_string())),
         }
     }
 
