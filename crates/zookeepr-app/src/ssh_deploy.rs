@@ -603,9 +603,8 @@ mod tests {
     #[test]
     fn the_systems_ssh_tells_what_it_makes_of_a_config() {
         let program = ssh_program();
-        let Ok(version) = version(&program) else {
-            return eprintln!("no ssh here");
-        };
+        // A machine without `ssh` has nothing to read; the int jobs of CI have one.
+        let Ok(version) = version(&program) else { return };
         let dir = std::env::temp_dir().join(format!("zk-ssh-gü-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("config");
