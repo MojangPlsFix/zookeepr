@@ -2,25 +2,13 @@ use super::*;
 
 #[test]
 fn the_answer_says_what_is_left_to_do() {
-    let state = |linger, left| answer(linger, left, "dev");
-    let plain = |state| LingerResult { state, command: None };
-    assert_eq!(state(Linger::On, false), plain(LingerState::Kept));
-    assert_eq!(state(Linger::On, true), plain(LingerState::NextStart));
-    assert_eq!(state(Linger::NoTool, true), plain(LingerState::NoLoginctl));
-    let refused = LingerResult {
-        state: LingerState::NotAllowed,
-        command: Some("sudo loginctl enable-linger dev".to_owned()),
-    };
-    assert_eq!(state(Linger::Refused, true), refused);
-}
-
-#[test]
-fn only_a_plain_name_is_put_into_the_command() {
-    for name in ["dev", "_apt", "a.b-c@example.org", "7up"] {
-        assert_eq!(command(name), format!("sudo loginctl enable-linger {name}"));
-    }
-    for name in ["", "-x", "a b", "a;reboot", "DOMAIN\\dev", "$(id)"] {
-        assert_eq!(command(name), "sudo loginctl enable-linger \"$USER\"", "{name}");
+    for (linger, left, state) in [
+        (Linger::On, false, LingerState::Kept),
+        (Linger::On, true, LingerState::NextStart),
+        (Linger::NoTool, true, LingerState::NoLoginctl),
+        (Linger::Refused, true, LingerState::NotAllowed),
+    ] {
+        assert_eq!(answer(linger, left), LingerResult { state });
     }
 }
 

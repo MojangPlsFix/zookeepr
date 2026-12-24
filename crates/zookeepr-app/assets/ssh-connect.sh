@@ -74,13 +74,24 @@ else
     answer=installed
 fi
 
+# Whether $root/bin/zookeepr may be a link to the program here: not where you installed zookeepr yourself.
+may_link() {
+    if test -e "$root/.install-manifest"; then return 1; fi
+    if test -L "$root/bin/zookeepr"; then
+        case $(readlink "$root/bin/zookeepr") in "$core"/*) return 0 ;; *) return 1 ;; esac
+    fi
+    test ! -e "$root/bin/zookeepr"
+}
+
 # Remembers the newest version, and links it as $root/bin/zookeepr for typing it by hand. A full disk does not matter.
 if test "$newest $newest_key" != "$rank $key"; then
-    {
-        mkdir -p "$root/bin" &&
-            echo "$rank $key" >"$core/.newest-$id" && mv -f "$core/.newest-$id" "$core/newest" &&
-            ln -s "$core/$key/zookeepr" "$root/bin/.zookeepr-$id" && mv -f "$root/bin/.zookeepr-$id" "$root/bin/zookeepr"
-    } || rm -f "$core/.newest-$id" "$root/bin/.zookeepr-$id"
+    { echo "$rank $key" >"$core/.newest-$id" && mv -f "$core/.newest-$id" "$core/newest"; } || rm -f "$core/.newest-$id"
+    if may_link; then
+        {
+            mkdir -p "$root/bin" && ln -s "$core/$key/zookeepr" "$root/bin/.zookeepr-$id" &&
+                mv -f "$root/bin/.zookeepr-$id" "$root/bin/zookeepr"
+        } || rm -f "$root/bin/.zookeepr-$id"
+    fi
 fi
 
 if test "$isolated" = 1; then export ZOOKEEPR_HOME="$root"; fi

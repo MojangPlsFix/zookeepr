@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::model::EnvId;
 
@@ -388,6 +388,11 @@ pub fn resolve(inputs: &Inputs<'_>) -> Result<Layout, LayoutError> {
 pub fn state_dir(platform: Platform, env: &Env, cwd: &str) -> Result<PathBuf, LayoutError> {
     let home = env.get("ZOOKEEPR_HOME").map(|h| absolutize(platform, cwd, h));
     Ok(roots(platform, env, cwd, home.as_deref())?.state.into())
+}
+
+/// Whether `state` is the folder zookeepr makes for itself, and not one that `ZOOKEEPR_STATE_DIR` names.
+pub fn owns_state(platform: Platform, env: &Env, cwd: &str, state: &Path) -> bool {
+    state_dir(platform, &env.without("ZOOKEEPR_STATE_DIR"), cwd).is_ok_and(|own| own == state)
 }
 
 /// The config directory alone (`config.toml`): exactly [`Layout::config`], without [`resolve`]'s filesystem facts.

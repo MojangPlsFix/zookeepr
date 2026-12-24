@@ -20,12 +20,14 @@
 use zookeepr_proto::setup::{SetupAction, SetupRow, SetupState, SetupStatus};
 
 use crate::vm::env_chooser;
-use crate::vm::harness_versions::{HarnessVersions, Shown};
+use crate::vm::harness_versions::{HarnessVersions, Note, Shown};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::rail::{EnvState, SERVER_LABEL};
 use crate::vm::session_updates;
 use crate::vm::setup::{Run, SetupCall};
+use crate::vm::status::sanitize_msg;
 use crate::vm::tabs::Harness;
+use crate::vm::trust::is_server;
 
 /// `copy.skills_title`: the page heading.
 pub const TITLE: &str = "Agents";
@@ -197,9 +199,21 @@ pub struct Section {
 }
 
 impl Section {
-    /// What the row `key` says of its harness's version.
+    /// What the row `key` says of its harness's version. A command that a server names is shown as its text and is none to
+    /// copy.
     pub fn shown(&self, key: &str) -> Option<Shown> {
-        self.versions.shown(key)
+        let mut shown = self.versions.shown(key)?;
+        if is_server(&self.env)
+            && let Some(command) = shown.command.take()
+        {
+            let name = self.label.strip_prefix(SERVER_LABEL).unwrap_or(&self.label);
+            shown.notes.push(Note {
+                text: format!("{name} suggests: “{}”", sanitize_msg(&command)),
+                alert: false,
+                detail: String::new(),
+            });
+        }
+        Some(shown)
     }
 
     /// The rows `Update agents` covers.
@@ -743,3 +757,7 @@ fn row_of(reply: &SetupRow) -> Row {
 #[cfg(test)]
 #[path = "skills_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "skills_server_tests.rs"]
+mod server_tests;

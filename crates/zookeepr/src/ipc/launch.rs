@@ -199,7 +199,7 @@ impl LaunchIo for RealIo<'_> {
     }
 
     fn try_spawn_lock(&mut self) -> io::Result<Option<SpawnLock>> {
-        fs::create_dir_all(&self.layout.state)?;
+        crate::layout::prepare_state_dir(self.layout)?;
         try_lock(&self.layout.spawn_lock())
     }
 

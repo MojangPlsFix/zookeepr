@@ -4,11 +4,11 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use zookeepr_proto::layout::{
     DirFacts, Env, Facts, Inputs, Layout, LayoutError, Platform, SOCKET_MAX_BYTES, SocketSource, Untrusted, check_dir,
-    hash8, normalize_windows_path, resolve, wsl_instance_root,
+    hash8, normalize_windows_path, owns_state, resolve, wsl_instance_root,
 };
 
 #[path = "fast_layout/helpers.rs"]
@@ -211,6 +211,15 @@ fn default_layout_per_os() {
         .with("XDG_DATA_HOME", "d");
     assert_eq!(linux(&env, &Fake::default()), linux(&home_env(), &Fake::default()));
 
+    let own = |env: &Env, state: &str| owns_state(Platform::Linux, env, "/work", Path::new(state));
+    let named = home_env().with("ZOOKEEPR_STATE_DIR", "/st/zk");
+    let default = linux(&home_env(), &Fake::default()).state;
+    let default = default.to_str().expect("a path");
+    assert!(
+        own(&home_env(), default) && own(&named, default),
+        "ours, also when the launcher names it"
+    );
+    assert!(!own(&named, "/st/zk") && !own(&Env::new(), default), "the user's");
     // The launcher's ZOOKEEPR_STATE_DIR names the state dir (and so the fallback socket) of a detached daemon.
     let l = linux(&home_env().with("ZOOKEEPR_STATE_DIR", "/st/zk"), &Fake::default());
     assert_eq!(l.state, p("/st/zk"));

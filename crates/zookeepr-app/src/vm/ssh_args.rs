@@ -9,8 +9,9 @@ use super::server::Destination;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SshVersion(u32, u32);
 
-/// The first with `SSH_ASKPASS_REQUIRE`: an older one can ask only in a terminal.
-pub const OLDEST: SshVersion = SshVersion(8, 4);
+/// The first that puts `(user@host) ` before what a server asks: from an older one a server's question can pass for `ssh`'s
+/// own (`vm/ask.rs`).
+pub const OLDEST: SshVersion = SshVersion(8, 5);
 /// The first that knows [`UNSET`]; an older one refuses to start with them, and its user cannot have set them.
 const SESSION_OPTIONS: SshVersion = SshVersion(8, 7);
 /// What a config may set that would take the command or the stream away.
@@ -29,6 +30,19 @@ impl SshVersion {
 
 /// The arguments that run `command` on `destination`. Unless `asking`, `ssh` fails where it would need an answer.
 pub fn args(version: SshVersion, destination: &Destination, asking: bool, command: &str) -> Vec<String> {
+    let mut args = options(version, destination, asking);
+    args.push(command.to_owned());
+    args
+}
+
+/// The arguments that print what `ssh` makes of the user's config for `destination`, without connecting.
+pub fn config_args(version: SshVersion, destination: &Destination) -> Vec<String> {
+    let mut args = options(version, destination, false);
+    args.insert(0, "-G".to_owned());
+    args
+}
+
+fn options(version: SshVersion, destination: &Destination, asking: bool) -> Vec<String> {
     let mut options = vec![
         "ClearAllForwardings=yes",
         "RemoteCommand=none",
@@ -54,7 +68,7 @@ pub fn args(version: SshVersion, destination: &Destination, asking: bool, comman
         args.extend(["-o".to_owned(), option.to_owned()]);
     }
     // Behind `--` a name that looks like an option is a name.
-    args.extend(["--", destination.as_str(), command].map(str::to_owned));
+    args.extend(["--", destination.as_str()].map(str::to_owned));
     args
 }
 
@@ -82,11 +96,11 @@ mod tests {
         ] {
             assert_eq!(SshVersion::parse(text), None, "{text:?}");
         }
-        assert!(SshVersion(8, 3) < OLDEST && SshVersion(7, 9) < OLDEST && OLDEST < SshVersion(10, 0));
+        assert!(SshVersion(8, 4) < OLDEST && SshVersion(7, 9) < OLDEST && OLDEST < SshVersion(10, 0));
     }
 
     /// The values of `-o` in `args`.
-    fn options(args: &[String]) -> Vec<&str> {
+    fn set(args: &[String]) -> Vec<&str> {
         args.windows(2)
             .filter(|w| w[0] == "-o")
             .map(|w| w[1].as_str())
@@ -99,7 +113,7 @@ mod tests {
         for asking in [false, true] {
             let args = args(SshVersion(9, 5), &to, asking, "exec x");
             assert!(args.iter().any(|a| a == "-a") && args.iter().any(|a| a == "-x"));
-            let set = options(&args);
+            let set = set(&args);
             assert!(
                 set.contains(&"ClearAllForwardings=yes") && set.contains(&"Tunnel=no"),
                 "{set:?}"
@@ -124,19 +138,24 @@ mod tests {
         let args = args(SshVersion(9, 5), &to, false, "exec x");
         assert_eq!(args[args.len() - 3..], ["--", "build", "exec x"]);
         assert_eq!(args.iter().filter(|a| *a == "build").count(), 1);
+        let config = config_args(SshVersion(9, 5), &to);
+        assert_eq!(
+            (config[0].as_str(), &config[config.len() - 2..]),
+            ("-G", &["--".to_owned(), "build".to_owned()][..])
+        );
     }
 
     #[test]
     fn an_old_ssh_gets_only_options_it_knows() {
         let to = Destination::new("build").unwrap();
         for (version, known) in [
-            (SshVersion(8, 4), false),
+            (SshVersion(8, 5), false),
             (SshVersion(8, 6), false),
             (SshVersion(8, 7), true),
             (SshVersion(10, 0), true),
         ] {
             let args = args(version, &to, false, "x");
-            assert_eq!(options(&args).contains(&"SessionType=default"), known, "{version:?}");
+            assert_eq!(set(&args).contains(&"SessionType=default"), known, "{version:?}");
         }
     }
 }

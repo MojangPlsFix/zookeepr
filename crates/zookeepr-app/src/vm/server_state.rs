@@ -4,12 +4,13 @@
 //! The dialog that adds a server says more about a first connection (`vm/server_words.rs`). Here the server was reached
 //! before, and usually nobody asked: most attempts are the app's own.
 
-use zookeepr_proto::linger::{LingerResult, LingerState};
+use zookeepr_proto::linger::LingerState;
 
+use super::config::servers::user;
 use super::conn_state::Phase;
 use super::env_chooser::{self, CONNECT, NOTICE_STARTING, NOTICE_STOPPED, Notice};
 use super::rail::EnvState;
-use super::server::{End, Server};
+use super::server::{Destination, End, Server};
 use super::server_words;
 
 /// `copy.server_connecting`.
@@ -73,7 +74,7 @@ pub enum Linger {
     #[default]
     Untold,
     Asked,
-    Told(LingerResult),
+    Told(LingerState),
 }
 
 /// A server's connection.
@@ -153,6 +154,9 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         End::SignIn => ("server_sign_in", failed(server, end)),
         End::UnknownHost => ("server_unknown", failed(server, end)),
         End::Ssh(_) => ("server_ssh", failed(server, end)),
+        End::StrictHost => ("server_strict", failed(server, end)),
+        End::Bundle(_) => ("server_bundle", failed(server, end)),
+        End::Failed(_) => ("server_failed", failed(server, end)),
         End::NotInstalled(_) => ("server_not_installed", failed(server, end)),
         End::NewerCore => ("server_newer", failed(server, end)),
     };
@@ -175,22 +179,31 @@ fn failed(server: &Server, end: &End) -> (String, &'static str) {
     (server_words::failure(server, end), TRY_AGAIN)
 }
 
+/// What an administrator types on the server at `destination`. Made here: the user may paste it there, so no word of it is
+/// the server's. The user's name is the one he typed, where it is a plain one, else the variable his shell has it in.
+fn keep_command(destination: &Destination) -> String {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-');
+    let user = user(destination)
+        .filter(|user| user.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') && user.chars().all(plain));
+    format!("sudo loginctl enable-linger {}", user.unwrap_or("\"$USER\""))
+}
+
 /// The banner of a connected server that ends the user's programs when he disconnects; `offered`: its core can change that.
 pub fn logout_banner(server: &Server, offered: bool, linger: &Linger) -> ServerBanner {
     let keep = |label| (label, Act::KeepRunning);
     let (text, actions) = match linger {
         Linger::Untold => (ENDS.to_owned(), offered.then(|| keep(KEEP)).into_iter().collect()),
         Linger::Asked => (CHANGING.to_owned(), Vec::new()),
-        Linger::Told(LingerResult { state, command }) => match (state, command) {
-            (LingerState::NotAllowed, Some(command)) => {
-                let command = super::status::sanitize_msg(command);
+        Linger::Told(state) => match state {
+            LingerState::NotAllowed => {
+                let command = keep_command(&server.destination);
                 (
                     NOT_ALLOWED.replace("{command}", &command),
                     vec![(COPY, Act::Copy(command)), keep(TRY_AGAIN)],
                 )
             }
-            (LingerState::NotAllowed | LingerState::NoLoginctl, _) => (CANNOT.to_owned(), Vec::new()),
-            (LingerState::Kept | LingerState::NextStart | LingerState::Unknown, _) => {
+            LingerState::NoLoginctl => (CANNOT.to_owned(), Vec::new()),
+            LingerState::Kept | LingerState::NextStart | LingerState::Unknown => {
                 (LATER.to_owned(), vec![keep(TRY_AGAIN)])
             }
         },
@@ -232,7 +245,9 @@ pub fn note(link: &Link<'_>) -> Option<String> {
         .reason
         .filter(|end| link.phase != Phase::Connected && end.retries())?;
     Some(match end {
-        End::Unreachable(words) if !words.is_empty() => format!("{words}\n{RETURN}"),
+        End::Unreachable(words) if !words.is_empty() => {
+            format!("{}\n{RETURN}", server_words::says(link.server.name(), words))
+        }
         _ => RETURN.to_owned(),
     })
 }
@@ -242,7 +257,6 @@ mod tests {
     use zookeepr_proto::model::ServerKey;
 
     use super::*;
-    use crate::vm::server::Destination;
 
     fn server() -> Server {
         Server {
@@ -263,15 +277,18 @@ mod tests {
         }
     }
 
-    fn every_end() -> [End; 11] {
+    fn every_end() -> [End; 14] {
         [
             End::SignIn,
             End::UnknownHost,
+            End::StrictHost,
             End::ChangedHost(Default::default()),
             End::Unreachable("connect to host h port 22: Connection timed out".into()),
             End::Unreachable("Could not resolve hostname h: Name or service not known".into()),
             End::Unreachable("connect to host h port 22: Connection refused".into()),
             End::Ssh("This computer has no ssh. Install the OpenSSH client.".into()),
+            End::Bundle("/app/linux/zookeepr: No such file".into()),
+            End::Failed("Unable to negotiate with 192.0.2.1 port 22".into()),
             End::Unsupported("Linux aarch64".into()),
             End::NotInstalled("The server runs no programs from /h.".into()),
             End::NewerCore,
@@ -289,9 +306,9 @@ mod tests {
                 let banner = banner(&link(&server, Some(&end), asked)).expect("a banner");
                 assert!(!banner.actions.is_empty(), "{end:?}");
                 assert!(!banner.text.contains('{'), "{}", banner.text);
-                // The words of this computer's `ssh` are about no server.
+                // What is wrong on this computer is about no server.
                 assert!(
-                    banner.text.contains("Build box") || matches!(end, End::Ssh(_)),
+                    banner.text.contains("Build box") || matches!(end, End::Ssh(_) | End::Bundle(_)),
                     "{}",
                     banner.text
                 );
@@ -390,7 +407,9 @@ mod tests {
         let told = |end: &End| note(&link(&server, Some(end), false));
         assert_eq!(
             told(&End::Unreachable("No route to host".into())).as_deref(),
-            Some("No route to host\nAfter a restart of the server its agents come back once zookeepr is connected.")
+            Some(
+                "The connection to Build box says: “No route to host”.\nAfter a restart of the server its agents come back once zookeepr is connected."
+            )
         );
         assert!(told(&End::Lost).is_some_and(|note| !note.contains('\n')));
         assert!(told(&End::Unreachable(String::new())).is_some_and(|note| !note.contains('\n')));
@@ -423,16 +442,12 @@ mod tests {
     #[test]
     fn each_answer_about_logout_has_its_next_step() {
         let server = server();
-        let told = |state, command: Option<&str>| {
-            let result = LingerResult {
-                state,
-                command: command.map(str::to_owned),
-            };
-            let banner = logout_banner(&server, true, &Linger::Told(result));
+        let told = |state| {
+            let banner = logout_banner(&server, true, &Linger::Told(state));
             let labels: Vec<_> = banner.actions.iter().map(|(label, _)| *label).collect();
             (banner, labels)
         };
-        let (banner, labels) = told(LingerState::NotAllowed, Some("sudo loginctl enable-linger dev\n"));
+        let (banner, labels) = told(LingerState::NotAllowed);
         assert!(
             banner.text.contains("Run sudo loginctl enable-linger dev there once"),
             "{}",
@@ -440,12 +455,28 @@ mod tests {
         );
         assert_eq!(labels, [COPY, TRY_AGAIN]);
         assert_eq!(banner.actions[0].1, Act::Copy("sudo loginctl enable-linger dev".into()));
-        assert_eq!(told(LingerState::NoLoginctl, None).1, [""; 0]);
+        assert_eq!(told(LingerState::NoLoginctl).1, [""; 0]);
         for state in [LingerState::NextStart, LingerState::Unknown] {
-            let (banner, labels) = told(state, None);
+            let (banner, labels) = told(state);
             assert!(banner.text.contains("still ends"), "{}", banner.text);
             assert_eq!(labels, [TRY_AGAIN]);
         }
         assert!(logout_banner(&server, false, &Linger::Untold).actions.is_empty());
+        for (address, user) in [
+            ("_apt.x-1@h", "_apt.x-1"),
+            ("ssh://dev@h:22", "dev"),
+            ("h", "\"$USER\""),
+            ("Dev@h", "\"$USER\""),
+            ("-x@h", "\"$USER\""),
+            ("$(id)@h", "\"$USER\""),
+            ("a@b@h", "\"$USER\""),
+        ] {
+            let to = Destination::new(&format!("ssh://{}", address.trim_start_matches("ssh://"))).unwrap();
+            assert_eq!(
+                keep_command(&to),
+                format!("sudo loginctl enable-linger {user}"),
+                "{address}"
+            );
+        }
     }
 }

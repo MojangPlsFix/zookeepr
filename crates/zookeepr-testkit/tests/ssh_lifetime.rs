@@ -393,7 +393,7 @@ fn one_request_keeps_what_runs_from_ending_at_logout() {
     let mut answer = app.ask("core.linger");
     if answer["state"] == "not_allowed" {
         // No polkit there: the user has an administrator type it, and asks again.
-        assert_eq!(answer["command"], "sudo loginctl enable-linger zk-ssh-asks");
+        assert_eq!(answer, json!({"state": "not_allowed"}));
         assert_eq!(app.ask("core.status")["persistence"], "degraded");
         root.root("enable-linger");
         answer = app.ask("core.linger");

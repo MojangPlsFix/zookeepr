@@ -17,9 +17,8 @@ pub(super) fn keep(shared: &Shared) -> LingerResult {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let caller = caller_env();
-    let user = caller.get("USER").unwrap_or_default();
     if !shared.hub.live().logout_ends {
-        return answer(Linger::On, false, user);
+        return answer(Linger::On, false);
     }
     let linger = platform::sys_enable_linger(&caller);
     let socket = shared
@@ -37,7 +36,7 @@ pub(super) fn keep(shared: &Shared) -> LingerResult {
         shared.hub.set_ends(|ends| *ends = super::hub::Ends::default());
         shared.hub.publish_core(&shared.info);
     }
-    answer(linger, left, user)
+    answer(linger, left)
 }
 
 /// A `keepalive` came. On a Linux server it says that an app came over SSH to a core somebody there had started

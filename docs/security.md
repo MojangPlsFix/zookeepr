@@ -23,15 +23,16 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 | Attempt | What happens | Criterion |
 |---|---|---|
 | Send a path that is a program, or a network share that asks for your Windows sign-in | No path of a server is opened or loaded here: not in the file manager, not as a project icon | AC-ENV-25, AC-SSH-33, AC-SSH-60 |
-| Bring its terminal to the front while you type a password elsewhere | It gets a mark. Only while you have that server selected can a program there change the tab | AC-SSH-34 |
+| Bring its terminal to the front while you type a password in another environment | It gets a mark. While you have that server selected and nothing is open over its terminal, a program there can change the tab and raise the window, also from the tray and over another program, once in 30 s | AC-SSH-34 |
 | Claim to be another environment, or use the id of a terminal that you have elsewhere | The connection says what belongs to whom, never the server. An id that is in use already is not shown | AC-ENV-24, AC-SSH-36 |
 | Send without end, or thousands of notifications | What waits is limited and the server has to wait. Notifications are limited per server, and each names it | AC-SSH-35, AC-SSH-37, AC-SSH-38 |
 | Write a link or a title that looks like something else | As for every terminal: control characters are removed, only `http(s)` links open, on `Ctrl`+click, and a link that reads differently shows its address first | |
-| Lead you to a page on your own `localhost` | A `localhost` link from a server does not open; the text says where the address is | AC-SSH-59 |
+| Lead you to a page on your own `localhost` | No defence, only against confusion: a link that says `localhost`, `127.*`, `0.0.0.0` or `[::1]` does not open, and the text says where the address is. Other spellings, names that lead there and pages that redirect do open, as in every browser | AC-SSH-59 |
 | Read your clipboard | Programs in a terminal cannot (see [Clipboard](#clipboard)) | |
 | Learn about this computer | It gets none of the app's kept errors and none of your `[shell]` paths | AC-ERR-07, AC-SSH-45 |
-| Use your keys to go on to other machines | Your SSH agent is never forwarded and no port is, also where your SSH config asks for it | AC-SSH-18 |
-| Ask for a passphrase in the name of `ssh` | Only `ssh`'s own question about a key file is shown as one. Everything else reads "*name* asks:" | AC-SSH-30 |
+| Use your keys to go on to other machines | Your SSH agent is never forwarded and no port is, also where your SSH config asks for it. Kerberos tickets are, where your config sets `GSSAPIDelegateCredentials yes`: homes on some servers need them | AC-SSH-18 |
+| Ask for a passphrase in the name of `ssh` | Only `ssh`'s own question about a key file is shown as one. Everything else reads "*name* asks:". An `ssh` older than 8.5, which does not mark a server's question, is not used | AC-SSH-20, AC-SSH-30 |
+| Write what looks like a message of `ssh`, or name a command for you to run | A message of the connection is shown as one of the connection to *name*. What the window says of your SSH config, and the commands it offers to copy, come from this computer (`ssh -G`) and never from the server. A server can still claim that its identity has changed; the command then forgets only the key of that server | AC-SSH-22, AC-SSH-29, AC-SSH-55 |
 
 **The connection.** The system's own `ssh` makes it, with your keys, agent, config and known hosts. zookeepr adds no listening port to the server or to this computer.
 
@@ -40,9 +41,9 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 - zookeepr asks only after you click. A connection that it makes by itself fails instead of asking (AC-SSH-21).
 - An address can never be read as an option of `ssh`, which could start a program here (AC-SSH-19).
 
-**What a server learns.** The app's version, the size and colours of the terminals, the settings of `[resume]`, `[agents]` and `[usage]`, everything you type, paste or drop into its terminals, and, as with every use of `ssh`, your public keys and address. Logins of agents and providers are not copied: an agent on a server uses its own login there, and its usage is read there.
+**What a server learns.** The app's version, the size and colours of the terminals, the settings of `[resume]`, `[agents]`, `[usage]` and `[shell_integration]`, the limits of the scrollback, everything you type, paste or drop into its terminals with the names of the files, and, as with every use of `ssh`, your public keys, your address and what your own config sends (`SendEnv`). Logins of agents and providers are not copied: an agent on a server uses its own login there, and its usage is read there.
 
-**On the server** the core is the same as in a distro: it listens on a socket that only your user there can open, and installs itself in your home without root. Another user of the server can do as little as another user of this computer (AC-SEC-02, AC-SEC-03).
+**On the server** the core is the same as in a distro: it listens on a socket that only your user there can open, and installs itself in your home without root. Another user of the server can do as little as another user of this computer: neither reach the core nor read its files (AC-SEC-02, AC-SEC-03, AC-SEC-19).
 
 **As root.** You can sign in as root; the core does not refuse it, as many home servers have no other user. The agents there can then change everything on that server, and the window says so once. A user of its own is the better choice.
 
@@ -86,7 +87,7 @@ zookeepr keeps its own errors and crashes in `errors.json` and `app-errors.json`
 
 **Never written:** screen contents, scrollback, the text you type, terminal environment variables, and provider credentials or tokens. Scrollback (10,000 lines or 8 MiB per terminal by default) lives in the core's memory and goes away with it. After a restart, a resumed terminal starts fresh.
 
-Files are replaced atomically (temp file, sync, rename), with a `.bak` of the previous version for `workspace.json` and `core.json`. They are readable by your user like the rest of your profile; zookeepr does not encrypt them.
+Files are replaced atomically (temp file, sync, rename), with a `.bak` of the previous version for `workspace.json` and `core.json`. On Linux the folder is yours alone (mode `0700`), whatever the rest of your home allows, unless you named it yourself with `ZOOKEEPR_STATE_DIR` or made it a link; on Windows it is as private as the rest of your profile. zookeepr does not encrypt the files.
 
 ## Credentials and tokens
 

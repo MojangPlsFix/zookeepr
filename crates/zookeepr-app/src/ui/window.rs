@@ -56,6 +56,7 @@ use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 
 pub use servers::{ServerLaunch, SshHosts};
+pub use state_dir::prepare_state_dir;
 
 /// `copy.window_title` (D30).
 pub const WINDOW_TITLE: &str = "zookeepr";
@@ -786,5 +787,6 @@ fn second_launch() -> ! {
 }
 
 mod servers;
+mod state_dir;
 #[cfg(test)]
 mod tests;

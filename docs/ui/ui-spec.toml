@@ -830,6 +830,7 @@ ask_host_facts = ["Server", "Address", "Key type", "Fingerprint"]
 ask_changed_title = "The identity of {name} has changed"   # agent, 2026-12-24 (AC-SSH-29)
 ask_changed_body = "zookeepr did not connect. If you did not reinstall {name}, someone may be intercepting the connection."
 ask_changed_forget = "If you know why it changed, run this command and connect again."   # after the body, when there is a command
+ask_changed_remove = "If you know why it changed, remove its old key from your known hosts and connect again."   # agent, 2026-12-24: when there is none
 ask_over_title = "{name} is no longer waiting"         # agent, 2026-12-24: the connection ended under an open question
 ask_over_body = "The connection ended before you answered."
 ask_actions = ["Continue", "Trust and connect", "Copy", "Close"]

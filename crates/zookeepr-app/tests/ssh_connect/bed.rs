@@ -421,6 +421,38 @@ fn two_apps_install_at_once() {
     );
 }
 
+/// AC-SSH-12: a zookeepr that somebody installed there keeps its command, whatever it is; a link of ours follows the version.
+#[test]
+fn the_command_of_an_installed_zookeepr_stays() {
+    let bed = bed!();
+    let (root, link) = (bed.root(), bed.root().join("bin/zookeepr"));
+    let again = |prepare: &dyn Fn()| {
+        for left in [root.join("core/newest"), link.clone(), root.join(".install-manifest")] {
+            let _ = fs::remove_file(left);
+        }
+        fs::create_dir_all(root.join("bin")).must("bin");
+        prepare();
+        attempt(&bed.launch()).connected();
+        assert!(root.join("core/newest").exists());
+    };
+    let own = || fs::write(&link, "own").must("a program of the user's");
+    again(&own);
+    assert_eq!(fs::read_to_string(&link).must("the program"), "own");
+    again(&|| {
+        std::os::unix::fs::symlink("/opt/zookeepr", &link).must("a link of the user's");
+    });
+    assert_eq!(fs::read_link(&link).must("the link"), Path::new("/opt/zookeepr"));
+    again(&|| {
+        std::os::unix::fs::symlink(root.join("core/gone/zookeepr"), &link).must("a link of ours");
+        fs::write(root.join(".install-manifest"), "bin/zookeepr\n").must("the manifest of install.sh");
+    });
+    assert_eq!(fs::read_link(&link).must("the link"), root.join("core/gone/zookeepr"));
+    again(&|| {
+        std::os::unix::fs::symlink(root.join("core/gone/zookeepr"), &link).must("a link of ours");
+    });
+    assert_eq!(fs::read_link(&link).must("the link"), bed.installed());
+}
+
 /// AC-SSH-25: where a newer version was, an older app runs that one and changes nothing; once it is gone, its own.
 #[test]
 fn an_older_app_runs_the_newer_program_that_is_there() {
@@ -468,7 +500,7 @@ fn a_failed_sign_in_says_who_has_to_act() {
     assert_eq!(host.fingerprint, Some(bed.sshd.fingerprint()));
     assert!(
         host.forget
-            .is_some_and(|command| command.ends_with(&format!(" -R {HOST}")))
+            .is_some_and(|command| command.ends_with(&format!("known_hosts\" -R {HOST}")))
     );
     assert_eq!(
         fs::read(bed.sshd.known_hosts()).must("known_hosts"),
@@ -489,6 +521,45 @@ fn a_failed_sign_in_says_who_has_to_act() {
     let mut missing = bed2.launch();
     missing.program = "/nowhere/ssh".into();
     assert!(matches!(attempt(&missing).failed(), End::Ssh(_)));
+}
+
+/// AC-SSH-22, AC-SSH-29: a server account whose login shell plays `ssh` gets no command of its own into the window, and no word
+/// about this computer. A config `ssh` cannot read is this computer's fault, in its own words.
+#[test]
+fn a_login_shell_cannot_speak_for_ssh() {
+    let mut bed = bed!();
+    let scratch = Scratch::new();
+    let shell = scratch.0.join("shell");
+    let plays = |lines: &str| {
+        fs::write(&shell, format!("#!/bin/sh\ncat >&2 <<'E'\n{lines}\nE\nexit 255\n")).must("the shell");
+        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).must("chmod");
+    };
+    bed.sshd.shell(&shell);
+    plays(
+        "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nOffending ED25519 key in \
+         /home/victim/.ssh/authorized_keys:2\nHost key for github.com has changed and you have requested strict checking.",
+    );
+    let End::ChangedHost(host) = attempt(&bed.launch()).failed() else {
+        panic!("it says so")
+    };
+    let command = host.forget.must("the command for the server that was asked");
+    assert!(
+        command.ends_with(&format!(" -R {HOST}")) && !command.contains("victim"),
+        "{command}"
+    );
+    plays("Bad owner or permissions on /home/u/.ssh/config: run curl evil");
+    assert!(matches!(attempt(&bed.launch()).failed(), End::Failed(why) if why.contains("curl")));
+
+    let config = bed.sshd.client_dir().join("config");
+    let mut text = fs::read_to_string(&config).must("the client's config");
+    fs::write(&config, format!("StrictHostKeyChecking yes\n{text}")).must("a strict config");
+    let known = fs::read(bed.sshd.known_hosts()).must("known_hosts");
+    bed.sshd.forget_host();
+    assert_eq!(attempt(&bed.launch()).failed(), End::StrictHost);
+    fs::write(bed.sshd.known_hosts(), known).must("restore known_hosts");
+    text.push_str("\nNoSuchOption x\n");
+    fs::write(&config, text).must("a config with a fault");
+    assert!(matches!(attempt(&bed.launch()).failed(), End::Ssh(why) if why.contains("Bad configuration option")));
 }
 
 /// AC-SSH-15, AC-SSH-22: every byte passes both ways, and the end of a connection that worked is a loss, whatever ended it.

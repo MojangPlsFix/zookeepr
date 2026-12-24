@@ -119,52 +119,16 @@ pub struct ChangedHost {
 }
 
 impl ChangedHost {
-    /// From the lines of `ssh`'s stderr. A jump host can write there too, and the user may run the command: it is made
-    /// only of a plain name and path.
-    pub fn read(errors: &[String]) -> ChangedHost {
-        let after = |head: &str| errors.iter().position(|line| line.contains(head)).map(|at| at + 1);
-        let fingerprint = after("key sent by the remote host is")
-            .and_then(|at| errors.get(at))
+    /// `forget` comes from this computer's own config; only the fingerprint is read from `errors`, the stderr of the
+    /// connection, where the server can write too.
+    pub fn new(errors: &[String], forget: Option<String>) -> ChangedHost {
+        let at = errors
+            .iter()
+            .position(|line| line.contains("key sent by the remote host is"));
+        let fingerprint = at
+            .and_then(|at| errors.get(at + 1))
             .and_then(|line| fingerprint_in(line));
-        let host = errors.iter().find_map(|line| {
-            let (named, _) = line.split_once(" has changed and you have requested strict checking")?;
-            named.split_once("key for ").map(|(_, host)| host)
-        });
-        let file = errors.iter().find_map(|line| {
-            let (_, at) = line.strip_prefix("Offending ")?.split_once(" key in ")?;
-            at.trim_end().rsplit_once(':').map(|(file, _)| file)
-        });
-        ChangedHost {
-            fingerprint,
-            forget: host.and_then(|host| forget(host, file)),
-        }
-    }
-}
-
-/// `ssh-keygen -R` for `host` in the known hosts `file`.
-fn forget(host: &str, file: Option<&str>) -> Option<String> {
-    let name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']');
-    if host.is_empty() || host.starts_with('-') || !host.chars().all(name) {
-        return None;
-    }
-    // A shell reads brackets as a pattern.
-    let host = if host.contains('[') {
-        format!("\"{host}\"")
-    } else {
-        host.to_owned()
-    };
-    let file = file.filter(|file| !file.replace('\\', "/").ends_with("/.ssh/known_hosts"));
-    match file {
-        // The user's own, which it takes by itself.
-        None => Some(format!("ssh-keygen -R {host}")),
-        Some(file)
-            if file
-                .chars()
-                .any(|c| c.is_control() || matches!(c, '"' | '$' | '`' | '%' | '!')) =>
-        {
-            None
-        }
-        Some(file) => Some(format!("ssh-keygen -f \"{file}\" -R {host}")),
+        ChangedHost { fingerprint, forget }
     }
 }
 
@@ -199,6 +163,8 @@ pub struct Field {
 pub const AGAIN: &str = "That was not accepted.";
 pub const CLOSE: &str = "Close";
 pub const COPY: &str = "Copy";
+/// A changed key's: the connection says so, and the server can write there.
+const REPORTED: &str = "Reported fingerprint";
 const CONTINUE: &str = "Continue";
 const TRUST: &str = "Trust and connect";
 
@@ -271,17 +237,14 @@ fn changed(name: &str, host: &ChangedHost) -> Sheet {
     let mut body = format!(
         "zookeepr did not connect. If you did not reinstall {name}, someone may be intercepting the connection."
     );
-    if host.forget.is_some() {
-        body.push_str(" If you know why it changed, run this command and connect again.");
-    }
+    body.push_str(match host.forget {
+        Some(_) => " If you know why it changed, run this command and connect again.",
+        None => " If you know why it changed, remove its old key from your known hosts and connect again.",
+    });
     Sheet {
         title: format!("The identity of {name} has changed"),
         body,
-        facts: host
-            .fingerprint
-            .iter()
-            .map(|print| ("New fingerprint", print.clone()))
-            .collect(),
+        facts: host.fingerprint.iter().map(|print| (REPORTED, print.clone())).collect(),
         command: host.forget.clone(),
         cancel: CLOSE,
         ..Sheet::default()
@@ -340,8 +303,8 @@ impl Asks {
             Question::Declined => Some(ToAsk::Refuse { id }),
             Question::OtherKey(key) => {
                 self.changed = Some(ChangedHost {
-                    fingerprint: key.as_ref().map(|key| key.fingerprint.clone()),
-                    forget: key.as_ref().and_then(|key| forget(&key.host, None)),
+                    fingerprint: key.map(|key| key.fingerprint),
+                    forget: None,
                 });
                 Some(ToAsk::Refuse { id })
             }

@@ -106,7 +106,7 @@ impl EnvConn {
     pub(super) fn lingers(&mut self, reply: Result<Value, &ErrorBody>) -> Vec<Update> {
         let mut updates = vec![Update::Phase];
         self.linger = match reply.map(serde_json::from_value::<LingerResult>) {
-            Ok(Ok(result)) => Linger::Told(result),
+            Ok(Ok(LingerResult { state })) => Linger::Told(state),
             Ok(Err(error)) => {
                 tracing::error!(%error, "an answer about linger that cannot be read");
                 Linger::Untold

@@ -683,6 +683,13 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 ---
 
+#### AC-SEC-19 — The state dir is the user's alone
+- **Statement:** On Linux the core and the app make their state dir with mode `0700` whatever the umask is, with every folder above it that is missing, and give an existing one that mode. A folder that `ZOOKEEPR_STATE_DIR` names, a link, and the folders above it keep theirs. So another user of the computer or server reads neither `workspace.json` nor the logs.
+- **Verify:** unit; integration
+- **Test:** `crates/zookeepr/src/layout/sys.rs::tests::the_state_dir_is_made_the_users_alone_and_his_own_folders_stay`; `crates/zookeepr/tests/serve_lock.rs::fresh_home_is_private_under_umask_000`; `crates/zookeepr-app/src/ui/window/state_dir.rs::tests::the_app_closes_its_state_dir_to_others`
+- **Source:** DECISIONS "Questions of a server's ssh" (security review, 2026-12-24)
+- **Milestone:** Alpha 6
+
 ## BUILD — toolchain, crates and CI (D16–D18, D25 pin, D3)
 
 #### AC-BUILD-01 — Rust toolchain pin
