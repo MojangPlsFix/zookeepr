@@ -143,6 +143,7 @@ impl RootView {
             "tree_worktrees": tree.worktrees().iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
             "tree_selected": tree.selected_id(),
             "strip_worktree": s.strip_worktree,
+            "harnesses": conn.harnesses(),
             "strip": self.tab_ids(cx),
             "pending": s.pending.of_env(s.selected).map(|p| p.key.as_str()).collect::<Vec<_>>(),
             "terminals": terminals,
