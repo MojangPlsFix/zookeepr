@@ -211,7 +211,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(!child.wait().unwrap().success());
-        assert!(members(tree.0).is_empty());
+        // Killed, and gone as soon as the kernel gets to it.
+        while !members(tree.0).is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// Once the leader is gone its id may name a session of somebody else.
