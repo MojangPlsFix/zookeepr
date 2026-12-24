@@ -2040,7 +2040,9 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
     would flicker every few seconds; only an attempt the user started shows that it runs.
   - *After 10 min it is tried every 5 min* instead of every 30 s, since each attempt is a new `ssh`. When the window gets the
     focus or another environment is selected, a server that would wait longer than 5 s is tried at once and the waits start
-    again: that covers a PC that slept and a laptop without its network, without listening to the system for either.
+    again: that covers a PC that slept and a laptop without its network, without listening to the system for either. Measured
+    on Linux (release build, one server away, no window focus): at most 70 ms of CPU in 2 min for the app and its `ssh` while it
+    is tried every 30 s, then 10 to 30 ms for each attempt, and not one wake-up between two of them.
   - *Nothing waits for a server*: not the start, not the questions about setting up agents or updating them, and not
     "Quit and stop all terminals", where one that does not answer within 5 s keeps the app open and is named.
   - *A server that is away is not counted* in the tray and the closing dialog, which says that what runs there goes on.
