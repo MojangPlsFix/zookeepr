@@ -1,0 +1,6 @@
+[H[2J[3J[?25l[38;2;138;138;138m> [0mOpen a pull request for the round 3 design notes
+
+[32m● [0mBash(gh pr create --fill)
+[38;2;138;138;138m  └  [0mhttps://github.com/zookeepr/zookeepr/pull/new/ui-mockups?expand=1&title=Round%203%20design%20notes&body=Rows%2024%20px%2C%20section%20headers%2024%20px
+
+The review is in ]8;;https://github.com/zookeepr/zookeepr/pull/212/files\PR #212]8;;\, the build in ]8;;https://github.com/zookeepr/zookeepr/actions\https://github.com/zookeepr/zookeepr/actions]8;;\.

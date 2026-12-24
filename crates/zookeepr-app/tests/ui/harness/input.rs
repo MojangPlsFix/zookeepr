@@ -75,12 +75,24 @@ impl Driver {
     }
 
     fn dispatch(&mut self, event: PlatformInput) {
+        self.send(event);
+        self.cx.run_until_parked();
+    }
+
+    fn send(&mut self, event: PlatformInput) {
         self.cx
             .update_window(self.window, |_, window, cx| {
                 window.dispatch_event(event, cx);
             })
             .unwrap_or_else(|e| panic!("dispatch mouse event: {e:#}"));
-        self.cx.run_until_parked();
+    }
+
+    /// The pointer moves to `position`, for a press in the same frame.
+    fn point_at(&mut self, position: Point<gpui::Pixels>) {
+        self.send(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
     }
 
     /// Logical bounds of `id` in the current frame (draws one frame to record ids).
@@ -89,7 +101,7 @@ impl Driver {
     }
 
     fn point(&mut self, id: &str) -> Point<gpui::Pixels> {
-        let (x, y) = self.bounds_now(id).center();
+        let (x, y) = self.aim(id);
         Point { x: px(x), y: px(y) }
     }
 
@@ -102,9 +114,42 @@ impl Driver {
         self
     }
 
+    /// Ctrl is held with the pointer on cell (`col`, `row`) of the visible terminal.
+    pub fn ctrl_hover(&mut self, col: u16, row: u16) -> &mut Self {
+        self.cell_hover(col, row, Modifiers::control())
+    }
+
+    /// The pointer is on cell (`col`, `row`) of the visible terminal while `modifiers` are held.
+    pub fn cell_hover(&mut self, col: u16, row: u16, modifiers: Modifiers) -> &mut Self {
+        self.capture();
+        let position = self.cell_at(col, row);
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            modifiers,
+            ..Default::default()
+        }));
+        self
+    }
+
+    /// The centre of cell (`col`, `row`) of the visible terminal.
+    pub fn cell_at(&mut self, col: u16, row: u16) -> Point<gpui::Pixels> {
+        use zookeepr_app::ui::root::RootView;
+        self.cx
+            .update_window(self.window, |view, _, cx| {
+                let root = view.downcast::<RootView>().expect("the scene's root is a RootView");
+                let root = root.read(cx);
+                let view = root.active_tab().and_then(|id| root.terminal_view(id));
+                let view = view.expect("a visible terminal").read(cx);
+                let (w, h) = view.cell_size().expect("the terminal painted");
+                let at = |cells: u16, size: f32| px((f32::from(cells) + 0.5) * size);
+                view.grid_origin() + gpui::point(at(col, w), at(row, h))
+            })
+            .expect("window open")
+    }
+
     pub fn click(&mut self, id: &str) -> &mut Self {
-        let (x, y) = self.bounds_now(id).center();
-        self.click_at((x, y))
+        let at = self.aim(id);
+        self.click_at(at)
     }
 
     /// A left click at logical point `(x, y)`.
@@ -114,17 +159,14 @@ impl Driver {
 
     /// A right click at the centre of `id`.
     pub fn right_click(&mut self, id: &str) -> &mut Self {
-        let at = self.bounds_now(id).center();
+        let at = self.aim(id);
         self.press_at(at, MouseButton::Right)
     }
 
     /// The pointer moves to logical point `(x, y)`, then `button` goes down and up there.
     fn press_at(&mut self, (x, y): (f32, f32), button: MouseButton) -> &mut Self {
         let position = Point { x: px(x), y: px(y) };
-        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            ..Default::default()
-        }));
+        self.point_at(position);
         self.down_up(position, button)
     }
 
@@ -135,12 +177,20 @@ impl Driver {
     }
 
     fn down_up(&mut self, position: Point<gpui::Pixels>, button: MouseButton) -> &mut Self {
+        self.down(position, button);
+        self.up(position, button)
+    }
+
+    fn down(&mut self, position: Point<gpui::Pixels>, button: MouseButton) {
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
             button,
             position,
             click_count: 1,
             ..Default::default()
         }));
+    }
+
+    fn up(&mut self, position: Point<gpui::Pixels>, button: MouseButton) -> &mut Self {
         self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
             button,
             position,
@@ -148,6 +198,29 @@ impl Driver {
             ..Default::default()
         }));
         self
+    }
+
+    /// The left button goes down at the centre of `id` and stays down; returns where.
+    pub fn hold(&mut self, id: &str) -> (f32, f32) {
+        let position = self.point(id);
+        self.point_at(position);
+        self.down(position, MouseButton::Left);
+        (f32::from(position.x), f32::from(position.y))
+    }
+
+    /// The pointer moves to `(x, y)` with the left button down.
+    pub fn drag_to(&mut self, (x, y): (f32, f32)) -> &mut Self {
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: Point { x: px(x), y: px(y) },
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        }));
+        self
+    }
+
+    /// The left button goes up at `(x, y)`.
+    pub fn release(&mut self, (x, y): (f32, f32)) -> &mut Self {
+        self.up(Point { x: px(x), y: px(y) }, MouseButton::Left)
     }
 
     /// A pixel-precise wheel scroll of `dy` logical px over `id`.

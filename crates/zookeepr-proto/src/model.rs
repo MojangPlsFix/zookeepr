@@ -488,6 +488,22 @@ pub struct AgentStatus {
     pub last_reason: Option<Reason>,
     #[serde(default)]
     pub since_ms: u64,
+    /// The program asked something before its first turn, and none has begun since. Stored only: no [`StatusView`] has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked_first: bool,
+}
+
+impl AgentStatus {
+    /// How the latest turn ended, seen or not, while nothing came after it. `idle` alone does not end it: a program that
+    /// never reports `done` says so instead, and one that comes back in its tab says that it runs.
+    pub fn result(&self) -> Option<Completion> {
+        match (self.word?, self.last_reason) {
+            (Word::Done, _) => Some(Completion::Done),
+            (Word::Error, _) => Some(Completion::Error),
+            (Word::Idle, Some(Reason::Done | Reason::Error)) => self.completion,
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -503,9 +519,9 @@ pub enum Creator {
     Unknown,
 }
 
-/// The harness agent the user typed into a shell tab, while it runs (D41, User decisions 2026-12-19): reported by
-/// the harness's own session hook or extension, a lost shell whose record carries one comes back as a login shell
-/// that runs this session's resume argv. Every field is validated again (harness table key, session id, path)
+/// The session a harness's own session hook or extension reported (D41, User decisions 2026-12-19). A shell tab has the
+/// one of the agent the user typed into it, while that runs: lost, it comes back as a login shell that runs this
+/// session's resume argv. An agent tab: [`TerminalRec::typed_agent`]. Every field is validated again (harness table key, session id, path)
 /// before anything is launched.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedAgent {
@@ -566,7 +582,8 @@ pub struct TerminalRec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub session_ambiguous: bool,
     /// A shell tab's hand-typed agent with a known session, set when its reports name it and cleared when it ends
-    /// (D41); `None` for every other terminal.
+    /// (D41). An agent terminal has one once its agent shows another session than the one it was started with (`/clear`,
+    /// `/resume`): the one it comes back with, whose id `kind` has too. `None` for every other terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_agent: Option<TypedAgent>,
     /// `agent spawn --quiet`: a finished turn of this terminal's agent raises no notification.

@@ -274,9 +274,21 @@ impl RenderState {
         self.invalidated = true;
     }
 
+    /// The frame on the screen: the last one read.
+    pub fn last_frame(&self) -> Option<&Frame> {
+        self.last.as_ref()
+    }
+
     /// When a hold that is in progress runs out, so the caller can schedule a frame then.
     pub fn hold_deadline(&self) -> Option<Instant> {
         self.hold.deadline().filter(|_| self.holding)
+    }
+
+    /// Whether an update now would show the last frame again: what the terminal holds is not on the screen then.
+    pub fn holds(&self, term: &Terminal, now: Instant) -> Result<bool, Error> {
+        let synchronized = term.mode(SYNCHRONIZED_OUTPUT)?;
+        let mut hold = Hold { since: self.hold.since };
+        Ok(hold.step(synchronized, self.last.is_some(), now) == HoldStep::Hold)
     }
 
     /// Captures the terminal's current screen, unless the program is holding it (then the last frame stays).

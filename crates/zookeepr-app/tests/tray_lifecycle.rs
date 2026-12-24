@@ -1,6 +1,6 @@
 //! INT-15 tray lifecycle (M1.U23, M1.U24; D12): the real app (`AppDriver`, `--e2e-control stdio`) against one real
 //! daemon in an isolated `<h>`. Tray-only mode stays connected and shows what arrived meanwhile (AC-CORE-41), Quit
-//! leaves the cores running (AC-CORE-42), Quit and stop all stops them (AC-CORE-43), no tray host makes close quit
+//! leaves the cores running (AC-CORE-42), Quit and stop all stops them and brings what ran back (AC-CORE-43), no tray host makes close quit
 //! (AC-CORE-44), and the login command line starts tray-only and connects (AC-CORE-45). The CLI form of tray-only
 //! mode: `zookeepr status` and `zookeepr terminal new` from a terminal (AC-CORE-51, M3.C1).
 //!
@@ -15,8 +15,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use zookeepr_app::vm::autostart::{self, BACKGROUND_FLAG};
 use zookeepr_testkit::app_driver::AppDriver;
+use zookeepr_testkit::fake_harness::launch_argv;
 use zookeepr_testkit::wire::RawConn;
-use zookeepr_testkit::{BlockHandle, Instance, TestApp, eventually, procs};
+use zookeepr_testkit::{BlockHandle, Instance, PATIENCE, TestApp, eventually, procs, wait_for};
 
 const TWO_SECONDS: Duration = Duration::from_secs(2);
 
@@ -180,37 +181,73 @@ fn quit_leaves_cores_running() {
     );
 }
 
-/// AC-CORE-43: Quit and stop all (confirmed in the window) stops the core, its terminals become `stopped`/`user`,
-/// the app exits, and the next app start resumes nothing.
+/// AC-CORE-43, AC-MODAL-40: `Quit, keep them running` of the question leaves the core and its terminals as they are; the
+/// confirmed stop ends them, the app exits, and the next app start resumes them in their tabs (AC-RESUME-39).
 #[test]
 fn quit_and_stop_all_stops_cores() {
-    let inst = Instance::builder().build();
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
+    inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
     let host = Host::start();
     let mut app = launch(&inst, &host, &[]);
     connected(&mut app);
-    let block = BlockHandle::new(&inst);
-    let id = block_terminal(&inst, &block);
-    let mut core = inst.daemon();
-    app.window_close();
-    app.wait(json!({"path": "$.window_open", "eq": false}));
-    app.tray("quit_and_stop");
-    // From the tray with the window closed, the confirmation opens the window first.
-    app.wait(json!({"path": "$.dialog.action", "exists": true}));
-    assert!(core.is_alive(), "nothing stopped before the confirmation");
-    app.click("dialog.btn:action");
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let mut cli = TestApp::connect_as(&inst, "cli");
+    let cwd = dir.to_str().expect("UTF-8");
+    let spawned = cli.ok("agent.spawn", json!({"harness": "claude", "cwd": cwd}));
+    let agent = spawned["terminal"]["id"].as_str().expect("a terminal").to_owned();
+    let shell = cli.ok("terminal.new", json!({"cwd": cwd}))["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    drop(cli);
+    let launches = || {
+        let all = inst.fake().launches().into_iter();
+        all.filter(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == agent.as_str() && l["mode"] != "help")
+            .collect::<Vec<_>>()
+    };
+    wait_for("the agent", PATIENCE, || (launches().len() == 1).then_some(()));
+    let core = inst.daemon();
+    let ask = |app: &mut AppDriver| {
+        app.window_close();
+        app.wait(json!({"path": "$.window_open", "eq": false}));
+        app.tray("quit_and_stop");
+        // From the tray with the window closed, the confirmation opens the window first.
+        let says = "1 agent and 1 other terminal end. The agent comes back with its conversation at the next start. \
+                    Everything else running in a terminal is lost.";
+        app.wait(json!({"path": "$.dialog.body", "eq": says}));
+        assert!(core.is_alive(), "nothing stopped before the answer");
+    };
+
+    ask(&mut app);
+    app.click("dialog.btn:alternate");
     assert_quits(&mut app);
-    core.wait_exit(TWO_SECONDS);
-    assert_eq!(record_state(&inst, &id), json!({"type": "stopped", "reason": "user"}));
+    assert!(inst.daemon().same_process(&core), "the plain Quit stops no core");
+    assert_eq!(inst.daemon().core_status()["live_terminals"], 2);
 
     let mut app = launch(&inst, &host, &[]);
     connected(&mut app);
-    let next = inst.daemon();
+    ask(&mut app);
+    app.click("dialog.btn:action");
+    assert_quits(&mut app);
+    eventually("the core exits", TWO_SECONDS, || !core.is_alive());
+    for id in [&agent, &shell] {
+        assert_eq!(record_state(&inst, id), json!({"type": "lost"}));
+    }
+
+    let mut app = launch(&inst, &host, &[]);
+    connected(&mut app);
+    let resumed = wait_for("the resumed agent", PATIENCE, || launches().get(1).cloned());
     assert_eq!(
-        next.core_status()["live_terminals"],
-        0,
-        "the next start resumes nothing"
+        launch_argv(&resumed),
+        ["--resume", spawned["session_id"].as_str().expect("a session")]
     );
-    assert_eq!(record_state(&inst, &id), json!({"type": "stopped", "reason": "user"}));
+    eventually("both tabs back", PATIENCE, || {
+        [&agent, &shell]
+            .iter()
+            .all(|id| record_state(&inst, id)["type"] == "running")
+    });
     app.tray("quit");
     assert_quits(&mut app);
 }

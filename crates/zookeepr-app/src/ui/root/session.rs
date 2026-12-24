@@ -19,6 +19,7 @@ use super::tray_life;
 use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered, to_u16};
 use crate::conn::Inbox;
 use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS, Update};
+use crate::ui::press::released;
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
 use crate::ui::tabs::Tabs;
@@ -124,6 +125,7 @@ impl RootView {
             settings: None,
             settings_category: None,
             setup_run: None,
+            update_first: None,
             chooser: None,
             search: None,
             start_prompt: None,
@@ -153,7 +155,9 @@ impl RootView {
             zoom_pill: None,
             image_paste: Default::default(),
             drawn: Default::default(),
+            was_covered: false,
             os_title: None,
+            tray: Default::default(),
         }
     }
 
@@ -402,6 +406,7 @@ impl RootView {
                 .background_executor()
                 .spawn(async move { launch.distro_running() })
                 .await;
+            released(cx).await;
             let _ = this.update(cx, |this, cx| {
                 if env_chooser::reconnects_after_loss(running) {
                     this.schedule_retry(env, cx);
@@ -464,7 +469,10 @@ impl RootView {
                 self.read_setup(env);
             }
             Update::Usage => self.usage_changed(env, window, cx),
-            Update::Versions => self.versions_changed(env, cx),
+            Update::Versions => {
+                self.versions_changed(env, cx);
+                self.refresh_tray(&self.sessions_now(cx), cx);
+            }
             Update::Harnesses => {
                 if selected {
                     self.refresh_tabs(window, cx);
@@ -672,6 +680,7 @@ impl RootView {
             let wait = Duration::from_millis(at - now);
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
+                released(cx).await;
                 let _ = this.update_in(cx, |this, window, cx| this.refresh_phase(window, cx));
             })
         });

@@ -32,8 +32,12 @@ mod remote;
 
 pub use remote::Remote;
 
-/// Chunks queued for one terminal's delivery thread before its holder's reader waits.
-const CHANNEL: usize = 256;
+/// The output of one terminal its holder sends before the terminal's delivery thread gives credit: the link's reader never
+/// waits for one terminal while others have output.
+const WINDOW: u32 = 256 << 10;
+/// Chunks queued for one terminal's delivery thread before its holder's reader waits, which only a holder without credit
+/// brings about: past the window ([`proto::cost`]) come at most the turn that filled it, a handover's rest and the end.
+const CHANNEL: usize = (WINDOW as usize >> 10) + 8;
 /// How long a new holder may take to listen.
 const START_WAIT: Duration = Duration::from_secs(10);
 /// How long each handover step may take per holder.
@@ -321,6 +325,7 @@ impl Holders {
             version: proto::VERSION,
             token: token.to_owned(),
             build: self.build.clone(),
+            window: Some(WINDOW),
         };
         stream.write_all(&proto::json(proto::HELLO, 0, &hello))?;
         let mut reader = platform::sys_try_clone(&stream)?;
@@ -510,8 +515,12 @@ impl Holders {
                     sent &= link.send(&proto::frame(proto::SCREEN, id, &screen.encode())).is_ok();
                 }
             }
+            // Before `done` leaves: `stored` may be read before this thread runs again.
+            link.step(Step::Sent);
             sent &= link.send(&proto::frame(proto::DONE, 0, &[])).is_ok();
-            link.step(if sent { Step::Sent } else { Step::Lost });
+            if !sent {
+                link.step(Step::Lost);
+            }
         }
         for link in &links {
             let state = link.wait_past(Handover::Sent, STEP_WAIT);

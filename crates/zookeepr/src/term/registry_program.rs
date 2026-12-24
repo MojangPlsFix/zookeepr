@@ -44,6 +44,30 @@ pub(crate) struct Watch {
     /// changed; never taken with `programs` held (the sink takes the terminal's info, whose holder may be waiting
     /// for `programs`: a prompt's return checks the owners).
     thread: Mutex<Option<String>>,
+    /// The terminal ends to come back ([`Terminals::suspend`]): its records stay as they are.
+    frozen: AtomicBool,
+}
+
+/// Holds a terminal's records as they are ([`Watch::freeze`]).
+pub(super) struct Frozen<'a> {
+    watch: &'a Watch,
+    stays: bool,
+}
+
+impl Frozen<'_> {
+    /// The terminal ends: they stay so, and resume also when it had only just been resumed.
+    pub(super) fn keep(mut self) {
+        self.watch.settle();
+        self.stays = true;
+    }
+}
+
+impl Drop for Frozen<'_> {
+    fn drop(&mut self) {
+        if !self.stays {
+            self.watch.frozen.store(false, Ordering::Release);
+        }
+    }
 }
 
 /// Where a captured session id goes: the terminal's sink.
@@ -251,6 +275,7 @@ impl Watch {
             captures,
             sink: OnceLock::new(),
             thread: Mutex::new(None),
+            frozen: AtomicBool::new(false),
         })
     }
 
@@ -299,6 +324,9 @@ impl Watch {
         };
         {
             let mut programs = lock(&self.programs);
+            if self.frozen.load(Ordering::Acquire) {
+                return;
+            }
             let Some(report) = osc7577::authenticate(payload, &programs.token, now, Os::HOST) else {
                 return;
             };
@@ -352,6 +380,9 @@ impl Watch {
             .collect();
         let now = now_ms();
         let mut programs = lock(&self.programs);
+        if self.frozen.load(Ordering::Acquire) {
+            return None;
+        }
         let mut changed = false;
         for (owner, gone) in seen {
             changed |= programs.check_exit(owner, gone, now);
@@ -369,6 +400,33 @@ impl Watch {
             programs.rearmed = false;
             self.save(&mut programs);
         }
+    }
+
+    /// The terminal is about to end and come back: what its records name now is stored, and neither a last report nor the
+    /// owners' end changes it, until the guard is dropped. Not under the terminal's info lock, which storing a session
+    /// takes.
+    pub(super) fn freeze(&self) -> Frozen<'_> {
+        {
+            let _programs = lock(&self.programs);
+            self.frozen.store(true, Ordering::Release);
+        }
+        // One taken right before may not be stored yet.
+        self.keep();
+        Frozen {
+            watch: self,
+            stays: false,
+        }
+    }
+
+    /// The daemon stops and the terminal comes back with the next one: its records stay as they are.
+    pub(super) fn hold(&self) {
+        let _programs = lock(&self.programs);
+        self.frozen.store(true, Ordering::Release);
+    }
+
+    /// Whether its records stay as they are.
+    pub(super) fn held(&self) -> bool {
+        self.frozen.load(Ordering::Acquire)
     }
 
     /// Removes the records file: the terminal ended and nothing resumes it.

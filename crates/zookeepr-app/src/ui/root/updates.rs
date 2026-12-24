@@ -112,7 +112,9 @@ impl RootView {
         let inbox = events.clone();
         let pump = cx.spawn(async move |this, cx| {
             loop {
-                for event in inbox.next().await {
+                let events = inbox.next().await;
+                crate::ui::press::released(cx).await;
+                for event in events {
                     if this.update(cx, |this, cx| this.update_event(event, cx)).is_err() {
                         return;
                     }
@@ -376,7 +378,6 @@ impl RootView {
                 self.focus_terminal(window, cx);
             }
         }
-        self.open_waiting(window, cx);
     }
 
     /// The window is gone, and the card with it.

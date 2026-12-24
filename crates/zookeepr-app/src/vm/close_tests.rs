@@ -19,6 +19,11 @@ fn confirm(decision: TabClose) -> Dialog {
     }
 }
 
+/// The question before a shell with a program closes.
+fn ask_nvim() -> Dialog {
+    confirm(tab_close(&facts(Harness::Shell, None, Some("nvim"))))
+}
+
 /// Sent without asking, and so without force.
 fn close_now() -> TabClose {
     TabClose::Now(Action::CloseTab {
@@ -110,18 +115,6 @@ fn a_refused_close_asks_and_its_confirm_forces() {
 }
 
 #[test]
-fn quit_stop_dialog_has_the_destructive_structure() {
-    let d = quit_stop_dialog();
-    assert_eq!(d.title, "Quit and stop all terminals?");
-    assert_eq!(
-        d.body,
-        "Every terminal in every environment stops and its program ends."
-    );
-    assert_eq!(d.confirm, "Stop all terminals");
-    assert_eq!(d.action, Action::QuitAndStop);
-}
-
-#[test]
 fn dialog_focus_and_keys() {
     let mut s = DialogState::default();
     assert_eq!(s.focus(), Button::Cancel);
@@ -154,12 +147,12 @@ fn dialog_focus_and_keys() {
     assert_eq!(s.activate(Button::Cancel), Resolution::Cancelled);
     assert_eq!(s.focus(), Button::Cancel);
     // Without an alternate action the state has two buttons.
-    assert_eq!(DialogState::of(&quit_stop_dialog()), DialogState::default());
+    assert_eq!(DialogState::of(&ask_nvim()), DialogState::default());
 }
 
 #[test]
 fn three_button_dialog_walks_cancel_alternate_confirm() {
-    let mut dialog = quit_stop_dialog();
+    let mut dialog = ask_nvim();
     dialog.alternate = Some(Box::new(Alternate {
         label: "Other".into(),
         action: Action::QuitAndStop,
@@ -187,7 +180,7 @@ fn three_button_dialog_walks_cancel_alternate_confirm() {
 
 #[test]
 fn checkbox_follows_the_buttons_and_toggles() {
-    let mut dialog = quit_stop_dialog();
+    let mut dialog = ask_nvim();
     dialog.option = Some("Also".into());
     let mut s = DialogState::of(&dialog);
     assert!(!s.checked());
@@ -223,10 +216,7 @@ fn checkbox_follows_the_buttons_and_toggles() {
     assert_eq!(walk(&mut s, DialogKey::Prev), Button::Confirm);
     assert_eq!(walk(&mut s, DialogKey::Prev), Button::Alternate);
     // Other dialogs' actions ignore the checkbox.
-    assert_eq!(
-        dialog.action_for(Resolution::Confirmed, true),
-        Some(Action::QuitAndStop)
-    );
+    assert_eq!(dialog.action_for(Resolution::Confirmed, true), Some(dialog.action));
 }
 
 #[test]
@@ -288,19 +278,9 @@ fn window_close_destroys_and_keeps_the_tray_client() {
 
 #[test]
 fn tray_items() {
-    assert_eq!(on_tray(TrayCommand::Open, false), TrayStep::ShowWindow);
-    assert_eq!(on_tray(TrayCommand::Open, true), TrayStep::ShowWindow);
-    assert_eq!(on_tray(TrayCommand::Quit, true), TrayStep::Exit);
-    assert_eq!(on_tray(TrayCommand::Quit, false), TrayStep::Exit);
-    for (window_open, show_window) in [(true, false), (false, true)] {
-        assert_eq!(
-            on_tray(TrayCommand::QuitAndStop, window_open),
-            TrayStep::Confirm {
-                show_window,
-                dialog: quit_stop_dialog()
-            }
-        );
-    }
+    assert_eq!(on_tray(TrayCommand::Open), TrayStep::ShowWindow);
+    assert_eq!(on_tray(TrayCommand::Quit), TrayStep::Exit);
+    assert_eq!(on_tray(TrayCommand::QuitAndStop), TrayStep::Confirm);
 }
 
 fn env(id: &str, state: EnvState) -> EnvButton {
@@ -395,9 +375,6 @@ fn copy_matches_the_spec() {
         ("confirm_action_close_tab", ACTION_CLOSE_TAB),
         ("confirm_title_running", TITLE_RUNNING),
         ("confirm_title_blocked", TITLE_BLOCKED),
-        ("confirm_title_quit_stop", TITLE_QUIT_STOP),
-        ("confirm_body_quit_stop", BODY_QUIT_STOP),
-        ("confirm_action_quit_stop", ACTION_QUIT_STOP),
     ] {
         assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
     }
@@ -422,7 +399,9 @@ fn a_dialog_is_moot_once_its_subject_is_gone() {
     let with = |action| Dialog { action, ..tab.clone() };
     assert_eq!(with(Action::RemoveWorktree(remove)).subject(), Subject::Worktree("w_1"));
     assert_eq!(with(Action::HideWorktree(hide)).subject(), Subject::Worktree("w_2"));
-    assert_eq!(quit_stop_dialog().subject(), Subject::App);
+    for action in [Action::QuitAndStop, Action::Quit] {
+        assert_eq!(with(action).subject(), Subject::App);
+    }
 
     // Each subject is looked up in its own list only.
     let listed = |ids: &'static [&'static str]| move |id: &str| ids.contains(&id);

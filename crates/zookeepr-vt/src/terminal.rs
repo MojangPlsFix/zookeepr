@@ -9,6 +9,7 @@
 #![allow(non_upper_case_globals)]
 
 use crate::callbacks::{self, HookState, Hooks};
+use crate::find::Finder;
 use ghostty_vt_sys::*;
 use std::fmt;
 use std::panic::resume_unwind;
@@ -240,10 +241,12 @@ pub struct Terminal {
     raw: GhosttyTerminal,
     /// Owned (from `Box::into_raw`), registered as userdata; freed after `raw` in `Drop`.
     state: *mut HookState,
+    /// The search in progress (`find.rs`).
+    pub(crate) finder: Option<Finder>,
 }
 
-// SAFETY: libghostty keeps no thread-affine state in a terminal (no thread-locals, no thread handles); it only asks
-// that calls on one terminal are serialized, which `&mut self` / `!Sync` guarantee. The hook state holds only `Send`
+// SAFETY: libghostty keeps no thread-affine state in a terminal or its search (no thread-locals, no thread handles); it
+// only asks that calls on one terminal are serialized, which `&mut self` / `!Sync` guarantee. The hook state holds only `Send`
 // closures and a `Send` panic payload, so moving both to another thread is sound.
 unsafe impl Send for Terminal {}
 
@@ -276,7 +279,11 @@ impl Terminal {
         }
         let state = Box::into_raw(Box::new(HookState::new(hooks)));
         // From here `Drop` frees both, also when configuring fails.
-        let mut terminal = Terminal { raw, state };
+        let mut terminal = Terminal {
+            raw,
+            state,
+            finder: None,
+        };
         terminal.configure(max_lines, max_bytes)?;
         Ok(terminal)
     }
@@ -368,6 +375,7 @@ impl Terminal {
         // SAFETY: `raw` is live and `bytes` is readable for its length; hooks reach the state through userdata while
         // this function holds no reference to it.
         unsafe { ghostty_terminal_vt_write(self.raw, bytes.as_ptr(), bytes.len()) };
+        self.changed();
         self.resume_hook_panic();
     }
 
@@ -375,8 +383,16 @@ impl Terminal {
     pub fn resize(&mut self, cols: u16, rows: u16, cell_width_px: u32, cell_height_px: u32) -> Result<(), Error> {
         // SAFETY: `raw` is live; a resize may run hooks (mode 2048 size reports), as in `write`.
         let rc = unsafe { ghostty_terminal_resize(self.raw, cols, rows, cell_width_px, cell_height_px) };
+        self.changed();
         self.resume_hook_panic();
         check("ghostty_terminal_resize", rc)
+    }
+
+    /// What a search last read is out of date.
+    pub(crate) fn changed(&mut self) {
+        if let Some(finder) = &mut self.finder {
+            finder.stale = true;
+        }
     }
 
     fn resume_hook_panic(&mut self) {
@@ -386,7 +402,7 @@ impl Terminal {
         }
     }
 
-    fn get<T>(&self, data: GhosttyTerminalData, out: &mut T) -> Result<(), Error> {
+    pub(crate) fn get<T>(&self, data: GhosttyTerminalData, out: &mut T) -> Result<(), Error> {
         // SAFETY: `raw` is live; every caller passes the output type terminal.h documents for `data`.
         check("ghostty_terminal_get", unsafe {
             ghostty_terminal_get(self.raw, data, (out as *mut T).cast())
@@ -510,38 +526,9 @@ impl Terminal {
             ghostty_terminal_grid_ref(self.raw, point, &mut grid)
         })?;
         // The grid ref stays valid until the next mutation, which `&self` excludes.
-        let mut cell: GhosttyCell = 0;
-        // SAFETY: `grid` is a valid ref and `cell` a valid out pointer.
-        check("ghostty_grid_ref_cell", unsafe {
-            ghostty_grid_ref_cell(&grid, &mut cell)
-        })?;
-        let mut wide: GhosttyCellWide = 0;
-        // SAFETY: CELL_DATA_WIDE writes a GhosttyCellWide.
-        check("ghostty_cell_get(WIDE)", unsafe {
-            ghostty_cell_get(cell, GhosttyCellData_GHOSTTY_CELL_DATA_WIDE, (&raw mut wide).cast())
-        })?;
-        let width = match wide {
-            GhosttyCellWide_GHOSTTY_CELL_WIDE_WIDE => CellWidth::Wide,
-            GhosttyCellWide_GHOSTTY_CELL_WIDE_SPACER_TAIL => CellWidth::SpacerTail,
-            GhosttyCellWide_GHOSTTY_CELL_WIDE_SPACER_HEAD => CellWidth::SpacerHead,
-            _ => CellWidth::Narrow,
-        };
+        let width = width(&grid)?;
         let text = graphemes(&grid)?.into_iter().filter_map(char::from_u32).collect();
-        let none = GhosttyStyleColor {
-            tag: 0,
-            value: GhosttyStyleColorValue { palette: 0 },
-        };
-        let mut style = GhosttyStyle {
-            fg_color: none,
-            bg_color: none,
-            underline_color: none,
-            flags: 0,
-            reserved: 0,
-        };
-        // SAFETY: `grid` is a valid ref and `style` a valid out pointer.
-        check("ghostty_grid_ref_style", unsafe {
-            ghostty_grid_ref_style(&grid, &mut style)
-        })?;
+        let style = style(&grid)?;
         Ok(Cell {
             text,
             width,
@@ -567,8 +554,48 @@ impl Drop for Terminal {
     }
 }
 
+/// The width of the cell at `grid`, which must be current.
+pub(crate) fn width(grid: &GhosttyGridRef) -> Result<CellWidth, Error> {
+    let mut cell: GhosttyCell = 0;
+    // SAFETY: `grid` is a valid ref and `cell` a valid out pointer.
+    check("ghostty_grid_ref_cell", unsafe {
+        ghostty_grid_ref_cell(grid, &mut cell)
+    })?;
+    let mut wide: GhosttyCellWide = 0;
+    // SAFETY: CELL_DATA_WIDE writes a GhosttyCellWide.
+    check("ghostty_cell_get(WIDE)", unsafe {
+        ghostty_cell_get(cell, GhosttyCellData_GHOSTTY_CELL_DATA_WIDE, (&raw mut wide).cast())
+    })?;
+    Ok(match wide {
+        GhosttyCellWide_GHOSTTY_CELL_WIDE_WIDE => CellWidth::Wide,
+        GhosttyCellWide_GHOSTTY_CELL_WIDE_SPACER_TAIL => CellWidth::SpacerTail,
+        GhosttyCellWide_GHOSTTY_CELL_WIDE_SPACER_HEAD => CellWidth::SpacerHead,
+        _ => CellWidth::Narrow,
+    })
+}
+
+/// The style of the cell at `grid`, which must be current.
+fn style(grid: &GhosttyGridRef) -> Result<GhosttyStyle, Error> {
+    let none = GhosttyStyleColor {
+        tag: 0,
+        value: GhosttyStyleColorValue { palette: 0 },
+    };
+    let mut style = GhosttyStyle {
+        fg_color: none,
+        bg_color: none,
+        underline_color: none,
+        flags: 0,
+        reserved: 0,
+    };
+    // SAFETY: `grid` is a valid ref and `style` a valid out pointer.
+    check("ghostty_grid_ref_style", unsafe {
+        ghostty_grid_ref_style(grid, &mut style)
+    })?;
+    Ok(style)
+}
+
 /// The codepoints of the cell at `grid`.
-fn graphemes(grid: &GhosttyGridRef) -> Result<Vec<u32>, Error> {
+pub(crate) fn graphemes(grid: &GhosttyGridRef) -> Result<Vec<u32>, Error> {
     let mut buf = vec![0u32; 8];
     let mut written = 0usize;
     // SAFETY: `grid` is a valid ref and `buf` is writable for `buf.len()` codepoints.

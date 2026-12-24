@@ -53,7 +53,8 @@ impl Report {
     fn status(&self, terminal: &TerminalId, event: Event<'_>) {
         let now = self.host.wall_ms();
         let mut info = lock(&self.info);
-        if info.removed {
+        // A suspended agent's last words (its shell's prompt, a harness that says goodbye) end nothing: it comes back.
+        if info.removed || (info.suspended && event != Event::Exited) {
             return;
         }
         // The prompt's return: a program that reported may have ended (its record goes after the exit grace).
@@ -88,13 +89,14 @@ impl Report {
         let Some(harness) = harness else {
             return;
         };
-        if event == Event::PromptStart && info.typed.is_some() {
+        let held = info.typed.is_some();
+        if event == Event::PromptStart && held {
             match self.records.update(terminal, &mut |rec| rec.typed_agent = None) {
                 Ok(()) => info.typed = None,
                 Err(err) => tracing::warn!(%terminal, error = %err.message, "cannot forget the hand-typed agent"),
             }
         }
-        if harness != info.harness {
+        if harness != info.harness || held != info.typed.is_some() {
             info.harness = harness;
             self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
         }
@@ -144,9 +146,15 @@ impl Report {
 
     /// The pane reported its harness session id (Codex, M3.A7): stored durably unless the tab was removed.
     pub(super) fn session(&self, terminal: &TerminalId, session: &str) {
-        if !lock(&self.info).removed {
-            self.records.set_session(terminal, session);
+        let mut info = lock(&self.info);
+        if info.removed || info.suspended {
+            return;
         }
+        self.records.set_session(terminal, session);
+        // As on the record: what its hook said of another session before is over.
+        info.typed = info.typed.take().filter(|typed| typed.session_id == session);
+        info.sessions = info.sessions.saturating_add(1);
+        self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
     }
 }
 
@@ -290,12 +298,12 @@ impl Sink for Report {
         self.status(terminal, Event::Exited);
         // What the record holds now: this end, or the user stop that kept its own.
         let stored = self.records.terminals().into_iter().find(|rec| rec.id == *terminal);
-        // An ended or stopped terminal resumes nothing: its OSC 7577 records go. A lost one keeps them, and a newer
-        // start that took the record already has its own.
+        // An ended, stopped or removed terminal resumes nothing: its OSC 7577 records go. A lost one keeps them, also
+        // once the stopping daemon has given its records back, and a newer start that took the record already has its own.
         if let Some(program) = &self.program
-            && stored
-                .as_ref()
-                .is_none_or(|rec| matches!(rec.state, TermState::Exited { .. } | TermState::Stopped { .. }))
+            && stored.as_ref().map_or(!program.held(), |rec| {
+                matches!(rec.state, TermState::Exited { .. } | TermState::Stopped { .. })
+            })
         {
             program.forget();
         }
@@ -399,11 +407,13 @@ mod tests {
             exit: None,
             state: None,
             removed: false,
+            suspended: false,
             flush: None,
             status,
             marks: Marks::default(),
             last_active_ms: 0,
             typed: None,
+            sessions: 0,
             prompt_back: false,
         }
     }

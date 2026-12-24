@@ -297,6 +297,17 @@ fn a_refusal_without_restart_stays_refused() {
     assert_eq!(c.banner(S, "Linux").map(|b| b.key()), Some("update"));
 }
 
+#[test]
+fn a_refused_restart_of_a_refusing_core_is_over() {
+    let mut c = ConnState::new(true);
+    c.attempt(0);
+    c.refused(2);
+    c.restart();
+    c.restart_refused();
+    c.lost(S);
+    assert_eq!(c.phase(), Phase::Refused { live_terminals: 2 });
+}
+
 /// AC-STATE-11, AC-STATE-17, AC-STATE-18: the tooltip note per degraded marker and core `warnings`.
 #[test]
 fn note_per_degraded_marker_and_warnings() {

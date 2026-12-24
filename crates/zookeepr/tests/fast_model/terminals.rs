@@ -99,7 +99,7 @@ fn terminal_cwd_and_title_are_debounced() {
     assert_eq!(doc["terminals"][0]["last_cwd"], Value::Null, "not published yet");
     assert_eq!(doc["terminals"][0]["title_user"], Value::Null, "not published yet");
     assert!(svc.writer().wait_ms().is_some());
-    svc.writer().flush().unwrap();
+    svc.flush().unwrap();
     let doc = json(&tmp.state());
     assert_eq!(doc["terminals"][0]["last_cwd"], "/srv");
     assert_eq!(doc["terminals"][0]["title_user"], "logs");
@@ -107,7 +107,7 @@ fn terminal_cwd_and_title_are_debounced() {
     assert!(!svc.rename_terminal(&id, Some("logs")).unwrap());
     assert_eq!(svc.writer().wait_ms(), None, "nothing changed, nothing pending");
     assert!(svc.rename_terminal(&id, None).unwrap());
-    svc.writer().flush().unwrap();
+    svc.flush().unwrap();
     assert_eq!(json(&tmp.state())["terminals"][0]["title_user"], Value::Null);
     let gone = TermId::from_u32(9);
     assert_eq!(
@@ -149,7 +149,7 @@ fn terminal_moves_stay_inside_their_worktree() {
         ["t_00000001", "t_00000002"],
         "debounced"
     );
-    svc.writer().flush().unwrap();
+    svc.flush().unwrap();
     assert_eq!(tab_order(&json(&tmp.state()), 0), ["t_00000002", "t_00000001"]);
 
     let still = svc.move_terminal(&TermId::from_u32(2), 0).unwrap();
@@ -161,7 +161,7 @@ fn terminal_moves_stay_inside_their_worktree() {
     let unowned = svc.move_terminal(&TermId::from_u32(4), 0).unwrap();
     assert!(unowned.value && unowned.events.is_empty());
     assert_eq!(ids(&svc), [1, 4, 2, 3]);
-    svc.writer().flush().unwrap();
+    svc.flush().unwrap();
     assert_eq!(
         ids_on_disk(&json(&tmp.state())),
         ["t_00000001", "t_00000004", "t_00000002", "t_00000003"]

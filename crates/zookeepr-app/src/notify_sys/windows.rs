@@ -47,7 +47,8 @@ impl Notifier {
 pub fn start(icon: &Path, own_home: bool, clicks: Clicks) -> Result<Notifier, String> {
     let icon = icon.to_string_lossy().into_owned();
     let read = || hkcu_string(AUMID_KEY, "IconUri").ok().flatten();
-    if registers_aumid(own_home, read().as_deref()) {
+    let there = read().is_some_and(|icon| Path::new(&icon).is_file());
+    if registers_aumid(own_home, there) {
         let registered = set_hkcu_string(AUMID_KEY, "DisplayName", APP_NAME)
             .and_then(|()| set_hkcu_string(AUMID_KEY, "IconUri", &icon));
         if let Err(e) = registered {

@@ -132,7 +132,7 @@ static PROXY: LazyLock<Arc<Proxy>> = LazyLock::new(|| {
         }
     });
     let tls = Arc::new(
-        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()

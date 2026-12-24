@@ -60,7 +60,7 @@ impl RootView {
                 *stale = true;
             }
         }
-        self.save(cx);
+        self.save_due(self.now_ms(cx), cx);
     }
 
     /// Lists of environment `env` changed (`projects`: its core listed them, so its tree is the core's from now on): the
@@ -88,51 +88,73 @@ impl RootView {
         } else {
             snapshots.update_tabs(&conn.spec.id, &conn.terminals, now)
         };
-        let Some(delay) = armed else { return };
-        s.snapshot_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(delay)).await;
-            // The root may be gone; it saved everything when the app quit.
-            let _ = this.update(cx, |this, cx| this.save(cx));
-        }));
+        if armed.is_some() {
+            self.arm_snapshots(cx);
+        }
     }
 
-    /// Writes `ui.json` and the environment snapshots when they changed since their last write, off the UI thread.
+    /// One timer for the next snapshot that is due.
+    fn arm_snapshots(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        let due = s.snapshots.as_ref().and_then(Snapshots::due);
+        s.snapshot_task = due.map(|due| {
+            cx.spawn(async move |this, cx| {
+                let wait = Duration::from_millis(due.saturating_sub(now));
+                cx.background_executor().timer(wait).await;
+                // The root may be gone; it saved everything when the app quit.
+                let _ = this.update(cx, |this, cx| this.save_due(due, cx));
+            })
+        });
+    }
+
+    /// Writes `ui.json` when it changed since its last write, and the environment snapshots whose time has come at `now`,
+    /// off the UI thread.
+    pub(super) fn save_due(&mut self, now: u64, cx: &mut Context<Self>) {
+        let (ui, unix_ms) = (self.give_ui(), self.clock.unix_ms());
+        let snapshots = self.session.as_mut().and_then(|s| s.snapshots.as_mut());
+        let snapshots = snapshots.map(|all| all.take_due(now, unix_ms)).unwrap_or_default();
+        write_behind(ui, snapshots, cx);
+        self.arm_snapshots(cx);
+    }
+
+    /// Writes `ui.json` and every environment snapshot that changed since its last write, off the UI thread.
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
-        let (ui, snapshots) = self.give_saves();
-        if ui.is_none() && snapshots.is_empty() {
-            return;
-        }
-        cx.background_spawn(async move { write(ui, snapshots) }).detach();
+        write_behind(self.give_ui(), self.give_snapshots(), cx);
     }
 
     /// [`RootView::save`] on this thread, before the process ends: also what is being written is then on disk.
     pub fn flush(&mut self, cx: &mut Context<Self>) {
         self.release_every_status(cx);
-        self.give_saves();
+        self.give_ui();
+        self.give_snapshots();
         let snapshots = self.session.as_ref().and_then(|s| s.snapshots.as_ref());
         write(self.store.clone(), snapshots.map(Snapshots::writes).unwrap_or_default());
     }
 
-    /// Gives what changed to the savers; those to have write it.
-    fn give_saves(&mut self) -> (Option<Saver<UiState>>, Writes) {
-        let now_ms = self.clock.unix_ms();
-        let store = self
-            .store
-            .as_ref()
-            .filter(|store| self.ui != self.saved || store.failed());
-        if let Some(store) = store {
-            store.put(self.ui.clone(), now_ms / 1000);
-            self.saved = self.ui.clone();
-        }
-        let ui = store.cloned();
+    /// Gives `ui.json` to its saver, which has to write it.
+    fn give_ui(&mut self) -> Option<Saver<UiState>> {
+        let store = self.store.as_ref();
+        let store = store.filter(|store| self.ui != self.saved || store.failed())?;
+        store.put(self.ui.clone(), self.clock.unix_ms() / 1000);
+        self.saved = self.ui.clone();
+        Some(store.clone())
+    }
+
+    /// Gives every snapshot that changed to its saver; nothing waits for its time then.
+    fn give_snapshots(&mut self) -> Writes {
+        let unix_ms = self.clock.unix_ms();
         let Some(s) = self.session.as_mut() else {
-            return (ui, Writes::default());
+            return Writes::default();
         };
         s.snapshot_task = None;
-        (
-            ui,
-            s.snapshots.as_mut().map(|all| all.changed(now_ms)).unwrap_or_default(),
-        )
+        s.snapshots.as_mut().map(|all| all.changed(unix_ms)).unwrap_or_default()
+    }
+}
+
+fn write_behind(ui: Option<Saver<UiState>>, snapshots: Writes, cx: &mut Context<RootView>) {
+    if ui.is_some() || !snapshots.is_empty() {
+        cx.background_spawn(async move { write(ui, snapshots) }).detach();
     }
 }
 

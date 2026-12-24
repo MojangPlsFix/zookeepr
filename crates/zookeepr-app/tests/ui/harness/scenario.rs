@@ -47,8 +47,8 @@ pub struct Fixture {
     pub step: Vec<FixtureStep>,
 }
 
-/// One `[[step]]`: the chord bound to an action, literal keys, typed text, a click at an element, or an app
-/// action dispatched directly, on a fixture row (`dispatch` + `target`, FIXTURES §1).
+/// One `[[step]]`: the chord bound to an action, literal keys, typed text, a click at an element, Ctrl held
+/// over a terminal cell, or an app action dispatched directly, on a fixture row (`dispatch` + `target`, FIXTURES §1).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FixtureStep {
@@ -60,6 +60,12 @@ pub struct FixtureStep {
     pub text: Option<String>,
     #[serde(default)]
     pub click: Option<String>,
+    /// Column and row of the visible terminal the pointer rests on while Ctrl is held.
+    #[serde(default)]
+    pub ctrl_hover: Option<[u16; 2]>,
+    /// The same without Ctrl.
+    #[serde(default)]
+    pub hover: Option<[u16; 2]>,
     #[serde(default)]
     pub dispatch: Option<String>,
     /// The fixture id (`p_*`, `w_*`, `g_*`) a `dispatch` acts on.
@@ -106,6 +112,12 @@ impl FixtureStep {
         }
         if let Some(id) = &self.click {
             driver.click(&ui_id_of(id, base));
+        }
+        if let Some([col, row]) = self.ctrl_hover {
+            driver.ctrl_hover(col, row);
+        }
+        if let Some([col, row]) = self.hover {
+            driver.cell_hover(col, row, gpui::Modifiers::default());
         }
         if let Some(action) = &self.action {
             let chord = Spec::get().raw["keys"][action.as_str()]
@@ -375,16 +387,28 @@ impl Scenario {
         variant
     }
 
+    /// The shot's key in [`SHOTS`]. A frame shows the ids of the FakeCore copy it was drawn from, so the key names
+    /// the copy this case is on: a case on none yet joins one that has the shot.
     fn cache_key(&self) -> String {
         let labels: Vec<&str> = self.steps.iter().map(|(label, _)| label.as_str()).collect();
-        format!(
+        let frame = format!(
             "{}|{}|{}|{:?}|{:?}",
             self.fixture.id,
             labels.join(">"),
             self.scale,
             self.size,
             self.backend
-        )
+        );
+        let Some(base) = self.fixture.core_key().filter(|_| self.fixture.scene == "app-root") else {
+            return frame;
+        };
+        let copy = super::fake_core::copy_with(&base, |at| {
+            SHOTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&format!("{frame}|{at}"))
+        });
+        format!("{frame}|{copy}")
     }
 
     /// Opens the scenario's window without capturing, for tests that drive it step by step. An `app-root` scene
@@ -422,11 +446,8 @@ impl Scenario {
 
     /// The shot of this scenario if a case already rendered it, without rendering one.
     pub fn cached(&self) -> Option<Arc<Shot>> {
-        let cell = SHOTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&self.cache_key())
-            .cloned()?;
+        let key = self.cache_key();
+        let cell = SHOTS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()?;
         let shot = cell.shot.get()?.clone();
         super::report::attach_shot(&shot);
         Some(shot)
@@ -434,10 +455,11 @@ impl Scenario {
 
     /// Renders (or reuses) the shot of this scenario (a variant's under its own [`Shot::variant`] name).
     pub fn render(self) -> Arc<Shot> {
+        let key = self.cache_key();
         let cell = SHOTS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .entry(self.cache_key())
+            .entry(key)
             .or_default()
             .clone();
         let variant = self.variant();

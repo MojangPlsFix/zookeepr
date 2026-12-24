@@ -199,8 +199,6 @@ impl RootView {
     /// terminal, which it no longer covers.
     pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.push_views(window, cx);
-        // What waited for the overlay to close asks next, unless the overlay's own action opens another one first.
-        cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
         // A palette opened over the Agents page (a distro start) returns to the page.
         if let Some(page) = &self.skills {
             window.focus(&page.focus_handle(cx), cx);
@@ -238,9 +236,9 @@ impl RootView {
 
     /// The visible session changed (another tab or environment) under the overlays it owned: an open dialog or
     /// Edit modal closes as Cancel, sending nothing, and the palette closes. Focus is the caller's: it shows the
-    /// new session. The question about every environment's agents stays. True when something was closed.
+    /// new session. A question about every environment's agents stays. True when something was closed.
     pub(super) fn dismiss_overlays(&mut self, cx: &mut Context<Self>) -> bool {
-        let dialog = self.dialog.is_some() && !self.asks_setup(cx);
+        let dialog = self.dialog.is_some() && !self.asks(cx);
         let open = self.palette.is_some() || dialog || self.edit_modal().is_some() || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette(cx);

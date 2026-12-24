@@ -3,7 +3,8 @@ use zookeepr_proto::model::{AgentStatus, BlockKind, Completion, Reason, Shown, W
 use zookeepr_proto::msg::AppView;
 
 use super::{
-    Event, MSG_MAX, Report, agent_gone, apply, forget_agent, lost, mark_unread, sanitize, shown, view, watched,
+    Event, MSG_MAX, Report, agent_gone, apply, came_back, forget_agent, lost, mark_unread, same_turn, sanitize, shown,
+    unwritten, view, watched,
 };
 
 fn report(word: Option<Word>) -> Report<'static> {
@@ -199,33 +200,113 @@ fn display_mapping_table() {
         Some(Completion::Error),
         Some(Completion::IdleAfterWorking),
     ];
-    for word in words {
-        for completion in completions {
-            for unseen in [false, true] {
-                let status = AgentStatus {
-                    word,
-                    completion,
-                    completion_gen: 4,
-                    seen_gen: if unseen { 3 } else { 4 },
-                    ..AgentStatus::default()
-                };
-                let want = match word {
-                    None => None,
-                    Some(Word::Working) => Some(Shown::Working),
-                    Some(Word::Blocked) => Some(Shown::Blocked),
-                    Some(Word::Error) if unseen => Some(Shown::Blocked),
-                    Some(Word::Done) if unseen => Some(Shown::Done),
-                    Some(Word::Idle) if unseen && completion == Some(Completion::IdleAfterWorking) => Some(Shown::Done),
-                    Some(_) => Some(Shown::Idle),
-                };
-                assert_eq!(shown(&status), want, "{word:?} {completion:?} unseen={unseen}");
-                let row = view(&status);
-                assert_eq!(row.state, want);
-                assert_eq!(row.error, unseen && word == Some(Word::Error), "{word:?}");
-                assert_eq!(row.seen, !unseen);
-                assert_eq!(row.status, status);
-            }
+    // What ended the latest turn; every reason but the first two came after its result.
+    let reasons = [
+        Some(Reason::Done),
+        Some(Reason::Error),
+        Some(Reason::Interrupted),
+        Some(Reason::Blocked),
+        Some(Reason::Cleared),
+        Some(Reason::Exited),
+        None,
+    ];
+    let of = |word, completion, last_reason, unseen| AgentStatus {
+        word,
+        completion,
+        last_reason,
+        completion_gen: 4,
+        seen_gen: if unseen { 3 } else { 4 },
+        ..AgentStatus::default()
+    };
+    for (word, completion) in words.into_iter().flat_map(|w| completions.map(|c| (w, c))) {
+        for (reason, unseen) in reasons.into_iter().flat_map(|r| [(r, false), (r, true)]) {
+            let status = of(word, completion, reason, unseen);
+            let stands = matches!(reason, Some(Reason::Done | Reason::Error));
+            let want = match word {
+                None => None,
+                Some(Word::Working) => Some(Shown::Working),
+                Some(Word::Blocked) => Some(Shown::Blocked),
+                Some(Word::Error) if unseen => Some(Shown::Blocked),
+                Some(Word::Done) if unseen => Some(Shown::Done),
+                Some(Word::Idle) if unseen && stands => match completion {
+                    Some(Completion::Error) => Some(Shown::Blocked),
+                    Some(_) => Some(Shown::Done),
+                    None => Some(Shown::Idle),
+                },
+                Some(_) => Some(Shown::Idle),
+            };
+            let case = format!("{word:?} {completion:?} {reason:?} unseen={unseen}");
+            assert_eq!(shown(&status), want, "{case}");
+            let row = view(&status);
+            assert_eq!(row.state, want);
+            let failed = want == Some(Shown::Blocked) && word != Some(Word::Blocked);
+            assert_eq!(row.error, failed, "{case}");
+            assert_eq!(row.seen, !unseen);
+            assert_eq!(row.status, status);
         }
+    }
+}
+
+/// AC-AGENT-55: a harness that comes back in its tab reports `idle`: the result it left stays what the tab shows until it is
+/// seen or the agent works again, and can be marked unread after.
+#[test]
+fn an_unseen_result_outlives_a_resume() {
+    for (result, state, error) in [(Word::Done, Shown::Done, false), (Word::Error, Shown::Blocked, true)] {
+        let mut status = AgentStatus::default();
+        for (word, at) in [(Word::Working, 10), (result, 20)] {
+            apply(&mut status, Event::Report(report(Some(word))), true, at);
+        }
+        // The core or the PC went down with it, and it came back twice.
+        assert!(!apply(&mut status, Event::Exited, true, 30));
+        for at in [40, 50] {
+            apply(&mut status, Event::Report(report(Some(Word::Idle))), true, at);
+            let row = view(&status);
+            assert_eq!((row.state, row.error, row.seen), (Some(state), error, false));
+            assert_eq!(
+                (status.completion_gen, status.since_ms),
+                (1, 20),
+                "the same result, as old as it is"
+            );
+        }
+        let mut works = status.clone();
+        feed(&mut works, Some(Word::Working));
+        assert_eq!(shown(&works), Some(Shown::Working));
+        feed(&mut works, Some(Word::Idle));
+        assert_eq!(
+            shown(&works),
+            Some(Shown::Idle),
+            "interrupted since: the old result is over"
+        );
+
+        assert!(seen(&mut status));
+        assert_eq!((shown(&status), view(&status).error), (Some(Shown::Idle), false));
+        assert_eq!(mark_unread(&mut status), Some(true));
+        assert_eq!((shown(&status), view(&status).error), (Some(state), error));
+    }
+}
+
+/// AC-RESUME-30: a shell whose agent comes back keeps only a result nobody has seen.
+#[test]
+fn a_shells_agent_that_comes_back_keeps_an_unseen_result() {
+    for words in [
+        &[Word::Working, Word::Done][..],
+        &[Word::Error],
+        &[Word::Done, Word::Idle],
+    ] {
+        let mut status = run(words, true);
+        let before = status.clone();
+        came_back(&mut status, 50);
+        assert_eq!(status, before, "{words:?}");
+        seen(&mut status);
+        came_back(&mut status, 50);
+        assert_eq!((status.word, status.since_ms), (None, 50), "{words:?}: seen");
+    }
+    // A result cleared since is not shown any more, so nothing of it is kept.
+    for words in [&[Word::Done, Word::Working, Word::Idle][..], &[Word::Idle]] {
+        let mut status = run(words, true);
+        came_back(&mut status, 50);
+        assert_eq!(status.word, None, "{words:?}");
+        assert!(view(&status).seen);
     }
 }
 
@@ -287,6 +368,11 @@ fn since_moves_only_when_the_word_changes() {
     assert_eq!((status.since_ms, status.seq), (10, 2));
     apply(&mut status, Event::Report(report(Some(Word::Done))), true, 30);
     assert_eq!(status.since_ms, 30);
+    // An interrupted turn, though the result before it is still unseen.
+    for (word, at) in [(Word::Working, 40), (Word::Idle, 50)] {
+        apply(&mut status, Event::Report(report(Some(word))), true, at);
+        assert_eq!(status.since_ms, at, "{word:?}");
+    }
 }
 
 #[test]
@@ -538,4 +624,70 @@ fn only_a_finished_seen_turn_can_be_marked_unread() {
         assert!(seen(&mut status));
         assert_eq!(shown(&status), Some(Shown::Idle));
     }
+}
+
+#[test]
+fn only_a_message_leaves_the_turn_as_it_was() {
+    let says = |word, msg| {
+        Event::Report(Report {
+            msg,
+            ..report(Some(word))
+        })
+    };
+    let mut status = run(&[Word::Done, Word::Working], true);
+    let before = status.clone();
+    assert!(apply(&mut status, says(Word::Working, "Bash"), true, 50));
+    assert_ne!(status, before);
+    assert!(same_turn(&before, &status));
+    // What a crash must not lose, one by one: the word, a result, whether it was seen, what it waits for.
+    let change = |change: fn(&mut AgentStatus)| {
+        let mut after = before.clone();
+        change(&mut after);
+        !same_turn(&before, &after)
+    };
+    assert!(change(|s| s.word = Some(Word::Idle)));
+    assert!(change(|s| s.kind = Some(BlockKind::Question)));
+    assert!(change(|s| s.app = Some("pi".to_owned())));
+    assert!(change(|s| s.harness = Some("pi".to_owned())));
+    assert!(change(|s| s.completion_gen += 1));
+    assert!(change(|s| s.completion = Some(Completion::Error)));
+    assert!(change(|s| s.seen_gen += 1));
+    assert!(change(|s| s.last_reason = Some(Reason::Interrupted)));
+    assert!(change(|s| s.since_ms += 1));
+    assert!(change(|s| s.asked_first = true));
+}
+
+/// AC-AGENT-54: only an agent that never began a turn was never written to; one that asked something before the first counts.
+#[test]
+fn an_agent_nobody_wrote_to_has_only_rested_or_asked() {
+    use Word::{Blocked, Done, Error, Idle, Working};
+    for (words, want) in [
+        (&[][..], false),
+        (&[Idle], true),
+        (&[Idle, Idle], true),
+        (&[Blocked], false),
+        (&[Blocked, Idle], true),
+        (&[Blocked, Idle, Blocked, Blocked, Idle], true),
+        (&[Idle, Blocked, Idle], true),
+        (&[Working, Idle], false),
+        (&[Idle, Working], false),
+        (&[Idle, Working, Idle], false),
+        (&[Idle, Working, Blocked, Idle], false),
+        (&[Blocked, Idle, Working, Idle], false),
+        (&[Blocked, Working, Blocked, Idle], false),
+        (&[Blocked, Idle, Done, Idle], false),
+        (&[Error, Idle], false),
+    ] {
+        let status = run(words, true);
+        assert_eq!(unwritten(&status), want, "{words:?}");
+        assert!(!view(&status).status.asked_first, "a client was told");
+    }
+    // What it was before its program cleared its record, or its tab was lost, is not known.
+    let mut cleared = run(&[Blocked, Idle], true);
+    feed(&mut cleared, None);
+    feed(&mut cleared, Some(Idle));
+    let mut replaced = run(&[Blocked, Idle], true);
+    lost(&mut replaced, 9);
+    feed(&mut replaced, Some(Idle));
+    assert_eq!([unwritten(&cleared), unwritten(&replaced)], [false, false]);
 }

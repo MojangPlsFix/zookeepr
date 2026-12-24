@@ -58,7 +58,7 @@ use crate::ui::{
     text_input, theme,
     window::AppConfig,
 };
-use crate::vm::close::{QuitProgress, QuitStop, StopResult};
+use crate::vm::close::QuitStop;
 use crate::vm::conn_state::{Banner, Phase, ViewInput, view_for};
 use crate::vm::env_chooser::{Chooser, StartPrompt};
 use crate::vm::keymap::Keymap;
@@ -91,6 +91,8 @@ mod keys;
 mod layout;
 mod overlays;
 mod paste;
+/// `Quit and stop all terminals`: the question, the stop and its answers.
+mod quit_stop;
 mod render;
 mod search;
 mod session;
@@ -107,9 +109,13 @@ mod status;
 mod tabs;
 /// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
 mod toasts;
+/// The tray menu's content, and where a click outside the window leads.
+mod tray;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
 mod tree;
+/// `Update agents before they resume?` (User decisions 2026-12-22).
+mod update_first;
 /// The app's own update (D55): the check, the notice and "Update now".
 mod updates;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
@@ -121,6 +127,7 @@ mod zoom;
 
 pub use distros::follow_distros;
 pub use toasts::Toasts;
+pub use tray::Errand;
 pub use updates::{Jobs as UpdateJobs, follow_updates};
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
@@ -159,7 +166,7 @@ const PROJECT_ADD: &str = "project.add";
 const WORKTREE_CREATE: &str = "worktree.create";
 /// The PROJECTS tree's actions (M2.U1, PLAN §Keybindings).
 const SIDEBAR_FOCUS: &str = "sidebar.focus";
-/// The project filter (M2.U4, `Ctrl+Shift+F`).
+/// The project filter (M2.U4, `Ctrl+Shift+S`).
 const PANEL_SEARCH: &str = "panel.search";
 const WORKTREE_NEXT: &str = "worktree.next";
 const WORKTREE_PREV: &str = "worktree.prev";
@@ -237,9 +244,12 @@ pub enum RootEvent {
     SelectWorktree(String),
     /// A row action of the tree (`worktree.remove`, `project.remove` on `Delete`) with the row's id as target.
     RowAction { action: &'static str, target: String },
+    /// The tray icon says something new ([`RootView::tray_view`]).
+    Tray,
     /// Tray-only, `app.activate` or `focus_requested` arrived: the app shows its window again (M1.U23).
     ShowWindow,
-    /// An update is installed, or waits for the app to go: quit, leaving the cores running.
+    /// An update is installed or waits for the app to go, or the user chose `Quit, keep them running`: quit, leaving the
+    /// cores running.
     Quit,
     /// Without a connection (tests, fixtures): the Edit modal's save, for the app to send (M2.U5).
     Request {
@@ -371,36 +381,6 @@ fn discovered(id: &str, cx: &gpui::App) -> EnvState {
         .map_or(EnvState::Connected, |d| d.state)
 }
 
-impl RootView {
-    /// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
-    fn record_stop(&mut self, env: usize, result: StopResult, cx: &mut Context<Self>) {
-        let Some(s) = self.session.as_mut() else { return };
-        let id = s.envs[env].spec.id.clone();
-        if let Some(progress) = s.quit.as_mut().map(|q| q.record(&id, result)) {
-            self.settle_quit(progress, cx);
-        }
-    }
-
-    /// Acts on where the quit-and-stop stands: exits, or ends it and stays open, saying which core did not stop.
-    fn settle_quit(&mut self, progress: QuitProgress, cx: &mut Context<Self>) {
-        match progress {
-            QuitProgress::Exit => cx.quit(),
-            QuitProgress::Failed(failed) => {
-                if let Some(s) = self.session.as_mut() {
-                    s.quit = None;
-                }
-                let shown = self.window.is_some();
-                for (env, why) in &failed {
-                    tracing::error!(shown, env, detail = why, "a core did not stop");
-                }
-                self.notice = Some(crate::vm::remove::not_stopped(&failed));
-                cx.notify();
-            }
-            QuitProgress::Waiting => {}
-        }
-    }
-}
-
 /// Registers the text inputs' key bindings (Backspace, word jumps, clipboard) once per app, with the first root.
 fn bind_text_keys(cx: &mut gpui::App) {
     let bound = cx
@@ -447,6 +427,8 @@ pub struct RootView {
     settings_category: Option<&'static str>,
     /// The "Set up all" that waits for its environments.
     setup_run: Option<crate::vm::setup::Run>,
+    /// Since when `Update agents before they resume?` is due, and whether a timer asks it.
+    update_first: Option<(u64, bool)>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
     /// Where the rows of the open search go.
@@ -505,8 +487,12 @@ pub struct RootView {
     image_paste: paste::ImagePaste,
     /// What the last frame showed of the lists, but for what the views draw.
     drawn: batch::Drawn,
+    /// Whether something covered what opens on its own when last looked ([`RootView::follow_cover`]).
+    was_covered: bool,
     /// The bound window's title as last set.
     os_title: Option<String>,
+    /// What the tray icon says.
+    tray: crate::vm::tray::menu::Menu,
 }
 
 impl RootView {

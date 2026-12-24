@@ -232,14 +232,14 @@ impl Mirrors {
         if !m.view.read(cx).focus_handle(cx).is_focused(window) {
             return false;
         }
-        m.view.update(cx, |v, cx| v.host_key_up(event, cx))
+        m.view.update(cx, |v, _| v.host_key_up(event))
     }
 
     pub fn element(&self, id: &str) -> Option<AnyElement> {
         self.0.get(id).map(|m| m.view.clone().into_any_element())
     }
 
-    /// The view of tab `id`, for tests.
+    /// The view of tab `id`.
     pub fn view(&self, id: &str) -> Option<Entity<TerminalView>> {
         self.0.get(id).map(|m| m.view.clone())
     }

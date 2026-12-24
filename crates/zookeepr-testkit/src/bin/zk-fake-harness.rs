@@ -34,7 +34,7 @@ mod imp {
     use serde_json::{Value, json};
     use zookeepr_testkit::emit::AnsiMix;
     use zookeepr_testkit::fake_harness::{
-        Mode, claude_transcript, invocation, last_session, personality, session_line, version_line,
+        Mode, claude_finds, claude_transcript, invocation, last_session, personality, session_line, version_line,
     };
     use zookeepr_testkit::fake_hooks as hooks;
     use zookeepr_testkit::procs;
@@ -143,10 +143,11 @@ mod imp {
     /// gets its transcript (which a test removes to model a session quit before its first message).
     fn create_session(home: &Path, name: &str, id: &str) -> Result<(), String> {
         let path = home.join("fake").join("sessions").join(id);
-        if path.is_dir() {
+        if path.is_file() {
             return Ok(());
         }
-        fs::create_dir_all(&path).map_err(err)?;
+        fs::create_dir_all(home.join("fake").join("sessions")).map_err(err)?;
+        fs::write(&path, "{}\n").map_err(err)?;
         if name == "claude" {
             let file = transcript(home, id);
             if let Some(dir) = file.parent() {
@@ -161,7 +162,7 @@ mod imp {
     }
 
     fn session_exists(home: &Path, id: &str) -> bool {
-        home.join("fake").join("sessions").join(id).is_dir()
+        home.join("fake").join("sessions").join(id).is_file()
     }
 
     impl Fake {
@@ -412,8 +413,8 @@ mod imp {
                     eprintln!("no such session: {id}");
                     return Ok(1);
                 }
-                // Claude Code resumes from its transcript in this dir's project store, as the real one does.
-                if name == "claude" && !transcript(&home, id).is_file() {
+                let config = hooks::config_dir(&home, "claude", "CLAUDE_CONFIG_DIR");
+                if name == "claude" && !claude_finds(&config, &cwd(), id) {
                     eprintln!("No conversation found with session ID: {id}");
                     return Ok(1);
                 }

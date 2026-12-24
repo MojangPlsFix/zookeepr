@@ -18,7 +18,9 @@ use super::groups::Choices;
 use super::path::{PathStyle, normalize};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
-use crate::store::{Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
+use crate::agent::typed;
+use crate::status::same_turn;
+use crate::store::{DEBOUNCE_MS, Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
 
 const SCHEMA: Schema = Schema {
     current: super::VERSION,
@@ -30,6 +32,9 @@ fn physical(style: PathStyle, path: &str) -> Option<String> {
     let real = std::fs::canonicalize(path).ok()?;
     normalize(style, &real.to_string_lossy()).ok()
 }
+
+/// The longest `workspace.json` waits for what an agent only says about the turn it is in ([`same_turn`]).
+pub const MESSAGE_SAVE_MS: u64 = 60_000;
 
 /// A handler result with the events to broadcast.
 #[derive(Debug, PartialEq, Eq)]
@@ -108,7 +113,19 @@ impl<I: FnMut() -> u32> Service<I> {
             let bytes = to_bytes(&ws).map_err(OpenError::Serialize)?;
             writer.commit(&bytes).map_err(OpenError::Publish)?;
         }
-        Ok((Self { ws, writer, ids }, loaded.report))
+        let service = Self { ws, writer, ids };
+        Ok((service, loaded.report))
+    }
+
+    /// The workspace in `file` as it is, for a change without a core (its caller holds `core.lock`); `None` when there is
+    /// none. Only [`Service::open`] starts one or says whose it is.
+    pub fn open_idle(env: Env, file: PathBuf, ids: I) -> Result<Option<Self>, LoadError> {
+        let ws = load::<Workspace>(&env, &file, &SCHEMA)?.value;
+        Ok(ws.map(|ws| Self {
+            ws,
+            writer: Writer::new(env, file),
+            ids,
+        }))
     }
 
     pub fn workspace(&self) -> &Workspace {
@@ -134,14 +151,30 @@ impl<I: FnMut() -> u32> Service<I> {
         let mut next = self.ws.clone();
         let (value, events) = f(&mut next, &mut self.ids)?;
         if !next.same_document(&self.ws) {
-            let bytes = to_bytes(&next).map_err(internal)?;
-            match durability {
-                Durability::Sync => self.writer.commit(&bytes).map_err(internal)?,
-                Durability::Debounced => self.writer.schedule(bytes),
-            }
+            self.write(durability, &next)?;
         }
         self.ws = next;
         Ok(Outcome { value, events })
+    }
+
+    /// Sees to it that the file follows `next`, which the caller adopts at once: durable ones are in it, with
+    /// everything that waited.
+    fn write(&self, durability: Durability, next: &Workspace) -> Result<(), ErrorBody> {
+        match durability {
+            Durability::Sync => {
+                let bytes = to_bytes(next).map_err(internal)?;
+                self.writer.commit(&bytes).map_err(internal)
+            }
+            Durability::Debounced => {
+                self.writer.expect_within(DEBOUNCE_MS);
+                Ok(())
+            }
+        }
+    }
+
+    /// Publishes everything that waits.
+    pub fn flush(&self) -> Result<(), PublishError> {
+        self.writer.flush(|| to_bytes(&self.ws))
     }
 
     /// [`Workspace::resolve_path`] against the real filesystem.
@@ -308,10 +341,7 @@ impl<I: FnMut() -> u32> Service<I> {
             }
         }
         if !changed.is_empty() {
-            self.writer
-                .commit(&to_bytes(&ws).map_err(internal)?)
-                .map_err(internal)?;
-            self.ws = ws;
+            self.swap_in(Durability::Sync, ws)?;
         }
         Ok(changed)
     }
@@ -426,11 +456,7 @@ fn terminal_not_found(id: &TermId) -> ErrorBody {
 impl<I: FnMut() -> u32> Service<I> {
     /// Publishes `next` and only then adopts it.
     fn swap_in(&mut self, durability: Durability, next: Workspace) -> Result<(), ErrorBody> {
-        let bytes = to_bytes(&next).map_err(internal)?;
-        match durability {
-            Durability::Sync => self.writer.commit(&bytes).map_err(internal)?,
-            Durability::Debounced => self.writer.schedule(bytes),
-        }
+        self.write(durability, &next)?;
         self.ws = next;
         Ok(())
     }
@@ -496,31 +522,43 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(true)
     }
 
-    /// The terminal's agent status (M3.A1, debounced). Returns whether it changed.
+    /// The terminal's agent status (M3.A1, debounced; within one turn at most [`MESSAGE_SAVE_MS`]). It comes with every
+    /// report of a working agent, so the document is neither copied nor serialized for it. Returns whether it changed.
     pub fn set_terminal_status(&mut self, id: &TermId, status: &AgentStatus) -> Result<bool, ErrorBody> {
         let at = self.terminal_at(id)?;
-        if self.ws.terminals[at].status == *status {
+        let stored = &mut self.ws.terminals[at].status;
+        if stored == status {
             return Ok(false);
         }
-        let mut next = self.ws.clone();
-        next.terminals[at].status = status.clone();
-        self.swap_in(Durability::Debounced, next)?;
+        let wait = if same_turn(stored, status) {
+            MESSAGE_SAVE_MS
+        } else {
+            DEBOUNCE_MS
+        };
+        stored.clone_from(status);
+        self.writer.expect_within(wait);
         Ok(true)
     }
 
     /// An agent's captured session id (Codex, M3.A7), durable: resume reads it. An id another record already holds
     /// is never bound twice (D40): this record's id is cleared instead. A bound id is no guess: the record loses
-    /// its `session_ambiguous` label. Returns whether it changed.
+    /// its `session_ambiguous` label. What its hook reported before of another session is over. Returns whether it changed.
     pub fn set_agent_session(&mut self, id: &TermId, session: &str) -> Result<bool, ErrorBody> {
         let at = self.terminal_at(id)?;
-        let holds =
-            |rec: &TerminalRec| matches!(&rec.kind, TermKind::Agent { session_id, .. } if session_id == session);
+        let holds = |rec: &TerminalRec| {
+            matches!(rec.kind, TermKind::Agent { .. }) && typed::session(rec).is_some_and(|held| held.id == session)
+        };
         let taken = self.ws.terminals.iter().any(|rec| rec.id != *id && holds(rec));
         let wanted = if taken { "" } else { session };
         let rec = &self.ws.terminals[at];
         let ambiguous = rec.session_ambiguous && wanted.is_empty();
+        let left = rec
+            .typed_agent
+            .as_ref()
+            .is_some_and(|reported| reported.session_id != wanted);
         match &rec.kind {
-            TermKind::Agent { session_id, .. } if session_id != wanted || rec.session_ambiguous != ambiguous => {}
+            TermKind::Agent { session_id, .. }
+                if session_id != wanted || rec.session_ambiguous != ambiguous || left => {}
             _ => return Ok(false),
         }
         let mut next = self.ws.clone();
@@ -529,6 +567,9 @@ impl<I: FnMut() -> u32> Service<I> {
             wanted.clone_into(session_id);
         }
         rec.session_ambiguous = ambiguous;
+        if left {
+            rec.typed_agent = None;
+        }
         self.swap_in(Durability::Sync, next)?;
         Ok(true)
     }

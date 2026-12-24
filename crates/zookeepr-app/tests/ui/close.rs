@@ -25,6 +25,7 @@ use zookeepr_app::{
         close::{self, Action, DialogKey, Resolution, TabClose, TabFacts},
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
+        quit_stop::{self, Stake},
         rail::{self, Distro, EnvButton, EnvState, RailInput, RailModel},
         remove::{self, HideWorktree, RemoveWorktree, WorktreeFacts},
         tabs::{Chrome, Harness, StripInput, TabInput, TabRequests, TabStatus},
@@ -221,8 +222,12 @@ impl Host {
             }
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
-            // This harness opens no paste confirmation.
-            Action::RemoveProject { .. } | Action::Paste { .. } | Action::Agents(_) => {}
+            // This harness opens none of these.
+            Action::RemoveProject { .. }
+            | Action::Quit
+            | Action::Paste { .. }
+            | Action::Agents(_)
+            | Action::UpdateFirst { .. } => {}
         }
     }
 
@@ -257,7 +262,7 @@ impl Host {
                 let active = self.active.clone();
                 self.close_tab(&active, window, cx);
             }
-            "core.stop" => self.open_dialog(close::quit_stop_dialog(), window, cx),
+            "core.stop" => self.open_dialog(quit_stop::dialog(&Stake::of([], true)), window, cx),
             // c3-main's `fix-pty` (no tabs), as the root builds it from the tree (`ui/root/flows.rs`).
             "worktree.remove" => {
                 let facts = WorktreeFacts {

@@ -1132,6 +1132,9 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-config-problem` | c3-main + `config = "[terminal]\nfont_size = \"big\"\n[notify]\nos_toast = false\n"` (the fixture key `config` is the text of `config.toml` at the start) | `term.banner:config` names line 2 and `+1 more`, with `Open config` and `Dismiss`; the terminal keeps its 13 px font (AC-CONFIG-01, 06) |
 | `s-settings` | c3-main + `config` with `font_size = 15`, `unix = "/home/daniel/.nix-profile/bin/fish"`, `hidden = ["wsl:Arch"]` and `"tab.new" = "Ctrl+Shift+Y"`; `click rail.config`, `click "settings.category:Terminal"` | The category `Terminal` with two changed keys, each with `Reset`; the shell's path cut in the middle (AC-CONFIG-14) |
 | `s-settings-search` | The `config` of `s-settings`; `click rail.config`, `click settings.search`, `type "claude"` | What the search finds, below the names of its categories; none is filled (AC-CONFIG-14, 16) |
+| `s-link` | c3-main with the screen `links` in `t_update_ui_plan`; `ctrl_hover [19, 6]` (Ctrl held, the pointer on that column and row of the terminal) | `PR #212` is underlined, its address and `Ctrl+click to open` in a tooltip below (AC-TERM-15, 16) |
+| `s-link-hover` | c3-main with the screen `links` in `t_update_ui_plan`; `hover [50, 6]` (the pointer on that column and row of the terminal, no key held) | The address is underlined, `Ctrl+click to open` in a tooltip below (AC-TERM-14, 21) |
+| `s-find` | c3-main; `action edit.find`, `type "px"`, `keys "enter enter"` | The matches are marked, the second newest outlined, the count reads `2 of 10`, the up and down buttons beside it (AC-TERM-17, 20) |
 | `s-settings-small` | `s-settings` at 420×420 + `keys "tab enter"`, `type "200"`, `keys "enter"` | The categories above the rows, controls below their names, the open field with `Enter a whole number from 6 to 96.` in view (AC-CONFIG-13, 14) |
 | `s-settings-broken` | c3-main + `config = "[terminal\n"`; `click rail.config` | `settings.broken` names line 1; no banner; every value faint (AC-CONFIG-10, 14) |
 | `s-settings-record` | The `config` of `s-settings`; `click rail.config`, `click "settings.category:Keyboard shortcuts"`, `keys "tab end enter ctrl-shift-w"` | The last shortcut reads `Press the keys`, below its action that `Ctrl+Shift+W` is the shortcut of `Close tab` (AC-CONFIG-12, 14) |
@@ -1211,7 +1214,8 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-choose-image` | c3-edit-custom-icon + `chooser "fixtures/icons/split-16.png"`, `click modal.glyph.image`, then `click modal.btn:primary` | The fake file chooser opens filtered to PNG/SVG; the `modal.name` icon becomes `split-16.png` at 16 px, untinted (clay ignored); Save sends one `project.rename` with the image icon |
 | `s-image-icon` | c3-main + `p_dotfiles` icon = image `fixtures/icons/split-16.png` (16×16; top 8 rows `#e06c75`, bottom 8 rows `#61afef`, opaque), colour `sage` | Shown untinted at 16 px; the colour applies only to glyph icons |
 | `s-confirm-remove-worktree` | c3-main + `dispatch worktree.remove target w_fix_pty` | Destructive dialog: question title, one sentence, "Cancel" focused, verb + object action in `error` |
-| `s-confirm-quit-stop-all` | c3-main + `action palette.open`, `type "Quit and stop"`, `keys "enter"` | Dialog; Cancel focused; on confirm FakeCore gets `core stop` for every connected env |
+| `s-confirm-quit-stop-all` | c3-main + `action palette.open`, `type "Quit and stop"`, `keys "enter"` | Dialog; Cancel focused; the counts of the connected envs; on confirm FakeCore gets `core.stop` for each of them |
+| `s-confirm-quit-stop-small` | `s-confirm-quit-stop-all` at 349×360, the minimum window size | The dialog 317 px wide; `Stop all terminals` alone in a second line, right-aligned |
 | `s-confirm-shell-child` | c3-main + `click tabs.tab:t_nvim` (`foreground_child = "nvim"`), `action tab.close` | Confirmation for a shell with a foreground child |
 
 ### 7.9 Tray and logo
@@ -1445,3 +1449,5 @@ focus_ids = ["skills.row.action:native:claude", "skills.row.action:native:codex"
 
 - `s-agent-updates` = `base-c3` with these rows, opened as `s4-skills`. `s-agent-updates-small` is the same at 420×420.
 - `s-agent-updating` = the same rows with updaters that wait, + `click "skills.update_all"`: Claude Code reads `Updating…` in both environments, Codex in Ubuntu `Waiting…`; nothing reaches `wsl:Arch`.
+- `s-agent-sessions` (AC-PANEL-57): the page over fake daemons (`tests/ui/skills/sessions.rs`). On `native` `claude` (2.1.356 → 2.1.360) has two idle sessions, `fix login` and `api`, and `main`, which nobody has written to; `codex` (0.178.0 → 0.179.0) one that works in a shell, `docs`; `omp` (19.4.1 → 19.8.10) one without a session, `notes`.
+- `s-update-first` (AC-MODAL-39) = `base-c3` + a `core` event of `wsl:Ubuntu` that tells Claude Code (3 sessions) and Codex (1), both 2.1.356 → 2.1.360, as `asking`.

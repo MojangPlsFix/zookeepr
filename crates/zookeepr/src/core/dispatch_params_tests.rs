@@ -497,3 +497,23 @@ fn skill_methods_decode_their_target() {
         }
     }
 }
+
+#[test]
+fn the_word_on_an_update_names_its_rounds() {
+    use crate::agent::harness::Harness::{Claude, Pi};
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let mut say = |p: Value| h.request(1, "agent.session_update", p);
+    let of = json!([{"harness": "pi", "round": 7}, {"harness": "claude"}]);
+    let Action::SessionUpdate(1, op, rounds) = say(json!({"op": "cancel", "harnesses": of})) else {
+        panic!("not decoded");
+    };
+    assert_eq!((op, rounds), (SessionUpdateOp::Cancel, vec![(Pi, 7), (Claude, 0)]));
+    for bad in [
+        json!({"op": "zz_future", "harnesses": of}),
+        json!({"op": "start", "harnesses": [{"harness": "bash"}]}),
+        json!({"harnesses": of}),
+    ] {
+        assert_eq!(err(&say(bad), 1).code, ErrorCode::BadRequest);
+    }
+}

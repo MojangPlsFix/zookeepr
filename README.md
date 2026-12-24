@@ -62,7 +62,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (on the WSL side for a WSL tab) and pastes the path, which Claude Code, Codex, omp and Pi attach. Dropped files paste as paths, quoted for the shell or agent in front.
 
-**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50); the static `zookeepr` core is 8.4 MB.
+**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50).
 
 **Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
 
@@ -91,7 +91,7 @@ status reports. Other programs still run in terminals.
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
 - The Linux app needs a Vulkan driver and `libxkbcommon-x11`, also on Wayland.
 - Screen contents are not saved: a resumed agent redraws its own history.
-- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: scrollback search, clickable plain URLs, saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
+- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
 
 At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
@@ -113,7 +113,7 @@ It stops if zookeepr is running and does not touch `PATH`. Signing is not requir
 For a specific version, or to put zookeepr on your `PATH`:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.4 -AddToPath
+& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.5 -AddToPath
 ```
 
 **Verify the installer first.** The one-liner runs `install.ps1` before anything checks it (the script then checks the zip). To check the script too, download it with `SHA256SUMS`, compare, then run it:
@@ -191,7 +191,8 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+]`, `Ctrl+Shift+[` | Next, previous worktree |
 | `Ctrl+Shift+N` | New worktree |
 | `Ctrl+Shift+O` | Search everything: open tabs, projects and worktrees of all environments |
-| `Ctrl+Shift+F` | Filter the projects list |
+| `Ctrl+Shift+F` | Find in the terminal, its history included (Enter and the arrow keys step, Esc closes) |
+| `Ctrl+Shift+S` | Filter the projects list |
 | `Ctrl+Shift+E`, `Ctrl+Shift+A` | Focus the projects list, the agents list |
 | `Ctrl+Shift+B` | Show or hide the panel |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` (or `Ctrl+V`) | Copy, paste (there is no right-click copy or paste) |
@@ -212,7 +213,7 @@ Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shi
 "edit.paste"   = "Ctrl+Shift+V"  # gives Ctrl+V (^V) back to the program, keeps Ctrl+Shift+V
 ```
 
-The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
+The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `edit.find`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
 
 ## Quit semantics
 
@@ -220,26 +221,29 @@ The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`
 |---|---|---|---|
 | Close the window (✕, `Alt+F4`) | closes | stays in the tray | keep running |
 | Tray › **Open zookeepr**, or start the app again | opens | — | as they were |
-| Tray › **Quit** | closes | exits | keep running; they are there next time |
-| Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; **not** resumed next time |
+| Tray › **Quit (terminals keep running)** | closes | exits | keep running; they are there next time |
+| Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; agents and tabs come back at the next start (see below) |
+| `zookeepr core stop` | stays | stays, and starts a new core | all stopped; **not** resumed |
 | No tray on this system, and you close the window | closes | exits | keep running |
 
 Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
 
+The tray menu also names the agents that need you, longest waiting first; a click opens that tab. Below them are the counts of the others and each provider's tightest usage limit. The tray icon has a dot while an agent waits for you.
+
 ## Auto-resume
 
-Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a real loss, a reboot or a holder that died, zookeepr brings back what was running:
+Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a reboot, a holder that died or **Quit and stop all terminals**, the next start brings back what was running:
 
 - **Shells** start again in the directory they were last in.
 - **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
-- Programs that exited, tabs you closed, and everything after **Quit and stop all terminals** do not resume.
+- Programs that exited, agents you ended, tabs you closed and everything stopped by `zookeepr core stop` do not resume.
 
 The screen contents and scrollback are not saved: a resumed terminal is new, and an agent redraws its own history.
 
 A resume that fails (the program exits with an error within 10 seconds) is retried five times with growing delays, then the tab shows **Could not resume**. If the core itself crashed three times within five minutes, nothing resumes and a banner says **Core crashed repeatedly** with **Resume all**.
 
-After a reboot, zookeepr starts at login (tray only) and resumes your agents without opening a window; on Windows it also starts the WSL distros that had live agents. Turn all resuming off with `enabled = false` under `[resume]`.
+After a reboot, zookeepr starts at login (tray only) and resumes your agents without opening a window; on Windows it also starts the WSL distros that had live agents. Agents with a newer version wait for your answer first (a row in the tray menu); **Settings › Agents** turns that question off. Turn all resuming off with `enabled = false` under `[resume]`.
 
 ### When terminals will not survive: `persistence: "degraded"`
 

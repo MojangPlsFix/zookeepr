@@ -236,6 +236,7 @@ t.run_cli(["worktree", "current"])                                 // really ins
 | `wait {predicate, deadline_ms}` | pumps until a `query` predicate holds (JSONPath + value), or fails with the last state; the time it waits passes on the app's virtual clock (a user watching the window), as does each `AppDriver::idle` poll step of a journey's own polling loop |
 | `window close` / `window focus true\|false` / `window size w h` | close to tray, OS focus change, resize |
 | `tray open\|quit\|quit_and_stop` | tray menu items (D12) |
+| `tray_row <label>` | clicks the tray menu's row that reads so |
 | `toast activate <id>` | clicks a recorded notification (AC-NOTIF-09) |
 | `advance <ms>` | moves the app's virtual clock (§2.8) |
 | `shot <name>` | PNG into `artifacts/` (gpu backends only; journeys never gate on pixels) |
@@ -298,12 +299,12 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 |---|---|---|
 | `<h>/test/bootstrap.toml` passthrough; direct `core serve` | AC-CORE-47, conventions | every int/e2e |
 | `ZOOKEEPR_TEST_FAULT=<point>` (`store.after_tmp`, `store.after_bak`, `store.mid_replace`, `store.before_dirsync`, `spawn.after_first`, `connect.eperm`, `proto.reject`, `send.overflow`: the first `terminal.send` of the run is refused with `input_overflow` before anything is written, AC-CLI-23), `ZOOKEEPR_TEST_CLIENT_QUEUE_CAP`, `ZOOKEEPR_TEST_PROTO`; wire `test.screen_dump`. `connect.eperm` makes the connect fail with `EPERM` (AC-CLI-05); `proto.reject` is the forced rejection | `acceptance/core.md`, `acceptance/agents-cli.md` | INT-02/03/05, E2E-03/06/11/16/17 |
-| Fixture HTTP transport `<h>/test/http.json` + `http-requests.jsonl`; `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` (shortened HTTP timeout); its `published` key answers the harnesses' publishers by address (`tests/agent_update.rs`, with `ZOOKEEPR_TEST_UPDATE_TIMEOUT_MS`, the shortened updater time); HOLD point `usage.after_provider` (hold after provider completion) | `acceptance/usage-build.md` | E2E-10, INT-14 |
+| Fixture HTTP transport `<h>/test/http.json` + `http-requests.jsonl`; `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` (shortened HTTP timeout); its `published` key answers the harnesses' publishers by address (`tests/agent_update.rs`, `tests/session_update.rs`, with `ZOOKEEPR_TEST_UPDATE_TIMEOUT_MS`, the shortened updater time); HOLD point `usage.after_provider` (hold after provider completion) | `acceptance/usage-build.md` | E2E-10, INT-14 |
 | `ZOOKEEPR_TEST_INTEROP_LAUNCHER` (fake interop launcher); `ZOOKEEPR_TEST_REGISTRY_FILE` (registry reader); `ZOOKEEPR_TEST_SPAWN_LOG` (spawn recorder); `ZOOKEEPR_TEST_PROC_ROOT` (`/proc` read counter) | `acceptance/terminal-wsl.md` | INT-13, E2E-15, INT-09 |
 | `ZOOKEEPR_TEST_CLOCK=virtual` + wire `test.clock {advance_ms}`. It also covers idle exit; there is no `ZOOKEEPR_TEST_IDLE_MS` | §2.8 | most journeys |
 | `ZOOKEEPR_TEST_BOOT_ID_FILE` | §2.8 | E2E-05, INT-08 |
 | `ZOOKEEPR_TEST_BUILD=<ver+hash>`: overrides the reported build and the versioned-dir name, so an "old core" can run without an old binary | E2E-06 |
-| `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`, `serve.signals`; a made reply before it is queued: `terminal.list`, `project.list`, `terminal.new`, `agent.spawn`, `project.add`, `worktree.hide`, `op.done`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
+| `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`, `serve.signals`; a made reply before it is queued: `terminal.list`, `project.list`, `terminal.new`, `agent.spawn`, `agent.session_ready`, `agent.session_update`, `project.add`, `worktree.hide`, `op.done`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |
 | App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env, stopped?}]`, listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows); on Windows a `{id: "wsl:<distro>", real: true}` entry is a real distro instead: its running state from `wsl.exe -l --running -q`, the production deploy and `wsl.exe` bridge (§3.3) | §2.6, E2E-15, E2E-18, E2E-30, E2E-20 … E2E-23 |
@@ -387,7 +388,7 @@ The catalogue of what must hold in every settled state of the real app (decision
 | I3 | The strip is the shown environment's terminals of the selected worktree plus its pending tabs | step (membership; order is not checked) |
 | I4 | The visible tab (window open, program running, connected, not pending) is in the strip, attached, has a mirror, holds no input, and a shell shows its prompt | step; `check_invariants()` adds the echo probe |
 | I5 | At most 3 attachments with the window open (D8: the visible tab and an LRU of 2) | step (total across environments) |
-| I6 | With the window open only the shown environment's last `app.view` is visible, naming the visible tab; tray-only none | step (the views the app sent); the daemon's `status.app` in journeys |
+| I6 | With the window open only the shown environment's last `app.view` is visible, naming the visible tab, or none while a page covers it; tray-only none | step (the views the app sent); the daemon's `status.app` in journeys |
 | I7 | Typed keys reach only the visible tab's PTY | `check_invariants()` probe (echo on the visible tab) |
 | I8 | An open dialog, palette step or notice belongs to the shown environment (its target lives there, it opened there); a dialog acts on something shown | step |
 | I9 | Every drawn dialog or modal button lies inside the window, and a click resolves it | step (inside); clicks in E2E-18 |
@@ -422,7 +423,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-13 | Windows: bundled vs inbox ConPTY, job-object cleanup, breakaway from the app's job | APP BR D CLI FH | W | fast (a, c, e) / full | M2, M3 (agents) |
 | E2E-14 | `cat` of 100 MB in a visible tab without a UI stall | APP BR D | L, W, WSL | fast (10 MB) / full | M2 |
 | E2E-15 | Multi-environment attention ordering, badges, title count and cross-environment notifications | APP BR D FH | L (pseudo-WSL), WSL | fast (L) | M3 |
-| E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification after Quit, nothing resumed) |
+| E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification after Quit, what Quit and stop all ended resumed) |
 | E2E-17 | Isolation: a full product run touches nothing outside `<h>`; two homes side by side | APP BR D CLI FH GIT | L, W | fast (L) | M2, M4 (usage part) |
 | E2E-18 | Two environments and the mouse under the app invariants: environment round trip with live input, toast clicks after a switch, every dialog button and the row menu by mouse, a dialog across a session switch, Add project by relative and `~` path, no tab without a project | APP BR D CLI FH GIT | L, W | fast | M3 |
 | E2E-32 | Resume and CLI spawns through the app: keys typed while disconnected never arrive, the resumed tab repaints and takes keys, the agent resumes `--resume <id>`; CLI spawns in the same worktree, another worktree and the other environment never steal focus | APP BR D CLI FH GIT | L, W | fast | M3 |
@@ -432,6 +433,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-34 | A German keyboard (`ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`): AltGr characters and an unbound `Ctrl+Shift+<digit>` reach the program, `Ctrl++`, `Ctrl+=` and `Ctrl+-` zoom, `Ctrl+Shift+]` and the quick-launch digits work by position | APP BR D | L, W | fast | M3 |
 | E2E-35 | Errors: a core and an app that meet damaged state files, and an app that is killed: logged, counted at the gear, listed, repeated ones counted, printed by `zookeepr errors`, cleared; planted words nowhere | APP D CLI | L, W | fast | M5 |
 | E2E-36 | Update now: an installed app finds a release on a stand-in for GitHub, survives a broken download, then replaces itself while a terminal runs; "In short" once | APP BR D CLI | L | fast | M5 |
+| E2E-37 | Agents updated before their sessions come back: after a loss the question, the updater, then the sessions; with sessions open a wait that is called off, then their end, the update and their return | APP D CLI | L, W | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -763,15 +765,15 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 - **Setup:** Linux uses `FakeSessionBus`, with a fake StatusNotifierWatcher for the tray-host cases and without it for the no-host case. Windows uses the recording PlatformServices.
 - **Steps:**
-  1. **Tray menu.** `window close`, then the tray menu model is Open / Quit / Quit and stop all terminals (AC-TRAY-02).
+  1. **Tray menu.** `window close`, then the tray menu is Open zookeepr, Settings, Quit (terminals keep running) and Quit and stop all terminals (1) (AC-TRAY-02).
   2. **Second launch.** It sends `app.activate` through the native core; the first app shows its window, and the second exits 0 (AC-CORE-38, AC-TRAY-25).
   3. **Quit.** `tray quit`: the app exits 0 within 2 s and every bridge exits, while each daemon keeps its pid and terminals (AC-CORE-42, AC-TRAY-03). A later blocked status raises no notification (AC-TRAY-21).
-  4. **Quit and stop all.** Relaunch, then `tray quit_and_stop`: each core gets `core.stop`, terminals become `Stopped{user}`, and the daemons exit (AC-CORE-43, AC-CLI-18). The next start resumes nothing (AC-RESUME-07).
+  4. **Quit and stop all.** Relaunch, then `tray quit_and_stop`: the dialog counts the agent and the shell (AC-MODAL-40); each core gets `core.stop {resume:true}`, terminals become `Lost`, and the daemons exit (AC-CORE-43). The next app start resumes the agent with its session, and the shell, in their tabs (AC-RESUME-39).
   5. **No tray host.** Without the watcher, `window close` quits the app and the cores keep running (AC-CORE-44, AC-TRAY-04).
   6. **Idle exit.** Only exited terminals remain (AC-CORE-14), plus a keeper-role and a reporter-role connection (AC-CORE-12), plus a CLI killed mid-request (AC-CORE-15). Advance 60 s virtual: the daemon exits 0 with `clean_exit:true` and the idle-exit log line (AC-CORE-16).
-  7. **`core stop` shapes.** With 2 live terminals, `zookeepr core stop` returns `{stopped:true, terminals:2}` (AC-CORE-17).
+  7. **`core stop` shapes.** `zookeepr core stop` returns `{stopped:true, terminals:N}` (AC-CORE-17, AC-CLI-18), and the next start resumes nothing (AC-RESUME-07).
   8. **App crash.** `kill -9` of the app frees `app.lock` (AC-CORE-39).
-- **ACs:** AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-RESUME-07, AC-CLI-18.
+- **ACs:** AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-MODAL-40, AC-RESUME-07, AC-RESUME-39, AC-CLI-18.
 
 #### E2E-17 · Isolation of a full product run
 
@@ -794,11 +796,11 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Steps:**
   1. **Round trip** (`e2e_18_env_round_trip_keeps_the_tab_live`). Both environments in the rail (AC-RAIL-03). Add the project by mouse, click its worktree, open a shell and run `echo zk$((6*7))`. Click the distro: its own tree; a shell there. Click native: the same tab, its output still there, and a new command prints (AC-RAIL-14, AC-TERM-08, AC-PROTO-25). The same back in the distro.
   2. **Toast after a switch** (`e2e_18_toast_after_env_switch_lands_live`). `zookeepr notify` from a native shell with the window unfocused, switch to the distro, click the toast: native, that tab, live input (AC-NOTIF-09, AC-NOTIF-13). Then the reverse direction.
-  3. **Every dialog by mouse** (`e2e_18_every_dialog_button_by_mouse`). A working fake agent's tab `×`: Cancel, then Close tab (AC-TABS-13, AC-TABS-20, AC-MODAL-27, AC-MODAL-28). Remove a worktree: Cancel, Remove from list, Delete with the branch checkbox (AC-MODAL-38). A dirty worktree: Discard uncommitted changes? Cancel, then Discard and delete. The project row's `⋯` menu: click Remove project…, Cancel (AC-TREE-12). Remove project: Cancel, Remove project. Quit and stop all terminals: Cancel, then Stop all terminals quits (AC-TRAY-03).
+  3. **Every dialog by mouse** (`e2e_18_every_dialog_button_by_mouse`). A working fake agent's tab `×`: Cancel, then Close tab (AC-TABS-13, AC-TABS-20, AC-MODAL-27, AC-MODAL-28). Remove a worktree: Cancel, Remove from list, Delete with the branch checkbox (AC-MODAL-38). A dirty worktree: Discard uncommitted changes? Cancel, then Discard and delete. The project row's `⋯` menu: click Remove project…, Cancel (AC-TREE-12). Remove project: Cancel, Remove project. Quit and stop all terminals: Cancel; Quit, keep them running leaves the core as it is; then Stop all terminals quits (AC-TRAY-03, AC-MODAL-40).
   4. **Dialog across a session switch** (`e2e_18_dialog_then_session_switch`). A working agent's close dialog in native, then a toast click into the distro: the dialog is gone and nothing was closed in either environment. A close dialog, then a click on the rail through its scrim: the dialog cancels and the environment stays (AC-MODAL-29). A close dialog whose tab closes under it: the dialog goes.
   5. **Add project paths** (`e2e_18_add_project_relative_and_home`). `code/app` resolves against the environment's home; `~/` completes the home's folders and `~/code/lib` is added; both stored absolute (AC-STATE-02, AC-STATE-24).
   6. **No tab without a project** (`e2e_18_no_tab_without_a_project`). With no project, the new-tab chords and `+` open no tab and the core has no terminal (AC-STATE-01, AC-STATE-05, AC-TABS-25). A project's tab closes when the project is removed.
-- **ACs:** AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TRAY-03.
+- **ACs:** AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-MODAL-40, AC-TRAY-03.
 
 #### E2E-30 · Two environments across focus requests, a stopped distro, the window's lifecycle and a core restart
 
@@ -872,6 +874,18 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   4. **In short once.** The card opens by itself, and not again after the next start (AC-STATE-27).
 - **ACs:** AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27.
 
+#### E2E-37 · Agents are updated before their sessions come back
+
+- **Setup:** FAKE `claude` 2.1.356, 2.1.360 at a stand-in for its publisher, an updater that waits for the test; a shell and two idle agents in one worktree. Two tests:
+- **Steps** (`e2e_37_update_before_the_restore`):
+  1. **The question.** Core and PTY holder are killed: the shell is back, one dialog names Claude Code, both versions and 2 sessions, and no agent has started (AC-RESUME-37, AC-MODAL-39).
+  2. **Update and resume.** The updater runs alone; once it ends both agents start with `--resume <id>` in their tabs, once each, and the installed version is the new one (AC-RESUME-37, AC-MODAL-39).
+  3. **Current.** After the next loss they resume without a question or another updater (AC-RESUME-37).
+- **Steps** (`e2e_37_update_with_sessions_open`):
+  1. **The wait.** One agent works: `Update and resume` on the Agents page ends nothing, and `Cancel` calls it off (AC-AGENT-54, AC-PANEL-57).
+  2. **The update.** Both idle for 5 s: they end, the updater runs alone, and both come back in the same tabs; the shell kept running (AC-AGENT-54, AC-PANEL-57).
+- **ACs:** AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57.
+
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
 These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) against throwaway distros imported fresh by `ci/wsl/setup.ps1` (§5.3) and named by `ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_WSL_SECOND` and `ZOOKEEPR_TEST_WSL_NOINTEROP` (CI: `zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nointerop`). The testkit refuses any distro whose name does not start with `zk-e2e-` or `zk-ci-`. The app sees only those distros: a `ZOOKEEPR_TEST_ENVS` entry `{"id": "wsl:<distro>", "real": true}` (§2.10) keeps the production deploy and `wsl.exe` bridge and the real discovery of that distro, and hides every other one.
@@ -928,8 +942,8 @@ WSL1 is a CI vehicle, not a product platform (D3 supports WSL2): it has no WSL2 
   4. **Keeper lost.** Kill the keeper: it is relaunched with backoff (AC-WSL-41).
   5. **No interop.** On `zk-e2e-nointerop`, `welcome`, `status`, `terminal new`, `agent spawn` and `worktree create` all carry `persistence:"degraded"`, and the UI shows `⚠ not durable` (AC-WSL-09, AC-WSL-39, AC-WSL-58).
   6. **Stop all.** "Quit and stop all terminals" stops the WSL core too, and the keeper exits (AC-CORE-43). The VM stops within the idle timeout + 15 s (precheck of AC-WSL-12).
-  7. **App killed.** With the app connected and a terminal running, kill the app: 5 s later the same core, keeper and program are alive (the WSL2 part of AC-WSL-10).
-- **ACs:** AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43.
+  7. **App killed.** With the app connected and a terminal running, kill the app: 5 s later the same core, keeper and program are alive (the WSL2 part of AC-WSL-10), and so is a Windows program another terminal started (AC-WSL-60).
+- **ACs:** AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43.
 
 #### E2E-22 · Distro stop and start
 
@@ -1087,7 +1101,7 @@ These hold the integration criteria that no journey and no named suite above cov
 |---|---|---|---|---|
 | INT-08 | Daemon lifecycle, autostart, detach (systemd, setsid), bootstrap channel, versioned copy, layout and socket rules | `daemon_lifecycle.rs`, `autostart.rs`, `detach_linux.rs`, `bootstrap.rs`, `upgrade.rs`, `isolation.rs`, `protocol.rs`, `app_routing.rs`, `layout_fs.rs`, `security_socket.rs`, `idle_timers.rs` | L (systemd cases in `systemd-linux`) | L |
 | INT-09 | PTY and VT against real PTYs | `pty_unix.rs`, `probe_replies.rs`, `vt_events.rs`, `attach_e2e.rs`, `pty_probe.rs` | L | L |
-| INT-10 | Agent launch, status pipeline, Codex identity, resume rules with fake harnesses, notification delivery | `agent_launch.rs`, `fast_status_replay.rs`, `agent_status_e2e.rs`, `codex_session.rs`, `resume_e2e.rs`, `resume_typed.rs`, `resume_program.rs`, `agent_update.rs`, `zookeepr-app/src/notify_sys/linux.rs` | L | L |
+| INT-10 | Agent launch, status pipeline, Codex identity, resume rules with fake harnesses, notification delivery | `agent_launch.rs`, `fast_status_replay.rs`, `agent_status_e2e.rs`, `codex_session.rs`, `resume_e2e.rs`, `resume_typed.rs`, `resume_program.rs`, `agent_update.rs`, `session_update.rs`, `zookeepr-app/src/notify_sys/linux.rs` | L | L |
 | INT-11 | CLI contract: envelopes, exit codes, selectors, `terminal`/`agent` verbs, `status`/`notify`, `skill` text, `errors` | `cli_contract.rs`, `cli_terminal.rs`, `cli_agent.rs`, `cli_status.rs`, `cli_skill.rs`, `cli_errors.rs`, `security_socket.rs` | L, W | L, W |
 | INT-12 | Projects, metadata, order, git refresh, worktree flows not in a journey | `projects_folder.rs`, `projects_git.rs`, `project_metadata.rs`, `project_order.rs`, `git_status.rs`, `git_refresh_e2e.rs`, `no_fs_watchers.rs`, `worktree_create.rs`, `worktree_remove.rs`, `worktree_cli_e2e.rs`, `repo_inertness.rs`, `worktree_matrix.rs` | L | L + git matrix |
 | INT-13 | WSL deploy, bridge and keeper logic, simulated on Linux (deploy script under `sh` in a temp HOME; fake interop launcher). Real-WSL legs run in E2E-20/21 | `zookeepr-app/tests/wsl_deploy.rs`, `bridge.rs`, `wsl_keepalive.rs`, `env_probe.rs`, `wsl_paths_state.rs` | L | L + WSL |
@@ -1287,10 +1301,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 546 |
-| … exercised by at least one E2E journey (§7.2) | 229 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 555 |
+| … exercised by at least one E2E journey (§7.2) | 233 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
-| … in neither, assigned below (§7.3) | 249 |
+| … in neither, assigned below (§7.3) | 254 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1313,9 +1327,9 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-13 | AC-CORE-30, AC-CORE-31, AC-CORE-32, AC-CORE-33, AC-CORE-34, AC-PTY-01, AC-PTY-02, AC-PTY-20, AC-PTY-21, AC-PTY-22, AC-PTY-23, AC-PTY-24, AC-PTY-25, AC-PTY-29, AC-PTY-30, AC-WSL-10, AC-WSL-11, AC-AGENT-36, AC-AGENT-37, AC-AGENT-38, AC-AGENT-39, AC-RESUME-24, AC-STATE-17, AC-STATE-18, AC-UPG-01, AC-UPG-02, AC-PROTO-35, AC-SHELL-04 |
 | E2E-14 | AC-PROTO-05, AC-PROTO-17, AC-PROTO-21, AC-PROTO-22, AC-VT-22, AC-VT-27, AC-PERF-09, AC-BUD-12 |
 | E2E-15 | AC-PANEL-20, AC-PANEL-21, AC-PANEL-22, AC-PANEL-25, AC-RAIL-07, AC-NOTIF-10, AC-NOTIF-13, AC-TRAY-23, AC-STAT-14, AC-AGENT-19 |
-| E2E-16 | AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-RESUME-07, AC-CLI-18 |
+| E2E-16 | AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-MODAL-40, AC-RESUME-07, AC-RESUME-39, AC-CLI-18 |
 | E2E-17 | AC-ENV-03, AC-ENV-11, AC-ENV-12, AC-ENV-13, AC-ENV-16, AC-ENV-19, AC-ENV-20, AC-PKG-19, AC-WSL-55, AC-AGENT-16 |
-| E2E-18 | AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TRAY-03 |
+| E2E-18 | AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-MODAL-40, AC-TRAY-03 |
 | E2E-32 | AC-PERSIST-13, AC-RESUME-01, AC-STATE-08, AC-STATE-10, AC-KEY-11 |
 
 | E2E-31 | AC-TABS-13, AC-TABS-20, AC-TABS-21, AC-MODAL-01, AC-MODAL-09, AC-MODAL-12, AC-MODAL-26, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TREE-12, AC-TRAY-01, AC-STATE-08, AC-TERM-08, AC-PAL-11, AC-PAL-14, AC-PAL-15, AC-PAL-18, AC-PAL-24 |
@@ -1323,8 +1337,9 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-34 | AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25 |
 | E2E-35 | AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06 |
 | E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
+| E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
-| E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
+| E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |
 | E2E-23 | AC-CORE-54, AC-WSL-53, AC-WSL-54, AC-WSL-56 |
 | E2E-30 | AC-KEY-11, AC-KEY-12, AC-RAIL-14, AC-RAIL-19, AC-TRAY-01, AC-TRAY-03, AC-STATE-06, AC-STATE-25, AC-TERM-08, AC-CORE-39, AC-CORE-41, AC-CLI-41 |
@@ -1342,9 +1357,9 @@ Each of these runs in the test file its criterion names. The suite below owns it
 
 | Assigned to | Criteria |
 |---|---|
-| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-ENV-07, AC-ENV-23, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-PROTO-47, AC-SEC-01, AC-SEC-02, AC-PERSIST-29, AC-PERSIST-30, AC-PERSIST-31, AC-UPG-15 |
+| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-CORE-62, AC-ENV-07, AC-ENV-23, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-PROTO-47, AC-SEC-01, AC-SEC-02, AC-PERSIST-29, AC-PERSIST-30, AC-PERSIST-31, AC-PERSIST-32, AC-UPG-15 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
-| INT-10 Agents and resume | AC-SKILL-03, AC-SKILL-12, AC-SKILL-20, AC-SKILL-25, AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-AGENT-50, AC-AGENT-51, AC-AGENT-52, AC-AGENT-53, AC-CLI-45, AC-CLI-46, AC-SEC-18, AC-NOTIF-21, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35 |
+| INT-10 Agents and resume | AC-SKILL-03, AC-SKILL-12, AC-SKILL-20, AC-SKILL-25, AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-AGENT-55, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-AGENT-50, AC-AGENT-51, AC-AGENT-52, AC-AGENT-53, AC-AGENT-54, AC-RESUME-37, AC-RESUME-38, AC-CLI-45, AC-CLI-46, AC-SEC-18, AC-NOTIF-21, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35, AC-RESUME-40 |
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |
 | INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32, AC-WTREE-33 |
 | INT-13 WSL logic on Linux | AC-WSL-02, AC-WSL-03, AC-WSL-05, AC-WSL-06, AC-WSL-27, AC-WSL-28, AC-WSL-29, AC-WSL-30, AC-WSL-34, AC-WSL-35, AC-WSL-42, AC-WSL-46 |

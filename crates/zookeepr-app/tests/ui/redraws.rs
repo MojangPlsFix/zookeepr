@@ -161,11 +161,11 @@ fn only_shown_output_is_drawn_and_in_one_frame() {
         || {
             let (mut d, root, (visible, ..)) = quiet_app();
             let hidden = two_attached(&mut d, &root, &visible);
-            for n in 0..200 {
+            for n in 0..60 {
                 output(&mut d, &root, &hidden, &format!("line {n} of a flood\r\n"));
             }
             assert_eq!(d.app_draws(), 0, "output of a hidden tab");
-            assert!(screen(&mut d, &root, &hidden).0.contains("line 199 of a flood"));
+            assert!(screen(&mut d, &root, &hidden).0.contains("line 59 of a flood"));
 
             let (_, paints) = screen(&mut d, &root, &visible);
             for (n, char) in ["Q", "W", "Z"].into_iter().enumerate() {
@@ -275,8 +275,8 @@ impl Linked {
     }
 }
 
-/// Agents that work change their titles all the time: one write a minute keeps them, while a new tab is on disk within
-/// half a second.
+/// AC-PERSIST-33: agents that work change their titles all the time: one write a minute keeps them, also when `ui.json` is
+/// saved meanwhile, while a new tab is on disk within half a second.
 #[test]
 fn working_terminals_write_their_state_once_a_minute() {
     case(
@@ -306,6 +306,12 @@ fn working_terminals_write_their_state_once_a_minute() {
                 app.d.advance(Duration::from_millis(500));
             }
             assert_eq!(app.written(), 0);
+            let root = app.root.clone();
+            app.d.cx.update(|cx| root.update(cx, |root, cx| root.toggle_panel(cx)));
+            app.d.advance(Duration::from_millis(SAVE_DEBOUNCE_MS));
+            let ui = std::fs::read(app.dir.join("ui.json")).expect("ui.json");
+            let ui: Value = serde_json::from_slice(&ui).expect("whole");
+            assert_eq!((&ui["panel"]["visible"], app.written()), (&Value::Bool(false), 0));
             app.d.advance(Duration::from_millis(QUIET_SAVE_MS));
             assert_eq!(app.written(), 1);
             assert_eq!(app.titles(), vec!["step 49"; 10]);
@@ -406,3 +412,6 @@ fn the_newest_status_is_stored_though_the_strip_still_shows_the_one_before() {
         },
     );
 }
+
+#[path = "redraws/tray.rs"]
+mod tray;

@@ -93,6 +93,8 @@ icons! {
     /// Hide/Show panel.
     PanelToggle = "panel_toggle", '\u{ebf3}';
     ChevronDown = "chevron_down", '\u{eab4}';
+    /// The older match of the find line.
+    ChevronUp = "chevron_up", '\u{eab7}';
     ChevronRight = "chevron_right", '\u{eab6}';
     ChevronLeft = "chevron_left", '\u{eab5}';
     /// Tab, toast and dialog `×`.

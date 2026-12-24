@@ -166,7 +166,7 @@ let shot = Scenario::new("c3-filter")           // loads fixtures/base-c3.toml +
     .size(1280., 800.).scale(1.0)                // defaults; FIXTURES may override
     .at("2026-12-13T14:32:00+00:00")             // FakeClock start (default from fixture)
     .focus(Focus::PanelFilter)                   // initial focus from fixture; explicit override allowed
-    .step(|s| s.keys("ctrl-shift-f").type_text("log"))   // scripted input runs before capture
+    .step(|s| s.keys("ctrl-shift-s").type_text("log"))   // scripted input runs before capture
     .render();                                   // -> Shot (memoized by scenario id + steps hash)
 
 shot.probe_px(shot.center_of("panel.tree.row:w_login"), spec.colors.bg);
@@ -477,7 +477,10 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
 - How the budget is met:
   - one test binary shares one wgpu device (`WgpuContext::new_headless` caches it, `src/wgpu_context.rs:188-204`);
   - shots are memoized (§2.2);
-  - libtest runs with `--test-threads 4`, as Herdr does on Linux;
+  - libtest runs with `--test-threads 8` on Linux, twice the runner's cores: most cases wait for a core's process or for their turn on a FakeCore (4 on Windows);
+  - one app is connected to a FakeCore at a time, so a data base many cases wait for gets up to three copies (`fake_core/pool.rs`); a case stays on one copy, whose ids it looks up;
+  - the text system, its glyph bounds and rasters, and the renderers' pipelines are kept from one context to the next (`render.rs`, `Kit`);
+  - the binaries the suite starts are stripped: every core start hashes and copies its own;
   - the UI recipes build the workspace crates with `opt-level = 1`;
   - a frame is read back only where its pixels are looked at: waits and element lookups lay out and paint;
   - 200 % scale renders are limited to the `s-scale-*` scenarios.
@@ -534,10 +537,10 @@ Setup for all of them:
 **MAN-TRAY-WIN (Windows 10 22H2 and 11, light and dark taskbar)**
 1. Start the app with fixture `c3-main` and close the window with the caption ×. Expect: the window disappears; the process keeps running in Task Manager; the "Huddle" icon is in the notification area (overflow allowed).
 2. Switch Settings → Personalization → Colors → "Choose your default Windows mode" to Light, then Dark. Expect: the 16 px tray icon is the black variant on light and the white variant on dark, pixel-sharp with no blur (compare at 100 %, 125 %, 150 %, 200 % display scale).
-3. Right-click the tray icon. Expect: the items "Open zookeepr" (default/bold), separator, "Quit", "Quit and stop all terminals", in that order, with no other items.
+3. Right-click the tray icon, with an agent that needs you, one that works and none. Expect: the menu of AC-TRAY-02, "Open zookeepr" bold, text as sharp as other menus at each scale; the dot on the icon and the counts in the tooltip only while they apply. Click an agent's row with the window closed: its tab opens.
 4. Click "Open zookeepr". Expect: the window reopens with the same selection.
-5. Close the window again, then tray → Quit. Expect: the app process exits; `zookeepr core status` still lists the cores running.
-6. Relaunch, then tray → "Quit and stop all terminals". Expect: the confirmation dialog (fixture `s-confirm-quit-stop-all` copy) appears; confirming exits the app and `core status` shows no cores.
+5. Close the window again, then tray → "Quit (terminals keep running)". Expect: the app process exits; `zookeepr core status` still lists the cores running.
+6. Relaunch, then tray → "Quit and stop all terminals (N)". Expect: the confirmation dialog (fixture `s-confirm-quit-stop-all` copy) appears; confirming exits the app and `core status` shows no cores.
 
 **MAN-TRAY-LINUX (KDE Plasma 6 Wayland; GNOME 46 with the AppIndicator extension; a bare WM without an SNI host, e.g. i3 on X11)**
 1. Repeat steps 1, 3, 4, 5 and 6 of MAN-TRAY-WIN on KDE and GNOME. Expect the same.
@@ -612,7 +615,9 @@ Setup for all of them:
 | M1.U20 config | `key.rs` (`[keys]`), `stat.rs` (`ui.reduce_motion`), `type_.rs` (`[terminal] line_height`) | `s-reduced-motion`, `s-config-reload`, `s-line-height` | Reload on focus and Reload config (AC-STATE-26); cell metrics follow `[terminal] font_size` and `line_height` (AC-TYPE-10, M1.U8). |
 | Config problems (alpha 3) | `config.rs`, `tray/config.rs`, `tests/fast_config/problems.rs` | `s-config-problem` | The banner, what a broken file at the start leaves alone, saves while the window has focus (AC-CONFIG-01 to 06). |
 | Agent versions on the Agents page (alpha 3) | `skills/versions.rs`, `skills/tray.rs` | `s-agent-updates`, `s-agent-updates-small`, `s-agent-updating` | Real cores with fake harnesses, publishers and updaters for `Update agents`; the row's states over fake daemons (AC-PANEL-53 to 56). No golden. |
+| Agents updated with their sessions (alpha 4) | `update_first.rs`, `skills/sessions.rs` | `s-update-first`, `s-agent-sessions` | The `core` events are delivered by the tests; real cores, a real loss and a fake updater are E2E-37 (AC-MODAL-39, AC-PANEL-57, AC-STATE-28). |
 | Settings page (alpha 3) | `settings.rs`, `settings/shown.rs`, `tray/config.rs`, `stat/seen.rs`, `tests/fast_settings.rs`, `tests/fast_config/{edit,change}.rs` | `s-rail-settings`, `s-settings`, `s-settings-search`, `s-settings-small`, `s-settings-broken`, `s-settings-record` | The byte-exact edits, links and permissions are unit tests; the UI tests write to a `config.toml` in memory (AC-RAIL-15, AC-CONFIG-07 to 16). |
+| Links and find in the terminal (alpha 4) | `term_view/links.rs`, `term_view/find.rs`, `find.rs`, `zookeepr-vt/tests/find.rs` | `s-link`, `s-link-hover`, `s-find` | The work of a search is counted in turns and matches per turn, never timed. |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
 | M1.U23 tray | `tray.rs` (unit: menu model, close → window, renderer and atlas handles dropped) | `s-tray-only`, `s-tray-dark`, `s-tray-light` | MAN-TRAY-*. Device destruction is the `bench` trace of AC-BUD-05. |

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::AppDriver;
+use zookeepr_testkit::fake_harness::launch_argv;
 use zookeepr_testkit::wire::RawConn;
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, eventually, journey, procs, wait_for, zk_journey};
 
@@ -113,10 +114,12 @@ zk_journey! {
         app.add_folder_project("proj");
         let tab = new_shell_tab(&mut app);
 
-        j.step("window close: the tray menu is Open / Quit / Quit and stop all terminals", &["AC-TRAY-02"], || {
+        j.step("window close: the tray menu is Open, Settings and the two ways to quit", &["AC-TRAY-02"], || {
             app.window_close();
             let state = app.wait(json!({"path": "$.window_open", "eq": false}));
-            let expected = [copy("tray_open"), "-".to_owned(), copy("tray_quit"), copy("tray_quit_stop")];
+            // One shell runs, no agent and no reading.
+            let stop = copy("tray_quit_stop_count").replace("{n}", "1");
+            let expected = [copy("tray_open"), copy("tray_settings"), "-".to_owned(), copy("tray_quit"), stop];
             assert_eq!(state["tray_menu"], json!(expected), "{state:#}");
             #[cfg(target_os = "linux")]
             {
@@ -218,43 +221,58 @@ zk_journey! {
         });
 
         j.step(
-            "Quit and stop all: the core gets core.stop, terminals are stopped/user, the core and app exit",
-            &["AC-CORE-43", "AC-TRAY-03"],
+            "Quit and stop all: the dialog counts, the core gets core.stop, terminals are lost, the core and app exit",
+            &["AC-CORE-43", "AC-TRAY-03", "AC-MODAL-40"],
             || {
                 app.relaunch();
                 connected(&mut app);
                 let mut core = inst.daemon();
                 app.tray("quit_and_stop");
                 // The item confirms in the window first; nothing is stopped before.
-                let state = app.wait(json!({"path": "$.dialog.action", "exists": true}));
+                let says = "1 agent and 1 other terminal end. The agent comes back with its conversation at the next \
+                            start. Everything else running in a terminal is lost.";
+                let state = app.wait(json!({"path": "$.dialog.body", "eq": says}));
                 assert!(core.is_alive(), "nothing stopped before the confirmation: {state:#}");
                 app.click("dialog.btn:action");
                 assert_quits(&mut app);
                 core.wait_exit(TWO_SECONDS);
-                assert_eq!(record_state(&inst, &tab), json!({"type": "stopped", "reason": "user"}));
+                assert_eq!(record_state(&inst, &tab), json!({"type": "lost"}));
                 assert!(inst.serve_processes().is_empty(), "no core serve is left");
             },
         );
 
         j.step(
-            "core stop with 2 live terminals: {stopped:true, terminals:2}; the next start is clean and resumes nothing",
+            "the next app start is clean and brings the shell and the agent back in their tabs",
+            &["AC-RESUME-39", "AC-CORE-43"],
+            || {
+                let first = inst.fake().launches().len();
+                app.relaunch();
+                connected(&mut app);
+                assert_eq!(inst.daemon().core_status()["start_class"], "clean");
+                eventually("both are back", PATIENCE, || inst.daemon().core_status()["live_terminals"] == 2);
+                assert_eq!(record_state(&inst, &tab), json!({"type": "running"}));
+                let resumed = wait_for("the resumed agent", PATIENCE, || inst.fake().launches().get(first).cloned());
+                assert_eq!(launch_argv(&resumed)[0], "--resume");
+                assert_eq!(inst.fake().launches().len(), first + 1, "once");
+                app.tray("quit");
+                assert_quits(&mut app);
+            },
+        );
+
+        j.step(
+            "core stop with 4 live terminals: {stopped:true, terminals:4}; the next start is clean and resumes nothing",
             &["AC-CORE-17", "AC-CLI-18", "AC-RESUME-07"],
             || {
                 let launches = inst.fake().launches().len();
                 let mut wire = TestApp::connect_as(&inst, "cli");
-                let status = wire.ok("core.status", json!({}));
-                assert_eq!(status["start_class"], "clean", "after Quit and stop all");
-                // The shell and the blocked agent stopped by Quit and stop all stay stopped.
-                assert_eq!(status["live_terminals"], 0, "nothing is resumed: {status}");
-                assert_eq!(inst.fake().launches().len(), launches, "the agent is not relaunched");
                 let block = zookeepr_testkit::BlockHandle::new(&inst);
                 let block_exe = inst.helper("zk-test-block");
                 let argv = [block_exe.to_str().expect("UTF-8"), &block.arg()];
-                let ids = [wire.terminal(&argv, None), wire.terminal(&argv, None)];
+                let ids = [wire.terminal(&argv, None), wire.terminal(&argv, None), tab.clone()];
                 drop(wire);
                 let mut core = inst.daemon();
                 let stopped = inst.cli().args(["core", "stop"]).run().assert_ok().clone();
-                assert_eq!(stopped, json!({"stopped": true, "terminals": 2}));
+                assert_eq!(stopped, json!({"stopped": true, "terminals": 4}));
                 core.wait_exit(TWO_SECONDS);
                 for id in &ids {
                     assert_eq!(record_state(&inst, id), json!({"type": "stopped", "reason": "user"}));
@@ -263,6 +281,7 @@ zk_journey! {
                 let next = inst.daemon();
                 assert_eq!(next.core_status()["start_class"], "clean");
                 assert_eq!(next.core_status()["live_terminals"], 0, "nothing is resumed");
+                assert_eq!(inst.fake().launches().len(), launches, "the agent is not relaunched");
             },
         );
 

@@ -9,7 +9,7 @@
 //!   `ZOOKEEPR_TEST_UI_BACKEND` asks for a renderer. Its loop is pumped by control requests and by wake-ups from
 //!   the real connection threads (the scheduler unparks this thread, docs/spikes/b-gpui.md §5). Timers run on
 //!   the virtual clock, which moves with `advance` and while a `wait` request waits.
-//! - The platform services are recorded: the tray is a model (host present, the menu of `vm::tray::MENU`, an
+//! - The platform services are recorded: the tray is a model (host present, its menu in every query, an
 //!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. Every OS
 //!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
 //!   native environment is shown, plus the pseudo distros of `ZOOKEEPR_TEST_ENVS` (E2E.md §2.10): each is listed
@@ -23,7 +23,6 @@
 //!
 //! The protocol (requests, replies, predicates) is `vm::e2e_control`.
 
-use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::{BufRead as _, StdoutLock, Write as _};
@@ -33,9 +32,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, IntoElement, KeyUpEvent, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput, Point, Render, Window, WindowOptions,
-    px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, IntoElement, KeyUpEvent, Keystroke,
+    OperatingSystem, PlatformInput, Render, Window, WindowOptions, px, size,
 };
 use serde_json::{Value, json};
 
@@ -44,17 +42,17 @@ use crate::conn::instance::{self, Instance};
 use crate::tray_sys::TrayEvent;
 use crate::ui::fonts;
 use crate::ui::root::{RootView, Toasts};
-use crate::ui::test_ids::{UiIdRecord, UiIds};
+use crate::ui::test_ids::UiIdRecord;
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::ui::window::{self, AppConfig};
 use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::e2e_control::{
     Backend, KEYBOARD_LAYOUT, Layout, MirrorFacts, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp,
-    centre, event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry,
-    test_envs,
+    event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry, test_envs,
 };
-use crate::vm::tray::{MENU, MenuItem};
+use crate::vm::tray::TITLE;
+use crate::vm::tray::menu::{Kind, Row};
 
 pub use crate::vm::e2e_control::{FLAG, STDIO};
 
@@ -194,19 +192,6 @@ fn read_stdin() -> Receiver<String> {
     rx
 }
 
-/// The real tray when a session bus is given (Linux): `None` for the recorded one.
-#[cfg(target_os = "linux")]
-fn real_tray(mailbox: &Mailbox) -> Option<Result<Option<crate::tray_sys::Handle>, String>> {
-    std::env::var_os("DBUS_SESSION_BUS_ADDRESS")
-        .filter(|v| !v.is_empty())
-        .map(|_| crate::tray_sys::start(crate::vm::dev_mark::DevMark::default(), mailbox.sink()))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn real_tray(_: &Mailbox) -> Option<Result<Option<crate::tray_sys::Handle>, String>> {
-    None
-}
-
 /// The real notifications beside the recorded ones when a session bus is given (Linux).
 #[cfg(target_os = "linux")]
 fn real_toasts(mailbox: &Mailbox) -> Option<crate::notify_sys::Handle> {
@@ -274,15 +259,6 @@ fn host_os() -> OperatingSystem {
     }
 }
 
-/// The recorded tray icon: dropped when the app exits through the tray lifecycle.
-struct Icon(Rc<Cell<bool>>);
-
-impl Drop for Icon {
-    fn drop(&mut self) {
-        self.0.set(true);
-    }
-}
-
 /// An empty window that takes OS focus for `window focus false`.
 struct Thief;
 
@@ -340,15 +316,7 @@ impl Driver {
         cx.allow_parking();
         let exited = Rc::new(Cell::new(false));
         let mailbox = Mailbox::default();
-        let (host, tray, icon): (TrayHost, &'static str, Box<dyn Any>) = match real_tray(&mailbox) {
-            Some(Ok(Some(handle))) => (TrayHost::Present, "sni", Box::new((handle, Icon(exited.clone())))),
-            Some(Ok(None)) => (TrayHost::Absent, "sni", Box::new(Icon(exited.clone()))),
-            Some(Err(e)) => {
-                tracing::error!(error = e, "no tray icon, closing the window quits");
-                (TrayHost::Absent, "sni", Box::new(Icon(exited.clone())))
-            }
-            None => (TrayHost::Present, "recorded", Box::new(Icon(exited.clone()))),
-        };
+        let (host, tray, icon) = icon::start(&mailbox, exited.clone());
         let listen = mailbox.clone();
         let toasts: Rc<RefCell<Vec<Value>>> = Rc::default();
         let recorded = toasts.clone();
@@ -384,7 +352,7 @@ impl Driver {
                     first_run,
                     envs,
                     options: window::window_options,
-                    icon: Some(icon),
+                    icon: Some(Box::new(icon)),
                     config,
                 },
             );
@@ -487,45 +455,11 @@ impl Driver {
             Request::Type { text } => self.type_text(&text),
             Request::Click { ui_id } => {
                 let window = self.need_window()?;
-                let position = self.point(window, &ui_id)?;
-                self.mouse(
-                    window,
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        ..Default::default()
-                    }),
-                )?;
-                self.mouse(
-                    window,
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        button: MouseButton::Left,
-                        position,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                )?;
-                self.mouse(
-                    window,
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                )?;
-                Ok(Value::Null)
+                self.click(window, &ui_id)
             }
             Request::Hover { ui_id } => {
                 let window = self.need_window()?;
-                let position = self.point(window, &ui_id)?;
-                self.mouse(
-                    window,
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        ..Default::default()
-                    }),
-                )?;
-                Ok(Value::Null)
+                self.hover(window, &ui_id)
             }
             Request::Action { action } => {
                 let window = self.need_window()?;
@@ -554,6 +488,18 @@ impl Driver {
                 };
                 self.log(json!({"tray": name}));
                 self.mailbox.push(TrayEvent::Command(command));
+                self.pump();
+                Ok(Value::Null)
+            }
+            Request::TrayRow { label } => {
+                let root = self.cx.update(|cx| self.app.read(cx).root().clone());
+                let id = self.cx.update(|cx| {
+                    let rows = &root.read(cx).tray_view().rows;
+                    rows.iter().find(|row| row.text == label).map(|row| row.id)
+                });
+                let id = id.ok_or_else(|| format!("no tray menu row {label:?}"))?;
+                self.log(json!({"tray": "row", "label": label}));
+                self.mailbox.push(TrayEvent::Menu(id));
                 self.pump();
                 Ok(Value::Null)
             }
@@ -748,13 +694,7 @@ impl Driver {
     }
 
     fn draw(&mut self, window: AnyWindowHandle) {
-        let drawn = self.cx.update_window(window, |_, window, cx| {
-            UiIds::clear(cx);
-            window.refresh();
-            window.draw(cx).clear(cx);
-            UiIds::take(cx)
-        });
-        if let Ok(ids) = drawn {
+        if let Some(ids) = pointer::drawn(&mut self.cx, window) {
             self.ids = ids;
             self.undrawn = false;
         }
@@ -770,34 +710,18 @@ impl Driver {
             })
             .map_err(|e| format!("dispatch: {e:#}"))
     }
-
-    fn mouse(&mut self, window: AnyWindowHandle, event: PlatformInput) -> Result<(), String> {
-        self.cx
-            .update_window(window, |_, window, cx| {
-                window.dispatch_event(event, cx);
-            })
-            .map_err(|e| format!("dispatch: {e:#}"))?;
-        self.pump();
-        Ok(())
-    }
-
-    /// The centre of the first visible `ui_id` of a fresh frame.
-    fn point(&mut self, window: AnyWindowHandle, ui_id: &str) -> Result<Point<gpui::Pixels>, String> {
-        self.draw(window);
-        self.settle();
-        let record = self
-            .ids
-            .iter()
-            .find(|r| r.visible && r.id.as_ref() == ui_id)
-            .ok_or_else(|| format!("no visible ui_id {ui_id:?}"))?;
-        let (x, y) = centre(rect(record));
-        Ok(Point { x: px(x), y: px(y) })
-    }
 }
 
+/// The tray icon.
+#[path = "e2e_control/icon.rs"]
+mod icon;
 /// The `query` snapshot.
 #[path = "e2e_control/query.rs"]
 mod query;
+
+/// Clicks and hovers.
+#[path = "e2e_control/pointer.rs"]
+mod pointer;
 
 /// The keyboard layout hook and `press` (E2E-34).
 #[path = "e2e_control/keyboard.rs"]

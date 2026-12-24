@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::agent::harness::{ALL, Setup};
+use crate::resume::returns::Back;
 
 const H: Harness = Harness::Claude;
 
@@ -127,7 +128,8 @@ fn typed_agents_count_as_running() {
     ];
     // Its hook named a session in both; only in the first one something still runs.
     let reported = |id: &TerminalId| matches!(id.as_str(), "t_00000004" | "t_00000005");
-    let found = running(H, &terminals, &reported);
+    let describe = |info: &TerminalInfo| sessions::session(info, Some(Back::Session));
+    let found = running(H, &terminals, &reported, &describe);
     let ids: Vec<&str> = found.iter().map(|at| at.terminal.as_str()).collect();
     assert_eq!(ids, ["t_00000001", "t_00000003", "t_00000004"]);
     assert_eq!(found[0].title, "tab t_00000001");

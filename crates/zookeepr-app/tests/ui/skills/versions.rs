@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use zookeepr_app::vm::harness_versions::{Progress, Shown};
+use zookeepr_app::vm::harness_versions::{OlderCore, Progress, Shown};
 use zookeepr_proto::setup::SetupState;
 use zookeepr_testkit::FakeHarness;
 
@@ -157,10 +157,15 @@ fn ac_panel_55_a_row_says_why_it_was_not_updated() {
         || {
             // Agents of it run: known before, or only when it was asked.
             let running = json!([{"terminal": "t_1", "title": "fix login"}, {"terminal": "t_2", "title": "api"}]);
-            let why = "Runs in “fix login” and “api”. Quit them there to update.";
+            let why = "“fix login” and “api” have no session to come back to. Send them a message or close them, then update.";
             let mut t = page_with(json!({"running": running}));
             assert!(says(&mut t, why));
             assert_eq!(parts(&t.driver.capture()), [true, false, false]);
+            // A core that cannot tell says nothing of sessions.
+            t.versions("native", |versions| versions.older = Some(OlderCore { restart: true }));
+            let older = "Runs in “fix login” and “api”. Click “Restart core” above the terminal, then update here with them open.";
+            assert!(says(&mut t, older) && !says(&mut t, why));
+            t.versions("native", |versions| versions.older = None);
             answer(&mut t, "native", json!([newer("claude", json!({}))]));
             assert!(!says(&mut t, why), "they are gone");
             t.driver.click(&format!("skills.row.update:{CLAUDE}"));
@@ -176,7 +181,7 @@ fn ac_panel_55_a_row_says_why_it_was_not_updated() {
                 &mut t,
                 "native",
                 "claude",
-                json!({"outcome": "failed", "error": error, "log": ["no space left"]}),
+                json!({"outcome": "failed", "to": "2.1.356", "error": error, "log": ["no space left"]}),
             );
             let failed = "Not updated: The updater of Claude Code ended with exit code 1.";
             assert!(says(&mut t, failed));
@@ -439,7 +444,11 @@ fn ac_panel_53_55_the_page_follows_the_agents_that_run() {
     home.cli(&["agent", "spawn", "claude", "--cwd", &dir], &[]);
     let agent = launched(&fake, |launch| launch["mode"] == "open" || launch["mode"] == "new");
     app.wait("the agent's name", |a| {
-        claude(a).is_some_and(|row| row.notes.iter().any(|note| note.text.starts_with("Runs in “")))
+        claude(a).is_some_and(|row| {
+            row.notes
+                .iter()
+                .any(|note| note.text.contains("” has no session to come back to."))
+        })
     });
     assert_eq!(claude(&mut app).and_then(|row| row.update_to), None);
     fake.ctl(agent).next();

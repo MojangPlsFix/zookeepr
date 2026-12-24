@@ -3,9 +3,13 @@
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
+use zookeepr_proto::update::{
+    AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdate, SessionUpdateOf, SessionUpdateOp,
+    SessionUpdateParams,
+};
 
 use super::{EnvConn, Pending, Update};
+use crate::vm::harness_versions::OlderCore;
 
 /// A request about the harnesses' versions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +30,9 @@ impl EnvConn {
         if !self.updates_harnesses() || !self.admits() {
             return false;
         }
+        self.versions.older = (!self.has_feature(AGENT_SESSION_UPDATE)).then(|| OlderCore {
+            restart: self.upgrade.banner().is_some(),
+        });
         !self.versions.ask(&self.terminals)
             || self.request(AGENT_VERSIONS, json!({}), Pending::Harness(HarnessCall::Versions))
     }
@@ -39,6 +46,50 @@ impl EnvConn {
         !self.versions.update_asked(harness) || self.send_update(harness)
     }
 
+    /// The user's answer to the question about `rounds`.
+    pub fn answer_sessions(&mut self, rounds: Vec<SessionUpdateOf>, update: bool) -> bool {
+        let op = if update {
+            SessionUpdateOp::Update
+        } else {
+            SessionUpdateOp::Resume
+        };
+        self.versions.sessions.answered(&rounds);
+        self.session_update(op, rounds)
+    }
+
+    /// `harness` is updated with its open sessions, or (`start` false) its update no longer waits for them.
+    pub fn update_sessions(&mut self, harness: &str, start: bool) -> bool {
+        let new = SessionUpdateOf {
+            harness: harness.to_owned(),
+            round: 0,
+        };
+        let (op, of) = if start {
+            (SessionUpdateOp::Start, Some(new))
+        } else {
+            (SessionUpdateOp::Cancel, self.versions.sessions.round(harness))
+        };
+        of.is_some_and(|of| self.session_update(op, vec![of]))
+    }
+
+    /// `agent.session_update`: how it goes on comes with the `core` event.
+    pub fn session_update(&mut self, op: SessionUpdateOp, harnesses: Vec<SessionUpdateOf>) -> bool {
+        if !self.has_feature(AGENT_SESSION_UPDATE) || !self.admits() {
+            return false;
+        }
+        let params = SessionUpdateParams { op, harnesses };
+        let params = serde_json::to_value(params).unwrap_or_default();
+        self.request(AGENT_SESSION_UPDATE, params, Pending::Fire(AGENT_SESSION_UPDATE))
+    }
+
+    /// The core's word on the harnesses it updates with their sessions. After one that is over the versions are read
+    /// again, if they ever were.
+    pub(super) fn sessions_told(&mut self, updates: &[SessionUpdate]) -> Option<Update> {
+        if self.versions.sessions_told(updates)? && self.versions.answer.is_some() {
+            self.read_versions();
+        }
+        Some(Update::Versions)
+    }
+
     fn send_update(&mut self, harness: &str) -> bool {
         let call = Pending::Harness(HarnessCall::Update(harness.to_owned()));
         self.request(AGENT_UPDATE, json!({ "harnesses": [harness] }), call)
@@ -48,6 +99,11 @@ impl EnvConn {
     /// they are read again.
     pub fn versions_outdated(&self) -> bool {
         self.versions.outdated(&self.terminals)
+    }
+
+    /// Which agents work now, for what the page says of them; whether that changed.
+    pub fn follow_agents(&mut self) -> bool {
+        self.versions.follow(&self.terminals)
     }
 
     pub(super) fn harness_answer(&mut self, call: HarnessCall, answer: Result<Value, String>) -> Vec<Update> {
@@ -78,7 +134,7 @@ fn read<T: DeserializeOwned>(answer: Result<Value, String>) -> Result<T, String>
 
 #[cfg(test)]
 mod tests {
-    use zookeepr_proto::error::{ErrorBody, ErrorCode};
+    use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
     use zookeepr_proto::msg::{
         ClientMsg, DaemonMsg, EventBody, OpDone, OpOutcome, Reply, Request, Response, decode_client_msg,
     };
@@ -171,6 +227,82 @@ mod tests {
         assert_eq!(asked, ["agent.versions"]);
     }
 
+    /// The Agents page tells a core that cannot bring sessions back apart, and whether the banner offers its restart.
+    #[test]
+    fn the_versions_know_an_older_core() {
+        let (mut c, _rx, _link) = live();
+        c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+        assert!(c.read_versions());
+        assert_eq!(c.versions.older, Some(OlderCore { restart: false }));
+        c.upgrade = Upgrade::Pending(Busy {
+            live_terminals: 1,
+            pending: 0,
+        });
+        c.read_versions();
+        assert_eq!(c.versions.older, Some(OlderCore { restart: true }));
+        c.welcome
+            .as_mut()
+            .unwrap()
+            .features
+            .push(AGENT_SESSION_UPDATE.to_owned());
+        c.read_versions();
+        assert_eq!(c.versions.older, None);
+    }
+
+    /// The core's rounds come with `core`, in its event and the first snapshot; once one is over the versions are read
+    /// again, but only when they ever were.
+    #[test]
+    fn updates_with_sessions_are_asked_for_and_told() {
+        let (mut c, rx, link) = live();
+        sent(&rx);
+        assert!(!c.update_sessions("pi", true), "an older core");
+        assert!(sent(&rx).is_empty());
+        let features = &mut c.welcome.as_mut().unwrap().features;
+        features.extend([AGENT_UPDATE.to_owned(), AGENT_SESSION_UPDATE.to_owned()]);
+        assert!(!c.update_sessions("pi", false), "nothing waits");
+        assert!(c.update_sessions("pi", true));
+        let req = last_request(&rx);
+        assert_eq!(req.m, "agent.session_update");
+        assert_eq!(
+            req.p,
+            json!({"op": "start", "harnesses": [{"harness": "pi", "round": 0}]})
+        );
+
+        let round = |phase: &str| json!([{"harness": "pi", "round": 7, "name": "Pi", "phase": phase}]);
+        let event = |updates: Value| {
+            let core =
+                json!({"seq": 9, "ev": "core", "safe_mode": false, "persistence": "durable", "updates": updates});
+            Item::Msg(DaemonMsg::Event(serde_json::from_value(core).unwrap()))
+        };
+        let told = |c: &mut EnvConn, updates: Value| c.on_item(link, event(updates), 2).contains(&Update::Versions);
+        assert!(told(&mut c, round("updating")) && c.versions.sessions.updates("pi"));
+        assert!(!told(&mut c, round("updating")), "no news");
+        assert!(told(&mut c, json!([])) && !c.versions.sessions.updates("pi"));
+        assert!(!requests(&rx).iter().any(|req| req.m == AGENT_VERSIONS), "never read");
+
+        c.read_versions();
+        c.on_item(link, ok(last_request(&rx).id, json!({"harnesses": []})), 3);
+        assert!(told(&mut c, round("updating")) && sent(&rx).is_empty());
+        assert!(told(&mut c, json!([])));
+        assert!(requests(&rx).iter().any(|req| req.m == AGENT_VERSIONS));
+
+        assert!(told(&mut c, round("waiting")) && c.update_sessions("pi", false));
+        let of = json!([{"harness": "pi", "round": 7}]);
+        assert_eq!(last_request(&rx).p, json!({"op": "cancel", "harnesses": of}));
+        for (update, op) in [(true, "update"), (false, "resume")] {
+            told(&mut c, json!([]));
+            assert!(told(&mut c, round("asking")) && c.versions.sessions.asks());
+            assert!(c.answer_sessions(vec![c.versions.sessions.round("pi").unwrap()], update));
+            assert_eq!(last_request(&rx).p, json!({"op": op, "harnesses": of}));
+            assert!(!c.versions.sessions.asks(), "answered");
+        }
+        told(&mut c, json!([]));
+        told(&mut c, round("asking"));
+        c.on_item(link, Item::Ended("gone".into()), 5);
+        assert!(!c.versions.sessions.asks(), "the next link tells it again");
+        assert!(!c.update_sessions("pi", true), "no link");
+    }
+
     #[test]
     fn versions_asked_for_during_an_answer_are_read_after_it() {
         let (mut c, rx, link) = live();
@@ -228,7 +360,22 @@ mod tests {
             c.on_item(link, ok(last_request(&rx).id, rows), 1);
             c.terminals = terminals(now);
             assert_eq!(c.versions_outdated(), want, "{case}");
+            assert!(!c.follow_agents(), "{case}: nobody told a status");
         }
+    }
+
+    #[test]
+    fn the_page_hears_who_works_now() {
+        let (mut c, rx, link) = live();
+        c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+        assert!(c.read_versions());
+        let rows =
+            json!({"harnesses": [{"harness": "pi", "name": "Pi", "running": [{"terminal": "t_1", "title": "x"}]}]});
+        c.on_item(link, ok(last_request(&rx).id, rows), 1);
+        let info = json!({"id": "t_1", "title": "x", "env": "native", "cwd": "/w", "kind": "command", "running": true,
+                          "persistence": "durable", "status": {"seq": 1, "word": "x", "state": "working"}});
+        c.terminals = vec![serde_json::from_value(info).unwrap()];
+        assert!(c.follow_agents() && !c.follow_agents());
     }
 
     /// AC-PANEL-53: with another `[agents] check_updates` nothing that was published before counts, also not in an

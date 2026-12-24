@@ -12,7 +12,7 @@
 
     The one-line install (nothing it fetches carries a Mark of the Web):
       irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
-      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.4
+      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.5
 
     The release comes from, first match wins:
       -Archive FILE    a zookeepr-<ver>-windows-x86_64.zip, checked against SHA256SUMS (-Checksums, default: beside it)
@@ -475,6 +475,8 @@ function Stop-Environments($Loc, $Inst) {
             $r = Invoke-Bounded $cli @('core', 'stop') 30000
             if ($r.Code -and $r.Out -like '*no core is running*') { Say 'no zookeepr core was running' }
             elseif ($r.Code) { Write-Warning "core stop failed, so a core or its terminals may still run: $($r.Out)" }
+            # Without a core it stops the records itself, and says so on a line of its own when it cannot.
+            $r.Out -split "`r?`n" | Where-Object { $_ -like '*the next start may bring terminals back*' } | ForEach-Object { Write-Warning $_ }
             $r = Invoke-Bounded $cli @('agent', 'hooks', 'remove') 30000
             if ($r.Out) { Say $r.Out }
             if ($r.Code) { Write-Warning "zookeepr agent hooks remove exited $($r.Code)" }

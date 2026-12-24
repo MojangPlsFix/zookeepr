@@ -66,6 +66,7 @@ fn core(safe_mode: bool, resuming: &[&str]) -> Item {
             resuming: resuming.iter().map(|t| t.parse().expect("terminal id")).collect(),
             persistence: Persistence::Durable,
             warnings: Vec::new(),
+            updates: Vec::new(),
         }),
     }))
 }
@@ -269,4 +270,32 @@ fn a_spawn_answer_names_its_request() {
     let request = c.spawn_agent("codex", None).expect("sent");
     let updates = c.on_item(link, ok(request, json!({"nope": 1})), 4);
     assert!(matches!(updates[..], [Update::TerminalNewFailed { request: r, .. }] if r == request));
+}
+
+/// A shown tab may have no terminal in the core: right after a loss, or when its program ended before the core started
+/// again. Its record says so, not an error; what else keeps a terminal from showing is told.
+#[test]
+fn a_tab_without_a_terminal_is_no_error() {
+    let ended = json!({"type": "stopped", "reason": "user"});
+    let running = json!({"type": "running"});
+    for (state, waiting, code, told) in [
+        (&running, &["t_00000001"][..], ErrorCode::TerminalNotFound, 0),
+        // The cached record of the last run, before the core's list.
+        (&running, &[][..], ErrorCode::TerminalNotFound, 0),
+        (&ended, &[][..], ErrorCode::TerminalNotFound, 0),
+        (&running, &[][..], ErrorCode::Internal, 1),
+    ] {
+        let (mut c, rx, link) = live(vec![record("t_00000001", state.clone())]);
+        c.on_item(link, core(false, waiting), 1);
+        requests(&rx);
+        c.show(Some("t_00000001"), (80, 24));
+        let attach = requests(&rx).pop().expect("an attach");
+        assert_eq!(attach.m, TERMINAL_ATTACH);
+        let refused = Item::Msg(DaemonMsg::Response(Response {
+            id: attach.id,
+            reply: Reply::Err(zookeepr_proto::error::ErrorBody::new(code, "no terminal")),
+        }));
+        assert_eq!(c.on_item(link, refused, 2).len(), told, "{state} {waiting:?} {code:?}");
+        assert!(!c.plan.is_attached("t_00000001"));
+    }
 }

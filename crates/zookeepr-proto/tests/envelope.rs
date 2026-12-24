@@ -672,8 +672,10 @@ fn unknown_fields_ignored() {
             p: json!({"force":true})
         }
         .params::<CoreStopParams>(),
-        Ok(CoreStopParams {})
+        Ok(CoreStopParams { resume: false })
     );
+    // "Quit and stop all terminals" (2026-12-24).
+    tolerant::<CoreStopParams>(json!({"resume":true}), json!({}), &[]);
 
     for reply in [
         json!({"id":1,"ok":{"a":1}}),

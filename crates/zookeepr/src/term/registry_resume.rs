@@ -5,6 +5,16 @@ use zookeepr_proto::model::{TermState, TerminalRec};
 
 use crate::status;
 
+/// What a resume's start runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Runs {
+    /// A plain shell or command.
+    Shell,
+    /// A shell, and in it the agent or the command it ran before.
+    Inside,
+    Agent,
+}
+
 /// A record taken for a resume's start: as it was, and as the start left it.
 pub(super) struct Taken {
     before: TerminalRec,
@@ -14,14 +24,14 @@ pub(super) struct Taken {
 impl Taken {
     /// Makes `stored` the running record of the start decided on `rec`, whose program `argv` starts at `size`:
     /// with `rec`'s kind, retry state, ambiguity label and hand-typed agent, and without an earlier run's process
-    /// or, for a shell (`agent` false), its program's status. `None`, `stored` unchanged, when it left the state
+    /// and what is over of its program's status. `None`, `stored` unchanged, when it left the state
     /// `rec` was read in (a stop or close came first).
     pub(super) fn take(
         stored: &mut TerminalRec,
         rec: &TerminalRec,
         argv: &[String],
         size: (u16, u16),
-        agent: bool,
+        runs: Runs,
         now_ms: u64,
     ) -> Option<Taken> {
         if stored.state != rec.state {
@@ -36,8 +46,12 @@ impl Taken {
         stored.retry.clone_from(&rec.retry);
         stored.session_ambiguous = rec.session_ambiguous;
         stored.typed_agent.clone_from(&rec.typed_agent);
-        if !agent {
-            status::lost(&mut stored.status, now_ms);
+        match runs {
+            Runs::Shell => {
+                status::lost(&mut stored.status, now_ms);
+            }
+            Runs::Inside => status::came_back(&mut stored.status, now_ms),
+            Runs::Agent => {}
         }
         Some(Taken {
             before,

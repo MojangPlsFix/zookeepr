@@ -3,7 +3,7 @@
 //! it: when it exits, when its time is up, and when the daemon stops.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -26,8 +26,11 @@ pub enum Pipe {
     Err,
 }
 
+/// Notes the program's process id where the next daemon finds it.
+pub type Note<'a> = &'a dyn Fn(u32) -> Result<(), String>;
+
 /// The program to run.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Tree<'a> {
     pub argv: &'a [String],
     /// Its whole environment.
@@ -36,6 +39,8 @@ pub struct Tree<'a> {
     pub timeout: Duration,
     /// Set once the daemon stops.
     pub stop: &'a AtomicBool,
+    /// Where the program could outlive a killed daemon, it starts only once this is done; it does not when this fails.
+    pub note: Option<Note<'a>>,
 }
 
 /// How it ended.
@@ -58,18 +63,33 @@ pub fn run(tree: &Tree<'_>, output: &Output) -> Result<End, ExecError> {
     if !plan::has_program(tree.argv) {
         return Err(ExecError::NoProgram);
     }
-    let mut command = Command::new(&tree.argv[0]);
+    let gated = tree.note.and_then(|note| Some((note, platform::sys_gated(tree.argv)?)));
+    let argv = gated.as_ref().map_or(tree.argv, |(_, argv)| argv.as_slice());
+    let mut command = Command::new(&argv[0]);
     command
-        .args(&tree.argv[1..])
+        .args(&argv[1..])
         .env_clear()
         .envs(tree.env.iter().map(|(key, value)| (key, value)))
         .current_dir(tree.cwd)
-        .stdin(Stdio::null())
+        .stdin(if gated.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let started = Instant::now();
     let (mut child, processes) =
         platform::sys_spawn_tree(&mut command).map_err(|err| ExecError::Spawn(err.to_string()))?;
+    if let Some((note, _)) = &gated {
+        let noted = note(child.id()).map_err(ExecError::Io);
+        let began = noted.and_then(|()| match child.stdin.take() {
+            Some(mut gate) => gate.write_all(b"\n").map_err(|err| ExecError::Spawn(err.to_string())),
+            None => Err(ExecError::Spawn("no way to start it".to_owned())),
+        });
+        if let Err(err) = began {
+            processes.end();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+    }
     let readers = [
         child.stdout.take().map(|pipe| read(pipe, Pipe::Out, output)),
         child.stderr.take().map(|pipe| read(pipe, Pipe::Err, output)),

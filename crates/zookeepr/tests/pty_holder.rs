@@ -345,3 +345,93 @@ fn core_stop_ends_held_terminals_even_without_a_core() {
     let rec = inst.workspace_json().unwrap()["terminals"][0]["state"].clone();
     assert_eq!(rec, json!({"type":"stopped","reason":"user"}));
 }
+
+/// A program that floods its terminal with numbered lines, forever.
+fn flood() -> Vec<&'static str> {
+    if cfg!(windows) {
+        vec![
+            "powershell.exe",
+            "-NoProfile",
+            "-Command",
+            "$i = 0; while ($true) { $s = New-Object Text.StringBuilder; foreach ($n in 1..200) { $i++; [void]$s.Append(\"tick $i`n\") }; [Console]::Out.Write($s) }",
+        ]
+    } else {
+        vec![
+            "sh",
+            "-c",
+            "i=0; while :; do s=; n=0; while [ $n -lt 200 ]; do i=$((i+1)); n=$((n+1)); s=\"${s}tick $i\n\"; done; printf %s \"$s\"; done",
+        ]
+    }
+}
+
+/// Four floods and, once each has printed for a while, a ticker beside them.
+fn flooded(inst: &Instance, cwd: &str) -> (Vec<String>, String) {
+    let floods: Vec<String> = (0..4).map(|_| new_terminal(inst, cwd, &flood())).collect();
+    for t in &floods {
+        wait_ticks(inst, t, 2000);
+    }
+    let ticker_t = new_terminal(inst, cwd, &ticker());
+    wait_ticks(inst, &ticker_t, 3);
+    (floods, ticker_t)
+}
+
+/// The floods run on past what they had printed, each in its order; the ticker lost and repeated nothing.
+#[track_caller]
+fn assert_flooded(inst: &Instance, floods: &[String], printed: &[u64], ticker_t: &str) {
+    for (t, printed) in floods.iter().zip(printed) {
+        let screen = wait_ticks(inst, t, printed + 5000);
+        let all = ticks(&screen);
+        let (last, whole) = all.split_last().unwrap();
+        for pair in whole.windows(2) {
+            assert_eq!(pair[1], pair[0] + 1, "a gap or a repeat in the output: {whole:?}");
+        }
+        // The line it is printing just now may stop inside its number.
+        let next = (whole.last().unwrap() + 1).to_string();
+        assert!(next.starts_with(&last.to_string()), "{last} instead of {next}");
+    }
+    let last = *ticks(&text(inst, ticker_t)).last().unwrap();
+    let screen = wait_ticks(inst, ticker_t, last + 3);
+    assert_eq!(ticks(&screen)[0], 1, "{screen:?}");
+    assert_consecutive(&screen);
+}
+
+fn last_ticks(inst: &Instance, floods: &[String]) -> Vec<u64> {
+    // The last whole line: the one after it may stop inside its number.
+    let last = |t: &String| ticks(&text(inst, t)).into_iter().rev().nth(1).unwrap();
+    floods.iter().map(last).collect()
+}
+
+#[test]
+fn floods_keep_their_order_across_a_restart_and_a_killed_core() {
+    // AC-CORE-62.
+    let (inst, cwd) = instance();
+    let (mut floods, ticker_t) = flooded(&inst, &cwd);
+    let printed = last_ticks(&inst, &floods);
+    assert_flooded(&inst, &floods, &printed, &ticker_t);
+
+    let printed = last_ticks(&inst, &floods);
+    let mut old = inst.daemon();
+    let restarted = ok(&inst, &["core", "restart"]);
+    assert_eq!(restarted, json!({"restarted": true, "terminals": 5}));
+    old.wait_exit(PATIENCE);
+    let _ = inst.daemon();
+    assert_flooded(&inst, &floods, &printed, &ticker_t);
+    let log = inst.home().core_log();
+    assert!(log.contains("state=Stored"), "the handover was not confirmed: {log}");
+
+    let printed = last_ticks(&inst, &floods);
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+    assert_flooded(&inst, &floods, &printed, &ticker_t);
+
+    // One of them ends in the middle of its flood; the others and the holder go on.
+    let ended = floods.remove(0);
+    let printed = last_ticks(&inst, &floods);
+    assert_eq!(
+        ok(&inst, &["terminal", "close", &ended, "--force"]),
+        json!({"closed": true})
+    );
+    assert_flooded(&inst, &floods, &printed, &ticker_t);
+}

@@ -5,7 +5,7 @@
 //! paints that); paints a `zookeepr_vt` frame; the row decisions live in `vm/grid_ops.rs` and the icon fit in
 //! `vm/terminal_input.rs` (M1.U9); the scroll thumb is a paint-only indicator shown while scrolled back.
 //!
-//! Order (PLAN §Rendering pipeline 3): background runs → selection → text runs (shaped per style run, one grapheme
+//! Order (PLAN §Rendering pipeline 3): background runs → selection and find marks → text runs (shaped per style run, one grapheme
 //! per cell; a grapheme JetBrains Mono lacks is drawn from the platform's fallback font, shrunk and centred into the
 //! 1–2 cells the VT gave it) → sprites → Nerd Font icons (glyphs of the bundled symbols font fitted to 1–2 cells) →
 //! decorations → cursor (no blink) → scroll thumb. Every quad edge rounds to device pixels, so cells side by side
@@ -23,7 +23,7 @@ use zookeepr_vt::{
 use crate::{
     ui::{fonts, sprites, theme},
     vm::{
-        grid_ops::{self, CursorStyle, PaintedRow, RowOp, Scrollback},
+        grid_ops::{self, CursorStyle, Over, PaintedRow, RowOp, Scrollback},
         terminal_input::{self, RunPiece, Span},
     },
 };
@@ -36,8 +36,6 @@ pub const PADDING_Y: f32 = 12.0;
 pub const SCROLL_THUMB_WIDTH: f32 = 3.0;
 /// Bar and underline cursor thickness in logical px (Herdr's).
 pub const CURSOR_THICKNESS: f32 = 2.0;
-/// Faint (SGR 2) text opacity (Herdr's).
-pub const FAINT_ALPHA: f32 = 0.6;
 
 /// The cell geometry the grid paints with, in logical px from the cell's top-left (M1.U8 cell metrics).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,18 +96,36 @@ enum Op {
 }
 
 /// A terminal's grid painter: keeps each row's drawing while the row is unchanged.
-#[derive(Default)]
 pub struct GridPainter {
     painted: Vec<PaintedRow<Vec<Op>>>,
     /// The font size, cell and scale the kept drawings were shaped and fitted with.
     with: Option<(Pixels, Size<Pixels>, f32)>,
-    /// The selected cells, filled with `colors.input_selection` under the text.
-    selection: Vec<Span>,
+    /// The selection, the find line's marks and the cursor of the last paint.
+    over: Over,
+    /// The match the find line stepped to, outlined.
+    current: Vec<Span>,
+}
+
+impl Default for GridPainter {
+    fn default() -> Self {
+        let [r, g, b] = theme::INPUT_SELECTION.rgb();
+        Self {
+            painted: Vec::new(),
+            with: None,
+            over: Over {
+                selection: Vec::new(),
+                marks: Vec::new(),
+                fill: Rgb { r, g, b },
+                cursor: None,
+            },
+            current: Vec::new(),
+        }
+    }
 }
 
 fn hsla(c: Rgb, faint: bool) -> Hsla {
     let color = theme::Color::hex(u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b));
-    color.alpha(if faint { FAINT_ALPHA } else { 1.0 })
+    color.alpha(if faint { grid_ops::FAINT_ALPHA } else { 1.0 })
 }
 
 fn ink(i: grid_ops::Ink) -> Hsla {
@@ -122,7 +138,7 @@ fn snap(v: Pixels, scale: f32) -> Pixels {
 }
 
 /// `b` with every edge on the device pixel grid.
-fn snap_box(b: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+pub(crate) fn snap_box(b: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
     let (x0, x1) = (snap(b.origin.x, scale), snap(b.origin.x + b.size.width, scale));
     let (y0, y1) = (snap(b.origin.y, scale), snap(b.origin.y + b.size.height, scale));
     Bounds::new(point(x0, y0), size(x1 - x0, y1 - y0))
@@ -361,9 +377,22 @@ fn paint_op(op: &Op, row: Point<Pixels>, m: &GridMetrics, window: &mut Window, c
 }
 
 impl GridPainter {
-    /// The selected cells to fill under the text from the next paint on (empty: no selection).
-    pub fn set_selection(&mut self, spans: Vec<Span>) {
-        self.selection = spans;
+    /// The selected cells to fill under the text from the next paint on (empty: no selection); true when they changed.
+    pub fn set_selection(&mut self, spans: Vec<Span>) -> bool {
+        let changed = self.over.selection != spans;
+        self.over.selection = spans;
+        changed
+    }
+
+    /// What the last paint has over the cells of its frame.
+    pub fn over(&self) -> &Over {
+        &self.over
+    }
+
+    /// The matches to mark from the next paint on, and the one stepped to.
+    pub fn set_marks(&mut self, marks: Vec<Span>, current: Vec<Span>) {
+        self.over.marks = marks;
+        self.current = current;
     }
 
     /// Paints `frame` into `bounds` (the terminal area, padding included).
@@ -399,12 +428,14 @@ impl GridPainter {
                 }
             }
         }
-        for s in &self.selection {
-            let b = Bounds::new(
+        let cells = |s: &Span| {
+            quad(Bounds::new(
                 at(s.from, s.row),
                 size(cell.width * (s.to - s.from) as f32, cell.height),
-            );
-            window.paint_quad(fill(quad(b), theme::INPUT_SELECTION));
+            ))
+        };
+        for s in self.over.filled() {
+            window.paint_quad(fill(cells(s), hsla(self.over.fill, false)));
         }
         for (y, row) in painted.iter().enumerate() {
             for op in &row.ops {
@@ -413,11 +444,16 @@ impl GridPainter {
         }
         self.painted = painted;
         self.with = with;
+        for s in &self.current {
+            window.paint_quad(outline(cells(s), theme::FG_STRONG, BorderStyle::Solid));
+        }
 
-        if let Some(cur) = grid_ops::cursor_box(&frame.cursor, &frame.rows, view.focused) {
+        self.over.cursor =
+            grid_ops::cursor_box(&frame.cursor, &frame.rows, view.focused).map(|cur| (cur, frame.cursor.color));
+        if let Some((cur, color)) = self.over.cursor {
             let p = at(cur.x, cur.y);
             let w = cell.width * cur.cells as f32;
-            let color = hsla(frame.cursor.color, false);
+            let color = hsla(color, false);
             let thick = px(CURSOR_THICKNESS);
             match cur.style {
                 CursorStyle::Block => {

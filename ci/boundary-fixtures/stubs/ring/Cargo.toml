@@ -1,0 +1,6 @@
+# Stand-in for the real `ring` crate, so the boundary self-test can add a forbidden dependency offline.
+[package]
+name = "ring"
+version = "0.0.0"
+edition = "2024"
+publish = false

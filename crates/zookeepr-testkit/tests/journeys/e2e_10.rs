@@ -6,7 +6,7 @@
 //!   manual throttle, the Codex auth hold, the Claude statusline, leaks and persistence (steps 1–6, 8, 9). Copilot
 //!   (a fake `gh` first on the daemon's `PATH`) joins on Unix.
 //! - `e2e_10_reload_joins_a_held_fetch` holds the automatic fetch (`ZOOKEEPR_TEST_HOLD=usage.fetch`) while a manual
-//!   reload joins it (step 5).
+//!   reload joins it (step 5), and shows both providers' requests under way at once.
 //! - `e2e_10_switches_hidden_window_and_parallel_fetches` is the wire side of step 7: provider switches, a manual
 //!   reload with the window hidden, parallel fetches bounded by the shortened HTTP timeout.
 
@@ -385,18 +385,22 @@ zk_journey! {
     fn e2e_10_reload_joins_a_held_fetch(j) {
         let inst = j.instance(|b| b.virtual_clock().bootstrap_env("ZOOKEEPR_TEST_HOLD", "usage.fetch"));
         claude_credentials(&inst);
-        http_script(&inst, &json!({"claude": [claude_200(42.0, 18.0)]}));
+        codex_credentials(&inst, "acct-1");
+        http_script(&inst, &json!({"claude": [claude_200(42.0, 18.0)], "codex": [codex_200(10.0, 5.0)]}));
         let mut app = TestApp::connect(&inst);
         app.subscribe();
 
-        j.step("a manual reload during a held automatic fetch joins it: one call, the same readings", &["AC-USE-33"], || {
+        j.step("a manual reload during a held automatic fetch joins it: one call, the same readings", &["AC-USE-33", "AC-USE-37"], || {
             app.ok("app.view", json!({"visible": true, "focused": true}));
             wait_watch(&inst, "watches", 1);
             inst.clock().advance(Duration::from_secs(1));
             eventually("the automatic fetch is held", PATIENCE, || {
                 inst.core_log().contains("test hold: usage.fetch waits for its release")
             });
-            assert_eq!(http_calls(&inst, CLAUDE_URL), 1);
+            // No answer comes before the release: one after the other, the second would never ask.
+            eventually("both providers are asked at once", PATIENCE, || {
+                (http_calls(&inst, CLAUDE_URL), http_calls(&inst, CODEX_URL)) == (1, 1)
+            });
             let socket = inst.socket().to_path_buf();
             let log = inst.layout().core_log();
             let releaser = std::thread::spawn(move || {
@@ -478,16 +482,13 @@ zk_journey! {
             assert_eq!(of("claude")["status"], "ok", "the others are returned: {result}");
             assert!(took >= Duration::from_millis(TIMEOUT_MS), "{took:?}");
             inst.clock().advance(Duration::from_secs(30));
-            let started = Instant::now();
             let (_, reply) = app.call_op("usage.refresh", json!({}));
-            let took = started.elapsed();
             let Reply::Ok(result) = reply else { panic!("usage.refresh: {reply:?}") };
             let readings = result["readings"].as_array().must("readings");
             for p in ["claude", "codex"] {
                 let r = readings.iter().find(|r| r["provider"] == p).must(p);
                 assert_eq!(r["failure"], "network", "{result}");
             }
-            assert!(took < Duration::from_millis(2 * TIMEOUT_MS), "both hung at once, not one after the other: {took:?}");
             assert_eq!((http_calls(&inst, CLAUDE_URL), http_calls(&inst, CODEX_URL)), (3, 2));
         });
     }

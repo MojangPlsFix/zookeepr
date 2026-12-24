@@ -1,0 +1,15 @@
+# docs/ui/FIXTURES.md `s-link`: Ctrl held over an OSC 8 link whose text is not its address.
+id = "s-link"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "t_update_ui_plan"
+fields = { screen = "links" }
+
+[[step]]
+ctrl_hover = [19, 6]

@@ -1,6 +1,6 @@
 //! `agent.mark_unread` and `agent spawn --quiet` against a real daemon with a fake harness (D30, D39): the mark
 //! holds until the tab is left and entered, across a core restart; a quiet agent's finished turn raises nothing,
-//! across a restart and a resume. The decisions are unit-tested in `status`. Helpers come from `just e2e-build`.
+//! across a restart and a resume; an unseen result outlives both and is told once. The decisions are unit-tested in `status`. Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
 use std::time::Duration;
@@ -212,4 +212,37 @@ fn a_quiet_agent_stays_quiet_about_done_across_restart_and_resume() {
     clock.advance(Duration::from_secs(6));
     turn(&inst, &resumed, "done");
     assert_eq!(attention(&mut ui), Vec::<String>::new());
+}
+
+#[test]
+fn an_unseen_result_outlives_a_restart_and_a_loss_and_is_told_once() {
+    // AC-AGENT-55.
+    for (result, state) in [("done", "done"), ("error", "blocked")] {
+        let inst = instance();
+        let mut ui = app(&inst);
+        let (t, ctl) = agent(&inst, &[]);
+        show(&mut ui, OTHER);
+        turn(&inst, &ctl, result);
+        assert_eq!(attention(&mut ui), [result]);
+        drop(ui);
+
+        // The core alone: the agent runs on.
+        restart(&inst);
+        assert_eq!((row(&inst)["state"].clone(), seen(&inst)), (json!(state), false));
+
+        // The PC: the agent comes back in its tab and says that it is idle.
+        let mut daemon = inst.daemon();
+        daemon.kill9_with_holders();
+        daemon.wait_exit(PATIENCE);
+        inst.start_daemon_direct();
+        let mut ui = app(&inst);
+        show(&mut ui, OTHER);
+        let resumed = self::ctl(&inst, &t, 1);
+        report(&inst, &resumed, "idle");
+        let now = row(&inst);
+        assert_eq!((&now["state"], &now["seen"]), (&json!(state), &json!(false)), "{now}");
+        assert_eq!(attention(&mut ui), Vec::<String>::new(), "told before");
+        show(&mut ui, &t);
+        assert_eq!((row(&inst)["state"].clone(), seen(&inst)), (json!("idle"), true));
+    }
 }

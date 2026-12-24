@@ -846,5 +846,8 @@ mod quit;
 #[path = "registry_resume_tests.rs"]
 mod resume_start;
 
+#[path = "registry_suspend_tests.rs"]
+mod suspend;
+
 #[path = "registry_files_tests.rs"]
 mod files;

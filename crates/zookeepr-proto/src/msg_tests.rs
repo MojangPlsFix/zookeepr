@@ -44,7 +44,8 @@ fn settings_default_to_the_config_defaults() {
 fn settings_keep_what_is_pushed() {
     let s: Settings = serde_json::from_value(json!({
         "shell":"/bin/fish","shell_integration":false,"scrollback":{"lines":1000},
-        "resume":{"max_parallel_agents":4},"agents":{"codex_no_daemon":true,"check_updates":false},
+        "resume":{"max_parallel_agents":4},
+        "agents":{"codex_no_daemon":true,"check_updates":false,"update_before_resume":"always"},
         "usage":{"claude":{"poll":false},"copilot":{"enabled":false}},"unknown":1}))
     .unwrap();
     assert_eq!((s.shell.as_str(), s.shell_integration), ("/bin/fish", false));
@@ -64,8 +65,12 @@ fn settings_keep_what_is_pushed() {
         }
     );
     assert_eq!(
-        (s.agents.codex_no_daemon, s.agents.check_updates),
-        (AutoBool::Fixed(true), false)
+        (
+            s.agents.codex_no_daemon,
+            s.agents.check_updates,
+            s.agents.update_before_resume
+        ),
+        (AutoBool::Fixed(true), false, Some(UpdateBeforeResume::Always))
     );
     assert_eq!(
         s.usage.claude,
@@ -161,6 +166,7 @@ fn terminal_shapes() {
         status: None,
         state: None,
         last_active_ms: None,
+        sessions: 0,
     };
     let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
                        "kind":"command","running":false,"exit_code":3,"persistence":"durable"});
@@ -195,10 +201,11 @@ fn terminal_shapes() {
     assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), active);
     let agent = TerminalInfo {
         harness: Some("claude".into()),
+        sessions: 2,
         ..busy
     };
     let value = serde_json::to_value(&agent).unwrap();
-    assert_eq!(value["harness"], "claude");
+    assert_eq!((&value["harness"], &value["sessions"]), (&json!("claude"), &json!(2)));
     assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), agent);
 }
 
@@ -221,6 +228,7 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
         status: None,
         state: None,
         last_active_ms: None,
+        sessions: 0,
     };
     let event = EventBody::Upsert {
         kind: RecordKind::Terminal,

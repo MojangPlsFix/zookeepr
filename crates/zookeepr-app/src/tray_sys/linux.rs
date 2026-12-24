@@ -2,19 +2,25 @@
 //! `com.canonical.dbusmenu` menu at `/MenuBar`, registered with `org.kde.StatusNotifierWatcher`.
 //!
 //! IO shell: the menu, icon and lifecycle decisions are `vm/tray.rs`. zbus runs in blocking mode on its own
-//! executor thread (no tokio, no second runtime of ours); method calls arrive there and go to the [`Sink`].
+//! executor thread (no tokio, no second runtime of ours); method calls arrive there and go to the [`Sink`]. A new
+//! [`View`] is announced by the signal of what changed (`LayoutUpdated`, `NewIcon`, `NewToolTip`), and the host reads
+//! it again when it needs it.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use zbus::blocking::{Connection, MessageIterator, connection};
 use zbus::message::Type as MessageType;
+use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Structure, Value};
 use zbus::{MatchRule, fdo, interface};
 
-use super::{Sink, TrayEvent};
+use super::{Icon, Sink, TrayEvent};
 use crate::vm::close::{TrayCommand, TrayHost};
-use crate::vm::tray::{ICON_SIZE, MENU, MenuItem, TITLE, command_for, menu_id};
+use crate::vm::dev_mark::DevMark;
+use crate::vm::tray::TITLE;
+use crate::vm::tray::icon::{ICON_SIZE, Raster, Variant, raster};
+use crate::vm::tray::menu::{Kind, Menu as Content, Row, View, literal};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -25,9 +31,28 @@ const HOST_PROPERTY: &str = "IsStatusNotifierHostRegistered";
 /// `a(iiay)`: one ARGB32 pixmap per size.
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 
+/// What the host reads.
+struct Shown {
+    view: View,
+    /// The menu's version, which the host compares.
+    revision: u32,
+}
+
+/// [`Shown`], written by the app and read on the bus connection's thread.
+#[derive(Clone)]
+struct Shared(Arc<Mutex<Shown>>);
+
+impl Shared {
+    fn get(&self) -> MutexGuard<'_, Shown> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 struct Item {
-    pixmap: Pixmaps,
+    /// Without and with the dot of an agent that needs the user.
+    icons: [Raster; 2],
     title: &'static str,
+    shown: Shared,
     sink: Sink,
 }
 
@@ -78,7 +103,10 @@ impl Item {
 
     #[zbus(property)]
     fn icon_pixmap(&self) -> Pixmaps {
-        self.pixmap.clone()
+        let icon = &self.icons[usize::from(self.shown.get().view.attention)];
+        let side = i32::try_from(icon.side).unwrap_or_default();
+        // SNI hosts draw on the panel, which GNOME, KDE and most bars keep dark.
+        vec![(side, side, icon.argb(Variant::White))]
     }
 
     #[zbus(property)]
@@ -108,7 +136,8 @@ impl Item {
 
     #[zbus(property)]
     fn tool_tip(&self) -> (String, Pixmaps, String, String) {
-        (String::new(), Vec::new(), self.title.to_owned(), String::new())
+        let title = self.shown.get().view.tooltip(self.title);
+        (String::new(), Vec::new(), title, String::new())
     }
 
     #[zbus(property)]
@@ -120,9 +149,16 @@ impl Item {
     fn menu(&self) -> OwnedObjectPath {
         OwnedObjectPath::try_from(MENU_PATH).unwrap_or_default()
     }
+
+    #[zbus(signal)]
+    async fn new_icon(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn new_tool_tip(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
 struct Menu {
+    shown: Shared,
     sink: Sink,
 }
 
@@ -133,62 +169,80 @@ fn owned(value: Value<'_>) -> fdo::Result<OwnedValue> {
     value.try_to_owned().map_err(|e| fdo::Error::Failed(e.to_string()))
 }
 
-/// The properties of the node `id` (0 is the root).
-fn properties(id: i32) -> fdo::Result<HashMap<String, OwnedValue>> {
-    let mut props = HashMap::new();
-    if id == 0 {
-        props.insert("children-display".to_owned(), owned(Value::from("submenu"))?);
-        return Ok(props);
-    }
-    let index = usize::try_from(id - 1).map_err(|_| fdo::Error::InvalidArgs(format!("no menu item {id}")))?;
-    match MENU.get(index) {
-        Some(MenuItem::Command { label, .. }) => {
-            props.insert("label".to_owned(), owned(Value::from(*label))?);
-            props.insert("enabled".to_owned(), owned(Value::from(true))?);
-            props.insert("visible".to_owned(), owned(Value::from(true))?);
-        }
-        Some(MenuItem::Separator) => {
-            props.insert("type".to_owned(), owned(Value::from("separator"))?);
-        }
-        None => return Err(fdo::Error::InvalidArgs(format!("no menu item {id}"))),
-    }
-    Ok(props)
+type Properties = HashMap<String, OwnedValue>;
+
+/// The properties of the menu itself (node 0).
+fn root_properties() -> fdo::Result<Properties> {
+    Ok(HashMap::from([(
+        "children-display".to_owned(),
+        owned(Value::from("submenu"))?,
+    )]))
 }
 
-fn layout() -> fdo::Result<Node> {
-    let mut children = Vec::with_capacity(MENU.len());
-    for index in 0..MENU.len() {
-        let id = menu_id(index);
-        let child: Node = (id, properties(id)?, Vec::new());
+fn row_properties(row: &Row) -> fdo::Result<Properties> {
+    if row.kind == Kind::Separator {
+        return Ok(HashMap::from([("type".to_owned(), owned(Value::from("separator"))?)]));
+    }
+    Ok(HashMap::from([
+        // A single `_` underlines the next letter.
+        (
+            "label".to_owned(),
+            owned(Value::from(literal(&row.text, '_').as_ref()))?,
+        ),
+        ("enabled".to_owned(), owned(Value::from(row.kind != Kind::Note))?),
+        ("visible".to_owned(), owned(Value::from(true))?),
+    ]))
+}
+
+/// The properties of node `id` of `view`; `None` for one that is not (or no longer) in it.
+fn properties(view: &View, id: i32) -> Option<fdo::Result<Properties>> {
+    if id == 0 {
+        return Some(root_properties());
+    }
+    view.rows.iter().find(|row| row.id == id).map(row_properties)
+}
+
+fn no_item(id: i32) -> fdo::Error {
+    fdo::Error::InvalidArgs(format!("no menu item {id}"))
+}
+
+fn layout(view: &View) -> fdo::Result<Node> {
+    let mut children = Vec::with_capacity(view.rows.len());
+    for row in &view.rows {
+        let child: Node = (row.id, row_properties(row)?, Vec::new());
         children.push(owned(Value::Structure(Structure::from(child)))?);
     }
-    Ok((0, properties(0)?, children))
+    Ok((0, root_properties()?, children))
 }
 
 #[interface(name = "com.canonical.dbusmenu")]
 impl Menu {
     fn get_layout(&self, parent_id: i32, _depth: i32, _names: Vec<String>) -> fdo::Result<(u32, Node)> {
-        if parent_id == 0 {
-            return Ok((1, layout()?));
-        }
-        Ok((1, (parent_id, properties(parent_id)?, Vec::new())))
+        let shown = self.shown.get();
+        let node = if parent_id == 0 {
+            layout(&shown.view)?
+        } else {
+            let row = properties(&shown.view, parent_id).ok_or_else(|| no_item(parent_id))??;
+            (parent_id, row, Vec::new())
+        };
+        Ok((shown.revision, node))
     }
 
-    fn get_group_properties(
-        &self,
-        ids: Vec<i32>,
-        _names: Vec<String>,
-    ) -> fdo::Result<Vec<(i32, HashMap<String, OwnedValue>)>> {
+    fn get_group_properties(&self, ids: Vec<i32>, _names: Vec<String>) -> fdo::Result<Vec<(i32, Properties)>> {
+        let view = &self.shown.get().view;
         let ids = if ids.is_empty() {
-            (0..MENU.len()).map(menu_id).collect()
+            view.rows.iter().map(|row| row.id).collect()
         } else {
             ids
         };
-        ids.into_iter().map(|id| Ok((id, properties(id)?))).collect()
+        // A host may still ask for a row that is gone.
+        ids.into_iter()
+            .filter_map(|id| Some(properties(view, id)?.map(|row| (id, row))))
+            .collect()
     }
 
     fn get_property(&self, id: i32, name: &str) -> fdo::Result<OwnedValue> {
-        let props = properties(id)?;
+        let props = properties(&self.shown.get().view, id).ok_or_else(|| no_item(id))??;
         props
             .get(name)
             .map(OwnedValue::try_clone)
@@ -198,19 +252,15 @@ impl Menu {
     }
 
     fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
-        if event_id == "clicked"
-            && let Some(command) = command_for(id)
-        {
-            (self.sink)(TrayEvent::Command(command));
+        if event_id == "clicked" {
+            (self.sink)(TrayEvent::Menu(id));
         }
     }
 
     fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
         for (id, event_id, _, _) in &events {
-            if event_id == "clicked"
-                && let Some(command) = command_for(*id)
-            {
-                (self.sink)(TrayEvent::Command(command));
+            if event_id == "clicked" {
+                (self.sink)(TrayEvent::Menu(*id));
             }
         }
         Vec::new()
@@ -243,18 +293,63 @@ impl Menu {
     fn icon_theme_path(&self) -> Vec<String> {
         Vec::new()
     }
+
+    #[zbus(signal)]
+    async fn layout_updated(emitter: &SignalEmitter<'_>, revision: u32, parent: i32) -> zbus::Result<()>;
 }
 
 /// A registered StatusNotifierItem. Dropping it releases the item's name, so the host removes the icon.
 pub struct Tray {
     conn: Connection,
     name: String,
+    shown: Shared,
 }
 
 impl Tray {
     /// The item's bus name, `org.kde.StatusNotifierItem-<pid>-1`.
     pub fn name(&self) -> &str {
         &self.name
+    }
+}
+
+impl Icon for Tray {
+    fn show(&self, view: &View) {
+        let (rows, counts, attention, revision) = {
+            let mut shown = self.shown.get();
+            let old = &shown.view;
+            let changed = (
+                old.rows != view.rows,
+                old.counts != view.counts,
+                old.attention != view.attention,
+            );
+            if changed == (false, false, false) {
+                return;
+            }
+            shown.revision += u32::from(changed.0);
+            shown.view = view.clone();
+            (changed.0, changed.1, changed.2, shown.revision)
+        };
+        // On a bus that is gone there is no host to tell.
+        let _ = self.announce(rows.then_some(revision), counts, attention);
+    }
+}
+
+impl Tray {
+    fn announce(&self, menu: Option<u32>, tooltip: bool, icon: bool) -> zbus::Result<()> {
+        let item = SignalEmitter::new(self.conn.inner(), ITEM_PATH)?;
+        zbus::block_on(async {
+            if let Some(revision) = menu {
+                let menu = SignalEmitter::new(self.conn.inner(), MENU_PATH)?;
+                Menu::layout_updated(&menu, revision, 0).await?;
+            }
+            if icon {
+                Item::new_icon(&item).await?;
+            }
+            if tooltip {
+                Item::new_tool_tip(&item).await?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -304,23 +399,31 @@ fn register(conn: &Connection, name: &str) -> zbus::Result<()> {
 }
 
 /// Connects to the session bus (`address`, else `DBUS_SESSION_BUS_ADDRESS`) and, when a tray host exists,
-/// registers the item with `icon` (16 px ARGB32, `vm::tray::argb`), titled `title`. `Ok(None)`: no host, nothing registered.
+/// registers the item with the 16 px icon and title of `mark`. `Ok(None)`: no host, nothing registered.
 /// Afterwards the host's comings and goings arrive as [`TrayEvent::Host`] (the item re-registers with a new
 /// watcher).
-pub fn start(address: Option<&str>, icon: Vec<u8>, title: &'static str, sink: Sink) -> Result<Option<Tray>, String> {
+pub fn start(address: Option<&str>, mark: DevMark, sink: Sink) -> Result<Option<Tray>, String> {
+    let icons = [raster(mark, false, ICON_SIZE)?, raster(mark, true, ICON_SIZE)?];
     let builder = match address {
         Some(address) => connection::Builder::address(address),
         None => connection::Builder::session(),
     }
     .map_err(|e| format!("session bus: {e}"))?;
+    let shown = Shared(Arc::new(Mutex::new(Shown {
+        view: Content::default().view().clone(),
+        revision: 1,
+    })));
     let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
-    let size = i32::try_from(ICON_SIZE).unwrap_or(16);
     let item = Item {
-        pixmap: vec![(size, size, icon)],
-        title,
+        icons,
+        title: mark.tray_title(),
+        shown: shown.clone(),
         sink: sink.clone(),
     };
-    let menu = Menu { sink: sink.clone() };
+    let menu = Menu {
+        shown: shown.clone(),
+        sink: sink.clone(),
+    };
     let conn = builder
         .serve_at(ITEM_PATH, item)
         .and_then(|b| b.serve_at(MENU_PATH, menu))
@@ -332,7 +435,7 @@ pub fn start(address: Option<&str>, icon: Vec<u8>, title: &'static str, sink: Si
     conn.request_name(name.as_str()).map_err(|e| format!("{name}: {e}"))?;
     register(&conn, &name).map_err(|e| format!("{WATCHER}: {e}"))?;
     watch_host(&conn, name.clone(), sink).map_err(|e| format!("watching {WATCHER}: {e}"))?;
-    Ok(Some(Tray { conn, name }))
+    Ok(Some(Tray { conn, name, shown }))
 }
 
 /// Follows the watcher's owner and host registrations on a parked thread.
@@ -351,9 +454,9 @@ fn watch_host(conn: &Connection, name: String, sink: Sink) -> zbus::Result<()> {
     let owner_iter = MessageIterator::for_match_rule(owner, conn, Some(8))?;
     let hosts_iter = MessageIterator::for_match_rule(hosts, conn, Some(8))?;
     let conn = conn.clone();
-    let last = std::sync::Mutex::new(TrayHost::Present);
+    let last = Mutex::new(TrayHost::Present);
     let report = Arc::new(move |host: TrayHost| {
-        let mut last = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
         if *last != host {
             *last = host;
             sink(TrayEvent::Host(host));

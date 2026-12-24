@@ -164,6 +164,25 @@ fn ac_rail_08_18_buttons_tooltips_and_short_lines_follow_the_readings() {
     assert_eq!(open, [false, true, false]);
 }
 
+/// AC-TRAY-28: one line with each provider's rail percentage; no line without one.
+#[test]
+fn ac_tray_28_tightest_limits_in_one_line() {
+    let readings = [
+        reading(
+            Provider::Codex,
+            "a",
+            vec![win(WinKind::FiveHour, 12.0, None), win(WinKind::Weekly, 81.6, None)],
+        ),
+        reading(Provider::Claude, "a", vec![win(WinKind::FiveHour, 42.4, None)]),
+        error(Provider::Copilot, Some(Failure::Network)),
+    ];
+    let line = |remaining| tightest_line(&readings, remaining);
+    assert_eq!(line(false).as_deref(), Some("Claude 42 % · Codex 82 %"));
+    assert_eq!(line(true).as_deref(), Some("Claude 58 % · Codex 18 %"));
+    assert_eq!(tightest_line(&readings[2..], false), None, "an error has no value");
+    assert_eq!(tightest_line(&[], false), None);
+}
+
 #[test]
 fn ac_usage_11_short_line_formatter() {
     assert_eq!(short_line(&c3()[1], false), "5h 42% · wk 18%");

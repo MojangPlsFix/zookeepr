@@ -4,9 +4,10 @@
 //! (no 7577 resume when that dir is gone), else the owner's, else as it would without it. A shell is a login shell
 //! in its last cwd (else its start cwd, else home); a command never runs again: a fresh login shell in its last cwd
 //! says so; an agent runs its harness's resume argv, built only from the harness table and the stored session id
-//! (never from a stored argv), in its start cwd, or a fresh session when its session file is gone ([`agent_start`]);
-//! a Codex agent without a captured id runs `resume --last` in its worktree (D40), and at most one such guess per
-//! worktree runs at a time. A shell whose hand-typed agent ran with a
+//! (never from a stored argv), in its start cwd, or a fresh session when its session file is gone ([`agent_start`]).
+//! That id is the one of the conversation it showed last ([`typed::shown`]), else the one it was started with; one
+//! conversation comes back in one tab ([`open_elsewhere`]). A Codex agent without a captured id runs `resume --last` in
+//! its worktree (D40), and at most one such guess per worktree runs at a time. A shell whose hand-typed agent ran with a
 //! known session ([`TerminalRec::typed_agent`], reported by its hook) is a login shell in its last cwd that then
 //! runs that harness's resume argv, queued like an agent; a record that does not validate, whose session file is
 //! gone, that was lost again within its resume's early window, or whose session another shell of the plan resumes
@@ -16,9 +17,10 @@
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
 
-use super::program::Identity;
+use super::program::{Identity, codex_thread};
 use crate::agent::harness::{Harness, Unrecorded};
 use crate::agent::launch::Kind;
+use crate::agent::typed::{self, Session};
 
 /// `stopped` reasons of terminals that do not come back.
 pub const SAFE_MODE: &str = "safe_mode";
@@ -29,6 +31,33 @@ pub const STILL_RUNNING: &str = "still_running";
 pub const SESSION_INVALID: &str = "session_invalid";
 /// A second Codex terminal without a captured id in the same worktree: `resume --last` would guess the same one.
 pub const SESSION_AMBIGUOUS: &str = "session_ambiguous";
+/// Another tab has the agent's conversation open, or gets it back.
+pub const SESSION_OPEN: &str = "session_open";
+
+/// The session an agent tab comes back with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentSession {
+    /// The one it was started with, or Codex named over OSC 7577.
+    Own(String),
+    /// The one it showed last, as its harness's hook reported it: its id (empty when only its file is known) and its file.
+    Shown { id: String, file: Option<String> },
+}
+
+impl AgentSession {
+    pub fn id(&self) -> &str {
+        match self {
+            AgentSession::Own(id) | AgentSession::Shown { id, .. } => id,
+        }
+    }
+
+    /// Its file, when the harness reported one.
+    pub fn file(&self) -> Option<&str> {
+        match self {
+            AgentSession::Own(_) => None,
+            AgentSession::Shown { file, .. } => file.as_deref(),
+        }
+    }
+}
 
 /// How a terminal comes back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +70,7 @@ pub enum Respawn {
     /// `cwd`, its worktree), in `cwd`.
     Agent {
         harness: Harness,
-        session: Option<String>,
+        session: Option<AgentSession>,
         cwd: String,
     },
     /// A login shell in `cwd` that then runs `argv`, the table's resume of the agent of `harness` the user had
@@ -84,13 +113,16 @@ impl Respawn {
 }
 
 /// How a [`Respawn::Agent`] with the stored `session` starts (Agent decisions 2026-12-21, retest 5): through its harness's
-/// resume of that id while its session file is there (`on_disk` `Some(true)`) or zookeepr cannot tell (`None`);
-/// as a fresh session when the file is gone (`Some(false)`); without an id, the latest session in the worktree
-/// (D40). The caller of an [`Unrecorded::Fresh`] harness selects a fresh session itself.
-pub fn agent_start(session: Option<&str>, on_disk: Option<bool>) -> Kind<'_> {
-    match (session, on_disk) {
+/// resume of that session while its file is there (`there` `Some(true)`) or zookeepr cannot tell (`None`); as a fresh
+/// session when the file is gone (`Some(false)`), as after a `/clear` nobody wrote after; without an id, the latest
+/// session in the worktree (D40). The caller of an [`Unrecorded::Fresh`] harness selects a fresh session itself.
+pub fn agent_start(harness: Harness, session: Option<&AgentSession>, there: Option<bool>) -> Kind<'_> {
+    match (session, there) {
         (Some(_), Some(false)) => Kind::New { prompt: None },
-        (Some(id), _) => Kind::Resume(id),
+        (Some(AgentSession::Shown { id, file }), _) if harness.resumes_by_path() => {
+            Kind::Reported(file.as_deref().unwrap_or(id))
+        }
+        (Some(session), _) => Kind::Resume(session.id()),
         (None, _) => Kind::Continue,
     }
 }
@@ -108,6 +140,12 @@ pub struct Reported {
     pub cwd: Option<String>,
     /// The owner's directory when the report was accepted.
     pub owner_cwd: Option<String>,
+}
+
+/// The harness a reported command starts, by its program's name.
+pub fn program_harness(argv: &[String]) -> Option<Harness> {
+    let name = argv.first()?.rsplit(['/', '\\']).next().unwrap_or_default();
+    Harness::from_key(name.strip_suffix(".exe").unwrap_or(name))
 }
 
 /// The [`Respawn::Reported`] of `rec`, if its program reported one in the terminal's last run: in the reported cwd
@@ -128,11 +166,10 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
             None => first_dir(world, fallback),
         },
     };
-    let name = reported.argv.first()?.rsplit(['/', '\\']).next().unwrap_or_default();
-    let name = name.strip_suffix(".exe").unwrap_or(name);
+    reported.argv.first()?;
     Some(Respawn::Reported {
         owner: reported.owner,
-        harness: Harness::from_key(name),
+        harness: program_harness(&reported.argv),
         argv: reported.argv,
         cwd,
         in_shell,
@@ -144,8 +181,9 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
 /// lost again within the early window.
 fn typed(rec: &TerminalRec, world: &dyn World) -> Option<(Harness, Vec<String>)> {
     let typed = rec.typed_agent.as_ref().filter(|typed| !typed.resumed)?;
-    let (harness, argv, path) = crate::agent::typed::resume_argv(typed)?;
-    path.is_none_or(|path| world.exists(path)).then_some((harness, argv))
+    let (harness, argv, path) = typed::resume_argv(typed)?;
+    let there = |path| world.transcript(harness, path) == Some(true);
+    path.is_none_or(there).then_some((harness, argv))
 }
 
 /// What makes two hand-typed agents one session: harness, id and file, and the cwd the shell comes back in.
@@ -176,11 +214,12 @@ pub enum Gate {
 /// The facts a decision reads from the system.
 pub trait World {
     fn is_dir(&self, path: &str) -> bool;
-    /// `path` exists (a hand-typed agent's session file).
-    fn exists(&self, path: &str) -> bool;
+    /// Whether the session `harness` reported with the file `path` has one, there or wherever else it finds it; `None` when
+    /// it cannot be told.
+    fn transcript(&self, harness: Harness, path: &str) -> Option<bool>;
     /// `path` is a project worktree (a terminal whose worktree is gone belongs to nothing).
     fn is_worktree(&self, path: &str) -> bool;
-    /// The process `pid` started at `start` still runs (Unix duplicate guard; always `false` elsewhere).
+    /// The process `pid` started at `start` still runs (the duplicate guard).
     fn alive(&self, pid_start: (u32, u64)) -> bool;
     fn home(&self) -> &str;
     /// The OSC 7577 record `rec`'s program reported, if one resumes.
@@ -241,11 +280,16 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
             let Some(harness) = Harness::from_key(harness) else {
                 return Decision::Stop(SESSION_INVALID);
             };
-            let (session, cwds) = match (session_id.as_str(), harness.unrecorded()) {
+            let shown = typed::shown(rec).map(|shown| AgentSession::Shown {
+                id: shown.id.to_owned(),
+                file: shown.file.map(str::to_owned),
+            });
+            let (session, cwds) = match (shown, session_id.as_str(), harness.unrecorded()) {
+                (Some(shown), ..) => (Some(shown), [start, Some(worktree)]),
                 // A guess is made in the worktree, keeping two panes off one guessed session.
-                ("", Unrecorded::Latest) => (None, [Some(worktree), None]),
-                ("", Unrecorded::Fresh) => (None, [start, Some(worktree)]),
-                (id, _) if is_uuid(id) => (Some(id.to_owned()), [start, Some(worktree)]),
+                (None, "", Unrecorded::Latest) => (None, [Some(worktree), None]),
+                (None, "", Unrecorded::Fresh) => (None, [start, Some(worktree)]),
+                (None, id, _) if is_uuid(id) => (Some(AgentSession::Own(id.to_owned())), [start, Some(worktree)]),
                 _ => return Decision::Stop(SESSION_INVALID),
             };
             let Some(cwd) = cwds.into_iter().flatten().find(|p| world.is_dir(p)) else {
@@ -269,6 +313,8 @@ pub struct Plan {
     pub shells: Vec<TerminalId>,
     /// Agents, and shells with a hand-typed agent, most recently active first.
     pub agents: Vec<TerminalId>,
+    /// The harness each of `agents` starts, when it is a known one.
+    pub harnesses: Vec<(TerminalId, Harness)>,
     /// Shells whose hand-typed agent is dropped before they resume (they are among `shells`): it does not resume
     /// (see [`decide`]), or a more recently active shell resumes the same session.
     pub forget: Vec<TerminalId>,
@@ -332,6 +378,7 @@ fn guess_scope(rec: &TerminalRec) -> Option<&str> {
     match &rec.kind {
         TermKind::Agent { harness, session_id }
             if session_id.is_empty()
+                && typed::shown(rec).is_none()
                 && Harness::from_key(harness).is_some_and(|h| h.unrecorded() == Unrecorded::Latest) =>
         {
             Some(rec.worktree.as_str())
@@ -356,13 +403,66 @@ pub fn guess_taken(records: &[TerminalRec], rec: &TerminalRec) -> bool {
     })
 }
 
+/// The conversation `respawn` opens for `rec`: the one a reported `codex resume` names, else the record's of that harness.
+fn opens<'a>(rec: &'a TerminalRec, respawn: &'a Respawn) -> Option<Session<'a>> {
+    match respawn {
+        Respawn::Agent { session: Some(_), .. } | Respawn::Typed { .. } => typed::session(rec),
+        Respawn::Reported { harness, argv, .. } => {
+            let harness = harness.as_ref()?.key();
+            let named = codex_thread(argv).map(|id| Session {
+                harness,
+                id,
+                file: None,
+            });
+            named.or_else(|| typed::session(rec).filter(|held| held.harness == harness))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `rec` is an agent's own tab.
+fn is_tab(rec: &TerminalRec) -> bool {
+    matches!(rec.kind, TermKind::Agent { .. })
+}
+
+/// Whether the shell comes back with what its program reported, whatever other tabs have open: there is nothing on the
+/// record to take that from it.
+fn insists(respawn: &Respawn) -> bool {
+    matches!(respawn, Respawn::Reported { in_shell: true, .. })
+}
+
+/// The one of `records` that runs, or is about to, with the conversation `respawn` opens for `rec`: an agent tab has it, or
+/// `rec` is one (two shells may each have one session, as their user typed it, unless one plan brings both back).
+pub fn open_elsewhere<'a>(records: &'a [TerminalRec], rec: &TerminalRec, respawn: &Respawn) -> Option<&'a TerminalRec> {
+    let session = opens(rec, respawn).filter(|_| !insists(respawn))?;
+    records.iter().find(|other| {
+        other.id != rec.id
+            && active(other)
+            && (is_tab(rec) || is_tab(other))
+            && typed::session(other).is_some_and(|held| held.same(&session))
+    })
+}
+
+/// [`decide`] right before the start: a conversation another tab has open by now is not opened a second time. An agent tab
+/// stops, a shell comes back alone.
+pub fn decide_among(records: &[TerminalRec], rec: &TerminalRec, world: &dyn World) -> Decision {
+    match decide(rec, world) {
+        Decision::Respawn(respawn) if open_elsewhere(records, rec, &respawn).is_some() => match respawn {
+            Respawn::Typed { cwd, .. } => Decision::Respawn(Respawn::Shell { cwd }),
+            _ => Decision::Stop(SESSION_OPEN),
+        },
+        decision => decision,
+    }
+}
+
 /// The plan for `records` (those [`resumable`] with `with_safe_mode`) under `gate`. Agents are ordered by their
-/// last status change, newest first; of several Codex agents without a session id in one worktree only the most
-/// recent resumes (`resume --last`), the others stop `session_ambiguous`, as does one whose worktree already has
-/// a running or queued guess.
+/// last status change, newest first; of several with one conversation only the most recent resumes it: another agent tab
+/// stops `session_open`, another shell comes back alone. Of several Codex agents without a session id in one worktree
+/// only the most recent resumes (`resume --last`), the others stop `session_ambiguous`, as does one whose worktree
+/// already has a running or queued guess.
 pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &dyn World) -> Plan {
     let mut plan = Plan::default();
-    let mut agents: Vec<(&TerminalRec, Option<String>)> = Vec::new();
+    let mut agents: Vec<(&TerminalRec, Respawn)> = Vec::new();
     for rec in records.iter().filter(|rec| resumable(rec, with_safe_mode)) {
         let decision = match gate {
             Gate::SafeMode => Decision::Stop(SAFE_MODE),
@@ -371,9 +471,7 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         };
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
-            Decision::Respawn(Respawn::Typed { cwd, .. }) => agents.push((rec, Some(cwd))),
-            Decision::Respawn(Respawn::Reported { .. }) => agents.push((rec, None)),
-            Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, None)),
+            Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, respawn)),
             Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.is_some() => {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
@@ -382,27 +480,45 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         }
     }
     agents.sort_by_key(|(rec, _)| std::cmp::Reverse(rec.status.since_ms));
-    let mut sessions: Vec<TypedKey> = Vec::new();
+    let mut typed: Vec<TypedKey> = Vec::new();
+    let mut open: Vec<(&TerminalRec, Session<'_>)> = agents
+        .iter()
+        .filter(|(_, respawn)| insists(respawn))
+        .filter_map(|(rec, respawn)| Some((*rec, opens(rec, respawn)?)))
+        .collect();
     let mut kept = Vec::new();
-    for (rec, cwd) in agents {
-        match cwd.and_then(|cwd| typed_key(rec, cwd)) {
-            Some(key) if sessions.contains(&key) => {
+    for (rec, respawn) in &agents {
+        let key = match respawn {
+            Respawn::Typed { cwd, .. } => typed_key(rec, cwd.clone()),
+            _ => None,
+        };
+        let session = opens(rec, respawn).filter(|_| !insists(respawn));
+        let taken = |session: &Session<'_>| {
+            let mut open = open.iter();
+            open.any(|(other, held)| (is_tab(rec) || is_tab(other)) && held.same(session))
+        };
+        if key.as_ref().is_some_and(|key| typed.contains(key))
+            || session.as_ref().is_some_and(taken)
+            || open_elsewhere(records, rec, respawn).is_some()
+        {
+            if is_tab(rec) {
+                plan.stops.push((rec.id.clone(), SESSION_OPEN));
+            } else {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
             }
-            key => {
-                sessions.extend(key);
-                kept.push(rec);
-            }
+            continue;
         }
+        typed.extend(key);
+        open.extend(session.map(|session| (*rec, session)));
+        kept.push((*rec, respawn.harness()));
     }
-    let agents = kept;
     let mut guessed: Vec<&str> = records
         .iter()
         .filter(|rec| active(rec))
         .filter_map(guess_scope)
         .collect();
-    for rec in agents {
+    for (rec, harness) in kept {
         if let Some(scope) = guess_scope(rec) {
             if guessed.contains(&scope) {
                 plan.stops.push((rec.id.clone(), SESSION_AMBIGUOUS));
@@ -411,6 +527,7 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
             guessed.push(scope);
         }
         plan.agents.push(rec.id.clone());
+        plan.harnesses.extend(harness.map(|harness| (rec.id.clone(), harness)));
     }
     plan
 }

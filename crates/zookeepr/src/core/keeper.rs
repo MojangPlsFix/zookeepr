@@ -8,6 +8,7 @@
 //! `wsl.exe` launched through `1_interop` hangs instead of failing), and relaunches after a failure or a lost
 //! keeper with the backoff of [`BACKOFF_MS`].
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -17,6 +18,17 @@ use zookeepr_proto::handshake::Persistence;
 /// lifetime, outside every user job. Never the daemon's inherited `WSL_INTEROP`, a session's socket that dies
 /// with its `wsl.exe` (and puts the keeper into the app's kill job when that session is a bridge).
 pub const INIT_INTEROP: &str = "/run/WSL/1_interop";
+
+/// The interop server of a core, its PTY holders and every program they start: the init's where it `answers`, so a
+/// Windows program started from a terminal is not born in the kill job of the app whose bridge started the core. Else
+/// the `inherited` one, which works while its session does.
+pub fn interop_server(inherited: &str, answers: impl Fn(&Path) -> bool) -> &str {
+    if answers(Path::new(INIT_INTEROP)) {
+        INIT_INTEROP
+    } else {
+        inherited
+    }
+}
 
 /// Whether a WSL daemon can launch Windows programs (P2): WSL2 sets `WSL_INTEROP` exactly when interop is on (its
 /// `WSLInterop` binfmt entry stays enabled VM-wide, so it is no signal there). WSL1 never sets the variable; there

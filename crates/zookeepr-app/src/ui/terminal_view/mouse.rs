@@ -13,6 +13,7 @@ use zookeepr_vt::input::{Key as VtKey, KeyEvent, MouseAction, MouseButton, Mouse
 use zookeepr_vt::text::{Pos, Scroll};
 
 use super::{TerminalEvent, TerminalView, button, mods, report};
+use crate::ui::press;
 use crate::vm::metrics::WHEEL_LINES_PER_NOTCH;
 use crate::vm::terminal_input::{
     self, ALT_SCREEN, ALTERNATE_SCROLL, Button, Drag, MOUSE_TRACKING, Phase, PressRoute, SelectStep, WheelRoute,
@@ -66,7 +67,7 @@ impl TerminalView {
     }
 
     /// The screen cell under `at`.
-    fn screen_cell(&self, at: Point<Pixels>) -> Result<Option<(u16, u32)>, Error> {
+    pub(super) fn screen_cell(&self, at: Point<Pixels>) -> Result<Option<(u16, u32)>, Error> {
         let Some(c) = self.cells else { return Ok(None) };
         let (x, y) = self.local(at, 1.0);
         let cell = (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height));
@@ -86,8 +87,15 @@ impl TerminalView {
     }
 
     pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing here moves from under the pointer, and its output goes on.
+        press::end(cx);
         window.focus(&self.focus, cx);
         let Some(b) = button(event.button) else { return };
+        if b == Button::Left && self.press_link(event.position, event.modifiers, event.click_count, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        self.leave_link(cx);
         let result = self.any_mode(&MOUSE_TRACKING).and_then(|tracking| {
             match terminal_input::press_route(tracking, event.modifiers.shift, b) {
                 PressRoute::Program => {
@@ -117,7 +125,8 @@ impl TerminalView {
         cx.notify();
     }
 
-    pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.hover(event, window, cx);
         let result = if let Some(drag) = self.drag {
             self.drag_to(drag, event.position)
         } else {
@@ -152,6 +161,9 @@ impl TerminalView {
 
     pub(super) fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(b) = button(event.button) else { return };
+        if b == Button::Left && self.release_link(event.position, cx) {
+            return;
+        }
         if b == Button::Left && self.drag.take().is_some() {
             cx.notify();
             return;

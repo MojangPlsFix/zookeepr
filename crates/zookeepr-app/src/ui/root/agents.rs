@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscription, Task, Window};
 
 use super::session::Focus;
-use super::{RootView, UiZoom};
+use super::{Errand, RootView, UiZoom};
 use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent};
 use crate::ui::projects::ProjectsView;
 use crate::ui::{panel_filter, panel_search};
@@ -39,10 +39,8 @@ pub(super) struct Lists {
     pub(super) jump: Jump,
     /// The minute tick, running while the window is focused.
     tick: Option<Task<()>>,
-    /// The tab a notification click opens once the window it asked for is bound (tray-only, M3.U9).
-    pub(super) toast_jump: Option<Target>,
-    /// A clicked notification of a newer zookeepr whose card waits for a window.
-    pub(super) toast_update: bool,
+    /// What a click on a notification or the tray menu shows once the window it asked for is bound (tray-only).
+    pub(super) errand: Option<Errand>,
     /// What an `app.activate` or `focus_requested` names, shown once the window it asked for is bound (tray-only).
     pub(super) focus_jump: Option<Focus>,
 }
@@ -62,8 +60,7 @@ impl Lists {
             row: None,
             jump: Jump::default(),
             tick: None,
-            toast_jump: None,
-            toast_update: false,
+            errand: None,
             focus_jump: None,
         }
     }
@@ -139,6 +136,8 @@ impl RootView {
     /// The lists follow the environments' records (status events, upserts, snapshots, rail changes).
     pub(super) fn refresh_lists(&mut self, cx: &mut Context<Self>) {
         let all = self.sessions_now(cx);
+        self.refresh_tray(&all, cx);
+        self.follow_quit_stop(cx);
         let selected = self
             .session
             .as_ref()

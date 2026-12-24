@@ -12,7 +12,7 @@ use zookeepr_proto::setup::SetupStatus;
 
 use super::{RootView, Session, bar, bar_action};
 use crate::conn::env::EnvConn;
-use crate::ui::{tabs, test_ids::ui_id, theme};
+use crate::ui::{press::released, tabs, test_ids::ui_id, theme};
 use crate::vm::close;
 use crate::vm::rail::{EnvState, NATIVE_ID};
 use crate::vm::remove::{Notice, NoticeKind};
@@ -87,8 +87,8 @@ impl RootView {
     }
 
     /// The open question closes without an answer.
-    fn withdraw_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.asks_setup(cx) {
+    pub(super) fn withdraw_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asks(cx) {
             self.close_dialog(cx);
             self.restore_invoker(window, cx);
             cx.notify();
@@ -130,18 +130,32 @@ impl RootView {
             || self.update_card().is_some()
     }
 
-    /// Opens what waited for a window with nothing else open: the question first, else what the update notice has to say.
+    /// After every change of the root: once what covered the window is gone, however it closed, what waited for it opens,
+    /// unless the close itself opens something else.
+    pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let covered = self.covered();
+        if std::mem::replace(&mut self.was_covered, covered) && !covered {
+            cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
+        }
+    }
+
+    /// Opens what waited for a window with nothing else open: the question sessions wait for first, then the setup's, else
+    /// what the update notice has to say.
     pub(super) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.was_covered = self.covered();
+        self.tell_failed_updates(cx);
+        self.ask_update_first(window, cx);
         self.ask_setup(window, cx);
         self.show_unseen_update(cx);
     }
 
-    /// Asks the question when it is due: once connected cores have told, with a window, and with nothing else open. An
+    /// Asks the question when it is due: once connected cores have told, with a window, with nothing else open and with no
+    /// session waiting for the other question, which may still wait for what it is to name. An
     /// open one is withdrawn when something else is offered by now (an environment that was answered for joined): what
     /// is offered then comes by itself.
     fn ask_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.asks_setup(cx);
-        if !asked && (self.setup_run.is_some() || self.covered()) {
+        if !asked && (self.setup_run.is_some() || self.update_first.is_some() || self.covered()) {
             return;
         }
         let question = match setup::offer(&self.setup_envs(cx), NATIVE_ID) {
@@ -162,6 +176,11 @@ impl RootView {
     pub(super) fn asks_setup(&self, cx: &gpui::App) -> bool {
         self.dialog(cx)
             .is_some_and(|dialog| matches!(dialog.action, close::Action::Agents(_)))
+    }
+
+    /// Whether the open dialog is a question about the agents of every environment.
+    pub(super) fn asks(&self, cx: &gpui::App) -> bool {
+        self.asks_setup(cx) || self.asks_update_first(cx)
     }
 
     /// The user's answer to the question, for every environment connected now ([`Plan::All`]), or to the bar, for what
@@ -235,6 +254,7 @@ impl RootView {
         }
         let timer = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(SUMMARY_MS)).await;
+            released(cx).await;
             // The root may be gone, and the notice with it.
             let _ = this.update(cx, |this, cx| {
                 // Another one may have come while no frame was drawn (a minimized window).

@@ -1,6 +1,7 @@
 //! The daemon's workspace model behind its lock: the `project.*` / `worktree.*` service, the terminals' records,
 //! the debounced `workspace.json` writes and the fan-out of model changes as `upsert` / `remove` events.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use crate::core::dispatch::StopKind;
 use crate::core::lifecycle::final_state;
 use crate::ipc::hub::Hub;
 use crate::model::{Outcome, Service};
+use crate::store::{Due, to_bytes};
 use crate::term::{Host, Records, control};
 
 /// The daemon's workspace model (M1.D11), with random project ids.
@@ -34,10 +36,11 @@ impl Shared {
     }
 
     /// The reply to an accepted stop. `core.stop` is answered only once every terminal is `stopped` on disk, so a
-    /// core killed right after the answer cannot bring one back (AC-PERSIST-14); admission closes first, so the
+    /// core killed right after the answer cannot bring one back (AC-PERSIST-14), or `lost`, so the next one resumes it
+    /// (AC-RESUME-39); admission closes first, so the
     /// set stays whole and no exit overwrites it. A failed write answers with its error; the core stops anyway.
     pub(crate) fn before_stop(&self, kind: StopKind, response: Response) -> Response {
-        if kind != StopKind::Stop {
+        if !matches!(kind, StopKind::Stop { .. }) {
             return response;
         }
         self.close_admission();
@@ -59,23 +62,33 @@ impl Shared {
 /// The workspace model `project.*` and the terminals' records run on: `None` without one (or once the drain took
 /// it back), when nothing persists. Its events are published after its lock is released.
 pub(crate) struct Model {
-    slot: Mutex<Option<Projects>>,
+    slot: Mutex<Slot>,
     hub: Arc<Hub>,
     /// Told about the terminal events that trigger a git refresh (M2.G5).
     git: Arc<Git>,
 }
 
+#[derive(Default)]
+struct Slot {
+    projects: Option<Projects>,
+    /// The deadline the timer was armed for, on the writer's clock.
+    armed: Option<u64>,
+}
+
 impl Model {
     pub(super) fn new(hub: Arc<Hub>, git: Arc<Git>) -> Model {
         Model {
-            slot: Mutex::new(None),
+            slot: Mutex::default(),
             hub,
             git,
         }
     }
 
-    pub(crate) fn lock(&self) -> MutexGuard<'_, Option<Projects>> {
-        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) fn lock(&self) -> Held<'_> {
+        Held {
+            slot: self.slot.lock().unwrap_or_else(PoisonError::into_inner),
+            hub: &self.hub,
+        }
     }
 
     /// Broadcasts model changes as `upsert` / `remove` events. Callers hold the model lock: events built under it
@@ -88,32 +101,23 @@ impl Model {
         }
     }
 
-    /// Runs `change` on the model and publishes its events; `None` without a model. A `debounced` change arms the
-    /// timer for its write.
+    /// Runs `change` on the model, publishes its events; `None` without a model.
     fn change<T>(
         &self,
-        debounced: bool,
         change: impl FnOnce(&mut Projects) -> Result<Outcome<T>, ErrorBody>,
     ) -> Option<Result<T, ErrorBody>> {
         let mut guard = self.lock();
         let model = guard.as_mut()?;
         let done = change(model);
-        let writer = Arc::clone(model.writer());
         if let Ok(done) = &done {
             self.publish(&done.events);
         }
-        drop(guard);
-        Some(done.map(|done| {
-            if debounced {
-                self.arm_flush(writer.wait_ms());
-            }
-            done.value
-        }))
+        Some(done.map(|done| done.value))
     }
 
     /// Changes to many records in one durable write (the resume plan, [`Projects::update_terminals`]).
     pub(crate) fn update_all(&self, change: impl FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
-        self.change(false, |model| model.update_terminals(change).map(unchanged))
+        self.change(|model| model.update_terminals(change).map(unchanged))
             .map_or(Ok(()), |done| done.map(drop))
     }
 
@@ -121,7 +125,7 @@ impl Model {
     /// the ones it chose in the same lock, so no terminal joins or reports a status between the check and the
     /// choice. Returns the forgotten ids, for the caller to stop; empty without a model.
     pub(crate) fn take_for_removal(&self, path: &EnvPath, stop_busy: bool) -> Result<Vec<TermId>, ErrorBody> {
-        self.change(false, |model| {
+        self.change(|model| {
             let ids = control::removal_set(&model.workspace().terminals, path, stop_busy)?;
             let mut events = Vec::new();
             for id in &ids {
@@ -152,25 +156,57 @@ impl Model {
             .unwrap_or_default()
     }
 
-    /// Arms the timer for a debounced write due in `wait_ms`, if one is pending.
-    pub(crate) fn arm_flush(&self, wait_ms: Option<u64>) {
-        if let Some(ms) = wait_ms {
-            self.hub
-                .flush_at(WORKSPACE_FLUSH, Instant::now() + Duration::from_millis(ms));
+    /// The timer reached the deadline: what waits is published (a failure is retried after another window).
+    pub(super) fn flush_due(&self) {
+        let mut guard = self.lock();
+        // That timer is used up.
+        guard.slot.armed = None;
+        let Some(model) = guard.as_ref() else { return };
+        let writer = Arc::clone(model.writer());
+        let due = writer.take_due(|| to_bytes(model.workspace()));
+        drop(guard);
+        if let Some(Err(err)) = due.map(|due| due.and_then(Due::publish)) {
+            tracing::warn!(%err, "cannot publish workspace.json; retrying");
+            // Arms the timer for that.
+            drop(self.lock());
         }
     }
+}
 
-    /// The timer reached a debounce deadline: the due write is published (a failure is retried after another
-    /// window).
-    pub(super) fn flush_due(&self) {
-        let Some(writer) = self.lock().as_ref().map(|model| Arc::clone(model.writer())) else {
+/// The model behind its lock ([`Model::lock`]). Whoever changed it, and whether that worked or not, the timer is armed
+/// for what waits before the lock is released: there is no way to leave a change without one.
+pub(crate) struct Held<'a> {
+    slot: MutexGuard<'a, Slot>,
+    hub: &'a Hub,
+}
+
+impl Deref for Held<'_> {
+    type Target = Option<Projects>;
+
+    fn deref(&self) -> &Option<Projects> {
+        &self.slot.projects
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Option<Projects> {
+        &mut self.slot.projects
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let Some(writer) = self.slot.projects.as_ref().map(|model| model.writer()) else {
             return;
         };
-        writer.poll();
-        if let Some(err) = writer.take_background_error() {
-            tracing::warn!(%err, "cannot publish workspace.json; retrying");
+        let deadline = writer.deadline_ms();
+        if deadline != self.slot.armed {
+            if let Some(wait) = writer.wait_ms() {
+                let at = Instant::now() + Duration::from_millis(wait);
+                self.hub.flush_at(WORKSPACE_FLUSH, at);
+            }
+            self.slot.armed = deadline;
         }
-        self.arm_flush(writer.wait_ms());
     }
 }
 
@@ -204,7 +240,7 @@ impl Records for Model {
 
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
         let (id, start) = (rec.id.clone(), rec.worktree.clone());
-        self.change(false, |model| {
+        self.change(|model| {
             let added = model.record_terminal(rec)?;
             let joined = model.workspace().terminals.iter().find(|t| t.id == id);
             Ok(Outcome {
@@ -216,11 +252,11 @@ impl Records for Model {
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
-        self.change(false, |model| model.forget_terminal(id)).unwrap_or(Ok(()))
+        self.change(|model| model.forget_terminal(id)).unwrap_or(Ok(()))
     }
 
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
-        self.change(false, |model| {
+        self.change(|model| {
             model
                 .set_terminal_states(|rec| (rec.id == *id && rec.state == TermState::Running).then(|| state.clone()))
                 .map(|_| unchanged(()))
@@ -229,12 +265,12 @@ impl Records for Model {
     }
 
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
-        self.change(false, |model| model.update_terminal(id, change).map(unchanged))
+        self.change(|model| model.update_terminal(id, change).map(unchanged))
             .unwrap_or(Ok(()))
     }
 
     fn set_cwd(&self, id: &TermId, cwd: &str) {
-        let done = self.change(true, |model| model.set_terminal_cwd(id, cwd).map(unchanged));
+        let done = self.change(|model| model.set_terminal_cwd(id, cwd).map(unchanged));
         cosmetic("cwd", id, done);
         self.git.cwd(id, cwd);
     }
@@ -244,17 +280,17 @@ impl Records for Model {
     }
 
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
-        self.change(true, |model| model.rename_terminal(id, title).map(unchanged))
+        self.change(|model| model.rename_terminal(id, title).map(unchanged))
             .map_or(Ok(()), |done| done.map(drop))
     }
 
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
-        self.change(true, |model| model.move_terminal(id, order))
+        self.change(|model| model.move_terminal(id, order))
             .map_or(Ok(()), |done| done.map(drop))
     }
 
     fn set_status(&self, id: &TermId, status: &AgentStatus) {
-        let done = self.change(true, |model| {
+        let done = self.change(|model| {
             let before = model
                 .workspace()
                 .terminals
@@ -273,7 +309,7 @@ impl Records for Model {
     }
 
     fn set_session(&self, id: &TermId, session: &str) {
-        let done = self.change(false, |model| model.set_agent_session(id, session).map(unchanged));
+        let done = self.change(|model| model.set_agent_session(id, session).map(unchanged));
         cosmetic("session id", id, done);
     }
 }
@@ -312,3 +348,11 @@ mod tests {
         assert!(!transition(None, None));
     }
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod flush_tests;
+
+#[cfg(test)]
+#[path = "model_random_tests.rs"]
+mod random_tests;

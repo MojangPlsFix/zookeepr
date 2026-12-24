@@ -14,13 +14,13 @@ export GHOSTTY_VT_URL_BASE := "https://release.files.ghostty.org/libghostty-vt/1
 export GHOSTTY_VT_SRC_SHA256 := "e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570"
 export GHOSTTY_VT_DEPS_SHA256 := "a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8"
 export GHOSTTY_VT_WIN_SHA256 := "60682358c929102311e06f73581359bbf2f14deeb6aa146ceb56d013755a2d7c"
-# Microsoft.Windows.Console.ConPTY: the GitHub release asset Herdr pins (the nuget.org copy is the same payload with a
-# different signed container, so its nupkg hash differs). The two files we ship are pinned on their own as well.
-export CONPTY_VERSION := "1.24.260710001"
-export CONPTY_URL := "https://github.com/microsoft/terminal/releases/download/v1.24.11911.0/Microsoft.Windows.Console.ConPTY.1.24.260710001.nupkg"
-export CONPTY_NUPKG_SHA256 := "9382ad7becb7e4d84e300578d8e4f4df28f43d979d9055d978c42913c47e0e9d"
-export CONPTY_DLL_SHA256 := "39fba2713e2495117b1591ae8c32a3b904bea7aa66069cf7815e2844c76d75d8"
-export CONPTY_OPENCONSOLE_SHA256 := "b7fd936c2668b87b9ecf7b3366dc6568afc1c6f981874cba3e955a1c35cf8160"
+# Microsoft.Windows.Console.ConPTY: the asset of the Windows Terminal release v1.25.3551.0 (a nuget.org copy is the same
+# payload with a different signed container, so its nupkg hash differs). The two files we ship are pinned on their own as well.
+export CONPTY_VERSION := "1.25.261221001"
+export CONPTY_URL := "https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.Windows.Console.ConPTY.1.25.261221001.nupkg"
+export CONPTY_NUPKG_SHA256 := "96fed34fb8bc8b48eca8b092ca5a11ea39235938ad92827490a108877dcff237"
+export CONPTY_DLL_SHA256 := "e8df1f6736d612ce87e98f297df525886cd2e084c63957fef9788c514e3b4eed"
+export CONPTY_OPENCONSOLE_SHA256 := "2e5cc8d417a065b55815b5ad8e9ade134a7fe6f964025f4ca7a81f32fd67d952"
 # Cargo tools installed with `just install-tools` (M0.B10).
 CARGO_MUTANTS_VERSION := "27.1.0"
 NEXTEST_VERSION := "0.9.152"
@@ -568,14 +568,16 @@ if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
    && [[ -z ${VK_LOADER_DRIVERS_DISABLE:-}${VK_LOADER_DRIVERS_SELECT:-}${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-} ]]; then
     export VK_LOADER_DRIVERS_DISABLE='*dzn*'
 fi
+# wgpu looks at the GL adapters too, whichever it then takes, and Mesa's D3D12 one can crash the process on WSL.
+if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]]; then export LIBGL_ALWAYS_SOFTWARE=1; fi
 # The suite compares whole frames in its own code, against real cores: unoptimized it takes about a quarter longer and
 # twice the CPU time. Workspace crates only; dependencies are optimized anyway (Cargo.toml).
 export CARGO_PROFILE_DEV_OPT_LEVEL=1
 ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
 # The real core (with `test-hooks`: FakeCore seeds its statuses on the virtual clock), the FakeCore tabs' `zk-emit`,
 # the fake bridges' `zk-test-block` and the real cores' fake agent `zk-fake-harness` (unless prebuilt binaries are
-# given, as in CI).
-[[ -n ${ZOOKEEPR_TEST_BIN_DIR:-} ]] || cargo build --locked -p zookeepr --bin zookeepr --features zookeepr/test-hooks -p zookeepr-testkit --bin zk-emit --bin zk-test-block --bin zk-fake-harness
+# given, as in CI). Stripped: every core started hashes and copies its binary, which debug info makes six times as large.
+[[ -n ${ZOOKEEPR_TEST_BIN_DIR:-} ]] || CARGO_PROFILE_DEV_STRIP=debuginfo cargo build --locked -p zookeepr --bin zookeepr --features zookeepr/test-hooks -p zookeepr-testkit --bin zk-emit --bin zk-test-block --bin zk-fake-harness
 '''
 
 # Prints the backend/adapter line and the 10 slowest tests; the whole suite must finish within `limits.suite_budget_s`.
@@ -586,6 +588,9 @@ ui-test *args:
     set -euo pipefail
     {{ UI_PREAMBLE }}
     filters=() repeat=1 elapsed=0
+    # Twice the runner's cores: most cases wait for a core's process or for their turn on one. Windows runs 4, and 3 on
+    # a hosted runner's 4 cores: starting processes keeps those busy, and a case shares them with its cores.
+    threads=8
     set -- {{ args }}
     while (($#)); do
         case $1 in
@@ -608,13 +613,15 @@ ui-test *args:
         libs=$(grep -o '"native=[^"]*"' <<<"$json" | sed 's/^"native=//; s/"$//; s/\\\\/\\/g' | sort -u \
             | while IFS= read -r dir; do printf '%s:' "$(cygpath -u "$dir")"; done)
         run_ui=(env -C crates/zookeepr-app "PATH=$libs$PATH" "$(cygpath -u "$exe")")
+        threads=4
+        (($(nproc) > 4)) || threads=3
     fi
     rm -rf target/ui-timings
     budget=$(sed -n 's/^suite_budget_s *= *\([0-9]*\).*/\1/p' docs/ui/ui-spec.toml)
     status=0
     for ((run = 1; run <= repeat; run++)); do
         start=$(date +%s)
-        ci/skips.sh "${run_ui[@]}" --test-threads 4 "${filters[@]}" || status=$?
+        ci/skips.sh "${run_ui[@]}" --test-threads "$threads" "${filters[@]}" || status=$?
         elapsed=$(( $(date +%s) - start ))
         ((status == 0)) || break
     done
@@ -623,8 +630,8 @@ ui-test *args:
         # A Windows binary that cannot load a DLL exits without a word: name the missing ones.
         if [[ -n ${exe:-} ]]; then ldd "$(cygpath -u "$exe")" 2>&1 | grep -i 'not found' >&2 || true; fi
     fi
-    # The `unit` ACs live in src/ (TEST-PLAN §2.1); none exist before the first area lands.
-    cargo test --locked -p zookeepr-app --features ui-test --lib -- ac_ || status=$?
+    # The `unit` ACs live in src/ (TEST-PLAN §2.1), as do the tests of the driven app's pointer, which need the test platform.
+    cargo test --locked -p zookeepr-app --features test-hooks --lib -- ac_ e2e_control::pointer || status=$?
     if just --summary | tr ' ' '\n' | grep -qx ui-coverage; then just ui-coverage || status=$?; fi
     echo "--- $(cat target/ui-timings/adapter.txt 2>/dev/null || echo 'backend=unknown (no shot rendered)')"
     echo "--- 10 slowest (ms):"

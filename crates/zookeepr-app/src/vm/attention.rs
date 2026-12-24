@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use zookeepr_proto::model::{Completion, StatusView, Word};
+use zookeepr_proto::model::StatusView;
 use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
 
 use crate::vm::agents::{DOT, Session};
@@ -45,15 +45,9 @@ const UPDATE_ENV: &str = "";
 const DEFERRED: usize = 16;
 
 /// Whether `agent.mark_unread` applies to the agent with status `view`: its latest turn ended done or failed
-/// (`idle` after a turn is the done of a harness that never reports it) and that result was seen.
+/// ([`zookeepr_proto::model::AgentStatus::result`]) and that result was seen.
 pub fn can_mark_unread(view: &StatusView) -> bool {
-    let status = &view.status;
-    let finished = match status.word {
-        Some(Word::Done | Word::Error) => true,
-        Some(Word::Idle) => status.completion == Some(Completion::IdleAfterWorking),
-        _ => false,
-    };
-    finished && view.seen
+    view.status.result().is_some() && view.seen
 }
 
 /// The session `agent.mark_unread` acts on: the one of the keyboard's Attention or Agents `row` (its tab), else of
@@ -127,10 +121,11 @@ pub const fn windows_route(icon_uri_verified: bool) -> Route {
     }
 }
 
-/// Whether this instance registers the AUMID, whose `IconUri` reads `read` now. The key is the user's, one for every
-/// instance: one with its own `ZOOKEEPR_HOME` (a dev build, a test) leaves what the installed app wrote there.
-pub fn registers_aumid(own_home: bool, read: Option<&str>) -> bool {
-    !own_home || read.is_none()
+/// Whether this instance registers the AUMID, whose `IconUri` names a file that is `there`. The key is the user's, one
+/// for every instance: one with its own `ZOOKEEPR_HOME` (a dev build, a test) leaves an icon that works, whoever wrote it.
+/// One that is gone it replaces: the installed app may have such a home too, set for the whole user.
+pub const fn registers_aumid(own_home: bool, there: bool) -> bool {
+    !(own_home && there)
 }
 
 /// Whether the AUMID's `IconUri` is the Huddle image: the value read back (`read`) is `icon`, which exists.

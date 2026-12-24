@@ -166,14 +166,17 @@ fn a_leaving_client_cancels_its_waits_only() {
 fn admitted_work_is_pending_until_done_and_a_stop_closes_admission() {
     // D11: what a decision admits is applied in the lock it was made in.
     let hub = Arc::new(hub().0);
-    hub.set_resuming(vec![TerminalId::from_u32(7)]);
+    hub.set_waiting(Waiting {
+        resuming: vec![TerminalId::from_u32(7)],
+        ..Waiting::default()
+    });
     let admit = |admission| hub.decide(1, |live, closed, _| ((live.pending, closed), None, admission));
     let (seen, first) = admit(Admission::Work);
     assert_eq!(seen, (1, false));
     let (seen, second) = admit(Admission::Work);
     assert_eq!(seen, (2, false), "the first launch is pending");
     // A new resume plan replaces the resumes only, never the admitted work.
-    hub.set_resuming(Vec::new());
+    hub.set_waiting(Waiting::default());
     assert_eq!(hub.live().pending, 2);
     drop(first);
     assert_eq!(hub.live().pending, 1);

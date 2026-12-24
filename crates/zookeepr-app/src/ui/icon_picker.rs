@@ -57,6 +57,8 @@ const PICKER_MARGIN_TOP: f32 = 12.0;
 const SV_WIDTH: f32 = 200.0;
 const SV_HEIGHT: f32 = 120.0;
 const HUE_HEIGHT: f32 = 8.0;
+/// The hex field goes under the square where it would be narrower.
+const HEX_MIN_WIDTH: f32 = 96.0;
 const HUE_MARGIN_TOP: f32 = 8.0;
 const RING: f32 = 10.0;
 const BAR_WIDTH: f32 = 4.0;
@@ -122,27 +124,29 @@ fn outlined(
         })
 }
 
-/// The Icon and Colour rows.
-pub fn rows(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -> AnyElement {
+/// The place of the grid or the glyph list, the swatches and the picker among [`rows`].
+pub const ICONS_ROW: usize = 2;
+pub const COLOURS_ROW: usize = 4;
+pub const PICKER_ROW: usize = 5;
+
+/// The Icon and Colour rows: a label, the glyph search (nothing beside the grid), the icons, a label, the swatches and the
+/// open picker.
+pub fn rows(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -> Vec<AnyElement> {
     let edit = modal.edit();
     // (ring, focused): the keyboard ring is drawn, the row holds keyboard focus (the walk records it).
     let has = modal.focus_handle_for_rows().is_focused(window);
     let keyboard = has && window.last_input_was_keyboard();
     let on = |stop: Stop| (keyboard && edit.focus() == stop, has && edit.focus() == stop);
-    let icons = match edit.glyphs() {
+    let [title, search, icons] = match edit.glyphs() {
         Some(_) => glyph_view(modal, window, cx),
         None => icon_grid(modal, on(Stop::Icons), window, cx),
     };
     let colours = colour_row(modal, on(Stop::Colors), window, cx);
     let picker = edit.picker().map(|hsv| colour_picker(modal, hsv, window, cx));
-    div()
-        .flex()
-        .flex_col()
-        .child(icons)
-        .child(label("modal.label:colour", COLOUR_LABEL))
-        .child(colours)
-        .children(picker)
-        .into_any_element()
+    let colour = label("modal.label:colour", COLOUR_LABEL).into_any_element();
+    let mut rows = vec![title, search, icons, colour, colours];
+    rows.extend(picker);
+    rows
 }
 
 fn icon_grid(
@@ -150,7 +154,7 @@ fn icon_grid(
     (focused, has): (bool, bool),
     window: &Window,
     cx: &mut Context<EditModal>,
-) -> AnyElement {
+) -> [AnyElement; 3] {
     let edit = modal.edit();
     let current = edit.current_cell();
     let cursor = edit.grid_cursor();
@@ -210,12 +214,11 @@ fn icon_grid(
         "modal.icon.custom",
         has && cursor == custom,
     ));
-    div()
-        .flex()
-        .flex_col()
-        .child(label("modal.label:icon", ICON_LABEL))
-        .child(ui_id(grid, "modal.icons"))
-        .into_any_element()
+    [
+        label("modal.label:icon", ICON_LABEL).into_any_element(),
+        div().into_any_element(),
+        ui_id(grid, "modal.icons").into_any_element(),
+    ]
 }
 
 /// `name` with the matched range bright (R4); no background.
@@ -229,7 +232,7 @@ fn highlighted(name: &str, range: Option<std::ops::Range<usize>>) -> StyledText 
     StyledText::new(SharedString::from(name.to_owned())).with_highlights(range.map(|r| (r, style)))
 }
 
-fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -> AnyElement {
+fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -> [AnyElement; 3] {
     let edit = modal.edit();
     let (hits, selected) = edit.glyphs().unwrap_or_default();
     let back = div()
@@ -331,13 +334,11 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         .child(icon(Icon::Image, CELL_GLYPH, theme::MUTED))
         .child(CHOOSE_IMAGE);
     list = list.child(ui_id(image, "modal.glyph.image"));
-    div()
-        .flex()
-        .flex_col()
-        .child(label("modal.label:icon", back))
-        .child(ui_focus_id(search, "modal.glyph_search", focused))
-        .child(ui_id(list, "modal.glyphs"))
-        .into_any_element()
+    [
+        label("modal.label:icon", back).into_any_element(),
+        ui_focus_id(search, "modal.glyph_search", focused).into_any_element(),
+        ui_id(list, "modal.glyphs").into_any_element(),
+    ]
 }
 
 fn colour_row(
@@ -365,7 +366,7 @@ fn colour_row(
                 this.after(Outcome::Stay, window, cx);
             }))
     };
-    let mut row = div().mt(px(ROWS_MARGIN_TOP)).flex().gap(px(SWATCH_GAP));
+    let mut row = div().mt(px(ROWS_MARGIN_TOP)).flex().flex_wrap().gap(px(SWATCH_GAP));
     let none = cell("modal.color:none".into(), "None".into(), 0, cx)
         .w(px(SWATCH_CELL))
         .child(icon(Icon::NoneColor, ICON_BOX, theme::MUTED))
@@ -565,6 +566,7 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
     div()
         .mt(px(PICKER_MARGIN_TOP))
         .flex()
+        .flex_wrap()
         .gap(px(PICKER_GAP))
         .child(
             div()
@@ -576,7 +578,7 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(HEX_MIN_WIDTH))
                 .child(ui_focus_id(field, "modal.picker.hex", focused))
                 .children(hex_error),
         )

@@ -497,6 +497,17 @@ fn resume_and_continue_carry_no_prompt() {
             prompt: PromptDelivery::None,
         })
     );
+    // A session omp named itself: `--session-id` takes only ids of zookeepr's kind.
+    let reported = plan(
+        Harness::Omp,
+        Kind::Reported("/h/s.jsonl"),
+        Some("other"),
+        &opts,
+        &target,
+    )
+    .unwrap();
+    assert_eq!(reported.argv[4..], s(&["/x/pi", "--resume=/h/s.jsonl"]));
+    assert_eq!((reported.session_id, reported.prompt), (None, PromptDelivery::None));
     let continued = plan(Harness::Omp, Kind::Continue, Some("other"), &opts, &target);
     assert_eq!(
         continued.map(|p| (p.session_id, p.prompt)),
@@ -540,6 +551,56 @@ fn windows_plans_run_the_resolved_program_and_check_only_prompts() {
     let plan = plan(Harness::Claude, Kind::New { prompt: None }, Some(U), &opts, &shim);
     let want = [r"C:\b\claude.cmd", "--session-id", U, extra[0].as_str()];
     assert_eq!(plan.map(|p| p.argv), Ok(s(&want)));
+}
+
+/// AC-AGENT-54: a launch that surely began an empty session, with the user's flags; anything not known to is not one.
+#[test]
+fn only_a_launch_without_a_prompt_and_with_plain_flags_began_an_empty_session() {
+    let ours = r#"{"statusLine":{"type":"command","command":"/z/zookeepr usage report-claude --chain eA=="}}"#;
+    let theirs = r#"{"statusLine":{"type":"command","command":"mine"}}"#;
+    let launched = |harness, settings, extra: &[&str], prompt| {
+        let extra = s(extra);
+        let opts = Options {
+            settings,
+            extra: &extra,
+            ..Options::default()
+        };
+        plan(harness, Kind::New { prompt }, Some(U), &opts, &bash())
+            .unwrap()
+            .argv
+    };
+    let flags = ["--model", "opus", "--verbose", "--permission-mode", "plan"];
+    for settings in [None, Some(ours)] {
+        for extra in [&flags[..], &[]] {
+            let argv = launched(Harness::Claude, settings, extra, None);
+            assert_eq!(empty_start(Harness::Claude, &argv, U), Some(&s(extra)[..]), "{argv:?}");
+            assert_eq!(start_flags(Harness::Claude, &argv), Some(&s(extra)[..]), "{argv:?}");
+        }
+        let argv = launched(Harness::Claude, settings, &flags, Some("go"));
+        assert_eq!(empty_start(Harness::Claude, &argv, U), None, "a prompt");
+    }
+    for extra in [
+        &["--continue"][..],
+        &["--model", "opus", "--resume", "x"],
+        &["fix it"],
+        &["--model"],
+        &["--settings", theirs],
+    ] {
+        let argv = launched(Harness::Claude, None, extra, None);
+        assert_eq!(empty_start(Harness::Claude, &argv, U), None, "{extra:?}");
+    }
+    let argv = launched(Harness::Claude, None, &[], None);
+    assert_eq!(empty_start(Harness::Claude, &argv, "another"), None);
+    let resumed = plan(Harness::Claude, Kind::Resume(U), None, &Options::default(), &bash());
+    let resumed = resumed.unwrap().argv;
+    assert_eq!(empty_start(Harness::Claude, &resumed, U), None);
+    assert_eq!(start_flags(Harness::Claude, &resumed), None);
+    let argv = launched(Harness::Pi, None, &[], None);
+    assert_eq!(
+        empty_start(Harness::Pi, &argv, U),
+        None,
+        "it opens the same session again"
+    );
 }
 
 #[test]

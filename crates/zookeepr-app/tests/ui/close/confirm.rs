@@ -26,7 +26,8 @@ fn assert_confirm_structure(name: &str, d: &close::Dialog) {
     assert!(d.body.ends_with('.'), "{name}: body {:?} is a sentence", d.body);
     for shown in [&d.title, &d.body, &d.confirm] {
         assert!(
-            shown.starts_with(char::is_uppercase)
+            // A count may begin a sentence.
+            shown.starts_with(|first: char| first.is_uppercase() || first.is_ascii_digit())
                 && !shown.contains('!')
                 && !shown.contains('…')
                 && !shown.to_lowercase().contains("please"),
@@ -103,7 +104,10 @@ fn ac_modal_31_c_quit_and_stop_all_follows_the_same_structure() {
         || {
             let quit = root_dialog("s-confirm-quit-stop-all");
             assert_eq!(quit.title, copy_text("confirm_title_quit_stop"));
-            assert_eq!(quit.body, copy_text("confirm_body_quit_stop"));
+            assert_eq!(
+                quit.alternate.as_ref().map(|a| a.label.clone()),
+                Some(copy_text("confirm_action_quit_keep"))
+            );
             assert_eq!(quit.confirm, copy_text("confirm_action_quit_stop"));
             assert_confirm_structure("quit", &quit);
         },

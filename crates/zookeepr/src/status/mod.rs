@@ -96,6 +96,11 @@ fn report_root(status: &mut AgentStatus, report: &Report<'_>, reports_done: bool
     }
     let before = status.word;
     let in_turn = matches!(before, Some(Word::Working | Word::Blocked));
+    status.asked_first = match report.word {
+        Some(Word::Blocked) => no_turn_yet(status),
+        Some(Word::Idle) => status.asked_first,
+        _ => false,
+    };
     match report.word {
         None => status.last_reason = Some(Reason::Cleared),
         Some(Word::Done) if before != Some(Word::Done) => complete(status, Completion::Done, Reason::Done),
@@ -112,10 +117,23 @@ fn report_root(status: &mut AgentStatus, report: &Report<'_>, reports_done: bool
     }
     status.msg = Some(sanitize(report.msg)).filter(|msg| !msg.is_empty());
     status.seq += 1;
-    if before != report.word {
+    // An unseen result stays as old as it is when its program comes back idle.
+    let stands = report.word == Some(Word::Idle) && matches!(before, Some(Word::Done | Word::Error)) && unseen(status);
+    if before != report.word && !stands {
         status.since_ms = now_ms;
     }
     true
+}
+
+/// Whether no turn has begun since the first report: whatever ends one leaves a reason, and so does a question.
+fn no_turn_yet(status: &AgentStatus) -> bool {
+    status.asked_first || (status.last_reason.is_none() && status.word != Some(Word::Working))
+}
+
+/// Whether the agent rests and no turn of it ever began, going by its reports: nobody has written to it yet. It may have
+/// asked something first (whether to trust its folder, to log in).
+pub fn unwritten(status: &AgentStatus) -> bool {
+    status.word == Some(Word::Idle) && no_turn_yet(status)
 }
 
 fn complete(status: &mut AgentStatus, completion: Completion, reason: Reason) {
@@ -149,14 +167,7 @@ pub fn agent_gone(prompt: bool, runs_harness: bool, names_harness: bool) -> bool
 /// `status`, `Some(false)` when it was unseen already, `None` while the agent works, is blocked or has finished no
 /// turn.
 pub fn mark_unread(status: &mut AgentStatus) -> Option<bool> {
-    let finished = match status.word {
-        Some(Word::Done | Word::Error) => true,
-        Some(Word::Idle) => status.completion == Some(Completion::IdleAfterWorking),
-        _ => false,
-    };
-    if !finished {
-        return None;
-    }
+    status.result()?;
     if unseen(status) {
         return Some(false);
     }
@@ -188,6 +199,14 @@ pub fn lost(status: &mut AgentStatus, now_ms: u64) -> bool {
     true
 }
 
+/// A shell comes back after a loss at `now_ms` with the agent it ran: an unseen result of that agent stays with it (D39);
+/// anything else goes, as in [`lost`].
+pub fn came_back(status: &mut AgentStatus, now_ms: u64) {
+    if unseen_result(status).is_none() {
+        lost(status, now_ms);
+    }
+}
+
 /// Whether `status` still holds anything a program reported (a block kind comes only with `blocked`).
 fn reported(status: &AgentStatus) -> bool {
     status.word.is_some() || status.app.is_some() || status.msg.is_some()
@@ -198,6 +217,7 @@ fn clear(status: &mut AgentStatus, now_ms: u64) {
     status.kind = None;
     status.app = None;
     status.msg = None;
+    status.asked_first = false;
     status.last_reason = Some(Reason::Cleared);
     status.seq += 1;
     status.since_ms = now_ms;
@@ -208,15 +228,44 @@ fn unseen(status: &AgentStatus) -> bool {
     status.completion_gen != status.seen_gen
 }
 
+/// The latest turn's result while the user has not seen it. A program that comes back in its tab and reports `idle` leaves
+/// it.
+fn unseen_result(status: &AgentStatus) -> Option<Completion> {
+    status.result().filter(|_| unseen(status))
+}
+
+/// Whether `after` tells no more than `before` but what the agent says about the turn it is in: its message, counted by
+/// `seq`. Everything else says how its turn stands, which a core that crashes has to find again.
+pub fn same_turn(before: &AgentStatus, after: &AgentStatus) -> bool {
+    let AgentStatus {
+        word,
+        kind,
+        app,
+        harness,
+        msg: _,
+        seq: _,
+        completion_gen,
+        completion,
+        seen_gen,
+        last_reason,
+        since_ms,
+        asked_first,
+    } = before;
+    (word, kind, app, harness) == (&after.word, &after.kind, &after.app, &after.harness)
+        && (completion_gen, completion, seen_gen) == (&after.completion_gen, &after.completion, &after.seen_gen)
+        && (last_reason, since_ms, asked_first) == (&after.last_reason, &after.since_ms, &after.asked_first)
+}
+
 /// The display state (D39); `None` shows no badge.
 pub fn shown(status: &AgentStatus) -> Option<Shown> {
     Some(match status.word? {
         Word::Working => Shown::Working,
         Word::Blocked => Shown::Blocked,
-        Word::Error if unseen(status) => Shown::Blocked,
-        Word::Done if unseen(status) => Shown::Done,
-        Word::Idle if unseen(status) && status.completion == Some(Completion::IdleAfterWorking) => Shown::Done,
-        Word::Error | Word::Done | Word::Idle => Shown::Idle,
+        Word::Error | Word::Done | Word::Idle => match unseen_result(status) {
+            Some(Completion::Error) => Shown::Blocked,
+            Some(_) => Shown::Done,
+            None => Shown::Idle,
+        },
         Word::Unknown => return None,
     })
 }
@@ -227,10 +276,11 @@ pub fn view(status: &AgentStatus) -> StatusView {
     StatusView {
         status: AgentStatus {
             harness: harness.map(|h| h.key().to_owned()),
+            asked_first: false,
             ..status.clone()
         },
         state: shown(status),
-        error: status.word == Some(Word::Error) && unseen(status),
+        error: unseen_result(status) == Some(Completion::Error),
         seen: !unseen(status),
     }
 }

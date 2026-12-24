@@ -9,9 +9,10 @@ use gpui::{AppContext as _, Context, Task, Window};
 use super::batch::Changes;
 use super::session::Focus;
 use super::{
-    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
-    RootView, TabsEvent, Update, ViewInput, view_for,
+    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, Update,
+    ViewInput, view_for,
 };
+use crate::ui::press::released;
 use crate::ui::terminal_view::yield_now;
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
@@ -27,6 +28,7 @@ pub(super) fn pump(inbox: Inbox, cx: &mut Context<RootView>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {
             let batch = inbox.next().await;
+            released(cx).await;
             let Ok(window) = this.read_with(cx, |root, _| root.window) else {
                 break;
             };
@@ -56,11 +58,6 @@ impl RootView {
         self.window.is_some()
     }
 
-    /// Where a running "Quit and stop all terminals" stands; `None` when none runs.
-    pub fn quit_progress(&self) -> Option<QuitProgress> {
-        self.session.as_ref()?.quit.as_ref().map(QuitStop::progress)
-    }
-
     /// Binds the root to `window`: focus, bounds, and the window-scoped subscriptions of the panel, strip and
     /// rail. Replaces any earlier binding.
     pub(super) fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -71,6 +68,9 @@ impl RootView {
             cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
             cx.subscribe_in(&self.projects, window, |this, _, event: &ProjectsEvent, window, cx| {
                 this.tree_event(event, window, cx)
+            }),
+            cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+                this.follow_cover(window, cx)
             }),
         ];
         if let Some(s) = &self.session {
@@ -113,7 +113,7 @@ impl RootView {
             self.show_focus(focus, window, cx);
         }
         self.push_views(window, cx);
-        self.finish_toast_jump(window, cx);
+        self.finish_errand(window, cx);
         self.open_waiting(window, cx);
     }
 
@@ -258,6 +258,10 @@ impl RootView {
                 self.save(cx);
                 self.refresh_rail(cx);
             }
+            // The tray menu shows the selected environment's limits, as the rail does.
+            Update::Usage if selected => self.refresh_rail(cx),
+            // It tells how many sessions wait for the user's answer.
+            Update::Versions => self.refresh_tray(&self.sessions_now(cx), cx),
             Update::Stopped(result) => self.record_stop(env, result, cx),
             // What it names is shown once the window it asks for is bound.
             Update::Activate(target) => {

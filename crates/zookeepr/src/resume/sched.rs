@@ -11,6 +11,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::Retry;
 
 use super::retry;
+use crate::agent::harness::Harness;
 
 /// An agent that has not printed anything frees its slot this long after its start.
 pub const RELEASE_MS: u64 = 3_000;
@@ -39,6 +40,8 @@ pub struct Sched {
     gated: Vec<(TerminalId, u64)>,
     /// Retries due at the given time, with the queue they go back to.
     backoff: Vec<(TerminalId, u64, Lane)>,
+    /// Agents that wait for their harness's update, with when they are due ([`Sched::park`]).
+    parked: Vec<(TerminalId, Harness, u64)>,
     /// Handed out by [`Sched::due`], or failed to start, and neither started, rescheduled nor cancelled yet.
     taken: Vec<TerminalId>,
     /// Programs being started ([`Sched::start`]) until they run or failed to start.
@@ -102,6 +105,27 @@ impl Sched {
         self.taken.retain(|other| other != id);
         drop_id(&mut self.gated, id);
         self.defer(id.clone(), at, lane);
+    }
+
+    /// Agent `id` waits for [`Sched::unpark`] of `harness`, wherever it was in the schedule, and then for `at`. No timer
+    /// runs for it.
+    pub fn park(&mut self, id: &TerminalId, harness: Harness, at: u64) {
+        self.cancel(id);
+        self.parked.push((id.clone(), harness, at));
+    }
+
+    /// The parked agents of `harness` join the queue at their time, in the order they were parked.
+    pub fn unpark(&mut self, harness: Harness) {
+        let (freed, kept): (Vec<_>, Vec<_>) = self.parked.drain(..).partition(|(_, of, _)| *of == harness);
+        self.parked = kept;
+        for (id, _, at) in freed {
+            self.defer(id, at, Lane::Agent);
+        }
+    }
+
+    /// How many agents of `harness` are parked.
+    pub fn parked(&self, harness: Harness) -> usize {
+        self.parked.iter().filter(|(_, of, _)| *of == harness).count()
     }
 
     /// The terminals to launch at `now`, in order: the retries whose delay has passed join the back of their
@@ -278,12 +302,13 @@ impl Sched {
         self.taken.retain(|other| other != id);
         drop_id(&mut self.gated, id);
         self.backoff.retain(|(other, ..)| other != id);
+        self.parked.retain(|(other, ..)| other != id);
         self.launched.retain(|launch| launch.id != *id);
         self.failed.retain(|(other, _)| other != id);
     }
 
-    /// The terminals waiting to come back, each once: queued, being launched, failed and not yet rescheduled, or in
-    /// backoff (the `core` event's `resuming`, and the daemon's pending work).
+    /// The terminals waiting to come back, each once: queued, being launched, failed and not yet rescheduled, in
+    /// backoff or parked (the `core` event's `resuming`, and the daemon's pending work).
     pub fn resuming(&self) -> Vec<TerminalId> {
         let mut out: Vec<TerminalId> = Vec::new();
         let all = self
@@ -293,7 +318,8 @@ impl Sched {
             .chain(&self.taken)
             .chain(&self.starting)
             .chain(self.failed.iter().map(|(id, _)| id))
-            .chain(self.backoff.iter().map(|(id, ..)| id));
+            .chain(self.backoff.iter().map(|(id, ..)| id))
+            .chain(self.parked.iter().map(|(id, ..)| id));
         for id in all {
             if !out.contains(id) {
                 out.push(id.clone());

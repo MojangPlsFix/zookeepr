@@ -7,7 +7,7 @@ use zookeepr_app::vm::panel::{DEFAULT_WIDTH, clamp};
 
 use crate::harness::{
     Scenario, case,
-    fake_core::real_id,
+    fake_core::{real_id, settle},
     render::{Driver, Shot},
 };
 
@@ -57,12 +57,18 @@ pub(crate) fn release(d: &mut Driver, (x, y): (f32, f32)) {
     );
 }
 
-/// The frame the app drew for the last event is the one a fresh draw gives: the move is on screen at once.
-/// Returns the fresh frame.
+/// Up to the panel's edge, the frame the app drew for the last event is the one a fresh draw gives: the move is on
+/// screen at once. The terminal beside it is not compared: its program may draw between the two. Returns the fresh frame.
 fn assert_on_screen(d: &mut Driver, what: &str) -> Shot {
     let shown = d.presented();
     let fresh = d.capture();
-    assert!(&shown == fresh.pixels(), "{what}: the drawn frame lags the drag");
+    let edge = fresh.bounds_of("panel.resize");
+    let width = (edge.x + edge.w).ceil() as u32;
+    let panel = |frame: &image::RgbaImage| image::imageops::crop_imm(frame, 0, 0, width, frame.height()).to_image();
+    assert!(
+        panel(&shown) == panel(fresh.pixels()),
+        "{what}: the drawn frame lags the drag"
+    );
     fresh
 }
 
@@ -121,11 +127,15 @@ fn ac_panel_32_c_a_width_drag_owns_the_pointer() {
             for step in 1..=4 {
                 move_to(&mut d, (x - 20.0 * step as f32, y), true);
             }
+            // The narrower panel made the terminal wider, whose program draws its screen again: not mid-way in one of
+            // the two frames compared.
+            settle(&mut d);
             let held = d.capture();
             assert!(held.bounds_of(&row).contains_point(end), "the pointer rests on {row}");
             release(&mut d, end);
             let away = neutral(&mut d);
             move_to(&mut d, away, false);
+            settle(&mut d);
             let after = d.capture();
             assert!(
                 held.pixels() == after.pixels(),

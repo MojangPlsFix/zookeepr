@@ -210,8 +210,7 @@ fn start_threads(
             }
             shared.hub.remove(id);
             // The app may be the one that left (EOF clears its `app.view`).
-            shared.git.view_changed(&shared);
-            shared.usage_view_changed();
+            shared.view_changed();
             tracing::debug!(client = id, "client disconnected");
         })
         .map(drop)
@@ -319,7 +318,7 @@ fn offload(
     queue: &Arc<ClientQueue>,
     shared: &Arc<Shared>,
     work: Option<Work>,
-    run: impl FnOnce(&Shared) -> Response + Send + 'static,
+    run: impl FnOnce(&Arc<Shared>) -> Response + Send + 'static,
 ) -> bool {
     worker((id, request), queue, shared, move |server, theirs| {
         let response = run(server);
@@ -334,7 +333,7 @@ fn worker(
     (id, request): (ClientId, u64),
     queue: &Arc<ClientQueue>,
     shared: &Arc<Shared>,
-    job: impl FnOnce(&Shared, &ClientQueue) + Send + 'static,
+    job: impl FnOnce(&Arc<Shared>, &ClientQueue) + Send + 'static,
 ) -> bool {
     let (theirs, server) = (Arc::clone(queue), Arc::clone(shared));
     let spawned = thread::Builder::new()
@@ -412,14 +411,12 @@ fn perform(
         // client first, so a subscriber takes what those events carry from them, never from this reply. Queuing under
         // that lock would send `welcome` before its role is recorded.
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
-        Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
+        Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.take_prefs(push))),
         Action::View { id: request, view } => {
             // The view first: a completion arriving between the two judges the terminal watched, not unseen.
             shared.hub.set_view(id, view.clone());
             shared.terminals.viewed(&view);
-            shared.git.view_changed(shared);
-            shared.usage_view_changed();
-            shared.agents_viewed();
+            shared.view_changed();
             reply(queue, done(request))
         }
         Action::Activate { id: request, target } => {
@@ -449,13 +446,13 @@ fn perform(
             reply(queue, result(request, Ok(status)))
         }
         Action::Subscribe { id: request } => {
-            shared.hub.subscribe(id, |seq, live, resuming| {
+            shared.hub.subscribe(id, |seq, live, waiting| {
                 encode(&Outbound::Response(snapshot(
                     request,
                     seq,
                     &shared.info,
                     live,
-                    resuming,
+                    waiting,
                     shared.usage.snapshot(),
                 )))
             });
@@ -492,6 +489,10 @@ fn perform(
         Action::Versions { id: request, params } => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_update::versions(shared, &params))
         }),
+        Action::SessionUpdate(request, op, rounds) => {
+            shared.resumer.word(shared, op, &rounds);
+            reply(queue, done(request))
+        }
         Action::Usage { id: request, op } => shared.usage_op((id, request), op, queue),
         Action::Errors { id: request, op } => offload((id, request), queue, shared, work, move |shared| {
             result(request, crate::errors::perform(op, &shared.hub))
@@ -694,13 +695,10 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
             return result(request, shared.git.branches(shared, &params));
         }
     };
-    // Metadata changes are debounced: the timer publishes them.
-    let pending = model.writer().wait_ms();
     if let Ok((_, events)) = &outcome {
         shared.projects.publish(events);
     }
     drop(guard);
-    shared.projects.arm_flush(pending);
     if !hidden_closed.is_empty() {
         shared.terminals.discard(&hidden_closed, ExitWait::real(CLOSE_WAIT));
     }

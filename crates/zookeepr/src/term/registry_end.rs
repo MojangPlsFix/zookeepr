@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{Shown, TermState};
@@ -66,6 +66,76 @@ impl Terminals {
             Kill::NotRunning if entry.is_none() && decided.is_none() => Err(not_found(id)),
             Kill::NotRunning => Err(not_running(id)),
         }
+    }
+
+    /// Ends the idle agent in terminal `id` so that it comes back: its record is `pending` (durably) with the session it
+    /// holds now before anything of it ends, so whatever happens from here on, this core or the next one resumes it.
+    /// `queued` runs in between: the terminal is pending work before it leaves the live ones. Refused with `busy`, and
+    /// nothing changed, when the agent works, is blocked, tells no status or has not been idle for `rested_ms`, and with `conflict` when it would not come
+    /// back (`returns`, asked of its record as it is then): decided under the lock its reports take, so what is decided on
+    /// is what comes back. `not_running` when it has ended, or ends for good, by itself.
+    pub fn suspend(
+        &self,
+        id: &TerminalId,
+        rested_ms: u64,
+        returns: impl FnOnce() -> bool,
+        queued: impl FnOnce(),
+    ) -> Result<(), ErrorBody> {
+        let _life = lock(&self.lifecycle);
+        let entry = self.find(id)?;
+        let thaw = entry.program.as_ref().map(|program| program.freeze());
+        {
+            let mut info = lock(&entry.info);
+            if info.exit.is_some() {
+                return Err(not_running(id));
+            }
+            let rested = self.host.wall_ms().saturating_sub(info.status.since_ms) >= rested_ms;
+            if !rested || !matches!(status::shown(&info.status), Some(Shown::Idle | Shown::Done)) {
+                return Err(ErrorBody::new(
+                    ErrorCode::Busy,
+                    format!("the agent in {id} is not idle"),
+                ));
+            }
+            if !returns() {
+                return Err(ErrorBody::new(
+                    ErrorCode::Conflict,
+                    format!("the agent in {id} would not come back with its session"),
+                ));
+            }
+            let mut took = false;
+            self.records.update(id, &mut |stored| {
+                took = stored.state == TermState::Running;
+                if took {
+                    stored.state = TermState::Pending;
+                    stored.retry = None;
+                    if let Some(typed) = &mut stored.typed_agent {
+                        typed.resumed = false;
+                    }
+                }
+            })?;
+            if !took {
+                return Err(not_running(id));
+            }
+            info.suspended = true;
+        }
+        if let Some(thaw) = thaw {
+            thaw.keep();
+        }
+        queued();
+        kill(&entry.session);
+        Ok(())
+    }
+
+    /// Waits until none of `ids` is live, at most `within`; whether they all ended.
+    pub fn wait_ended(&self, ids: &[TerminalId], within: Duration) -> bool {
+        let until = Instant::now() + within;
+        while ids.iter().any(|id| self.is_live(id)) {
+            if Instant::now() >= until {
+                return false;
+            }
+            thread::sleep(DISCARD_POLL);
+        }
+        true
     }
 
     /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close
@@ -198,7 +268,8 @@ impl Terminals {
         });
     }
 
-    /// The daemon stops: every stream closes with `reason` and every terminal is hung up.
+    /// The daemon stops: every stream closes with `reason` and every terminal is hung up. With `lost` they come back with
+    /// the next daemon, so what their programs reported stays.
     pub fn hang_up(&self, reason: &CloseReason) {
         let entries = {
             let _life = lock(&self.lifecycle);
@@ -208,6 +279,9 @@ impl Terminals {
         };
         for entry in &entries {
             lock(&entry.info).removed = true;
+            if let Some(program) = entry.program.as_ref().filter(|_| *reason == CloseReason::Lost) {
+                program.hold();
+            }
             entry.session.close_streams(reason);
         }
         // Dropping the sessions hangs their programs up.

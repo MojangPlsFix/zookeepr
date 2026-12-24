@@ -32,7 +32,7 @@ use crate::agent::wait::Change;
 use crate::core::app::{self, AppConn};
 use crate::core::dispatch::{Admission, Outbound};
 use crate::core::idle::{IdleTimer, Load, counted};
-use crate::core::info::{DaemonInfo, Live};
+use crate::core::info::{DaemonInfo, Live, Waiting};
 use crate::core::list_order::{List, Watch};
 use crate::core::restart::Gate;
 use crate::core::timer::Cmd;
@@ -93,7 +93,7 @@ struct Registry {
     seq: u64,
     next_id: ClientId,
     clients: HashMap<ClientId, Entry>,
-    /// Admission and the load: live terminals, pending records and queued resumes ([`Hub::set_resuming`],
+    /// Admission and the load: live terminals, pending records and queued resumes ([`Hub::set_waiting`],
     /// [`Hub::set_terminals`]) and the admitted launches and mutations under way ([`Work`]).
     gate: Gate,
     idle: Option<IdleState>,
@@ -101,8 +101,8 @@ struct Registry {
     keeper: Arc<AtomicBool>,
     /// Safe mode (M3.A9): set by a crash-loop start, cleared by `core.resume_all`.
     safe_mode: bool,
-    /// The terminals waiting to be resumed (`ipc::resumer`): the `core` banner's `resuming`, and `pending`.
-    resuming: Vec<TerminalId>,
+    /// The sessions that are not there yet (`ipc::resumer`), for the `core` banner; `resuming` is `pending` too.
+    waiting: Waiting,
     /// The lists being built ([`Hub::reply_list`]).
     lists: Vec<Weak<Watch>>,
 }
@@ -466,12 +466,12 @@ impl Hub {
     /// Queues the snapshot reply built for the current `seq` and live state and registers the client for events,
     /// atomically: every event it receives afterwards has a greater `seq`. A client may subscribe again (a fresh
     /// snapshot).
-    pub(crate) fn subscribe(&self, id: ClientId, reply: impl FnOnce(u64, Live, &[TerminalId]) -> Option<Arc<[u8]>>) {
+    pub(crate) fn subscribe(&self, id: ClientId, reply: impl FnOnce(u64, Live, &Waiting) -> Option<Arc<[u8]>>) {
         let mut reg = self.lock();
         if !reg.clients.contains_key(&id) {
             return;
         }
-        let frame = reply(reg.seq, reg.live(), &reg.resuming);
+        let frame = reply(reg.seq, reg.live(), &reg.waiting);
         if let (Some(frame), Some(entry)) = (frame, reg.clients.get_mut(&id)) {
             entry.subscribed = entry.queue.push(frame);
         }
@@ -540,18 +540,18 @@ impl Hub {
         }
     }
 
-    /// Sets the terminals waiting to be resumed: they are the pending work idle exit and `restart_if_idle` see
+    /// Sets the sessions that are not there yet; the terminals waiting to be resumed are the pending work idle exit and `restart_if_idle` see
     /// (from the resume plan on; before it, the lost records the daemon started with). Returns whether they changed.
-    pub(crate) fn set_resuming(&self, resuming: Vec<TerminalId>) -> bool {
+    pub(crate) fn set_waiting(&self, waiting: Waiting) -> bool {
         let mut reg = self.lock();
-        let pending = u32::try_from(resuming.len()).unwrap_or(u32::MAX);
+        let pending = u32::try_from(waiting.resuming.len()).unwrap_or(u32::MAX);
         if reg.gate.set_pending(pending) {
             reg.retime();
         }
-        if reg.resuming == resuming {
+        if reg.waiting == waiting {
             return false;
         }
-        reg.resuming = resuming;
+        reg.waiting = waiting;
         true
     }
 
@@ -559,7 +559,7 @@ impl Hub {
     /// it is queued; returns its `seq`.
     pub(crate) fn publish_core(&self, info: &DaemonInfo) -> u64 {
         let mut reg = self.lock();
-        let event = EventBody::Core(info.core_event(reg.live(), &reg.resuming));
+        let event = EventBody::Core(info.core_event(reg.live(), &reg.waiting));
         reg.broadcast(&event)
     }
 

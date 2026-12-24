@@ -7,6 +7,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use crate::vm::terminal_input::Span;
 use zookeepr_vt::{
     CellWidth, Rgb,
     render::{Attrs, Cell, Cursor, CursorShape, Row, Underline},
@@ -42,6 +43,77 @@ pub enum RowOp {
         underline: Option<(Underline, Ink)>,
         strike: Option<Ink>,
     },
+}
+
+/// Faint (SGR 2) text opacity (Herdr's).
+pub const FAINT_ALPHA: f32 = 0.6;
+
+/// The least contrast (WCAG) at which text counts as seen. Our darkest text, faint `#6b6b6b` on `#000`, has a little
+/// more; our black, `#1e1e1e`, has 1.3.
+const SEEN_CONTRAST: f32 = 2.0;
+
+/// What is painted over a frame's cell backgrounds and under or in place of their text. The painter paints from it and
+/// [`Over::seen`] reads through it, so nothing covers a cell in one of them alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Over {
+    /// The selected cells, and the matches of the find line; both in `fill`.
+    pub selection: Vec<Span>,
+    pub marks: Vec<Span>,
+    pub fill: Rgb,
+    /// The cursor and its colour.
+    pub cursor: Option<(CursorBox, Rgb)>,
+}
+
+impl Over {
+    /// The cells with a fill between their background and their text.
+    pub fn filled(&self) -> impl Iterator<Item = &Span> {
+        self.selection.iter().chain(&self.marks)
+    }
+
+    /// The text of cell `c`, in column `x` of viewport row `y`, as a reader sees it in a frame with `background`: empty
+    /// when it is blank, concealed, or drawn in a colour that cannot be told from what is behind it.
+    pub fn seen<'c>(&self, c: &'c Cell, x: usize, y: usize, background: Rgb) -> &'c str {
+        let block = self.cursor.filter(|(cur, _)| {
+            cur.style == CursorStyle::Block && cur.y == y && (cur.x..cur.x + cur.cells).contains(&x)
+        });
+        let plain = |rgb| Ink { rgb, faint: false };
+        let (behind, ink) = if let Some((_, color)) = block {
+            // A block cursor shows the character under it in the background colour.
+            (color, plain(background))
+        } else if self.filled().any(|s| s.row == y && (s.from..s.to).contains(&x)) {
+            (self.fill, ink(c))
+        } else {
+            (c.bg.unwrap_or(background), ink(c))
+        };
+        if readable(ink, behind) { &c.text } else { "" }
+    }
+}
+
+/// Whether text in `ink` can be told from `behind` it.
+fn readable(ink: Ink, behind: Rgb) -> bool {
+    let alpha = if ink.faint { FAINT_ALPHA } else { 1.0 };
+    let drawn = |ink: u8, behind: u8| f32::from(behind) + (f32::from(ink) - f32::from(behind)) * alpha;
+    let text = luminance([
+        drawn(ink.rgb.r, behind.r),
+        drawn(ink.rgb.g, behind.g),
+        drawn(ink.rgb.b, behind.b),
+    ]);
+    let behind = luminance([behind.r, behind.g, behind.b].map(f32::from));
+    let contrast = (text.max(behind) + 0.05) / (text.min(behind) + 0.05);
+    contrast >= SEEN_CONTRAST
+}
+
+/// WCAG relative luminance of sRGB channels in 0..=255.
+fn luminance(rgb: [f32; 3]) -> f32 {
+    let [r, g, b] = rgb.map(|c| {
+        let c = c / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
 /// A cell's text colour.
@@ -265,4 +337,104 @@ pub fn scroll_thumb(sb: Scrollback, track: f32, min: f32) -> Option<(f32, f32)> 
     let travel = track - thumb;
     let top = sb.offset as f32 / (sb.total - sb.len) as f32 * travel;
     Some((top, thumb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn over(selection: Vec<Span>, marks: Vec<Span>, cursor: Option<(CursorBox, Rgb)>) -> Over {
+        Over {
+            selection,
+            marks,
+            fill: Rgb::hex(0x3a3a3a),
+            cursor,
+        }
+    }
+
+    #[test]
+    fn a_fill_and_a_block_cursor_are_behind_the_text() {
+        let cell = |fg| Cell {
+            text: "x".into(),
+            width: CellWidth::Narrow,
+            fg: Rgb::hex(fg),
+            bg: Some(Rgb::hex(0xffffff)),
+            attrs: Attrs::default(),
+            underline: Underline::None,
+            underline_color: None,
+        };
+        let black = Rgb::hex(0);
+        // Dark text on white, which the fill takes away, and white on white, which it shows.
+        let span = || vec![Span { row: 1, from: 2, to: 4 }];
+        for over in [over(span(), vec![], None), over(vec![], span(), None)] {
+            for (x, y, under) in [(1, 1, false), (2, 1, true), (3, 1, true), (4, 1, false), (2, 0, false)] {
+                assert_eq!(over.seen(&cell(0x3a3a3a), x, y, black).is_empty(), under, "{x} {y}");
+                assert_eq!(over.seen(&cell(0xffffff), x, y, black).is_empty(), !under, "{x} {y}");
+            }
+        }
+        // The cursor is over the fill, and here two cells wide: on the last filled one and the next.
+        let cursor = |style, color| {
+            let at = CursorBox {
+                x: 3,
+                y: 1,
+                cells: 2,
+                style,
+            };
+            over(span(), vec![], Some((at, Rgb::hex(color))))
+        };
+        for (x, y, under) in [(1, 1, false), (3, 1, true), (4, 1, true), (5, 1, false), (4, 0, false)] {
+            let seen = cursor(CursorStyle::Block, 0).seen(&cell(0), x, y, black).to_owned();
+            assert_eq!(seen.is_empty(), under, "{x} {y}");
+        }
+        assert_eq!(cursor(CursorStyle::Block, 0xd0d0d0).seen(&cell(0), 3, 1, black), "x");
+        for style in [CursorStyle::Bar, CursorStyle::Underline, CursorStyle::Hollow] {
+            assert_eq!(cursor(style, 0).seen(&cell(0xffffff), 3, 1, black), "x", "{style:?}");
+        }
+    }
+
+    #[test]
+    fn text_is_seen_by_its_painted_contrast() {
+        let is_seen = |fg, bg: Option<u32>, background, attrs| {
+            let cell = Cell {
+                text: "x".into(),
+                width: CellWidth::Narrow,
+                fg: Rgb::hex(fg),
+                bg: bg.map(Rgb::hex),
+                attrs,
+                underline: Underline::None,
+                underline_color: None,
+            };
+            over(vec![], vec![], None).seen(&cell, 0, 0, Rgb::hex(background)) == "x"
+        };
+        let (plain, faint) = (Attrs::default(), Attrs::FAINT);
+        for (fg, bg, background, attrs, want) in [
+            (0xd0d0d0, None, 0x000000, plain, true),
+            (0x6b6b6b, None, 0x000000, plain, true),
+            (0x6b6b6b, None, 0x000000, faint, true),
+            (0x606060, None, 0x000000, faint, false),
+            (0x606060, None, 0x000000, plain, true),
+            (0x1e1e1e, None, 0x000000, plain, false),
+            // Full blue is dim but read; a dark one is not, although it is as far from black as a grey that is.
+            (0x0000ff, None, 0x000000, plain, true),
+            (0x000064, None, 0x000000, plain, false),
+            (0x00ff00, None, 0xffffff, plain, false),
+            (0xff0000, None, 0xffffff, plain, true),
+            // The cell's own background counts, else the frame's.
+            (0xd0d0d0, Some(0xd0d0d0), 0x000000, plain, false),
+            (0xd0d0d0, None, 0xd0d0d0, plain, false),
+            (0x000000, Some(0xd0d0d0), 0x000000, plain, true),
+            (0x000000, None, 0xd0d0d0, plain, true),
+        ] {
+            assert_eq!(
+                is_seen(fg, bg, background, attrs),
+                want,
+                "{fg:06x} on {bg:?} {background:06x} {attrs:?}"
+            );
+        }
+        // The values of WCAG 2.1: white, black, and mid grey.
+        assert_eq!((luminance([255.0; 3]), luminance([0.0; 3])), (1.0, 0.0));
+        assert!((luminance([119.0; 3]) - 0.1845).abs() < 0.0005);
+        assert!((luminance([255.0, 0.0, 0.0]) - 0.2126).abs() < 0.0005);
+        assert!((luminance([5.0; 3]) - 5.0 / 255.0 / 12.92).abs() < 1e-6);
+    }
 }

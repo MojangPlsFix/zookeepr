@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -25,7 +25,7 @@ use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::Key;
 use super::session::{Session, Sink, VtEvent};
-use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
+use super::spawn::{self, Lookup, Os, Program};
 use super::{Facts, Host, Records, Watch};
 use crate::agent::harness::{Harness, captures_session};
 use crate::core::dispatch::TerminalUpdate;
@@ -128,6 +128,8 @@ struct Info {
     state: Option<TermState>,
     /// `terminal.close` removed it: its end publishes nothing.
     removed: bool,
+    /// Its program is being ended to come back later ([`Terminals::suspend`]): what it still reports changes nothing.
+    suspended: bool,
     /// When the session asked for its coalesced reports to be flushed.
     flush: Option<Instant>,
     /// The agent status (M3.A1), mirrored in the record.
@@ -138,6 +140,8 @@ struct Info {
     last_active_ms: u64,
     /// A shell tab's hand-typed agent as its record holds it (D41).
     typed: Option<TypedAgent>,
+    /// How many sessions its record has named so far ([`records::record`] tells it).
+    sessions: u32,
     /// The prompt returned since the latest root report ([`report::returned`]).
     prompt_back: bool,
 }
@@ -320,33 +324,17 @@ impl Terminals {
                 cwd.display()
             )));
         }
-        let passwd = passwd_shell();
-        let shell = ShellFacts {
-            os: Os::HOST,
-            configured: settings::configured_shell(settings),
-            passwd_shell: passwd.as_deref(),
-        };
-        let login_path = self.facts.probe.as_deref().and_then(|probe| probe.login_path());
-        let base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), login_path.map(OsStr::new));
-        let mut env = spawn::env(
-            base,
-            &EnvFacts {
-                os: Os::HOST,
-                terminal: &id,
-                env: &self.facts.env,
-                socket: &self.facts.socket,
-                bin_dir: &self.facts.bin_dir,
-            },
-        );
-        let shell_dir = if settings.shell_integration {
-            self.scripts()
-        } else {
-            None
-        };
-        let plain_env = matches!(&origin, Origin::Resume { run, .. } if run.inside.is_some()).then(|| env.clone());
-        let mut launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
-            .map_err(|err| spawn_failed(err.to_string()))?;
-        let integrated = shell_dir.is_some();
+        let inside = matches!(&origin, Origin::Resume { run, .. } if run.inside.is_some());
+        let mut launched = self.launch(program, &id, settings)?;
+        if !inside {
+            launched.plain_env = None;
+        }
+        let typed::Launched {
+            mut launch,
+            plain_env,
+            mut env,
+            integrated,
+        } = launched;
         let shell = typed::Shell {
             launch: &mut launch,
             plain_env,
@@ -363,6 +351,7 @@ impl Terminals {
         if let Some(first) = launch.argv.first_mut() {
             *first = resolved.into_os_string();
         }
+        let sessions = u32::from(agent.as_ref().is_some_and(records::holds_session) || typed.typed.is_some());
         // An agent is named by its harness, never by the login shell that wraps it.
         let program = match &agent {
             Some(_) => typed.harness.clone().unwrap_or_default(),
@@ -424,8 +413,13 @@ impl Terminals {
                 if self.is_live(&id) {
                     return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
                 }
+                let runs = match agent {
+                    Some(_) => Runs::Agent,
+                    None if typed.inside => Runs::Inside,
+                    None => Runs::Shell,
+                };
                 self.records.update(&id, &mut |stored| {
-                    taken = Taken::take(stored, &rec, &launched, (cols, rows), agent.is_some(), now);
+                    taken = Taken::take(stored, &rec, &launched, (cols, rows), runs, now);
                 })?;
                 let Some(taken) = &taken else {
                     return Err(ErrorBody::new(
@@ -456,11 +450,13 @@ impl Terminals {
             exit: None,
             state: None,
             removed: false,
+            suspended: false,
             flush: None,
             status,
             marks,
             last_active_ms: self.host.wall_ms(),
             typed: typed.typed,
+            sessions,
             prompt_back: false,
         }));
         let key = {
@@ -706,7 +702,7 @@ fn flush_due(entry: &Entry, now: Option<Instant>) {
 /// The wire records: live, dormant, and their `upsert` event.
 #[path = "registry_resume.rs"]
 mod resume;
-use resume::Taken;
+use resume::{Runs, Taken};
 
 /// Seen results and the "unread" mark (D39).
 #[path = "registry_marks.rs"]

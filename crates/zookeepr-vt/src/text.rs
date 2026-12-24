@@ -284,6 +284,14 @@ fn blank_ref() -> GhosttyGridRef {
     }
 }
 
+pub(crate) fn blank_selection() -> GhosttySelection {
+    GhosttySelection {
+        start: blank_ref(),
+        end: blank_ref(),
+        rectangle: false,
+    }
+}
+
 fn space_tag(space: Space) -> GhosttyPointTag {
     match space {
         Space::Active => GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE,
@@ -293,7 +301,7 @@ fn space_tag(space: Space) -> GhosttyPointTag {
 }
 
 /// The outcome of a libghostty call that may have "nothing there" as a normal answer.
-fn optional(op: &'static str, code: GhosttyResult) -> Result<bool, Error> {
+pub(crate) fn optional(op: &'static str, code: GhosttyResult) -> Result<bool, Error> {
     if code == GhosttyResult_GHOSTTY_NO_VALUE {
         return Ok(false);
     }
@@ -345,7 +353,7 @@ impl Terminal {
         f.format()
     }
 
-    fn grid_ref(&self, pos: Pos) -> Result<GhosttyGridRef, Error> {
+    pub(crate) fn grid_ref(&self, pos: Pos) -> Result<GhosttyGridRef, Error> {
         let point = GhosttyPoint {
             tag: space_tag(pos.space),
             value: GhosttyPointValue {
@@ -361,7 +369,7 @@ impl Terminal {
     }
 
     /// `(x, y)` of `grid` in screen rows. The ref must be current (no terminal mutation since it was made).
-    fn screen_pos(&self, grid: &GhosttyGridRef) -> Result<(u16, u32), Error> {
+    pub(crate) fn screen_pos(&self, grid: &GhosttyGridRef) -> Result<(u16, u32), Error> {
         let mut out = GhosttyPointCoordinate { x: 0, y: 0 };
         // SAFETY: the terminal is live, `grid` came from it and `out` is a valid out pointer.
         check("ghostty_terminal_point_from_grid_ref", unsafe {
@@ -389,11 +397,7 @@ impl Terminal {
             boundary_codepoints: ptr::null(),
             boundary_codepoints_len: 0,
         };
-        let mut sel = GhosttySelection {
-            start: blank_ref(),
-            end: blank_ref(),
-            rectangle: false,
-        };
+        let mut sel = blank_selection();
         // SAFETY: the terminal is live; `options` is sized and holds current refs, with NULL/0 for the default
         // boundary set; `sel` is a valid out pointer.
         let rc = unsafe { ghostty_terminal_select_word_between(self.raw_terminal(), &options, &mut sel) };
@@ -409,11 +413,7 @@ impl Terminal {
             whitespace_len: 0,
             semantic_prompt_boundary: true,
         };
-        let mut sel = GhosttySelection {
-            start: blank_ref(),
-            end: blank_ref(),
-            rectangle: false,
-        };
+        let mut sel = blank_selection();
         // SAFETY: the terminal is live; `options` is sized and holds a current ref, with NULL/0 for default
         // whitespace; `sel` is a valid out pointer.
         let rc = unsafe { ghostty_terminal_select_line(self.raw_terminal(), &options, &mut sel) };
@@ -468,11 +468,7 @@ impl Terminal {
 
     /// Selects everything: scrollback and screen. `false` (selection untouched) when there is no content.
     pub fn select_all(&mut self) -> Result<bool, Error> {
-        let mut sel = GhosttySelection {
-            start: blank_ref(),
-            end: blank_ref(),
-            rectangle: false,
-        };
+        let mut sel = blank_selection();
         // SAFETY: the terminal is live and `sel` is a valid out pointer.
         let rc = unsafe { ghostty_terminal_select_all(self.raw_terminal(), &mut sel) };
         if !optional("ghostty_terminal_select_all", rc)? {
@@ -500,11 +496,7 @@ impl Terminal {
     }
 
     fn raw_selection(&self) -> Result<Option<GhosttySelection>, Error> {
-        let mut sel = GhosttySelection {
-            start: blank_ref(),
-            end: blank_ref(),
-            rectangle: false,
-        };
+        let mut sel = blank_selection();
         // SAFETY: the terminal is live; DATA_SELECTION writes a GhosttySelection.
         let rc = unsafe {
             ghostty_terminal_get(
@@ -565,6 +557,7 @@ impl Terminal {
                 GhosttyTerminalScrollViewportValue { delta_prompt },
             ),
         };
+        self.changed();
         // SAFETY: the terminal is live; the union field set matches `tag`.
         check("ghostty_terminal_scroll_viewport", unsafe {
             ghostty_terminal_scroll_viewport(self.raw_terminal(), GhosttyTerminalScrollViewport { tag, value })

@@ -262,7 +262,7 @@ impl RootView {
             // The root may be gone; it saved everything when the app quit.
             let _ = this.update(cx, |this, cx| {
                 this.save_task = None;
-                this.save(cx);
+                this.save_due(this.now_ms(cx), cx);
             });
         }));
     }

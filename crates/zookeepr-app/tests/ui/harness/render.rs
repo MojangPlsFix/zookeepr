@@ -11,7 +11,8 @@ use std::{
 
 use gpui::{
     AnyWindowHandle, App, Bounds, DevicePixels, Entity, Font, FontId, Global, HeadlessAppContext, HeadlessAtlas,
-    PlatformAtlas, PlatformHeadlessRenderer, Render, ScaledPixels, Scene, Size, SpriteAnimationId, Window, px, size,
+    PlatformAtlas, PlatformHeadlessRenderer, Render, RenderGlyphParams, ScaledPixels, Scene, Size, SpriteAnimationId,
+    Window, px, size,
 };
 use image::RgbaImage;
 use zookeepr_app::ui::test_ids::{UiIconRecord, UiIdRecord, UiIds};
@@ -163,6 +164,27 @@ struct Kit {
     atlas: Arc<HeadlessAtlas>,
     /// Every descriptor the text system resolved to each font id, in any context.
     fonts: Mutex<HashMap<FontId, Vec<Font>>>,
+    /// The raster bounds and the raster of every glyph drawn in any context: the text system hints and rasterises a
+    /// glyph for either, and a fresh context, whose own caches are empty, asks for each one again.
+    glyph_bounds: Glyphs<Bounds<DevicePixels>>,
+    glyph_rasters: Glyphs<(Size<DevicePixels>, Vec<u8>)>,
+}
+
+/// What a text system worked out per glyph.
+type Glyphs<T> = Mutex<HashMap<RenderGlyphParams, T>>;
+
+/// The entry of `params`, `make` the first time.
+fn once<T: Clone>(
+    glyphs: &Glyphs<T>,
+    params: &RenderGlyphParams,
+    make: impl FnOnce() -> gpui::Result<T>,
+) -> gpui::Result<T> {
+    if let Some(made) = lock(glyphs).get(params) {
+        return Ok(made.clone());
+    }
+    let made = make()?;
+    lock(glyphs).insert(params.clone(), made.clone());
+    Ok(made)
 }
 
 /// Kits no context holds.
@@ -194,6 +216,8 @@ impl Lease {
                 renderers: Arc::default(),
                 atlas: Arc::default(),
                 fonts: Mutex::default(),
+                glyph_bounds: Mutex::default(),
+                glyph_rasters: Mutex::default(),
             }
         });
         // The context taking it installs its own sink.
@@ -208,6 +232,22 @@ impl Lease {
     /// Every descriptor the kit's text system resolved to each font id (the `text` method's recorder logs them).
     pub fn fonts(&self) -> MutexGuard<'_, HashMap<FontId, Vec<Font>>> {
         lock(&self.kit().fonts)
+    }
+
+    /// The raster bounds of a glyph, measured once per kit.
+    pub fn glyph_bounds(&self, params: &RenderGlyphParams) -> gpui::Result<Bounds<DevicePixels>> {
+        let kit = self.kit();
+        once(&kit.glyph_bounds, params, || kit.text.glyph_raster_bounds(params))
+    }
+
+    /// A glyph's raster over its own [`Lease::glyph_bounds`], made once per kit.
+    pub fn glyph_raster(
+        &self,
+        params: &RenderGlyphParams,
+        bounds: Bounds<DevicePixels>,
+    ) -> gpui::Result<(Size<DevicePixels>, Vec<u8>)> {
+        let kit = self.kit();
+        once(&kit.glyph_rasters, params, || kit.text.rasterize_glyph(params, bounds))
     }
 
     /// The family a descriptor resolves to: `.SystemUIFont` is [`EMBEDDED_UI_FONT`] in a kit without system
@@ -575,6 +615,14 @@ impl Driver {
         let (records, icons, _) = self.draw(false);
         self.cx.run_until_parked();
         self.shot(records, icons, None, String::new())
+    }
+
+    /// Where the pointer goes for `id`: its centre in a frame drawn now. Nothing runs after that frame, so what a real
+    /// core sends meanwhile cannot move `id` before the pointer gets there.
+    pub(super) fn aim(&mut self, id: &str) -> (f32, f32) {
+        self.cx.run_until_parked();
+        let (records, icons, _) = self.draw(false);
+        self.shot(records, icons, None, String::new()).bounds_of(id).center()
     }
 
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).

@@ -24,7 +24,7 @@ fn ac_panel_11_no_match_counter_and_the_header_keeps_the_total() {
         "text",
         || {
             let mut app = c3_app(Backend::NoGpu, "ac-panel-11");
-            app.driver.keys("ctrl-shift-f").type_text("log");
+            app.driver.keys("ctrl-shift-s").type_text("log");
             let (query, count, rows) = app.root.read_with(&app.driver.cx, |root, cx| {
                 let tree = root.projects().read(cx).tree();
                 (tree.query().to_owned(), tree.count(), tree.rows().len())

@@ -21,7 +21,7 @@ use crate::ui::projects::{EMPTY_ACTION, EMPTY_LINE};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::window::dev_mark;
-use crate::ui::{fonts, panel, panel_search, tabs, theme, titlebar};
+use crate::ui::{fonts, panel, panel_search, press, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
 use crate::vm::env_chooser;
@@ -441,11 +441,13 @@ impl RootView {
         let root = div()
             .id("window.root")
             .track_focus(&self.focus)
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
-            .bg(theme::BG);
+            .bg(theme::BG)
+            .child(press::watch());
         if !self.snapshot {
             return ui_id(root, "window.root").into_any_element();
         }
@@ -585,6 +587,7 @@ impl RootView {
             .flex_col()
             .child(s.tabs.clone())
             .child(term);
+        let closing_over = closing.is_some();
         row = row.child(work).children(closing);
         if self.panel_shown() {
             row = row.child(panel::resize_handle(
@@ -596,7 +599,19 @@ impl RootView {
             row = row.child(usage.clone());
         }
         row = row.children(self.update_card().cloned());
-        row = row.children(Leaving::drawn(&mut self.leaving, cx));
+        // Everything that can be over the terminal while the pointer still reaches it: a link there tells its address. What
+        // follows covers the window and takes the pointer.
+        let leaving = Leaving::drawn(&mut self.leaving, cx);
+        let floated = frozen
+            || closing_over
+            || !leaving.is_empty()
+            || self.zoom_pill.is_some()
+            || self.usage_popover().is_some()
+            || self.update_card().is_some();
+        if let Some(view) = s.active.as_deref().and_then(|id| s.mirrors.view(id)) {
+            view.update(cx, |view, _| view.set_floated(floated));
+        }
+        row = row.children(leaving);
         if let Some(skills) = &self.skills {
             row = row.child(skills.clone());
         }

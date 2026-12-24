@@ -97,6 +97,7 @@ impl Terminals {
             exit: None,
             state: None,
             removed: false,
+            suspended: false,
             flush: None,
             status: rec.status.clone(),
             marks: Marks {
@@ -106,6 +107,7 @@ impl Terminals {
             },
             last_active_ms: self.host.wall_ms(),
             typed: rec.typed_agent.clone(),
+            sessions: u32::from(rec.typed_agent.is_some() || super::records::holds_session(&rec.kind)),
             prompt_back: false,
         }));
         let key = {

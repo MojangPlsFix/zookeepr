@@ -222,7 +222,7 @@ Production-mirror measurements (repaint size/time of a 10k-line history and an a
 - [x] **M2.P7** Project add/remove, git (S) ⟵ G2: environment from flag, UNC path (GUI selection only), caller's `ZOOKEEPR_ENV` or the selection; remove forgets the project and deletes nothing on disk. [pw §7]
 
 ### UI
-- [x] **M2.U4** Panel search and Go to project (M) ⟵ U1, P8: filter projects, groups and worktrees by name, alias or branch; `Ctrl+Shift+F` focuses search; palette Go to project navigates across environments. [D30b]
+- [x] **M2.U4** Panel search and Go to project (M) ⟵ U1, P8: filter projects, groups and worktrees by name, alias or branch; `Ctrl+Shift+S` focuses search; palette Go to project navigates across environments. [D30b]
 - [x] **M2.U1** PROJECTS tree (M) ⟵ D1, M1.U22: `uniform_list` project/worktree rows with branch, `*`, `↑↓`; collapse; distinguish selection, cursor and hover without left bars or tinted blocks; ↑/↓/←/→/Enter/Esc keyboard nav; `Delete` → remove confirmation; reorder actions persisted in `workspace.json`; `worktree.next/prev` (`Ctrl+Shift+]`/`[`), `sidebar.focus` (`Ctrl+Shift+E`). [ul, us, D26, D27, RS-F19]
 - [x] **M2.U2** Palette modes (M) ⟵ M1.U19: jump (env › project › worktree › tab; tab search across environments is Go to session, M3.U11), prompts (new worktree name/base, add project path with completion via `fs.complete`, rename tab), new-tab chooser. [ul, us]
 - [x] **M2.U3** Flows (M) ⟵ U1, U2, P1, P6: add project from palette, new worktree (`Ctrl+Shift+N`) with source chooser and reuse of existing checkout (a created worktree opens one focused shell tab; no program or prompt step, user 2026-12-14; mockup `f3-new-worktree-agent` superseded), remove worktree/project; palette and modals dim background with a black scrim; "Open in Explorer" via `wslpath -w`. [ul, pw, D27, D33a]
@@ -501,7 +501,7 @@ records what passes and any remaining blockers; a shipping macOS build or a new 
 ## Deferred past v1
 
 Per DECISIONS "Deferred past v1"; none of these is v1 work, and each needs its own decision to return:
-terminal scrollback search · plain-URL detection and link opening (OSC 8 is parsed, no click action) · debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
+debug overlay · bare-repository worktree layouts · navigation history (`nav.back`) · cross-environment usage substitution · saved screens on disk · harness hook fallbacks · a generic `exec` RPC (the runner stays daemon-internal, M1.D10) · holder processes and live daemon handover · `.worktreeinclude` copying ignored files · `ZOOKEEPR_PORT` port blocks (D34).
 
 ### Alpha 3: findings from using the alpha
 
@@ -593,7 +593,7 @@ criteria and mockup with it.
 - [x] **One search on top, the filter at its list** (user; amends D26, D30b). The row on top of the panel, the rail's
   magnifier (on top of the rail, only while the panel is hidden) and `Ctrl+Shift+O` open one search over the open tabs,
   projects and worktrees of all environments; "Go to project" and "Go to session" are gone as separate modes. The
-  project filter is a line under the Projects header, opened from its glyph or with `Ctrl+Shift+F`.
+  project filter is a line under the Projects header, opened from its glyph or with `Ctrl+Shift+S`.
 - [x] **Update notice** (proposed after the user's question; amends D55, D50's network rule and `docs/security.md`, which
   says "no update check"). The app asks GitHub for the latest release at its start and once a day, sends nothing about
   the user, and stays silent when that fails. A newer version shows once as a notification and stays visible in the app
@@ -623,7 +623,7 @@ criteria and mockup with it.
 
 ### Alpha 4: update agents before their sessions come back
 
-- [ ] **Ask before the restore** (user; amends D41). After a restart of the PC no agent runs, which is the safe moment to
+- [x] **Ask before the restore** (user; amends D41). After a restart of the PC no agent runs, which is the safe moment to
   update. When lost agent sessions are about to resume and a stored check says their harness has a newer version, the
   app asks once per start: **Update and resume** or **Resume without updating**, with the harnesses, versions and
   environments. Then the sessions come back as today.
@@ -634,10 +634,10 @@ criteria and mockup with it.
   - No app attached: nothing to ask, resume without updating. A core that dies while asking or updating asks again or
     resumes, and never loses or doubles a session.
   - A setting: ask (default), always update, never.
-- [ ] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
+- [x] **Update with sessions open.** For a harness whose agents are all idle or done, offer to end them, update and resume
   them in the same tabs. A working or blocked agent is never interrupted; the update waits for it.
 
-- [ ] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
+- [x] **The tray menu tells what is going on** (user, 2026-12-22; amends D12, AC-TRAY-02 and AC-TRAY-20). Today it holds only
   Open, Quit and Quit and stop all. Top to bottom:
   - agents that need the user, at most three, longest waiting first, then `+N more`: name, project and worktree; a click
     opens that tab, as a toast does. Below them one line such as `3 working · 1 done`; nothing when no agent runs;
@@ -649,34 +649,35 @@ criteria and mockup with it.
     environment count, as the rail's badges do. Built when it opens or its content changes, never by a timer; names follow
     the rule for hidden characters.
 
-- [ ] **Small findings of the last alpha 3 reviews**, none of them met in ordinary use: a core that refuses a confirmed
+- [x] **Small findings of the last alpha 3 reviews**, none of them met in ordinary use: a core that refuses a confirmed
   `Restart core` leaves its environment "starting" until the link ends; a native core of another protocol keeps the setup
   question from every other environment; an updater that removes its agent and fails is still offered until the last
   queued one ends; a user-wide `ZOOKEEPR_HOME` keeps the installed app from repairing its notification icon; the last
   lines of an updater can show stdout before stderr.
-- [ ] **Performance review leftovers** (agent, 2026-12-23; Fable's review of alpha 3).
+- [x] **Performance review leftovers** (agent, 2026-12-23; Fable's review of alpha 3).
   - Four or more terminals flooding at once delay the echo of the others (8 floods: p95 17 ms): all output of a holder
     shares one lock, one queue and one condvar (`ipc/holder/serve.rs`).
   - `workspace.json` is rewritten every 400 ms while statuses change; volatile status does not belong in it.
-  - Windows: a parent killed between starting a child suspended and resuming it leaves the child suspended for ever, with
-    its exe locked (seen twice with `core connect`; `win_job::spawn`, and by reading the core's `tree_windows.rs` and
-    `pty/windows.rs`). Attaching as its debugger closes the window but may look like malware to an antivirus, so it was
-    not taken; a start inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) needs std's unstable API.
+  - Windows: a parent killed between starting a child suspended and resuming it left the child suspended for ever, with
+    its exe locked (seen twice with `core connect`). Only the app can still leave one (what the core and the holder start is
+    born in their own job); closing that needs a `CreateProcessW` of its own with `PROC_THREAD_ATTRIBUTE_JOB_LIST`, about
+    150 lines, or std's unstable API. Left as it is: DECISIONS, "Leftovers of the alpha 3 reviews in the core".
   - A save of `ui.json` also writes the snapshots that could have waited up to 60 s (`ui/root/snapshots.rs`).
-- [ ] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
+- [x] **Libraries** (user asked, 2026-12-23: newer versions, unused ones). Checked for alpha 3: every direct dependency is
   used, the compatible updates are in, the rest of the duplicates come through GPUI.
-  - `rustls` stays at 0.23.46 and `ureq`, which asks for a newer one, at 3.5.0: from 0.23.48 its ring provider is deprecated for lacking post-quantum key exchange. Move to
-    aws-lc-rs (amends D51) after checking the musl build, the Windows build and the binary size.
-  - ConPTY 1.24 → 1.25 (stable 2026-12-22): it carries every Windows terminal, so it needs the native suites and a DEV
-    version of its own.
+  - `rustls` 0.23.46 → 0.23.49 and `ureq` 3.5.0 → 3.6.0 on aws-lc-rs instead of ring (amends D51).
+  - ConPTY 1.24 → 1.25.261221001 (amends D20): the native suites pass; a DEV version of its own is still to be tried by hand.
   - `blocking` with smol-rs/blocking#84 has no release yet; the vendored copy stays (PATCHES.md).
+
+Both moved here on 2026-12-23 (user):
+
+- [x] **Ctrl+click opens a link.** The pointer over an address underlines it, Ctrl+click opens it in the browser: OSC 8 links and
+  plain URLs, also across wrapped rows, `http` and `https` only. An OSC 8 link whose text is not its address tells the address first.
+- [x] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
+  (libghostty-vt's search), opened with `Ctrl+Shift+F`.
 
 ### Later, after alpha 4 (user, 2026-12-22)
 
-- [ ] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
-  plain URLs, also across wrapped rows, `http` and `https` only. Moves "plain-URL detection" out of "Deferred past v1".
-- [ ] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
-  (libghostty-vt's search, in the bindings but not wrapped yet). Its key is chosen with the search on top.
 - [ ] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
   built-in ones and to the palette, for example lazygit or an agent zookeepr does not know. App only: `terminal.new` takes
   an `argv` already. It adds no harness and no resume command (D4); a program that reports OSC 7501 gets a status.

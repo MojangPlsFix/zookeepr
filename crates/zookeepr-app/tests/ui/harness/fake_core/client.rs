@@ -91,18 +91,26 @@ fn wait_for<T>(inbox: &Inbox, log: &Path, what: &str, mut pick: impl FnMut(&Daem
                         return found;
                     }
                 }
-                Item::Ended(why) => panic!("FakeCore link ended waiting for {what}: {why}"),
+                Item::Ended(why) => panic!(
+                    "FakeCore link ended waiting for {what} after {:?}: {why}; core log tail:\n{}",
+                    start.elapsed(),
+                    tail(log)
+                ),
                 Item::Stream { .. } | Item::BadEvent { .. } | Item::NoWelcome | Item::Build(_) => {}
             }
         }
         if start.elapsed() >= PATIENCE {
-            let log = std::fs::read_to_string(log).unwrap_or_default();
-            let lines: Vec<&str> = log.lines().collect();
-            let tail = lines[lines.len().saturating_sub(20)..].join("\n");
-            panic!("FakeCore: timed out waiting for {what}; core log tail:\n{tail}");
+            panic!("FakeCore: timed out waiting for {what}; core log tail:\n{}", tail(log));
         }
         std::thread::sleep(POLL);
     }
+}
+
+/// The last lines of the core's log.
+fn tail(log: &Path) -> String {
+    let log = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = log.lines().collect();
+    lines[lines.len().saturating_sub(20)..].join("\n")
 }
 
 /// Once this process is gone (however it ends), stops the core `launch` started, its terminals and PTY holders

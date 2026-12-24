@@ -1,11 +1,12 @@
 //! The CLI side of the management envelope (D11, D43, PLAN §Command table): `zookeepr core status`, `core stop`
 //! and `core restart [--if-idle]`. None of them autostarts a daemon, except `core stop` while terminals run in a PTY
-//! holder whose core is gone (a core adopts and stops them); `core restart` starts the CLI's own build once the old
-//! daemon has exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error,
-//! 3 transport error. A socket the caller may not reach is `sandbox_denied` (D43), never "no core".
+//! holder whose core is gone (a core adopts and stops them); with no core and no holder it stops what the next core
+//! would bring back on the records themselves. `core restart` starts the CLI's own build once the old daemon has
+//! exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error, 3 transport error. A socket the caller may not reach is `sandbox_denied` (D43), never "no core".
 
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -17,12 +18,17 @@ use zookeepr_proto::layout::{Env, Layout};
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
 
+use super::daemon::workspace_json;
 use super::holder;
 use super::launch::policy::EXIT_TRANSPORT;
 use super::launch::{self, Caller, LaunchError, decide};
 use super::platform::Stream;
 use super::server::CoreLock;
+use crate::core::dispatch::StopKind;
 use crate::core::info::VERSION;
+use crate::core::lifecycle::final_state;
+use crate::model::{Service, random_ids};
+use crate::store::{self, RealFs, SystemClock};
 
 /// How long `core stop`/`core restart` wait for the old daemon to exit and the new one to answer.
 const WAIT: Duration = Duration::from_secs(15);
@@ -162,15 +168,77 @@ fn start_own_build(layout: &Layout) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+/// Whether the launcher's table (D43) says that `err`, of a connection no core took, is the caller's sandbox.
+fn blocked(env: &Env, layout: &Layout, err: &io::Error) -> Option<LaunchError> {
+    let caller = Caller::from_socket_var(env.get("ZOOKEEPR_SOCKET"));
+    match decide(caller, err, &layout.socket.to_string_lossy()) {
+        Err(blocked @ LaunchError::SandboxDenied(_)) => Some(blocked),
+        _ => None,
+    }
+}
+
 /// The answer of `cmd` when nothing took the connection: the launcher's table (D43) first, so a blocked socket, and
 /// for a managed caller a missing or refused one, is `sandbox_denied`; else there is no core.
 fn unreachable_core(env: &Env, layout: &Layout, cmd: CoreCmd, err: &io::Error) -> i32 {
-    let caller = Caller::from_socket_var(env.get("ZOOKEEPR_SOCKET"));
-    match decide(caller, err, &layout.socket.to_string_lossy()) {
-        Err(blocked @ LaunchError::SandboxDenied(_)) => print_err(&blocked.body(), EXIT_TRANSPORT),
-        _ if cmd == CoreCmd::Status => print_ok(&json!({"running":false})),
-        _ => transport(format!("no core is running ({err})")),
+    match blocked(env, layout, err) {
+        Some(blocked) => print_err(&blocked.body(), EXIT_TRANSPORT),
+        None if cmd == CoreCmd::Status => print_ok(&json!({"running":false})),
+        None => transport(format!("no core is running ({err})")),
     }
+}
+
+/// `core stop` with no core: under the locks a starting core and its launcher hold, every terminal the next core would
+/// bring back becomes `stopped{user}`, as a core's own stop leaves it (AC-RESUME-07). A core that is starting or still
+/// ending holds one of them: this waits for it, and returns the connection to the one that serves by then.
+fn stop_idle(env: &Env, layout: &Layout) -> Option<Mgmt> {
+    // No core ever ran here: there is nothing to stop, and nothing is created.
+    if !layout.core_lock().exists() {
+        return None;
+    }
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let held = || -> io::Result<Option<_>> {
+            let Some(launch) = launch::try_lock(&layout.spawn_lock())? else {
+                return Ok(None);
+            };
+            Ok(CoreLock::try_acquire(&layout.core_lock())?.map(|core| (launch, core)))
+        };
+        match held() {
+            Ok(Some(_locks)) => {
+                if let Err(err) = stop_records(layout) {
+                    eprintln!("zookeepr core stop: the next start may bring terminals back: {err}");
+                }
+                return None;
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
+            Ok(None) => return None,
+            Err(err) => {
+                eprintln!("zookeepr core stop: the next start may bring terminals back: {err}");
+                return None;
+            }
+        }
+        if let Ok(mgmt) = Mgmt::connect(env, &layout.socket) {
+            return Some(mgmt);
+        }
+    }
+}
+
+/// The records after a stop without a core. The caller holds `core.lock`.
+fn stop_records(layout: &Layout) -> Result<(), String> {
+    let store = store::Env {
+        fs: Arc::new(RealFs),
+        clock: Arc::new(SystemClock::new()),
+        pid: std::process::id(),
+    };
+    let model = Service::open_idle(store, workspace_json(layout), random_ids()).map_err(|err| err.to_string())?;
+    let Some(mut model) = model else {
+        return Ok(());
+    };
+    let stop = StopKind::Stop { resume: false };
+    model
+        .set_terminal_states(|rec| final_state(stop, &rec.state, false))
+        .map(drop)
+        .map_err(|err| err.message)
 }
 
 /// Has the running core clear the kept errors; `None` when no core answers it.
@@ -197,6 +265,10 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
         {
             Ok(mgmt) => mgmt,
             Err(err) => return transport(format!("cannot start a core to stop the held terminals ({err})")),
+        },
+        Err(err) if cmd == CoreCmd::Stop && blocked(&env, layout, &err).is_none() => match stop_idle(&env, layout) {
+            Some(mgmt) => mgmt,
+            None => return unreachable_core(&env, layout, cmd, &err),
         },
         Err(err) => return unreachable_core(&env, layout, cmd, &err),
     };

@@ -374,7 +374,8 @@ pub(crate) fn add_work_project(env: &CoreEnv) -> String {
     let work = home.join("work");
     std::fs::create_dir_all(&work).expect("work dir");
     let work = work.to_str().expect("UTF-8").to_owned();
-    untimed(|| cli(env, &["project", "add", "--folder", &work], &[]));
+    let args = ["project", "add", "--folder", &work];
+    untimed(|| reply(&args, starts_a_core(command(env, &args, &[]))));
     work
 }
 

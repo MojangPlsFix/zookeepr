@@ -378,7 +378,7 @@ fn terminal_records_are_durable_and_tab_move_is_debounced() {
     svc.move_tab(&TermId::from_u32(3), 0).unwrap();
     // Cosmetic: not on disk yet, but flushed on clean exit.
     assert_eq!(order(&json(&tmp.state())), ["t_00000001", "t_00000002", "t_00000003"]);
-    svc.writer().flush().unwrap();
+    svc.flush().unwrap();
     assert_eq!(order(&json(&tmp.state())), ["t_00000003", "t_00000001", "t_00000002"]);
     svc.remove_terminal(&TermId::from_u32(1)).unwrap();
     let doc = json(&tmp.state());
@@ -671,7 +671,7 @@ fn metadata_is_debounced_image_icons_must_exist_and_everything_survives_reopen()
         svc.remove_group("notes", "Gone").unwrap();
         // Cosmetic: nothing is on disk before the debounced write.
         assert_eq!(fs::read(tmp.state()).unwrap(), on_disk);
-        svc.writer().flush().unwrap();
+        svc.flush().unwrap();
         let doc = json(&tmp.state());
         let p = &doc["projects"][0];
         assert_eq!(
@@ -700,7 +700,7 @@ fn metadata_is_debounced_image_icons_must_exist_and_everything_survives_reopen()
         color: Some("none"),
     };
     svc.rename_project("notes", None, clear).unwrap();
-    svc.writer().flush().unwrap();
+    svc.flush().unwrap();
     let doc = json(&tmp.state());
     assert!(doc["projects"][0].get("icon").is_none() && doc["projects"][0].get("color").is_none());
     assert_eq!(doc["projects"][0]["alias"], "Notes");

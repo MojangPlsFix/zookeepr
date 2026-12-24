@@ -7,7 +7,7 @@
 
 use serde_json::json;
 use zookeepr_testkit::app_driver::AppDriver;
-use zookeepr_testkit::{GitFixture, Must, PATIENCE, zk_journey};
+use zookeepr_testkit::{GitFixture, Must, PATIENCE, eventually, zk_journey};
 
 use crate::app_steps::{connected, shows};
 use crate::env_steps::{
@@ -221,14 +221,28 @@ zk_journey! {
             }
             app.wait(json!({"path": "$.projects", "len": 0}));
         });
-        j.step("Quit and stop all terminals: Cancel stays, Stop all terminals quits", &["AC-TRAY-03", "AC-MODAL-27"], || {
+        j.step("Quit and stop all terminals: Cancel stays, Quit keeps the core, Stop all terminals ends it", &[
+            "AC-TRAY-03", "AC-MODAL-27", "AC-MODAL-40",
+        ], || {
+            // Without a terminal it would not ask.
+            app.add_folder_project("last");
+            live_shell(&mut app);
             app.tray("quit_and_stop");
             dialog(&mut app, "Quit and stop all terminals?");
             press(&mut app, "cancel");
             app.tray("quit_and_stop");
             dialog(&mut app, "Quit and stop all terminals?");
+            app.click_shown("dialog.btn:alternate");
+            assert!(app.wait_exit(PATIENCE).is_some(), "the app quits");
+            assert_eq!(inst.daemon().core_status()["live_terminals"], 1, "the shell keeps running");
+            app.relaunch();
+            connected(&mut app);
+            app.tray("quit_and_stop");
+            dialog(&mut app, "Quit and stop all terminals?");
             app.click_shown("dialog.btn:action");
             assert!(app.wait_exit(PATIENCE).is_some(), "the app quits after Stop all terminals");
+            // The core answers the stop before it exits, and the app quits on the answer.
+            eventually("no core is left", PATIENCE, || inst.serve_processes().is_empty());
         });
     }
 }

@@ -130,6 +130,11 @@ impl RootView {
             Command::Start(env) => self.ask_to_start_env(&env, window, cx),
             Command::InstallAll => self.run_setup(Plan::All, cx),
             Command::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command)),
+            Command::Sessions { env, key, update } => {
+                if let Some(conn) = self.conn_at(&env) {
+                    conn.update_sessions(&key, update);
+                }
+            }
             Command::Update(harnesses) => {
                 for (env, harness) in harnesses {
                     if let Some(at) = self.env_at(&env)
@@ -143,7 +148,7 @@ impl RootView {
         }
     }
 
-    fn env_at(&self, id: &str) -> Option<usize> {
+    pub(super) fn env_at(&self, id: &str) -> Option<usize> {
         self.session.as_ref()?.envs.iter().position(|conn| conn.spec.id == id)
     }
 
@@ -189,6 +194,9 @@ impl RootView {
     pub(super) fn reread_versions(&mut self, env: usize, cx: &mut Context<Self>) {
         if self.skills.is_none() {
             return;
+        }
+        if self.session.as_mut().is_some_and(|s| s.envs[env].follow_agents()) {
+            self.show_versions(env, cx);
         }
         if let Some(conn) = self.session.as_mut().map(|s| &mut s.envs[env])
             && !conn.versions.asking

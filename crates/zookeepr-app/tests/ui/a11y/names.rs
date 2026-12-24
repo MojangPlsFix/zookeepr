@@ -16,11 +16,11 @@ use zookeepr_app::{
         theme::{CURATED_ICONS, SWATCHES},
     },
     vm::{
-        close::quit_stop_dialog,
         edit::Edit,
         keymap::Keymap,
         metrics::ZoomStep,
         palette::{Mode, Palette},
+        quit_stop::{Stake, dialog},
         rail::{EnvState, RailInput, RailModel},
         tabs::{Chrome, Harness, StripInput, TabInput, TabRequests},
     },
@@ -93,6 +93,11 @@ fn tab(id: &str, name: &str) -> TabInput {
     }
 }
 
+/// The dialog with the most buttons, before a core has listed its terminals.
+fn quit_stop() -> zookeepr_app::vm::close::Dialog {
+    dialog(&Stake::of([], true))
+}
+
 #[gpui::test]
 fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext) {
     let (host, cx) = cx.add_window_view(|_, cx| {
@@ -112,7 +117,7 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
             tabs: cx.new(|cx| Tabs::new(strip, Box::new(NoDaemon), cx)),
             palette: cx.new(|cx| PaletteView::new(Palette::open(Mode::Commands, items), cx)),
             modal: cx.new(edit_project),
-            dialog: cx.new(|cx| ConfirmView::new(quit_stop_dialog(), cx)),
+            dialog: cx.new(|cx| ConfirmView::new(quit_stop(), cx)),
         }
     });
     cx.simulate_accessibility_activation();
@@ -143,9 +148,10 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
     for field in ["Name", "Glyph name or codepoint", "Hex colour"] {
         assert_eq!(role(field), Some("TextInput"), "{field}");
     }
-    let d = quit_stop_dialog();
+    let d = quit_stop();
     assert_eq!(role(&d.title), Some("AlertDialog"));
     assert_eq!(role(&d.confirm), Some("Button"));
+    assert_eq!(role("Quit, keep them running"), Some("Button"));
     assert!(json_has(&tree, &d.body), "the dialog body is its description");
     let focused = tree.focus.as_ref().and_then(|key| tree.nodes[key].label.as_deref());
     assert_eq!(focused, Some("Name"), "the focused field is reported");
@@ -194,7 +200,7 @@ const POINTER_ONLY: &[Path] = &[
     Path {
         id: "panel.tree.header.filter",
         scene: "c3-main",
-        keys: ("ctrl-shift-f", "", ""),
+        keys: ("ctrl-shift-s", "", ""),
         effect: Effect::Shows("Filter projects"),
     },
     Path {

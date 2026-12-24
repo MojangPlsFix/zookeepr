@@ -242,7 +242,7 @@ pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab and the z
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 35] = [
+pub const DEFAULT_KEYS: [(&str, &[&str]); 36] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
     // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
@@ -257,13 +257,14 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 35] = [
     ("worktree.next", &["Ctrl+Shift+]"]),
     ("worktree.prev", &["Ctrl+Shift+["]),
     ("worktree.create", &["Ctrl+Shift+N"]),
-    ("panel.search", &["Ctrl+Shift+F"]),
+    ("panel.search", &["Ctrl+Shift+S"]),
     ("session.goto", &["Ctrl+Shift+O"]),
     ("sidebar.focus", &["Ctrl+Shift+E"]),
     ("agents.focus", &["Ctrl+Shift+A"]),
     ("sidebar.toggle", &["Ctrl+Shift+B"]),
     ("edit.copy", &["Ctrl+Shift+C"]),
     ("edit.paste", &["Ctrl+Shift+V", "Ctrl+V"]),
+    ("edit.find", &["Ctrl+Shift+F"]),
     // Keyboard scrolling of the visible terminal (user decision 2026-12-22).
     ("scroll.page_up", &["Ctrl+Shift+PageUp"]),
     ("scroll.page_down", &["Ctrl+Shift+PageDown"]),

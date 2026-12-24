@@ -29,11 +29,11 @@ use crate::ui::{
     test_ids::ui_id,
     theme,
 };
-use crate::vm::harness_versions::{Progress, Shown};
+use crate::vm::harness_versions::Shown;
 use crate::vm::setup::{RUNNING, Run, SET_UP_ALL, SUMMARY_MS};
 use crate::vm::skills::{
-    ABOUT, Body, COPY, Command, NONE, Page, PageKey, Row, Section, Stop, TITLE, UPDATE, UPDATE_ALL, UPDATING, WAITING,
-    status_label,
+    ABOUT, Body, CANCEL, COPY, Command, NONE, Page, PageKey, Row, Section, Stop, TITLE, UPDATE, UPDATE_ALL,
+    UPDATE_SESSIONS, status_label,
 };
 
 // `skills-page.html`: `.modal.skills` and its children.
@@ -144,6 +144,7 @@ impl SkillsView {
         self.passing = self.page.summary_passes().then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(SUMMARY_MS)).await;
+                crate::ui::press::released(cx).await;
                 // The page may be gone, and the summary with it.
                 let _ = this.update(cx, |this, cx| {
                     this.page.drop_summary();
@@ -364,12 +365,16 @@ impl SkillsView {
             .into_any_element()
         });
         let place = format!("{} in {}", row.name, section.label);
-        let label = match (shown.progress, &shown.update_to) {
-            (Some(Progress::Running), _) => Some((UPDATING, format!("{UPDATING} {place}"))),
-            (Some(Progress::Waiting), _) => Some((WAITING, format!("{WAITING} {place}"))),
-            (None, Some(to)) => Some((UPDATE, format!("{UPDATE} {place} to {to}"))),
-            (None, None) => None,
-        };
+        let label = shown.word().map(|word| {
+            let to = shown.update_to.as_deref().unwrap_or_default();
+            let name = match word {
+                CANCEL => format!("{word} the update of {place}"),
+                UPDATE_SESSIONS => format!("{word}: {place} to {to}, {} open", shown.sessions),
+                UPDATE => format!("{word} {place} to {to}"),
+                _ => format!("{word} {place}"),
+            };
+            (word, name)
+        });
         let update = label.map(|label| {
             let stop = Stop::Update {
                 env: env.clone(),

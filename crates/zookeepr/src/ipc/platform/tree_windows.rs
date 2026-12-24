@@ -24,6 +24,24 @@ use windows_sys::Win32::System::Threading::{
 
 pub struct ProcessTree(HANDLE);
 
+/// A tree's job ends with this process, whatever ends it, so nothing of it is ever left running.
+pub const OUTLIVES: bool = false;
+
+/// Not needed here ([`OUTLIVES`]).
+pub fn sys_gated(_argv: &[String]) -> Option<Vec<String>> {
+    None
+}
+
+/// See [`sys_gated`].
+pub fn sys_session_runs(_leader: (u32, u64)) -> bool {
+    false
+}
+
+/// See [`sys_gated`].
+pub fn sys_end_session(_leader: (u32, u64)) -> bool {
+    true
+}
+
 /// Starts `command` without a window in a job of its own: its tree. One that cannot be put there never runs.
 pub fn sys_spawn_tree(command: &mut Command) -> io::Result<(Child, ProcessTree)> {
     let (mut child, tree) = suspended(command)?;
