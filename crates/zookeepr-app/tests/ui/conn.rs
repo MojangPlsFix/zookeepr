@@ -416,8 +416,11 @@ fn reply(args: &[&str], out: std::io::Result<std::process::Output>) -> serde_jso
 impl Drop for Home {
     /// Also after a panic.
     fn drop(&mut self) {
-        self.end_processes();
-        remove_home(&self.root);
+        // Stopping what the case started is not the case's own work (TEST-PLAN §8).
+        untimed(|| {
+            self.end_processes();
+            remove_home(&self.root);
+        });
     }
 }
 

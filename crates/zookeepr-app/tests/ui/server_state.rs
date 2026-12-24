@@ -42,12 +42,10 @@ fn unreachable() -> End {
     End::Unreachable("connect to host build port 22: Connection timed out".into())
 }
 
-/// A state's name, what ended the connection, a part of the text, the first button and the rail's state.
-type Told = (&'static str, End, &'static str, &'static str, EnvState);
-
-/// Every one of `ends` shows its text and its button over the terminal, once, and the rail tells what the app does.
-fn each_is_told(ends: Vec<Told>) {
-    for (name, end, says, button, state) in ends {
+/// AC-SSH-48: every reason shows its text and its button over the terminal, once, and the rail tells what the app does.
+/// One test per state, each within `limits.max_test_ms`.
+fn state_is_told(case_name: &str, name: &str, end: End, says: &str, button: &str, state: EnvState) {
+    case(case_name, None, "s-server-state", "interact", || {
         let mut app = App::start(SERVER);
         app.d.click("rail.env:ssh:build");
         assert_eq!(
@@ -78,82 +76,93 @@ fn each_is_told(ends: Vec<Told>) {
             app.d.click("term.banner.action:Remove server");
             assert!(app.d.capture().has_id("dialog.btn:action"));
         }
-    }
+    });
 }
 
-/// AC-SSH-48: what a click or time may mend.
 #[test]
-fn every_state_of_a_server_is_told() {
-    case(
-        "every_state_of_a_server_is_told",
-        None,
-        "s-server-state",
-        "interact",
-        || {
-            each_is_told(vec![
-                (
-                    "sign-in",
-                    End::SignIn,
-                    "Build box needs you to sign in.",
-                    "Connect",
-                    EnvState::Stopped,
-                ),
-                (
-                    "unknown",
-                    End::UnknownHost,
-                    "does not know Build box yet",
-                    "Connect",
-                    EnvState::Stopped,
-                ),
-                (
-                    "away",
-                    unreachable(),
-                    "Build box does not answer.",
-                    "Try now",
-                    EnvState::Away,
-                ),
-                (
-                    "lost",
-                    End::Lost,
-                    "The connection to Build box is lost.",
-                    "Try now",
-                    EnvState::Away,
-                ),
-            ]);
-        },
+fn a_server_tells_sign_in_needed() {
+    state_is_told(
+        "a_server_tells_sign_in_needed",
+        "sign-in",
+        End::SignIn,
+        "Build box needs you to sign in.",
+        "Connect",
+        EnvState::Stopped,
     );
 }
 
-/// AC-SSH-48: what needs something else first.
 #[test]
-fn a_server_that_no_click_mends_is_told() {
-    case(
-        "a_server_that_no_click_mends_is_told",
-        None,
-        "s-server-state",
-        "interact",
-        || {
-            each_is_told(vec![
-                (
-                    "unsupported",
-                    End::Unsupported("Linux riscv64".into()),
-                    "Linux riscv64",
-                    "Remove server",
-                    EnvState::Stopped,
-                ),
-                (
-                    "changed",
-                    End::ChangedHost(ChangedHost {
-                        fingerprint: Some("SHA256:abc".into()),
-                        forget: Some("ssh-keygen -R build".into()),
-                    }),
-                    "The identity of Build box has changed",
-                    "Show details",
-                    EnvState::Stopped,
-                ),
-                ("newer", End::NewerCore, "Build box", "Try again", EnvState::Stopped),
-            ]);
-        },
+fn a_server_tells_an_unknown_host() {
+    state_is_told(
+        "a_server_tells_an_unknown_host",
+        "unknown",
+        End::UnknownHost,
+        "does not know Build box yet",
+        "Connect",
+        EnvState::Stopped,
+    );
+}
+
+#[test]
+fn a_server_tells_a_server_that_does_not_answer() {
+    state_is_told(
+        "a_server_tells_a_server_that_does_not_answer",
+        "away",
+        unreachable(),
+        "Build box does not answer.",
+        "Try now",
+        EnvState::Away,
+    );
+}
+
+#[test]
+fn a_server_tells_a_lost_connection() {
+    state_is_told(
+        "a_server_tells_a_lost_connection",
+        "lost",
+        End::Lost,
+        "The connection to Build box is lost.",
+        "Try now",
+        EnvState::Away,
+    );
+}
+
+#[test]
+fn a_server_tells_another_processor() {
+    state_is_told(
+        "a_server_tells_another_processor",
+        "unsupported",
+        End::Unsupported("Linux riscv64".into()),
+        "Linux riscv64",
+        "Remove server",
+        EnvState::Stopped,
+    );
+}
+
+#[test]
+fn a_server_tells_a_changed_identity() {
+    state_is_told(
+        "a_server_tells_a_changed_identity",
+        "changed",
+        End::ChangedHost(ChangedHost {
+            fingerprint: Some("SHA256:abc".into()),
+            forget: Some("ssh-keygen -R build".into()),
+        }),
+        "The identity of Build box has changed",
+        "Show details",
+        EnvState::Stopped,
+    );
+}
+
+#[test]
+fn a_server_tells_a_newer_zookeepr_there() {
+    state_is_told(
+        "a_server_tells_a_newer_zookeepr_there",
+        "newer",
+        End::NewerCore,
+        "Build box",
+        "Try again",
+        EnvState::Stopped,
     );
 }
 

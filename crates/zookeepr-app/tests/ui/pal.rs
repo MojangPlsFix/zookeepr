@@ -315,193 +315,201 @@ fn ac_pal_03_b_from_path() {
     );
 }
 
+/// One test per scenario (`limits.max_test_ms`).
+fn rows_are_one_line(name: &str, scenario: &str) {
+    case(name, Some("AC-PAL-04"), scenario, "layout", || {
+        let mut driver = Scenario::new(scenario).open();
+        let p = palette(&mut driver).expect("palette open");
+        let shot = driver.capture();
+        let ids = rows(&shot);
+        assert!(!ids.is_empty(), "{scenario}: rows");
+        let pal = shot.bounds_of("palette");
+        let tol = shot.layout_tolerance();
+        let (pad, gap, icon) = (metric("row_padding_x"), metric("row_gap"), 14.0);
+        let mut with_end = 0;
+        for key in &ids {
+            let item = p.items().iter().find(|i| i.id == key.as_str()).expect("row item");
+            assert!(item.second.is_none(), "{key}: one-line row");
+            let id = format!("palette.row:{key}");
+            shot.assert_height(&id, metric("row_height"));
+            let r = shot.bounds_of(&id);
+            assert!((r.w - (pal.w - 2.0)).abs() <= tol, "{key}: palette width");
+            for end in [format!("palette.row.chord:{key}"), format!("palette.row.end:{key}")] {
+                if let Some(b) = shot.id(&end) {
+                    with_end += 1;
+                    let b = b.bounds;
+                    assert!((r.right() - pad - b.right()).abs() <= tol + 0.5, "{end}: right-aligned");
+                    assert!((b.center().1 - r.center().1).abs() <= 1.0 + tol, "{end}: centred");
+                }
+            }
+            if shot.backend.has_pixels()
+                && let Lead::Icon(_) = item.lead
+            {
+                let slot = Rect {
+                    x: r.x + pad,
+                    y: r.y,
+                    w: icon,
+                    h: r.h,
+                };
+                assert!(
+                    has_ink(&shot, slot, Spec::get().color("muted")),
+                    "{key}: muted kind icon"
+                );
+                let fg = Spec::get().color("fg");
+                let text = Rect {
+                    x: slot.right() + gap,
+                    w: 60.0,
+                    ..slot
+                };
+                assert!(
+                    has_ink(&shot, text, fg) || has_ink(&shot, text, Spec::get().color("fg_strong")),
+                    "{key}: the title follows the icon"
+                );
+            }
+        }
+        assert!(with_end > 0, "{scenario}: rows with end text");
+    });
+}
+
 /// AC-PAL-04: one-line rows are `row_height` tall: lead slot · `muted` kind icon · title, and a right-aligned end
 /// text (chord or time).
 #[test]
 fn ac_pal_04_one_line_rows() {
-    case(
-        "ac_pal_04_one_line_rows",
-        Some("AC-PAL-04"),
-        "s-palette-empty, f3-palette",
-        "layout",
-        || {
-            for scenario in ["s-palette-empty", "f3-palette"] {
-                let mut driver = Scenario::new(scenario).open();
-                let p = palette(&mut driver).expect("palette open");
-                let shot = driver.capture();
-                let ids = rows(&shot);
-                assert!(!ids.is_empty(), "{scenario}: rows");
-                let pal = shot.bounds_of("palette");
-                let tol = shot.layout_tolerance();
-                let (pad, gap, icon) = (metric("row_padding_x"), metric("row_gap"), 14.0);
-                let mut with_end = 0;
-                for key in &ids {
-                    let item = p.items().iter().find(|i| i.id == key.as_str()).expect("row item");
-                    assert!(item.second.is_none(), "{key}: one-line row");
-                    let id = format!("palette.row:{key}");
-                    shot.assert_height(&id, metric("row_height"));
-                    let r = shot.bounds_of(&id);
-                    assert!((r.w - (pal.w - 2.0)).abs() <= tol, "{key}: palette width");
-                    for end in [format!("palette.row.chord:{key}"), format!("palette.row.end:{key}")] {
-                        if let Some(b) = shot.id(&end) {
-                            with_end += 1;
-                            let b = b.bounds;
-                            assert!((r.right() - pad - b.right()).abs() <= tol + 0.5, "{end}: right-aligned");
-                            assert!((b.center().1 - r.center().1).abs() <= 1.0 + tol, "{end}: centred");
-                        }
-                    }
-                    if shot.backend.has_pixels()
-                        && let Lead::Icon(_) = item.lead
-                    {
-                        let slot = Rect {
-                            x: r.x + pad,
-                            y: r.y,
-                            w: icon,
-                            h: r.h,
-                        };
-                        assert!(
-                            has_ink(&shot, slot, Spec::get().color("muted")),
-                            "{key}: muted kind icon"
-                        );
-                        let fg = Spec::get().color("fg");
-                        let text = Rect {
-                            x: slot.right() + gap,
-                            w: 60.0,
-                            ..slot
-                        };
-                        assert!(
-                            has_ink(&shot, text, fg) || has_ink(&shot, text, Spec::get().color("fg_strong")),
-                            "{key}: the title follows the icon"
-                        );
-                    }
-                }
-                assert!(with_end > 0, "{scenario}: rows with end text");
+    rows_are_one_line("ac_pal_04_one_line_rows", "f3-palette");
+}
+
+#[test]
+fn ac_pal_04_the_empty_palettes_rows_are_one_line() {
+    rows_are_one_line("ac_pal_04_the_empty_palettes_rows_are_one_line", "s-palette-empty");
+}
+
+/// One test per scenario (`limits.max_test_ms`).
+fn first_row_is_selected(name: &str, scenario: &str) {
+    case(name, Some("AC-PAL-05"), scenario, "probe", || {
+        let mut driver = Scenario::new(scenario).open();
+        let p = palette(&mut driver).expect("palette open");
+        let selected = p.selected().expect("a selected row").id.to_string();
+        let shot = driver.capture();
+        assert_eq!(
+            rows(&shot).first(),
+            Some(&selected),
+            "{scenario}: the first row is selected"
+        );
+        if !shot.backend.has_pixels() {
+            return;
+        }
+        let spec = Spec::get();
+        let (fill, bg) = (spec.color("fill_selected"), spec.color("bg"));
+        // The selected row and the rows under it near the top.
+        for key in rows(&shot).into_iter().take(6) {
+            let r = shot.bounds_of(&format!("palette.row:{key}"));
+            let want = if key == selected { fill } else { bg };
+            for dx in [0.5, 1.5, 2.5, 3.5] {
+                let (x, y) = shot.device_point((r.x + dx, r.y + r.h / 2.0));
+                assert_eq!(shot.pixel(x, y), want, "{key}: leftmost 4 px at ({x}, {y})");
             }
-        },
-    );
+            let (x, y) = shot.device_point((r.right() - 1.5, r.y + r.h / 2.0));
+            assert_eq!(shot.pixel(x, y), want, "{key}: across the palette width");
+            shot.no_accent_bar(&format!("palette.row:{key}"), want);
+            if key == selected {
+                let title = Rect {
+                    x: r.x + metric("row_padding_x") + 14.0,
+                    w: 120.0,
+                    ..r
+                };
+                assert!(has_ink(&shot, title, spec.color("fg_strong")), "{key}: fg_strong title");
+            }
+        }
+    });
 }
 
 /// AC-PAL-05: the selected row is filled `fill_selected` across the palette width (the leftmost 4 px equal the
 /// fill, no bar) and its title is `fg_strong`.
 #[test]
 fn ac_pal_05_selected_row() {
-    case(
-        "ac_pal_05_selected_row",
-        Some("AC-PAL-05"),
-        "s-palette-empty, f3-palette",
-        "probe",
-        || {
-            for scenario in ["s-palette-empty", "f3-palette"] {
-                let mut driver = Scenario::new(scenario).open();
-                let p = palette(&mut driver).expect("palette open");
-                let selected = p.selected().expect("a selected row").id.to_string();
-                let shot = driver.capture();
-                assert_eq!(
-                    rows(&shot).first(),
-                    Some(&selected),
-                    "{scenario}: the first row is selected"
-                );
-                if !shot.backend.has_pixels() {
-                    continue;
-                }
-                let spec = Spec::get();
-                let (fill, bg) = (spec.color("fill_selected"), spec.color("bg"));
-                // The selected row and the rows under it near the top.
-                for key in rows(&shot).into_iter().take(6) {
-                    let r = shot.bounds_of(&format!("palette.row:{key}"));
-                    let want = if key == selected { fill } else { bg };
-                    for dx in [0.5, 1.5, 2.5, 3.5] {
-                        let (x, y) = shot.device_point((r.x + dx, r.y + r.h / 2.0));
-                        assert_eq!(shot.pixel(x, y), want, "{key}: leftmost 4 px at ({x}, {y})");
+    first_row_is_selected("ac_pal_05_selected_row", "f3-palette");
+}
+
+#[test]
+fn ac_pal_05_the_empty_palettes_first_row_is_selected() {
+    first_row_is_selected("ac_pal_05_the_empty_palettes_first_row_is_selected", "s-palette-empty");
+}
+
+/// One test per scenario (`limits.max_test_ms`): `chords` are the palette's actions and their shortcuts.
+fn chords_are_plain_text(name: &str, scenario: &str, chords: &[(&str, &str)]) {
+    case(name, Some("AC-PAL-06"), scenario, "probe", || {
+        let mut driver = Scenario::new(scenario).open();
+        let p = palette(&mut driver).expect("palette open");
+        let selected = p.selected().map(|i| i.id.to_string());
+        let shot = driver.capture();
+        let dump = driver.text_dump();
+        let (size, weight) = role("keyboard_hint");
+        for &(key, chord) in chords {
+            let item = p.items().iter().find(|i| i.id == key).expect("action row");
+            assert_eq!(item.chord.map(|c| c.to_string()).as_deref(), Some(chord), "{key}");
+            let run = dump
+                .text_runs()
+                .find(|r| r.line.trim() == chord)
+                .unwrap_or_else(|| panic!("{chord} not painted: {:?}", dump.strings()));
+            assert_eq!((run.size, run.weight()), (size, weight), "{chord}: keyboard_hint");
+            if !shot.backend.has_pixels() {
+                continue;
+            }
+            let spec = Spec::get();
+            let b = shot.bounds_of(&format!("palette.row.chord:{key}"));
+            let r = shot.bounds_of(&format!("palette.row:{key}"));
+            let row_bg = if selected.as_deref() == Some(key) {
+                spec.color("fill_selected")
+            } else {
+                spec.color("bg")
+            };
+            assert!(has_ink(&shot, b, spec.color("muted")), "{chord}: muted");
+            // The ring around the chord inside its row: only the row's own background.
+            let ring = Rect {
+                x: b.x - 4.0,
+                y: r.y + 1.0,
+                w: b.w + 8.0,
+                h: r.h - 2.0,
+            };
+            let (x0, y0, x1, y1) = shot.device_rect(ring);
+            let (ix0, iy0, ix1, iy1) = shot.device_rect(b);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if (ix0..ix1).contains(&x) && (iy0..iy1).contains(&y) {
+                        continue;
                     }
-                    let (x, y) = shot.device_point((r.right() - 1.5, r.y + r.h / 2.0));
-                    assert_eq!(shot.pixel(x, y), want, "{key}: across the palette width");
-                    shot.no_accent_bar(&format!("palette.row:{key}"), want);
-                    if key == selected {
-                        let title = Rect {
-                            x: r.x + metric("row_padding_x") + 14.0,
-                            w: 120.0,
-                            ..r
-                        };
-                        assert!(has_ink(&shot, title, spec.color("fg_strong")), "{key}: fg_strong title");
-                    }
+                    assert_eq!(
+                        shot.pixel(x, y),
+                        row_bg,
+                        "{chord}: no keycap edge or fill at ({x}, {y})"
+                    );
                 }
             }
-        },
-    );
+        }
+    });
 }
 
 /// AC-PAL-06: action rows show their chord right-aligned as `type.roles.keyboard_hint` plain text; no
 /// `line`/`line_strong` pixel or fill surrounds it.
 #[test]
 fn ac_pal_06_chords_are_plain_text() {
-    case(
+    chords_are_plain_text(
         "ac_pal_06_chords_are_plain_text",
-        Some("AC-PAL-06"),
-        "s-palette-empty, f3-palette",
-        "probe",
-        || {
-            for (scenario, chords) in [
-                (
-                    "f3-palette",
-                    &[
-                        ("worktree.create", "Ctrl+Shift+N"),
-                        ("worktree.next", "Ctrl+Shift+]"),
-                        ("worktree.prev", "Ctrl+Shift+["),
-                    ][..],
-                ),
-                ("s-palette-empty", &[("tab.new", "Ctrl+Shift+T")][..]),
-            ] {
-                let mut driver = Scenario::new(scenario).open();
-                let p = palette(&mut driver).expect("palette open");
-                let selected = p.selected().map(|i| i.id.to_string());
-                let shot = driver.capture();
-                let dump = driver.text_dump();
-                let (size, weight) = role("keyboard_hint");
-                for (key, chord) in chords {
-                    let item = p.items().iter().find(|i| i.id == *key).expect("action row");
-                    assert_eq!(item.chord.map(|c| c.to_string()).as_deref(), Some(*chord), "{key}");
-                    let run = dump
-                        .text_runs()
-                        .find(|r| r.line.trim() == *chord)
-                        .unwrap_or_else(|| panic!("{chord} not painted: {:?}", dump.strings()));
-                    assert_eq!((run.size, run.weight()), (size, weight), "{chord}: keyboard_hint");
-                    if !shot.backend.has_pixels() {
-                        continue;
-                    }
-                    let spec = Spec::get();
-                    let b = shot.bounds_of(&format!("palette.row.chord:{key}"));
-                    let r = shot.bounds_of(&format!("palette.row:{key}"));
-                    let row_bg = if selected.as_deref() == Some(*key) {
-                        spec.color("fill_selected")
-                    } else {
-                        spec.color("bg")
-                    };
-                    assert!(has_ink(&shot, b, spec.color("muted")), "{chord}: muted");
-                    // The ring around the chord inside its row: only the row's own background.
-                    let ring = Rect {
-                        x: b.x - 4.0,
-                        y: r.y + 1.0,
-                        w: b.w + 8.0,
-                        h: r.h - 2.0,
-                    };
-                    let (x0, y0, x1, y1) = shot.device_rect(ring);
-                    let (ix0, iy0, ix1, iy1) = shot.device_rect(b);
-                    for y in y0..y1 {
-                        for x in x0..x1 {
-                            if (ix0..ix1).contains(&x) && (iy0..iy1).contains(&y) {
-                                continue;
-                            }
-                            assert_eq!(
-                                shot.pixel(x, y),
-                                row_bg,
-                                "{chord}: no keycap edge or fill at ({x}, {y})"
-                            );
-                        }
-                    }
-                }
-            }
-        },
+        "f3-palette",
+        &[
+            ("worktree.create", "Ctrl+Shift+N"),
+            ("worktree.next", "Ctrl+Shift+]"),
+            ("worktree.prev", "Ctrl+Shift+["),
+        ],
+    );
+}
+
+#[test]
+fn ac_pal_06_the_empty_palettes_chord_is_plain_text() {
+    chords_are_plain_text(
+        "ac_pal_06_the_empty_palettes_chord_is_plain_text",
+        "s-palette-empty",
+        &[("tab.new", "Ctrl+Shift+T")],
     );
 }
 

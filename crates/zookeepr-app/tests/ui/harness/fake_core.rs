@@ -47,6 +47,7 @@ use super::{render::Driver, test_bin, test_home, ui_dir};
 mod client;
 mod envs;
 mod extra;
+pub use extra::Extra;
 mod pool;
 mod quiet;
 mod seed;
