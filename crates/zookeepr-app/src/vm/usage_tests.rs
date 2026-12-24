@@ -606,3 +606,17 @@ fn provider_names_ids_and_icons() {
         [Icon::Claude, Icon::Codex, Icon::Copilot]
     );
 }
+
+/// A core sends any number it likes as a time.
+#[test]
+fn times_out_of_range_are_read_as_far_away() {
+    for now in [0, 1_800_000_000_000] {
+        for at in [i64::MIN, -1, i64::MAX] {
+            let ago = ago_text(now, at);
+            assert!(ago == "just now" || ago.ends_with(" ago"), "{ago}");
+            assert!(reset_text(now, at, 3600).starts_with("resets "));
+        }
+        assert_eq!(ago_text(now, i64::MAX), "just now");
+        assert_eq!(reset_text(now, i64::MIN, 0), "resets now");
+    }
+}

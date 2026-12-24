@@ -336,3 +336,15 @@ fn copy_matches_the_ui_spec() {
         i64::try_from(WAIT_MS).ok()
     );
 }
+
+/// With no window nobody is told, and a core may go on and on.
+#[test]
+fn only_the_latest_failures_wait_to_be_told() {
+    let mut sessions = SessionUpdates::default();
+    for n in 0..1_000 {
+        sessions.told(&[one(&format!("h{n}"), "failed", 1)]);
+    }
+    let told = sessions.take_failed();
+    assert_eq!((told.len(), told[0].harness.as_str()), (UNTOLD_MAX, "h968"));
+    assert!(sessions.take_failed().is_empty());
+}

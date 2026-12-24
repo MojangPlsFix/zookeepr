@@ -154,6 +154,11 @@ impl Mirrors {
         }
     }
 
+    /// The bytes of output the views have not parsed yet.
+    pub fn waiting(&self) -> usize {
+        self.0.values().map(|m| m.port.borrow().waiting()).sum()
+    }
+
     /// The end of a batch: the mirrors take the output it brought.
     pub fn feed(&self, cx: &mut Context<RootView>) {
         for m in self.0.values() {

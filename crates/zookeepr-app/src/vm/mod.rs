@@ -66,6 +66,7 @@ pub mod text_edit;
 pub mod toast;
 pub mod tray;
 pub mod tree;
+pub mod trust;
 pub mod ui_state;
 pub mod update;
 pub mod upgrade;

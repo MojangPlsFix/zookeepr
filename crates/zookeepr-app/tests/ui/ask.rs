@@ -9,12 +9,14 @@ use std::rc::Rc;
 use gpui::{
     AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
 };
-use zookeepr_app::conn::Launch;
+use serde_json::json;
 use zookeepr_app::conn::env::EnvSpec;
+use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::ask_dialog::AskView;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::ask::{Asks, ChangedHost, Sheet, Stop};
 use zookeepr_app::vm::conn_state::Phase;
+use zookeepr_proto::msg::DaemonMsg;
 
 use crate::conn::{App, Home};
 use crate::harness::render::{Driver, new_context};
@@ -208,6 +210,47 @@ fn each_server_asks_on_its_own_page() {
     assert_eq!(got(of_build), (Some(0), "whole\n".into()), "an empty field again");
     build.end(&mut app);
     other.end(&mut app);
+}
+
+/// AC-SSH-34: `ssh`'s question is this computer's. Nothing the core of the same server sends closes it, opens something
+/// over it or gets the keys.
+#[test]
+fn nothing_a_server_sends_touches_the_question() {
+    let home = Home::new();
+    let mut core = Home::beside(&home);
+    let specs = vec![core.spec_as(BUILD, "Build box"), home.spec()];
+    let mut app = App::open_envs(specs, None);
+    app.connected(&mut core);
+    app.in_project();
+    app.new_tab_and_run("echo mine", "mine");
+    app.wait("the lists", |a| {
+        a.read(|r, _| !r.requests_pending() && !r.inbox_pending())
+    });
+    let tab = app.read(|r, _| r.active_tab().map(str::to_owned));
+    let job = Job::start(&mut app, 0);
+    let caller = job.ask("dev@build's password: ");
+    wait_title(&mut app, "Build box asks:");
+    app.driver.type_text("half");
+    let work = crate::conn::add_work_project(&core.env());
+    let asked = core.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]);
+    let other = asked["id"].as_str().expect("an id").to_owned();
+    app.wait("the mark", |a| a.read(|r, _| r.is_marked(0, &other)));
+    let round = json!([{"harness": "claude", "round": 1, "name": "Claude Code", "phase": "asking", "sessions": 1}]);
+    let events = [
+        json!({"ev": "app.activate", "seq": 1, "terminal": other}),
+        json!({"ev": "core", "seq": 1, "safe_mode": true, "persistence": "degraded", "updates": round,
+            "warnings": ["logout_ends_terminals"]}),
+    ];
+    for event in events {
+        let event = Item::Msg(DaemonMsg::Event(serde_json::from_value(event).expect("an event")));
+        update(&mut app, |root, _, _| root.deliver(0, event));
+    }
+    assert_eq!(title(&mut app).as_deref(), Some("Build box asks:"));
+    assert!(app.read(|r, cx| r.dialog(cx).is_none()));
+    assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), tab);
+    app.driver.type_text(" more").keys("enter");
+    assert_eq!(got(caller), (Some(0), "half more\n".into()));
+    job.end(&mut app);
 }
 
 /// The connection dies while the user types: he is told, and what he types on goes nowhere.
