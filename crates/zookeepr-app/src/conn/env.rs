@@ -20,7 +20,7 @@ use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Role, Welcome};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_STATUS, CORE_STOP};
-use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
+use zookeepr_proto::model::{EnvId, ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
     APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH,
     TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
@@ -361,6 +361,8 @@ pub struct EnvConn {
     held_view: Option<EnvView>,
     /// The build the current link's bridge starts ([`Item::Build`]); `None` until known.
     link_build: Option<String>,
+    /// How much of the program was sent to a server that had none, in percent; `None` while nothing is sent.
+    pub installing: Option<u8>,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
@@ -408,6 +410,7 @@ impl EnvConn {
             upgrade: Upgrade::Current,
             held_view: None,
             link_build: None,
+            installing: None,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
             closing: Vec::new(),
@@ -455,6 +458,11 @@ impl EnvConn {
     /// Where the current link's core stands against this app's build.
     pub fn upgrade(&self) -> Upgrade {
         self.upgrade
+    }
+
+    /// Whether the core runs on a server, which other computers may use too.
+    fn on_server(&self) -> bool {
+        matches!(self.spec.id.parse(), Ok(EnvId::Ssh(_)))
     }
 
     /// The core's pid, while connected.
@@ -527,7 +535,9 @@ impl EnvConn {
             Ok(link) => {
                 link.wire.hello(Role::App);
                 self.link = Some(link);
-                self.watch(inbox, now);
+                if !launch.times_itself() {
+                    self.watch(inbox, now);
+                }
                 Ok(())
             }
             Err(err) => {

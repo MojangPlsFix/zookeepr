@@ -122,6 +122,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs
   "crates/zookeepr-app/src/e2e_control/**",    # its query snapshot (IO shell over the app state)
   "crates/zookeepr-app/src/wsl_deploy.rs",    # WSL deploy IO shell (wsl.exe pipe, stdin bytes); plan in vm/deploy.rs
+  "crates/zookeepr-app/src/ssh_deploy.rs",    # IO shell: a server's `ssh`, its pipes and threads; decisions in vm/ssh_{args,deploy,end}.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO (Shell_NotifyIconW, StatusNotifierItem over D-Bus); decisions live in vm/tray.rs and vm/autostart.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO (WinRT toasts, org.freedesktop.Notifications over D-Bus); decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only (the upgrade flow through a connection); decisions live in vm/upgrade.rs and conn/env/
@@ -134,7 +135,8 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   "<impl Debug for .*>::fmt",              # formatting only, no behaviour contract
   "replace sys_[a-z0-9_]+ ",               # thin syscall wrappers named `sys_*` (platform code is otherwise confined to pty/ and ipc/platform/)
   "replace discover_app ",                 # wsl.rs IO shell over SystemHost (Windows only); constant empty elsewhere, logic lives in discover/rail_distros
-  'conn/(mod|launch)\.rs:.*\b(Launch::start|Launch::open|Launch::distro_running|Link::spawn|pump|read_loop|forward_stderr)\b', # IO shell of the client engine: bridge spawn, its reader, writer and stderr threads, the `wsl.exe` liveness query; frame decoding stays in scope
+  'conn/(mod|launch)\.rs:.*\b(Launch::start|Launch::open|Launch::open_distro|Launch::server|Process::(of|pid|answered|end)|Launch::distro_running|Link::spawn|pump|read_loop|forward_stderr)\b', # IO shell of the client engine: bridge spawn, its process, its reader, writer and stderr threads, the `wsl.exe` liveness query; frame decoding stays in scope
+  'conn/mod\.rs:.*<impl Drop for CloseOnDrop>::drop', # ends a server's `ssh`, which the mutation suite does not start (tests/ssh_connect.rs)
   'replace EnvConn::(link_no|sync) ',       # compiled only with `ui-test` (the UI harness); the mutation suite builds without it
   'EnvConn::requests_pending',             # compiled only with `ui-test`, as above
   'replace Inbox::is_empty ',              # compiled only with `ui-test`, as above
