@@ -265,7 +265,7 @@ fn assert_apart(shot: &Shot, what: &str) {
 
 /// `scenario` in windows of `sizes`: nothing overlaps, the list stands beside the rows or above them, and a whole row
 /// fits.
-fn fits(scenario: &str, sizes: [(f32, f32); 2], beside: bool) {
+fn fits(scenario: &str, sizes: &[(f32, f32)], beside: bool) {
     for size in sizes {
         let mut d = Scenario::new(scenario)
             .size(size.0, size.1)
@@ -286,17 +286,17 @@ fn fits(scenario: &str, sizes: [(f32, f32); 2], beside: bool) {
 
 /// The categories stand beside the rows while a row's controls fit beside its name.
 fn fits_wide_windows(scenario: &str) {
-    fits(scenario, [(1280.0, 800.0), (1017.0, 500.0)], true);
+    fits(scenario, &[(1280.0, 800.0), (1017.0, 500.0)], true);
 }
 
 /// Above the rows in a narrower window, down to the smallest.
-fn fits_narrow_windows(scenario: &str) {
+fn fits_a_narrow_window(scenario: &str) {
+    fits(scenario, &[(1016.0, 500.0)], false);
+}
+
+fn fits_the_smallest_window(scenario: &str) {
     let min = zookeepr_app::ui::titlebar::min_size();
-    fits(
-        scenario,
-        [(1016.0, 500.0), (f32::from(min.width), f32::from(min.height))],
-        false,
-    );
+    fits(scenario, &[(f32::from(min.width), f32::from(min.height))], false);
 }
 
 #[test]
@@ -317,7 +317,18 @@ fn ac_config_13_the_page_fits_narrow_windows() {
         Some("AC-CONFIG-13"),
         "s-rail-settings",
         "layout",
-        || fits_narrow_windows("s-rail-settings"),
+        || fits_a_narrow_window("s-rail-settings"),
+    );
+}
+
+#[test]
+fn ac_config_13_the_page_fits_the_smallest_window() {
+    case(
+        "ac_config_13_the_page_fits_the_smallest_window",
+        Some("AC-CONFIG-13"),
+        "s-rail-settings",
+        "layout",
+        || fits_the_smallest_window("s-rail-settings"),
     );
 }
 
@@ -339,6 +350,17 @@ fn ac_config_13_the_page_fits_narrow_windows_over_a_broken_file() {
         Some("AC-CONFIG-13"),
         "s-settings-broken",
         "layout",
-        || fits_narrow_windows("s-settings-broken"),
+        || fits_a_narrow_window("s-settings-broken"),
+    );
+}
+
+#[test]
+fn ac_config_13_the_page_fits_the_smallest_window_over_a_broken_file() {
+    case(
+        "ac_config_13_the_page_fits_the_smallest_window_over_a_broken_file",
+        Some("AC-CONFIG-13"),
+        "s-settings-broken",
+        "layout",
+        || fits_the_smallest_window("s-settings-broken"),
     );
 }
