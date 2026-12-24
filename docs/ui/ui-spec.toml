@@ -333,6 +333,13 @@ option_margin_top = 12      # PROPOSED (user 2026-12-15 checkbox): the "Also del
 option_box = 14             # PROPOSED: checkbox square (metrics.icon_box), 1 px line_strong border, codicon check in fg_strong when checked
 option_gap = 8              # PROPOSED: box to label
 
+[metrics.ask]
+# What `ssh` asks (AC-MODAL-42): a dialog of [metrics.dialog] with more parts between its sentence and its buttons. All agent, 2026-12-24.
+part_margin_top = 12        # above the quoted text, the facts, the field and the command
+quote_padding = 8           # text that is not ours, in a 1 px line box, mono
+fact_label_width = 112      # the muted name of a fact; its value is mono
+field_height = 28           # as metrics.modal.field_height; a 1 px line under it
+
 [metrics.palette]
 width = 560                 # R14; PLAN §Palette; f3:69
 top = 64                    # f3:69 (top-centred: left = (window.width - width) / 2 = 360)
@@ -801,6 +808,20 @@ confirm_action_discard = "Discard and delete"          # accepted default (user,
 confirm_title_remove_project = "Remove a project?"     # accepted default (user, 2026-12-16)
 confirm_body_remove_project = "{project} leaves the list{tabs}; nothing on disk changes."   # accepted default (user, 2026-12-16); {tabs} = "" | " and its tab closes" | " and its {n} tabs close"
 confirm_action_remove_project = "Remove project"       # accepted default (user, 2026-12-16)
+ask_title = "{name} asks:"                             # agent, 2026-12-24 (AC-SSH-30): every question of `ssh` but the two below; its text stands apart
+ask_server_text = "The server wrote this text."        # agent, 2026-12-24: above a text that a server wrote
+ask_again = "That was not accepted."                   # agent, 2026-12-24: the same question again
+ask_passphrase_title = "Passphrase of your SSH key"    # agent, 2026-12-24 (AC-SSH-30)
+ask_passphrase_body = "Your key for {name} is locked."
+ask_host_title = "Is this the right server?"           # agent, 2026-12-24 (AC-SSH-28)
+ask_host_body = "You connect to {name} for the first time. Trust it only if this is the fingerprint its owner gives you."
+ask_host_facts = ["Server", "Address", "Key type", "Fingerprint"]
+ask_changed_title = "The identity of {name} has changed"   # agent, 2026-12-24 (AC-SSH-29)
+ask_changed_body = "zookeepr did not connect. If you did not reinstall {name}, someone may be intercepting the connection."
+ask_changed_forget = "If you know why it changed, run this command and connect again."   # after the body, when there is a command
+ask_over_title = "{name} is no longer waiting"         # agent, 2026-12-24: the connection ended under an open question
+ask_over_body = "The connection ended before you answered."
+ask_actions = ["Continue", "Trust and connect", "Copy", "Close"]
 notice_creating = "Creating {branch}…"                 # PROPOSED: term.notice while worktree.create runs
 notice_deleting = "Deleting {worktree}…"               # PROPOSED: term.notice while worktree.remove runs
 notice_create_failed = "Could not create {branch}: {message}"   # PROPOSED

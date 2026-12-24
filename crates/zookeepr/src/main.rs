@@ -17,6 +17,10 @@ fn exit(code: i32) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
+    // Before all else: started by `ssh` to ask the user, its one argument is a question and never a command.
+    if let Some(code) = zookeepr::ssh_ask::sys::asked(&args) {
+        return exit(code);
+    }
     let hidden = hidden(&args);
     let bin_dir = std::env::var_os("ZOOKEEPR_BIN_DIR");
     if let Some(exe) = zookeepr::serving::own_exe(std::env::current_exe(), args.first(), bin_dir) {
@@ -90,6 +94,8 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
         _ if args.len() == 2 && args[1] == zookeepr::agent::relaunch::VERB => {
             |_| exit(zookeepr::agent::relaunch_sys::run())
         }
+        // The app's way to the questions of a server's `ssh`: hidden, reaches no core.
+        _ if args.len() == 2 && args[1] == zookeepr_proto::ssh_ask::VERB => |_| exit(zookeepr::ssh_ask::sys::listen()),
         _ => return None,
     };
     Some(run)

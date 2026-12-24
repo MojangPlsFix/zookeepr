@@ -19,7 +19,11 @@ use gpui::{
 };
 
 use crate::ui::theme;
-use crate::vm::text_edit::{Motion, TextEdit, scroll_for_caret};
+use crate::vm::text_edit::{MASK, Motion, TextEdit, scroll_for_caret};
+use zookeepr_proto::ssh_ask::Secret;
+
+/// Bytes a field for a secret holds before its buffer grows: more than `ssh` takes.
+const SECRET_ROOM: usize = 1024;
 
 /// Key context of the focused input; hosts bind their own keys (Enter, Escape) in an enclosing context.
 pub const KEY_CONTEXT: &str = "TextInput";
@@ -141,9 +145,20 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// The text is a secret: bullets stand for it on the screen, for assistive technology and the input method, and it is
+    /// never copied.
+    masked: bool,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
+
+impl Drop for TextInput {
+    fn drop(&mut self) {
+        if self.masked {
+            drop(Secret::new(self.edit.take()));
+        }
+    }
+}
 
 impl TextInput {
     pub fn new(placeholder: impl Into<SharedString>, style: TextInputStyle, cx: &mut Context<Self>) -> Self {
@@ -157,6 +172,48 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            masked: false,
+        }
+    }
+
+    /// Makes it a field for a secret.
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self.edit = TextEdit::with_capacity(SECRET_ROOM);
+        self
+    }
+
+    /// The text, which leaves the field empty.
+    pub fn take(&mut self, cx: &mut Context<Self>) -> Secret {
+        self.last_layout = None;
+        cx.notify();
+        Secret::new(self.edit.take())
+    }
+
+    /// What is drawn for the text.
+    fn display(&self) -> SharedString {
+        if self.masked {
+            self.edit.masked().into()
+        } else {
+            SharedString::from(self.edit.content().to_owned())
+        }
+    }
+
+    /// Where byte `offset` of the text is in [`TextInput::display`].
+    fn shown_at(&self, offset: usize) -> usize {
+        if self.masked {
+            self.edit.to_masked(offset)
+        } else {
+            offset
+        }
+    }
+
+    /// The byte of the text at `offset` of [`TextInput::display`].
+    fn text_at(&self, offset: usize) -> usize {
+        if self.masked {
+            self.edit.from_masked(offset)
+        } else {
+            offset
         }
     }
 
@@ -168,7 +225,7 @@ impl TextInput {
 
     /// Makes the field a stop of the chrome Tab cycle (the panel filter, AC-A11Y-04).
     pub fn tab_stop(mut self) -> Self {
-        self.focus_handle = self.focus_handle.tab_stop(true);
+        self.focus_handle = self.focus_handle.clone().tab_stop(true);
         self
     }
 
@@ -211,6 +268,12 @@ impl TextInput {
     }
 
     fn motion(&mut self, motion: Motion, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The words of a secret show nowhere.
+        let motion = match motion {
+            Motion::WordLeft if self.masked => Motion::Home,
+            Motion::WordRight if self.masked => Motion::End,
+            motion => motion,
+        };
         self.edit.move_cursor(motion, extend);
         self.after_edit(false, window, cx);
     }
@@ -228,13 +291,17 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.edit.copy_text() {
+        if !self.masked
+            && let Some(text) = self.edit.copy_text()
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.edit.cut() {
+        if !self.masked
+            && let Some(text) = self.edit.cut()
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.after_edit(true, window, cx);
         }
@@ -243,7 +310,7 @@ impl TextInput {
     /// The byte offset under window x `x`.
     fn index_for_x(&self, x: Pixels) -> usize {
         match (self.last_bounds.as_ref(), self.last_layout.as_ref()) {
-            (Some(bounds), Some(line)) => line.closest_index_for_x(x - bounds.left() + self.scroll_x),
+            (Some(bounds), Some(line)) => self.text_at(line.closest_index_for_x(x - bounds.left() + self.scroll_x)),
             _ => 0,
         }
     }
@@ -260,7 +327,7 @@ impl TextInput {
                     self.edit.move_to(offset);
                 }
             }
-            2 => self.edit.select_word_at(offset),
+            2 if !self.masked => self.edit.select_word_at(offset),
             _ => self.edit.select_all(),
         }
         self.after_edit(false, window, cx);
@@ -280,9 +347,7 @@ impl TextInput {
 
     /// The shaped line when it still shows the current content.
     fn current_layout(&self) -> Option<&ShapedLine> {
-        self.last_layout
-            .as_ref()
-            .filter(|line| line.text.as_ref() == self.edit.content())
+        self.last_layout.as_ref().filter(|line| line.text == self.display())
     }
 
     /// Field-relative x of byte offset `offset`; zero for empty content.
@@ -290,7 +355,7 @@ impl TextInput {
         if self.edit.is_empty() {
             return Some(px(0.0));
         }
-        Some(self.current_layout()?.x_for_index(offset) - self.scroll_x)
+        Some(self.current_layout()?.x_for_index(self.shown_at(offset)) - self.scroll_x)
     }
 }
 
@@ -304,6 +369,9 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let (text, actual) = self.edit.text_for_range_utf16(&range_utf16);
         actual_range.replace(actual);
+        if self.masked {
+            return Some(text.encode_utf16().map(|_| MASK).collect());
+        }
         Some(text)
     }
 
@@ -399,7 +467,7 @@ impl EntityInputHandler for TextInput {
             return Some(0);
         }
         let line = self.current_layout()?;
-        let utf8 = line.closest_index_for_x(local.x + self.scroll_x);
+        let utf8 = self.text_at(line.closest_index_for_x(local.x + self.scroll_x));
         Some(self.edit.offset_to_utf16(utf8))
     }
 }
@@ -414,10 +482,14 @@ impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("text_input")
-            .role(Role::TextInput)
+            .role(if self.masked {
+                Role::PasswordInput
+            } else {
+                Role::TextInput
+            })
             .aria_label(self.name.clone().unwrap_or_else(|| self.placeholder.clone()))
             .when(self.name.is_some(), |d| d.aria_placeholder(self.placeholder.clone()))
-            .aria_value(SharedString::from(self.edit.content().to_owned()))
+            .aria_value(self.display())
             .flex()
             .w_full()
             .min_w_0()
@@ -506,10 +578,14 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let style = input.style;
-        let content = SharedString::from(input.edit.content().to_owned());
+        let content = input.display();
         let selection = input.edit.selection();
-        let cursor = input.edit.cursor();
-        let marked = input.edit.marked();
+        let selection = input.shown_at(selection.start)..input.shown_at(selection.end);
+        let cursor = input.shown_at(input.edit.cursor());
+        let marked = input
+            .edit
+            .marked()
+            .map(|marked| input.shown_at(marked.start)..input.shown_at(marked.end));
         let placeholder = input.placeholder.clone();
         let focused = input.focus_handle.is_focused(window);
         let scroll_before = input.scroll_x;

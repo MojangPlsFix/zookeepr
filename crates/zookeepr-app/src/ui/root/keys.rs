@@ -25,6 +25,7 @@ impl RootView {
     ) {
         if self.dialog.is_none()
             && self.palette.is_none()
+            && self.ask_view().is_none()
             && !self.terminal_covered()
             && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
         {
@@ -57,6 +58,7 @@ impl RootView {
             || self.dialog.is_some()
             || self.page_open()
             || self.edit_modal().is_some()
+            || self.ask_view().is_some()
             || self.usage.is_some();
         if let Some(step) = Traverse::from_chord(chord)
             && !overlay
@@ -84,7 +86,7 @@ impl RootView {
     /// A key release goes where its press went: the visible tab's view, while nothing covers it
     /// (win32-input mode needs every release, `TerminalView::release_key`).
     pub(super) fn capture_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() || self.palette.is_some() || self.terminal_covered() {
+        if self.dialog.is_some() || self.palette.is_some() || self.ask_view().is_some() || self.terminal_covered() {
             return;
         }
         let Some(s) = self.session.as_ref() else { return };
@@ -97,6 +99,9 @@ impl RootView {
     /// An open dialog takes its keys and swallows every other chord; while the palette is open its keys come
     /// first (palette → global → query field); otherwise the visible tab's view takes its keys.
     pub(super) fn capture_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_key(event, window, cx) {
+            return;
+        }
         let chord = actions::chord_from_keystroke(&event.keystroke);
         if let Some(dialog) = self.dialog.clone() {
             if let Some(key) = chord.and_then(DialogKey::from_chord) {

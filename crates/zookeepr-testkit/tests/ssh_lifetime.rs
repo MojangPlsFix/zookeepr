@@ -5,11 +5,13 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
+use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use zookeepr_proto::frame::{Frame, Kind, Origin, read_frame};
 use zookeepr_testkit::{Must as _, bin_dir, skip_without};
 
 /// logind stops a user's manager 10 s after the last logout (`UserStopDelaySec`).
@@ -257,4 +259,150 @@ fn where_logind_ends_a_users_processes_the_core_says_so() {
             program: false
         }
     );
+}
+
+/// The app's own connection, for what only it asks.
+struct App {
+    ssh: Child,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+}
+
+impl App {
+    fn connect(server: &Server) -> App {
+        let mut ssh = server.ssh(&server.zookeepr("core connect"));
+        let mut ssh = ssh
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .must("start ssh");
+        let mut app = App {
+            stdin: ssh.stdin.take().must("stdin"),
+            stdout: ssh.stdout.take().must("stdout"),
+            ssh,
+        };
+        app.send(&json!({"hello": {"proto": zookeepr_proto::handshake::PROTO, "client": "app", "build": "t"}}));
+        assert!(app.until(|msg| msg.get("welcome").is_some())["welcome"].is_object());
+        app
+    }
+
+    fn send(&mut self, msg: &Value) {
+        let frame = Frame::new(0, Kind::Msg, msg.to_string().into_bytes()).must("a frame");
+        self.stdin.write_all(&frame.to_bytes()).must("send");
+    }
+
+    /// The next message that `wanted` picks.
+    fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let frame = read_frame(&mut self.stdout, Origin::Daemon)
+                .must("read")
+                .must("a message");
+            let msg = serde_json::from_slice(frame.payload()).must("JSON");
+            if wanted(&msg) {
+                return msg;
+            }
+        }
+    }
+
+    fn ask(&mut self, m: &str) -> Value {
+        self.send(&json!({"id": 1, "m": m, "p": {}}));
+        self.until(|msg| msg["id"] == 1)["ok"].clone()
+    }
+
+    fn leave(mut self) {
+        drop(self.stdin);
+        self.ssh.wait().must("the bridge's ssh");
+    }
+}
+
+/// Turns linger off again for the user of the `core.linger` test, whatever became of it.
+struct LingerOff<'a>(&'a Server);
+
+impl LingerOff<'_> {
+    fn root(&self, command: &str) {
+        let mut ssh = self.0.ssh(&format!("loginctl {command} zk-ssh-asks"));
+        let args: Vec<_> = ssh
+            .get_args()
+            .map(|arg| {
+                if arg == self.0.user {
+                    "root".into()
+                } else {
+                    arg.to_owned()
+                }
+            })
+            .collect();
+        ssh = Command::new("ssh");
+        let out = ssh.args(args).stdin(Stdio::null()).output().must("run ssh");
+        assert!(
+            out.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+impl Drop for LingerOff<'_> {
+    fn drop(&mut self) {
+        self.root("disable-linger");
+    }
+}
+
+/// AC-SSH-62, AC-SSH-63: the one click of a user whose programs logind ends. The core and the program that run are the ones
+/// that stay: nothing is started again.
+#[test]
+fn one_request_keeps_what_runs_from_ending_at_logout() {
+    let server = match Server::start("asks") {
+        Ok(server) => server,
+        Err(why) => return skip_without("ssh-server", &why),
+    };
+    let warned = json!(["logout_ends_terminals"]);
+
+    // Started by somebody at the server: true for him as ever, and for the app that came over SSH it says what is.
+    let local = server.sh(&format!(
+        "unset SSH_CONNECTION; {}",
+        server.zookeepr("project add --folder .")
+    ));
+    assert!(local.contains("\"ok\":true"), "{local}");
+    let mut app = App::connect(&server);
+    let status = zookeepr_testkit::wait_for("the warning", Duration::from_secs(10), || {
+        let status = app.ask("core.status");
+        (status["persistence"] == "degraded").then_some(status)
+    });
+    assert_eq!(status["warnings"], warned);
+    app.leave();
+    server.cli("core stop");
+
+    let mut app = App::connect(&server);
+    server
+        .cli("terminal new -- /bin/sh -c 'echo $$ >../program.tmp; mv ../program.tmp ../program; exec sleep 1000000'");
+    let before = app.ask("core.status");
+    assert_eq!(
+        (&before["persistence"], &before["warnings"]),
+        (&json!("degraded"), &warned)
+    );
+    let core = server.sh(&format!("{IDENTITY}; id_of {}", before["pid"]));
+    let program = zookeepr_testkit::wait_for("the terminal's program", Duration::from_secs(30), || {
+        let look = format!(
+            "{IDENTITY}; cd {}; test -f program && id_of $(cat program) || :",
+            server.home
+        );
+        Some(server.sh(&look)).filter(|id| !id.is_empty())
+    });
+
+    let root = LingerOff(&server);
+    let mut answer = app.ask("core.linger");
+    if answer["state"] == "not_allowed" {
+        // No polkit there: the user has an administrator type it, and asks again.
+        assert_eq!(answer["command"], "sudo loginctl enable-linger zk-ssh-asks");
+        assert_eq!(app.ask("core.status")["persistence"], "degraded");
+        root.root("enable-linger");
+        answer = app.ask("core.linger");
+    }
+    assert_eq!(answer, json!({"state": "kept"}));
+    assert_durable(&app.ask("core.status"));
+    app.leave();
+    // sleep: the observation itself, as above.
+    std::thread::sleep(AFTER_LOGOUT);
+    assert_eq!(server.running(&core, &program), ALIVE);
+    assert_durable(&server.cli("core status"));
 }

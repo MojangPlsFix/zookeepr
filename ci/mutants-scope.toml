@@ -14,6 +14,7 @@ must_include = [
   "crates/zookeepr/src/status/**/*.rs",
   "crates/zookeepr/src/resume/**/*.rs",
   "crates/zookeepr/src/skill/**/*.rs",
+  "crates/zookeepr/src/ssh_ask/**/*.rs",   # who may ask, which question an answer belongs to
   "crates/zookeepr/src/usage/**/*.rs",
   "crates/zookeepr/src/update/**/*.rs",
   "crates/zookeepr/src/git/**/*.rs",
@@ -113,6 +114,7 @@ must_exclude = [
   "crates/zookeepr/src/agent/scratch.rs",      # test-only scratch directory
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO
   "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls
+  "crates/zookeepr/src/ssh_ask/sys.rs",    # IO shell: the socket, a thread per caller, stdio
   "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, write, delete
   "crates/zookeepr/src/usage/shell.rs",    # IO shell: sequences usage/ decisions, publishes, writes usage.json; decisions live in usage/{merge,manual,state,persist}.rs
   "crates/zookeepr/src/usage/scheduler_sys.rs", # IO shell: the scheduler thread (recv_timeout) and fetch workers; decisions live in usage/scheduler.rs
@@ -125,6 +127,7 @@ must_exclude = [
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/watch_sys.rs",  # inotify and Windows folder notifications; decisions in vm/config/load.rs
   "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only
+  "crates/zookeepr-app/src/conn/ask.rs",   # IO shell: the `zookeepr ssh-ask` process and its pipes
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "crates/zookeepr/src/lib.rs",            # module declarations only
   "crates/zookeepr-app/src/lib.rs",        # module declarations only
@@ -140,6 +143,7 @@ must_exclude = [
   "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs
   "crates/zookeepr-app/src/e2e_control/**",    # its query snapshot (IO shell over the app state)
   "crates/zookeepr-app/src/wsl_deploy.rs",    # WSL deploy IO shell (wsl.exe pipe, stdin bytes); plan in vm/deploy.rs
+  "crates/zookeepr-app/src/ssh_deploy.rs",    # IO shell: a server's `ssh`; decisions in vm/ssh_{args,deploy,end}.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO; decisions live in vm/tray.rs and vm/autostart.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO; decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec before any thread (D25a)

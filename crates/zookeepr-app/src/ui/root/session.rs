@@ -88,6 +88,7 @@ impl RootView {
             settings: None,
             settings_category: None,
             setup_run: None,
+            asking: Default::default(),
             update_first: None,
             chooser: None,
             search: None,

@@ -283,15 +283,15 @@ From alpha 6 (DECISIONS "Linux servers over SSH"; proof, measurements and the re
 **Connect.** One `ssh` child per server: `%SystemRoot%\System32\OpenSSH\ssh.exe` on Windows, the first `ssh` on `PATH` on Linux, 8.4 or newer. One sign-in covers all of it:
 
 1. `ssh <fixed options> [-o BatchMode=yes] -- <destination> <one-line sh start>`. The options switch off what a user's config may add and a bridge cannot bear: a terminal, a remote command, forwarded agents and ports, a shared connection. Keys, jump hosts and known hosts stay the user's.
-2. The app sends the script on stdin. It checks the installed core by length and SHA-256 and answers a line that starts with this connection's nonce; what a login shell prints before that line is skipped, up to 64 KiB.
-3. On `missing` the app sends the binary, which is checked, tried and renamed into place.
+2. The app sends the script (`assets/ssh-connect.sh`) on stdin. It checks the installed core by SHA-256 (by `cksum` where there is no `sha256sum`) and answers a line that starts with this connection's nonce; what a login shell prints before that line is skipped, up to 64 KiB.
+3. On `missing` the app sends the binary, which is checked, tried and put into place. Where a newer version was ever installed (`core/newest`), the script runs that one instead and asks for nothing.
 4. The script becomes `zookeepr core connect` with the same stdin and stdout, and the app sends `hello`.
 
 The app sends nothing before the answer to the step before. Installing times out 45 s after the last progress, not after its start.
 
 **Questions.** `ssh` asks through `SSH_ASKPASS`, which is `zookeepr` itself; it reaches the window over an owner-only socket of a `zookeepr ssh-ask` child, since the app has no socket code (D14). Only a click connects without `BatchMode=yes`.
 
-**Why a connection ended** is one value (`vm/server.rs` `End`), and it decides what follows: `Unreachable` and `Lost` are tried again with the usual backoff (0, 1, 2, 5, 10, 30 s); a refused sign-in, an unknown or changed host key and a system without a core wait for the user, because servers lock out an address that keeps failing. `ServerAliveInterval` and `ServerAliveCountMax` end a dead connection within 20 s.
+**Why a connection ended** is one value (`vm/server.rs` `End`), and it decides what follows: `Unreachable` and `Lost` are tried again with the usual backoff (0, 1, 2, 5, 10, 30 s); a refused sign-in, an unknown or changed host key, a system without a core, a failed installation, an unusable `ssh` here and a newer core of another protocol wait for the user, because servers lock out an address that keeps failing. `ServerAliveInterval` and `ServerAliveCountMax` end a dead connection within 20 s.
 
 **One connection per app.** `hello.app` is the id of the app instance. A new `hello` with the same id first closes that app's older connection, so input and requests from before a cut are dropped with it. Another id closes nothing: two computers can use one server.
 

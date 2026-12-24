@@ -5,17 +5,18 @@ use serde_json::{Value, json};
 use zookeepr_proto::agent::AgentSpawned;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
-use zookeepr_proto::handshake::Persistence;
+use zookeepr_proto::handshake::{PROTO, Persistence};
 use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
 use zookeepr_proto::model::{ProjectView, TermState, Worktree};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
 };
-use zookeepr_proto::terminal::{TerminalFilePut, TerminalFilesPut};
+use zookeepr_proto::terminal::TerminalFilePut;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
+use super::features;
 use super::refusal::{log_refusal, refused};
 use super::{
     EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update,
@@ -24,6 +25,7 @@ use super::{
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
+use crate::vm::server::End;
 use crate::vm::status_pace::Offer;
 use crate::vm::tabs::Harness;
 use crate::vm::upgrade::{Upgrade, Welcomed};
@@ -74,6 +76,10 @@ impl EnvConn {
                 }
                 vec![Update::Stream { terminal, frame }]
             }
+            Item::Installing(percent) => {
+                self.installing = Some(percent);
+                vec![Update::Phase]
+            }
             Item::Why(end) => {
                 self.state.ended_by(end);
                 Vec::new()
@@ -81,6 +87,7 @@ impl EnvConn {
             Item::Ended(_) => self.end_link(now),
             Item::Build(build) => {
                 self.link_build = Some(build);
+                self.installing = None;
                 Vec::new()
             }
             // Dropping the link closes the bridge's stdin, which ends it; its reader's late `Ended` is stale. A
@@ -127,6 +134,7 @@ impl EnvConn {
         self.upgrade = Upgrade::Current;
         self.held_view = None;
         self.link_build = None;
+        self.installing = None;
         self.pending.clear();
         self.ops.clear();
         self.streams.clear();
@@ -165,7 +173,11 @@ impl EnvConn {
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
                 self.state.set_features(&welcome.features);
-                let (upgrade, next) = Upgrade::welcome(&welcome.build, self.link_build.as_deref());
+                let (upgrade, next) = if self.on_server() {
+                    Upgrade::server_welcome(&welcome.build, self.link_build.as_deref())
+                } else {
+                    Upgrade::welcome(&welcome.build, self.link_build.as_deref())
+                };
                 self.upgrade = upgrade;
                 Harness::describe(&welcome.harness_descriptors);
                 self.welcome = Some(*welcome);
@@ -177,6 +189,11 @@ impl EnvConn {
                     }
                 }
                 vec![Update::Phase]
+            }
+            DaemonMsg::Refused(refused) if self.on_server() && refused.have > PROTO => {
+                // Nothing here may restart it into this app's older build.
+                self.state.ended_by(End::NewerCore);
+                self.end_link(now)
             }
             DaemonMsg::Refused(refused) => {
                 self.watchdog = None;
@@ -382,13 +399,7 @@ impl EnvConn {
                     result: put.map(|put| put.path).map_err(|err| err.to_string()),
                 }]
             }
-            Pending::PutPart { terminal } => {
-                let put = serde_json::from_value::<TerminalFilesPut>(value);
-                vec![Update::PartPut {
-                    terminal,
-                    result: put.map(|put| put.paths).map_err(|err| err.to_string()),
-                }]
-            }
+            Pending::PutPart { terminal } => vec![features::part_put(terminal, value)],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {

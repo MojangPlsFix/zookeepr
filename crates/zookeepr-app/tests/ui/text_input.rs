@@ -114,6 +114,55 @@ fn open(width: f32, scale: f32) -> Opened {
     Opened { driver, input, changes }
 }
 
+/// AC-SSH-32: a field for a secret shows bullets to the screen, to assistive technology and to the input method, copies
+/// nothing, and hands its text out once.
+#[test]
+fn a_masked_field_shows_and_copies_nothing() {
+    let mut t = open(300.0, 1.0);
+    t.ime(|input, _, cx| {
+        let style = TextInputStyle::field();
+        *input = TextInput::new("", style, cx).named("Password").masked();
+        cx.notify();
+    });
+    let window = t.driver.window;
+    let input = t.input.clone();
+    t.driver
+        .cx
+        .update_window(window, |_, window, cx| window.focus(&input.focus_handle(cx), cx))
+        .expect("focus");
+    t.driver.capture();
+    t.driver.type_text("Hü 2");
+    t.driver
+        .cx
+        .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into())));
+    t.driver.keys("secondary-a secondary-c secondary-x");
+    assert_eq!(
+        t.driver
+            .cx
+            .update(|cx| cx.read_from_clipboard())
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("before")
+    );
+    assert_eq!(t.text(), "Hü 2", "cut takes nothing away");
+    let mut actual = None;
+    let told = t.ime(|input, window, cx| input.text_for_range(0..4, &mut actual, window, cx));
+    assert_eq!(told.as_deref(), Some("••••"));
+    let bounds = gpui::Bounds::new(gpui::point(px(0.0), px(0.0)), gpui::size(px(300.0), px(20.0)));
+    let x = |t: &mut Opened, at: usize| {
+        let at = t.ime(|input, window, cx| input.bounds_for_range(at..at, bounds, window, cx));
+        f32::from(at.expect("drawn").left())
+    };
+    let steps: Vec<f32> = (0..=4).map(|at| x(&mut t, at)).collect();
+    assert!(
+        steps.windows(2).all(|w| (w[1] - w[0] - steps[1]).abs() < 0.01),
+        "one bullet each: {steps:?}"
+    );
+    let taken = t.ime(|input, _, cx| input.take(cx));
+    assert_eq!(taken.reveal(), "Hü 2");
+    assert_eq!(t.text(), "");
+}
+
 #[test]
 fn text_input_typing_and_editing_keys() {
     case(
