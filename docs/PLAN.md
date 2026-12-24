@@ -725,7 +725,7 @@ pub struct TerminalRec {
     pub state: TermState,                                  // Pending | Running | Backoff | Exited{code} | Lost | Stopped{reason}
     pub quiet: bool, pub unread_hold: bool,               // `agent spawn --quiet`; a held "unread" mark (D39)
     pub status: AgentStatus, pub created_by: Creator,      // App | Cli{caller: Option<TermId>}
-    pub pid_start: Option<(u32, u64)>,                     // the run's direct child pid + start time: duplicate check (Unix), and whose 7577 record resumes
+    pub pid_start: Option<(u32, u64)>,                     // the run's direct child pid + start time: duplicate check, and whose 7577 record resumes
     pub retry: Option<Retry>,                              // { failures, next_at_ms, eligible } (D41), persisted synchronously
 }
 ```

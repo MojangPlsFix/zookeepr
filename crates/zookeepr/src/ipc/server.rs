@@ -561,8 +561,7 @@ impl Server {
         &self.shared.terminals
     }
 
-    /// Hangs up every terminal for a shutdown of `kind`; their attach streams close
-    /// ([`hang_up_reason`]).
+    /// Hangs up every terminal for a shutdown of `kind`; their attach streams close ([`hang_up_reason`]).
     pub fn hang_up(&self, kind: StopKind) {
         self.shared.terminals.hang_up(&hang_up_reason(kind));
     }

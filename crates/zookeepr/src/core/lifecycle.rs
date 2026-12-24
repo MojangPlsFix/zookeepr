@@ -1,6 +1,7 @@
-//! Planned shutdowns (D10, PLAN §Autostart 5): `core.stop` (every program ends; terminals `Stopped{user}`, no resume,
-//! or `Lost` when the app's "Quit and stop all terminals" asks for them back), and the ones that end no program — `core.restart`, an accepted `restart_if_idle`, SIGTERM — which leave terminals `Lost` for the
-//! next daemon to resume; idle exit has no live terminal by definition.
+//! Planned shutdowns (D10, PLAN §Autostart 5): `core.stop` ends every program; its terminals are `Stopped{user}`, no
+//! resume, or `Lost` when the app's "Quit and stop all terminals" asks for them back. `core.restart`, an accepted
+//! `restart_if_idle` and SIGTERM end none, and what no holder keeps is `Lost` for the next daemon to resume; idle exit
+//! has no live terminal by definition.
 //!
 //! Every path drains in one order ([`drain`]): close admission (new requests get `busy`, nothing more is
 //! spawned), hand the terminals over to their PTY holders (not for `core.stop`: the programs keep running),
