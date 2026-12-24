@@ -45,7 +45,7 @@ pub(super) fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf
         bin_dir,
         shell_dir,
         probe,
-        persistence: info.durability(hub.keeper_flag()),
+        persistence: info.durability(hub.flags()),
         resume,
         files,
     }

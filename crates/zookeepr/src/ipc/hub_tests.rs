@@ -6,6 +6,7 @@ use zookeepr_proto::model::{AgentStatus, TermState, Word};
 use zookeepr_proto::msg::RecordKind;
 
 use super::*;
+use crate::ipc::platform;
 
 fn hub() -> (Hub, Receiver<Cmd<Deadline>>) {
     let (timer, rx) = mpsc::channel();
@@ -14,6 +15,12 @@ fn hub() -> (Hub, Receiver<Cmd<Deadline>>) {
         timer,
     };
     (Hub::with_idle(hook, 1, 0), rx)
+}
+
+/// A connected client: the other end of its socket, and its id.
+fn client(hub: &Hub) -> (platform::Stream, ClientId) {
+    let (peer, sock) = platform::Stream::pair().unwrap();
+    (peer, hub.add(Arc::new(ClientQueue::new(1 << 10, sock))))
 }
 
 /// Registers a waiter on `ids` giving up at `deadline` (as `wait_begin` does for a connected client).
@@ -170,7 +177,11 @@ fn admitted_work_is_pending_until_done_and_a_stop_closes_admission() {
         resuming: vec![TerminalId::from_u32(7)],
         ..Waiting::default()
     });
-    let admit = |admission| hub.decide(1, |live, closed, _| ((live.pending, closed), None, admission));
+    let (_peer, id) = client(&hub);
+    let admit = |admission| {
+        hub.decide(id, |live, closed, _| ((live.pending, closed), None, admission))
+            .expect("connected")
+    };
     let (seen, first) = admit(Admission::Work);
     assert_eq!(seen, (1, false));
     let (seen, second) = admit(Admission::Work);
@@ -192,6 +203,56 @@ fn admitted_work_is_pending_until_done_and_a_stop_closes_admission() {
     );
     drop(second);
     assert_eq!(hub.live().pending, 0);
+}
+
+/// What a logout ends is told as it is: the daemon's own session until linger is on, and a unit only while an app that came
+/// over SSH left its `keepalive`.
+#[test]
+fn a_logout_ends_a_session_always_and_a_unit_while_a_login_keeps_it() {
+    let hub = Arc::new(hub().0);
+    let told = |hub: &Hub| {
+        let live = hub.live().logout_ends;
+        assert_eq!(
+            hub.flags().logout_ends.load(Ordering::Acquire),
+            live,
+            "the records say the same"
+        );
+        live
+    };
+    let (_peer, keepalive) = client(&hub);
+    assert!(!hub.set_ends(|ends| ends.unit = true), "nobody came over SSH");
+    assert!(!told(&hub));
+    hub.decide(keepalive, |_, _, _| ((), Some(Role::Keepalive), Admission::None));
+    assert!(told(&hub));
+    assert!(hub.remove(keepalive), "its login ended");
+    assert!(!told(&hub));
+
+    assert!(hub.set_ends(|ends| ends.session = true));
+    let (_peer, other) = client(&hub);
+    assert!(!hub.remove(other), "another connection says nothing of it");
+    assert!(told(&hub));
+    assert!(hub.set_ends(|ends| *ends = Ends::default()));
+    assert!(!told(&hub));
+}
+
+/// "One app, one connection": from the moment an app's new connection said hello, a request its older one still had on the
+/// way is not even decided, and the older one, late, never takes over from the newer.
+#[test]
+fn nothing_an_apps_older_connection_still_sends_is_decided() {
+    let hub = Arc::new(hub().0);
+    let clients: Vec<_> = (0..4).map(|_| client(&hub)).collect();
+    let [old, other, new, late] = [0, 1, 2, 3].map(|n| clients[n].1);
+    let claim = |id, app| {
+        hub.claim(id, app)
+            .map(|older| older.into_iter().map(|(id, _)| id).collect::<Vec<_>>())
+    };
+    assert_eq!(claim(old, "laptop"), Some(vec![]));
+    assert_eq!(claim(other, "desktop"), Some(vec![]), "another app of the same user");
+    assert_eq!(claim(late, "laptop"), Some(vec![old]));
+    assert_eq!(claim(new, "laptop"), None, "its hello came after a newer connection's");
+    let decided = |id| hub.decide(id, |_, _, _| ((), None, Admission::Work)).is_some();
+    assert!(!decided(old));
+    assert!(decided(other) && decided(late));
 }
 
 #[test]

@@ -45,6 +45,14 @@ pub use uds_windows::UnixListener as Listener;
 #[derive(Debug, Clone)]
 pub struct Stream(Arc<uds_windows::UnixStream>);
 
+#[cfg(test)]
+impl Stream {
+    /// Two connected ends, as `std`'s has them on Unix.
+    pub fn pair() -> io::Result<(Stream, Stream)> {
+        uds_windows::UnixStream::pair().map(|(a, b)| (Stream(Arc::new(a)), Stream(Arc::new(b))))
+    }
+}
+
 impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         (&*self.0).read(buf)

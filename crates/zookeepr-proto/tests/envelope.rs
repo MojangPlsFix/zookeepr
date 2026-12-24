@@ -39,6 +39,7 @@ fn hello(proto: u32, client: Role) -> Hello {
         build: "0.4.0+1a2b3c4d".into(),
         features: vec![],
         caller: None,
+        app: None,
     }
 }
 
@@ -616,7 +617,8 @@ fn unknown_fields_ignored() {
             client: Role::Cli,
             build: "b".into(),
             features: vec![],
-            caller: None
+            caller: None,
+            app: None,
         }))
     );
     let welcome = decode_daemon_msg(&msg(&json!({"welcome": to_json(&w)})));

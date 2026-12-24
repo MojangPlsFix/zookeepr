@@ -199,6 +199,7 @@ impl Shared {
         let git = Arc::new(Git::new());
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
         hub.set_safe_mode(config.info.safe_mode);
+        hub.set_ends(|ends| ends.session = config.info.logout_ends);
         let resumer = Arc::new(Resumer::new(Arc::clone(&hub), Arc::clone(&clock), config.info.clone()));
         let terminals = Terminals::new(
             Arc::clone(&hub) as Arc<dyn Host>,
@@ -831,6 +832,7 @@ mod tests {
             env: env_info(zookeepr_proto::layout::Platform::Linux, None, "/", None, 0),
             start_class: StartClass::Clean,
             safe_mode: false,
+            logout_ends: false,
             persistence: Persistence::Durable,
             features: Vec::new(),
             warnings: Vec::new(),

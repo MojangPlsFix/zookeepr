@@ -33,6 +33,7 @@ fn info() -> DaemonInfo {
         env: env_info(Platform::Linux, None, "/home/u", Some("/bin/sh"), 1000),
         start_class: StartClass::Clean,
         safe_mode: false,
+        logout_ends: false,
         persistence: Persistence::Durable,
         features: Vec::new(),
         warnings: Vec::new(),
@@ -250,7 +251,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("errors.list"), Some(Method::ErrorsList));
     assert_eq!(Method::route("errors.clear"), Some(Method::ErrorsClear));
     assert_eq!(Method::route("errors.app"), Some(Method::ErrorsApp));
-    assert_eq!(METHODS.len(), 63);
+    assert_eq!(METHODS.len(), 64);
 }
 
 #[test]
@@ -520,6 +521,7 @@ fn core_status_reports_live_state() {
         app_attached: true,
         keeper_connected: false,
         safe_mode: false,
+        logout_ends: false,
     };
     let v = ok(&h.request(1, "core.status", json!({"extra":1})), 1);
     assert_eq!(
