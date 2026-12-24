@@ -25,7 +25,7 @@ pub const HINT_VAR: &str = "SSH_ASKPASS_PROMPT";
 /// What an answer on the socket starts with, so that an empty one is not mistaken for none.
 pub const ANSWER: u8 = b'+';
 /// The longest question that is passed on, in bytes. `ssh`'s own are far shorter; a server writes the second factor's.
-pub const PROMPT_MAX: usize = 8 << 10;
+pub const PROMPT_MAX: usize = 8192;
 
 /// Text the user typed for `ssh`.
 #[derive(Clone, PartialEq, Eq)]
