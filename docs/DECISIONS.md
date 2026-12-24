@@ -2001,3 +2001,9 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
 - **An older app never replaces a server's core**: with the same protocol it connects, with another it says that zookeepr on this
   computer needs the update. Two computers can use one server.
 - **Signing in as root is allowed**, and said once: agents there can change everything on that server.
+
+- **How it is tested** (agent, slice H). The system's own `sshd` runs as the tests' user on localhost, one `sshd -i` for each
+  connection, with a client that never reads or writes the user's `~/.ssh`; a relay in front of it cuts, delays and narrows. Without
+  `sshd` such a test is reported as skipped on a developer's machine and fails in CI, whose int jobs declare the capability. What
+  only logind decides, a core after the last logout, runs every night over real logins to the runner itself (`ci/ssh-server.sh`).
+  Criteria are the area SSH (`docs/acceptance/servers.md`), the threat model is `docs/security.md` "Servers over SSH".

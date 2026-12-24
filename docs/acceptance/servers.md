@@ -26,7 +26,7 @@ tables of `docs/spikes/f-ssh.md`, whose sections (§) and threats (T1 to T9) the
 | AC-SSH-08 | A new `hello` with the id of an app closes that app's older connection before anything else is answered. A key and a request sent over the older one during a cut have no effect once the network is back, whether or not the tab was attached again. | integration | Slice A | §3 | Alpha 6 |
 | AC-SSH-09 | A `hello` with another app's id, or with none (an older app, the CLI), closes nothing: two computers use one core at once. | integration | Slice A | §3, §7 | Alpha 6 |
 | AC-SSH-10 | The bridge of a replaced connection ends on the server at once. | integration | Slice A | §3 | Alpha 6 |
-| AC-SSH-11 | After a restart of the server its core starts as `class=Reboot` with the first connection: an agent with a saved session comes back with its resume arguments, one without starts fresh, a shell comes back, and a command comes back as a shell and is not run again. Before that connection no process of zookeepr runs, also with linger on. | integration | Slice A, H | §2 | Alpha 6 |
+| AC-SSH-11 | After a restart of the server its core starts as `class=Reboot` with the first connection: an agent with a saved session comes back with its resume arguments, one without starts fresh, a shell comes back, and a command comes back as a shell and is not run again. Before that connection no process of zookeepr runs, also with linger on. | integration | `crates/zookeepr-testkit/tests/ssh_reboot.rs::a_restarted_server_waits_for_the_connection_and_then_resumes` | §2 | Alpha 6 |
 
 ## B. The connection
 

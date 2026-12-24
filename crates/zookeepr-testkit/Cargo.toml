@@ -93,6 +93,12 @@ path = "tests/fake_harness.rs"
 name = "sshd_relay"
 path = "tests/sshd_relay.rs"
 
+# A server that restarts, reached over `ssh` (needs the `sshd` capability).
+[[test]]
+name = "ssh_reboot"
+path = "tests/ssh_reboot.rs"
+required-features = ["test-hooks"]
+
 # What outlives the last login on a real server (needs the `ssh-server` capability and `just e2e-build-wsl`).
 [[test]]
 name = "ssh_lifetime"
