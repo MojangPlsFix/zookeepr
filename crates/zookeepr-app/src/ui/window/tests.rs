@@ -99,11 +99,9 @@ fn environments_list_registry_distros_minus_hidden_and_docker_desktop() {
     assert!(specs[0].launch.is_some(), "the native core is launched");
     let deployed: Vec<Option<&str>> = specs[1..]
         .iter()
-        .map(|s| {
-            s.launch
-                .as_ref()
-                .and_then(|l| l.deploy.as_ref())
-                .map(|d| d.label.as_str())
+        .map(|s| match s.launch.as_ref()?.deploy.as_ref()? {
+            Before::Distro(deploy) => Some(deploy.label.as_str()),
+            Before::Server(_) => None,
         })
         .collect();
     assert_eq!(

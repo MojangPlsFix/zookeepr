@@ -7,11 +7,14 @@
 //!   snapshot, the core does, atomically. `ok`: the core drains and exits, and the link's end reconnects to the app's
 //!   own build. `busy {live_terminals, pending}`: the app connects as usual and shows the update banner; it never
 //!   restarts silently, and only the user's confirmation sends the unguarded `core.restart {if_idle:false}`, once.
+//! - **On a server** ([`Upgrade::server_welcome`]) only an older core is one to replace: other computers may use it too, with
+//!   newer versions, and two of them would restart each other's core at every connect.
 //! - **Mismatch** (`refused`, another protocol): only the stable management envelope (`core.status`, `core.stop`,
 //!   `core.restart`) goes to that core: no `events.subscribe`, no `terminal.attach`, nothing else.
 
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
 use zookeepr_proto::mgmt::is_management;
+use zookeepr_proto::release::Version;
 
 /// Where one link's core stands against this app's build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,6 +49,15 @@ impl Upgrade {
             Some(expected) if expected != build => (Upgrade::Guarded, Welcomed::RestartIfIdle),
             _ => (Upgrade::Current, Welcomed::Connect),
         }
+    }
+
+    /// [`Upgrade::welcome`] of a server's core: one of a newer version stays, and so does one whose version cannot be read.
+    /// Another binary of the same version is replaced as everywhere: releases have one, so only a developer has two.
+    pub fn server_welcome(build: &str, expected: Option<&str>) -> (Upgrade, Welcomed) {
+        let version = |build: &str| Version::parse(build.split_once('+').map_or(build, |(version, _)| version));
+        let ours =
+            expected.filter(|ours| matches!((version(build), version(ours)), (Some(core), Some(app)) if core <= app));
+        Upgrade::welcome(build, ours)
     }
 
     /// The answer to the guarded restart (`Ok`: accepted) of a core that welcomed with `live_terminals`: the next
@@ -132,6 +144,37 @@ mod tests {
         }
         // A bridge whose build is not known never restarts the core.
         assert_eq!(Upgrade::welcome(OLD, None), (Upgrade::Current, Welcomed::Connect));
+    }
+
+    /// AC-UPG-17: two computers with different versions use one server.
+    #[test]
+    fn an_older_app_leaves_a_servers_core_alone() {
+        const APP: &str = "0.1.0-alpha.6+32be7311";
+        for core in [
+            "0.1.0-alpha.7+47de1fda",
+            "0.1.0+47de1fda",
+            "0.2.0-alpha.1",
+            "next+47de1fda",
+            "",
+            APP,
+        ] {
+            assert_eq!(
+                Upgrade::server_welcome(core, Some(APP)),
+                (Upgrade::Current, Welcomed::Connect),
+                "{core:?}"
+            );
+        }
+        for core in ["0.1.0-alpha.5+47de1fda", "0.0.9", "0.1.0-alpha.6+47de1fda"] {
+            assert_eq!(
+                Upgrade::server_welcome(core, Some(APP)),
+                (Upgrade::Guarded, Welcomed::RestartIfIdle),
+                "{core:?}"
+            );
+        }
+        assert_eq!(
+            Upgrade::server_welcome("0.0.9", None),
+            (Upgrade::Current, Welcomed::Connect)
+        );
     }
 
     #[test]
