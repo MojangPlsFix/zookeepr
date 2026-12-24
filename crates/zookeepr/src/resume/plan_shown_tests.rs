@@ -174,6 +174,17 @@ fn a_reported_codex_thread_counts_as_open() {
     let world = with_record(with_record(Fake::new(&["/w"]), 1, codex(U)), 2, codex(V));
     let both = plan(&[first.clone(), second], Gate::Resume, false, &world);
     assert_eq!(both.agents, [id(2), id(1)]);
+    // Any other command is of the session on the record, when it starts the record's harness.
+    let omp = |program| {
+        let command = |program| reported(&[program, "--resume", "a1"], None, None);
+        let world = with_record(Fake::new(&["/w"]), 1, command(program));
+        let world = with_record(world, 2, command("/x/omp"));
+        let shown = moved(2, "omp", U, None, 9);
+        let tab = agent(1, "omp", U, 5);
+        plan(&[tab, shown], Gate::Resume, false, &world).stops
+    };
+    assert_eq!(omp("/x/omp"), [(id(1), SESSION_OPEN)]);
+    assert!(omp("/x/vim").is_empty());
     // A shell comes back with its command whatever else runs: the tab leaves it the thread.
     let shell = rec(3, TermKind::Shell);
     let world = with_record(Fake::new(&["/w"]), 3, codex(U));

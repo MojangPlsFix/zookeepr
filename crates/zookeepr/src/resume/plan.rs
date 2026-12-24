@@ -402,15 +402,19 @@ pub fn guess_taken(records: &[TerminalRec], rec: &TerminalRec) -> bool {
     })
 }
 
-/// The conversation `respawn` opens for `rec`: the one a reported `codex resume` names, else the record's.
+/// The conversation `respawn` opens for `rec`: the one a reported `codex resume` names, else the record's of that harness.
 fn opens<'a>(rec: &'a TerminalRec, respawn: &'a Respawn) -> Option<Session<'a>> {
     match respawn {
         Respawn::Agent { session: Some(_), .. } | Respawn::Typed { .. } => typed::session(rec),
-        Respawn::Reported { harness, argv, .. } => Some(Session {
-            harness: harness.as_ref()?.key(),
-            id: codex_thread(argv)?,
-            file: None,
-        }),
+        Respawn::Reported { harness, argv, .. } => {
+            let harness = harness.as_ref()?.key();
+            let named = codex_thread(argv).map(|id| Session {
+                harness,
+                id,
+                file: None,
+            });
+            named.or_else(|| typed::session(rec).filter(|held| held.harness == harness))
+        }
         _ => None,
     }
 }

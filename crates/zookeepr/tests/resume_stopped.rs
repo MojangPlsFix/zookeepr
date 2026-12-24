@@ -162,7 +162,9 @@ fn what_quit_and_stop_all_ended_comes_back_and_what_core_stop_ended_does_not() {
 fn shows(inst: &Instance, t: &str, session: &str, source: &str) {
     hook(inst, t, session, source);
     wait_for("the session on the record", PATIENCE, || {
-        (listed(inst, t)["session_id"] == session).then_some(())
+        let workspace = inst.workspace_json()?;
+        let mut records = workspace["terminals"].as_array()?.iter();
+        (records.find(|r| r["id"] == t)?["typed_agent"]["session_id"] == session).then_some(())
     });
 }
 
@@ -203,6 +205,7 @@ fn an_agent_tab_comes_back_with_the_conversation_it_showed_last() {
     let (inst, mut daemon, mut app, cwd) = hooked();
     let (cleared, _) = spawn_claude(&inst, &mut app, &cwd);
     shows(&inst, &cleared, U, "clear");
+    let listed_before = listed(&inst, &cleared)["session_id"].clone();
     // A `claude -p` the agent runs in its shell starts a session of its own. The fake logs its hook once that has reported.
     let (nesting, own) = spawn_claude(&inst, &mut app, &cwd);
     hook(&inst, &nesting, W, "startup");
@@ -217,7 +220,10 @@ fn an_agent_tab_comes_back_with_the_conversation_it_showed_last() {
     assert_eq!(launch(&inst, &cleared, 2), ["--resume", U]);
     assert_eq!(launch(&inst, &nesting, 2), ["--resume", own.as_str()]);
     wait_for("the tab back", PATIENCE, || running(&mut app, &cleared).then_some(()));
-    assert_eq!(listed(&inst, &cleared)["session_id"], U);
+    assert_eq!(
+        (listed_before, listed(&inst, &cleared)["session_id"].clone()),
+        (json!(U), json!(U))
+    );
     assert_eq!(launches(&inst, &cleared).len(), 2, "once");
 
     // After a loss it is still that one, and by hand too.
