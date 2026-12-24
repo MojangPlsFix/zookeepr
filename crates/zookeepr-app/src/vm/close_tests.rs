@@ -316,6 +316,7 @@ fn quit_stop_targets_connected_cores_and_waits_for_every_answer() {
     assert_eq!(q.progress(), QuitProgress::Waiting);
     // Answers for other environments change nothing.
     assert_eq!(q.record("wsl:Arch", StopResult::Stopped), QuitProgress::Waiting);
+    assert_eq!(q.waiting().collect::<Vec<_>>(), ["native", "wsl:Ubuntu"]);
     assert_eq!(q.record("native", StopResult::Stopped), QuitProgress::Waiting);
     assert_eq!(q.record("wsl:Ubuntu", StopResult::Unreachable), QuitProgress::Exit);
 }

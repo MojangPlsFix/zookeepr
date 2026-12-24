@@ -601,17 +601,21 @@ fn a_user_who_is_back_does_not_wait_for_the_slow_part() {
     assert!(!c.hurry(now + S), "it is about to try anyway");
 
     // Never more attempts than the window holds, however often the focus changes.
-    let mut tries = 0;
-    for second in 0..60 {
-        let now = 8_000 * S + second * S;
-        if c.hurry(now) {
+    let (mut due, mut tried) = (c.retry_at(now + S).unwrap(), Vec::new());
+    for second in 2..130 {
+        let now = now + second * S;
+        if now >= due || c.hurry(now) {
             c.attempt(now);
             c.ended_by(End::Unreachable(String::new()));
             c.lost(now);
-            tries += 1;
+            due = c.retry_at(now).unwrap();
+            tried.push(second);
         }
     }
-    assert!((1..=5).contains(&tries), "{tries}");
+    let after = |from: u64| tried.iter().filter(|&&at| (from..from + 60).contains(&at)).count();
+    assert!((0..130).all(|from| after(from) <= CAP_ATTEMPTS), "{tried:?}");
+    // Four of its own, one for the user, and the next one when the first of the five is a minute old.
+    assert_eq!(tried[..5], [2, 4, 9, 10, 60]);
 
     // What waits for the user's answer, and an environment on this computer, are none of it.
     let mut asks = ConnState::new(true);

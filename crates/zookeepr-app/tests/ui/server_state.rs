@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::json;
 use zookeepr_app::conn::Item;
 use zookeepr_app::vm::ask::ChangedHost;
+use zookeepr_app::vm::close::QuitProgress;
 use zookeepr_app::vm::rail::EnvState;
 use zookeepr_app::vm::server::End;
 use zookeepr_proto::msg::{DaemonMsg, Reply, Response};
@@ -207,6 +208,29 @@ fn programs_are_kept_after_a_logout_by_a_click() {
                 .cx
                 .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
             assert_eq!(copied.as_deref(), Some("sudo loginctl enable-linger dev"));
+        },
+    );
+}
+
+/// AC-SSH-56: a server that answers no more does not hold up "Quit and stop all terminals"; the app stays and names it.
+#[test]
+fn a_silent_server_does_not_hold_up_the_stop() {
+    case(
+        "a_silent_server_does_not_hold_up_the_stop",
+        None,
+        "s-server-state",
+        "interact",
+        || {
+            let mut app = App::start(SERVER);
+            app.welcome(1, 1000);
+            assert!(app.run("core.stop"));
+            app.d.click("dialog.btn:action");
+            app.d.advance(Duration::from_secs(4));
+            assert!(app.read(|root, _| root.quit_progress() == Some(QuitProgress::Waiting) && root.notice().is_none()));
+            app.d.advance(Duration::from_secs(2));
+            let told = app.read(|root, _| root.notice().map(|notice| notice.text.clone()));
+            assert_eq!(told.as_deref(), Some("Could not stop Build box: it does not answer"));
+            assert_eq!(app.read(|root, _| root.quit_progress()), None);
         },
     );
 }

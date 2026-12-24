@@ -160,7 +160,7 @@ impl App {
         self.deliver(env, Item::Ended("it ended".into()));
     }
 
-    fn welcome(&mut self, env: usize, uid: u32) {
+    pub(crate) fn welcome(&mut self, env: usize, uid: u32) {
         let welcome = json!({
             "proto": 2, "build": "0.1.0+00000000", "pid": 7, "started_ms": 0, "ghostty": "x", "safe_mode": false,
             "live_terminals": 0, "persistence": "durable",
@@ -170,7 +170,7 @@ impl App {
         self.deliver(env, Item::Msg(DaemonMsg::Welcome(welcome)));
     }
 
-    fn run(&mut self, action: &str) -> bool {
+    pub(crate) fn run(&mut self, action: &str) -> bool {
         let root = self.root.clone();
         let ran = self.d.cx.update_window(self.d.window, |_, window, cx| {
             root.update(cx, |r, cx| r.run_action(action, window, cx))
