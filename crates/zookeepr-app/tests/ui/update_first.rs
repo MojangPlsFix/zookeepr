@@ -127,6 +127,60 @@ fn ac_modal_39_every_way_out_is_an_answer() {
     );
 }
 
+/// It waits for whatever is open, and comes by itself when that closes: no core has to tell anything first.
+#[test]
+fn ac_modal_39_it_comes_once_what_covered_it_closes() {
+    case(
+        "ac_modal_39_it_comes_once_what_covered_it_closes",
+        Some("AC-MODAL-39"),
+        SCENE,
+        "interact",
+        || {
+            type Step = fn(&mut Driver);
+            fn click(d: &mut Driver, id: &str) {
+                d.click(id);
+            }
+            fn run(d: &mut Driver, action: &str) {
+                let root = crate::tree::root_of(d);
+                d.cx.update_window(d.window, |_, window, cx| {
+                    root.update(cx, |root, cx| root.run_action(action, window, cx))
+                })
+                .expect("the window");
+                d.cx.run_until_parked();
+            }
+            let escape: Step = |d| {
+                d.keys("escape");
+            };
+            let usage: Step = |d| click(d, "rail.usage:claude");
+            let ways: [(&str, Step, Step); 9] = [
+                ("usage, Escape", usage, escape),
+                ("usage, its button", usage, usage),
+                ("usage, a click beside it", usage, |d| {
+                    d.click_at((900.0, 300.0));
+                }),
+                ("usage, another tab", usage, |d| run(d, "tab.next")),
+                ("Edit modal, Escape", |d| run(d, "worktree.rename"), escape),
+                (
+                    "Edit modal, Cancel",
+                    |d| run(d, "worktree.rename"),
+                    |d| click(d, "modal.btn:cancel"),
+                ),
+                ("palette", |d| run(d, "palette.open"), escape),
+                ("settings", |d| run(d, "settings.open"), escape),
+                ("the Agents page", |d| run(d, "skills.open"), escape),
+            ];
+            for (way, open, close) in ways {
+                let mut d = Scenario::new(SCENE).open();
+                open(&mut d);
+                tell(&mut d, two());
+                assert_eq!(asked(&mut d), None, "{way}: over it");
+                close(&mut d);
+                assert!(asked(&mut d).is_some(), "{way}: closed");
+            }
+        },
+    );
+}
+
 /// AC-STATE-28: a failed one is told in the notice bar with its reason, once.
 #[test]
 fn ac_state_28_a_failed_update_is_told_once() {

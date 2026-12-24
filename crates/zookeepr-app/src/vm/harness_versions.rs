@@ -92,6 +92,15 @@ pub struct HarnessVersions {
     ended: Vec<UpdateResult>,
     /// The harnesses the core updates together with their sessions.
     pub sessions: SessionUpdates,
+    /// The core is from before it could do that, as of the last question.
+    pub older: Option<OlderCore>,
+}
+
+/// A core that updates no harness with open sessions and does not tell which would come back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OlderCore {
+    /// The bar above the terminal offers `Restart core`, which brings one that does.
+    pub restart: bool,
 }
 
 /// A running terminal as the versions depend on it.
@@ -441,7 +450,11 @@ impl HarnessVersions {
                     shown.command.clone_from(&manual.command);
                 }
                 None if row.running.iter().any(|at| !at.comes_back()) => {
-                    note(session_updates::stands_in_the_way(&row.running), false)
+                    let text = match self.older {
+                        Some(core) => session_updates::runs_in(&row.running, core.restart),
+                        None => session_updates::stands_in_the_way(&row.running),
+                    };
+                    note(text, false)
                 }
                 None => {}
             }

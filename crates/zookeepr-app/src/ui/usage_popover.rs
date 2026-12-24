@@ -340,6 +340,7 @@ impl Render for UsagePopover {
             .left(px(LEFT))
             .bottom(px(self.bottom))
             .w(px(USAGE_WIDTH))
+            .max_w(window.viewport_size().width - px(LEFT + RAIL_GAP))
             .p(px(PADDING))
             .flex()
             .flex_col()

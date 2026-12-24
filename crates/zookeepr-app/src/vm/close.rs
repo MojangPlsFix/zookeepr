@@ -484,17 +484,15 @@ pub enum TrayStep {
     ShowWindow,
     /// Exit the app; no core is stopped.
     Exit,
-    /// Confirm in the window first; `show_window` when none is open.
-    Confirm { show_window: bool },
+    /// Show the window like `ShowWindow` and confirm in it first.
+    Confirm,
 }
 
-pub fn on_tray(command: TrayCommand, window_open: bool) -> TrayStep {
+pub fn on_tray(command: TrayCommand) -> TrayStep {
     match command {
         TrayCommand::Open => TrayStep::ShowWindow,
         TrayCommand::Quit => TrayStep::Exit,
-        TrayCommand::QuitAndStop => TrayStep::Confirm {
-            show_window: !window_open,
-        },
+        TrayCommand::QuitAndStop => TrayStep::Confirm,
     }
 }
 

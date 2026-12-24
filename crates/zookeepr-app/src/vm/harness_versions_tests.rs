@@ -154,6 +154,31 @@ fn a_row_says_why_it_offers_no_update() {
         runs(&["a", "b", "c", "d", "e"]),
         "“a”, “b”, “c” and 2 more have no session to come back to. Send them a message or close them, then update."
     );
+    // A core from before sessions came back with an update tells nothing of theirs: the row blames the core, not them.
+    let of_older = |restart: bool, titles: &[&str]| {
+        let at: Vec<Value> = titles
+            .iter()
+            .map(|title| json!({"terminal": "t_1", "title": title}))
+            .collect();
+        let mut store = one(json!({"running": at}));
+        store.older = Some(OlderCore { restart });
+        let (row, notes) = shown(&store);
+        assert_eq!((row.update_to, row.command), (None, None));
+        notes.join("|")
+    };
+    assert_eq!(
+        of_older(true, &["fix login", "api"]),
+        "Runs in “fix login” and “api”. Click “Restart core” above the terminal, then update here with them open."
+    );
+    assert_eq!(
+        of_older(true, &["api"]),
+        "Runs in “api”. Click “Restart core” above the terminal, then update here with it open."
+    );
+    assert_eq!(of_older(false, &["api"]), "Runs in “api”. Quit it there to update.");
+    assert_eq!(
+        of_older(false, &["a", "b"]),
+        "Runs in “a” and “b”. Quit them there to update."
+    );
     // Without a newer version neither the agents nor the installer matter.
     let managed = json!({"reason": "installed with npm for all users", "command": "sudo npm install -g x@latest"});
     let current = json!({"state": "current", "updatable": false, "manual": managed,

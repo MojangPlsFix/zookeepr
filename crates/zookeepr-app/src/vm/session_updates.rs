@@ -5,6 +5,7 @@
 use zookeepr_proto::update::{RunningIn, SessionPhase, SessionUpdate, SessionUpdateOf};
 
 use crate::vm::close::{Action, Alternate, Dialog};
+use crate::vm::conn_state::RESTART_CORE;
 use crate::vm::harness_versions::titles;
 use crate::vm::rail::EnvState;
 use crate::vm::remove::sentence;
@@ -157,6 +158,17 @@ pub fn stands_in_the_way(at: &[RunningIn]) -> String {
     };
     let names = titles(stuck.into_iter());
     format!("{names} {has} no session to come back to. Send {it} a message or close {it}, then update.")
+}
+
+/// `copy.skills_runs_in_restart` or `copy.skills_runs_in`: where the harness runs under a core that cannot say what would
+/// come back, and what helps; `restart`: a newer core is on offer.
+pub fn runs_in(at: &[RunningIn], restart: bool) -> String {
+    let (names, it) = (titles(at.iter()), if at.len() == 1 { "it" } else { "them" });
+    if restart {
+        format!("Runs in {names}. Click “{RESTART_CORE}” above the terminal, then update here with {it} open.")
+    } else {
+        format!("Runs in {names}. Quit {it} there to update.")
+    }
 }
 
 /// `copy.skills_sessions_updating`: beside an update whose sessions have ended.

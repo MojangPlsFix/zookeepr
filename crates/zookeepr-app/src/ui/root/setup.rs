@@ -130,9 +130,19 @@ impl RootView {
             || self.update_card().is_some()
     }
 
+    /// After every change of the root: once what covered the window is gone, however it closed, what waited for it opens,
+    /// unless the close itself opens something else.
+    pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let covered = self.covered();
+        if std::mem::replace(&mut self.was_covered, covered) && !covered {
+            cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
+        }
+    }
+
     /// Opens what waited for a window with nothing else open: the question sessions wait for first, then the setup's, else
     /// what the update notice has to say.
     pub(super) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.was_covered = self.covered();
         self.tell_failed_updates(cx);
         self.ask_update_first(window, cx);
         self.ask_setup(window, cx);

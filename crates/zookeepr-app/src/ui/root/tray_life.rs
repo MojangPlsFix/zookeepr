@@ -69,6 +69,9 @@ impl RootView {
             cx.subscribe_in(&self.projects, window, |this, _, event: &ProjectsEvent, window, cx| {
                 this.tree_event(event, window, cx)
             }),
+            cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+                this.follow_cover(window, cx)
+            }),
         ];
         if let Some(s) = &self.session {
             subs.push(

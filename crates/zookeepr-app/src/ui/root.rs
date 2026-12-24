@@ -487,6 +487,8 @@ pub struct RootView {
     image_paste: paste::ImagePaste,
     /// What the last frame showed of the lists, but for what the views draw.
     drawn: batch::Drawn,
+    /// Whether something covered what opens on its own when last looked ([`RootView::follow_cover`]).
+    was_covered: bool,
     /// The bound window's title as last set.
     os_title: Option<String>,
     /// What the tray icon says.

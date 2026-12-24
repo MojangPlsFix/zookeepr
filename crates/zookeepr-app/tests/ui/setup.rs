@@ -460,6 +460,22 @@ fn ac_panel_48_the_question_never_covers_an_overlay_and_waits_for_a_window() {
     app.driver.keys("escape");
     wait_question(&mut app);
     drop(app);
+    // It waits for the Edit modal as well, which opens over the palette here and outlives it.
+    crate::conn::add_work_project(&native.env());
+    native.cli(&["core", "stop"], &[]);
+    let mut app = open(vec![native.spec()]);
+    run(&mut app, "palette.open");
+    app.connected(&mut native);
+    wait_due(&mut app);
+    app.wait("the project", |app| app.read(crate::conn::has_worktree));
+    run(&mut app, "project.rename");
+    assert!(app.read(|r, _| r.edit_modal().is_some() && r.palette().is_some()));
+    app.driver.keys("escape");
+    app.driver.capture();
+    app.driver.keys("escape");
+    assert!(app.read(|r, _| r.edit_modal().is_none() && r.palette().is_none()));
+    assert!(asks(&mut app), "at once, not with what the core tells next");
+    drop(app);
     // The settings page is no overlay, and the question waits for it all the same. The core is stopped first: one that
     // runs could answer, and the question open, before the page does.
     native.cli(&["core", "stop"], &[]);
