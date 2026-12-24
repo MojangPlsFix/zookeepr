@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use zookeepr_proto::skill::SkillTarget;
 
-use super::{Hook, Options, Published, Setup, Spec, Start, Transcript, Unrecorded, Updates, Version, words};
+use super::{
+    Hook, Options, Published, SessionId, Setup, Spec, Start, Transcript, Unrecorded, Updates, Version, operand_prompt,
+    words,
+};
 use crate::agent::hooks::Roots;
 
 /// `--settings <json>`: the M4 statusline injection slot (D48).
@@ -19,11 +22,12 @@ pub(super) const SPEC: Spec = Spec {
     key: "claude",
     name: "Claude Code",
     app_ids: &["claude-code"],
-    min_version: Version(2, 1, 295),
+    min_versions: &[Version(2, 1, 295)],
     launch,
+    prompt: operand_prompt,
     resume: |id| words(&["--resume", id]),
     resumes_by_path: false,
-    owns_session_id: true,
+    session_id: SessionId::Launch,
     uuid_sessions: true,
     unrecorded: Unrecorded::Fresh,
     transcript: Some(Transcript {

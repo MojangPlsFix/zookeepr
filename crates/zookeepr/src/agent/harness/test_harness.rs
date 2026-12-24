@@ -1,21 +1,22 @@
-//! The test-only fifth harness that proves a harness is one table entry: `zk-fake-harness` plays it. It exists only
+//! The test-only extra harness that proves a harness is one table entry: `zk-fake-harness` plays it. It exists only
 //! in `test-hooks` builds (`just no-test-hooks` greps the release binaries for its key).
 //!
 //! Images: it takes a pasted image path.
 
 use zookeepr_proto::skill::SkillTarget;
 
-use super::{Published, Spec, Unrecorded, Updates, Version, session_id_launch, words};
+use super::{Published, SessionId, Spec, Unrecorded, Updates, Version, operand_prompt, session_id_launch, words};
 
 pub(super) const SPEC: Spec = Spec {
     key: "zk-test-harness",
     name: "Test Harness",
     app_ids: &["zk-test-harness"],
-    min_version: Version(1, 0, 0),
+    min_versions: &[Version(1, 0, 0)],
     launch: session_id_launch,
+    prompt: operand_prompt,
     resume: |id| words(&["--session-id", id]),
     resumes_by_path: false,
-    owns_session_id: true,
+    session_id: SessionId::Launch,
     uuid_sessions: true,
     unrecorded: Unrecorded::Fresh,
     transcript: None,

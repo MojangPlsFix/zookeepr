@@ -146,7 +146,7 @@ impl Row {
     /// The row's icons: its harness, or the harnesses that read an older core's skill root.
     pub fn icons(&self) -> Vec<Harness> {
         match self.key.as_str() {
-            "agents" => vec![Harness::Codex, Harness::Omp, Harness::Pi],
+            "agents" => vec![Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode],
             key => vec![Harness::of_key(key)],
         }
     }

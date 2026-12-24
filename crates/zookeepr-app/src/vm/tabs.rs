@@ -70,6 +70,7 @@ pub enum Harness {
     Codex,
     Omp,
     Pi,
+    OpenCode,
     /// A harness the app has no presentation of, by its key.
     Other(&'static str),
 }

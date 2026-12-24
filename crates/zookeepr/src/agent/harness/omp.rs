@@ -6,19 +6,20 @@ use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
 
-use super::{Hook, Published, Setup, Spec, Unrecorded, Updates, Version, session_id_launch};
+use super::{Hook, Published, SessionId, Setup, Spec, Unrecorded, Updates, Version, operand_prompt, session_id_launch};
 use crate::agent::hooks::Roots;
 
 pub(super) const SPEC: Spec = Spec {
     key: "omp",
     name: "omp",
     app_ids: &["omp", "oh-my-pi"],
-    min_version: Version(18, 10, 3),
+    min_versions: &[Version(18, 10, 3)],
     launch: session_id_launch,
+    prompt: operand_prompt,
     // omp's resume takes an id prefix or a file in one word; it has no `--session`.
     resume: |value| vec![format!("--resume={value}")],
     resumes_by_path: true,
-    owns_session_id: true,
+    session_id: SessionId::Launch,
     uuid_sessions: false,
     unrecorded: Unrecorded::Invalid,
     transcript: None,

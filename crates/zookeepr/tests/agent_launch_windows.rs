@@ -124,6 +124,17 @@ fn npm_shim_resolves_node_entry() {
     assert_eq!(args(&launch), ["--session-id", session, "--", "fix it"]);
 }
 
+/// AC-AGENT-56: npm's shim of a package whose `bin` is a program (OpenCode) is passed over for the program, so a prompt
+/// with line breaks reaches it.
+#[test]
+fn npm_shim_of_a_program_is_not_run_through_cmd() {
+    let inst = instance(&["opencode"]);
+    assert!(inst.path("fakebin/opencode.cmd").is_file() && !inst.path("fakebin/opencode.exe").exists());
+    let prompt = "one\ntwo & \"three\" %PATH%";
+    let result = spawn(&inst, &["opencode", "--cwd", &cwd(&inst), "--prompt", prompt]);
+    assert_eq!(args(&launch_of(&inst, &result)), [format!("--prompt={prompt}")]);
+}
+
 #[test]
 fn shim_prompt_limits_fail_closed() {
     let inst = instance(&[]);
