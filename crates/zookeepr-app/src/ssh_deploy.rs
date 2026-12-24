@@ -34,7 +34,7 @@ const LEAVE: Duration = Duration::from_secs(2);
 const LINES_MAX: usize = 100;
 const LINE_MAX: usize = 1024;
 /// Another `ssh_config` instead of the user's (`ssh -F`): tests and trials that must not touch his.
-const CONFIG_VAR: &str = "ZOOKEEPR_SSH_CONFIG";
+pub(crate) const CONFIG_VAR: &str = "ZOOKEEPR_SSH_CONFIG";
 
 /// `ssh`: on Windows the system's by its absolute path, so a `PATH` entry cannot substitute another; else the first on
 /// `PATH`, or just the name when there is none.
@@ -436,7 +436,7 @@ fn bounded_line(reader: &mut impl BufRead, max: usize) -> Option<Vec<u8>> {
 }
 
 /// The version of `program`, asked once per file; an error says what to do about it.
-fn version(program: &Path) -> Result<SshVersion, String> {
+pub(crate) fn version(program: &Path) -> Result<SshVersion, String> {
     static VERSION: FileMemo<Option<SshVersion>> = FileMemo::new();
     let asked = VERSION.get(program, |program| {
         let mut command = Command::new(program);
@@ -478,7 +478,7 @@ fn bundle(path: &Path) -> io::Result<(Bundle, u32)> {
 
 /// Letters and digits that no other connection to the server has: they name its upload, and nothing a login shell prints
 /// has them.
-fn random_id() -> String {
+pub(crate) fn random_id() -> String {
     // Its keys are the operating system's randomness.
     let random = std::hash::RandomState::new().build_hasher().finish();
     format!("zk{random:016x}{:x}", std::process::id())

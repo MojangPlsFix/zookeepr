@@ -865,3 +865,22 @@ fn the_last_new_tab_kind_is_remembered() {
             .contains("last_new_tab_kind")
     );
 }
+
+/// AC-SSH-42: a removed environment leaves nothing, and the others keep theirs.
+#[test]
+fn a_forgotten_environment_is_gone_from_the_state() {
+    let mut state = UiState {
+        env_order: ["ssh:a", "native", "ssh:b"].map(str::to_owned).to_vec(),
+        selected_env: Some("ssh:a".to_owned()),
+        ..UiState::default()
+    };
+    for env in ["ssh:a", "ssh:b"] {
+        state.record_worktree(env, "p_00000001", "w_00000001");
+    }
+    state.forget_env("ssh:b");
+    assert_eq!(state.env_order, ["ssh:a", "native"]);
+    assert_eq!(state.selected_env.as_deref(), Some("ssh:a"), "another one was selected");
+    assert!(state.env_selection("ssh:a").is_some() && state.env_selection("ssh:b").is_none());
+    state.forget_env("ssh:a");
+    assert_eq!((state.env_order.len(), &state.selected_env), (1, &None));
+}

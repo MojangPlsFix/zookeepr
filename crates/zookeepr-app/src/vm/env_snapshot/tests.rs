@@ -806,3 +806,44 @@ fn the_changed_snapshots_are_given_out_once_and_a_failed_one_again() {
     assert_eq!(s.writes().run(), Vec::<String>::new());
     assert_eq!(writes(&fs), 0);
 }
+
+/// AC-SSH-42: what a removed environment showed goes with it, also when it was hidden and so never opened; the others stay.
+#[test]
+fn a_removed_environment_leaves_no_file() {
+    let fs = Fs::default();
+    let server = |id: &str| EnvKey {
+        id: id.into(),
+        ..native()
+    };
+    let mut s = Snapshots::default();
+    for key in [native(), server("ssh:box"), server("ssh:hidden")] {
+        s.open(&ui(&fs), key, NOW);
+    }
+    // Twice, so each has its `.bak`.
+    s.flush(1);
+    let (p, w, t) = lists();
+    for id in ["native", "ssh:box", "ssh:hidden"] {
+        s.update(id, &p, &w, &t, 0);
+    }
+    s.flush(2);
+    assert_eq!((s.keeps("ssh:box"), s.keeps("ssh:other")), (true, false));
+
+    assert_eq!(s.remove(&ui(&fs), "ssh:box"), Vec::<String>::new());
+    assert!(!s.keeps("ssh:box") && s.keeps("native"));
+    assert!(Snapshots::default().remove(&ui(&fs), "ssh:hidden").is_empty());
+    assert!(
+        s.remove(&ui(&fs), "ssh:hidden").is_empty(),
+        "a file that is gone is fine"
+    );
+    assert!(s.remove(&ui(&fs), "vm:none").is_empty());
+    assert_eq!(fs.names(), ["native.json", "native.json.bak"]);
+
+    fs.0.crash_at.set(Some(FaultPoint::AfterTmp));
+    s.update("native", &[], &[], &[], 3);
+    s.flush(4);
+    let failed = s.remove(&ui(&fs), "native");
+    assert!(
+        matches!(failed.as_slice(), [why] if why.contains("native.json: ")),
+        "{failed:?}"
+    );
+}

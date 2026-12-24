@@ -14,10 +14,10 @@ use crate::ui::window::AppConfig;
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::panel;
-use crate::vm::rail::wsl_env_id;
+use crate::vm::rail::{EnvState, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::shortcuts::Shortcuts;
-use crate::vm::settings::{HIDDEN, Input, Page};
+use crate::vm::settings::{HIDDEN, Input, Page, ServerRow};
 
 /// The open page.
 pub(super) struct OpenSettings {
@@ -65,6 +65,7 @@ impl RootView {
                     this.run_action(action, window, cx);
                 }
                 SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
+                SettingsEvent::Server { id, what } => this.server_act(id, *what, window, cx),
                 SettingsEvent::Show { id, shown } => {
                     let change = AppConfig::change(cx, HIDDEN, |now| Ok(now.environments.show(id, *shown)));
                     this.setting_changed(HIDDEN, change, cx);
@@ -131,6 +132,24 @@ impl RootView {
 
     fn build_settings(&self, cx: &gpui::App) -> Option<Page> {
         let config = cx.try_global::<AppConfig>()?;
+        let rail = self.rail_envs(cx);
+        let servers: Vec<ServerRow> = config
+            .config()
+            .servers()
+            .into_iter()
+            .map(|server| {
+                let id = server.env_id().to_string();
+                ServerRow {
+                    name: server.name().to_owned(),
+                    address: server.destination.as_str().to_owned(),
+                    state: rail
+                        .iter()
+                        .find(|env| env.id == id)
+                        .map_or(EnvState::Stopped, |env| env.state),
+                    id,
+                }
+            })
+            .collect();
         let distros: Vec<String> = config.distros().iter().map(|d| wsl_env_id(&d.name)).collect();
         Some(Page::build(&Input {
             config: config.config(),
@@ -138,6 +157,7 @@ impl RootView {
             problems: config.problems(),
             broken: config.loader().broken(),
             distros: &distros,
+            servers: &servers,
             actions: &action_titles(),
             keymap: &self.keymap,
         }))

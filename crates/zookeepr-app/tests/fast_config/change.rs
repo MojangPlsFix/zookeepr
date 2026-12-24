@@ -48,6 +48,25 @@ fn a_change_is_written_and_applies_like_an_edit_by_hand() {
     assert_eq!(loader.config().terminal.font_size, 13);
 }
 
+/// AC-SSH-39: a new server is written like any other change, and decided against the entries the file has now.
+#[test]
+fn a_server_is_written_beside_the_ones_of_now() {
+    let fs = FakeFs::default();
+    fs.put(&file(), 1, "[log]\nlevel = \"warn\"\n");
+    let (loader, _) = started(&fs);
+    fs.put(&file(), 2, "[servers.box]\ndestination = \"dev@box\"\n");
+    assert_eq!(loader.change_servers(|now| now.add("root@box", "", None)), Ok(true));
+    let text = fs.text(&file()).expect("the file");
+    assert!(
+        text.contains("[servers.box]\ndestination = \"dev@box\"\n")
+            && text.contains("[servers.box-2]\ndestination = \"root@box\"\n"),
+        "{text}"
+    );
+    assert_eq!(loader.change_servers(|_| Ok(Vec::new())), Ok(false));
+    let refused = loader.change_servers(|now| now.add("dev@box", "", None));
+    assert!(matches!(refused, Err(ChangeError::Refused(_))), "{refused:?}");
+}
+
 /// AC-CONFIG-09: an edit from outside since the app last read the file, and one right before its write, both stay.
 #[test]
 fn an_edit_from_outside_in_between_is_kept() {

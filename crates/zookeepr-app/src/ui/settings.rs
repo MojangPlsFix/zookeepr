@@ -31,7 +31,7 @@ use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
-use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, Step, TITLE, entered};
+use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, ServerAct, Step, TITLE, entered};
 
 // The Agents page's sizes (`ui/skills.rs`), without its box.
 const WIDTH: f32 = 736.0;
@@ -77,6 +77,11 @@ pub enum SettingsEvent {
     Show {
         id: String,
         shown: bool,
+    },
+    /// Do this to the server `id`.
+    Server {
+        id: String,
+        what: ServerAct,
     },
     Close,
 }
@@ -278,6 +283,7 @@ impl SettingsView {
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
             Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
             Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
+            Act::Server { id, what } => cx.emit(SettingsEvent::Server { id, what }),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
         }

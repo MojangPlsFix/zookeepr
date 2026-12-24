@@ -2054,6 +2054,22 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   only logind decides, a core after the last logout, runs every night over real logins to the runner itself (`ci/ssh-server.sh`).
   Criteria are the area SSH (`docs/acceptance/servers.md`), the threat model is `docs/security.md` "Servers over SSH".
 
+- **Servers in the window** (agent, slice E):
+  - *`+` on the rail opens a dialog with one field.* Add writes the entry first and connects then, so the server is there as soon as
+    it answers. Cancel, or another address after a failure, takes the entry back in one write; a closed window keeps it.
+  - *A server's icon is two letters in a frame*: a picture of a server would be the same for all of them, and colour only marks
+    states. Letters stay when another server is hidden.
+  - *The app connects every server that is not hidden at its start*, without a question. Disconnect lasts until Connect or the next
+    start; hiding is what keeps a server off for good.
+  - *Whoever edits the file by hand* gets the same without a question. An entry taken out there ends the connection and keeps the
+    snapshot, since the line may come back; Remove in the window deletes order, selection and snapshot.
+  - *An address with a port* is saved as `ssh://user@host:port`. One with a password is refused, and what a wrong entry says is
+    not repeated on the settings page.
+  - *Taking zookeepr off the server* is a tick that is off at first, not offered while the server is away, and a second `ssh`
+    with a short script. It touches only zookeepr's folder, state, command link and what the agent setup added. An installation of
+    the server's own (`install.sh` was there) stays, and so does everything when the core does not end or the agents' files
+    cannot be cleaned; the entry stays then too, and the window says why.
+
 ## Questions of a server's ssh (agent, 2026-12-24)
 
 (Part of "Linux servers over SSH"; the choices of its slice C.)

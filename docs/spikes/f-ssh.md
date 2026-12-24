@@ -384,6 +384,17 @@ none. An id this build cannot read costs no record any more.
 | `RootView::after_loss` | `ui/root/links.rs` | F: a server goes through the distro's query, which answers `None` at once and reconnects |
 | `Wire::queued` | `conn/mod.rs` | D's limit on what a server does not read |
 
+### What slice E left
+
+| Name | Where | What it is, and who goes on with it |
+|---|---|---|
+| `Config::servers()`, `Listed::{add, edit}`, `Step`, `AppConfig::change_servers` | `vm/config/servers.rs`, `ui/window.rs` | the entries, and the only way to change them |
+| `failure(&Server, &End)`, `progress` | `vm/server_words.rs` | F: one sentence for each reason and its next step, and what a connection that comes about is doing; its banners can use both |
+| `env_chooser::{notice, server_state}` | `vm/env_chooser.rs` | what the page of a server without a connection says, with the button Connect |
+| `RootView::{connect_server, server_act}` | `ui/root/servers.rs` | the click that may ask. A server the user disconnected stays so (`linked`) until Connect or the next start |
+| `follow_adding`, `follow_given_up` | `ui/root/servers.rs` | the add dialog follows its connection; when that fails, the link is ended, so nothing is tried again behind the dialog |
+| `Removal::run` | `ssh_remove.rs`, `assets/ssh-remove.sh` | a second `ssh` takes zookeepr off a server; the link is ended before, or it would install the core again |
+
 ### The slices
 
 | # | Slice | Owns | Done when |
