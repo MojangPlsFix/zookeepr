@@ -326,8 +326,13 @@ pub enum Target {
 /// The start of a launch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind<'a> {
-    New { prompt: Option<&'a str> },
+    New {
+        prompt: Option<&'a str>,
+    },
     Resume(&'a str),
+    /// Resume a session by the file or id its harness reported ([`harness::Spec::resumes_by_path`]): its own ids are none
+    /// a launch with zookeepr's id takes.
+    Reported(&'a str),
     Continue,
 }
 
@@ -421,15 +426,16 @@ pub fn plan(
     target: &Target,
 ) -> Result<Plan, LaunchError> {
     let session = if harness.owns_session_id() { session } else { None };
-    let (start, prompt, session_id) = match kind {
-        Kind::New { prompt } => (Start::New { session, prompt }, prompt, session),
-        Kind::Resume(id) => (Start::Resume(id), None, Some(id)),
-        Kind::Continue => (Start::Continue, None, None),
+    let begin = |start| harness::argv(harness, start, opts);
+    let (argv, prompt, session_id) = match kind {
+        Kind::New { prompt } => (begin(Start::New { session, prompt }), prompt, session),
+        Kind::Resume(id) => (begin(Start::Resume(id)), None, Some(id)),
+        Kind::Reported(value) => (harness::reported_argv(harness, value), None, None),
+        Kind::Continue => (begin(Start::Continue), None, None),
     };
     if let Some(prompt) = prompt {
         prompt::check_text(harness, prompt).map_err(LaunchError::Prompt)?;
     }
-    let argv = harness::argv(harness, start, opts);
     let argv = match target {
         Target::Unix { program, shell, tail } => {
             prompt.map_or(Ok(()), prompt::check_unix).map_err(LaunchError::Prompt)?;

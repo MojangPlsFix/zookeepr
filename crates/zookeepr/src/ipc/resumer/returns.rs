@@ -1,6 +1,7 @@
 //! What a resume finds on this system for an agent that still runs ([`crate::resume::returns`]).
 
 use std::io::ErrorKind;
+use std::path::Path;
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermState, TerminalRec};
@@ -13,10 +14,14 @@ use crate::resume::returns::{self, Back};
 
 /// Whether the session file of `id`, started in `cwd`, is there; `None` when zookeepr cannot tell.
 pub(super) fn on_disk(shared: &Shared, harness: Harness, cwd: &str, id: &str) -> Option<bool> {
-    let file = shared.setup.transcript(harness, cwd, id)?;
-    match file.metadata() {
+    is_file(&shared.setup.transcript(harness, cwd, id)?)
+}
+
+/// Whether `path` is a file; `None` when it cannot be told.
+pub(super) fn is_file(path: &Path) -> Option<bool> {
+    match path.metadata() {
         Ok(metadata) => Some(metadata.is_file()),
-        Err(err) if err.kind() == ErrorKind::NotFound => Some(false),
+        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Some(false),
         Err(_) => None,
     }
 }
@@ -28,8 +33,8 @@ impl World for Running<'_> {
     fn is_dir(&self, path: &str) -> bool {
         self.0.is_dir(path)
     }
-    fn is_file(&self, path: &str) -> bool {
-        self.0.is_file(path)
+    fn file(&self, path: &str) -> Option<bool> {
+        self.0.file(path)
     }
     fn is_worktree(&self, path: &str) -> bool {
         self.0.is_worktree(path)

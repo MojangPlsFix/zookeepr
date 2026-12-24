@@ -17,6 +17,7 @@ use super::hub::{ClientId, Waiter};
 use super::server::Shared;
 use super::term_ops;
 use crate::agent::rows::{self, Home};
+use crate::agent::typed;
 use crate::agent::wait::{Change, Watch, gone};
 use crate::status;
 use crate::term::registry::{AgentState, Terminals};
@@ -44,15 +45,11 @@ pub fn list(shared: &Shared, list: &AgentList, caller: &Caller) -> Result<Vec<Ag
     for info in terminals {
         let rec = records.iter().find(|rec| rec.id == info.id);
         let stored = rec.map_or_else(rows::Stored::default, |rec| {
-            let (session_id, ambiguous) = match &rec.kind {
-                TermKind::Agent { session_id, .. } => (session_id.as_str(), rec.session_ambiguous),
-                _ => ("", false),
-            };
-            let quiet = rec.quiet;
+            let tab = matches!(rec.kind, TermKind::Agent { .. });
             rows::Stored {
-                session_id,
-                ambiguous,
-                quiet,
+                session_id: typed::session(rec).filter(|_| tab).map_or("", |session| session.id),
+                ambiguous: tab && rec.session_ambiguous,
+                quiet: rec.quiet,
             }
         });
         let home = worktrees.iter().find(|w| w.path.as_str() == info.worktree);

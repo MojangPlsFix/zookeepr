@@ -151,6 +151,8 @@ impl Report {
             return;
         }
         self.records.set_session(terminal, session);
+        // As on the record: what its hook said of another session before is over.
+        info.typed = info.typed.take().filter(|typed| typed.session_id == session);
         info.sessions = info.sessions.saturating_add(1);
         self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
     }

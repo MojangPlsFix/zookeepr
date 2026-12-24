@@ -5,6 +5,9 @@ use zookeepr_proto::model::{AgentStatus, Creator, EnvPath};
 use super::*;
 
 const U: &str = "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
+const V: &str = "1b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
+/// A file zookeepr cannot look at.
+const UNREADABLE: &str = "/locked/s.jsonl";
 
 struct Fake {
     dirs: HashSet<&'static str>,
@@ -32,8 +35,8 @@ impl World for Fake {
     fn is_dir(&self, path: &str) -> bool {
         self.dirs.contains(path)
     }
-    fn is_file(&self, path: &str) -> bool {
-        self.files.contains(path)
+    fn file(&self, path: &str) -> Option<bool> {
+        (path != UNREADABLE).then(|| self.files.contains(path))
     }
     fn is_worktree(&self, path: &str) -> bool {
         self.worktrees.contains(path)
@@ -136,7 +139,7 @@ fn agent_resumes_from_the_table_never_the_stored_argv() {
         decide(&claude, &Fake::new(&["/w"])),
         Decision::Respawn(Respawn::Agent {
             harness: Harness::Claude,
-            session: Some(U.into()),
+            session: Some(AgentSession::Own(U.into())),
             cwd: "/w".into()
         })
     );
@@ -352,7 +355,7 @@ fn plan_orders_shells_then_agents_newest_first() {
         agent(3, "pi", U, 300),
         rec(4, TermKind::Command { argv: vec!["x".into()] }),
         agent(5, "omp", U, 200),
-        agent(6, "claude", U, 300),
+        agent(6, "claude", V, 300),
     ];
     let mut exited = rec(7, TermKind::Shell);
     exited.state = TermState::Exited { code: Some(0) };
@@ -824,13 +827,18 @@ fn reported_commands_queue_as_agents_after_the_duplicate_and_worktree_guards() {
 #[test]
 fn a_spawned_agent_whose_session_file_is_gone_starts_fresh() {
     // Agent decisions 2026-12-21, retest 5: a Claude Code id quit before its first message has no transcript to resume.
-    assert_eq!(agent_start(Some(U), Some(true)), Kind::Resume(U));
+    let own = AgentSession::Own(U.into());
+    let start = |there| agent_start(Harness::Claude, Some(&own), there);
+    assert_eq!(start(Some(true)), Kind::Resume(U));
     assert_eq!(
-        agent_start(Some(U), None),
+        start(None),
         Kind::Resume(U),
         "a store zookeepr cannot read still resumes"
     );
-    assert_eq!(agent_start(Some(U), Some(false)), Kind::New { prompt: None });
-    assert_eq!(agent_start(None, Some(false)), Kind::Continue);
-    assert_eq!(agent_start(None, None), Kind::Continue);
+    assert_eq!(start(Some(false)), Kind::New { prompt: None });
+    assert_eq!(agent_start(Harness::Codex, None, Some(false)), Kind::Continue);
+    assert_eq!(agent_start(Harness::Codex, None, None), Kind::Continue);
 }
+
+#[path = "plan_shown_tests.rs"]
+mod shown;

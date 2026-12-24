@@ -1,15 +1,17 @@
 //! `core.stop {resume: true}`, the app's "Quit and stop all terminals", against real daemons (DECISIONS 2026-12-24
 //! "Quit and stop all terminals says what ends"; AC-RESUME-39): what it stopped comes back at the next start as after a
 //! reboot, each session once, also when the core is killed meanwhile; `core stop` from the command line still brings
-//! nothing back (AC-RESUME-07). Helpers come from `just e2e-build`.
+//! nothing back (AC-RESUME-07), also when no core runs any more. An agent tab comes back with the conversation it showed
+//! last (AC-RESUME-40). Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
 use serde_json::{Value, json};
 use zookeepr_testkit::fake_harness::{claude_transcript, launch_argv};
 use zookeepr_testkit::{DaemonHandle, Instance, InstanceBuilder, PATIENCE, TestApp, procs, wait_for};
 
-/// The session of the claude typed by hand.
+/// The sessions zookeepr did not begin: of the claude typed by hand, or since `/clear`.
 const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
+const W: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
 fn builder() -> InstanceBuilder {
     Instance::builder().fake_harnesses(&["claude"])
@@ -153,6 +155,240 @@ fn what_quit_and_stop_all_ended_comes_back_and_what_core_stop_ended_does_not() {
     }
     for t in [&agent, &typed, &unused] {
         assert_eq!(launches(&inst, t).len(), 2);
+    }
+}
+
+/// The agent in `t`, started last, runs its session hook as after `/clear` or `/resume`: it shows `session` now.
+fn shows(inst: &Instance, t: &str, session: &str, source: &str) {
+    hook(inst, t, session, source);
+    wait_for("the session on the record", PATIENCE, || {
+        (listed(inst, t)["session_id"] == session).then_some(())
+    });
+}
+
+fn hook(inst: &Instance, t: &str, session: &str, source: &str) {
+    let (pid, _) = process(launches(inst, t).last().unwrap());
+    inst.fake()
+        .ctl(pid.into())
+        .send(&format!("session hook {session} {source}"));
+}
+
+/// The row of `t` in `agent list`.
+fn listed(inst: &Instance, t: &str) -> Value {
+    let list = inst.cli().args(["agent", "list"]).run().assert_ok().clone();
+    let mut rows = list.as_array().unwrap().iter();
+    rows.find(|row| row["terminal"] == t).expect("a row").clone()
+}
+
+fn launch(inst: &Instance, t: &str, n: usize) -> Vec<String> {
+    let launched = wait_for("the launch", PATIENCE, || launches(inst, t).get(n - 1).cloned());
+    launch_argv(&launched)
+}
+
+/// A core whose fake claude waits for what a test makes it do, its hook installed.
+fn hooked() -> (Instance, DaemonHandle, TestApp, String) {
+    let inst = builder().build();
+    inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
+    inst.fake().script("hold.zkfake", "session hook\nwait ctl\n");
+    let daemon = inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    app.set_up_agents();
+    let cwd = project(&inst);
+    (inst, daemon, app, cwd)
+}
+
+#[test]
+fn an_agent_tab_comes_back_with_the_conversation_it_showed_last() {
+    // AC-RESUME-40
+    let (inst, mut daemon, mut app, cwd) = hooked();
+    let (cleared, _) = spawn_claude(&inst, &mut app, &cwd);
+    shows(&inst, &cleared, U, "clear");
+    // A `claude -p` the agent runs in its shell starts a session of its own. The fake logs its hook once that has reported.
+    let (nesting, own) = spawn_claude(&inst, &mut app, &cwd);
+    hook(&inst, &nesting, W, "startup");
+    let hooks = || std::fs::read_to_string(inst.path("fake/hooks.jsonl")).unwrap_or_default();
+    wait_for("the nested one's hook", PATIENCE, || hooks().contains(W).then_some(()));
+    assert_eq!(listed(&inst, &nesting)["session_id"], own.as_str());
+
+    stop_all(&mut app);
+    daemon.wait_exit(PATIENCE);
+    let mut daemon = inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    assert_eq!(launch(&inst, &cleared, 2), ["--resume", U]);
+    assert_eq!(launch(&inst, &nesting, 2), ["--resume", own.as_str()]);
+    wait_for("the tab back", PATIENCE, || running(&mut app, &cleared).then_some(()));
+    assert_eq!(listed(&inst, &cleared)["session_id"], U);
+    assert_eq!(launches(&inst, &cleared).len(), 2, "once");
+
+    // After a loss it is still that one, and by hand too.
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    let _daemon = inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    assert_eq!(launch(&inst, &cleared, 3), ["--resume", U]);
+    wait_for("the tab back", PATIENCE, || running(&mut app, &cleared).then_some(()));
+    app.ok("terminal.kill", json!({"id": cleared}));
+    wait_for("its end", PATIENCE, || {
+        (state(&inst, &cleared)["type"] != "running" && !running(&mut app, &cleared)).then_some(())
+    });
+    app.ok("terminal.resume", json!({"id": cleared}));
+    assert_eq!(launch(&inst, &cleared, 4), ["--resume", U]);
+}
+
+#[test]
+fn every_harness_with_a_hook_comes_back_with_what_it_showed_last() {
+    // AC-RESUME-40
+    let harnesses = ["codex", "omp", "pi"];
+    let inst = Instance::builder().fake_harnesses(&harnesses).build();
+    inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
+    inst.fake().script("hold.zkfake", "wait ctl\n");
+    let mut daemon = inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    app.set_up_agents();
+    let cwd = project(&inst);
+    let tabs = harnesses.map(|harness| {
+        let new = app.ok("agent.spawn", json!({"harness": harness, "cwd": cwd}));
+        let t = new["terminal"]["id"].as_str().unwrap().to_owned();
+        wait_for("the first launch", PATIENCE, || launches(&inst, &t).first().cloned());
+        shows(&inst, &t, if harness == "omp" { W } else { U }, "resume");
+        t
+    });
+    stop_all(&mut app);
+    daemon.wait_exit(PATIENCE);
+    let _daemon = inst.start_daemon_direct();
+    let file = |id: &str| inst.path(&format!("fake/sessions/{id}")).to_string_lossy().into_owned();
+    let want = [
+        vec!["resume".to_owned(), U.to_owned()],
+        vec![format!("--resume={}", file(W))],
+        vec!["--session".to_owned(), file(U)],
+    ];
+    for (t, want) in tabs.iter().zip(want) {
+        assert_eq!(launch(&inst, t, 2), want);
+    }
+}
+
+#[test]
+fn a_cleared_agent_nobody_wrote_to_since_comes_back_empty() {
+    // AC-RESUME-40
+    let (inst, mut daemon, mut app, cwd) = hooked();
+    let spawn = ["agent", "spawn", "claude", "--cwd", &cwd, "--", "--model", "opus"];
+    let new = inst.cli().args(spawn).run().assert_ok().clone();
+    let (t, own) = (
+        new["terminal"]["id"].as_str().unwrap(),
+        new["session_id"].as_str().unwrap(),
+    );
+    wait_for("the first launch", PATIENCE, || launches(&inst, t).first().cloned());
+    shows(&inst, t, U, "clear");
+    // Claude Code names the file it will write; the first message creates it.
+    let transcript = |id: &str| claude_transcript(&inst.path("providers/claude"), &inst.path("src/w"), id);
+    std::fs::remove_file(transcript(U)).unwrap();
+    stop_all(&mut app);
+    daemon.wait_exit(PATIENCE);
+    let _daemon = inst.start_daemon_direct();
+    let argv = launch(&inst, t, 2);
+    assert_eq!([&argv[0], &argv[2], &argv[3]], ["--session-id", "--model", "opus"]);
+    assert!(
+        argv[1] != own && argv[1] != U,
+        "neither what was cleared nor what is not there"
+    );
+    assert_eq!(listed(&inst, t)["session_id"], argv[1].as_str());
+    assert!(transcript(own).is_file(), "`/resume` still finds it");
+}
+
+#[test]
+fn two_tabs_with_one_conversation_bring_it_back_once() {
+    // AC-RESUME-40
+    let (inst, mut daemon, mut app, cwd) = hooked();
+    let (first, session) = spawn_claude(&inst, &mut app, &cwd);
+    let (second, _) = spawn_claude(&inst, &mut app, &cwd);
+    shows(&inst, &second, &session, "resume");
+    stop_all(&mut app);
+    daemon.wait_exit(PATIENCE);
+    let _daemon = inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    let open = json!({"type": "stopped", "reason": "session_open"});
+    let (back, left) = wait_for("one tab back", PATIENCE, || {
+        let tabs = [&first, &second];
+        let left = tabs.iter().position(|t| state(&inst, t) == open)?;
+        running(&mut app, tabs[1 - left]).then_some((tabs[1 - left], tabs[left]))
+    });
+    assert_eq!(launch(&inst, back, 2), ["--resume", session.as_str()]);
+    let resume = |t: &str| inst.cli().args(["agent", "resume", t]).run();
+    let refused = resume(left).assert_err("conflict").clone();
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.ends_with(&format!("is open in terminal {back}")), "{message}");
+    assert_eq!(launches(&inst, left).len(), 1);
+    // Closed there, it can come back here.
+    app.ok("terminal.close", json!({"id": back, "force": true}));
+    resume(left).assert_ok();
+    assert_eq!(launch(&inst, left, 2), ["--resume", session.as_str()]);
+}
+
+#[test]
+fn core_stop_without_a_core_lets_nothing_come_back() {
+    // AC-RESUME-07
+    let (inst, mut daemon, mut app, cwd) = hooked();
+    let (agent, _) = spawn_claude(&inst, &mut app, &cwd);
+    let shell = app.ok("terminal.new", json!({"cwd": cwd}))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    stop_all(&mut app);
+    daemon.wait_exit(PATIENCE);
+    assert_eq!(state(&inst, &agent)["type"], "lost");
+    let user = json!({"type": "stopped", "reason": "user"});
+
+    // Not while a core that starts holds the records.
+    let layout = inst.layout();
+    let _ = std::fs::remove_file(layout.spawn_lock());
+    let core = std::fs::File::options().write(true).open(layout.core_lock()).unwrap();
+    core.try_lock().unwrap();
+    let stopped = std::thread::scope(|scope| {
+        let stop = scope.spawn(|| inst.cli().args(["core", "stop"]).run());
+        wait_for("the stop at the locks", PATIENCE, || {
+            layout.spawn_lock().exists().then_some(())
+        });
+        assert_eq!(state(&inst, &agent)["type"], "lost");
+        drop(core);
+        stop.join().unwrap()
+    });
+    let refused = stopped.assert_err("unavailable");
+    assert_eq!(stopped.exit, 3);
+    assert!(refused["message"].as_str().unwrap().starts_with("no core is running ("));
+    assert!(
+        inst.serve_processes().is_empty() && !inst.daemon_lock_held(),
+        "none was started"
+    );
+    for t in [&agent, &shell] {
+        assert_eq!(state(&inst, t), user);
+    }
+
+    let mut daemon = inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    assert!(!running(&mut app, &agent) && !running(&mut app, &shell));
+    assert_eq!(launches(&inst, &agent).len(), 1);
+    app.ok("terminal.resume", json!({"id": agent}));
+    wait_for("the agent back by hand", PATIENCE, || {
+        running(&mut app, &agent).then_some(())
+    });
+
+    // One that starts right then is stopped like any other, once it serves.
+    stop_all(&mut app);
+    daemon.wait_exit(PATIENCE);
+    let launcher = std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(layout.spawn_lock())
+        .unwrap();
+    launcher.try_lock().unwrap();
+    let mut core = inst.command(inst.zookeepr()).args(["core", "serve"]).spawn().unwrap();
+    procs::own(core.id());
+    assert_eq!(inst.cli().args(["core", "stop"]).run().assert_ok()["stopped"], true);
+    assert!(core.wait().unwrap().success());
+    procs::disown(core.id());
+    for t in [&agent, &shell] {
+        assert_eq!(state(&inst, t), user);
     }
 }
 
