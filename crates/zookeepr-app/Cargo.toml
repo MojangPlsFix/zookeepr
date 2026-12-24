@@ -220,6 +220,12 @@ name = "windows_job"
 path = "tests/windows_job.rs"
 required-features = ["gui"]
 
+# Questions of Windows' own OpenSSH reach the app from any folder (AC-SSH-27, Windows).
+[[test]]
+name = "ssh_ask_windows"
+path = "tests/ssh_ask_windows.rs"
+required-features = ["gui"]
+
 # The WSL deploy (M1.W2, AC-WSL-01 – 05, 26 – 29, 31): Windows through `wsl.exe` into the throwaway distro named by
 # `ZOOKEEPR_TEST_WSL_DISTRO` (skipped without it); Linux under `/bin/sh` in a temp HOME.
 [[test]]
