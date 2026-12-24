@@ -1529,11 +1529,14 @@ that has the mouse, and a link whose text shows another address tells its target
   `https://good.example`, and an address that goes on out of view or under the find line. Guessing which text looks like
   an address would be the hole. Only a lone slash after the host makes no difference. A long address is cut after its
   host, never in it.
-- **A click opens what the screen shows** (agent, 2026-12-23, review): the link the last frame underlined, with its tooltip.
-  Output not painted yet, or held back by synchronized output, neither opens nor changes a link; a click before the first
-  such frame opens nothing, and the next one does. The link and its tooltip are read from the painted frame and stay with it
-  while it is held. Text the user cannot see there is no part of an address: concealed, or under a contrast of 2:1 in the
-  colours it is painted with, whichever way the program set them. Our darkest text, faint `#6b6b6b`, has just more.
+- **A click opens what the screen shows** (agent, 2026-12-23, review): the link the last frame underlined, with its
+  tooltip. Output not painted yet, or held back by synchronized output, neither opens nor changes a link; a click before
+  the first such frame opens nothing, and the next one does. The link and its tooltip are read from the painted frame
+  and stay with it while it is held. Text the user cannot see there is no part of an address: concealed, or under a
+  contrast of 2:1 in the colours it is painted with, whichever way the program set them. Our darkest text, faint
+  `#6b6b6b`, has just more.
+- **What is painted over a cell counts too** (agent, 2026-12-24, review): the selection, the marks of find and a block
+  cursor. While anything floats over the terminal, or text is composed in it, every address tells itself.
 - **Ctrl alone** (agent, 2026-12-23). Shift selects over a program that has the mouse, and AltGr is Ctrl+Alt on Windows.
   The program gets every click that is not on a link.
 - **What does not open** (agent, 2026-12-23): another scheme, also when the text of that link shows an `https` address; an

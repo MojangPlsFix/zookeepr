@@ -1,7 +1,8 @@
 //! Links in the terminal (AC-TERM-14, AC-TERM-15): what Ctrl and the pointer show, and what a click opens.
 
 use gpui::{
-    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    EntityInputHandler as _, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput,
 };
 use zookeepr_app::ui::terminal_view::TerminalEvent;
 
@@ -284,6 +285,82 @@ fn ac_term_14_the_painted_colours_decide_what_shows() {
             let mut t = open();
             t.feed("\x1b[?5hhttps://good.example\x1b[30m/seen");
             assert_eq!(ctrl_click(&mut t, (9, 0), 1), ["https://good.example/seen"]);
+        },
+    );
+}
+
+/// AC-TERM-14: what is painted over the cells counts too: the selection's fill, the find line's marks, and a block
+/// cursor. Under each the end of the address cannot be read.
+#[test]
+fn ac_term_14_what_covers_the_text_counts() {
+    case(
+        "ac_term_14_what_covers_the_text_counts",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let suffix = "\r\n\r\n\r\nhttps://good.example\x1b[38;2;58;58;58;48;2;255;255;255m.evil.example\x1b[0m";
+            let good = ["https://good.example"];
+            let all = ["https://good.example.evil.example"];
+
+            let mut t = open();
+            t.feed(suffix);
+            assert_eq!(ctrl_click(&mut t, (9, 3), 1), all, "it shows");
+            let (from, to) = (t.at(20, 3), t.at(32, 3));
+            t.press(MouseButton::Left, from, 1, Modifiers::default());
+            t.drag(MouseButton::Left, to);
+            t.release(MouseButton::Left, to, 1);
+            assert_eq!(ctrl_click(&mut t, (9, 3), 1), good, "selected");
+            // Selecting is seen at once, also over a held frame: what it changes is no link then.
+            t.click(MouseButton::Left, 1, 8, 1);
+            hover(&mut t, (9, 3), CTRL);
+            t.driver.capture();
+            t.feed("\x1b[?2026h");
+            t.press(MouseButton::Left, from, 1, Modifiers::default());
+            t.drag(MouseButton::Left, to);
+            t.release(MouseButton::Left, to, 1);
+            assert_eq!(ctrl_click(&mut t, (9, 3), 1), [""; 0], "selected over a held frame");
+
+            let mut t = open();
+            t.feed(suffix);
+            t.ime(|v, window, cx| v.open_find(window, cx));
+            t.driver.type_text(".evil.example");
+            assert_eq!(ctrl_click(&mut t, (9, 3), 1), good, "found");
+
+            let mut t = open();
+            t.feed("https://good.example.evil.example\x1b[1;21H");
+            assert_eq!(
+                ctrl_click(&mut t, (9, 0), 1),
+                all,
+                "our cursor shows the character under it"
+            );
+            t.feed("\x1b]12;#000000\x1b\\");
+            assert_eq!(
+                ctrl_click(&mut t, (9, 0), 1),
+                good,
+                "a cursor in the colour of the background"
+            );
+        },
+    );
+}
+
+/// AC-TERM-15: with anything floating over the terminal, or text being composed in it, every address tells itself.
+#[test]
+fn ac_term_15_an_address_under_an_overlay_is_told() {
+    case(
+        "ac_term_15_an_address_under_an_overlay_is_told",
+        Some("AC-TERM-15"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("https://good.example.evil.example\r\n");
+            hover(&mut t, (4, 0), CTRL);
+            assert!(!tells(&mut t, "evil"));
+            t.ime(|v, window, cx| v.replace_and_mark_text_in_range(None, "に", None, window, cx));
+            assert!(tells(&mut t, "https://good.example.evil.example"));
+            t.ime(|v, window, cx| v.unmark_text(window, cx));
+            assert!(!tells(&mut t, "evil"));
         },
     );
 }
