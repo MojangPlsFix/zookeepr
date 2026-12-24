@@ -583,7 +583,7 @@ pub struct TerminalRec {
     pub session_ambiguous: bool,
     /// A shell tab's hand-typed agent with a known session, set when its reports name it and cleared when it ends
     /// (D41). An agent terminal has one once its agent shows another session than the one it was started with (`/clear`,
-    /// `/resume`): the one it comes back with. `None` for every other terminal.
+    /// `/resume`): the one it comes back with, whose id `kind` has too. `None` for every other terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_agent: Option<TypedAgent>,
     /// `agent spawn --quiet`: a finished turn of this terminal's agent raises no notification.

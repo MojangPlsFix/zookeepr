@@ -574,6 +574,7 @@ fn only_a_launch_without_a_prompt_and_with_plain_flags_began_an_empty_session() 
         for extra in [&flags[..], &[]] {
             let argv = launched(Harness::Claude, settings, extra, None);
             assert_eq!(empty_start(Harness::Claude, &argv, U), Some(&s(extra)[..]), "{argv:?}");
+            assert_eq!(start_flags(Harness::Claude, &argv), Some(&s(extra)[..]), "{argv:?}");
         }
         let argv = launched(Harness::Claude, settings, &flags, Some("go"));
         assert_eq!(empty_start(Harness::Claude, &argv, U), None, "a prompt");
@@ -591,7 +592,9 @@ fn only_a_launch_without_a_prompt_and_with_plain_flags_began_an_empty_session() 
     let argv = launched(Harness::Claude, None, &[], None);
     assert_eq!(empty_start(Harness::Claude, &argv, "another"), None);
     let resumed = plan(Harness::Claude, Kind::Resume(U), None, &Options::default(), &bash());
-    assert_eq!(empty_start(Harness::Claude, &resumed.unwrap().argv, U), None);
+    let resumed = resumed.unwrap().argv;
+    assert_eq!(empty_start(Harness::Claude, &resumed, U), None);
+    assert_eq!(start_flags(Harness::Claude, &resumed), None);
     let argv = launched(Harness::Pi, None, &[], None);
     assert_eq!(
         empty_start(Harness::Pi, &argv, U),

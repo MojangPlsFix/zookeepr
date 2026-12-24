@@ -22,6 +22,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use super::harness::{self, Harness, Options, Start};
 use super::prompt::{self, PromptError};
 use crate::pty::win_plan;
+use crate::resume::plan::is_uuid;
 
 /// The bash/zsh (and `/bin/sh` fallback) script: `ZOOKEEPR_BIN_DIR` first again, since some `/etc/profile`s reset
 /// `PATH`, then the harness replaces the shell.
@@ -415,6 +416,12 @@ pub fn empty_start<'a>(harness: Harness, argv: &'a [String], id: &str) -> Option
         left = if *takes_value { rest.get(1..)? } else { rest };
     }
     Some(own)
+}
+
+/// [`empty_start`] of whichever session `argv` began: the flags a new, empty session in its place starts with.
+pub fn start_flags(harness: Harness, argv: &[String]) -> Option<&[String]> {
+    let mut ids = argv.iter().filter(|word| is_uuid(word));
+    ids.find_map(|id| empty_start(harness, argv, id))
 }
 
 /// The launch of `harness` at `target`. `session` is the fresh id of a new session (ignored for Codex).

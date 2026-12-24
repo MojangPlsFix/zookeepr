@@ -25,7 +25,7 @@ impl World for Fake {
     fn is_dir(&self, path: &str) -> bool {
         self.there.contains(path)
     }
-    fn file(&self, path: &str) -> Option<bool> {
+    fn transcript(&self, _: Harness, path: &str) -> Option<bool> {
         Some(self.there.contains(path))
     }
     fn is_worktree(&self, path: &str) -> bool {
@@ -76,10 +76,9 @@ fn shell(n: u32, harness: &str, path: Option<&str>) -> TerminalRec {
 /// The agent of a tab that shows session [`V`], kept in `path`, since it left [`U`].
 fn moved(path: &str) -> TerminalRec {
     let mut rec = agent("claude", U);
-    rec.typed_agent = shell(1, "claude", Some(path)).typed_agent;
-    if let Some(typed) = &mut rec.typed_agent {
-        typed.session_id = V.to_owned();
-    }
+    let mut told = shell(1, "claude", Some(path)).typed_agent.unwrap();
+    told.session_id = V.to_owned();
+    crate::agent::typed::show(&mut rec, &told);
     rec
 }
 

@@ -26,7 +26,7 @@ use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
 use crate::agent::harness::{Harness, Unrecorded};
-use crate::agent::launch::{Kind, empty_start};
+use crate::agent::launch::{Kind, start_flags};
 use crate::agent::sys::{Request, launch_settings};
 use crate::agent::update::gate::Starting;
 use crate::agent::update::rounds::Rounds;
@@ -571,11 +571,7 @@ impl Resumer {
                 };
                 let fresh = matches!(kind, Kind::New { .. });
                 let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
-                // The flags are those of the launch, which began the session on the record's kind.
-                let flags = match &rec.kind {
-                    TermKind::Agent { session_id, .. } if fresh => empty_start(harness, &rec.argv, session_id),
-                    _ => None,
-                };
+                let flags = fresh.then(|| start_flags(harness, &rec.argv)).flatten();
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,

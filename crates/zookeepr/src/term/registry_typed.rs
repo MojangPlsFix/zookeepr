@@ -239,11 +239,10 @@ impl Terminals {
             }
         }
         let kept = typed::accept(info.typed.as_ref(), new).map_err(|why| ErrorBody::bad_request(why.message()))?;
-        let kept = Some(kept);
         self.records
-            .update(&report.terminal, &mut |rec| rec.typed_agent.clone_from(&kept))?;
+            .update(&report.terminal, &mut |rec| typed::show(rec, &kept))?;
         let session = |typed: &TypedAgent| (typed.harness.clone(), typed.session_id.clone(), typed.path.clone());
-        let before = std::mem::replace(&mut info.typed, kept);
+        let before = info.typed.replace(kept);
         // Another session, `/clear`'s too, may come back where the last one would not, or the other way round.
         if before.as_ref().map(session) != info.typed.as_ref().map(session) {
             info.sessions = info.sessions.saturating_add(1);
