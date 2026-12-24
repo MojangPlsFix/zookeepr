@@ -2018,6 +2018,8 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   takes a cut, a quit and a start within the minutes the dead run's system keeps sending; a tab the new run attaches drops
   the old input anyway, and a request that still runs is one the user made. An id kept in a file would close that gap, but two
   computers with a copied state folder or disk image would close each other's connection for ever.
+  (Agent, slice F:) each environment of a run has an id of its own, since two of them can be one core: a server listed by its
+  name and by its address closed the other's connection again and again.
 - **What a server sends is shown and decides nothing on this computer**: none of its paths is opened or loaded here (AC-ENV-25),
   it gets none of the app's errors (AC-ERR-07), and what waits for the app is limited. A program there raises the window or
   changes the tab only while that server is selected, else its tab gets a mark: the focus catches what the user types.
