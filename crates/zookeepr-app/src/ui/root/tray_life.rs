@@ -74,13 +74,6 @@ impl RootView {
             cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
                 this.follow_cover(window, cx)
             }),
-            // A focused button that goes with what it did (the panel's `Connect`, `Add project…`) would take the keys
-            // with it.
-            cx.on_focus_lost(window, |this, window, cx| {
-                if !this.covered() {
-                    this.focus_terminal(window, cx);
-                }
-            }),
         ];
         if let Some(s) = &self.session {
             subs.push(
