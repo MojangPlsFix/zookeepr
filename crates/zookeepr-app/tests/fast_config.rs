@@ -23,6 +23,8 @@ use zookeepr_proto::msg::{
 
 #[path = "fast_config/change.rs"]
 mod change;
+#[path = "fast_config/core_os.rs"]
+mod core_os;
 #[path = "fast_config/edit.rs"]
 mod edit;
 #[path = "fast_config/problems.rs"]

@@ -25,7 +25,8 @@ fn resize(d: &mut Driver, width: f32) {
     resize_to(d, (width, HEIGHT));
 }
 
-fn resize_to(d: &mut Driver, (width, height): (f32, f32)) {
+/// The window is resized, as the OS reports it.
+pub(crate) fn resize_to(d: &mut Driver, (width, height): (f32, f32)) {
     d.cx.update_window(d.window, |_, window, _| window.resize(size(px(width), px(height))))
         .expect("window open");
     let scale =

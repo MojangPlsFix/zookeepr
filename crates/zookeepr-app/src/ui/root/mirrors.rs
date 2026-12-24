@@ -31,7 +31,7 @@ pub struct Mirrors(HashMap<String, Mirror>, InputOwner, Targets);
 
 impl Mirrors {
     /// A mirror for `id` with `font` at terminal zoom `zoom`, created when missing (before its attach is sent);
-    /// `open` is whether its environment takes input now.
+    /// `open` is whether its environment takes input now, `console_host` whether its core's terminals run behind one.
     #[allow(clippy::too_many_arguments)]
     pub fn ensure(
         &mut self,
@@ -40,13 +40,14 @@ impl Mirrors {
         font: TerminalFont,
         zoom: ZoomStep,
         open: bool,
+        console_host: bool,
         window: &mut Window,
         cx: &mut Context<RootView>,
     ) {
         if self.0.contains_key(id) {
             return;
         }
-        let vt = match Vt::new() {
+        let vt = match Vt::new(console_host) {
             Ok(vt) => vt,
             Err(error) => {
                 tracing::error!(%error, "a terminal has no mirror to draw from");

@@ -395,6 +395,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TERM-19 | Over a full-screen program (the alternate screen) the line finds in its screen only, from its first cell on and without reading the history behind it, and says so: placeholder `copy.find_placeholder_screen`, `copy.find_none_screen` without a match. Back on the main screen the history counts again. | `c3-main` | interact, unit | user 2026-12-23 | M5 |
 | AC-TERM-20 | Golden: s-find matches its approved baseline. | `s-find` | golden | AC-TERM-17 | M5 |
 | AC-TERM-21 | Golden: s-link-hover matches its approved baseline. | `s-link-hover` | golden | AC-TERM-14 | M5 |
+| AC-TERM-22 | A taller window adds empty rows below the screen of a Windows core's terminal, whose first row stays, and brings scrollback down in a terminal of a distro. | `s-env-native`, `c3-main` | interact | AC-PTY-35 | M5 |
 
 ### STAT · Status glyphs and animation
 
@@ -961,6 +962,8 @@ User decisions (2026-12-22), no ID renumbered. New, appended: AC-KEY-16, AC-TERM
 User decisions (2026-12-23), no ID renumbered. New, appended: AC-TERM-14 to AC-TERM-20. Amended in place: AC-COPY-03 (`Find`).
 
 User decisions (2026-12-24), no ID renumbered. New, appended: AC-TERM-21. Amended in place: AC-TERM-14, AC-TERM-15, AC-TERM-17, AC-PANEL-06, AC-PANEL-46, AC-KEY-06.
+
+A Windows terminal that grows (agent, 2026-12-24), no ID renumbered. New, appended: AC-TERM-22.
 
 Agents updated before their sessions come back (user, 2026-12-22 and 2026-12-23), no ID renumbered. New, appended: AC-PANEL-57, AC-MODAL-39, AC-STATE-28.
 

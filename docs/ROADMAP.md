@@ -678,7 +678,7 @@ Both moved here on 2026-12-23 (user):
 
 ### Alpha 6
 
-- [ ] **`cmd.exe` after the window grows** (review of alpha 5): scrollback comes down and the core's cursor row differs from the
+- [x] **`cmd.exe` after the window grows** (review of alpha 5): scrollback comes down and the core's cursor row differs from the
   console host's, so the next command is drawn over old output. On a ConPTY terminal keep the cursor's row when rows are added.
 
 ### Later, after alpha 4 (user, 2026-12-22)

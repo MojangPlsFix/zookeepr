@@ -339,6 +339,21 @@ impl Terminal {
         })
     }
 
+    /// Whether a resize may bring rows back out of the scrollback (libghostty's default: a taller screen with the
+    /// cursor on its last row, a wider one whose text needs fewer rows). Off for a program behind a console host
+    /// (ConPTY), whose screen has no scrollback to bring back: the rows are added below, and the cursor and every
+    /// line stay where the host has them. Survives a full reset.
+    pub fn set_resize_pulls_scrollback(&mut self, on: bool) -> Result<(), Error> {
+        // SAFETY: `raw` is live; the option takes a bool pointer to a local.
+        check("ghostty_terminal_set(RESIZE_PULL_SCROLLBACK)", unsafe {
+            ghostty_terminal_set(
+                self.raw,
+                GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK,
+                (&raw const on).cast(),
+            )
+        })
+    }
+
     /// Sets the default foreground, background, cursor and palette.
     pub fn set_colors(&mut self, colors: &Colors) -> Result<(), Error> {
         for (option, rgb) in [
