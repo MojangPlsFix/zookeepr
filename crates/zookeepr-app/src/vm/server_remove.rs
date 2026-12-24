@@ -11,7 +11,7 @@ pub const TITLE: &str = "Remove a server?";
 pub const REMOVE: &str = "Remove server";
 
 /// `copy.confirm_option_uninstall`.
-pub const OPTION: &str = "Also stop everything there and remove zookeepr from the server";
+pub const OPTION: &str = "Also stop everything and remove zookeepr there";
 
 /// The running terminals of a server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

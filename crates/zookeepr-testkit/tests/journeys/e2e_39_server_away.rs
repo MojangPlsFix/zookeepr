@@ -83,7 +83,7 @@ zk_journey! {
             Ok(sshd) => sshd,
             Err(why) => return skip_without("sshd", &why),
         };
-        let (home, fake) = furnish(&mut sshd);
+        let (home, fake) = furnish(&sshd);
         let relay = Relay::to(sshd.addr());
         sshd.via(relay.addr());
         let inst = with_server(j);

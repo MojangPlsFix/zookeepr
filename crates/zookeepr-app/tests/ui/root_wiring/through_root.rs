@@ -258,7 +258,12 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
             let native = format!("Environment: {}", NativeOs::CURRENT.name());
             assert_eq!(
                 palette_titles(&mut driver, &root),
-                [native.as_str(), "Environment: Ubuntu", "Environment: Arch"]
+                [
+                    native.as_str(),
+                    "Environment: Ubuntu",
+                    "Environment: Arch",
+                    "Move environment down"
+                ]
             );
             driver.keys("escape");
             driver.keys("ctrl-shift-p");

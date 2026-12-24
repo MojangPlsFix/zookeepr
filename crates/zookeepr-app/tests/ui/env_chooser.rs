@@ -350,7 +350,13 @@ fn ac_pal_chooser_lists_environments_and_selects_one() {
             // Visible environments only: no docker-desktop row (AC-RAIL-22), in rail order.
             assert_eq!(
                 t.titles(),
-                ["Environment: Windows", "Environment: Ubuntu", "Environment: Arch"]
+                [
+                    "Environment: Windows",
+                    "Environment: Ubuntu",
+                    "Environment: Arch",
+                    "Move environment up",
+                    "Move environment down"
+                ]
             );
             let shot = t.driver.capture();
             for key in ["env.select.0", "env.select.1", "env.select.2"] {

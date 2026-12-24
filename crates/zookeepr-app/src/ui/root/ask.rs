@@ -78,11 +78,11 @@ impl RootView {
     /// launch. Only for a click of the user.
     pub fn connect_asking(&mut self, env: usize, launch: Launch, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
-        let id = s.envs[env].spec.id.clone();
+        let connect = s.envs[env].spec.id.clone();
+        let cancel = connect.clone();
         s.retry[env] = None;
         s.linked[env] = true;
         s.envs[env].state.restart();
-        let (cancel, connect) = (id.clone(), id.clone());
         self.with_questions(
             env,
             launch,

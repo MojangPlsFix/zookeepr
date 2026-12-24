@@ -1,7 +1,7 @@
 //! What the app says about a server's connection: how it comes about, and for each way it fails one sentence that says why
 //! and one that says what to do.
 
-use super::config::servers::known_host;
+use super::ask::ChangedHost;
 use super::server::{End, Server};
 
 /// `copy.server_*`.
@@ -36,11 +36,16 @@ pub fn failure(server: &Server, end: &End) -> String {
         End::UnknownHost => {
             format!("The identity of {name} was not confirmed. Try again and compare the fingerprint it shows.")
         }
-        End::ChangedHost(_) => format!(
-            "The identity of {name} has changed. If you did not reinstall it, someone may be intercepting the connection. \
-             If you did, run ssh-keygen -R {} and try again.",
-            known_host(&server.destination)
-        ),
+        End::ChangedHost(ChangedHost { forget, .. }) => {
+            let mend = match forget {
+                Some(command) => format!("run {command}"),
+                None => "remove its old key from your known hosts".to_owned(),
+            };
+            format!(
+                "The identity of {name} has changed. If you did not reinstall it, someone may be intercepting the \
+                 connection. If you did, {mend} and try again."
+            )
+        }
         End::Unreachable(words) if words.contains("resolve hostname") => {
             format!("There is no server with this address: {name}. Check how it is spelled.")
         }
@@ -99,8 +104,15 @@ mod tests {
             (End::SignIn, ["did not accept the sign-in", "try again"]),
             (End::UnknownHost, ["was not confirmed", "fingerprint"]),
             (
-                End::ChangedHost(Default::default()),
-                ["has changed", "ssh-keygen -R [box.example]:2222 "],
+                End::ChangedHost(ChangedHost {
+                    fingerprint: None,
+                    forget: Some("ssh-keygen -R box".into()),
+                }),
+                ["has changed", "run ssh-keygen -R box and"],
+            ),
+            (
+                End::ChangedHost(ChangedHost::default()),
+                ["has changed", "remove its old key"],
             ),
             (
                 End::Unreachable("Could not resolve hostname box.example: Name or service not known".into()),

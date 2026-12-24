@@ -12,7 +12,7 @@ use zookeepr_testkit::{Instance, Must as _, Sshd, bin_dir};
 pub const SERVER: &str = "ssh:box";
 
 /// A repository `work` with one commit in the server's home, and a `claude` there that is idle until it is told.
-pub fn furnish(sshd: &mut Sshd) -> (PathBuf, FakeHarness) {
+pub fn furnish(sshd: &Sshd) -> (PathBuf, FakeHarness) {
     let home = sshd.home();
     let repo = home.join("work");
     std::fs::create_dir_all(&repo).must("create the repository");
@@ -28,11 +28,16 @@ pub fn furnish(sshd: &mut Sshd) -> (PathBuf, FakeHarness) {
             .must("run git");
         assert!(status.success(), "git {args:?}: {status}");
     }
-    let fake = FakeHarness::install_at(&home, &bin_dir().join("zk-fake-harness"), &["claude"]);
+    // Beside the home, as an isolated core runs nothing out of the user's.
+    let tools = home.with_file_name("tools");
+    let fake = FakeHarness::install_at(&tools, &bin_dir().join("zk-fake-harness"), &["claude"]);
     fake.plan("[default]\nscript = \"wait.zkfake\"\n");
     fake.script("wait.zkfake", "emit 7501 state=idle app=claude-code\nwait ctl\n");
-    // The core of an isolated instance starts no login shell to learn its `PATH`.
-    sshd.env("PATH", &format!("{}/fakebin:/usr/local/bin:/usr/bin:/bin", home.display()));
+    // Bash's and zsh's: the core runs the login shell of whoever runs the test.
+    for profile in [".bash_profile", ".zprofile"] {
+        std::fs::write(home.join(profile), format!("PATH={}/fakebin:$PATH\n", tools.display()))
+            .must("write the login's PATH");
+    }
     (home, fake)
 }
 

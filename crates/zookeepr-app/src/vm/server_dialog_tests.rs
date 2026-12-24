@@ -124,7 +124,7 @@ fn an_edit_starts_at_the_name() {
     };
     let mut d = ServerDialog::edit(&server);
     d.set_hosts(vec!["build-2".into()]);
-    assert_eq!(d.purpose(), &Purpose::Edit(server.key.clone()));
+    assert_eq!(d.purpose(), &Purpose::Edit(server.key));
     assert_eq!(
         (d.title(), d.primary(), d.focus()),
         (EDIT_TITLE, Some(SAVE), Stop::Name)

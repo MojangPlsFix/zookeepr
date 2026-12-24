@@ -64,6 +64,9 @@ mod e2e_36_update;
 mod e2e_37_update_first;
 // A server over SSH that goes away and comes back (E2E-39).
 #[cfg(target_os = "linux")]
+#[path = "journeys/e2e_38_server.rs"]
+mod e2e_38_server;
+#[cfg(target_os = "linux")]
 #[path = "journeys/e2e_39_server_away.rs"]
 mod e2e_39_server_away;
 #[path = "journeys/life_steps.rs"]

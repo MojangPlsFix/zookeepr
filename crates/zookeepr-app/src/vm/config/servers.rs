@@ -88,15 +88,6 @@ pub fn destination(text: &str) -> Result<Destination, &'static str> {
     Destination::new(&format!("ssh://{}", given.as_str()))
 }
 
-/// The host of `destination`, as `ssh-keygen -R` takes it.
-pub fn known_host(destination: &Destination) -> String {
-    let address = Address::of(destination.as_str());
-    match address.port.filter(|port| *port != "22") {
-        Some(port) => format!("[{}]:{port}", address.host),
-        None => address.host.to_owned(),
-    }
-}
-
 /// Whether the address names the user `root`.
 pub fn is_root(destination: &Destination) -> bool {
     Address::of(destination.as_str()).user == Some("root")

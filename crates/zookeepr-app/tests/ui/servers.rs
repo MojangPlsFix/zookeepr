@@ -2,12 +2,14 @@
 //! over a scripted `config.toml`, with connections that do nothing until the test speaks for the server.
 
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::Entity;
 use serde_json::json;
-use zookeepr_app::conn::Item;
+use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::Banner;
 use zookeepr_app::vm::rail::EnvState;
@@ -28,6 +30,42 @@ pub(crate) struct App {
     root: Entity<RootView>,
     file: MemConfig,
     pub(crate) attempts: Attempts,
+    _home: Home,
+}
+
+struct Home(PathBuf);
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The `zookeepr` of this computer in `dir`: a bridge that never answers, and a `ssh-ask` that says it listens.
+fn zookeepr(dir: &Path) -> Launch {
+    let ready = r#"{"ready":{"socket":"x","token":"y"}}"#;
+    std::fs::create_dir_all(dir).expect("the folder");
+    let (file, text) = if cfg!(windows) {
+        (
+            "zookeepr.cmd",
+            format!("@if \"%1\"==\"ssh-ask\" echo {ready}\r\n@more > nul\r\n"),
+        )
+    } else {
+        let script = format!("#!/bin/sh\n[ \"$1\" = ssh-ask ] && echo '{ready}'\nexec cat >/dev/null\n");
+        ("zookeepr", script)
+    };
+    let program = dir.join(file);
+    std::fs::write(&program, text).expect("the stand-in");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    Launch {
+        program,
+        args: Vec::new(),
+        ..silent("native", None)
+    }
 }
 
 impl App {
@@ -47,7 +85,9 @@ impl App {
             launch
         }));
         app_config.set_ssh_hosts(Arc::new(|| ["build", "web-1", "web-2"].map(str::to_owned).to_vec()));
-        let envs = app_config.environments(silent("native", None));
+        let home = crate::harness::test_home(true);
+        let native = zookeepr(&home);
+        let envs = app_config.environments(native);
         let backend = match std::env::var_os(PICTURES) {
             Some(_) => Backend::selected(),
             None => Backend::NoGpu,
@@ -63,7 +103,19 @@ impl App {
             root,
             file,
             attempts,
+            _home: Home(home),
         }
+    }
+
+    /// Waits until the connection of the server `id` the user asked for runs.
+    fn asking(&mut self, id: &str) {
+        let start = Instant::now();
+        while !self.read(|root, _| root.bridge_pids().iter().any(|(env, _)| env == id)) {
+            assert!(start.elapsed() < Duration::from_secs(20), "{id} is never connected");
+            std::thread::sleep(Duration::from_millis(5));
+            self.d.cx.run_until_parked();
+        }
+        self.d.capture();
     }
 
     pub(crate) fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
@@ -143,10 +195,10 @@ fn row(id: &str, state: EnvState) -> (String, EnvState) {
 /// AC-SSH-40, AC-SSH-44, AC-RAIL-26: from `+` a server is typed, connected in front of the user, corrected after a failure
 /// and there at the end; signing in as root is said once.
 #[test]
-fn ac_ssh_40_a_server_is_added_with_one_field() {
+fn a_server_is_added_with_one_field() {
     case(
-        "ac_ssh_40_a_server_is_added_with_one_field",
-        Some("AC-SSH-40"),
+        "a_server_is_added_with_one_field",
+        None,
         "s-servers",
         "interact",
         || {
@@ -175,6 +227,7 @@ fn ac_ssh_40_a_server_is_added_with_one_field() {
             assert_eq!(*app.attempts.borrow(), [("dev@web-2".to_owned(), true)]);
             assert_eq!(app.told(), Some((false, "Checking web-2…".into())));
             assert_eq!(app.selected(), "ssh:web-2", "a question shows over its server");
+            app.asking("ssh:web-2");
             app.deliver(1, Item::Installing(40));
             app.picture("add-installing");
             assert_eq!(app.told(), Some((false, "Installing zookeepr on web-2, 40 %…".into())));
@@ -188,7 +241,7 @@ fn ac_ssh_40_a_server_is_added_with_one_field() {
             let (error, text) = app.told().expect("the dialog stays");
             assert!(error && text.starts_with("web-2 does not answer."), "{text}");
             assert_eq!(app.rail()[1], row("ssh:web-2", EnvState::Stopped));
-            app.d.advance(std::time::Duration::from_secs(60));
+            app.d.advance(Duration::from_secs(60));
             assert_eq!(
                 app.read(|root, _| root.bridge_pids().iter().any(|(id, _)| id == "ssh:web-2")),
                 false
@@ -205,6 +258,7 @@ fn ac_ssh_40_a_server_is_added_with_one_field() {
                 "# mine\n\n[servers.build]\ndestination = \"ssh://root@build:2222\"\nname = \"Build box\"\n"
             );
             assert_eq!(app.attempts.borrow().len(), 2);
+            app.asking("ssh:build");
             app.welcome(2, 0);
             app.picture("add-root");
             let told = app.told();
@@ -238,6 +292,7 @@ fn ac_ssh_40_a_server_is_added_with_one_field() {
             assert!(app.run("server.add"));
             app.d.type_text("dev@web-1");
             app.d.keys("enter");
+            app.asking("ssh:web-1");
             app.welcome(3, 1000);
             assert_eq!((app.told(), app.selected()), (None, "ssh:web-1".to_owned()));
         },
@@ -246,10 +301,10 @@ fn ac_ssh_40_a_server_is_added_with_one_field() {
 
 /// AC-SSH-40: cancelling takes a server that never connected back, and shows what was shown before.
 #[test]
-fn ac_ssh_40_a_cancelled_server_leaves_nothing() {
+fn a_cancelled_server_leaves_nothing() {
     case(
-        "ac_ssh_40_a_cancelled_server_leaves_nothing",
-        Some("AC-SSH-40"),
+        "a_cancelled_server_leaves_nothing",
+        None,
         "s-servers",
         "interact",
         || {
@@ -260,6 +315,7 @@ fn ac_ssh_40_a_cancelled_server_leaves_nothing() {
                 app.d.keys("enter");
                 assert_eq!(app.selected(), "ssh:build");
                 if fail_first {
+                    app.asking("ssh:build");
                     app.fail(1, End::SignIn);
                     assert!(
                         app.told()
@@ -292,10 +348,10 @@ const TWO: &str = "[servers.a]\ndestination = \"dev@a\"\n\n[servers.b]\ndestinat
 /// AC-SSH-21, AC-SSH-39, AC-SSH-41: servers come with the app without a question, follow a file edited by hand, keep
 /// their place under another name, and connect and disconnect by the user's hand.
 #[test]
-fn ac_ssh_41_servers_follow_the_file_and_the_user() {
+fn servers_follow_the_file_and_the_user() {
     case(
-        "ac_ssh_41_servers_follow_the_file_and_the_user",
-        Some("AC-SSH-41"),
+        "servers_follow_the_file_and_the_user",
+        None,
         "s-servers",
         "interact",
         || {
@@ -340,7 +396,7 @@ fn ac_ssh_41_servers_follow_the_file_and_the_user() {
             assert!(!app.run("server.connect") && app.run("server.disconnect"));
             assert_eq!(app.rail()[0], row("ssh:b", EnvState::Stopped));
             app.picture("not-connected");
-            app.d.advance(std::time::Duration::from_secs(60));
+            app.d.advance(Duration::from_secs(60));
             assert_eq!(app.rail()[0], row("ssh:b", EnvState::Stopped));
             app.d.click("panel.notice.action:stopped");
             assert_eq!(app.rail()[0], starting("ssh:b"));
@@ -368,10 +424,10 @@ fn ac_ssh_41_servers_follow_the_file_and_the_user() {
 
 /// AC-SSH-42: the question before a server goes, connected or not; then nothing of it is left here.
 #[test]
-fn ac_ssh_42_a_server_is_removed_from_the_list() {
+fn a_server_is_removed_from_the_list() {
     case(
-        "ac_ssh_42_a_server_is_removed_from_the_list",
-        Some("AC-SSH-42"),
+        "a_server_is_removed_from_the_list",
+        None,
         "s-servers",
         "interact",
         || {

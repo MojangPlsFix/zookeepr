@@ -101,14 +101,13 @@ fn an_address_may_have_a_port_and_never_a_password() {
         let told = destination(text).unwrap_err();
         assert!(told.contains(why), "{text}: {told}");
     }
-    for (address, host, root) in [
-        ("root@Build.example", "Build.example", true),
-        ("ssh://dev@h:2222", "[h]:2222", false),
-        ("ssh://h:22", "h", false),
-        ("root", "root", false),
+    for (address, root) in [
+        ("root@build", true),
+        ("ssh://root@build:2222", true),
+        ("dev@root", false),
+        ("root", false),
     ] {
-        let address = Destination::new(address).unwrap();
-        assert_eq!((known_host(&address).as_str(), is_root(&address)), (host, root));
+        assert_eq!(is_root(&Destination::new(address).unwrap()), root, "{address}");
     }
 }
 
