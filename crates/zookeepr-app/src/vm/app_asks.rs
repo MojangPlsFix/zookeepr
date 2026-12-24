@@ -13,7 +13,7 @@ use super::rail::EnvState;
 use super::server::{End, Server};
 use super::server_words;
 use super::ssh_remove::{self, Kept};
-use super::tabs::sanitize_title;
+use super::tabs::short_name;
 
 /// The most characters of a terminal's title in a notice.
 const TITLE_MAX: usize = 40;
@@ -212,12 +212,8 @@ pub fn moved(who: &str, name: &str, address: &str) -> String {
 
 /// `copy.agent_who`: the terminal called `title` that asked, or a command that ran in none.
 pub fn who(title: Option<&str>) -> String {
-    let title = title.map(sanitize_title).filter(|title| !title.is_empty());
-    match title {
-        Some(title) if title.chars().count() > TITLE_MAX => {
-            let cut: String = title.chars().take(TITLE_MAX).collect();
-            format!("The terminal “{cut}…”")
-        }
+    let title = title.map(|title| short_name(title, TITLE_MAX));
+    match title.filter(|title| !title.is_empty()) {
         Some(title) => format!("The terminal “{title}”"),
         None => "A zookeepr command".to_owned(),
     }

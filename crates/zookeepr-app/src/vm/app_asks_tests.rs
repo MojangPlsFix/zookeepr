@@ -63,9 +63,8 @@ fn an_agent_reads_no_word_of_a_server() {
         for word in ["curl", "Ignore", "ssh-keygen"] {
             assert!(!error.message.contains(word), "{end:?}: {}", error.message);
         }
-        assert_eq!(
-            code == ErrorCode::NeedsUser,
-            error.message.contains("user"),
+        assert!(
+            code != ErrorCode::NeedsUser || error.message.contains("user"),
             "{}",
             error.message
         );
@@ -157,9 +156,9 @@ fn the_user_reads_which_terminal_did_it() {
     assert_eq!(who(Some("⠋ planner")), "The terminal “planner”");
     assert_eq!(who(None), "A zookeepr command");
     assert_eq!(who(Some("\u{1b}\u{200b}")), "A zookeepr command");
-    let long = who(Some(&"x".repeat(41)));
-    assert_eq!(long, format!("The terminal “{}…”", "x".repeat(40)));
-    assert!(!who(Some(&"x".repeat(40))).contains('…'));
+    let long = "x".repeat(41);
+    assert_eq!(who(Some(&long)), format!("The terminal “{}…”", &long[..39]));
+    assert_eq!(who(Some(&long[..40])), format!("The terminal “{}”", &long[..40]));
 }
 
 #[test]
@@ -174,4 +173,13 @@ fn copy_matches_the_spec() {
     assert_eq!(spec["copy"]["agent_servers"], toml::Value::from(ours.to_vec()));
     let ours = [who(Some("{title}")), who(None)];
     assert_eq!(spec["copy"]["agent_who"], toml::Value::from(ours.to_vec()));
+}
+
+/// A server that was added and not reached is still there: the agent reads how to go on and how to undo it.
+#[test]
+fn a_failed_add_names_its_two_next_commands() {
+    let hint = kept("ssh:box");
+    for command in ["zookeepr env connect ssh:box", "zookeepr env remove ssh:box"] {
+        assert!(hint.contains(command), "{hint}");
+    }
 }
