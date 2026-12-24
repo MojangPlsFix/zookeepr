@@ -462,7 +462,14 @@ fn a_failed_sign_in_says_who_has_to_act() {
     assert_eq!(attempt(&bed.launch()).failed(), End::UnknownHost);
     fs::write(bed.sshd.known_hosts(), &known).must("restore known_hosts");
     bed.sshd.change_host_key();
-    assert_eq!(attempt(&bed.launch()).failed(), End::ChangedHost);
+    let End::ChangedHost(host) = attempt(&bed.launch()).failed() else {
+        panic!("a changed host key")
+    };
+    assert_eq!(host.fingerprint, Some(bed.sshd.fingerprint()));
+    assert!(
+        host.forget
+            .is_some_and(|command| command.ends_with(&format!(" -R {HOST}")))
+    );
     assert_eq!(
         fs::read(bed.sshd.known_hosts()).must("known_hosts"),
         known,

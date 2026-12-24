@@ -2,6 +2,7 @@
 //!
 //! `ssh` ends with 255 for every problem of its own, so its messages decide. They are not translated.
 
+use super::ask::ChangedHost;
 use super::server::End;
 use super::status::sanitize_msg;
 
@@ -69,7 +70,7 @@ pub fn end(stage: Stage, code: Option<i32>, said: &Said) -> End {
 fn refused(errors: &[String]) -> End {
     let line_with = |parts: &[&str]| errors.iter().find(|line| parts.iter().any(|part| line.contains(part)));
     if line_with(&["REMOTE HOST IDENTIFICATION HAS CHANGED", "REVOKED HOST KEY DETECTED"]).is_some() {
-        return End::ChangedHost;
+        return End::ChangedHost(ChangedHost::read(errors));
     }
     if line_with(&["Host key verification failed"]).is_some() {
         return End::UnknownHost;
@@ -128,18 +129,27 @@ mod tests {
         let changed = [
             "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@",
             "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @",
+            "The fingerprint for the ED25519 key sent by the remote host is",
+            "SHA256:abc.",
             "Offending ED25519 key in /home/u/.ssh/known_hosts:2",
+            "Host key for build has changed and you have requested strict checking.",
             "Host key verification failed.",
         ];
         let unreachable = |why: &str| End::Unreachable(why.to_owned());
         let cases: [(&[&str], End); 14] = [
-            (&changed, End::ChangedHost),
+            (
+                &changed,
+                End::ChangedHost(ChangedHost {
+                    fingerprint: Some("SHA256:abc".into()),
+                    forget: Some("ssh-keygen -R build".into()),
+                }),
+            ),
             (
                 &[
                     "@  WARNING: REVOKED HOST KEY DETECTED!  @",
                     "Host key verification failed.",
                 ],
-                End::ChangedHost,
+                End::ChangedHost(ChangedHost::default()),
             ),
             (&["Host key verification failed."], End::UnknownHost),
             (

@@ -3,6 +3,8 @@
 
 use zookeepr_proto::model::{EnvId, ServerKey};
 
+use super::ask::ChangedHost;
+
 /// `[servers.<key>]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Server {
@@ -69,7 +71,7 @@ pub enum End {
     /// The server is not in the user's known hosts.
     UnknownHost,
     /// The server's key is not the known one.
-    ChangedHost,
+    ChangedHost(ChangedHost),
     /// No answer from the server: no name, no route, refused, timed out, or cut. What `ssh` said, or nothing.
     Unreachable(String),
     /// The `ssh` of this computer is missing or too old, or does not take the user's config: its own words.
@@ -92,7 +94,7 @@ impl End {
             End::Unreachable(_) | End::Lost => true,
             End::SignIn
             | End::UnknownHost
-            | End::ChangedHost
+            | End::ChangedHost(_)
             | End::Ssh(_)
             | End::Unsupported(_)
             | End::NotInstalled(_)
@@ -157,7 +159,7 @@ mod tests {
         let tried: Vec<End> = [
             End::SignIn,
             End::UnknownHost,
-            End::ChangedHost,
+            End::ChangedHost(ChangedHost::default()),
             End::Unreachable("Connection refused".into()),
             End::Ssh("too old".into()),
             End::Unsupported("Linux aarch64".into()),
