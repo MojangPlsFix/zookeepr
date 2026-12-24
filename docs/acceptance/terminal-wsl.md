@@ -240,6 +240,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D20
 - **Milestone:** M1
 
+#### AC-PTY-35 · A larger ConPTY terminal keeps its screen where the console host has it
+- **Statement:** `cmd.exe` in an 80×24 terminal prints `F1` to `F60`. After a resize to 80×40, `echo zk-after` stands on the prompt right below `F60`, its output below that, and `F1` to `F60` are all still there in order. The same holds after 80×28 then 80×45, after 120×40, after 80×16 then 80×40, and in pwsh. A Unix terminal at the same size change brings its scrollback down and keeps the cursor on the last row.
+- **Verify:** windows (secondary: integration, unit)
+- **Test:** `crates/zookeepr/tests/pty_windows/grown.rs::a_command_after_the_window_grew_is_not_drawn_over_old_output`; `crates/zookeepr/tests/term_session.rs::a_taller_terminal_shows_more_scrollback`; `crates/zookeepr-vt/tests/options.rs::a_resize_brings_scrollback_back_unless_it_is_off`
+- **Source:** D20; DECISIONS "A Windows terminal that grows" (agent 2026-12-24)
+- **Milestone:** M5
+
 ### Input write queue
 
 #### AC-PTY-31 · Logical input over 1 MiB is rejected whole

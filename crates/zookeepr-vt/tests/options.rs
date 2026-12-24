@@ -103,6 +103,35 @@ fn continuation_tracking_on_before_first_write() {
     assert_eq!(t.continuation().unwrap(), b"\xC3");
 }
 
+/// AC-PTY-35: behind a console host a taller or wider screen keeps its first row and gets blank rows below, also after
+/// a full reset; elsewhere scrollback comes down and the prompt stays on the last row.
+#[test]
+fn a_resize_brings_scrollback_back_unless_it_is_off() {
+    // (width of each line, new size, the line on the first row and the prompt's row: pulled, kept)
+    let cases = [
+        (3, (80, 40), ("22", 39), ("38", 23)),
+        (100, (120, 24), ("38", 23), ("49", 12)),
+        (3, (100, 40), ("22", 39), ("38", 23)),
+    ];
+    for (width, (cols, rows), pulled, kept) in cases {
+        for (on, (first, row)) in [(true, pulled), (false, kept)] {
+            let mut t = Terminal::new(80, 24, Hooks::new()).unwrap();
+            t.set_resize_pulls_scrollback(on).unwrap();
+            t.write(b"\x1bc");
+            for n in 1..=60 {
+                t.write(format!("{n:.<width$}\r\n").as_bytes());
+            }
+            t.write(b"$ ");
+            t.resize(cols, rows, 0, 0).unwrap();
+            let at = format!("{width} wide at {cols}x{rows}, pulls: {on}");
+            assert_eq!(row_text(&t, 0), format!("{first:.<width$}"), "{at}");
+            assert_eq!(t.cursor().unwrap(), (2, row), "{at}");
+            assert_eq!(row_text(&t, row.into()), "$", "{at}");
+            assert!((row + 1..rows).all(|y| row_text(&t, y.into()).is_empty()), "{at}");
+        }
+    }
+}
+
 #[test]
 fn default_colors_and_palette() {
     let (mut t, rec) = recorded();

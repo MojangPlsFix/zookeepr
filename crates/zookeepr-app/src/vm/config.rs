@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::vm::metrics::TerminalFont;
+use crate::vm::rail::NativeOs;
 use crate::vm::wsl_id;
+use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
     UsageSwitches,
@@ -483,6 +485,17 @@ pub enum CoreOs {
     Windows,
     Unix,
     Server,
+}
+
+impl CoreOs {
+    /// The OS of environment `env`'s core, on a computer that runs `native`.
+    pub fn of(env: &str, native: NativeOs) -> CoreOs {
+        match (env.parse(), native) {
+            (Ok(EnvId::Native), NativeOs::Windows) => CoreOs::Windows,
+            (Ok(EnvId::Native), NativeOs::Linux) | (Ok(EnvId::Wsl(_)), _) => CoreOs::Unix,
+            (Ok(EnvId::Ssh(_)) | Err(_), _) => CoreOs::Server,
+        }
+    }
 }
 
 impl Config {
