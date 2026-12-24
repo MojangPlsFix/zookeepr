@@ -211,6 +211,7 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
         ),
         start_class: StartClass::Clean,
         safe_mode: false,
+        logout_ends: false,
         persistence: Persistence::Durable,
         features: Vec::new(),
         // `conpty_inbox` (D20) on Windows without the bundled ConPTY; loading it here also logs why.
@@ -336,7 +337,7 @@ impl StartIo for RealStart {
         self.found = self.holders.connect_all(run).map_err(|err| err.to_string())?;
         let held = self.found.held.iter().map(|held| held.pid);
         if platform::sys_logout_ends(&super::launch::caller_env(), held) {
-            self.info.ends_at_logout();
+            self.info.logout_ends = true;
             tracing::warn!(code = LOGOUT_ENDS_TERMINALS, "{LOGOUT_ENDS_TERMINALS_NOTE}");
         }
         Ok(())
@@ -580,6 +581,9 @@ fn serve() -> i32 {
     info.features
         .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());
     info.features.push(zookeepr_proto::setup::SETUP_STATUS.to_owned());
+    if cfg!(target_os = "linux") && layout.platform == Platform::Linux {
+        info.features.push(zookeepr_proto::linger::CORE_LINGER.to_owned());
+    }
     if wsl_distro(&info.env).is_some() {
         info.env.automount_root = Some(probe.automount_root.clone());
     }

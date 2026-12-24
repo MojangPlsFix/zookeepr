@@ -2,6 +2,8 @@
 //! [`super::on_msg`] decodes them into [`super::ProjectOp`]s.
 
 use serde::Serialize;
+use zookeepr_proto::handshake::Caller;
+use zookeepr_proto::worktree::WorktreeBranches;
 
 /// `project.add` [`ProjectAdd`] → the project view plus `focused`.
 pub const PROJECT_ADD: &str = "project.add";
@@ -165,4 +167,39 @@ pub struct WorktreeList {
 pub struct WorktreeUpdate {
     pub id: String,
     pub order: u32,
+}
+
+/// A decoded `project.*` request for the workspace model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectOp {
+    Add(ProjectAdd),
+    List,
+    Remove(ProjectRemove),
+    Update(ProjectUpdate),
+    WorktreeList(WorktreeList),
+    WorktreeUpdate(WorktreeUpdate),
+    Rename(ProjectRename),
+    /// The worktree selector resolves against the connection's `hello` caller.
+    WorktreeRename(WorktreeRename, Caller),
+    WorktreeMove(WorktreeMove, Caller),
+    WorktreeHide(WorktreeHide, Caller),
+    WorktreeCurrent(Caller),
+    /// An omitted project is the one holding the caller.
+    GroupCreate(GroupCreate, Caller),
+    GroupRename(GroupRename, Caller),
+    GroupRemove(GroupRemove, Caller),
+    WorktreeBranches(WorktreeBranches),
+}
+
+impl ProjectOp {
+    /// Whether performing it may wait on git or on programs exiting: it then runs off the connection's reader
+    /// thread, so the link's attach streams keep flowing (git `project.add`, `worktree.list`, `worktree.branches`,
+    /// `project.remove`).
+    pub fn blocks(&self) -> bool {
+        match self {
+            ProjectOp::Add(params) => !params.folder,
+            ProjectOp::Remove(_) | ProjectOp::WorktreeList(_) | ProjectOp::WorktreeBranches(_) => true,
+            _ => false,
+        }
+    }
 }

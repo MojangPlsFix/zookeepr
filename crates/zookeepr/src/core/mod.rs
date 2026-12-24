@@ -13,6 +13,7 @@
 //! - `settings`: the app's `core.settings` / `display.set` pushes and their `core.json` keys.
 //! - `app`: app routing (`app.view`, `app.activate`, `focus_requested`).
 //! - `keeper`: the WSL keeper's launch schedule and argv, and the persistence the daemon reports.
+//! - `linger`: what of the instance leaves a login's session on `core.linger`, and its answer.
 //! - `ops`: long operations (op ids, pending/done state, results kept 10 min).
 //! - `holder`, `holder_lane`, `holder_proto`: the PTY holder's rules (tail, drain, versions, replay, handover), each
 //!   terminal's way to the controller, and its wire.
@@ -29,6 +30,7 @@ pub mod idle;
 pub mod info;
 pub mod keeper;
 pub mod lifecycle;
+pub mod linger;
 pub mod list_order;
 pub mod ops;
 pub mod queue;

@@ -24,6 +24,7 @@ use zookeepr_proto::agent::{
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
+use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::mgmt::{
     CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreStatusParams, CoreStopParams, CoreStopResult,
 };
@@ -42,7 +43,7 @@ use zookeepr_proto::terminal::{
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
-use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches};
+use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
 use crate::agent::harness::Harness;
 use crate::core::app::{self, AppConn};
@@ -194,6 +195,7 @@ pub enum Method {
     Notify,
     TerminalResume,
     CoreResumeAll,
+    CoreLinger,
     UsageShow,
     UsageRefresh,
     UsageClaudeStatusline,
@@ -207,7 +209,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 63] = [
+pub const METHODS: [(&str, Method); 64] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -261,6 +263,7 @@ pub const METHODS: [(&str, Method); 63] = [
     (NOTIFY, Method::Notify),
     (TERMINAL_RESUME, Method::TerminalResume),
     (CORE_RESUME_ALL, Method::CoreResumeAll),
+    (CORE_LINGER, Method::CoreLinger),
     (USAGE_SHOW, Method::UsageShow),
     (USAGE_REFRESH, Method::UsageRefresh),
     (USAGE_CLAUDE_STATUSLINE, Method::UsageClaudeStatusline),
@@ -400,41 +403,8 @@ pub enum TermOp {
     Resume(TerminalTarget),
     /// `core.resume_all`.
     ResumeAll,
-}
-
-/// A decoded `project.*` request for the workspace model.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProjectOp {
-    Add(ProjectAdd),
-    List,
-    Remove(ProjectRemove),
-    Update(ProjectUpdate),
-    WorktreeList(WorktreeList),
-    WorktreeUpdate(WorktreeUpdate),
-    Rename(ProjectRename),
-    /// The worktree selector resolves against the connection's `hello` caller.
-    WorktreeRename(WorktreeRename, Caller),
-    WorktreeMove(WorktreeMove, Caller),
-    WorktreeHide(WorktreeHide, Caller),
-    WorktreeCurrent(Caller),
-    /// An omitted project is the one holding the caller.
-    GroupCreate(GroupCreate, Caller),
-    GroupRename(GroupRename, Caller),
-    GroupRemove(GroupRemove, Caller),
-    WorktreeBranches(WorktreeBranches),
-}
-
-impl ProjectOp {
-    /// Whether performing it may wait on git or on programs exiting: it then runs off the connection's reader
-    /// thread, so the link's attach streams keep flowing (git `project.add`, `worktree.list`, `worktree.branches`,
-    /// `project.remove`).
-    pub fn blocks(&self) -> bool {
-        match self {
-            ProjectOp::Add(params) => !params.folder,
-            ProjectOp::Remove(_) | ProjectOp::WorktreeList(_) | ProjectOp::WorktreeBranches(_) => true,
-            _ => false,
-        }
-    }
+    /// `core.linger`.
+    Linger,
 }
 
 /// What the IO shell does with a decided message.
@@ -755,6 +725,10 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::CoreResumeAll => Action::Terminal {
             id: req.id,
             op: TermOp::ResumeAll,
+        },
+        Method::CoreLinger => Action::Terminal {
+            id: req.id,
+            op: TermOp::Linger,
         },
         Method::ProjectAdd => project(req, ProjectOp::Add),
         Method::ProjectList => Action::Project {

@@ -205,6 +205,36 @@ fn admitted_work_is_pending_until_done_and_a_stop_closes_admission() {
     assert_eq!(hub.live().pending, 0);
 }
 
+/// What a logout ends is told as it is: the daemon's own session until linger is on, and a unit only while an app that came
+/// over SSH left its `keepalive`.
+#[test]
+fn a_logout_ends_a_session_always_and_a_unit_while_a_login_keeps_it() {
+    let hub = Arc::new(hub().0);
+    let told = |hub: &Hub| {
+        let live = hub.live().logout_ends;
+        assert_eq!(
+            hub.flags().logout_ends.load(Ordering::Acquire),
+            live,
+            "the records say the same"
+        );
+        live
+    };
+    let (_peer, keepalive) = client(&hub);
+    assert!(!hub.set_ends(|ends| ends.unit = true), "nobody came over SSH");
+    assert!(!told(&hub));
+    hub.decide(keepalive, |_, _, _| ((), Some(Role::Keepalive), Admission::None));
+    assert!(told(&hub));
+    assert!(hub.remove(keepalive), "its login ended");
+    assert!(!told(&hub));
+
+    assert!(hub.set_ends(|ends| ends.session = true));
+    let (_peer, other) = client(&hub);
+    assert!(!hub.remove(other), "another connection says nothing of it");
+    assert!(told(&hub));
+    assert!(hub.set_ends(|ends| *ends = Ends::default()));
+    assert!(!told(&hub));
+}
+
 /// "One app, one connection": from the moment an app's new connection said hello, a request its older one still had on the
 /// way is not even decided, and the older one, late, never takes over from the newer.
 #[test]

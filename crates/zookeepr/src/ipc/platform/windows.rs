@@ -35,7 +35,7 @@ use zookeepr_proto::layout::Env;
 
 use super::PathKind;
 use crate::core::boot::{BootFacts, filetime_to_unix_ms, windows_boot_id};
-use crate::ipc::launch::detach::{Login, win};
+use crate::ipc::launch::detach::win;
 use crate::ipc::launch::{DaemonCommand, SpawnError};
 
 pub use uds_windows::UnixListener as Listener;
@@ -635,21 +635,6 @@ pub fn sys_start_detached(_unit: &str, _caller: &Env, cmd: &DaemonCommand) -> Re
 /// [`sys_start_detached`] starts no services.
 pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
     Ok(false)
-}
-
-/// [`Login`] decides nothing here.
-pub fn sys_login(_caller: &Env) -> Login {
-    Login::default()
-}
-
-/// No login keeps a core here.
-pub fn sys_core_needs_login(_caller: &Env, _core: &Stream) -> bool {
-    false
-}
-
-/// No logout is known to end the core.
-pub fn sys_logout_ends(_caller: &Env, _held: impl IntoIterator<Item = u32>) -> bool {
-    false
 }
 
 #[cfg(test)]
