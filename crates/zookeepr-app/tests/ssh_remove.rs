@@ -11,6 +11,7 @@ use zookeepr_app::conn::{Before, Inbox, Item, Launch, Link};
 use zookeepr_app::ssh_remove::Removal;
 use zookeepr_app::vm::server::{Destination, End, Server};
 use zookeepr_app::vm::ssh_remove::Kept;
+use zookeepr_proto::handshake::Role;
 use zookeepr_proto::model::ServerKey;
 use zookeepr_proto::msg::DaemonMsg;
 use zookeepr_testkit::sshd::HOST;
@@ -101,7 +102,7 @@ fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
     let launch = launch(&sshd);
     let inbox = Inbox::default();
     let link = Link::spawn(&launch, &inbox, 0, 1).must("start the link");
-    link.wire.hello_app("ssh:box");
+    link.wire.hello(Role::App);
     let pid = until(&inbox, |msg| match msg {
         DaemonMsg::Welcome(welcome) => Some(welcome.pid),
         _ => None,

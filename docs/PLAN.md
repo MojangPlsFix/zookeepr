@@ -293,7 +293,7 @@ The app sends nothing before the answer to the step before. Installing times out
 
 **Why a connection ended** is one value (`vm/server.rs` `End`), and it decides what follows: `Unreachable` and `Lost` are tried again with the usual backoff (0, 1, 2, 5, 10, 30 s), once they have been away for 10 min every 5 min, and at once when the user comes back to the window; a refused sign-in, an unknown or changed host key, a system without a core, a failed installation, an unusable `ssh` here and a newer core of another protocol wait for the user, because servers lock out an address that keeps failing. `ServerAliveInterval` and `ServerAliveCountMax` end a dead connection within 20 s.
 
-**One connection per app.** `hello.app` is the id of the app instance for this environment. A new `hello` with the same id first closes that app's older connection, so input and requests from before a cut are dropped with it. Another id closes nothing: two computers can use one server.
+**One connection per app.** `hello.app` is the id of the app instance. A new `hello` with the same id first closes that app's older connection, so input and requests from before a cut are dropped with it. Another id closes nothing: two computers can use one server.
 
 **Lifetime.** A server has no keeper. A core started by a login over SSH (`SSH_CONNECTION`) outlives that login:
 
