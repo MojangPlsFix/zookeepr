@@ -220,8 +220,11 @@ impl Terminals {
         let kept = typed::accept(info.typed.as_ref(), new).map_err(|why| ErrorBody::bad_request(why.message()))?;
         self.records
             .update(&report.terminal, &mut |rec| rec.typed_agent = Some(kept.clone()))?;
-        let first = info.typed.replace(kept).is_none();
-        if first {
+        let session = |typed: &TypedAgent| (typed.harness.clone(), typed.session_id.clone(), typed.path.clone());
+        let now = session(&kept);
+        // Another session, `/clear`'s too, may come back where the last one would not, or the other way round.
+        if info.typed.replace(kept).as_ref().map(session) != Some(now) {
+            info.sessions = info.sessions.saturating_add(1);
             self.host.publish(&upsert(&record(&entry.id, &info, &self.facts)));
         }
         Ok(())

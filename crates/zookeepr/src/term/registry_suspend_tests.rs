@@ -12,9 +12,9 @@ const U: &str = "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
 
 /// The hook of the agent typed into `id` names its session.
 #[cfg(target_os = "linux")]
-fn reported(f: &Fixture, id: &TerminalId, seq: u64) {
+fn reported(f: &Fixture, id: &TerminalId, session: &str, seq: u64) {
     let report = serde_json::from_value::<SessionReport>(serde_json::json!({
-        "terminal": id, "harness": "codex", "session_id": U, "seq": seq
+        "terminal": id, "harness": "codex", "session_id": session, "seq": seq
     }));
     f.terms.typed_report(&report.expect("a report")).expect("taken");
 }
@@ -31,15 +31,18 @@ fn only_an_agent_that_returns_and_has_rested_is_ended() {
     let id = new.expect("spawned").id;
     let sessions = || {
         let bodies = lock(&f.events.bodies);
-        let upserts = bodies
-            .iter()
-            .filter(|body| matches!(body, EventBody::Upsert { value, .. } if value["session"] == true));
-        upserts.count()
+        let told = bodies.iter().filter_map(|body| match body {
+            EventBody::Upsert { value, .. } => value["sessions"].as_u64(),
+            _ => None,
+        });
+        told.collect::<Vec<_>>()
     };
-    assert_eq!(sessions(), 0);
-    reported(&f, &id, 1);
-    reported(&f, &id, 2);
-    assert_eq!(sessions(), 1, "told once");
+    assert!(sessions().is_empty());
+    reported(&f, &id, "0150dfa9-cfda-469c-aca4-03b1d25b2a8f", 1);
+    reported(&f, &id, "0150dfa9-cfda-469c-aca4-03b1d25b2a8f", 2);
+    assert_eq!(sessions(), [1], "told once");
+    reported(&f, &id, U, 3);
+    assert_eq!(sessions(), [1, 2], "another session");
     let tell = |word| {
         let entry = f.terms.find(&id).expect("there");
         lock(&entry.info).status = AgentStatus {
@@ -67,7 +70,7 @@ fn only_an_agent_that_returns_and_has_rested_is_ended() {
     wall(6_000);
     assert_eq!(refused(true, false), ErrorCode::Conflict);
     // It goes on as before: what it reports is taken.
-    reported(&f, &id, 3);
+    reported(&f, &id, U, 4);
 
     // Its session is asked about as it is when it ends: nothing it reports can come in between.
     let seen = std::cell::RefCell::new(None);

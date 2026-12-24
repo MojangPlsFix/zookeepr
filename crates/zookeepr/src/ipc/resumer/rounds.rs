@@ -4,8 +4,8 @@
 //! cannot start or panics, so the sessions come back whatever happens.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -86,10 +86,17 @@ impl Resumer {
 
     /// Applies `change` to the rounds at the clock's now and performs what follows from it.
     fn round<I: IntoIterator<Item = Do>>(&self, shared: &Arc<Shared>, change: impl FnOnce(&mut Rounds, u64) -> I) {
-        let does: Vec<Do> = change(&mut lock(&self.rounds), self.clock.mono_ms())
+        let does: Vec<Do> = change(&mut self.rounds_now(), self.clock.mono_ms())
             .into_iter()
             .collect();
         self.perform(shared, does);
+    }
+
+    /// The rounds, which know whether an app is attached now: one that left a moment ago is not followed yet.
+    fn rounds_now(&self) -> MutexGuard<'_, Rounds> {
+        let mut rounds = lock(&self.rounds);
+        rounds.app(self.hub.live().app_attached, self.clock.mono_ms());
+        rounds
     }
 
     pub(super) fn perform(&self, shared: &Arc<Shared>, does: Vec<Do>) {
@@ -163,11 +170,9 @@ impl Resumer {
     /// Whether an app is attached, or a setting, may have changed.
     pub(crate) fn follow(&self, shared: &Arc<Shared>) {
         let policy = policy(&shared.prefs_now().0);
-        let attached = self.hub.live().app_attached;
         let mut does = None;
         {
-            let mut rounds = lock(&self.rounds);
-            rounds.app(attached, self.clock.mono_ms());
+            let mut rounds = self.rounds_now();
             let follows = rounds.follow(policy);
             if !rounds.is_empty() || !follows.is_empty() {
                 does = Some(follows);
@@ -301,14 +306,23 @@ fn watch(shared: &Arc<Shared>, harness: Harness) {
 /// Ends the sessions of `harness` and runs its updater. No agent of it starts from before the first one ends until the
 /// new version was read.
 fn update(shared: &Arc<Shared>, harness: Harness) {
-    let ended = |result| shared.resumer.round(shared, |rounds, _| rounds.ended(harness, result));
+    let ended = |result| {
+        shared
+            .resumer
+            .round(shared, |rounds, now| rounds.ended(harness, result, now))
+    };
     let ends_none = lock(&shared.resumer.rounds).ends_none(harness);
     let ready = match agent_update::ready(shared, harness) {
         Ok(Some(ready)) => ready,
         Ok(None) => return shared.resumer.round(shared, |rounds, _| rounds.moot(harness)),
         Err(err) => return ended(Err(err)),
     };
-    if let Err(err) = end(shared, &ready, ends_none) {
+    shared.holds.before_session_end();
+    let may_end = || {
+        let resumer = &shared.resumer;
+        resumer.rounds_now().may_end(harness, resumer.clock.mono_ms())
+    };
+    if let Err(err) = may_end().and_then(|()| end(shared, &ready, ends_none)) {
         drop(ready);
         return ended(Err(err));
     }

@@ -107,7 +107,7 @@ impl Terminals {
             },
             last_active_ms: self.host.wall_ms(),
             typed: rec.typed_agent.clone(),
-            session: super::records::holds_session(&rec.kind),
+            sessions: u32::from(rec.typed_agent.is_some() || super::records::holds_session(&rec.kind)),
             prompt_back: false,
         }));
         let key = {

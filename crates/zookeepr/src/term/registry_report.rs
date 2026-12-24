@@ -151,9 +151,8 @@ impl Report {
             return;
         }
         self.records.set_session(terminal, session);
-        if !std::mem::replace(&mut info.session, true) {
-            self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
-        }
+        info.sessions = info.sessions.saturating_add(1);
+        self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
     }
 }
 
@@ -412,7 +411,7 @@ mod tests {
             marks: Marks::default(),
             last_active_ms: 0,
             typed: None,
-            session: false,
+            sessions: 0,
             prompt_back: false,
         }
     }

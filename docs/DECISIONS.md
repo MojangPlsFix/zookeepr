@@ -1597,12 +1597,13 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
   or blocked agent is never interrupted: the update waits for it, says for whom, and `Cancel` calls it off.
   - (agent, 2026-12-23) All of them must have been idle for 5 s, right after the click as well as after a wait: an agent that
     stops for a moment between two tool calls is not done.
-  - (agent, 2026-12-23) A wait ends after 10 minutes, or as soon as no app is attached: nobody expects its end much later. No
-    session has ended then, and the row says why the update was not done.
+  - (agent, 2026-12-23) A wait ends after 10 minutes, or as soon as no app is attached: nobody expects its end much later. The
+    same holds up to the moment the first session ends, also when an agent begins to work again just then. No session has
+    ended then, and the row says why the update was not done.
   - (agent, 2026-12-23) The row says before the click what is lost: unsent text, earlier output, and for an agent typed into a
     shell whatever else runs in that tab, since its shell starts anew too. There is no second question.
-  - (agent, 2026-12-23) Once the updater runs there is no `Cancel`, and the row says that the sessions come back within
-    10 minutes. npm, pnpm and bun replace a package in place, and Claude Code, Codex, omp and Pi can all be installed so:
+  - (agent, 2026-12-23) Once the updater runs there is no `Cancel`, and the row says that the sessions come back when
+    it ends and that the updater is stopped after 10 minutes (reading the version before and after comes on top). npm, pnpm and bun replace a package in place, and Claude Code, Codex, omp and Pi can all be installed so:
     an updater stopped half-way can leave no program to resume with.
   - (agent, 2026-12-23) Nothing is ended that zookeepr could not bring back: an agent without a known session, or one that
     does not tell what it does, keeps the update from starting. The row names the tabs that stand in the way, no others, and
@@ -1620,7 +1621,7 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
   be resumed, so a core killed at any later point finds it as a lost one. The updater's process is recorded before it may run
   (`agent-versions.json`). A core that finds the updater of the one before it alive starts nothing of that harness until it
   ends or its 10 minutes are over; then it is stopped, and once nothing of it runs any more the sessions resume. It was that
-  start's update, so nobody is asked again, whether or not it installed anything.
+  start's update, so nobody is asked again, whether or not it installed anything, and however early it ends.
   **An updater is its session**, the processes it started that did not leave it. That is what is waited for and stopped:
   npm, `claude update` and the others replace files in the foreground, and what leaves the session has made itself a daemon,
   as it would from a terminal. While the updater lives, everything in its session is its own, since a session is

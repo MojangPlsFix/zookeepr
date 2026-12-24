@@ -56,10 +56,10 @@ enum Phase {
     /// The installed version is being read.
     Looking,
     Asking,
-    /// `idle`: since when every agent has been idle. It ends at `until`.
+    /// `idle`: since when every agent has been idle. Entered, changed and left in [`Rounds::wait`] alone, but for a user
+    /// who calls it off and an agent that cannot come back.
     Waiting {
         idle: Option<u64>,
-        until: u64,
     },
     Ending,
     Updating,
@@ -75,7 +75,7 @@ struct Round {
     lost: bool,
     /// Tells the watcher of this wait from an earlier one's.
     watch: u64,
-    /// When its wait for its agents ends.
+    /// When it stops waiting for its agents.
     until: u64,
     versions: Option<Versions>,
     waiting_for: Vec<RunningIn>,
@@ -91,6 +91,8 @@ pub struct Rounds {
     /// Since when no app has been attached; `None` while one is.
     alone: Option<u64>,
     numbers: u64,
+    /// The harnesses whose updater the core before left: that was this start's update of them, also once it has ended.
+    left: Vec<Harness>,
 }
 
 impl Rounds {
@@ -146,6 +148,7 @@ impl Rounds {
     /// The updater of `harness` that the core before left still runs ([`Rounds::left_ended`] says when it no longer
     /// does): nothing of it starts.
     pub fn left(&mut self, harness: Harness) {
+        self.left.push(harness);
         self.begin(harness, Phase::Left, None, true);
     }
 
@@ -159,7 +162,7 @@ impl Rounds {
         }
         let mut looks = Vec::new();
         for (harness, versions) in outdated {
-            if self.at(harness).is_none() {
+            if self.at(harness).is_none() && !self.left.contains(&harness) {
                 self.begin(harness, Phase::Looking, Some(versions), true);
                 looks.push(Do::Look(harness));
             }
@@ -197,20 +200,52 @@ impl Rounds {
     /// Whether an app is attached at `now`. A wait for open sessions ends with it: whoever asked for it is gone.
     pub fn app(&mut self, attached: bool, now: u64) {
         self.alone = if attached { None } else { self.alone.or(Some(now)) };
-        if !attached {
-            self.give_up(|_| true, "the app was closed while the update waited");
+        self.give_up(now);
+    }
+
+    /// The waits that are over at `now` are told as not done. Nothing of them has ended.
+    fn give_up(&mut self, now: u64) {
+        let waits = self
+            .rounds
+            .iter()
+            .filter(|round| matches!(round.phase, Phase::Waiting { .. }));
+        for harness in waits.map(|round| round.harness).collect::<Vec<_>>() {
+            if let Err(why) = self.may_end(harness, now) {
+                self.fail(harness, why, Vec::new());
+            }
         }
     }
 
-    /// The waits that end `over` are told as not done. Nothing of them had ended.
-    fn give_up(&mut self, over: impl Fn(u64) -> bool, why: &str) {
-        for round in &mut self.rounds {
-            if matches!(round.phase, Phase::Waiting { until, .. } if over(until)) {
-                round.phase = Phase::Failed;
-                round.waiting_for.clear();
-                round.error = Some(ErrorBody::new(ErrorCode::Timeout, why));
-            }
+    /// Whether the update of `harness` may still end open sessions at `now`: the app of the user who was told what is lost
+    /// is there, and the time since the click is not over. One about lost sessions ends none and may go on.
+    pub fn may_end(&self, harness: Harness, now: u64) -> Result<(), ErrorBody> {
+        let Some(round) = self.at(harness).filter(|round| !round.lost) else {
+            return Ok(());
+        };
+        let why = if self.alone.is_some() {
+            "the app was closed while the update waited"
+        } else if now >= round.until {
+            "not all its agents were done within 10 minutes"
+        } else {
+            return Ok(());
+        };
+        Err(ErrorBody::new(ErrorCode::Timeout, why))
+    }
+
+    /// The round of `harness` waits for its agents, which have all been idle for `rested` ms (`None`: not all are, or
+    /// nobody has looked yet): it goes on waiting, ends their sessions, or is over.
+    fn wait(&mut self, harness: Harness, rested: Option<u64>, now: u64) -> Option<Do> {
+        if let Err(why) = self.may_end(harness, now) {
+            return Some(self.fail(harness, why, Vec::new()));
         }
+        let round = self.rounds.iter_mut().find(|round| round.harness == harness)?;
+        if rested.is_some_and(|rested| rested >= SETTLE_MS) {
+            round.phase = Phase::Ending;
+            return Some(Do::Update(harness));
+        }
+        let idle = rested.map(|rested| now.saturating_sub(rested));
+        round.phase = Phase::Waiting { idle };
+        None
     }
 
     /// The setting is `policy` now: an open question is answered by it.
@@ -251,12 +286,11 @@ impl Rounds {
             if round.is_some_and(|round| round.phase != Phase::Failed) {
                 return None;
             }
-            let until = now.saturating_add(WAIT_MS);
-            self.begin(harness, Phase::Waiting { idle: None, until }, None, false);
+            self.begin(harness, Phase::Waiting { idle: None }, None, false);
             if let Some(round) = self.rounds.last_mut() {
-                round.until = until;
+                round.until = now.saturating_add(WAIT_MS);
             }
-            return Some(Do::Watch(harness));
+            return self.wait(harness, None, now).or(Some(Do::Watch(harness)));
         }
         let phase = round.filter(|round| round.number == number)?.phase;
         match (op, phase) {
@@ -283,26 +317,16 @@ impl Rounds {
 
     /// Its agents at `now`.
     pub fn seen(&mut self, harness: Harness, seen: Seen, now: u64) -> Option<Do> {
-        let round = self.rounds.iter_mut().find(|round| round.harness == harness)?;
-        let Phase::Waiting { idle, .. } = &mut round.phase else {
-            return None;
-        };
-        let rested = match seen {
+        self.waits(harness)?;
+        let (busy, rested) = match seen {
             Seen::Stuck(error) => return Some(self.fail(harness, error, Vec::new())),
-            Seen::Busy(busy) => {
-                *idle = None;
-                round.waiting_for = busy;
-                return None;
-            }
-            Seen::Idle(rested) => rested,
+            Seen::Busy(busy) => (busy, None),
+            Seen::Idle(rested) => (Vec::new(), Some(rested)),
         };
-        round.waiting_for.clear();
-        if rested < SETTLE_MS {
-            *idle = Some(now.saturating_sub(rested));
-            return None;
+        if let Some(round) = self.rounds.iter_mut().find(|round| round.harness == harness) {
+            round.waiting_for = busy;
         }
-        round.phase = Phase::Ending;
-        Some(Do::Update(harness))
+        self.wait(harness, rested, now)
     }
 
     /// `harness` is current by now, so its sessions need not end.
@@ -315,7 +339,7 @@ impl Rounds {
     /// Whether the sessions of `harness` have all ended, so that its updater runs. One that began to work, or a start or
     /// another update under way (`busy`), keeps the update waiting, watched anew; those that had ended already come back
     /// first. A round that ends no session waits for none: it is over.
-    pub fn ended(&mut self, harness: Harness, ended: Result<(), ErrorBody>) -> Vec<Do> {
+    pub fn ended(&mut self, harness: Harness, ended: Result<(), ErrorBody>, now: u64) -> Vec<Do> {
         self.numbers += 1;
         let watch = self.numbers;
         let Some(round) = self.within(harness, Phase::Ending) else {
@@ -327,12 +351,11 @@ impl Rounds {
                 Vec::new()
             }
             Err(error) if error.code == ErrorCode::Busy && !round.lost => {
-                round.phase = Phase::Waiting {
-                    idle: None,
-                    until: round.until,
-                };
                 round.watch = watch;
-                vec![Do::Resume(harness), Do::Watch(harness)]
+                match self.wait(harness, None, now) {
+                    Some(over) => vec![over],
+                    None => vec![Do::Resume(harness), Do::Watch(harness)],
+                }
             }
             Err(error) => vec![self.fail(harness, error, Vec::new())],
         }
@@ -408,8 +431,9 @@ impl Rounds {
     /// When [`Rounds::tick`] has something to do.
     pub fn wake(&self) -> Option<u64> {
         let settled = self.rounds.iter().filter_map(|round| match round.phase {
-            Phase::Waiting { idle, until } => {
-                Some(idle.map_or(until, |since| since.saturating_add(SETTLE_MS).min(until)))
+            Phase::Waiting { idle } => {
+                let settled = idle.map_or(u64::MAX, |since| since.saturating_add(SETTLE_MS));
+                Some(settled.min(round.until))
             }
             _ => None,
         });
@@ -420,13 +444,13 @@ impl Rounds {
     /// idle for long enough: the next look at them ([`Do::Watch`] goes on) ends them.
     pub fn tick(&mut self, now: u64) -> Vec<Do> {
         for round in &mut self.rounds {
-            if let Phase::Waiting { idle, .. } = &mut round.phase
+            if let Phase::Waiting { idle } = &mut round.phase
                 && idle.is_some_and(|since| now >= since.saturating_add(SETTLE_MS))
             {
                 *idle = None;
             }
         }
-        self.give_up(|until| now >= until, "not all its agents were done within 10 minutes");
+        self.give_up(now);
         match self.unasked() {
             Some(at) if now >= at => self.answer_all(false),
             _ => Vec::new(),

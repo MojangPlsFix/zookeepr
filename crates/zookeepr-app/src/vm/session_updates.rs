@@ -154,7 +154,7 @@ pub fn stands_in_the_way(at: &[RunningIn]) -> String {
 }
 
 /// `copy.skills_sessions_updating`: beside an update whose sessions have ended.
-pub const COME_BACK: &str = "Its sessions come back when this ends, within 10 minutes.";
+pub const COME_BACK: &str = "Its sessions come back when this ends. The updater is stopped after 10 minutes.";
 
 /// One environment of the rail.
 #[derive(Clone, Copy, Debug)]

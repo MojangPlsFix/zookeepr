@@ -41,7 +41,12 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         status: status_view(&info.status),
         state: info.state.clone(),
         last_active_ms: Some(info.last_active_ms),
-        session: info.session || info.typed.is_some(),
+        // A shell's session is its typed agent's, and goes with it.
+        sessions: if info.kind == TerminalKind::Shell && info.typed.is_none() {
+            0
+        } else {
+            info.sessions
+        },
     }
 }
 
@@ -75,7 +80,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         status: status_view(&rec.status),
         state: Some(rec.state.clone()),
         last_active_ms: None,
-        session: rec.typed_agent.is_some() || holds_session(&rec.kind),
+        sessions: u32::from(rec.typed_agent.is_some() || holds_session(&rec.kind)),
     }
 }
 
