@@ -65,7 +65,11 @@ impl EnvConn {
             Some(Banner::Degraded { .. }) => {
                 let core = self.welcome.as_ref();
                 let offered = core.is_some_and(|core| core.features.iter().any(|f| f == CORE_LINGER));
-                Some(server_state::logout_banner(&server, offered, &self.linger)).map(Banner::Server)
+                Some(Banner::Server(server_state::logout_banner(
+                    &server,
+                    offered,
+                    &self.linger,
+                )))
             }
             Some(Banner::Disconnected | Banner::NotRunning) => {
                 server_state::banner(&self.server_link(&server)).map(Banner::Server)

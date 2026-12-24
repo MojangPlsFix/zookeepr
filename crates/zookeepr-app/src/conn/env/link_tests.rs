@@ -105,6 +105,13 @@ fn a_server_that_is_away_says_so_until_it_is_back() {
     c.on_item(link, Item::Why(End::Lost), 2);
     c.on_item(link, Item::Ended("eof".into()), 2);
     assert_eq!(told(&c), Some(("server_lost", vec!["Try now".to_owned()])));
+    let line = |c: &EnvConn, state| c.panel_notice(state, 2).map(|notice| (notice.text, notice.action));
+    assert_eq!(line(&c, EnvState::Away), Some(("Not connected".to_owned(), None)));
+    let (mut distro, _, _) = conn();
+    (distro.spec.id, distro.spec.name) = ("wsl:Arch".into(), "Arch".into());
+    assert!(
+        line(&distro, EnvState::Stopped).is_some_and(|(text, action)| text == "Arch is stopped" && action.is_some())
+    );
     let (tx, _rx) = mpsc::channel();
     let link = c.adopt(Wire::new(tx), 3);
     assert_eq!(
