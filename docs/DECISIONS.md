@@ -2012,7 +2012,8 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
 - **After a restart of the server its agents wait until zookeepr connects.** Starting by themselves would need linger and a
   service on every server, and they would work with nobody watching.
 - **A new `hello` of the same app closes its older connection**, so nothing typed before a cut arrives after it. (Agent:) the
-  app is one run of it, a random id in `Hello.app` sent to every core, so two computers never close each other's; a `hello` that
+  app is one run of it and one of its environments, a random id in `Hello.app`, so neither two computers nor two entries
+  that reach the same core close each other's (slice E); a `hello` that
   itself arrives late does not replace a newer connection. A refused connection is replaced too: it can still stop the core.
   An app that is quit and started again during a cut has a new id, so what its earlier run typed may still arrive. Accepted: it
   takes a cut, a quit and a start within the minutes the dead run's system keeps sending; a tab the new run attaches drops

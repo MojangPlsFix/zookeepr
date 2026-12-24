@@ -7,7 +7,6 @@ use std::process::{Command, Stdio};
 
 use zookeepr_app::conn::Launch;
 use zookeepr_app::ssh_deploy::ssh_program;
-use zookeepr_proto::handshake::Role;
 use zookeepr_proto::msg::DaemonMsg;
 use zookeepr_testkit::{bin_dir, skip_without};
 
@@ -108,7 +107,7 @@ fn a_real_core_welcomes() {
         let start = std::time::Instant::now();
         let inbox = Inbox::default();
         let link = Link::spawn(&launch, &inbox, 0, 1).expect("start the link");
-        link.wire.hello(Role::App);
+        link.wire.hello_app("ssh:box");
         let mut stop_sent = false;
         'link: loop {
             assert!(start.elapsed() < PATIENCE, "no welcome");

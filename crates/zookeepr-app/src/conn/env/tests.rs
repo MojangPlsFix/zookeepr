@@ -43,7 +43,7 @@ fn methods(frames: &[Frame]) -> Vec<(u64, String)> {
         .filter(|f| f.kind() == Kind::Msg)
         .map(|f| match decode_client_msg(f.payload()).expect("client msg") {
             ClientMsg::Hello(h) => {
-                assert_eq!((h.proto, h.client), (PROTO, Role::App));
+                assert_eq!((h.proto, h.client), (PROTO, zookeepr_proto::handshake::Role::App));
                 (0, "hello".to_owned())
             }
             ClientMsg::Request(r) => (r.id, r.m),

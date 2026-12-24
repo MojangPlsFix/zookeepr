@@ -50,8 +50,9 @@ use launch::{Opened, Process, native_build};
 /// The `build` this app reports in `hello`: its product version. What a link's core is held against is the build
 /// of the `zookeepr` its bridge runs ([`Item::Build`]).
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
-/// This run of the app in every `hello` it sends: a core closes the older connection of the run that says hello again.
-static APP: LazyLock<String> = LazyLock::new(|| format!("{:016x}", RandomState::new().hash_one(std::process::id())));
+/// Makes the id in an environment's `hello`s, another one in every run of the app: a core closes the older connection that
+/// said the same. Two environments can reach one core (a server listed under two addresses), so each has its own.
+static RUN: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 /// Reader and writer threads (PLAN §Threading model).
 const THREAD_STACK: usize = 128 << 10;
 
@@ -164,14 +165,24 @@ impl Wire {
         }
     }
 
+    /// The `hello` of a connection that is not an environment's link.
     pub fn hello(&self, role: Role) {
+        self.say_hello(role, None);
+    }
+
+    /// The `hello` of environment `env`'s link.
+    pub fn hello_app(&self, env: &str) {
+        self.say_hello(Role::App, Some(format!("{:016x}", RUN.hash_one(env))));
+    }
+
+    fn say_hello(&self, client: Role, app: Option<String>) {
         self.msg(&Handshake::Hello(Hello {
             proto: PROTO,
-            client: role,
+            client,
             build: BUILD.to_owned(),
             features: Vec::new(),
             caller: None,
-            app: (role == Role::App).then(|| APP.clone()),
+            app,
         }));
     }
 
@@ -426,22 +437,23 @@ fn decode_msg(bytes: &[u8]) -> Result<Item, String> {
 mod tests {
     use super::*;
 
-    /// A core closes the older `app` connection with the same id, so this app says one on every link, and its management
-    /// connections, which must not end the link, say none.
+    /// A core closes the older `app` connection with the same id, so this app says one on every link of an environment and
+    /// another for the next, which may be the same core. Its management connections, which must not end the link, say none.
     #[test]
-    fn every_link_of_this_app_says_the_same_id() {
-        let app = |role| {
+    fn every_link_of_an_environment_says_the_same_id() {
+        let app = |hello: &dyn Fn(&Wire)| {
             let (tx, rx) = mpsc::channel();
-            Wire::new(tx).hello(role);
+            hello(&Wire::new(tx));
             let bytes: Vec<u8> = rx.recv().unwrap();
             let frame = read_frame(&mut &bytes[..], Origin::Client).unwrap().unwrap();
             let msg: serde_json::Value = serde_json::from_slice(frame.payload()).unwrap();
             msg["hello"]["app"].as_str().map(str::to_owned)
         };
-        let first = app(Role::App);
+        let first = app(&|wire| wire.hello_app("ssh:box"));
         assert!(first.as_ref().is_some_and(|id| !id.is_empty()), "{first:?}");
-        assert_eq!(app(Role::App), first);
-        assert_eq!(app(Role::Cli), None);
+        assert_eq!(app(&|wire| wire.hello_app("ssh:box")), first);
+        assert_ne!(app(&|wire| wire.hello_app("ssh:box-2")), first);
+        assert_eq!(app(&|wire| wire.hello(Role::Cli)), None);
     }
 
     /// The parent pid of a live process `pid` (`/proc/<pid>/stat`: the field after the state).

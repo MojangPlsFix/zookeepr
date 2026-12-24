@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 
 use zookeepr_app::conn::{Inbox, Item, Launch, Link};
 use zookeepr_app::win_job::{self, BRIDGE_LIMITS};
-use zookeepr_proto::handshake::Role;
 use zookeepr_proto::msg::DaemonMsg;
 
 const APP_VAR: &str = "ZK_JOB_APP";
@@ -47,7 +46,7 @@ fn app_probe() {
     launch.env = vec![("ZOOKEEPR_HOME".into(), home)];
     let inbox = Inbox::default();
     let link = Link::spawn(&launch, &inbox, 0, 1).expect("spawn the bridge");
-    link.wire.hello(Role::App);
+    link.wire.hello_app("native");
     let deadline = Instant::now() + Duration::from_secs(30);
     'welcome: loop {
         assert!(Instant::now() < deadline, "no welcome");
