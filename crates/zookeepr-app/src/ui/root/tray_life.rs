@@ -136,6 +136,7 @@ impl RootView {
         self.passing = None;
         self.errors.close();
         self.drop_edit_modal();
+        self.drop_server_dialog();
         self.drop_update_card();
         self.leaving.clear();
         if let Some(s) = self.session.as_mut() {

@@ -71,6 +71,7 @@ use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::ui_state::UiState;
 
 mod agents;
+mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
 mod commands;
@@ -97,6 +98,8 @@ mod paste;
 mod quit_stop;
 mod render;
 mod search;
+/// Linux servers over SSH: their dialog and what it does.
+mod servers;
 mod session;
 /// The settings page (AC-CONFIG-07).
 mod settings;
@@ -423,6 +426,8 @@ pub struct RootView {
     skills: Option<Entity<SkillsView>>,
     /// The kept errors and their open list.
     errors: errors::Errors,
+    /// The dialog that adds or changes a server, and what it began.
+    servers: servers::Servers,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
     /// The category the settings page last showed.

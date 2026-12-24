@@ -28,7 +28,7 @@ use crate::ui::window::AppConfig;
 use crate::ui::{actions, theme, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
-use crate::vm::rail::{Distro, NATIVE_ID, RailInput, RailModel, wsl_env_id};
+use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailInput, RailModel, ServerEntry, wsl_env_id};
 use crate::vm::saver::Saver;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
@@ -85,6 +85,7 @@ impl RootView {
             dialog: None,
             skills: None,
             errors: super::errors::Errors::watch(cx),
+            servers: Default::default(),
             settings: None,
             settings_category: None,
             setup_run: None,
@@ -244,6 +245,7 @@ impl RootView {
             _pump: pump,
         });
         self.add_distro_envs(cx);
+        self.add_server_envs(cx);
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.open_snapshots(0..count, cx);
         let Some(s) = self.session.as_mut() else { return };
@@ -269,32 +271,36 @@ impl RootView {
     /// Every discovered distro gets a connection, hidden ones included, so a reload that shows one again can
     /// select it; one without a deployed core (M1.W2) never connects.
     pub(super) fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
-        let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let Some(config) = cx.try_global::<AppConfig>() else {
             return;
         };
-        let Some(s) = self.session.as_mut() else { return };
-        for distro in config.distros() {
-            let id = wsl_env_id(&distro.name);
-            if s.envs.iter().any(|e| e.spec.id == id) {
-                continue;
-            }
-            let settings = config.settings_for(&id);
-            let spec = EnvSpec {
-                id,
-                name: distro.name.clone(),
-                launch: None,
-            };
-            s.envs.push(EnvConn::new(
-                s.envs.len(),
-                spec,
-                settings,
-                theme::display(cell, DEFAULT_GRID),
-            ));
-            s.retry.push(None);
-            s.linked.push(env_chooser::connects(distro.state, false));
-            s.stale.push(false);
+        for distro in config.distros().to_vec() {
+            let linked = env_chooser::connects(distro.state, false);
+            self.add_env(wsl_env_id(&distro.name), distro.name, linked, cx);
         }
+    }
+
+    /// The environment `id`, without a launch, unless it is there already.
+    pub(super) fn add_env(&mut self, id: String, name: String, linked: bool, cx: &mut Context<Self>) {
+        let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
+        let settings = AppConfig::get(cx).settings_for(&id);
+        let Some(s) = self
+            .session
+            .as_mut()
+            .filter(|s| !s.envs.iter().any(|e| e.spec.id == id))
+        else {
+            return;
+        };
+        let spec = EnvSpec { id, name, launch: None };
+        s.envs.push(EnvConn::new(
+            s.envs.len(),
+            spec,
+            settings,
+            theme::display(cell, DEFAULT_GRID),
+        ));
+        s.retry.push(None);
+        s.linked.push(linked);
+        s.stale.push(false);
     }
 
     /// A reload put new settings in force: the keymap follows `[keys]` (AC-PAL-07, AC-STATE-26) and the rail
@@ -324,6 +330,7 @@ impl RootView {
         }
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_distro_envs(cx);
+        self.add_server_envs(cx);
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.open_snapshots(known..count, cx);
         self.follow_hidden(cx);
@@ -349,6 +356,7 @@ impl RootView {
                     self.dismiss_unreachable_dialog(window, cx);
                 }
                 self.refresh_phase(window, cx);
+                self.follow_adding(env, false, window, cx);
             }
             Update::Subscribed => {
                 self.send_app_errors(Some(env));
@@ -371,6 +379,7 @@ impl RootView {
                 }
                 self.push_views(window, cx);
                 self.read_setup(env);
+                self.follow_adding(env, false, window, cx);
             }
             Update::Usage => self.usage_changed(env, window, cx),
             Update::Versions => {
@@ -479,6 +488,9 @@ impl RootView {
                 let Some(s) = self.session.as_mut() else { return };
                 // No answer comes for the lost link's `terminal.new`: its pending tabs and their keys go.
                 let lost = s.pending.take_env(env);
+                // Before another attempt takes the reason away.
+                self.follow_adding(env, true, window, cx);
+                let Some(s) = self.session.as_mut() else { return };
                 // A stopped core is not restarted while the app quits.
                 if s.quit.is_none() {
                     self.after_loss(env, cx);
@@ -555,7 +567,11 @@ impl RootView {
         let Some(s) = self.session.as_ref() else { return };
         let state = |id: &str| {
             let i = s.envs.iter().position(|e| e.spec.id == id)?;
-            Some(env_chooser::env_state(s.envs[i].state.phase(), s.linked[i]))
+            let (conn, linked) = (&s.envs[i].state, s.linked[i]);
+            Some(match conn.end() {
+                Some(end) => env_chooser::server_state(conn.phase(), linked, !end.retries()),
+                None => env_chooser::env_state(conn.phase(), linked),
+            })
         };
         let config = cx.try_global::<AppConfig>();
         let input = RailInput {
@@ -570,6 +586,20 @@ impl RootView {
                     })
                     .collect()
             }),
+            servers: config.map_or_else(Vec::new, |c| {
+                let servers = c.config().servers().into_iter();
+                servers
+                    .map(|server| {
+                        let id = server.env_id().to_string();
+                        ServerEntry {
+                            name: server.name().to_owned(),
+                            state: state(&id).unwrap_or(EnvState::Stopped),
+                            id,
+                        }
+                    })
+                    .collect()
+            }),
+            add_server: config.is_some(),
             hidden: config.map_or_else(Vec::new, |c| c.hidden().to_vec()),
             order: self.ui.env_order.clone(),
             selected: Some(s.env().spec.id.clone()),

@@ -93,10 +93,10 @@ fn metrics_and_icons_equal_ui_spec() {
     assert_eq!(num(limits, "usage_warn_pct"), f32::from(USAGE_WARN_PCT));
     assert_eq!(num(limits, "usage_crit_pct"), f32::from(USAGE_CRIT_PCT));
     // `[icons]` assets by key (`icons::tests` pins each asset to its spec codepoint).
-    assert_eq!(EnvIcon::Windows.icon(), Icon::EnvWindows);
-    assert_eq!(EnvIcon::Ubuntu.icon(), Icon::EnvUbuntu);
-    assert_eq!(EnvIcon::Arch.icon(), Icon::EnvArch);
-    assert_eq!(EnvIcon::Linux.icon(), Icon::EnvLinux);
+    assert_eq!(EnvIcon::Windows.icon(), Some(Icon::EnvWindows));
+    assert_eq!(EnvIcon::Ubuntu.icon(), Some(Icon::EnvUbuntu));
+    assert_eq!(EnvIcon::Arch.icon(), Some(Icon::EnvArch));
+    assert_eq!(EnvIcon::Linux.icon(), Some(Icon::EnvLinux));
     for provider in Provider::ALL {
         assert_eq!(provider_icon(provider).key(), provider_id(provider), "{provider:?}");
     }
@@ -634,4 +634,118 @@ fn element_ids_follow_the_test_plan() {
     assert_eq!(Stop::Usage(Provider::Copilot).element_id(), "rail.usage:copilot");
     assert_eq!(Stop::Config.element_id(), "rail.config");
     assert_eq!(wsl_env_id("Arch"), "wsl:Arch");
+}
+
+fn server(id: &str, name: &str, state: EnvState) -> ServerEntry {
+    ServerEntry {
+        id: id.into(),
+        name: name.into(),
+        state,
+    }
+}
+
+/// AC-RAIL-25: servers follow the distros, in the user's order when he made one, hidden ones not at all; each has letters
+/// of its own, which hiding another does not change.
+#[test]
+fn servers_are_listed_with_their_letters_and_what_their_connection_does() {
+    let mut input = RailInput {
+        native: Some(EnvState::Connected),
+        servers: vec![
+            server("ssh:box", "Build box", EnvState::Connected),
+            server("ssh:bob", "bbs", EnvState::Starting),
+            server("ssh:bb", "bb", EnvState::Stopped),
+        ],
+        ..RailInput::default()
+    };
+    let shown = |input: &RailInput| -> Vec<(String, Option<String>)> {
+        let envs = RailModel::build(input).envs.into_iter();
+        envs.map(|env| {
+            let mark = match env.icon {
+                EnvIcon::Server(mark) => Some(mark.text()),
+                _ => None,
+            };
+            (env.tooltip.title, mark)
+        })
+        .collect()
+    };
+    let host = NativeOs::CURRENT.name();
+    let row = |title: &str, mark: Option<&str>| (title.to_owned(), mark.map(str::to_owned));
+    assert_eq!(
+        shown(&input),
+        [
+            row(host, None),
+            row("SSH · Build box", Some("BB")),
+            row("SSH · bbs (connecting)", Some("BS")),
+            row("SSH · bb (not connected)", Some("B2")),
+        ]
+    );
+    input.hidden = vec!["ssh:box".into()];
+    input.order = vec!["ssh:bb".into(), "native".into()];
+    assert_eq!(
+        shown(&input),
+        [
+            row("SSH · bb (not connected)", Some("B2")),
+            row(host, None),
+            row("SSH · bbs (connecting)", Some("BS")),
+        ]
+    );
+}
+
+/// AC-RAIL-26: `+` stands below the environments and opens the dialog.
+#[test]
+fn a_server_is_added_below_the_environments() {
+    let input = RailInput {
+        native: Some(EnvState::Connected),
+        add_server: true,
+        ..RailInput::default()
+    };
+    let model = RailModel::build(&input);
+    assert_eq!(model.stops(), [Stop::Env("native".into()), Stop::Add, Stop::Config]);
+    assert_eq!(model.tooltip(&Stop::Add).title, "Add server");
+    assert_eq!(
+        model.navigate(&Stop::Add, NavKey::Activate),
+        Nav::Act(RailAction::AddServer)
+    );
+    assert_eq!(Stop::Add.element_id(), "rail.add");
+}
+
+/// AC-RAIL-27: an environment changes places with its neighbour and stops at the ends; the ones the rail does not show
+/// keep their places.
+#[test]
+fn environments_move_among_those_shown() {
+    let input = RailInput {
+        native: Some(EnvState::Connected),
+        servers: vec![
+            server("ssh:a", "a", EnvState::Connected),
+            server("ssh:b", "b", EnvState::Connected),
+        ],
+        ..RailInput::default()
+    };
+    let model = RailModel::build(&input);
+    let env = |id: &str| Stop::Env(id.into());
+    let moved = |id: &str, to| Nav::Act(RailAction::Move { id: id.into(), to });
+    assert_eq!(model.shift(&env("ssh:a"), false), moved("ssh:a", 0));
+    assert_eq!(model.shift(&env("ssh:a"), true), moved("ssh:a", 2));
+    assert_eq!(model.shift(&env("native"), false), Nav::Stay);
+    assert_eq!(model.shift(&env("ssh:b"), true), Nav::Stay);
+    assert_eq!(model.shift(&Stop::Config, true), Nav::Stay);
+
+    let list = |text: &str| -> Vec<String> { text.split_whitespace().map(str::to_owned).collect() };
+    for (order, shown, id, to, want) in [
+        ("", "n a b", "b", 0, "b n a"),
+        ("", "n a b", "n", 2, "a b n"),
+        ("", "n a b", "n", 9, "a b n"),
+        ("", "n a b", "a", 1, "n a b"),
+        // `x` is hidden or gone for now.
+        ("n x a", "n a b", "b", 1, "n b x a"),
+        ("n x a", "n a b", "n", 1, "x a n b"),
+        ("x n a", "n a", "a", 0, "x a n"),
+        ("n", "n", "n", 0, "n"),
+    ] {
+        assert_eq!(
+            reordered(&list(order), &list(shown), id, to),
+            list(want),
+            "{order} | {shown}: {id} to {to}"
+        );
+    }
 }

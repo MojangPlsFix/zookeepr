@@ -126,6 +126,7 @@ impl RootView {
             || self.dialog.is_some()
             || self.terminal_covered()
             || self.edit_modal().is_some()
+            || self.server_dialog().is_some()
             || self.usage.is_some()
             || self.update_card().is_some()
     }

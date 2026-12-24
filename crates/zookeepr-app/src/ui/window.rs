@@ -45,6 +45,7 @@ use crate::ui::titlebar::{self, REQUESTED_DECORATIONS, titlebar_options};
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
 use crate::vm::close::TrayHost;
+use crate::vm::config::servers::{Listed, Step as ServerStep};
 use crate::vm::config::{
     ChangeError, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Edit, Problem, Reload, Section,
     Stamp, StdFs, Trigger,
@@ -53,6 +54,7 @@ use crate::vm::dev_mark::DevMark;
 use crate::vm::distro_list::{Changes, DistroList, Registered};
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
+use crate::vm::server::Server;
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 
 /// `copy.window_title` (D30).
@@ -326,7 +328,14 @@ pub struct AppConfig {
     distro_launch: Box<dyn Fn(&str) -> Launch>,
     /// Whether a distro runs now ([`conn::distro_running`]; a test answers itself).
     distro_query: DistroQuery,
+    /// How a server is connected; true: `ssh` may ask ([`Launch::server`], a test names its stand-in).
+    server_launch: Box<dyn Fn(&Server, bool) -> Launch>,
+    /// Reads the host names of `~/.ssh/config` ([`crate::ssh_hosts`]).
+    ssh_hosts: SshHosts,
 }
+
+/// The host names a new server may have. Read off the UI thread.
+pub type SshHosts = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 /// Whether the named distro runs now, `None` when that cannot be told. Asked off the UI thread.
 pub type DistroQuery = Arc<dyn Fn(&str) -> Option<bool> + Send + Sync>;
@@ -348,6 +357,8 @@ impl AppConfig {
             on_applied: None,
             distro_launch: Box::new(wsl_launch),
             distro_query: Arc::new(conn::distro_running),
+            server_launch: Box::new(Launch::server),
+            ssh_hosts: Arc::new(crate::ssh_hosts::read),
         }
     }
 
@@ -386,6 +397,27 @@ impl AppConfig {
     #[cfg(feature = "ui-test")]
     pub fn set_distro_launch(&mut self, launch: Box<dyn Fn(&str) -> Launch>) {
         self.distro_launch = launch;
+    }
+
+    /// The launch of `server`'s connection; `asking`: `ssh` may ask, which only a click of the user allows.
+    pub fn server_launch(&self, server: &Server, asking: bool) -> Launch {
+        (self.server_launch)(server, asking)
+    }
+
+    /// Replaces how a server is connected.
+    #[cfg(feature = "ui-test")]
+    pub fn set_server_launch(&mut self, launch: Box<dyn Fn(&Server, bool) -> Launch>) {
+        self.server_launch = launch;
+    }
+
+    pub fn ssh_hosts(&self) -> SshHosts {
+        self.ssh_hosts.clone()
+    }
+
+    /// Replaces the names a new server is offered (tests never read the user's own).
+    #[cfg(feature = "ui-test")]
+    pub fn set_ssh_hosts(&mut self, hosts: SshHosts) {
+        self.ssh_hosts = hosts;
     }
 
     /// The running-state query for one distro.
@@ -460,9 +492,17 @@ impl AppConfig {
             .collect()
     }
 
-    /// The environments to connect to: `native` (launching its core) first, then the visible distros.
+    /// The environments to connect to: `native` (launching its core) first, then the visible distros and servers.
     pub fn environments(&self, native: Launch) -> Vec<EnvSpec> {
-        environments(native, &self.visible_distros())
+        let mut environments = environments(native, &self.visible_distros());
+        let config = self.config();
+        let servers = config.servers().into_iter().map(|server| EnvSpec {
+            id: server.env_id().to_string(),
+            name: server.name().to_owned(),
+            launch: Some(self.server_launch(&server, false)),
+        });
+        environments.extend(servers.filter(|spec| !config.environments.is_hidden(&spec.id)));
+        environments
     }
 
     /// `core.settings` for environment `env_id`: the native core uses this OS's `[shell]` entry, a distro `unix`, a
@@ -501,8 +541,23 @@ impl AppConfig {
         path: &str,
         edit: impl Fn(&Config) -> Result<Edit, String>,
     ) -> (bool, Result<(), ChangeError>) {
+        Self::changed(cx, |loader| loader.change(path, edit))
+    }
+
+    /// [`AppConfig::change`] for the entries of `[servers]` ([`ConfigLoader::change_servers`]).
+    pub fn change_servers(
+        cx: &mut App,
+        edit: impl Fn(&Listed) -> Result<Vec<ServerStep>, String>,
+    ) -> (bool, Result<(), ChangeError>) {
+        Self::changed(cx, |loader| loader.change_servers(edit))
+    }
+
+    fn changed(
+        cx: &mut App,
+        change: impl FnOnce(&ConfigLoader<Box<dyn ConfigFs>>) -> Result<bool, ChangeError>,
+    ) -> (bool, Result<(), ChangeError>) {
         let config = cx.global_mut::<AppConfig>();
-        let result = config.loader.change(path, edit);
+        let result = change(&config.loader);
         let applied = config.check(if result == Ok(true) {
             Trigger::Action
         } else {

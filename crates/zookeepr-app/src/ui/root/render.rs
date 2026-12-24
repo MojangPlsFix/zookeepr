@@ -303,7 +303,9 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = &s.env().spec.id;
-        let notice = s.rail_state(id, cx).and_then(|state| env_chooser::notice(id, state));
+        let notice = s
+            .rail_state(id, cx)
+            .and_then(|state| env_chooser::notice(id, &s.env().spec.name, state));
         let body = match notice {
             Some(notice) => {
                 let root = cx.entity().downgrade();
@@ -619,6 +621,7 @@ impl RootView {
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
+        row = row.children(self.server_dialog().cloned());
         if let Some(dialog) = &self.dialog {
             row = row.child(dialog.clone());
         }
