@@ -1,9 +1,8 @@
 //! The CLI side of the management envelope (D11, D43, PLAN §Command table): `zookeepr core status`, `core stop`
 //! and `core restart [--if-idle]`. None of them autostarts a daemon, except `core stop` while terminals run in a PTY
-//! holder whose core is gone (a core adopts and stops them); with no core and no holder it stops what the next core would
-//! bring back on the records themselves. `core restart` starts the CLI's own build once the old
-//! daemon has exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error,
-//! 3 transport error. A socket the caller may not reach is `sandbox_denied` (D43), never "no core".
+//! holder whose core is gone (a core adopts and stops them); with no core and no holder it stops what the next core
+//! would bring back on the records themselves. `core restart` starts the CLI's own build once the old daemon has
+//! exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error, 3 transport error. A socket the caller may not reach is `sandbox_denied` (D43), never "no core".
 
 use std::io;
 use std::path::Path;

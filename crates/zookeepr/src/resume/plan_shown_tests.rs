@@ -105,14 +105,20 @@ fn one_conversation_comes_back_in_one_tab() {
         outcome(&[own(9), shell(5)]),
         (vec![id(1)], vec![], vec![id(3)], vec![id(3)])
     );
-    // By its file when only that is known, never by nothing.
-    let by_file = |n, file| {
-        let mut tab = moved(n, "omp", "", Some(file), u64::from(n));
+    // By its file when only that is known of one of them, never by nothing.
+    let by_file = |n, id, file| {
+        let mut tab = moved(n, "omp", id, Some(file), u64::from(n));
         tab.kind = agent(n, "omp", V, 0).kind;
         tab
     };
-    assert_eq!(outcome(&[by_file(1, "/a"), by_file(2, "/a")]).1, open(1));
-    assert!(outcome(&[by_file(1, "/a"), by_file(2, "/b")]).1.is_empty());
+    for (first, second) in [("", ""), ("a1", ""), ("", "a1")] {
+        assert_eq!(outcome(&[by_file(1, first, "/a"), by_file(2, second, "/a")]).1, open(1));
+        assert!(
+            outcome(&[by_file(1, first, "/a"), by_file(2, second, "/b")])
+                .1
+                .is_empty()
+        );
+    }
     // Another harness's id is another session.
     assert!(outcome(&[own(5), agent(2, "pi", U, 9)]).1.is_empty());
 }

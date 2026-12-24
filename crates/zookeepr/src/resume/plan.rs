@@ -6,8 +6,8 @@
 //! says so; an agent runs its harness's resume argv, built only from the harness table and the stored session id
 //! (never from a stored argv), in its start cwd, or a fresh session when its session file is gone ([`agent_start`]).
 //! That id is the one of the conversation it showed last ([`typed::shown`]), else the one it was started with; one
-//! conversation comes back in one tab ([`open_elsewhere`]). A Codex agent without a captured id runs `resume --last` in its worktree (D40), and at most one such guess per
-//! worktree runs at a time. A shell whose hand-typed agent ran with a
+//! conversation comes back in one tab ([`open_elsewhere`]). A Codex agent without a captured id runs `resume --last` in
+//! its worktree (D40), and at most one such guess per worktree runs at a time. A shell whose hand-typed agent ran with a
 //! known session ([`TerminalRec::typed_agent`], reported by its hook) is a login shell in its last cwd that then
 //! runs that harness's resume argv, queued like an agent; a record that does not validate, whose session file is
 //! gone, that was lost again within its resume's early window, or whose session another shell of the plan resumes

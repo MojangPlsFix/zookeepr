@@ -262,7 +262,8 @@ fn every_harness_with_a_hook_comes_back_with_what_it_showed_last() {
     stop_all(&mut app);
     daemon.wait_exit(PATIENCE);
     let _daemon = inst.start_daemon_direct();
-    let file = |id: &str| inst.path(&format!("fake/sessions/{id}")).to_string_lossy().into_owned();
+    let sessions = inst.path("fake").join("sessions");
+    let file = |id: &str| sessions.join(id).to_string_lossy().into_owned();
     let want = [
         vec!["resume".to_owned(), U.to_owned()],
         vec![format!("--resume={}", file(W))],
