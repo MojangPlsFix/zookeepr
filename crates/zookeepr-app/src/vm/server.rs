@@ -64,12 +64,16 @@ pub enum End {
     UnknownHost,
     /// The server's key is not the known one.
     ChangedHost,
-    /// No answer from the server: no name, no route, refused, timed out, or cut.
-    Unreachable,
+    /// No answer from the server: no name, no route, refused, timed out, or cut. What `ssh` said, or nothing.
+    Unreachable(String),
+    /// The `ssh` of this computer is missing or too old, or does not take the user's config: its own words.
+    Ssh(String),
     /// The core does not run on such a system (`Linux aarch64`).
     Unsupported(String),
     /// The core could not be put there or started: the server's own words.
     NotInstalled(String),
+    /// The server runs a newer zookeepr with another protocol: this computer's needs the update.
+    NewerCore,
     /// It was connected; the bridge or the core ended.
     Lost,
 }
@@ -79,8 +83,14 @@ impl End {
     /// that keeps failing to sign in.
     pub fn retries(&self) -> bool {
         match self {
-            End::Unreachable | End::Lost => true,
-            End::SignIn | End::UnknownHost | End::ChangedHost | End::Unsupported(_) | End::NotInstalled(_) => false,
+            End::Unreachable(_) | End::Lost => true,
+            End::SignIn
+            | End::UnknownHost
+            | End::ChangedHost
+            | End::Ssh(_)
+            | End::Unsupported(_)
+            | End::NotInstalled(_)
+            | End::NewerCore => false,
         }
     }
 }
@@ -142,14 +152,16 @@ mod tests {
             End::SignIn,
             End::UnknownHost,
             End::ChangedHost,
-            End::Unreachable,
+            End::Unreachable("Connection refused".into()),
+            End::Ssh("too old".into()),
             End::Unsupported("Linux aarch64".into()),
             End::NotInstalled("No space left on device".into()),
+            End::NewerCore,
             End::Lost,
         ]
         .into_iter()
         .filter(End::retries)
         .collect();
-        assert_eq!(tried, [End::Unreachable, End::Lost]);
+        assert_eq!(tried, [End::Unreachable("Connection refused".into()), End::Lost]);
     }
 }

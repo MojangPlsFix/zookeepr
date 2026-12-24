@@ -14,6 +14,7 @@ mod tests {
     use crate::conn::env::{EnvConn, EnvSpec, Update, display};
     use crate::conn::{Item, Launch, Wire};
     use crate::vm::conn_state::{Banner, EnvView, Phase};
+    use crate::vm::server::End;
     use crate::vm::setup::{Known, SetupCall};
     use crate::vm::upgrade::Upgrade;
 
@@ -301,6 +302,62 @@ mod tests {
         assert_eq!(names(&requests(&rx)), ["agent.versions", "setup.status"]);
         c.on_item(link, Item::Ended("eof".into()), 3);
         assert!(!c.admits());
+    }
+
+    /// AC-SSH-25: a server's core of a newer version is used as it is, also idle, and one of a newer protocol ends the link
+    /// for good: nothing restarts either, not even on a click. An older one is restarted as everywhere.
+    #[test]
+    fn an_older_app_restarts_no_core_of_a_server() {
+        let server = || {
+            let (mut c, _, _) = conn();
+            c.spec.id = "ssh:build".into();
+            let (tx, rx) = mpsc::channel();
+            let link = c.adopt(Wire::new(tx), 0);
+            c.on_item(link, Item::Build("0.1.0-alpha.6+32be7311".into()), 0);
+            (c, link, rx)
+        };
+        let refused = |have| {
+            Item::Msg(DaemonMsg::Refused(Refused {
+                code: RefusedCode::ProtoMismatch,
+                have,
+                build: "0.1.0-alpha.7+47de1fda".into(),
+                live_terminals: 0,
+                features: Vec::new(),
+            }))
+        };
+        let (mut c, link, rx) = server();
+        c.on_item(link, welcome("0.1.0-alpha.7+47de1fda", 0), 1);
+        assert_eq!(
+            names(&requests(&rx)),
+            ["core.settings", "display.set", "events.subscribe"]
+        );
+        assert!(!c.restart_core());
+        let (mut c, link, rx) = server();
+        c.on_item(link, welcome("0.1.0-alpha.5+47de1fda", 0), 1);
+        assert_eq!(restarts(&requests(&rx)), [json!(true)]);
+
+        let (mut c, link, rx) = server();
+        c.on_item(link, refused(PROTO + 1), 1);
+        assert_eq!((c.state.end(), c.state.retry_at(1)), (Some(&End::NewerCore), None));
+        assert!(!c.restart_core() && requests(&rx).is_empty() && c.wire().is_none());
+        // One of an older protocol gets the banner, as everywhere.
+        let (mut c, link, rx) = server();
+        c.on_item(link, refused(PROTO - 1), 1);
+        assert_eq!(c.state.phase(), Phase::Refused { live_terminals: 0 });
+        assert!(c.restart_core());
+        assert_eq!(restarts(&requests(&rx)), [json!(false)]);
+    }
+
+    /// AC-SSH-12: the program's way to a server shows while it lasts.
+    #[test]
+    fn installing_shows_until_the_bridge_runs_or_the_link_ends() {
+        let (mut c, link, _rx) = conn();
+        for end in [Item::Build(CURRENT.into()), Item::Ended("cut".into())] {
+            assert_eq!(c.on_item(link, Item::Installing(40), 1), [Update::Phase]);
+            assert_eq!(c.installing, Some(40));
+            c.on_item(link, end, 2);
+            assert_eq!(c.installing, None);
+        }
     }
 
     #[test]
