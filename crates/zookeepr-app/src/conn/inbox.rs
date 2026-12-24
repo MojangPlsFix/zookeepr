@@ -69,9 +69,19 @@ impl Inbox {
 
     /// Queues `item`. The thread of a link that has [`LIMIT`] here waits first, but not to say that the link is over.
     pub fn push(&self, item: Incoming) {
+        let waits = !matches!(item.item, Item::Why(_) | Item::Ended(_) | Item::NoWelcome);
+        self.queue(item, waits);
+    }
+
+    /// [`Inbox::push`] from the UI thread, which nobody would wake.
+    #[cfg(feature = "ui-test")]
+    pub fn push_here(&self, item: Incoming) {
+        self.queue(item, false);
+    }
+
+    fn queue(&self, item: Incoming, waits: bool) {
         let link = (item.env, item.link);
         let weight = weight(&item.item);
-        let waits = !matches!(item.item, Item::Why(_) | Item::Ended(_) | Item::NoWelcome);
         let mut state = self.lock();
         while waits && state.waiting.get(&link).is_some_and(|waiting| *waiting >= LIMIT) {
             state = self.0.1.wait(state).unwrap_or_else(PoisonError::into_inner);

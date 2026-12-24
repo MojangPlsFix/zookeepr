@@ -171,7 +171,6 @@ fn a_flood_of_a_server_leaves_the_window_its_turns() {
         }
         turns
     };
-    // Not more than waits here at once: the test delivers on the window's own thread.
     let count = 20_000;
     deliver(&mut app, 0, (0..count).map(core).collect());
     let took = turns(&mut app);
