@@ -46,6 +46,9 @@ impl EnvConn {
 
     /// The rail's state; `linked`: the app connects the environment.
     pub fn rail_state(&self, linked: bool) -> EnvState {
+        if self.state.is_stopped() {
+            return EnvState::Stopped;
+        }
         match self.server() {
             Some(server) => server_state::rail_state(&self.server_link(&server), linked),
             None => env_chooser::env_state(self.state.phase(), linked),
@@ -69,7 +72,8 @@ impl EnvConn {
             Some(Banner::Disconnected | Banner::NotRunning) => {
                 server_state::banner(&self.server_link(&server)).map(Banner::Server)
             }
-            Some(Banner::Update { .. } | Banner::SafeMode | Banner::Server(_)) | None => banner,
+            Some(Banner::Stopped) => Some(Banner::Server(server_state::stopped_banner(&server))),
+            Some(Banner::Update { .. } | Banner::SafeMode | Banner::Taken { .. } | Banner::Server(_)) | None => banner,
         }
     }
 
@@ -78,6 +82,9 @@ impl EnvConn {
         let Some(server) = self.server() else {
             return self.state.note(now, &self.spec.name);
         };
+        if self.state.is_stopped() {
+            return None;
+        }
         if self.state.phase() == Phase::Connected {
             return self.state.degraded().then(|| server_state::ends(&server));
         }

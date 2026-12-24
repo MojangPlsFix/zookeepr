@@ -90,6 +90,17 @@ mod tests {
         }
     }
 
+    /// AC-SSH-73: an entry that got another address leads to no core before one answers it there: what it led to is not
+    /// taken for it.
+    #[test]
+    fn a_new_address_leads_to_no_core_yet() {
+        let (mut moved, ..) = live();
+        let (other, ..) = live();
+        assert!(other.leads_to_core_of(&moved));
+        moved.set_launch(moved.spec.launch.clone(), 2);
+        assert!(!other.leads_to_core_of(&moved));
+    }
+
     /// AC-SSH-73: the one that yields has no link and no lists, waits for nobody, and says whose the core is.
     #[test]
     fn who_yields_keeps_nothing() {

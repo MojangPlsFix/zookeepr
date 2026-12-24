@@ -376,9 +376,13 @@ impl RootView {
                 let lost = s
                     .active
                     .clone()
-                    .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a));
+                    .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a))
+                    .filter(|a| !s.envs[env].is_taken(a));
                 if lost.is_some() {
                     self.show_tab(lost, window, cx);
+                } else if selected && self.chrome_focus(window, cx).is_none() {
+                    // The keys went to the window while the terminal was not drawn: after a new connection it is.
+                    self.focus_shown(window, cx);
                 }
                 self.push_views(window, cx);
                 self.read_setup(env);
@@ -407,6 +411,7 @@ impl RootView {
                 if selected
                     && s.active.as_deref() == Some(terminal.as_str())
                     && !s.envs[env].plan.is_attached(&terminal)
+                    && !s.envs[env].is_taken(&terminal)
                 {
                     self.show_tab(Some(terminal), window, cx);
                 }

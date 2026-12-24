@@ -647,3 +647,17 @@ fn a_reason_stays_until_the_server_is_connected() {
     c.refused(0);
     assert_eq!(c.reason(), None);
 }
+
+#[test]
+fn copy_about_another_app_matches_the_spec() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+    let spec: toml::Table = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for (key, ours) in [
+        ("stopped_elsewhere", toml::Value::from(STOPPED_TEXT)),
+        ("stopped_elsewhere_action", toml::Value::from(START_AGAIN)),
+        ("tab_taken", toml::Value::from(TAKEN_TEXT.to_vec())),
+        ("tab_taken_action", toml::Value::from(SHOW_HERE)),
+    ] {
+        assert_eq!(spec["copy"][key], ours, "copy.{key}");
+    }
+}

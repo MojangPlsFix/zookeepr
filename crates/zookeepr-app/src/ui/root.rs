@@ -347,6 +347,16 @@ impl Session {
         &self.envs[self.selected]
     }
 
+    /// The banner over the terminal at `now`.
+    fn banner(&self, now: u64) -> Option<Banner> {
+        self.env().banner_over(self.active.as_deref(), now)
+    }
+
+    /// The visible tab, while another app shows it.
+    fn taken(&self) -> Option<&str> {
+        self.active.as_deref().filter(|id| self.env().is_taken(id))
+    }
+
     /// The grid a terminal view fits into the terminal area at `font` and terminal zoom `zoom`: what a new terminal
     /// starts at; `None` before the area was laid out.
     fn area_grid(&self, font: TerminalFont, zoom: ZoomStep) -> Option<(u16, u16)> {
@@ -544,7 +554,7 @@ impl RootView {
     /// The banner shown now, if any.
     pub fn banner(&self, cx: &Context<Self>) -> Option<Banner> {
         let s = self.session.as_ref()?;
-        s.env().banner(self.now_ms(cx))
+        s.banner(self.now_ms(cx))
     }
 
     /// The visible tab.

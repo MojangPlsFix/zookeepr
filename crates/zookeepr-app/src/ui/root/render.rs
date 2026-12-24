@@ -50,7 +50,7 @@ impl RootView {
                 bar_action(
                     id,
                     label,
-                    cx.listener(move |this, _, _, cx| this.banner_action(&action, cx)),
+                    cx.listener(move |this, _, window, cx| this.banner_action(&action, window, cx)),
                 )
             })
             .collect();
@@ -203,7 +203,7 @@ impl RootView {
             body
         };
         // Frozen frames are dimmed under the banner; the banner itself keeps its glyph colour (AC-STATE-08).
-        let body = if s.env().state.frozen() {
+        let body = if s.env().state.frozen() || s.taken().is_some() {
             body.relative().child(dim())
         } else {
             body
@@ -580,7 +580,7 @@ impl RootView {
     ) -> AnyElement {
         let now = self.now_ms_at(s, cx);
         let state = &s.env().state;
-        let banner = s.env().banner(now);
+        let banner = s.banner(now);
         let frozen = state.frozen();
         let mut row = root
             .relative()
@@ -647,6 +647,7 @@ impl RootView {
         // follows covers the window and takes the pointer.
         let leaving = Leaving::drawn(&mut self.leaving, cx);
         let floated = frozen
+            || s.taken().is_some()
             || closing_over
             || !leaving.is_empty()
             || self.zoom_pill.is_some()

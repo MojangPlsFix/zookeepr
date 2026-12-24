@@ -24,6 +24,8 @@ struct Fake {
     /// The spawned daemon listens this long after `spawn`; `None`: it never binds.
     binds_after: Option<Duration>,
     spawn_fails: Option<fn() -> SpawnError>,
+    /// What the spawned core says before it ends, and how long after `spawn`.
+    ends_with: Option<(Duration, &'static str)>,
     /// When `try_spawn_lock` returned the lock.
     locked_at: Option<Duration>,
     /// Virtual time each `connect` takes.
@@ -46,6 +48,7 @@ impl Fake {
             gone_fails: false,
             binds_after: Some(Duration::from_millis(50)),
             spawn_fails: None,
+            ends_with: None,
             locked_at: None,
             connect_cost: Duration::ZERO,
             refuse_raw: None,
@@ -117,7 +120,13 @@ impl LaunchIo for Fake {
         if let Some(after) = self.binds_after {
             self.listening_at = Some(self.now + after);
         }
+        self.ends_with = self.ends_with.map(|(after, why)| (self.now + after, why));
         Ok(())
+    }
+
+    fn spawn_failure(&mut self) -> Option<String> {
+        self.ends_with
+            .and_then(|(at, why)| (self.now >= at).then(|| why.to_owned()))
     }
 
     fn now(&self) -> Duration {
@@ -233,6 +242,9 @@ fn error_under_the_lock_follows_the_table() {
         fn spawn(&mut self) -> Result<(), SpawnError> {
             self.0.spawn()
         }
+        fn spawn_failure(&mut self) -> Option<String> {
+            self.0.spawn_failure()
+        }
         fn now(&self) -> Duration {
             self.0.now()
         }
@@ -261,6 +273,24 @@ fn spawn_wait_capped_at_15s() {
     let mut fake = Fake::new(io::ErrorKind::NotFound);
     fake.binds_after = Some(START_WAIT - POLL);
     assert_eq!(run(&mut fake, Caller::Unmanaged), Ok(START_WAIT - POLL));
+}
+
+/// AC-SSH-80: a core that ends at its start is not waited for, and its own reason is told.
+#[test]
+fn a_core_that_cannot_start_says_why() {
+    let mut fake = Fake::new(io::ErrorKind::NotFound);
+    fake.binds_after = None;
+    fake.ends_with = Some((S, "State: No space left on device (os error 28)"));
+    let result = run(&mut fake, Caller::Unmanaged);
+    let body = result.expect_err("no core").body();
+    assert_eq!(
+        (body.code, body.message.as_str()),
+        (
+            ErrorCode::Unavailable,
+            "the core did not start: State: No space left on device (os error 28)"
+        )
+    );
+    assert_eq!(fake.now, S);
 }
 
 #[test]

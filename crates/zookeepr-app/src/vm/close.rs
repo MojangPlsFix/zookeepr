@@ -14,6 +14,7 @@
 //!   `core.stop` to every connected core and exits once each answered ([`QuitStop`], AC-TRAY-03).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use crate::vm::{
     keymap::{Chord, Key},
@@ -543,9 +544,14 @@ pub enum StopResult {
     Unreachable,
     /// The core refused or errored; its terminals may still run.
     Failed(String),
-    /// A server said nothing for a while, or its connection ended first: what runs there goes on.
+    /// A server said nothing for a while, or its connection ended first, so it was sent no stop: what runs there goes on.
     Silent,
+    /// A server was sent the stop and did not answer it: what runs there may have ended.
+    Unconfirmed,
 }
+
+/// How long the app waits for a server's answer to the stop, and how long the server heeds it.
+pub const SERVER_ANSWERS: Duration = Duration::from_secs(5);
 
 /// Why an environment did not stop when its `core.stop` could not be sent.
 pub const NOT_SENT: &str = "no connection to its core, so no stop was sent";
@@ -557,9 +563,9 @@ pub enum QuitProgress {
     Waiting,
     /// Every core is stopped or gone: exit the app.
     Exit,
-    /// No answer is waited for any more, and these environments did not stop (with the reason, or `None`: a server that
-    /// does not answer): the user says whether the app stays.
-    Failed(Vec<(String, Option<String>)>),
+    /// No answer is waited for any more, and these environments did not stop, or not for sure: the user says whether the
+    /// app stays.
+    Failed(Vec<(String, StopResult)>),
 }
 
 /// `core.stop` to every connected core, then exit (D12). Stopped distros have no core and are never started to
@@ -610,15 +616,13 @@ impl QuitStop {
         if self.answers.values().any(Option::is_none) {
             return QuitProgress::Waiting;
         }
-        let failed: Vec<(String, Option<String>)> = self
+        let ended = |answer: &StopResult| matches!(answer, StopResult::Stopped | StopResult::Unreachable);
+        let answers = self
             .answers
             .iter()
-            .filter_map(|(env, answer)| match answer {
-                Some(StopResult::Failed(why)) => Some((env.clone(), Some(why.clone()))),
-                Some(StopResult::Silent) => Some((env.clone(), None)),
-                _ => None,
-            })
-            .collect();
+            .filter_map(|(env, answer)| Some((env, answer.as_ref()?)));
+        let failed = answers.filter(|(_, answer)| !ended(answer));
+        let failed: Vec<_> = failed.map(|(env, answer)| (env.clone(), answer.clone())).collect();
         if failed.is_empty() {
             QuitProgress::Exit
         } else {

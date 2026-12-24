@@ -504,7 +504,7 @@ fn serve() -> i32 {
     if let Some(name) = hook(JOB_HOOK)
         && let Err(err) = platform::sys_join_job(&name)
     {
-        eprintln!("zookeepr core serve: cannot join the test job {name}: {err}");
+        super::launch::cannot_start(format_args!("cannot join the test job {name}: {err}"));
         return 1;
     }
     // Read before the daemon joins its own job: the job it was started in decides durability (RA-F8).
@@ -514,34 +514,34 @@ fn serve() -> i32 {
     let layout = match crate::layout::resolve_current() {
         Ok(layout) => layout,
         Err(err) => {
-            eprintln!("zookeepr core serve: {err}");
+            super::launch::cannot_start(err);
             return 1;
         }
     };
     if layout.socket_source == SocketSource::Explicit
         && let Err(err) = socket_check(&layout.socket, crate::layout::own_sockets())
     {
-        eprintln!("zookeepr core serve: {err}");
+        super::launch::cannot_start(err);
         return 1;
     }
     if let Err(err) = crate::layout::prepare_state_dir(&layout) {
-        eprintln!("zookeepr core serve: {}: {err}", layout.state.display());
+        super::launch::cannot_start(format_args!("{}: {err}", layout.state.display()));
         return 1;
     }
     let lock = match CoreLock::try_acquire(&layout.core_lock()) {
         Ok(Some(lock)) => lock,
         Ok(None) => return 0,
         Err(err) => {
-            eprintln!("zookeepr core serve: {}: {err}", layout.core_lock().display());
+            super::launch::cannot_start(format_args!("{}: {err}", layout.core_lock().display()));
             return 1;
         }
     };
     if let Err(err) = crate::log::init_daemon(&layout.state, Some(crate::errors::start(&layout))) {
-        eprintln!("zookeepr core serve: logging disabled: {err}");
+        eprintln!("zookeepr core serve goes on without its log: {err}");
     }
     if let Err(msg) = elevation_check(elevation(), std::env::var("ZOOKEEPR_ALLOW_ELEVATED").ok().as_deref()) {
         tracing::error!("{msg}");
-        eprintln!("zookeepr core serve: {msg}");
+        super::launch::cannot_start(msg);
         return 1;
     }
     let own_job = own_job
@@ -549,7 +549,7 @@ fn serve() -> i32 {
         .ok();
     if let Err(err) = crate::layout::prepare_run_dir(&layout) {
         tracing::error!(%err, "cannot use the run dir");
-        eprintln!("zookeepr core serve: {err}");
+        super::launch::cannot_start(err);
         return 1;
     }
     // SIGTERM is watched before anything is bound: one that comes while the daemon starts, or after its socket
@@ -623,7 +623,7 @@ fn serve() -> i32 {
         Ok(started) => started,
         Err(err) => {
             tracing::error!(step = ?err.step, error = %err.message, "core serve cannot start");
-            eprintln!("zookeepr core serve: {:?}: {}", err.step, err.message);
+            super::launch::cannot_start(format_args!("{:?}: {}", err.step, err.message));
             return 1;
         }
     };

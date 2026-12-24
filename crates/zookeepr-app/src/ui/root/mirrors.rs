@@ -221,6 +221,12 @@ impl Mirrors {
         true
     }
 
+    /// Whether tab `id`'s view has the focus.
+    pub fn is_focused(&self, id: &str, window: &Window, cx: &gpui::App) -> bool {
+        let view = self.0.get(id).map(|m| m.view.read(cx));
+        view.is_some_and(|view| view.focus_handle(cx).is_focused(window))
+    }
+
     /// `event` to tab `id`'s view while it has the focus (`text`: take text keys too); true when taken.
     pub fn key(
         &self,
@@ -230,19 +236,17 @@ impl Mirrors {
         window: &Window,
         cx: &mut Context<RootView>,
     ) -> bool {
-        let Some(m) = self.0.get(id) else { return false };
-        if !m.view.read(cx).focus_handle(cx).is_focused(window) {
+        let Some(m) = self.0.get(id).filter(|_| self.is_focused(id, window, cx)) else {
             return false;
-        }
+        };
         m.view.update(cx, |v, cx| v.host_key(event, text, cx))
     }
 
     /// A key release to tab `id`'s view while it has the focus; true when taken.
     pub fn key_up(&self, id: &str, event: &gpui::KeyUpEvent, window: &Window, cx: &mut Context<RootView>) -> bool {
-        let Some(m) = self.0.get(id) else { return false };
-        if !m.view.read(cx).focus_handle(cx).is_focused(window) {
+        let Some(m) = self.0.get(id).filter(|_| self.is_focused(id, window, cx)) else {
             return false;
-        }
+        };
         m.view.update(cx, |v, _| v.host_key_up(event))
     }
 

@@ -184,3 +184,143 @@ fn programs_are_kept_after_a_logout_only_on_a_click() {
     assert!(!native.keep_running() && sent(&rx).is_empty());
     assert!(matches!(native.banner(2), Some(Banner::Degraded { .. })));
 }
+
+/// AC-SSH-78: a server is sent the stop once it gave a sign of life, and heeds it only for a moment. One that gives none
+/// is never sent it, however late its sign comes; one that was sent it and says nothing may have stopped.
+#[test]
+fn a_server_is_stopped_only_after_a_sign_of_life() {
+    let ok = |id, value| {
+        Item::Msg(DaemonMsg::Response(Response {
+            id,
+            reply: Reply::Ok(value),
+        }))
+    };
+    let (mut c, rx, link) = server(Persistence::Durable, &[]);
+    assert!(c.stop_core());
+    let sign = last_request(&rx);
+    assert_eq!(sign.m, "core.status");
+    assert_eq!(c.on_item(link, ok(sign.id, json!({})), 2), []);
+    let stop = last_request(&rx);
+    assert_eq!(
+        (stop.m.as_str(), stop.p),
+        ("core.stop", json!({"resume": true, "for_good": true, "fresh_ms": 5000}))
+    );
+    assert_eq!(c.give_up_stop(), StopResult::Unconfirmed);
+    assert_eq!(
+        c.on_item(link, ok(stop.id, json!({})), 3),
+        [Update::Stopped(StopResult::Stopped)]
+    );
+
+    assert!(c.stop_core());
+    let sign = last_request(&rx);
+    assert_eq!(c.give_up_stop(), StopResult::Silent);
+    assert_eq!(c.on_item(link, ok(sign.id, json!({})), 9), []);
+    assert!(sent(&rx).is_empty(), "too late");
+
+    // The connection ends before the sign, and after the stop.
+    for (signs, end) in [(false, StopResult::Silent), (true, StopResult::Unreachable)] {
+        let (mut c, rx, link) = server(Persistence::Durable, &[]);
+        assert!(c.stop_core());
+        if signs {
+            c.on_item(link, ok(last_request(&rx).id, json!({})), 2);
+        }
+        let updates = c.on_item(link, Item::Ended("cut".into()), 3);
+        assert!(updates.contains(&Update::Stopped(end)), "{updates:?}");
+    }
+}
+
+fn told_stopped() -> Item {
+    let event = json!({"ev": "core.stopped", "seq": 1});
+    Item::Msg(DaemonMsg::Event(serde_json::from_value(event).expect("an event")))
+}
+
+/// AC-SSH-77: a core that another app stopped for good is not started again before the user says so; one that ends in any
+/// other way is.
+#[test]
+fn a_core_stopped_from_elsewhere_stays_stopped() {
+    let end = |c: &mut EnvConn, link, told: bool| {
+        if told {
+            assert_eq!(c.on_item(link, told_stopped(), 2), []);
+        }
+        c.on_item(link, Item::Ended("eof".into()), 3);
+    };
+    for id in ["native", "wsl:Arch", "ssh:build"] {
+        let (mut c, _rx, link) = conn();
+        c.spec.id = id.into();
+        c.on_item(link, welcome(Persistence::Durable), 1);
+        end(&mut c, link, false);
+        assert_eq!(c.state.retry_at(3), Some(3), "{id}");
+
+        let (mut c, _rx, link) = server(Persistence::Durable, &[]);
+        c.spec.id = id.into();
+        end(&mut c, link, true);
+        assert_eq!((c.state.retry_at(3), c.state.hurry(90_000)), (None, false), "{id}");
+        assert_eq!(c.rail_state(true), EnvState::Stopped);
+        let (key, actions) = told(&c).expect("a banner");
+        assert_eq!(
+            (key.ends_with("stopped"), actions),
+            (true, vec!["Start again".to_owned()])
+        );
+        assert_eq!((c.note(3), c.state.title(0)), (None, "zookeepr".to_owned()));
+        // He says so.
+        c.state.restart();
+        assert_eq!(c.state.retry_at(4), Some(4), "{id}");
+        let (tx, _rx) = mpsc::channel();
+        let link = c.adopt(Wire::new(tx), 4);
+        c.on_item(link, welcome(Persistence::Durable), 5);
+        end(&mut c, link, false);
+        assert_eq!(c.state.retry_at(6).is_some(), true, "{id}: told once, not for ever");
+    }
+    // This app was stopping it too: that is done.
+    let (mut c, _rx, link) = server(Persistence::Durable, &[]);
+    assert!(c.stop_core());
+    assert_eq!(
+        c.on_item(link, told_stopped(), 2),
+        [Update::Stopped(StopResult::Stopped)]
+    );
+    c.on_item(link, Item::Ended("eof".into()), 3);
+    assert!(!c.state.is_stopped());
+}
+
+/// AC-SSH-75: only the visible tab, taken by another app, says so, until it is shown again; no other end of its stream
+/// does.
+#[test]
+fn a_tab_that_another_app_took_says_so_until_it_is_taken_back() {
+    use zookeepr_proto::frame::CloseReason;
+    let attach = |c: &mut EnvConn, rx: &mpsc::Receiver<Vec<u8>>, link, id: &str, stream: u32| {
+        c.show(Some(id), (80, 24));
+        let ok = Reply::Ok(json!({ "stream": stream }));
+        let id = last_request(rx).id;
+        c.on_item(link, Item::Msg(DaemonMsg::Response(Response { id, reply: ok })), 2);
+    };
+    let close = |c: &mut EnvConn, link, stream, reason| {
+        let frame = StreamFrame::Close(Some(reason));
+        c.on_item(link, Item::Stream { stream, frame }, 3);
+    };
+    let over = |c: &EnvConn, id: &str| c.banner_over(Some(id), 4).map(|banner| (banner.key(), banner.text()));
+    let (mut c, rx, link) = server(Persistence::Durable, &[]);
+    attach(&mut c, &rx, link, "t_a", 5);
+    close(&mut c, link, 5, CloseReason::Lost);
+    assert_eq!(over(&c, "t_a"), None);
+    attach(&mut c, &rx, link, "t_a", 6);
+    attach(&mut c, &rx, link, "t_b", 7);
+    close(&mut c, link, 6, CloseReason::Superseded);
+    assert_eq!((over(&c, "t_a"), over(&c, "t_b")), (None, None), "a hidden tab");
+    close(&mut c, link, 7, CloseReason::Superseded);
+    let text = "This terminal was opened on another computer.".to_owned();
+    assert_eq!(over(&c, "t_b"), Some(("taken", text)));
+    assert_eq!((over(&c, "t_a"), c.banner_over(None, 4)), (None, None));
+    // A new connection does not take it back, and while there is none, that is what there is to say.
+    c.on_item(link, Item::Ended("cut".into()), 5);
+    assert_ne!(over(&c, "t_b").map(|(key, _)| key), Some("taken"));
+    let (tx, rx) = mpsc::channel();
+    let link = c.adopt(Wire::new(tx), 6);
+    c.on_item(link, welcome(Persistence::Durable), 7);
+    assert!(c.resync((80, 24)).is_empty());
+    assert_eq!(over(&c, "t_b").map(|(key, _)| key), Some("taken"));
+    attach(&mut c, &rx, link, "t_b", 8);
+    assert_eq!(over(&c, "t_b"), None);
+    c.spec.id = "native".into();
+    close(&mut c, link, 8, CloseReason::Superseded);
+    assert!(over(&c, "t_b").is_some_and(|(_, text)| text.contains("another zookeepr")));
+}

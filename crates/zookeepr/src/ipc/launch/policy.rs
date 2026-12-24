@@ -164,6 +164,8 @@ pub trait LaunchIo {
     fn predecessor_gone(&mut self) -> io::Result<bool>;
     /// Starts `core serve` detached; returns once it is launched, not once it answers.
     fn spawn(&mut self) -> Result<(), SpawnError>;
+    /// Why the spawned core ended before it answered, in its own words; `None` while it says nothing.
+    fn spawn_failure(&mut self) -> Option<String>;
     /// Monotonic time since an arbitrary origin.
     fn now(&self) -> Duration;
     fn sleep(&mut self, duration: Duration);
@@ -227,6 +229,9 @@ pub fn ensure_daemon<I: LaunchIo>(io: &mut I, caller: Caller, socket: &str) -> R
     loop {
         if let Ok(conn) = io.connect() {
             return Ok(conn);
+        }
+        if let Some(why) = io.spawn_failure() {
+            return Err(LaunchError::Unavailable(format!("the core did not start: {why}")));
         }
         if timed_out(io) {
             return Err(LaunchError::Unavailable(

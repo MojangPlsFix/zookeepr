@@ -10,6 +10,7 @@
 pub mod backoff;
 pub mod copy;
 pub mod detach;
+mod failure;
 pub mod policy;
 pub mod versions;
 
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use zookeepr_proto::layout::{ENV_KEYS, Env, Layout};
 
+pub(crate) use failure::tell as cannot_start;
 pub use policy::{Caller, LaunchError, LaunchIo, SpawnError, decide, ensure_daemon};
 
 use super::platform::{self, Stream};
@@ -163,6 +165,8 @@ pub struct RealIo<'a> {
     source: &'a Path,
     origin: Instant,
     copy: Option<copy::VersionedCopy>,
+    /// How long `core.log` was when the core was started.
+    log_from: u64,
 }
 
 impl<'a> RealIo<'a> {
@@ -173,6 +177,7 @@ impl<'a> RealIo<'a> {
             source,
             origin: Instant::now(),
             copy: None,
+            log_from: 0,
         }
     }
 
@@ -226,6 +231,7 @@ impl LaunchIo for RealIo<'_> {
             .ok_or_else(|| io::Error::other("spawn before prepare"))?;
         platform::sys_unlink_stale_socket(&self.layout.socket)?;
         let env = detach::daemon_env(self.layout, self.env, &self.bootstrap(), answers);
+        self.log_from = fs::metadata(self.layout.core_log()).map_or(0, |log| log.len());
         let cmd = DaemonCommand {
             bin: copy.bin,
             args: vec!["core".to_owned(), "serve".to_owned()],
@@ -234,6 +240,10 @@ impl LaunchIo for RealIo<'_> {
             log: self.layout.core_log(),
         };
         platform::sys_start_detached(&self.layout.unit_name(&copy.key), self.env, &cmd)
+    }
+
+    fn spawn_failure(&mut self) -> Option<String> {
+        failure::told(&self.layout.core_log(), self.log_from)
     }
 
     fn now(&self) -> Duration {

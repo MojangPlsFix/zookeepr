@@ -1,18 +1,13 @@
 //! `Quit and stop all terminals` on the root (D12; user, 2026-12-24): it asks while something runs and follows the lists
 //! while it asks, then stops every connected core and exits. What it says is decided in `vm/quit_stop.rs`.
 
-use std::time::Duration;
-
 use gpui::{Context, Window};
 
 use super::{RootEvent, RootView, Session};
-use crate::vm::close::{Action, QuitProgress, QuitStop, StopResult};
+use crate::vm::close::{Action, QuitProgress, QuitStop, SERVER_ANSWERS, StopResult};
 use crate::vm::quit_stop::{self, Env, Stake};
 use crate::vm::rail::{EnvButton, EnvState};
 use crate::vm::trust::is_server;
-
-/// How long the app waits for a server's answer to the stop.
-const SERVER_ANSWERS: Duration = Duration::from_secs(5);
 
 /// What the stop would end now.
 fn stake(s: &Session, cx: &gpui::App) -> Stake {
@@ -116,8 +111,10 @@ impl RootView {
                 for env in servers {
                     let waits = |quit: &QuitStop| quit.waiting().any(|id| id == env);
                     let Some(at) = this.env_at(&env) else { continue };
-                    if this.session.as_ref().and_then(|s| s.quit.as_ref()).is_some_and(waits) {
-                        this.record_stop(at, StopResult::Silent, cx);
+                    let Some(s) = this.session.as_mut() else { return };
+                    if s.quit.as_ref().is_some_and(waits) {
+                        let result = s.envs[at].give_up_stop();
+                        this.record_stop(at, result, cx);
                     }
                 }
             });
@@ -136,7 +133,7 @@ impl RootView {
         let id = s.envs[env].spec.id.clone();
         // A connection that ended before the answer says nothing about a server's core.
         let result = match result {
-            StopResult::Unreachable if is_server(&id) => StopResult::Silent,
+            StopResult::Unreachable if is_server(&id) => StopResult::Unconfirmed,
             result => result,
         };
         if let Some(progress) = s.quit.as_mut().map(|q| q.record(&id, result)) {
@@ -151,8 +148,11 @@ impl RootView {
             QuitProgress::Exit => cx.quit(),
             QuitProgress::Failed(failed) => {
                 let shown = self.window.is_some();
-                for (env, why) in &failed {
-                    let detail = why.as_deref().unwrap_or("no answer");
+                for (env, answer) in &failed {
+                    let detail = match answer {
+                        StopResult::Failed(why) => why,
+                        _ => "no answer",
+                    };
                     tracing::error!(shown, env, detail, "a core did not stop");
                 }
                 if !shown {

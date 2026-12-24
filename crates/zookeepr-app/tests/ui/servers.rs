@@ -274,7 +274,7 @@ fn a_server_that_fails_is_corrected_in_place() {
             app.d.keys("enter");
             assert_eq!(
                 app.file.text(),
-                "# mine\n\n[servers.build]\ndestination = \"ssh://root@build:2222\"\nname = \"Build box\"\n"
+                "# mine\n\n[servers.build]\ndestination = \"root@build:2222\"\nname = \"Build box\"\n"
             );
             assert_eq!(app.attempts.borrow().len(), 2);
             app.asking("ssh:build");

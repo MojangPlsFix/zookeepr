@@ -7,7 +7,7 @@
 use zookeepr_proto::linger::LingerState;
 
 use super::config::servers::user;
-use super::conn_state::Phase;
+use super::conn_state::{Phase, START_AGAIN};
 use super::env_chooser::{self, CONNECT, NOTICE_STARTING, NOTICE_STOPPED, Notice};
 use super::rail::EnvState;
 use super::server::{Destination, End, Server};
@@ -36,6 +36,8 @@ const NOT_ALLOWED: &str = "On {name} only an administrator may change this. Run 
 const CANNOT: &str = "Programs on {name} end when you disconnect. zookeepr cannot change that there.";
 const LATER: &str =
     "What is open on {name} now still ends when you disconnect. What you start from now on keeps running.";
+/// `copy.server_stopped`: from another app.
+const STOPPED: &str = "All terminals on {name} were stopped from another computer.";
 /// `copy.server_actions`.
 const TRY_NOW: &str = "Try now";
 const TRY_AGAIN: &str = "Try again";
@@ -175,6 +177,15 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         text,
         actions: vec![(label, Act::Connect)],
     })
+}
+
+/// The banner of a server on which another app stopped everything.
+pub fn stopped_banner(server: &Server) -> ServerBanner {
+    ServerBanner {
+        key: "server_stopped",
+        text: named(STOPPED, server),
+        actions: vec![(START_AGAIN, Act::Connect)],
+    }
 }
 
 /// `copy.server_connecting`, or how much of the program is there.
@@ -436,6 +447,7 @@ mod tests {
             ("server_installing", toml::Value::from(INSTALLING)),
             ("server_away", list(&[AWAY, NOT_FOUND, CLOSED, LOST])),
             ("server_waits", list(&[SIGN_IN, UNKNOWN])),
+            ("server_stopped", toml::Value::from(STOPPED)),
             ("server_changed", toml::Value::from(CHANGED)),
             ("server_return", toml::Value::from(RETURN)),
             ("server_logout", list(&[ENDS, CHANGING, NOT_ALLOWED, CANNOT, LATER])),

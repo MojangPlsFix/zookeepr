@@ -3,6 +3,7 @@
 //! Host names, keys, agent, jump hosts and known hosts stay the user's own (`~/.ssh/config`). What is set here is what a
 //! plain byte stream needs, whatever his config asks for in an interactive session, and that nothing is forwarded.
 
+use super::config::servers::login;
 use super::server::Destination;
 
 /// The version of an OpenSSH client.
@@ -67,8 +68,12 @@ fn options(version: SshVersion, destination: &Destination, asking: bool) -> Vec<
     for option in options {
         args.extend(["-o".to_owned(), option.to_owned()]);
     }
+    let (name, port) = login(destination);
+    if let Some(port) = port {
+        args.extend(["-p".to_owned(), port.to_owned()]);
+    }
     // Behind `--` a name that looks like an option is a name.
-    args.extend(["--", destination.as_str()].map(str::to_owned));
+    args.extend(["--".to_owned(), name]);
     args
 }
 
@@ -143,6 +148,41 @@ mod tests {
             (config[0].as_str(), &config[config.len() - 2..]),
             ("-G", &["--".to_owned(), "build".to_owned()][..])
         );
+    }
+
+    /// AC-SSH-79: the server and the port as `ssh` takes them, whatever form the entry has, for the connection and for the
+    /// question what the user's config makes of it.
+    #[test]
+    fn a_port_and_an_ipv6_address_reach_ssh_in_its_own_form() {
+        for (typed, name, port) in [
+            ("dev@build:2222", "dev@build", Some("2222")),
+            ("ssh://dev@build:2222", "dev@build", Some("2222")),
+            ("dev@[2001:db8::1]:2222", "dev@2001:db8::1", Some("2222")),
+            ("ssh://dev@[2001:db8::1]:2222/", "dev@2001:db8::1", Some("2222")),
+            ("dev@[::1]", "dev@::1", None),
+            ("dev@::1", "dev@::1", None),
+            ("[::1]", "::1", None),
+            ("a.b@corp.example@build:2222", "a.b@corp.example@build", Some("2222")),
+            (
+                "ssh://a.b%40corp.example@build:2222",
+                "a.b@corp.example@build",
+                Some("2222"),
+            ),
+            ("50%25@build:2222", "50%25@build", Some("2222")),
+            ("ssh://50%@build", "50%@build", None),
+            ("ssh://%ff%4@build", "%ff%4@build", None),
+            ("build", "build", None),
+        ] {
+            let to = Destination::new(typed).unwrap();
+            let version = SshVersion(9, 5);
+            let mut run = args(version, &to, false, "exec x");
+            assert_eq!(run.pop().as_deref(), Some("exec x"));
+            for args in [run, config_args(version, &to)] {
+                assert_eq!(args[args.len() - 2..], ["--", name], "{typed}");
+                let at = args.iter().position(|arg| arg == "-p");
+                assert_eq!(at.map(|at| args[at + 1].as_str()), port, "{typed}");
+            }
+        }
     }
 
     #[test]
