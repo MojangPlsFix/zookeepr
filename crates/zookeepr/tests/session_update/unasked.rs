@@ -2,6 +2,7 @@
 //! would not know of it (the reviews of alpha 4).
 
 use zookeepr_testkit::fake_harness::claude_transcript;
+use zookeepr_testkit::wire::RawConn;
 
 use super::*;
 
@@ -78,6 +79,48 @@ fn a_session_whose_transcript_is_gone_is_never_ended() {
     let failed = phase(&mut app, "failed");
     assert_eq!(failed["error"]["code"], "conflict", "{failed}");
     assert_eq!((states(&inst), updaters(&inst).len()), (vec![json!("running")], 0));
+}
+
+/// The app quits, or an agent begins to work and the app quits, between the click and the first end: nobody is there who
+/// was told what is lost, so none ends, also once all are idle again.
+#[test]
+fn an_update_ends_nothing_once_the_app_has_quit() {
+    for works in [false, true] {
+        let inst = rig("version 1.2.0\n", |builder| {
+            builder
+                .virtual_clock()
+                .bootstrap_env("ZOOKEEPR_TEST_HOLD", "agent.session_ready")
+        });
+        let agent = spawn(&inst, KEY);
+        idle(&inst, std::slice::from_ref(&agent));
+        inst.clock().advance(Duration::from_secs(60));
+        let mut asks = app(&inst, Some("ask"));
+        answer(&mut asks, true);
+        wait_for("the first end", PATIENCE, || {
+            inst.core_log().contains("agent.session_ready waits").then_some(())
+        });
+        if works {
+            report(&inst, &agent.0, "working");
+        }
+        drop(asks);
+        wait_for("the app gone", PATIENCE, || {
+            (inst.daemon().core_status()["app_attached"] == false).then_some(())
+        });
+        let mut conn = RawConn::connect(inst.socket()).unwrap();
+        conn.call("test.release", json!({"point": "agent.session_ready"}))
+            .unwrap();
+        wait_for("its end", PATIENCE, || {
+            inst.core_log().contains("its sessions come back").then_some(())
+        });
+        if works {
+            report(&inst, &agent.0, "idle");
+        }
+        inst.clock().advance(Duration::from_secs(60));
+        let mut app = app(&inst, Some("ask"));
+        let failed = phase(&mut app, "failed");
+        assert_eq!(failed["error"]["message"], "the app was closed while the update waited");
+        assert_eq!((states(&inst), updaters(&inst).len()), (vec![json!("running")], 0));
+    }
 }
 
 /// Where the running updater cannot be noted, as in a newer build's file, none starts.

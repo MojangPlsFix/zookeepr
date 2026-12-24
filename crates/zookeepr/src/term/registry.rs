@@ -140,8 +140,8 @@ struct Info {
     last_active_ms: u64,
     /// A shell tab's hand-typed agent as its record holds it (D41).
     typed: Option<TypedAgent>,
-    /// An agent terminal's record names its session.
-    session: bool,
+    /// How many sessions its record has named so far ([`records::record`] tells it).
+    sessions: u32,
     /// The prompt returned since the latest root report ([`report::returned`]).
     prompt_back: bool,
 }
@@ -351,7 +351,7 @@ impl Terminals {
         if let Some(first) = launch.argv.first_mut() {
             *first = resolved.into_os_string();
         }
-        let session = agent.as_ref().is_some_and(records::holds_session);
+        let sessions = u32::from(agent.as_ref().is_some_and(records::holds_session) || typed.typed.is_some());
         // An agent is named by its harness, never by the login shell that wraps it.
         let program = match &agent {
             Some(_) => typed.harness.clone().unwrap_or_default(),
@@ -456,7 +456,7 @@ impl Terminals {
             marks,
             last_active_ms: self.host.wall_ms(),
             typed: typed.typed,
-            session,
+            sessions,
             prompt_back: false,
         }));
         let key = {

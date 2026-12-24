@@ -448,12 +448,12 @@ fn a_row_has_one_word_for_its_update() {
     assert_eq!(of(false, 0, false, Some(Progress::Running)), Some(UPDATING));
 }
 
-/// `t_00000001` as it tells `state` after `turns` turns, its session known or not.
-fn agent(state: Option<&str>, turns: u32, session: bool) -> TerminalInfo {
+/// `t_00000001` as it tells `state` after `turns` turns, its record on session `sessions`.
+fn agent(state: Option<&str>, turns: u32, sessions: u32) -> TerminalInfo {
     let status = state.map(|state| json!({"seq": 1, "word": "x", "state": state, "completion_gen": turns}));
     serde_json::from_value(json!({
         "id": "t_00000001", "title": "api", "env": "native", "cwd": "/w", "kind": "command", "running": true,
-        "harness": "claude", "persistence": "durable", "status": status, "session": session
+        "harness": "claude", "persistence": "durable", "status": status, "sessions": sessions
     }))
     .unwrap()
 }
@@ -471,7 +471,7 @@ fn read(then: &TerminalInfo, returns: bool) -> HarnessVersions {
 /// An open page knows at once who works, without a read.
 #[test]
 fn the_page_follows_who_works() {
-    let mut open = read(&agent(Some("idle"), 0, true), true);
+    let mut open = read(&agent(Some("idle"), 0, 1), true);
     for (state, busy, changed) in [
         (Some("idle"), false, false),
         (Some("working"), true, true),
@@ -479,7 +479,7 @@ fn the_page_follows_who_works() {
         (None, true, false),
         (Some("done"), false, true),
     ] {
-        let now = [agent(state, 1, true)];
+        let now = [agent(state, 1, 1)];
         assert_eq!(open.follow(&now), changed, "{state:?}");
         let running = &open.answer.as_ref().unwrap().harnesses[0].running;
         assert_eq!((running[0].busy, open.outdated(&now)), (busy, false), "{state:?}");
@@ -490,39 +490,23 @@ fn the_page_follows_who_works() {
 /// last, not with what it told when the page asked.
 #[test]
 fn the_page_asks_again_when_a_session_may_be_there() {
-    let idle = agent(Some("idle"), 3, false);
+    let idle = agent(Some("idle"), 3, 0);
     for (then, told, again, case) in [
-        (agent(None, 0, false), vec![idle.clone()], true, "its first word"),
-        (
-            agent(None, 0, false),
-            vec![agent(None, 0, false)],
-            false,
-            "nothing told",
-        ),
+        (agent(None, 0, 0), vec![idle.clone()], true, "its first word"),
+        (agent(None, 0, 0), vec![agent(None, 0, 0)], false, "nothing told"),
         (idle.clone(), vec![idle.clone()], false, "no news"),
+        (idle.clone(), vec![agent(Some("working"), 3, 0)], false, "a turn began"),
         (
             idle.clone(),
-            vec![agent(Some("working"), 3, false)],
-            false,
-            "a turn began",
-        ),
-        (
-            idle.clone(),
-            vec![agent(Some("working"), 3, false), idle.clone()],
+            vec![agent(Some("working"), 3, 0), idle.clone()],
             true,
             "a turn without a result",
         ),
         (
             idle.clone(),
-            vec![agent(Some("idle"), 4, false)],
+            vec![agent(Some("idle"), 4, 0)],
             true,
             "a whole turn between two looks",
-        ),
-        (
-            idle.clone(),
-            vec![agent(Some("idle"), 3, true)],
-            true,
-            "its session became known",
         ),
     ] {
         for (returns, asks) in [(false, again), (true, false)] {
@@ -537,10 +521,19 @@ fn the_page_asks_again_when_a_session_may_be_there() {
             );
         }
     }
+    // Another session may be gone where the last one was there, too.
+    for (then, now) in [(0, 1), (1, 2), (1, 0)] {
+        for returns in [true, false] {
+            let mut store = read(&agent(Some("idle"), 3, then), returns);
+            let now = [agent(Some("idle"), 3, now)];
+            store.follow(&now);
+            assert!(store.outdated(&now), "{then} then {now:?}, returns {returns}");
+        }
+    }
     // While an answer is on its way nobody knows what it will say.
     let mut store = read(&idle, true);
     store.ask(std::slice::from_ref(&idle));
-    let later = [agent(Some("idle"), 4, false)];
+    let later = [agent(Some("idle"), 4, 0)];
     store.follow(&later);
     assert!(store.outdated(&later));
     store.answered(Ok(AgentVersions::default()));
@@ -550,7 +543,7 @@ fn the_page_asks_again_when_a_session_may_be_there() {
 
 #[test]
 fn versions_are_read_again_when_agents_come_and_go() {
-    let idle = agent(Some("idle"), 0, true);
+    let idle = agent(Some("idle"), 0, 1);
     let another = TerminalInfo {
         id: "t_00000002".parse().unwrap(),
         ..idle.clone()

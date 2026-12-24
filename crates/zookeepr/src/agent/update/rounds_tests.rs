@@ -44,6 +44,10 @@ fn told(rounds: &Rounds, harness: Harness) -> Option<(SessionPhase, u32)> {
 
 /// What the user's press does to the round of `harness` as it is shown now.
 fn say(rounds: &mut Rounds, harness: Harness, update: bool) -> Option<Do> {
+    say_at(rounds, harness, update, 0)
+}
+
+fn say_at(rounds: &mut Rounds, harness: Harness, update: bool, now: u64) -> Option<Do> {
     let (phase, number) = rounds.at(harness).map(|round| (round.phase, round.number)).unzip();
     let op = match (phase, update) {
         (Some(Phase::Asking), true) => SessionUpdateOp::Update,
@@ -52,7 +56,7 @@ fn say(rounds: &mut Rounds, harness: Harness, update: bool) -> Option<Do> {
         (Some(Phase::Failed), false) => SessionUpdateOp::Read,
         (_, false) => SessionUpdateOp::Cancel,
     };
-    rounds.word(harness, op, number.unwrap_or_default(), 0)
+    rounds.word(harness, op, number.unwrap_or_default(), now)
 }
 
 /// A start at 100 whose question about [`H`] is open, with the app attached.
@@ -109,7 +113,7 @@ fn the_answer_is_taken_once() {
         [None, None],
         "it runs"
     );
-    assert_eq!(rounds.ended(H, Ok(())), []);
+    assert_eq!(rounds.ended(H, Ok(()), 0), []);
     assert_eq!(
         [say(&mut rounds, H, true), say(&mut rounds, H, false)],
         [None, None],
@@ -140,7 +144,7 @@ fn a_failure_resumes_and_is_told_until_it_was_read() {
     ] {
         let mut rounds = asking();
         say(&mut rounds, H, true);
-        rounds.ended(H, Ok(()));
+        rounds.ended(H, Ok(()), 0);
         let log = result.log.clone();
         assert_eq!(rounds.updated(H, result), Some(Do::Resume(H)));
         assert!(!rounds.holds(H));
@@ -185,7 +189,7 @@ fn without_an_app_the_sessions_come_back_by_themselves() {
     say(&mut rounds, H, true);
     rounds.app(false, 1_000);
     assert_eq!((rounds.wake(), rounds.tick(u64::MAX)), (None, vec![]));
-    rounds.ended(H, Ok(()));
+    rounds.ended(H, Ok(()), 0);
     assert_eq!(rounds.updated(H, done(UpdateOutcome::Updated)), Some(Do::Resume(H)));
 }
 
@@ -282,8 +286,8 @@ fn idle_sessions_end_at_once_and_come_back_after_the_update() {
     assert_eq!(rounds.seen(H, Seen::Idle(SETTLE_MS), 1_001), None, "ended once");
     assert_eq!(say(&mut rounds, H, false), None, "too late");
     assert_eq!(rounds.updated(H, done(UpdateOutcome::Updated)), None, "they still end");
-    assert_eq!(rounds.ended(H, Ok(())), []);
-    assert_eq!((rounds.ended(H, Ok(())), rounds.moot(H)), (vec![], None));
+    assert_eq!(rounds.ended(H, Ok(()), 0), []);
+    assert_eq!((rounds.ended(H, Ok(()), 0), rounds.moot(H)), (vec![], None));
     assert!(rounds.holds(H));
     assert_eq!(rounds.updated(H, done(UpdateOutcome::Failed)), Some(Do::Resume(H)));
 
@@ -358,7 +362,7 @@ fn a_wait_ends_with_the_app_or_its_time() {
     rounds.app(false, 2_000);
     assert_eq!((rounds.tick(WAIT_MS), rounds.holds(H)), (vec![], true));
     // Going back to waiting does not start the time again.
-    rounds.ended(H, Err(err(ErrorCode::Busy)));
+    rounds.ended(H, Err(err(ErrorCode::Busy)), 0);
     rounds.tick(WAIT_MS);
     assert!(rounds.waits(H).is_none());
 }
@@ -388,7 +392,7 @@ fn an_agent_that_began_to_work_keeps_the_update_waiting() {
     rounds.seen(H, Seen::Idle(SETTLE_MS), 1_000);
     // Those that had ended come back at once, and somebody looks at them from then on.
     let again = [Do::Resume(H), Do::Watch(H)];
-    assert_eq!(rounds.ended(H, Err(err(ErrorCode::Busy))), again);
+    assert_eq!(rounds.ended(H, Err(err(ErrorCode::Busy)), 0), again);
     assert!(!rounds.holds(H) && rounds.waits(H).is_some_and(|now| now != first));
     assert_eq!(
         rounds.seen(H, Seen::Idle(0), 2_000),
@@ -402,9 +406,43 @@ fn an_agent_that_began_to_work_keeps_the_update_waiting() {
         Some(Do::Update(H))
     );
     // One that cannot be ended is told.
-    let failed = rounds.ended(H, Err(err(ErrorCode::Internal)));
+    let failed = rounds.ended(H, Err(err(ErrorCode::Internal)), 0);
     assert_eq!(failed, [Do::Resume(H)]);
     assert_eq!(told(&rounds, H), Some((SessionPhase::Failed, 1)));
+}
+
+/// A wait begins again only while an app is attached and its time is not over, however it comes to be.
+#[test]
+fn a_busy_retry_waits_for_nobody_who_is_gone() {
+    for quits in [true, false] {
+        let mut rounds = Rounds::default();
+        say(&mut rounds, H, true);
+        assert_eq!(rounds.seen(H, Seen::Idle(SETTLE_MS), 1_000), Some(Do::Update(H)));
+        if quits {
+            rounds.app(false, 2_000);
+        }
+        let now = if quits { 3_000 } else { WAIT_MS };
+        assert!(rounds.may_end(H, now).is_err(), "nor may it end one");
+        assert_eq!(rounds.ended(H, Err(err(ErrorCode::Busy)), now), [Do::Resume(H)]);
+        assert_eq!((rounds.waits(H), rounds.holds(H)), (None, false), "quits: {quits}");
+        assert_eq!(told(&rounds, H), Some((SessionPhase::Failed, 1)));
+        assert_eq!(rounds.seen(H, Seen::Idle(SETTLE_MS), now + SETTLE_MS), None);
+    }
+}
+
+/// An updater left behind that ends before the start's plan is made was this start's update all the same.
+#[test]
+fn a_left_updater_that_ends_early_is_not_followed_by_another() {
+    for policy in [ASK, ALWAYS] {
+        let mut rounds = Rounds::default();
+        rounds.left(H);
+        assert_eq!(rounds.left_ended(H), Some(Do::Resume(H)));
+        assert_eq!(
+            rounds.start(vec![(H, versions()), (O, versions())], policy, 0),
+            [Do::Look(O)]
+        );
+        assert!(!rounds.holds(H));
+    }
 }
 
 /// The question is about lost sessions: its update ends none that runs, and waits for none.
@@ -413,7 +451,7 @@ fn an_answered_question_ends_no_session() {
     let mut rounds = asking();
     assert!(rounds.ends_none(H));
     say(&mut rounds, H, true);
-    assert_eq!(rounds.ended(H, Err(err(ErrorCode::Busy))), [Do::Resume(H)]);
+    assert_eq!(rounds.ended(H, Err(err(ErrorCode::Busy)), 0), [Do::Resume(H)]);
     assert_eq!(told(&rounds, H), Some((SessionPhase::Failed, 1)));
     say(&mut rounds, H, true);
     assert!(!rounds.ends_none(H) && !rounds.ends_none(O), "asked for on the page");
@@ -437,6 +475,7 @@ fn a_word_for_another_round_changes_nothing() {
     rounds.keep(|_| 0);
     assert_eq!((rounds.word(H, Update, asked, 0), rounds.is_empty()), (None, true));
 
+    rounds.app(true, 0);
     assert_eq!(rounds.word(H, Start, 0, 0), Some(Do::Watch(H)));
     let waits = rounds.shown(|_| 1)[0].round;
     assert_ne!(waits, asked);
@@ -469,7 +508,7 @@ fn a_step_that_breaks_off_is_a_failure_that_resumes() {
             rounds.begin(H, Phase::Ending, None, false);
         }
         if reach > 1 {
-            rounds.ended(H, Ok(()));
+            rounds.ended(H, Ok(()), 0);
         }
         assert_eq!(
             rounds.broke(H, err(ErrorCode::Internal)),
@@ -487,7 +526,8 @@ fn a_step_that_breaks_off_is_a_failure_that_resumes() {
 }
 
 /// Whatever happens in whatever order: at most one updater and never one without a hold, no session starts under a hold,
-/// and once everything that runs has ended and no app is left, nothing is held.
+/// and once everything that runs has ended and no app is left, nothing is held. The app may quit at every step: no update
+/// waits or begins to end open sessions without one, nor later than its time.
 #[test]
 fn every_way_ends_with_the_sessions_back() {
     let mut seed = 0x2545_F491_4F6C_DD1Du64;
@@ -509,14 +549,26 @@ fn every_way_ends_with_the_sessions_back() {
         let mut ended = false;
         // The wait somebody looks at.
         let mut watched = None;
+        let mut attached = false;
+        // When the update of open sessions was asked for.
+        let mut asked = 0;
         let policy = [ASK, ASK, ALWAYS, NEVER][next(4) as usize];
         let mut does = rounds.start(vec![(H, versions())], policy, now);
         for step in 0..60 {
             // After a while nothing new is asked for and the app leaves.
             let quiet = step >= 30;
+            let acted = now;
             now += next(APP_MS);
             for one in does.drain(..) {
                 match one {
+                    Do::Update(_) if !rounds.ends_none(H) => {
+                        assert!(
+                            attached && acted < asked + WAIT_MS,
+                            "{walk}: ends sessions of nobody who asks"
+                        );
+                        ended = false;
+                        open.push(one);
+                    }
                     Do::Resume(_) => assert!(!rounds.holds(H), "{walk}: resumed under a hold"),
                     Do::Update(_) => {
                         assert!(rounds.holds(H) && !left, "{walk}: updated without a hold");
@@ -530,6 +582,15 @@ fn every_way_ends_with_the_sessions_back() {
             }
             if rounds.waits(H).is_some() {
                 assert_eq!(rounds.waits(H), watched, "{walk}: nobody looks at its agents");
+                assert!(attached, "{walk}: waits without an app");
+            }
+            if next(8) == 0 {
+                attached = !attached && !quiet;
+                rounds.app(attached, now);
+                assert!(
+                    attached || rounds.waits(H).is_none(),
+                    "{walk}: waits on after the app quit"
+                );
             }
             does = match next(if quiet { 3 } else { 7 }) {
                 0 if left => {
@@ -543,24 +604,37 @@ fn every_way_ends_with_the_sessions_back() {
                         Vec::from_iter(rounds.updated(H, done(ends[next(3) as usize])))
                     }
                     Do::Update(_) => match next(5) {
-                        0 => rounds.ended(H, Err(err(ErrorCode::Busy))),
-                        1 => rounds.ended(H, Err(err(ErrorCode::Internal))),
+                        0 => rounds.ended(H, Err(err(ErrorCode::Busy)), now),
+                        1 => rounds.ended(H, Err(err(ErrorCode::Internal)), now),
                         2 => Vec::from_iter(rounds.moot(H)),
-                        _ => {
-                            ended = true;
-                            open.push(Do::Update(H));
-                            rounds.ended(H, Ok(()))
-                        }
+                        _ => match rounds.may_end(H, now) {
+                            Err(why) => rounds.ended(H, Err(why), now),
+                            Ok(()) => {
+                                let asks = attached && now < asked + WAIT_MS;
+                                assert!(asks || rounds.ends_none(H), "{walk}: ended unasked");
+                                ended = true;
+                                open.push(Do::Update(H));
+                                rounds.ended(H, Ok(()), now)
+                            }
+                        },
                     },
                     Do::Watch(_) | Do::Resume(_) => Vec::new(),
                 },
                 2 => {
                     if quiet {
+                        attached = false;
                         rounds.app(false, now);
                     }
                     rounds.tick(now)
                 }
-                3 => Vec::from_iter(say(&mut rounds, H, next(2) == 0)),
+                3 => {
+                    let update = next(2) == 0;
+                    let before = told(&rounds, H).map(|(phase, _)| phase);
+                    if update && before.is_none_or(|phase| phase == SessionPhase::Failed) {
+                        asked = now;
+                    }
+                    Vec::from_iter(say_at(&mut rounds, H, update, now))
+                }
                 4 => {
                     let seen = [
                         Seen::Idle(SETTLE_MS),
@@ -570,7 +644,8 @@ fn every_way_ends_with_the_sessions_back() {
                     Vec::from_iter(rounds.seen(H, seen[next(3) as usize].clone(), now))
                 }
                 5 => {
-                    rounds.app(next(2) == 0, now);
+                    attached = next(2) == 0;
+                    rounds.app(attached, now);
                     Vec::new()
                 }
                 6 => rounds.follow([ASK, ALWAYS, NEVER][next(3) as usize]),
@@ -587,7 +662,7 @@ fn every_way_ends_with_the_sessions_back() {
                 let next = match one {
                     Do::Look(_) => rounds.looked(H, Some(versions())),
                     Do::Update(_) => {
-                        rounds.ended(H, Ok(()));
+                        rounds.ended(H, Ok(()), 0);
                         rounds.updated(H, done(UpdateOutcome::Updated))
                     }
                     Do::Watch(_) | Do::Resume(_) => None,

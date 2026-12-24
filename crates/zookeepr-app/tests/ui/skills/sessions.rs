@@ -138,7 +138,10 @@ fn ac_panel_57_the_update_waits_can_be_cancelled_and_tells_its_end() {
 
             tell(&mut t, "claude", json!({"phase": "updating", "sessions": 2}));
             let dump = t.driver.text_dump();
-            assert!(dump.has("Updating…") && dump.has("Its sessions come back when this ends, within 10 minutes."));
+            assert!(
+                dump.has("Updating…")
+                    && dump.has("Its sessions come back when this ends. The updater is stopped after 10 minutes.")
+            );
             t.driver.click(&update("claude"));
             assert_eq!(asked(&mut t).len(), 2, "it runs");
             let error = json!({"code": "timeout", "message": "the updater of Claude Code did not end within 10 min"});

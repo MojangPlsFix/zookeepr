@@ -83,7 +83,7 @@ pub struct HarnessVersions {
     unpublished: bool,
     /// The running terminals when the last question was asked, and what each has told since.
     seen: Vec<Agent>,
-    /// The session of an agent the last answer could not bring back may be there since ([`HarnessVersions::follow`]).
+    /// An agent took up another session since, or that of one the last answer could not bring back may be there ([`HarnessVersions::follow`]).
     moved: bool,
     /// The harness keys whose update this app asked for and that has not ended: the first one runs, since two updaters
     /// may use one package manager.
@@ -104,8 +104,8 @@ struct Agent {
     state: Option<State>,
     /// How many turns ended.
     turns: u32,
-    /// Its session is known.
-    session: bool,
+    /// Which session its record holds ([`TerminalInfo::sessions`]).
+    sessions: u32,
 }
 
 impl Agent {
@@ -113,13 +113,12 @@ impl Agent {
         self.id == other.id && self.harness == other.harness
     }
 
-    /// Whether the session of one that was `then` may be there only since: it first tells what it does, a turn of it
-    /// ended, or its session became known.
+    /// Whether the session of one that was `then` may be there only since: it first tells what it does, or a turn of it
+    /// ended.
     fn may_return_since(&self, then: &Agent) -> bool {
         let rests = matches!(self.state, Some(State::Idle | State::Done));
         (then.state.is_none() && self.state.is_some())
             || (rests && (self.state, self.turns) != (then.state, then.turns))
-            || (self.session && !then.session)
     }
 }
 
@@ -131,7 +130,7 @@ fn running(terminals: &[TerminalInfo]) -> impl Iterator<Item = Agent> {
         harness: info.harness.clone(),
         state: info.status.as_ref().and_then(|status| status.state),
         turns: info.status.as_ref().map_or(0, |status| status.status.completion_gen),
-        session: info.session,
+        sessions: info.sessions,
     })
 }
 
@@ -332,7 +331,8 @@ impl HarnessVersions {
     }
 
     /// Takes in what the agents tell in `terminals` now: which of those the last answer names work or are blocked (whether
-    /// that changed), and whether one it could not bring back may return now.
+    /// that changed), and whether one it could not bring back may return now, or one took up another session, which the
+    /// answer does not know.
     pub fn follow(&mut self, terminals: &[TerminalInfo]) -> bool {
         let mut changed = false;
         for now in running(terminals) {
@@ -348,7 +348,7 @@ impl HarnessVersions {
                 changed |= std::mem::replace(&mut at.busy, busy) != busy;
             }
             if let Some(then) = self.seen.iter_mut().find(|then| then.is(&now)) {
-                self.moved |= !returns && now.may_return_since(then);
+                self.moved |= now.sessions != then.sessions || (!returns && now.may_return_since(then));
                 *then = now;
             }
         }

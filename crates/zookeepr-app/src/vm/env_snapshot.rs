@@ -321,7 +321,7 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         status: _,
         state,
         last_active_ms: _,
-        session: _,
+        sessions: _,
     } = a;
     (id, env, worktree, kind, harness) == (&b.id, &b.env, &b.worktree, &b.kind, &b.harness)
         && (running, exit_code, persistence, state) == (&b.running, &b.exit_code, &b.persistence, &b.state)
