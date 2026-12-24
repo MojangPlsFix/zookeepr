@@ -83,7 +83,7 @@ fn command_error_envelope_exit_1() {
 
 #[test]
 fn usage_errors_exit_2_no_daemon_contact() {
-    // AC-CLI-03 (and AC-CLI-10's `--env` / `env` refusals).
+    // AC-CLI-03 (and AC-CLI-10's `--env` refusals).
     let home = Home::new();
     for argv in [
         &["project", "frobnicate"][..],
@@ -93,7 +93,7 @@ fn usage_errors_exit_2_no_daemon_contact() {
         &["core", "restart", "--now"],
         &["core"],
         &["project", "list", "--env", "native"],
-        &["env", "list"],
+        &["env", "edit", "native"],
         &[],
     ] {
         let run = home.run(argv);
@@ -370,7 +370,7 @@ fn help_lists_public_verbs_hides_reporter() {
     assert_eq!(help.code, 0);
     assert!(!help.stdout.starts_with('{'));
     for noun in [
-        "status", "project", "worktree", "group", "terminal", "agent", "notify", "skill", "core",
+        "status", "project", "worktree", "group", "terminal", "agent", "env", "notify", "skill", "core",
     ] {
         assert!(
             help.stdout.lines().any(|line| line.trim_start().starts_with(noun)),
@@ -379,12 +379,7 @@ fn help_lists_public_verbs_hides_reporter() {
         );
     }
     assert!(!help.stdout.contains("report-claude"));
-    assert!(
-        !help
-            .stdout
-            .lines()
-            .any(|l| l.trim_start().starts_with("env ") || l.trim_start().starts_with("usage "))
-    );
+    assert!(!help.stdout.lines().any(|l| l.trim_start().starts_with("usage ")));
     home.assert_untouched();
 
     let version = home.run(&["--version"]);
