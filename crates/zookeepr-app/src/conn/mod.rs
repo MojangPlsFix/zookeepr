@@ -361,10 +361,7 @@ fn decode_msg(bytes: &[u8]) -> Result<Item, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-
     use super::*;
-    use crate::wsl_deploy::Deploy;
 
     /// The parent pid of a live process `pid` (`/proc/<pid>/stat`: the field after the state).
     #[cfg(target_os = "linux")]
@@ -378,6 +375,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn link_reports_the_bridge_pid_once_it_runs() {
+        use std::ffi::OsString;
+
+        use crate::wsl_deploy::Deploy;
+
         let dir = std::env::temp_dir().join(format!("zk-link-pid-{}", std::process::id()));
         let home = dir.join("home");
         std::fs::create_dir_all(&home).unwrap();
