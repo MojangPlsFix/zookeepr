@@ -409,14 +409,14 @@ impl Terminals {
                 })?;
                 (worktree, None)
             }
-            Origin::Resume { rec, note, run } => {
+            Origin::Resume { rec, note, .. } => {
                 if self.is_live(&id) {
                     return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
                 }
-                let runs = match (&agent, &run.inside) {
-                    (Some(_), _) => Runs::Agent,
-                    (None, Some(_)) => Runs::Inside,
-                    (None, None) => Runs::Shell,
+                let runs = match agent {
+                    Some(_) => Runs::Agent,
+                    None if typed.inside => Runs::Inside,
+                    None => Runs::Shell,
                 };
                 self.records.update(&id, &mut |stored| {
                     taken = Taken::take(stored, &rec, &launched, (cols, rows), runs, now);

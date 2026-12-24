@@ -1690,7 +1690,8 @@ Amends D39 and "Agent decisions (2026-12-20): status of an agent that is gone" (
 - **Its age stays that of the result**, so Attention keeps its order.
 - **It is told once.** A notification needs a new result; the `idle` of a program that comes back is none.
 - **In a shell tab** the result stays only when the agent (or the program of an OSC 7577 record) comes back in it: its session
-  shows what it did. A shell that comes back alone has nothing left to see and still starts without a status.
+  shows what it did. A shell that comes back alone has nothing left to see and still starts without a status, also when
+  it was to bring its agent back and could not (its launch file not written, a shell that cannot run it).
 
 ## Agent decision (2026-12-23): ConPTY 1.25
 

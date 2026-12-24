@@ -161,3 +161,36 @@ fn a_start_drops_a_plain_shells_status_only() {
         assert_eq!(taken.after, stored);
     }
 }
+
+/// AC-RESUME-30: a shell that was to bring its agent back but starts alone, its launch file not written, keeps no result
+/// of it; one that brings it back does.
+#[test]
+fn a_shell_that_falls_back_keeps_no_unseen_result() {
+    let dir = std::env::temp_dir().join(format!("zk-relaunch-{}", std::process::id()));
+    let refused = PathBuf::from("/nonexistent/zk-relaunch");
+    for (dir, word) in [(refused, None), (dir.clone(), Some(Word::Done))] {
+        let before = lost_shell();
+        let mut f = fixture(vec![before.clone()], None);
+        f.terms.facts.resume = Some(crate::term::Relaunch {
+            dir,
+            helper: PathBuf::from("/bin/true"),
+        });
+        let params = TerminalNew {
+            cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+            ..TerminalNew::default()
+        };
+        let run = super::Resumed {
+            inside: Some((None, vec!["codex".to_owned()])),
+            reported: false,
+        };
+        let settings = Settings {
+            shell: "/bin/bash".to_owned(),
+            ..Settings::default()
+        };
+        let shell = f.terms.respawn(before, params, None, run, &settings, None);
+        assert_eq!(f.recs()[0].status.word, word);
+        let shell = shell.expect("the shell starts");
+        f.terms.close(&target(&shell.id)).expect("closed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
