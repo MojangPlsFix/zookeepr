@@ -320,7 +320,8 @@ mod tests {
         let (refused, action) = text(&End::SignIn, true);
         assert!(refused.contains("did not accept"), "{refused}");
         assert_eq!(action, ("Try again", Act::Connect));
-        assert_ne!(text(&End::UnknownHost, false), text(&End::UnknownHost, true));
+        assert!(text(&End::UnknownHost, false).0.contains("compare its fingerprint"));
+        assert!(text(&End::UnknownHost, true).0.contains("was not confirmed"));
         assert_eq!(
             text(&End::Unsupported("Linux aarch64".into()), false).1,
             ("Remove server", Act::Remove)
