@@ -1129,6 +1129,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | INT-14 | Usage reporter, HTTP client parameters, isolated-mode network, credential routing | `usage_reporter.rs`, `usage_http.rs`, `security_network.rs`, `usage_e2e.rs` | L | L, W |
 | INT-15 | App-side integration with one real daemon: tray lifecycle and notifications on a private D-Bus, single instance, autostart registration, window identity, env snapshots | `zookeepr-app/tests/{tray_lifecycle,notify_dbus,single_instance,autostart,smoke_identity,env_snapshot,unc_routing}.rs` | L | L, W |
 | INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `ci/second-user-socket.ps1` (e2e-nightly.yml), `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
+| INT-17 | Servers over SSH: the remote script, the connection, its questions, bad networks; the lifetime of a core on a real server | `ssh*.rs` (`sshd_relay.rs` is the test bed's own) | L | L (`ssh_lifetime` in `systemd-linux`) |
 
 ---
 
@@ -1300,7 +1301,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | Recipe | Does |
 |---|---|
 | `just test-unit [crate]` | `cargo nextest run --profile default -E 'kind(lib) \| kind(bin) \| binary(/^fast_/)' [-p crate]` |
-| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`; suites and areas are declared in `ci/test-areas.txt`), a test target's name or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
+| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`, `ssh`; suites and areas are declared in `ci/test-areas.txt`), a test target's name or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
 | `just e2e [E2E-nn…] [--tier fast\|full] [--seed S] [--repeat N] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile e2e -E 'binary(e2e_journeys) \| binary(e2e_windows)'`. Ids map to `test(/^e2e_<nn>_/)`; the default is `--tier fast` |
 | `just e2e <id>` | the same, for one journey (`just e2e E2E-04`) |
 | `just e2e-build-wsl` | (Linux) builds the musl `zookeepr` with `test-hooks` and the testkit helpers (`zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`) for `x86_64-unknown-linux-musl` into `target/e2e/bin/linux/`, which the WSL tests pipe into the distro (the app's deploy finds `linux/zookeepr` beside it) |
@@ -1322,10 +1323,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 555 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 589 |
 | … exercised by at least one E2E journey (§7.2) | 233 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
-| … in neither, assigned below (§7.3) | 254 |
+| … in neither, assigned below (§7.3) | 288 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1384,6 +1385,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |
 | INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32, AC-WTREE-33 |
 | INT-13 WSL logic on Linux | AC-WSL-02, AC-WSL-03, AC-WSL-05, AC-WSL-06, AC-WSL-27, AC-WSL-28, AC-WSL-29, AC-WSL-30, AC-WSL-34, AC-WSL-35, AC-WSL-42, AC-WSL-46 |
+| INT-17 Servers over SSH | AC-SSH-01, AC-SSH-02, AC-SSH-03, AC-SSH-05, AC-SSH-06, AC-SSH-07, AC-SSH-08, AC-SSH-09, AC-SSH-10, AC-SSH-11, AC-SSH-12, AC-SSH-13, AC-SSH-14, AC-SSH-15, AC-SSH-16, AC-SSH-17, AC-SSH-18, AC-SSH-21, AC-SSH-22, AC-SSH-23, AC-SSH-26, AC-SSH-27, AC-SSH-28, AC-SSH-31, AC-SSH-32, AC-SSH-43, AC-SSH-46, AC-SSH-47, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-55, AC-SSH-58 |
 | INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
 | INT-15 App-side integration | AC-PKG-16, AC-PKG-17, AC-PKG-18, AC-PROJ-32 |
 | INT-16 Windows platform | AC-ENV-09, AC-PKG-27, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |

@@ -35,7 +35,7 @@ for f in "${files[@]}"; do
         crates/zookeepr/src/pty/*|crates/zookeepr/src/term/*|crates/zookeepr/src/env/*|crates/zookeepr/src/exec/*)
             int[pty]=1; int[INT-07]=1; e2e=1 ;;
         crates/zookeepr/src/ipc/*|crates/zookeepr/src/store/*|crates/zookeepr/src/layout/*|crates/zookeepr/src/log.rs|crates/zookeepr/src/main.rs|crates/zookeepr/src/lib.rs)
-            int[core]=1; int[wsl]=1; e2e=1 ;;
+            int[core]=1; int[wsl]=1; int[ssh]=1; e2e=1 ;;
         crates/zookeepr/src/core/*)
             int[core]=1; int[cli]=1; e2e=1 ;;
         crates/zookeepr/src/git/*|crates/zookeepr/src/worktree/*|crates/zookeepr/src/model/*)
@@ -50,8 +50,10 @@ for f in "${files[@]}"; do
             int[app]=1; e2e=1 ;;
         crates/zookeepr/src/*)
             all=1 ;;
+        crates/zookeepr-app/src/*ssh*|crates/zookeepr-app/assets/ssh*)
+            int[app]=1; int[ssh]=1; ui=1; e2e=1 ;;
         crates/zookeepr-app/src/wsl*|crates/zookeepr-app/src/conn/*)
-            int[app]=1; int[wsl]=1; ui=1; e2e=1 ;;
+            int[app]=1; int[wsl]=1; int[ssh]=1; ui=1; e2e=1 ;;
         crates/zookeepr-app/src/*)
             int[app]=1; ui=1; e2e=1 ;;
         assets/*|docs/ui/ui-spec.toml|docs/ui/goldens/*)
