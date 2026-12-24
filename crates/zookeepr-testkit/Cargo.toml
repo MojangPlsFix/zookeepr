@@ -93,6 +93,11 @@ path = "tests/fake_harness.rs"
 name = "sshd_relay"
 path = "tests/sshd_relay.rs"
 
+# What outlives the last login on a real server (needs the `ssh-server` capability and `just e2e-build-wsl`).
+[[test]]
+name = "ssh_lifetime"
+path = "tests/ssh_lifetime.rs"
+
 # The kit itself against the `test-hooks` daemon of `target/e2e/bin/` (an int suite: `just test-int`).
 [[test]]
 name = "kit"
