@@ -53,7 +53,7 @@ pub fn keyboard_layout(layout: &str) -> (String, String) {
 }
 
 /// `ZOOKEEPR_TEST_ENVS` for [`AppDriver::launch_env`]: each `(id, home)` (`("wsl:Fake", &second)`) is a running
-/// distro in the app's rail whose bridge is `home`'s installed `zookeepr core connect` with exactly `home`'s
+/// distro in the app's rail, or a server (`"ssh:build"`, on the rail when `config.toml` has `[servers.build]`), whose bridge is `home`'s installed `zookeepr core connect` with exactly `home`'s
 /// environment, so its core is that instance's own daemon.
 pub fn pseudo_env(envs: &[(&str, &TestHome)]) -> (String, String) {
     let list: Vec<Value> = envs
