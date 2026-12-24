@@ -687,6 +687,13 @@ fn terminal(
         TermOp::PutFile(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.terminals.put_file(&params))
         }),
+        TermOp::PutPart(params) => {
+            // On the reader, whose end drops it: a part that is carried out later finds none and leaves nothing.
+            terminals.start_upload(id, &params);
+            offload((id, request), queue, shared, work, move |shared| {
+                result(request, shared.terminals.put_part(id, &params))
+            })
+        }
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
         TermOp::AgentList(params, caller) => shared.hub.reply_list(id, List::Agents, || {
             result(request, agent_verbs::list(shared, &params, &caller))

@@ -322,7 +322,9 @@ pub struct Edit {
     grid: usize,
     /// The focused colour cell: 0 None, 1–8 the swatches, 9 Custom.
     swatch: usize,
-    /// The Custom icon view: its hits and the selected row (`hits.len()` is Choose image…).
+    /// Whether an image of this computer can be the icon (`Choose image…`).
+    images: bool,
+    /// The Custom icon view: its hits and the selected row (`hits.len()` is Choose image…, with [`Edit::images`]).
     glyphs: Option<(Vec<Hit>, usize)>,
     /// The custom colour picker, open.
     picker: Option<Hsv>,
@@ -372,6 +374,7 @@ impl Edit {
             focus: Stop::Name,
             grid: 0,
             swatch: 0,
+            images: true,
             glyphs: None,
             picker: None,
             hex: String::new(),
@@ -426,6 +429,17 @@ impl Edit {
         let mut edit = Edit::new(kind, EDIT_GROUP.into(), name, None, icon, color, curated, swatches);
         edit.taken = siblings(project, Some(name));
         Some(edit)
+    }
+
+    /// The same without `Choose image…`: a server cannot read this computer's images.
+    pub fn without_images(mut self) -> Edit {
+        self.images = false;
+        self
+    }
+
+    /// Whether `Choose image…` is offered.
+    pub fn images(&self) -> bool {
+        self.images
     }
 
     /// Rename worktree: its shown name, selected (AC-MODAL-20); the branch on the info line.
@@ -743,10 +757,11 @@ impl Edit {
             }
             Stop::Glyphs if key == ModalKey::Enter => self.pick_glyph(),
             Stop::Glyphs => {
+                let rows = usize::from(self.images);
                 if let Some((hits, at)) = &mut self.glyphs {
                     *at = match key {
                         ModalKey::Up => at.saturating_sub(1),
-                        ModalKey::Down => (*at + 1).min(hits.len()),
+                        ModalKey::Down => (*at + 1).min((hits.len() + rows).saturating_sub(1)),
                         _ => *at,
                     };
                 }
@@ -783,7 +798,8 @@ impl Edit {
                 self.close_glyphs();
                 Outcome::Stay
             }
-            None => Outcome::ChooseImage,
+            None if self.images => Outcome::ChooseImage,
+            None => Outcome::Stay,
         }
     }
 

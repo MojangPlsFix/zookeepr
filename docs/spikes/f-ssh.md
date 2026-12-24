@@ -300,8 +300,8 @@ Slice 0 did all of this table but the server icon, connecting at the start (`vm/
 
 | Feature | WSL | Server, alpha 6 | Later |
 |---|---|---|---|
-| Paste a picture | `terminal.put_file` | same, works as it is | |
-| Paste or drop files | path translated | uploaded with `terminal.put_file` up to 8 MiB each, else a sentence | larger, folders |
+| Paste a picture | `terminal.put_file` | `terminal.put_part` (slice G), on the same connection | |
+| Paste or drop files | path translated | sent with `terminal.put_part` in parts, up to 8 MiB each, else a sentence | larger, folders |
 | Pick a folder | path typed with completion from the core | same | |
 | Choose an image as project icon | path translated | not offered | upload |
 | Open in the file manager | `\\wsl.localhost\…` | not offered | |

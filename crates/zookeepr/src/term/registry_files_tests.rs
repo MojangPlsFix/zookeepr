@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use zookeepr_proto::terminal::TerminalPutPart;
+
 use super::*;
+use crate::term::files;
 
 /// A fresh `files` root per fixture, under the temp dir.
 pub(super) fn files_root() -> PathBuf {
@@ -138,5 +141,114 @@ fn a_close_while_a_put_is_staged_leaves_no_file() {
     assert!(!root.join("t_00000001").exists(), "no files dir outlives the terminal");
     let staged = std::fs::read_dir(root.join(".staging")).map_or(0, Iterator::count);
     assert_eq!(staged, 0, "the refused put is unstaged");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn part(id: &TerminalId, total: Option<u64>, name: Option<&str>, bytes: &[u8], last: bool) -> TerminalPutPart {
+    TerminalPutPart {
+        id: id.clone(),
+        total,
+        name: name.map(str::to_owned),
+        data: zookeepr_proto::base64::encode(bytes),
+        last,
+    }
+}
+
+/// Every part as connection `conn` sends it; the last answer.
+fn send(f: &Fixture, conn: u64, parts: &[TerminalPutPart]) -> Result<Vec<String>, ErrorBody> {
+    parts.iter().try_fold(Vec::new(), |_, part| {
+        f.terms.start_upload(conn, part);
+        f.terms.put_part(conn, part).map(|put| put.paths)
+    })
+}
+
+fn staged(root: &std::path::Path) -> usize {
+    std::fs::read_dir(root.join(".staging")).map_or(0, Iterator::count)
+}
+
+/// AC-SSH-58: files that come in parts are the terminal's together with the last one, whole, under safe names, and only
+/// this user can read them.
+#[test]
+fn files_in_parts_become_the_terminals_together() {
+    let one = earlier(1, TermKind::Shell, &["/bin/bash"], TermState::Lost);
+    let f = fixture(vec![one.clone()], None);
+    let root = f.terms.facts.files.clone().expect("files root");
+    let id = &one.id;
+    let first = [
+        part(id, Some(7), Some("a b (1).png"), b"one", false),
+        part(id, None, None, b"two", false),
+        part(id, None, Some("a_b__1_.png"), b"", false),
+    ];
+    assert_eq!(send(&f, 1, &first), Ok(Vec::new()));
+    assert!(!root.join("t_00000001").exists(), "nothing before the last part");
+    let paths = send(&f, 1, &[part(id, None, Some("ж.txt"), b"x", true)]).expect("put");
+    let dir = root.join("t_00000001");
+    let want = ["a_b__1_.png", "a_b__1_-2.png", "_.txt"].map(|name| dir.join(name).to_string_lossy().into_owned());
+    assert_eq!(paths, want);
+    let read = |path: &String| std::fs::read(path).expect("read");
+    assert_eq!(paths.iter().map(read).collect::<Vec<_>>(), [&b"onetwo"[..], b"", b"x"]);
+    assert_eq!(staged(&root), 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &std::path::Path| std::fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!((mode(&dir), mode(&root.join(".staging"))), (0o700, 0o700));
+        assert!(paths.iter().all(|path| mode(path.as_ref()) == 0o600));
+    }
+    let again = send(&f, 1, &[part(id, None, None, b"y", true)]).expect_err("the upload is over");
+    assert_eq!(again.code, ErrorCode::BadRequest);
+    f.terms.close(&target(id)).expect("closed");
+    assert!(!dir.exists(), "the files go with the terminal");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// AC-SSH-58: a connection or a terminal that ends in the middle, a new start and every refusal leave nothing of the
+/// upload, and nothing of another's is touched.
+#[test]
+fn an_unfinished_upload_leaves_nothing() {
+    let [one, two] = [1, 2].map(|n| earlier(n, TermKind::Shell, &["/bin/bash"], TermState::Lost));
+    let f = fixture(vec![one.clone(), two.clone()], None);
+    let root = f.terms.facts.files.clone().expect("files root");
+    let open = |conn, id| send(&f, conn, &[part(id, Some(9), Some("a"), b"abc", false)]).expect("open");
+    open(1, &one.id);
+    open(1, &two.id);
+    open(2, &one.id);
+    assert_eq!(staged(&root), 3);
+    open(1, &one.id);
+    assert_eq!(staged(&root), 3, "the one started again is gone");
+    f.terms.disconnect(1);
+    assert_eq!(staged(&root), 1, "the other connection's stays");
+    assert!(send(&f, 1, &[part(&one.id, None, None, b"d", false)]).is_err());
+    f.terms.close(&target(&one.id)).expect("closed");
+    assert_eq!(staged(&root), 0, "the terminal's go with it");
+
+    let id = &two.id;
+    let cases = [
+        ("without a start", vec![part(id, None, Some("a"), b"x", true)]),
+        ("without a name", vec![part(id, Some(1), None, b"x", true)]),
+        ("too many bytes", vec![part(id, Some(1), Some("a"), b"xy", true)]),
+        ("too few bytes", vec![part(id, Some(3), Some("a"), b"xy", true)]),
+        (
+            "no such terminal",
+            vec![part(&TermId::from_u32(9), Some(1), Some("a"), b"x", true)],
+        ),
+        (
+            "no room",
+            vec![part(id, Some(files::MAX_TOTAL + 1), Some("a"), b"x", false)],
+        ),
+        (
+            "a bad second part",
+            vec![
+                part(id, Some(2), Some("a"), b"x", false),
+                part(id, None, None, b"xy", false),
+            ],
+        ),
+    ];
+    for (what, parts) in cases {
+        send(&f, 3, &parts).expect_err(what);
+        assert_eq!(staged(&root), 0, "{what}");
+        assert!(f.terms.uploads.lock().expect("lock").is_empty(), "{what}");
+    }
+    assert!(!root.join("t_00000002").exists() || std::fs::read_dir(root.join("t_00000002")).unwrap().next().is_none());
     let _ = std::fs::remove_dir_all(&root);
 }

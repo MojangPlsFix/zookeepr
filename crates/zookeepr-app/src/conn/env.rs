@@ -38,7 +38,7 @@ use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
-use crate::vm::trust::{self, Shows};
+use crate::vm::trust::Shows;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
 
@@ -182,6 +182,10 @@ enum Pending {
     PutFile {
         terminal: String,
     },
+    /// `terminal.put_part` for `terminal`, answered as [`Update::PartPut`].
+    PutPart {
+        terminal: String,
+    },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
     /// The named method, whose result is not used.
@@ -316,6 +320,12 @@ pub enum Update {
     FilePut {
         terminal: String,
         result: Result<String, String>,
+    },
+    /// A part of files for `terminal` was taken (the paths once all are there), or not (why); also when the link ended
+    /// before the answer.
+    PartPut {
+        terminal: String,
+        result: Result<Vec<String>, String>,
     },
     /// What the user asked for was refused or failed; the notice says why.
     Refused(Notice),
@@ -466,11 +476,6 @@ impl EnvConn {
     /// Where the current link's core stands against this app's build.
     pub fn upgrade(&self) -> Upgrade {
         self.upgrade
-    }
-
-    /// Whether the core runs on a server, which other computers may use too.
-    fn on_server(&self) -> bool {
-        trust::is_server(&self.spec.id)
     }
 
     /// The core's pid, while connected.

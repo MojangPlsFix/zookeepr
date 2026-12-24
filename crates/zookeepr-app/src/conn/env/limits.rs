@@ -50,6 +50,11 @@ pub(super) struct Limits {
 }
 
 impl EnvConn {
+    /// Whether the core runs on a server, which other computers may use too.
+    pub(super) fn on_server(&self) -> bool {
+        trust::is_server(&self.spec.id)
+    }
+
     /// [`EnvConn::on_item`], within a server's limits. `taken` says whether another environment has a terminal of this
     /// id: the views and the pastes find a terminal by its id alone, so a server cannot have it too.
     /// `unix_ms` is the wall clock, which the server's times are held against.

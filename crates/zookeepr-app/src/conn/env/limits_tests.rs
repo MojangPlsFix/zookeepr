@@ -39,7 +39,7 @@ fn ids(c: &EnvConn) -> Vec<&str> {
     c.terminals.iter().map(|t| t.id.as_str()).collect()
 }
 
-/// AC-SSH-64: it neither shows the window as a second start of the app does nor empties the app's own list of errors;
+/// AC-SSH-67: it neither shows the window as a second start of the app does nor empties the app's own list of errors;
 /// the native core and a distro do.
 #[test]
 fn what_is_not_a_servers_to_decide_is_dropped() {
@@ -354,7 +354,7 @@ fn a_server_cannot_name_operations_without_end() {
     assert_eq!(lost, Some(PENDING_MAX));
 }
 
-/// AC-SSH-64: typed into the add-project step, a share or a drive path goes to the native core. A server's answers are
+/// AC-SSH-67: typed into the add-project step, a share or a drive path goes to the native core. A server's answers are
 /// paths of its own, so none of them can lead there.
 #[test]
 fn a_server_completes_no_path_of_this_computer() {
@@ -464,7 +464,7 @@ fn the_command_of_a_linger_answer_is_one_plain_line() {
     assert_eq!(read.command.as_deref(), Some("sudo loginctl rm -rf ~ #"));
 }
 
-/// AC-SSH-64: what waits longest stands first in Attention, so an agent has waited since the app knew its server at most,
+/// AC-SSH-67: what waits longest stands first in Attention, so an agent has waited since the app knew its server at most,
 /// also after another connection; and nothing happens after now.
 #[test]
 fn a_server_cannot_claim_to_have_waited_forever() {

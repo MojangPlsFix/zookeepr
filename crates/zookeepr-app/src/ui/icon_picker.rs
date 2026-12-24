@@ -322,18 +322,21 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
             );
         list = list.child(ui_id(el, id));
     }
-    let image = row("modal.glyph.image".into(), hits.len(), cx)
-        .mt(px(ROWS_MARGIN_TOP))
-        .map(|d| {
-            if selected == hits.len() {
-                d.bg(theme::FILL_SELECTED).text_color(theme::FG_STRONG)
-            } else {
-                d.hover(|s| s.bg(theme::FILL_HOVER))
-            }
-        })
-        .child(icon(Icon::Image, CELL_GLYPH, theme::MUTED))
-        .child(CHOOSE_IMAGE);
-    list = list.child(ui_id(image, "modal.glyph.image"));
+    let image = || {
+        let image = row("modal.glyph.image".into(), hits.len(), cx)
+            .mt(px(ROWS_MARGIN_TOP))
+            .map(|d| {
+                if selected == hits.len() {
+                    d.bg(theme::FILL_SELECTED).text_color(theme::FG_STRONG)
+                } else {
+                    d.hover(|s| s.bg(theme::FILL_HOVER))
+                }
+            })
+            .child(icon(Icon::Image, CELL_GLYPH, theme::MUTED))
+            .child(CHOOSE_IMAGE);
+        ui_id(image, "modal.glyph.image")
+    };
+    list = list.children(edit.images().then(image));
     [
         label("modal.label:icon", back).into_any_element(),
         ui_focus_id(search, "modal.glyph_search", focused).into_any_element(),

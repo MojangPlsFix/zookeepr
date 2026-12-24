@@ -16,6 +16,7 @@ use zookeepr_proto::terminal::TerminalFilePut;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
+use super::features;
 use super::refusal::{log_refusal, refused};
 use super::{
     EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update,
@@ -104,6 +105,10 @@ impl EnvConn {
             .values()
             .filter_map(|p| match p {
                 Pending::PutFile { terminal } => Some(Update::FilePut {
+                    terminal: terminal.clone(),
+                    result: Err(LINK_ENDED.to_owned()),
+                }),
+                Pending::PutPart { terminal } => Some(Update::PartPut {
                     terminal: terminal.clone(),
                     result: Err(LINK_ENDED.to_owned()),
                 }),
@@ -298,6 +303,10 @@ impl EnvConn {
                         terminal,
                         result: Err(err.message),
                     }],
+                    Pending::PutPart { terminal } => vec![Update::PartPut {
+                        terminal,
+                        result: Err(err.message),
+                    }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -390,6 +399,7 @@ impl EnvConn {
                     result: put.map(|put| put.path).map_err(|err| err.to_string()),
                 }]
             }
+            Pending::PutPart { terminal } => vec![features::part_put(terminal, value)],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {

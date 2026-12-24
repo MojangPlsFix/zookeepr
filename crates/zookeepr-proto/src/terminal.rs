@@ -36,6 +36,44 @@ pub struct TerminalFilePut {
     pub path: String,
 }
 
+/// `terminal.put_part` [`TerminalPutPart`] → [`TerminalFilesPut`]: files for a terminal in parts, each sent once the one
+/// before is answered, so that what the user types passes between them on a slow connection (the app's pasted and dropped
+/// files for a server). They become the terminal's files (as [`TERMINAL_PUT_FILE`]'s, but only this user can read them)
+/// together, with the last part; until then they are dropped with the connection, the terminal or a refusal. Also the
+/// `welcome.features` entry of a daemon that takes it.
+pub const TERMINAL_PUT_PART: &str = "terminal.put_part";
+
+/// The most bytes one `terminal.put_part` holds, decoded.
+pub const PUT_PART_MAX: usize = 1 << 20;
+
+/// The most bytes a terminal's put files hold together (eight at [`PUT_FILE_MAX`]).
+pub const PUT_FILES_MAX: u64 = 64 << 20;
+
+/// `terminal.put_part` params. The first part has `total`, the first part of each file its `name`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalPutPart {
+    pub id: TerminalId,
+    /// The bytes of all files together. It starts an upload: one of this connection for the same terminal that was not
+    /// finished is dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    /// The next file starts here, under this suggested name ([`TerminalPutFile::name`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The next bytes of the file as padded base64, at most [`PUT_PART_MAX`] decoded.
+    pub data: String,
+    /// Every file is complete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last: bool,
+}
+
+/// `terminal.put_part` result: with the last part the absolute paths of the files on the daemon's machine, in the order
+/// they were sent; before it none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalFilesPut {
+    pub paths: Vec<String>,
+}
+
 /// `terminal.new` params as a whole: [`TerminalNew`] plus `worktree`, a worktree selector (`id`,
 /// `<project>/<name>`, path, `current`) the terminal starts in instead of `cwd`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +170,29 @@ mod tests {
         assert_eq!(
             serde_json::to_value(done).unwrap(),
             json!({"path":"/s/files/t_1/image.png"})
+        );
+    }
+
+    #[test]
+    fn put_part_wire_shape() {
+        let part = |value| serde_json::from_value::<TerminalPutPart>(value).unwrap();
+        let first = json!({"id": "t_1", "total": 9, "name": "a.png", "data": "iVBO"});
+        let more = json!({"id": "t_1", "data": "", "last": true});
+        let read = (part(first.clone()), part(more.clone()));
+        assert_eq!(
+            (read.0.total, read.0.name.as_deref(), read.0.last),
+            (Some(9), Some("a.png"), false)
+        );
+        assert_eq!((read.1.total, read.1.name.as_deref(), read.1.last), (None, None, true));
+        assert_eq!(serde_json::to_value(read.0).unwrap(), first);
+        assert_eq!(serde_json::to_value(read.1).unwrap(), more);
+        assert_eq!((PUT_PART_MAX, PUT_FILES_MAX), (1024 * 1024, 64 * 1024 * 1024));
+        let done = TerminalFilesPut {
+            paths: vec!["/s/files/t_1/a.png".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(done).unwrap(),
+            json!({"paths": ["/s/files/t_1/a.png"]})
         );
     }
 

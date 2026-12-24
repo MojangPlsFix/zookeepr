@@ -30,6 +30,7 @@ pub mod queue;
 pub mod registry;
 pub mod session;
 pub mod spawn;
+pub mod uploads;
 
 pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
 
