@@ -35,7 +35,7 @@ impl World for Fake {
     fn is_dir(&self, path: &str) -> bool {
         self.dirs.contains(path)
     }
-    fn file(&self, path: &str) -> Option<bool> {
+    fn transcript(&self, _: Harness, path: &str) -> Option<bool> {
         (path != UNREADABLE).then(|| self.files.contains(path))
     }
     fn is_worktree(&self, path: &str) -> bool {

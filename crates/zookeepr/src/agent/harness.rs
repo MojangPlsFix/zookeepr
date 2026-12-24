@@ -154,7 +154,8 @@ pub struct Spec {
     pub uuid_sessions: bool,
     /// What a lost agent terminal with no stored session id comes back as.
     pub unrecorded: Unrecorded,
-    /// Where its transcript is: a session whose file is gone has nothing to resume, so it starts fresh. `None`: it
+    /// Where its transcript is, in a directory per project of which it searches all: a session whose file is in none has
+    /// nothing to resume, so it starts fresh. `None`: it
     /// opens or creates the id itself, or zookeepr cannot tell.
     pub transcript: Option<Transcript>,
     /// Its session hook: how it is installed and where; `None`: it needs none.

@@ -98,6 +98,9 @@ stop_core() {
     if ! said=$("${cli[@]}" core stop 2>&1) && [[ $said != *'no core is running'* ]]; then
         note "core stop failed, so a core or its terminals may still run: $said"
     fi
+    # Without a core it stops the records itself, and says so on a line of its own when it cannot.
+    local hint
+    if hint=$(grep -F 'the next start may bring terminals back' <<<"$said"); then note "$hint"; fi
     # The core holds core.lock until it has exited, wherever its socket is.
     local lock=$state/zookeepr/core.lock
     if [[ -f $lock ]] && command -v flock >/dev/null && ! flock -n "$lock" true; then

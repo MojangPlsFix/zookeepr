@@ -555,7 +555,7 @@ impl<I: FnMut() -> u32> Service<I> {
         let left = rec
             .typed_agent
             .as_ref()
-            .is_some_and(|reported| reported.session_id != session);
+            .is_some_and(|reported| reported.session_id != wanted);
         match &rec.kind {
             TermKind::Agent { session_id, .. }
                 if session_id != wanted || rec.session_ambiguous != ambiguous || left => {}

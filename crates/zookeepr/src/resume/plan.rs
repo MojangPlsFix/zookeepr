@@ -182,7 +182,7 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
 fn typed(rec: &TerminalRec, world: &dyn World) -> Option<(Harness, Vec<String>)> {
     let typed = rec.typed_agent.as_ref().filter(|typed| !typed.resumed)?;
     let (harness, argv, path) = typed::resume_argv(typed)?;
-    let there = |path| world.file(path) == Some(true);
+    let there = |path| world.transcript(harness, path) == Some(true);
     path.is_none_or(there).then_some((harness, argv))
 }
 
@@ -214,8 +214,9 @@ pub enum Gate {
 /// The facts a decision reads from the system.
 pub trait World {
     fn is_dir(&self, path: &str) -> bool;
-    /// Whether `path` (a session file its harness reported) is a file; `None` when it cannot be told.
-    fn file(&self, path: &str) -> Option<bool>;
+    /// Whether the session `harness` reported with the file `path` has one, there or wherever else it finds it; `None` when
+    /// it cannot be told.
+    fn transcript(&self, harness: Harness, path: &str) -> Option<bool>;
     /// `path` is a project worktree (a terminal whose worktree is gone belongs to nothing).
     fn is_worktree(&self, path: &str) -> bool;
     /// The process `pid` started at `start` still runs (the duplicate guard).

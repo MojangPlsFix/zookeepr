@@ -181,12 +181,24 @@ fn reported(rec: &TerminalRec) -> Option<Session<'_>> {
 }
 
 /// The session an agent tab shows since it left the one it was started with (`/clear`, `/resume`), as its harness's hook
-/// reported it; `None` while it shows its own, and for every other terminal.
+/// reported it; `None` while it shows its own, and for every other terminal. Its id is on the tab's kind too ([`show`]): a
+/// core of 0.1.0-alpha.4 resumes that one, and where it wrote another there the report is an old one. A kind holds UUIDs
+/// only; Pi and omp may use other ids.
 pub fn shown(rec: &TerminalRec) -> Option<Session<'_>> {
-    let TermKind::Agent { harness, .. } = &rec.kind else {
+    let TermKind::Agent { harness, session_id } = &rec.kind else {
         return None;
     };
-    reported(rec).filter(|session| session.harness == harness)
+    reported(rec).filter(|session| session.harness == harness && (session.id == session_id || !is_uuid(session.id)))
+}
+
+/// Records that `rec`'s agent told `reported`, which its tab shows from now on, or its shell runs.
+pub fn show(rec: &mut TerminalRec, reported: &TypedAgent) {
+    if let TermKind::Agent { session_id, .. } = &mut rec.kind
+        && is_uuid(&reported.session_id)
+    {
+        session_id.clone_from(&reported.session_id);
+    }
+    rec.typed_agent = Some(reported.clone());
 }
 
 /// The conversation `rec`'s agent has, in a tab of its own or typed into a shell; `None` when no session is known.

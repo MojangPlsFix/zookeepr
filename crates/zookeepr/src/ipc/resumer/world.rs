@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use zookeepr_proto::model::TerminalRec;
 
 use super::returns;
+use crate::agent::harness::Harness;
 use crate::ipc::server::Shared;
 use crate::resume::plan::{Reported, World};
 use crate::resume::program::Proc;
@@ -67,8 +68,8 @@ impl World for Real<'_> {
         Path::new(path).is_dir()
     }
 
-    fn file(&self, path: &str) -> Option<bool> {
-        returns::is_file(Path::new(path))
+    fn transcript(&self, harness: Harness, path: &str) -> Option<bool> {
+        returns::transcript(harness, Path::new(path))
     }
 
     fn is_worktree(&self, path: &str) -> bool {

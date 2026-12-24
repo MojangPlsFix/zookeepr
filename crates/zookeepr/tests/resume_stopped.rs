@@ -286,9 +286,8 @@ fn a_cleared_agent_nobody_wrote_to_since_comes_back_empty() {
     );
     wait_for("the first launch", PATIENCE, || launches(&inst, t).first().cloned());
     shows(&inst, t, U, "clear");
-    // Claude Code names the file it will write; the first message creates it.
-    let transcript = |id: &str| claude_transcript(&inst.path("providers/claude"), &inst.path("src/w"), id);
-    std::fs::remove_file(transcript(U)).unwrap();
+    // The harness names a file that is not there yet.
+    std::fs::remove_file(transcript(&inst, U)).unwrap();
     stop_all(&mut app);
     daemon.wait_exit(PATIENCE);
     let _daemon = inst.start_daemon_direct();
@@ -299,7 +298,57 @@ fn a_cleared_agent_nobody_wrote_to_since_comes_back_empty() {
         "neither what was cleared nor what is not there"
     );
     assert_eq!(listed(&inst, t)["session_id"], argv[1].as_str());
-    assert!(transcript(own).is_file(), "`/resume` still finds it");
+    assert!(transcript(&inst, own).is_file(), "`/resume` still finds it");
+}
+
+/// The transcript of `session` in the folder of the test's project.
+fn transcript(inst: &Instance, session: &str) -> std::path::PathBuf {
+    claude_transcript(&inst.path("providers/claude"), &inst.path("src/w"), session)
+}
+
+#[test]
+fn a_conversation_kept_in_another_folder_comes_back() {
+    // AC-RESUME-40, AC-RESUME-35: Claude Code keeps one of another worktree, or moved with `/cd`, in that folder's
+    // directory and still names the file it would have in the tab's.
+    let (inst, mut daemon, mut app, cwd) = hooked();
+    let other = inst.path("providers/claude/projects/-another-worktree");
+    std::fs::create_dir_all(&other).unwrap();
+    let away = |session: &str| {
+        std::fs::rename(transcript(&inst, session), other.join(format!("{session}.jsonl"))).unwrap();
+    };
+    let (chosen, _) = spawn_claude(&inst, &mut app, &cwd);
+    shows(&inst, &chosen, U, "resume");
+    away(U);
+    let (moved, own) = spawn_claude(&inst, &mut app, &cwd);
+    away(&own);
+    stop_all(&mut app);
+    daemon.wait_exit(PATIENCE);
+    let _daemon = inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    for (t, session) in [(&chosen, U), (&moved, own.as_str())] {
+        assert_eq!(launch(&inst, t, 2), ["--resume", session]);
+        wait_for("the tab back", PATIENCE, || running(&mut app, t).then_some(()));
+    }
+}
+
+#[test]
+fn an_older_core_goes_on_with_what_the_tab_shows() {
+    // AC-RESUME-40: 0.1.0-alpha.4 resumes the session on the kind, and keeps the report whatever it starts there.
+    let (inst, mut daemon, mut app, cwd) = hooked();
+    let (t, started) = spawn_claude(&inst, &mut app, &cwd);
+    shows(&inst, &t, U, "clear");
+    stop_all(&mut app);
+    daemon.wait_exit(PATIENCE);
+    let path = inst.state().join("workspace.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let kind = &mut doc["terminals"][0]["kind"]["session_id"];
+    assert_eq!(*kind, U);
+    // What that core leaves once it has another one there: the kind is new, the report is not.
+    *kind = json!(started);
+    std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let _daemon = inst.start_daemon_direct();
+    assert_eq!(launch(&inst, &t, 2), ["--resume", started.as_str()]);
+    assert_eq!(listed(&inst, &t)["session_id"], started.as_str());
 }
 
 #[test]

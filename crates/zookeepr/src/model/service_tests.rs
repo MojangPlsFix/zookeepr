@@ -384,8 +384,7 @@ fn agent_sessions_are_durable_and_never_shared() {
     let doc: Workspace = serde_json::from_slice(&fs.files()[&file]).unwrap();
     assert!(!doc.terminals[1].session_ambiguous && doc.terminals[0].session_ambiguous);
     assert_eq!(svc.set_agent_session(&two, "u"), Ok(false));
-    // What its hook reported stays while it is the same session and is over with the next one; meanwhile the pane holds the
-    // reported one, not its own.
+    // What its hook reported stays while it is the same session and is over with the next one.
     let reports = |svc: &mut Service<_>, id: &TermId, session: &str| {
         let typed = zookeepr_proto::model::TypedAgent {
             harness: "codex".to_owned(),
@@ -394,7 +393,8 @@ fn agent_sessions_are_durable_and_never_shared() {
             seq: 1,
             resumed: false,
         };
-        svc.update_terminal(id, |rec| rec.typed_agent = Some(typed)).unwrap();
+        svc.update_terminal(id, |rec| crate::agent::typed::show(rec, &typed))
+            .unwrap();
     };
     let shown = |svc: &Service<_>, at: usize| {
         let rec = &svc.workspace().terminals[at];
@@ -407,13 +407,18 @@ fn agent_sessions_are_durable_and_never_shared() {
     reports(&mut svc, &one, x);
     assert_eq!(svc.set_agent_session(&two, x), Ok(true));
     assert_eq!(session(&on_disk(&fs), 1), "", "the first pane shows it");
-    assert_eq!(svc.set_agent_session(&one, x), Ok(true));
+    assert_eq!(svc.set_agent_session(&one, x), Ok(true), "no guess any more");
+    assert_eq!(svc.set_agent_session(&one, x), Ok(false));
     assert_eq!(shown(&svc, 0).as_deref(), Some(x));
     assert_eq!(svc.set_agent_session(&one, y), Ok(true));
     assert_eq!(shown(&svc, 0), None);
     reports(&mut svc, &one, x);
-    assert_eq!(svc.set_agent_session(&one, y), Ok(true), "back to its own");
+    assert_eq!(svc.set_agent_session(&one, y), Ok(true), "it says itself where it is");
     assert_eq!((shown(&svc, 0), session(&on_disk(&fs), 0)), (None, y.to_owned()));
+    // One that another pane holds is not this one's, whatever its hook said.
+    reports(&mut svc, &two, y);
+    assert_eq!(svc.set_agent_session(&two, y), Ok(true));
+    assert_eq!((shown(&svc, 1), session(&on_disk(&fs), 1)), (None, String::new()));
     // A shell has no session; an unknown terminal is an error.
     assert_eq!(svc.set_agent_session(&three, "w"), Ok(false));
     assert_eq!(on_disk(&fs)[2], TermKind::Shell);

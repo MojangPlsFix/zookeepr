@@ -16,7 +16,7 @@ pub type OnDisk<'a> = &'a dyn Fn(Harness, &str, &str) -> Option<bool>;
 pub fn typed_there(harness: Harness, rec: &TerminalRec, cwd: &str, world: &dyn World, on_disk: OnDisk<'_>) -> bool {
     !harness.missing_transcript_is_fresh()
         || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
-            Some(path) => world.file(path) == Some(true),
+            Some(path) => world.transcript(harness, path) == Some(true),
             None => on_disk(harness, cwd, &typed.session_id) == Some(true),
         })
 }
@@ -30,7 +30,7 @@ pub fn there(
     on_disk: OnDisk<'_>,
 ) -> Option<bool> {
     match session.file() {
-        Some(file) => world.file(file),
+        Some(file) => world.transcript(harness, file),
         None => on_disk(harness, cwd, session.id()),
     }
 }
