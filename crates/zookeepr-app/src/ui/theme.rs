@@ -340,7 +340,26 @@ pub const SWATCHES: [(&str, u32); 8] = [
 
 /// The curated icon set (`[icons] curated`, grid order: 30 animals, then general glyphs), Symbols Nerd Font
 /// Material Design glyphs by their name without the `md-` prefix.
-pub const CURATED_ICONS: [(&str, char); 48] = [
+pub const CURATED_ICONS: [(&str, char); 48] = CURATED;
+
+/// The glyph an environment has no use for.
+const FOLDER: char = '\u{f0256}';
+
+/// The same for an environment: its own icon (`default`) first, and no folder.
+pub const ENV_ICONS: [(&str, char); 48] = {
+    let mut icons = [("default", '\0'); 48];
+    let (mut from, mut to) = (0, 1);
+    while from < CURATED.len() {
+        if CURATED[from].1 != FOLDER {
+            icons[to] = CURATED[from];
+            to += 1;
+        }
+        from += 1;
+    }
+    icons
+};
+
+const CURATED: [(&str, char); 48] = [
     ("owl", '\u{f03d2}'),
     ("horse", '\u{f15bf}'),
     ("cat", '\u{f011b}'),

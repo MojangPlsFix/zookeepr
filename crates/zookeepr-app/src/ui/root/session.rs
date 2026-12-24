@@ -4,6 +4,7 @@
 //! banner and the rail.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -92,10 +93,12 @@ impl RootView {
             asking: Default::default(),
             update_first: None,
             chooser: None,
+            menu_env: None,
             search: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),
             tool_focus: cx.focus_handle().tab_stop(true),
+            menu_focus: cx.focus_handle().tab_stop(true),
             search_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,
@@ -278,7 +281,9 @@ impl RootView {
         };
         for distro in config.distros().to_vec() {
             let linked = env_chooser::connects(distro.state, false);
-            self.add_env(wsl_env_id(&distro.name), distro.name, linked, cx);
+            let id = wsl_env_id(&distro.name);
+            let name = AppConfig::get(cx).config().name_of(&id, &distro.name);
+            self.add_env(id, name, linked, cx);
         }
     }
 
@@ -601,6 +606,11 @@ impl RootView {
             }),
             add_server: config.is_some(),
             hidden: config.map_or_else(Vec::new, |c| c.hidden().to_vec()),
+            looks: config.map_or_else(BTreeMap::new, |c| {
+                let ids = s.envs.iter().map(|e| &e.spec.id);
+                ids.map(|id| (id.clone(), c.config().look(id).draw(&theme::SWATCHES)))
+                    .collect()
+            }),
             order: self.ui.env_order.clone(),
             selected: Some(s.env().spec.id.clone()),
             notes: s

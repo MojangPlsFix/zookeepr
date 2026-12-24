@@ -1,34 +1,22 @@
-//! The dialog that adds a server or changes one: its two fields, the hosts of `~/.ssh/config` it offers, what a key does,
+//! The dialog that adds a server: its two fields, the hosts of `~/.ssh/config` it offers, what a key does,
 //! and what it says while the new server is connected. `ui/server_dialog.rs` paints it; `ui/root/servers.rs` does what an
 //! [`Outcome`] asks for.
 
-use zookeepr_proto::model::ServerKey;
-
 use super::filter;
-use super::server::Server;
 
 /// `copy.server_*`.
 pub const ADD_TITLE: &str = "Add server";
-pub const EDIT_TITLE: &str = "Edit server";
 pub const ADDRESS: &str = "Address";
 pub const ADDRESS_PLACEHOLDER: &str = "user@server";
 pub const NAME: &str = "Name (optional)";
 pub const HINT: &str =
     "A Linux server you reach with SSH: user@server, with :port if needed, or a name from ~/.ssh/config.";
 pub const ADD: &str = "Add";
-pub const SAVE: &str = "Save";
 pub const RETRY: &str = "Try again";
 pub const OK: &str = "OK";
 
 /// The most hosts offered at once.
 pub const HOSTS_SHOWN: usize = 5;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Purpose {
-    Add,
-    /// Change this server.
-    Edit(ServerKey),
-}
 
 /// A focus stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +67,6 @@ pub enum Outcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerDialog {
-    purpose: Purpose,
     address: String,
     name: String,
     focus: Stop,
@@ -98,7 +85,6 @@ pub struct ServerDialog {
 impl ServerDialog {
     pub fn add() -> ServerDialog {
         ServerDialog {
-            purpose: Purpose::Add,
             address: String::new(),
             name: String::new(),
             focus: Stop::Address,
@@ -108,29 +94,6 @@ impl ServerDialog {
             hosts: Vec::new(),
             cursor: None,
             closed: false,
-        }
-    }
-
-    /// Changes `server`, starting at its name.
-    pub fn edit(server: &Server) -> ServerDialog {
-        ServerDialog {
-            purpose: Purpose::Edit(server.key.clone()),
-            address: server.destination.as_str().to_owned(),
-            name: server.name.clone().unwrap_or_default(),
-            focus: Stop::Name,
-            closed: true,
-            ..ServerDialog::add()
-        }
-    }
-
-    pub fn purpose(&self) -> &Purpose {
-        &self.purpose
-    }
-
-    pub fn title(&self) -> &'static str {
-        match self.purpose {
-            Purpose::Add => ADD_TITLE,
-            Purpose::Edit(_) => EDIT_TITLE,
         }
     }
 
@@ -213,12 +176,11 @@ impl ServerDialog {
 
     /// The label of the right button; `None` while there is nothing to confirm.
     pub fn primary(&self) -> Option<&'static str> {
-        match (&self.stage, &self.purpose) {
-            (Stage::Connecting(_), _) => None,
-            (Stage::Told(_), _) => Some(OK),
-            (Stage::Typing, _) if self.failed => Some(RETRY),
-            (Stage::Typing, Purpose::Add) => Some(ADD),
-            (Stage::Typing, Purpose::Edit(_)) => Some(SAVE),
+        match self.stage {
+            Stage::Connecting(_) => None,
+            Stage::Told(_) => Some(OK),
+            Stage::Typing if self.failed => Some(RETRY),
+            Stage::Typing => Some(ADD),
         }
     }
 

@@ -1,5 +1,6 @@
 use super::*;
-use crate::vm::server::Destination;
+use crate::vm::server::{Destination, Server};
+use zookeepr_proto::model::ServerKey;
 
 fn dialog(address: &str) -> ServerDialog {
     let mut dialog = ServerDialog::add();
@@ -81,7 +82,7 @@ fn keys_walk_the_fields_and_buttons() {
 fn a_new_server_is_connected_in_front_of_the_user() {
     let mut d = dialog("dev@build");
     d.set_name("Box");
-    assert_eq!((d.title(), d.primary(), d.line()), (ADD_TITLE, Some(ADD), HINT));
+    assert_eq!((d.primary(), d.line()), (Some(ADD), HINT));
     d.refuse("No.".into(), false);
     assert_eq!((d.error(), d.primary()), (Some("No."), Some(ADD)));
     d.progress("Checking build…".into());
@@ -115,28 +116,6 @@ fn a_new_server_is_connected_in_front_of_the_user() {
     assert_eq!(d.handle(DialogKey::Enter), Outcome::Done);
 }
 
-#[test]
-fn an_edit_starts_at_the_name() {
-    let server = Server {
-        key: ServerKey::new("build").unwrap(),
-        destination: Destination::new("dev@build").unwrap(),
-        name: Some("Box".into()),
-    };
-    let mut d = ServerDialog::edit(&server);
-    d.set_hosts(vec!["build-2".into()]);
-    assert_eq!(d.purpose(), &Purpose::Edit(server.key));
-    assert_eq!(
-        (d.title(), d.primary(), d.focus()),
-        (EDIT_TITLE, Some(SAVE), Stop::Name)
-    );
-    assert_eq!((d.address(), d.name()), ("dev@build", "Box"));
-    d.set_focus(Stop::Address);
-    assert!(
-        d.offered().0.is_empty(),
-        "nothing is offered before the address changes"
-    );
-}
-
 /// Every text the spec has for servers is the app's.
 #[test]
 fn the_texts_are_the_specs() {
@@ -145,15 +124,17 @@ fn the_texts_are_the_specs() {
     let spec: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
     let copy = |key: &str| spec["copy"][key].clone();
     let list = |texts: &[&str]| toml::Value::from(texts.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>());
-    assert_eq!(copy("server_titles"), list(&[ADD_TITLE, EDIT_TITLE]));
+    assert_eq!(copy("server_title"), ADD_TITLE.into());
     assert_eq!(rail::ADD_TOOLTIP, ADD_TITLE);
     assert_eq!(copy("server_fields"), list(&[ADDRESS, NAME]));
     assert_eq!(copy("server_address_placeholder"), ADDRESS_PLACEHOLDER.into());
     assert_eq!(copy("server_hint"), HINT.into());
-    assert_eq!(copy("server_buttons"), list(&[ADD, SAVE, RETRY, OK]));
+    assert_eq!(copy("server_buttons"), list(&[ADD, RETRY, OK]));
     let progress = [words::CHECKING, words::INSTALLING, words::STARTING];
     assert_eq!(copy("server_progress"), list(&progress));
     assert_eq!(copy("server_same"), list(&words::SAME));
+    assert_eq!(copy("tooltip_env_menu"), rail::TOOLTIP_ENV_MENU.into());
+    assert_eq!(copy("modal_edit_environment"), crate::vm::edit::EDIT_ENVIRONMENT.into());
     assert_eq!(copy("server_root"), words::ROOT.into());
     let row = [
         env_chooser::CONNECT,

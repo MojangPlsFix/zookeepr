@@ -12,7 +12,7 @@ use serde_json::json;
 use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::Banner;
-use zookeepr_app::vm::rail::EnvState;
+use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::server::End;
 use zookeepr_proto::msg::{DaemonMsg, Settings};
 
@@ -28,7 +28,7 @@ type Attempts = Rc<RefCell<Vec<(String, bool)>>>;
 pub(crate) struct App {
     pub(crate) d: Driver,
     root: Entity<RootView>,
-    file: MemConfig,
+    pub(crate) file: MemConfig,
     pub(crate) attempts: Attempts,
     _home: Home,
 }
@@ -70,8 +70,12 @@ fn zookeepr(dir: &Path) -> Launch {
 
 impl App {
     pub(crate) fn start(text: &str) -> App {
+        App::start_with(text, Vec::new())
+    }
+
+    pub(crate) fn start_with(text: &str, distros: Vec<Distro>) -> App {
         let file = MemConfig::new(text);
-        let mut app_config = config(&file, Vec::new());
+        let mut app_config = config(&file, distros);
         let attempts = Attempts::default();
         let made = attempts.clone();
         app_config.set_server_launch(Box::new(move |server, asking| {
@@ -127,7 +131,7 @@ impl App {
         self.read(|root, cx| root.rail_envs(cx).into_iter().map(|e| (e.id, e.state)).collect())
     }
 
-    fn selected(&mut self) -> String {
+    pub(crate) fn selected(&mut self) -> String {
         self.read(|root, _| root.selected_env().map(str::to_owned))
             .expect("an environment")
     }
@@ -434,13 +438,13 @@ fn servers_follow_the_file_and_the_user() {
 
             // Renamed: the same environment at its place, connected as it was.
             app.welcome(2, 1000);
-            assert!(app.run("server.edit"));
-            assert_eq!(app.d.capture().focus(), Some("server.name"));
+            assert!(app.run("env.edit"));
+            assert_eq!(app.d.capture().focus(), Some("modal.name"));
             app.picture("edit");
             app.d.keys("ctrl-a");
             app.d.type_text("Hive");
             app.d.keys("enter");
-            assert_eq!(app.told(), None);
+            assert!(!app.d.capture().has_id("modal"));
             assert_eq!(app.rail()[0], row("ssh:b", EnvState::Connected));
             assert_eq!(
                 app.read(|root, cx| root.rail_envs(cx)[0].tooltip.title.clone()),
@@ -450,10 +454,15 @@ fn servers_follow_the_file_and_the_user() {
             assert!(app.attempts.borrow().is_empty());
 
             // Another address: a new connection, by the user's click.
-            assert!(app.run("server.edit"));
-            app.d.keys("up ctrl-a");
+            assert!(app.run("env.edit"));
+            app.d.keys("shift-tab ctrl-a");
+            app.d.type_text("-x");
+            app.d.keys("enter");
+            assert!(app.d.capture().has_id("modal.address.error"));
+            app.d.keys("ctrl-a");
             app.d.type_text("dev@c");
             app.d.keys("enter");
+            assert!(!app.d.capture().has_id("modal"));
             assert_eq!(app.rail()[0], starting("ssh:b"));
             assert_eq!(*app.attempts.borrow(), [("dev@c".to_owned(), true)]);
 

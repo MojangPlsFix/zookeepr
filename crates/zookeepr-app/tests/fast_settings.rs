@@ -420,6 +420,7 @@ fn environments_show_as_switches() {
 #[test]
 fn showing_an_environment_takes_every_way_it_is_listed() {
     let listed = |ids: &[&str]| Environments {
+        looks: Default::default(),
         hidden: ids.iter().map(|id| (*id).to_owned()).collect(),
     };
     let set = |ids: &[&str]| Edit::Set(ids.to_vec().into());

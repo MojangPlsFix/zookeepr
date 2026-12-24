@@ -58,6 +58,7 @@ struct Host {
 
 fn rail(selected: &str, arch: EnvState) -> Vec<EnvButton> {
     RailModel::build(&RailInput {
+        looks: Default::default(),
         native: Some(EnvState::Connected),
         host: NativeOs::Windows,
         distros: vec![
@@ -354,6 +355,8 @@ fn ac_pal_chooser_lists_environments_and_selects_one() {
                     "Environment: Windows",
                     "Environment: Ubuntu",
                     "Environment: Arch",
+                    "Edit environment…",
+                    "Hide environment",
                     "Move environment up",
                     "Move environment down"
                 ]

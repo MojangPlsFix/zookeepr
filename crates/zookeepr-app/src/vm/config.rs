@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::vm::env_look::Look;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::NativeOs;
 use crate::vm::wsl_id;
@@ -202,6 +203,9 @@ impl Default for ShellIntegration {
 pub struct Environments {
     /// Environment ids that are not shown. `docker-desktop*` distros are always hidden on top of this.
     pub hidden: Vec<String>,
+    /// The names and icons the user gave, by environment id; a server's stand in its entry.
+    #[serde(flatten)]
+    pub looks: BTreeMap<String, Look>,
 }
 
 impl Environments {

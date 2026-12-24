@@ -38,7 +38,7 @@ const WALK: &[Step] = &[
     ),
     // 7 round to the rail, the panel head and the search.
     (
-        "tab tab tab tab tab tab tab tab tab tab",
+        "tab tab tab tab tab tab tab tab tab tab tab",
         &[
             "rail.env:native",
             "rail.env:wsl:Ubuntu",
@@ -48,6 +48,7 @@ const WALK: &[Step] = &[
             "rail.usage:codex",
             "rail.usage:copilot",
             "rail.config",
+            "panel.head.more",
             "panel.head.hide",
             "panel.search",
         ],
@@ -63,11 +64,12 @@ const WALK: &[Step] = &[
     ),
     // 12 back to `rail.usage:claude`.
     (
-        "shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab",
+        "shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab",
         &[
             "panel.attention.row:t_zk_codex",
             "panel.search",
             "panel.head.hide",
+            "panel.head.more",
             "rail.config",
             "rail.usage:copilot",
             "rail.usage:codex",
@@ -150,6 +152,7 @@ pub(super) const FOCUS_IDS: &[&str] = &[
     "rail.usage:codex",
     "rail.usage:copilot",
     "rail.config",
+    "panel.head.more",
     "panel.head.hide",
     "panel.search",
     "panel.filter.input",

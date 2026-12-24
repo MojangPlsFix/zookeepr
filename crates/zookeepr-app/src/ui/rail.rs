@@ -10,18 +10,20 @@
 //! what its number line grew. The rail width and the icons stay.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, ParentElement as _,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div,
-    prelude::FluentBuilder as _, px,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    StyledText, Window, div, img, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
+        actions::is_menu_key,
         fonts::{tabular_font, ui_font},
         icons,
         root::UiZoom,
@@ -31,10 +33,11 @@ use crate::{
     },
     vm::a11y::Name,
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, EnvButton, EnvIcon, GAP,
-        GROUP_SPACING, Mark, Nav, NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, SERVER_ICON_WIDTH, SERVER_LETTERS,
-        Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON, WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, EnvButton, EnvIcon,
+        EnvState, GAP, GROUP_SPACING, Mark, Nav, NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, SERVER_ICON_WIDTH,
+        SERVER_LETTERS, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON, WIDTH,
     },
+    vm::tree::IconDraw,
     vm::usage::{provider_icon, provider_id},
 };
 
@@ -61,6 +64,46 @@ fn tone_color(tone: Tone) -> Color {
         Tone::Blocked => theme::BLOCKED.color,
         Tone::Error => theme::ERROR.color,
     }
+}
+
+/// How much of the user's picture shows while its environment is not connected; a glyph is `faint` then.
+const DIMMED_IMAGE: f32 = 0.4;
+
+/// The icon an environment has by itself: its system's, or a server's letters in a frame, which no distro has.
+pub(crate) fn env_icon(icon: EnvIcon, ink: Color, window: &Window) -> AnyElement {
+    let EnvIcon::Server(mark) = icon else {
+        return icons::icon(icon.icon().unwrap_or(Icon::EnvLinux), ENV_ICON, ink).into_any_element();
+    };
+    letters(mark, ink).hairline_frame(ink, window).into_any_element()
+}
+
+/// [`env_icon`] in the middle of a picture's place, where no window is at hand.
+fn env_icon_box(icon: EnvIcon, ink: Color) -> impl Fn() -> AnyElement {
+    move || {
+        let own = match icon {
+            EnvIcon::Server(mark) => letters(mark, ink).border_1().border_color(ink).into_any_element(),
+            icon => icons::icon(icon.icon().unwrap_or(Icon::EnvLinux), ENV_ICON, ink).into_any_element(),
+        };
+        let place = div().size_full().flex().items_center().justify_center();
+        place.child(own).into_any_element()
+    }
+}
+
+fn letters(mark: Mark, ink: Color) -> gpui::Div {
+    div()
+        .relative()
+        .flex_none()
+        .w(px(SERVER_ICON_WIDTH))
+        .h(px(ENV_ICON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(BUTTON_RADIUS))
+        .font(ui_font(600))
+        .text_size(px(SERVER_LETTERS))
+        .line_height(px(ENV_ICON))
+        .text_color(ink)
+        .child(mark.text())
 }
 
 /// The rail view. Owns one focus handle per button; the root owns the data and calls [`Rail::set_model`].
@@ -221,6 +264,11 @@ impl Rail {
         };
         let weak = cx.entity().downgrade();
         let click_stop = stop.clone();
+        let menu = match &stop {
+            Stop::Env(id) => Some(id.clone()),
+            _ => None,
+        };
+        let key_menu = menu.clone();
         let key_stop = stop;
         let button = div()
             .id(SharedString::from(id.clone()))
@@ -270,7 +318,25 @@ impl Rail {
                     cx.new(|_| DragGhost)
                 })
             })
+            // As on a row of the tree.
+            .when_some(menu, |d, id| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_, _: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        cx.emit(RailAction::Menu(id.clone()));
+                    }),
+                )
+            })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if is_menu_key(&event.keystroke)
+                    && let Some(id) = &key_menu
+                {
+                    cx.stop_propagation();
+                    cx.emit(RailAction::Menu(id.clone()));
+                    return;
+                }
                 let modifiers = event.keystroke.modifiers;
                 let plain = !modifiers.modified();
                 if modifiers == Modifiers::alt()
@@ -306,37 +372,28 @@ impl Rail {
         ui_id(icons::icon(icon, size, tone_color(tone)), id).into_any_element()
     }
 
-    /// A server: its letters in a frame, which no distro has.
-    fn server_icon(mark: Mark, tone: Tone, id: String, window: &Window) -> AnyElement {
-        let ink = tone_color(tone);
-        let frame = div()
-            .relative()
-            .flex_none()
-            .w(px(SERVER_ICON_WIDTH))
-            .h(px(ENV_ICON))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(BUTTON_RADIUS))
-            .font(ui_font(600))
-            .text_size(px(SERVER_LETTERS))
-            .line_height(px(ENV_ICON))
-            .text_color(ink)
-            .child(mark.text())
-            .hairline_frame(ink, window);
-        ui_id(frame, id).into_any_element()
-    }
-
     fn env_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let zoom = UiZoom::get(cx);
         let envs = self.drawn_envs();
         envs.into_iter()
             .map(|env| {
                 let id = format!("rail.env.icon:{}", env.id);
-                let mut content = vec![match env.icon {
-                    EnvIcon::Server(mark) => Self::server_icon(mark, env.tone(), id, window),
-                    icon => Self::icon(icon.icon().unwrap_or(Icon::EnvLinux), ENV_ICON, env.tone(), id),
-                }];
+                let ink = env.tint().map_or_else(|| tone_color(env.tone()), Color::hex);
+                let icon = match &env.look.icon {
+                    None => env_icon(env.icon, ink, window),
+                    Some(IconDraw::Glyph(c)) => icons::glyph(*c, ENV_ICON, ink).into_any_element(),
+                    Some(IconDraw::Image(path)) => {
+                        // A file that is gone or no picture leaves the environment its own icon.
+                        let own = env_icon_box(env.icon, ink);
+                        img(PathBuf::from(path))
+                            .size(px(ENV_ICON))
+                            .flex_none()
+                            .with_fallback(own)
+                            .when(env.state != EnvState::Connected, |d| d.opacity(DIMMED_IMAGE))
+                            .into_any_element()
+                    }
+                };
+                let mut content = vec![ui_id(div().flex_none().child(icon), id).into_any_element()];
                 if let Some(badge) = env.badge() {
                     content.push(
                         ui_id(

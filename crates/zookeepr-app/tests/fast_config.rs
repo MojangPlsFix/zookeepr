@@ -15,6 +15,7 @@ use zookeepr_app::vm::config::{
     CodexNoDaemon, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, FileStamp, LineHeight, Problem,
     Program, Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
 };
+use zookeepr_app::vm::env_look::Look;
 use zookeepr_app::vm::metrics::TerminalFont;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
@@ -196,7 +197,10 @@ fn mutators() -> Vec<Mutator> {
         (Section::Servers, |c| {
             let entry = Entry {
                 destination: "dev@build.example".to_owned(),
-                name: Some("Build box".to_owned()),
+                look: Look {
+                    name: Some("Build box".to_owned()),
+                    ..Look::default()
+                },
             };
             c.servers.insert("build".to_owned(), entry);
         }),
