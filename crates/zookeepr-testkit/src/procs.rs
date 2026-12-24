@@ -280,7 +280,7 @@ pub fn refers_to(haystack: &[u8], home: &[u8]) -> bool {
 
 /// Pid → ppid of every live process.
 #[cfg(target_os = "linux")]
-fn ppids() -> BTreeMap<u32, u32> {
+pub(crate) fn ppids() -> BTreeMap<u32, u32> {
     std::fs::read_dir("/proc")
         .into_iter()
         .flatten()

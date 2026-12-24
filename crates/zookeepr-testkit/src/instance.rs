@@ -67,11 +67,11 @@ pub fn pwsh() -> PathBuf {
 /// Graceful-stop and self-exit deadlines of cleanup (E2E.md §2.13 step 1).
 const STOP_DEADLINE: Duration = Duration::from_secs(2);
 
-/// `<base>` of every live instance of this process: a descendant that belongs to another instance is that
-/// instance's to clean up.
+/// `<base>` of every live instance and `Sshd` of this process: a descendant that belongs to another one is that
+/// one's to clean up.
 static LIVE: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
-fn live() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+pub(crate) fn live() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
     LIVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 

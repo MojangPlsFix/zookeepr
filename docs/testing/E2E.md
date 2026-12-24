@@ -83,6 +83,8 @@ crates/zookeepr-testkit/
 │  ├─ app_driver.rs     # AppDriver (M2): spawns zookeepr-app --e2e-control stdio
 │  ├─ clock.rs          # Clock: virtual time across daemons and the app
 │  ├─ bus.rs            # FakeSessionBus (Linux): private dbus-daemon, fake SNI watcher, fake Notifications
+│  ├─ sshd.rs           # Sshd (Linux): a local OpenSSH server run by the test's user, and an `ssh` that knows it
+│  ├─ relay.rs          # Relay: a slow, narrow or cut network between two programs of a test
 │  ├─ journey.rs        # Journey runner: steps, AC tags, timeline
 │  ├─ artifacts.rs      # collection on failure
 │  ├─ procs.rs          # process registry, subreaper / job objects, leak check
@@ -267,7 +269,7 @@ fn e2e_04_crash_resume_safe_mode(j: &mut Journey) {
 - **Steps.** `j.step(name, acs, f)` records the step in `timeline.jsonl` with a monotonic timestamp. A failure names the step and its AC ids in `summary.md`.
 - **Platform columns.** A journey whose platform list includes the current OS must run there; otherwise it is not compiled for that OS (`cfg`). It never skips at runtime.
 - **WSL platforms.** A test that drives a real distro from the Windows side lives in the `e2e_wsl` binary (Windows only) and names exactly one platform: `wsl` (it runs under WSL1 and WSL2; CI's `e2e-wsl` runs it on WSL1) or `wsl2` (it needs WSL2; its name contains `_wsl2`, so `just e2e-wsl` leaves it out unless `--wsl2` asks for it, and only `just win-e2e-wsl2` runs it). A journey with steps of both kinds has one test of each; `just e2e-coverage` checks that a journey's tests together cover its §3.1 platforms.
-- **Capabilities.** A skip is not a pass. A test that needs what an environment may lack (`root`, `unprivileged`: permissions are enforced, `userns`: an unprivileged user namespace, `systemd-user`, `dbus`, `zsh`, `fish`, `pwsh`, `xvfb`, `weston`, `taskbar`, `pixels`, `wsl`, `node` or `bun`, `drvfs`, `unelevated`: a core without administrator rights, `pwsh-store`) ends with `return zookeepr_testkit::skip_without(cap, why)`. `ZOOKEEPR_TEST_CAPS` lists what the job or machine has: the skip of a listed capability fails the test, and so does any skip on GitHub Actions when no list is set. Without a list (a developer machine) the test passes and records `skipped(cap)`, which the `just` test recipes print after the run (`ci/skips.sh`). Every workflow step that runs tests declares a list, and every capability is declared by a job on the test's OS (`just ci-lint` rule `test-caps`), except `drvfs` (WSL2) and `pwsh-store`, which run only by hand. `just test-policy` rejects a bare `return` in a test (`silent-skip`). As in the UI rule, a test skipped on every gating job counts as `fail` for its ACs (§5.6).
+- **Capabilities.** A skip is not a pass. A test that needs what an environment may lack (`root`, `unprivileged`: permissions are enforced, `userns`: an unprivileged user namespace, `systemd-user`, `dbus`, `sshd`, `zsh`, `fish`, `pwsh`, `xvfb`, `weston`, `taskbar`, `pixels`, `wsl`, `node` or `bun`, `drvfs`, `unelevated`: a core without administrator rights, `pwsh-store`) ends with `return zookeepr_testkit::skip_without(cap, why)`. `ZOOKEEPR_TEST_CAPS` lists what the job or machine has: the skip of a listed capability fails the test, and so does any skip on GitHub Actions when no list is set. Without a list (a developer machine) the test passes and records `skipped(cap)`, which the `just` test recipes print after the run (`ci/skips.sh`). Every workflow step that runs tests declares a list, and every capability is declared by a job on the test's OS (`just ci-lint` rule `test-caps`), except `drvfs` (WSL2) and `pwsh-store`, which run only by hand. `just test-policy` rejects a bare `return` in a test (`silent-skip`). As in the UI rule, a test skipped on every gating job counts as `fail` for its ACs (§5.6).
 
 ### 2.8 `Clock` — injected time control
 
@@ -399,6 +401,25 @@ The catalogue of what must hold in every settled state of the real app (decision
 | I14–I26 | One daemon per environment and one app per home; tray-only attachments (I16, step via I5); daemon lifetime; CLI never starts a daemon; stored paths absolute; durable store; resume rules; seen rules; frozen input; `--focus`; discovery never boots; WSL durability | journeys (E2E-03/04/05/16/17/18/20–23; I5/I16 two environments and I24 `--focus`: E2E-30) |
 
 ---
+
+### 2.15 `Sshd` and `Relay` — a server over SSH
+
+`Sshd::start()` runs the system's own `sshd` as the test's user on 127.0.0.1, without a network, root or a service, and gives it a root of its own (`/tmp/zk/<8 hex>/`, removed with every process of it on drop). It needs the capability `sshd`: `Err(why)` ends the test with `return skip_without("sshd", &why)`. Where `openssh-server` is not installed, `ci/fetch-sshd.sh` unpacks the distro's package into `target/sshd/` without sudo.
+
+```rust
+let mut sshd = match Sshd::start() { Ok(s) => s, Err(why) => return skip_without("sshd", &why) };
+let relay = Relay::to(sshd.addr());
+sshd.via(relay.addr());                          // the client goes through the relay from now on
+let out = sshd.run("echo $HOME");                // or sshd.ssh(): the Command, for a bridge
+relay.cut();                                     // … heal(), close_all(), delay(…), rate(…)
+```
+
+- **The product's own `ssh`.** The app takes the first `ssh` on `PATH`: put `sshd.client_dir()` in front. That `ssh` is the system's with a config, a key and a `known_hosts` of the test's root, so no test reads or writes the user's `~/.ssh`. The destination is `sshd::HOST`.
+- **The login.** `HOME` is `sshd.home()`; `shell(…)` picks the login shell, `env(…)` adds variables, and a start file written into the home prints what a user's would. `sshd` itself starts `<shell> -c "<command>"`.
+- **What goes wrong at the sign-in.** `forget_host()` (unknown host), `change_host_key()`, `lock_key(passphrase)`, `refuse_key()`; `fingerprint()` is what `ssh` shows.
+- **What goes wrong later.** `kill_connections()` (a killed `sshd-session`), `power_off()` and `power_on()` (every process gone, then the same address again).
+- **`Relay`** (Linux and Windows) carries each way with a delay and at a rate. `cut()` stops everything, `cut_open()` only the connections open now. A cut loses nothing: what was sent meanwhile arrives after `heal()`, also from a side that has closed, as with the operating system's own late delivery.
+- **What it cannot show**: passwords and second factors (`sshd` without root cannot check them), a real logout and a real reboot (no logind). Those run on a real server (§5.3a).
 
 ## 3. Journey catalogue
 
