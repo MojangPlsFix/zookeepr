@@ -10,8 +10,8 @@
 //!   `Restart` and `Close tab` ([`on_exit`], AC-STATE-16).
 //! - Closing the window destroys it and its GPU resources and keeps the tray client connected to daemon events;
 //!   with no tray host it quits the app. Neither path stops a core ([`on_window_close`], AC-TRAY-01, AC-TRAY-04).
-//! - `Quit and stop all terminals` (palette `core.stop`, tray) confirms, then sends `core.stop` to every connected
-//!   core and exits once each answered ([`QuitStop`], AC-TRAY-03).
+//! - `Quit and stop all terminals` (palette `core.stop`, tray) says what ends ([`crate::vm::quit_stop`]), then sends
+//!   `core.stop` to every connected core and exits once each answered ([`QuitStop`], AC-TRAY-03).
 
 use std::collections::BTreeMap;
 
@@ -32,10 +32,6 @@ pub const ACTION_CLOSE_TAB: &str = "Close tab";
 pub const TITLE_RUNNING: &str = "Close a running program?";
 /// `copy.confirm_title_blocked`: an agent waiting for the user.
 pub const TITLE_BLOCKED: &str = "Close a blocked agent?";
-/// `copy.confirm_title_quit_stop`, `copy.confirm_body_quit_stop`, `copy.confirm_action_quit_stop`.
-pub const TITLE_QUIT_STOP: &str = "Quit and stop all terminals?";
-pub const BODY_QUIT_STOP: &str = "Every terminal in every environment stops and its program ends.";
-pub const ACTION_QUIT_STOP: &str = "Stop all terminals";
 /// `Cancel`, left of the action in every dialog.
 pub const CANCEL: &str = "Cancel";
 /// The restart action of an exited tab.
@@ -49,6 +45,8 @@ pub enum Action {
     CloseTab { id: String, force: bool },
     /// `core.stop` to every connected core, then exit ([`QuitStop`]).
     QuitAndStop,
+    /// The plain Quit: the app exits, every core keeps running.
+    Quit,
     /// `worktree.remove` (M2.U3, `vm/remove.rs`).
     RemoveWorktree(crate::vm::remove::RemoveWorktree),
     /// `project.remove {id}`: the project leaves the list; nothing on disk changes.
@@ -66,7 +64,8 @@ pub enum Action {
     },
 }
 
-/// A second destructive action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`).
+/// Another action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`, `Quit, keep them
+/// running` beside `Stop all terminals`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alternate {
     pub label: String,
@@ -116,7 +115,7 @@ impl Dialog {
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
-            Action::QuitAndStop | Action::Agents(_) | Action::UpdateFirst { .. } => Subject::App,
+            Action::QuitAndStop | Action::Quit | Action::Agents(_) | Action::UpdateFirst { .. } => Subject::App,
         }
     }
 }
@@ -241,19 +240,6 @@ pub fn close_refused(tab: &TabFacts<'_>) -> Dialog {
         ask_blocked(tab)
     } else {
         ask_working(tab)
-    }
-}
-
-/// The dialog of the palette action `core.stop` and the tray item `Quit and stop all terminals`.
-pub fn quit_stop_dialog() -> Dialog {
-    Dialog {
-        title: TITLE_QUIT_STOP.to_string(),
-        body: BODY_QUIT_STOP.to_string(),
-        confirm: ACTION_QUIT_STOP.to_string(),
-        action: Action::QuitAndStop,
-        alternate: None,
-        decline: None,
-        option: None,
     }
 }
 
@@ -499,7 +485,7 @@ pub enum TrayStep {
     /// Exit the app; no core is stopped.
     Exit,
     /// Confirm in the window first; `show_window` when none is open.
-    Confirm { show_window: bool, dialog: Dialog },
+    Confirm { show_window: bool },
 }
 
 pub fn on_tray(command: TrayCommand, window_open: bool) -> TrayStep {
@@ -508,7 +494,6 @@ pub fn on_tray(command: TrayCommand, window_open: bool) -> TrayStep {
         TrayCommand::Quit => TrayStep::Exit,
         TrayCommand::QuitAndStop => TrayStep::Confirm {
             show_window: !window_open,
-            dialog: quit_stop_dialog(),
         },
     }
 }

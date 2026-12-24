@@ -1,9 +1,10 @@
-//! Planned shutdowns (D10, PLAN §Autostart 5): `core.stop` (terminals `Stopped{user}`, no resume), and the
-//! resumable ones — `core.restart`, an accepted `restart_if_idle`, SIGTERM — which leave terminals `Lost` for the
-//! next daemon to resume; idle exit has no live terminal by definition.
+//! Planned shutdowns (D10, PLAN §Autostart 5): `core.stop` ends every program; its terminals are `Stopped{user}`, no
+//! resume, or `Lost` when the app's "Quit and stop all terminals" asks for them back. `core.restart`, an accepted
+//! `restart_if_idle` and SIGTERM end none, and what no holder keeps is `Lost` for the next daemon to resume; idle exit
+//! has no live terminal by definition.
 //!
 //! Every path drains in one order ([`drain`]): close admission (new requests get `busy`, nothing more is
-//! spawned), hand the terminals over to their PTY holders (resumable shutdowns only: the programs keep running),
+//! spawned), hand the terminals over to their PTY holders (not for `core.stop`: the programs keep running),
 //! commit the final record states, hang up the PTYs (`core.stop` ends the holders too), flush state, and only then
 //! write `clean_exit:true`. The final states are committed before the hang-up, so the exits the hang-up causes never
 //! overwrite them (the terminal layer ignores exits once admission is closed).
@@ -15,30 +16,30 @@ use zookeepr_proto::model::{TermState, TerminalRec};
 
 use super::dispatch::StopKind;
 
-/// The `stopped` reason of a user's `core.stop`.
+/// The `stopped` reason of a user's `core.stop` that resumes nothing.
 pub const STOPPED_BY_USER: &str = "user";
 
 /// The state a record takes when the daemon shuts down; `None` keeps it. A running record whose program a PTY
-/// holder keeps (`held`: the holder still answered the handover) stays running through every resumable shutdown:
+/// holder keeps (`held`: the holder still answered the handover) stays running through every shutdown but `core.stop`:
 /// the next core adopts it.
 pub fn final_state(kind: StopKind, state: &TermState, held: bool) -> Option<TermState> {
     let live = matches!(state, TermState::Running | TermState::Pending | TermState::Backoff);
     match kind {
         StopKind::Restart | StopKind::Signal | StopKind::Idle if held && *state == TermState::Running => None,
-        StopKind::Stop if live || *state == TermState::Lost => Some(TermState::Stopped {
+        StopKind::Stop { resume: false } if live || *state == TermState::Lost => Some(TermState::Stopped {
             reason: STOPPED_BY_USER.to_owned(),
         }),
-        StopKind::Restart | StopKind::Signal | StopKind::Idle if live => Some(TermState::Lost),
-        StopKind::Stop | StopKind::Restart | StopKind::Signal | StopKind::Idle => None,
+        _ if live => Some(TermState::Lost),
+        _ => None,
     }
 }
 
-/// The `CLOSE` reason attach streams get when the daemon hangs its terminals up: `killed` for the user's
-/// `core.stop`, `lost` for the resumable shutdowns (their terminals come back with the next daemon).
+/// The `CLOSE` reason attach streams get when the daemon hangs its terminals up: `killed` for a `core.stop` that
+/// resumes nothing, `lost` for every other shutdown (their terminals come back with the next daemon).
 pub fn hang_up_reason(kind: StopKind) -> CloseReason {
     match kind {
-        StopKind::Stop => CloseReason::Killed,
-        StopKind::Restart | StopKind::Signal | StopKind::Idle => CloseReason::Lost,
+        StopKind::Stop { resume: false } => CloseReason::Killed,
+        StopKind::Stop { resume: true } | StopKind::Restart | StopKind::Signal | StopKind::Idle => CloseReason::Lost,
     }
 }
 
@@ -76,7 +77,7 @@ pub trait Drain {
 /// Returns the failures.
 pub fn drain(io: &mut impl Drain, kind: StopKind) -> Vec<String> {
     io.close_admission();
-    if kind != StopKind::Stop {
+    if !matches!(kind, StopKind::Stop { .. }) {
         io.hand_over();
     }
     let mut errors = Vec::new();
@@ -132,7 +133,10 @@ mod tests {
 
     use super::*;
 
-    const KINDS: [StopKind; 4] = [StopKind::Stop, StopKind::Restart, StopKind::Signal, StopKind::Idle];
+    const STOP: StopKind = StopKind::Stop { resume: false };
+    /// "Quit and stop all terminals".
+    const STOP_RESUME: StopKind = StopKind::Stop { resume: true };
+    const KINDS: [StopKind; 5] = [STOP, STOP_RESUME, StopKind::Restart, StopKind::Signal, StopKind::Idle];
 
     #[test]
     fn a_signal_before_its_target_is_kept_and_delivered_once() {
@@ -165,51 +169,29 @@ mod tests {
     }
 
     #[test]
-    fn hang_up_closes_streams_killed_only_for_core_stop() {
-        assert_eq!(hang_up_reason(StopKind::Stop), CloseReason::Killed);
-        for kind in [StopKind::Restart, StopKind::Signal, StopKind::Idle] {
+    fn hang_up_closes_streams_killed_only_when_nothing_comes_back() {
+        assert_eq!(hang_up_reason(STOP), CloseReason::Killed);
+        for kind in [STOP_RESUME, StopKind::Restart, StopKind::Signal, StopKind::Idle] {
             assert_eq!(hang_up_reason(kind), CloseReason::Lost, "{kind:?}");
         }
     }
 
     #[test]
     fn final_states_per_shutdown() {
+        // AC-RESUME-39: what "Quit and stop all terminals" ends is lost, as after a reboot.
         let user = Some(stopped(STOPPED_BY_USER));
         let table = [
-            (
-                TermState::Running,
-                [
-                    user.clone(),
-                    Some(TermState::Lost),
-                    Some(TermState::Lost),
-                    Some(TermState::Lost),
-                ],
-            ),
-            (
-                TermState::Pending,
-                [
-                    user.clone(),
-                    Some(TermState::Lost),
-                    Some(TermState::Lost),
-                    Some(TermState::Lost),
-                ],
-            ),
-            (
-                TermState::Backoff,
-                [
-                    user.clone(),
-                    Some(TermState::Lost),
-                    Some(TermState::Lost),
-                    Some(TermState::Lost),
-                ],
-            ),
-            (TermState::Lost, [user, None, None, None]),
-            (TermState::Exited { code: Some(3) }, [None, None, None, None]),
-            (stopped("safe_mode"), [None, None, None, None]),
+            (TermState::Running, user.clone(), Some(TermState::Lost)),
+            (TermState::Pending, user.clone(), Some(TermState::Lost)),
+            (TermState::Backoff, user.clone(), Some(TermState::Lost)),
+            (TermState::Lost, user, None),
+            (TermState::Exited { code: Some(3) }, None, None),
+            (stopped("safe_mode"), None, None),
         ];
-        for (state, wants) in table {
-            for (kind, want) in KINDS.into_iter().zip(wants) {
-                assert_eq!(final_state(kind, &state, false), want, "{kind:?} {state:?}");
+        for (state, by_stop, by_others) in table {
+            assert_eq!(final_state(STOP, &state, false), by_stop, "{state:?}");
+            for kind in [STOP_RESUME, StopKind::Restart, StopKind::Signal, StopKind::Idle] {
+                assert_eq!(final_state(kind, &state, false), by_others, "{kind:?} {state:?}");
             }
         }
     }
@@ -217,8 +199,12 @@ mod tests {
     #[test]
     fn held_running_records_stay_running_unless_the_user_stops() {
         assert_eq!(
-            final_state(StopKind::Stop, &TermState::Running, true),
+            final_state(STOP, &TermState::Running, true),
             Some(stopped(STOPPED_BY_USER))
+        );
+        assert_eq!(
+            final_state(STOP_RESUME, &TermState::Running, true),
+            Some(TermState::Lost)
         );
         for kind in [StopKind::Restart, StopKind::Signal, StopKind::Idle] {
             assert_eq!(final_state(kind, &TermState::Running, true), None, "{kind:?}");
@@ -348,7 +334,7 @@ mod tests {
             let mut io = Fake::new();
             assert!(drain(&mut io, kind).is_empty());
             let mut want = vec!["close admission".to_owned()];
-            if kind != StopKind::Stop {
+            if !matches!(kind, StopKind::Stop { .. }) {
                 want.push("hand over pty-1,pty-2 (busy)".to_owned());
             }
             want.extend([
@@ -371,7 +357,7 @@ mod tests {
             let mut io = Fake::new();
             io.fail_commit = fail_commit;
             io.fail_flush = fail_flush;
-            assert_eq!(drain(&mut io, StopKind::Stop), want);
+            assert_eq!(drain(&mut io, STOP), want);
             assert_eq!(io.log.len(), 4, "{:?}", io.log);
             assert!(
                 io.log[2].starts_with("hang up"),

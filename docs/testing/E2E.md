@@ -423,7 +423,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-13 | Windows: bundled vs inbox ConPTY, job-object cleanup, breakaway from the app's job | APP BR D CLI FH | W | fast (a, c, e) / full | M2, M3 (agents) |
 | E2E-14 | `cat` of 100 MB in a visible tab without a UI stall | APP BR D | L, W, WSL | fast (10 MB) / full | M2 |
 | E2E-15 | Multi-environment attention ordering, badges, title count and cross-environment notifications | APP BR D FH | L (pseudo-WSL), WSL | fast (L) | M3 |
-| E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification after Quit, nothing resumed) |
+| E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification after Quit, what Quit and stop all ended resumed) |
 | E2E-17 | Isolation: a full product run touches nothing outside `<h>`; two homes side by side | APP BR D CLI FH GIT | L, W | fast (L) | M2, M4 (usage part) |
 | E2E-18 | Two environments and the mouse under the app invariants: environment round trip with live input, toast clicks after a switch, every dialog button and the row menu by mouse, a dialog across a session switch, Add project by relative and `~` path, no tab without a project | APP BR D CLI FH GIT | L, W | fast | M3 |
 | E2E-32 | Resume and CLI spawns through the app: keys typed while disconnected never arrive, the resumed tab repaints and takes keys, the agent resumes `--resume <id>`; CLI spawns in the same worktree, another worktree and the other environment never steal focus | APP BR D CLI FH GIT | L, W | fast | M3 |
@@ -768,12 +768,12 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   1. **Tray menu.** `window close`, then the tray menu is Open zookeepr, Settings, Quit (terminals keep running) and Quit and stop all terminals (1) (AC-TRAY-02).
   2. **Second launch.** It sends `app.activate` through the native core; the first app shows its window, and the second exits 0 (AC-CORE-38, AC-TRAY-25).
   3. **Quit.** `tray quit`: the app exits 0 within 2 s and every bridge exits, while each daemon keeps its pid and terminals (AC-CORE-42, AC-TRAY-03). A later blocked status raises no notification (AC-TRAY-21).
-  4. **Quit and stop all.** Relaunch, then `tray quit_and_stop`: each core gets `core.stop`, terminals become `Stopped{user}`, and the daemons exit (AC-CORE-43, AC-CLI-18). The next start resumes nothing (AC-RESUME-07).
+  4. **Quit and stop all.** Relaunch, then `tray quit_and_stop`: the dialog counts the agent and the shell (AC-MODAL-40); each core gets `core.stop {resume:true}`, terminals become `Lost`, and the daemons exit (AC-CORE-43). The next app start resumes the agent with its session, and the shell, in their tabs (AC-RESUME-39).
   5. **No tray host.** Without the watcher, `window close` quits the app and the cores keep running (AC-CORE-44, AC-TRAY-04).
   6. **Idle exit.** Only exited terminals remain (AC-CORE-14), plus a keeper-role and a reporter-role connection (AC-CORE-12), plus a CLI killed mid-request (AC-CORE-15). Advance 60 s virtual: the daemon exits 0 with `clean_exit:true` and the idle-exit log line (AC-CORE-16).
-  7. **`core stop` shapes.** With 2 live terminals, `zookeepr core stop` returns `{stopped:true, terminals:2}` (AC-CORE-17).
+  7. **`core stop` shapes.** `zookeepr core stop` returns `{stopped:true, terminals:N}` (AC-CORE-17, AC-CLI-18), and the next start resumes nothing (AC-RESUME-07).
   8. **App crash.** `kill -9` of the app frees `app.lock` (AC-CORE-39).
-- **ACs:** AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-RESUME-07, AC-CLI-18.
+- **ACs:** AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-MODAL-40, AC-RESUME-07, AC-RESUME-39, AC-CLI-18.
 
 #### E2E-17 · Isolation of a full product run
 
@@ -796,11 +796,11 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Steps:**
   1. **Round trip** (`e2e_18_env_round_trip_keeps_the_tab_live`). Both environments in the rail (AC-RAIL-03). Add the project by mouse, click its worktree, open a shell and run `echo zk$((6*7))`. Click the distro: its own tree; a shell there. Click native: the same tab, its output still there, and a new command prints (AC-RAIL-14, AC-TERM-08, AC-PROTO-25). The same back in the distro.
   2. **Toast after a switch** (`e2e_18_toast_after_env_switch_lands_live`). `zookeepr notify` from a native shell with the window unfocused, switch to the distro, click the toast: native, that tab, live input (AC-NOTIF-09, AC-NOTIF-13). Then the reverse direction.
-  3. **Every dialog by mouse** (`e2e_18_every_dialog_button_by_mouse`). A working fake agent's tab `×`: Cancel, then Close tab (AC-TABS-13, AC-TABS-20, AC-MODAL-27, AC-MODAL-28). Remove a worktree: Cancel, Remove from list, Delete with the branch checkbox (AC-MODAL-38). A dirty worktree: Discard uncommitted changes? Cancel, then Discard and delete. The project row's `⋯` menu: click Remove project…, Cancel (AC-TREE-12). Remove project: Cancel, Remove project. Quit and stop all terminals: Cancel, then Stop all terminals quits (AC-TRAY-03).
+  3. **Every dialog by mouse** (`e2e_18_every_dialog_button_by_mouse`). A working fake agent's tab `×`: Cancel, then Close tab (AC-TABS-13, AC-TABS-20, AC-MODAL-27, AC-MODAL-28). Remove a worktree: Cancel, Remove from list, Delete with the branch checkbox (AC-MODAL-38). A dirty worktree: Discard uncommitted changes? Cancel, then Discard and delete. The project row's `⋯` menu: click Remove project…, Cancel (AC-TREE-12). Remove project: Cancel, Remove project. Quit and stop all terminals: Cancel; Quit, keep them running leaves the core as it is; then Stop all terminals quits (AC-TRAY-03, AC-MODAL-40).
   4. **Dialog across a session switch** (`e2e_18_dialog_then_session_switch`). A working agent's close dialog in native, then a toast click into the distro: the dialog is gone and nothing was closed in either environment. A close dialog, then a click on the rail through its scrim: the dialog cancels and the environment stays (AC-MODAL-29). A close dialog whose tab closes under it: the dialog goes.
   5. **Add project paths** (`e2e_18_add_project_relative_and_home`). `code/app` resolves against the environment's home; `~/` completes the home's folders and `~/code/lib` is added; both stored absolute (AC-STATE-02, AC-STATE-24).
   6. **No tab without a project** (`e2e_18_no_tab_without_a_project`). With no project, the new-tab chords and `+` open no tab and the core has no terminal (AC-STATE-01, AC-STATE-05, AC-TABS-25). A project's tab closes when the project is removed.
-- **ACs:** AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TRAY-03.
+- **ACs:** AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-MODAL-40, AC-TRAY-03.
 
 #### E2E-30 · Two environments across focus requests, a stopped distro, the window's lifecycle and a core restart
 
@@ -1301,8 +1301,8 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 553 |
-| … exercised by at least one E2E journey (§7.2) | 232 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 554 |
+| … exercised by at least one E2E journey (§7.2) | 233 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
 | … in neither, assigned below (§7.3) | 253 |
 
@@ -1327,9 +1327,9 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-13 | AC-CORE-30, AC-CORE-31, AC-CORE-32, AC-CORE-33, AC-CORE-34, AC-PTY-01, AC-PTY-02, AC-PTY-20, AC-PTY-21, AC-PTY-22, AC-PTY-23, AC-PTY-24, AC-PTY-25, AC-PTY-29, AC-PTY-30, AC-WSL-10, AC-WSL-11, AC-AGENT-36, AC-AGENT-37, AC-AGENT-38, AC-AGENT-39, AC-RESUME-24, AC-STATE-17, AC-STATE-18, AC-UPG-01, AC-UPG-02, AC-PROTO-35, AC-SHELL-04 |
 | E2E-14 | AC-PROTO-05, AC-PROTO-17, AC-PROTO-21, AC-PROTO-22, AC-VT-22, AC-VT-27, AC-PERF-09, AC-BUD-12 |
 | E2E-15 | AC-PANEL-20, AC-PANEL-21, AC-PANEL-22, AC-PANEL-25, AC-RAIL-07, AC-NOTIF-10, AC-NOTIF-13, AC-TRAY-23, AC-STAT-14, AC-AGENT-19 |
-| E2E-16 | AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-RESUME-07, AC-CLI-18 |
+| E2E-16 | AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-MODAL-40, AC-RESUME-07, AC-RESUME-39, AC-CLI-18 |
 | E2E-17 | AC-ENV-03, AC-ENV-11, AC-ENV-12, AC-ENV-13, AC-ENV-16, AC-ENV-19, AC-ENV-20, AC-PKG-19, AC-WSL-55, AC-AGENT-16 |
-| E2E-18 | AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TRAY-03 |
+| E2E-18 | AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-MODAL-40, AC-TRAY-03 |
 | E2E-32 | AC-PERSIST-13, AC-RESUME-01, AC-STATE-08, AC-STATE-10, AC-KEY-11 |
 
 | E2E-31 | AC-TABS-13, AC-TABS-20, AC-TABS-21, AC-MODAL-01, AC-MODAL-09, AC-MODAL-12, AC-MODAL-26, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TREE-12, AC-TRAY-01, AC-STATE-08, AC-TERM-08, AC-PAL-11, AC-PAL-14, AC-PAL-15, AC-PAL-18, AC-PAL-24 |

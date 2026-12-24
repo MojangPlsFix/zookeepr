@@ -9,8 +9,8 @@ use gpui::{AppContext as _, Context, Task, Window};
 use super::batch::Changes;
 use super::session::Focus;
 use super::{
-    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
-    RootView, TabsEvent, Update, ViewInput, view_for,
+    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, Update,
+    ViewInput, view_for,
 };
 use crate::ui::press::released;
 use crate::ui::terminal_view::yield_now;
@@ -56,11 +56,6 @@ impl RootView {
     /// Whether a window shows the root.
     pub fn has_window(&self) -> bool {
         self.window.is_some()
-    }
-
-    /// Where a running "Quit and stop all terminals" stands; `None` when none runs.
-    pub fn quit_progress(&self) -> Option<QuitProgress> {
-        self.session.as_ref()?.quit.as_ref().map(QuitStop::progress)
     }
 
     /// Binds the root to `window`: focus, bounds, and the window-scoped subscriptions of the panel, strip and

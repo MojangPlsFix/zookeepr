@@ -9,9 +9,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use zookeepr_testkit::script::{base64, registration};
-use zookeepr_testkit::{Instance, PATIENCE, wait_for};
+use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
 const U: &str = "0b4c5c1e-1111-4222-8333-444455556666";
 
@@ -210,6 +210,40 @@ fn a_reported_program_comes_back_and_forged_reports_change_nothing() {
     answers(&inst, &forged);
     assert_eq!(launches(&inst, &forged).len(), 1, "no forgery was resumed");
     assert!(running(&inst, &typed));
+}
+
+#[test]
+fn a_reported_program_comes_back_after_quit_and_stop_all() {
+    // AC-RESUME-39: the end the stop itself causes does not take the record away.
+    let inst = Instance::builder().fake_harnesses(&["pi"]).build();
+    let dir = inst.path("src/w");
+    let pi = inst.path("fakebin/pi").to_string_lossy().into_owned();
+    inst.fake().plan(
+        "[default]\nscript = \"hold.zkfake\"\n\
+         [[launch]]\nharness = \"pi\"\nargv = []\nscript = \"typed.zkfake\"\ntimes = 1\n",
+    );
+    inst.fake().script("hold.zkfake", "print resumed\nwait ctl\n");
+    inst.fake()
+        .script("typed.zkfake", &format!("emit 7577 {U}\nprint reported\nwait ctl\n"));
+    let cwd = dir.to_string_lossy().into_owned();
+    inst.fake().script(
+        "7577.fixture",
+        &fixture(&[&pi, "--session", "{uuid}"], &cwd, "{pid}", "{time}", "{mac}"),
+    );
+    let mut daemon = inst.start_daemon_direct();
+    inst.add_folder(&dir);
+    let t = new_shell(&inst, &cwd);
+    ok(&inst, &["terminal", "send", &t, &pi]);
+    shown(&inst, &t, "reported");
+
+    let stopped = TestApp::connect(&inst).ok("core.stop", json!({"resume": true}));
+    assert_eq!(stopped["stopped"], true);
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+    let resumed = wait_for("the reported program back", PATIENCE, || {
+        launches(&inst, &t).get(1).cloned()
+    });
+    assert_eq!(zookeepr_testkit::fake_harness::launch_argv(&resumed), ["--session", U]);
 }
 
 #[test]

@@ -561,8 +561,7 @@ impl Server {
         &self.shared.terminals
     }
 
-    /// Hangs up every terminal for a shutdown of `kind`; their attach streams close (`killed` for `core.stop`,
-    /// else `lost`).
+    /// Hangs up every terminal for a shutdown of `kind`; their attach streams close ([`hang_up_reason`]).
     pub fn hang_up(&self, kind: StopKind) {
         self.shared.terminals.hang_up(&hang_up_reason(kind));
     }
@@ -847,7 +846,7 @@ mod tests {
         )
         .expect("start");
         server.shared.request_stop(StopKind::Restart);
-        server.shared.request_stop(StopKind::Stop);
+        server.shared.request_stop(StopKind::Stop { resume: false });
         assert_eq!(server.wait_stop(), StopKind::Restart);
         server.shutdown();
     }

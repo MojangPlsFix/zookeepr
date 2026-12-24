@@ -190,8 +190,20 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn no_process_identity_on_windows() {
-        assert_eq!(sys_pid_start(std::process::id()), None);
+    fn a_process_that_runs_has_a_start_time_and_one_that_ended_has_none() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "set /p _="])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let start = sys_pid_start(pid).unwrap();
+        assert_eq!((start.0, sys_pid_start(pid)), (pid, Some(start)));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // `child` still holds its handle, so the pid is not another process's yet.
+        assert_eq!(sys_pid_start(pid), None);
     }
 
     /// OSC 7577 owner validation reads these facts: this test process is alive as this user below a live parent,

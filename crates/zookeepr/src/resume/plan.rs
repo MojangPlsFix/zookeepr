@@ -185,7 +185,7 @@ pub trait World {
     fn is_file(&self, path: &str) -> bool;
     /// `path` is a project worktree (a terminal whose worktree is gone belongs to nothing).
     fn is_worktree(&self, path: &str) -> bool;
-    /// The process `pid` started at `start` still runs (Unix duplicate guard; always `false` elsewhere).
+    /// The process `pid` started at `start` still runs (the duplicate guard).
     fn alive(&self, pid_start: (u32, u64)) -> bool;
     fn home(&self) -> &str;
     /// The OSC 7577 record `rec`'s program reported, if one resumes.

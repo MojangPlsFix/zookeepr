@@ -1,4 +1,4 @@
-//! The stable management envelope (D11, PLAN §Handshake): `core.status`, `core.stop {}` and
+//! The stable management envelope (D11, PLAN §Handshake): `core.status`, `core.stop {resume}` and
 //! `core.restart {if_idle}`. Every daemon accepts them whatever its `proto`, even after `refused`, so a client of
 //! any version can stop or restart a mismatched core. Their shapes are frozen: only fields are ever added
 //! (fixtures under `tests/fixtures/envelope/proto1/`).
@@ -67,9 +67,17 @@ pub struct CoreStatus {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoreStatusParams {}
 
-/// `core.stop {}` params: terminals become `Stopped{user}` (no auto-resume) and the daemon exits.
+/// The `features` entry (`welcome`, `refused`) of a daemon that knows [`CoreStopParams::resume`].
+pub const CORE_STOP_RESUME: &str = "core.stop.resume";
+
+/// `core.stop` params: the terminals' programs end and the daemon exits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CoreStopParams {}
+pub struct CoreStopParams {
+    /// The terminals become `Lost`, so the next daemon resumes them, instead of `Stopped{user}`. A daemon that does
+    /// not name [`CORE_STOP_RESUME`] ignores it.
+    #[serde(default)]
+    pub resume: bool,
+}
 
 /// `core.stop` result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

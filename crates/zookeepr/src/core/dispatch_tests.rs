@@ -438,7 +438,10 @@ fn mismatched_proto_is_refused_but_management_still_answers() {
         assert_eq!(e.code, ErrorCode::ProtoMismatch);
         assert_eq!(e.hint.as_deref(), Some(PROTO_MISMATCH_HINT));
     }
-    assert_eq!(stop(&h.request(5, "core.stop", json!({})), 5).1, StopKind::Stop);
+    assert_eq!(
+        stop(&h.request(5, "core.stop", json!({})), 5).1,
+        StopKind::Stop { resume: false }
+    );
     assert_eq!(
         stop(&h.request(6, "core.restart", json!({"if_idle":false})), 6).1,
         StopKind::Restart
@@ -751,8 +754,11 @@ fn core_stop_reports_stopped_terminals() {
     let mut h = Harness::new();
     h.hello(PROTO, "cli");
     h.live.live_terminals = 2;
-    let (v, kind) = stop(&h.request(1, "core.stop", json!({})), 1);
-    assert_eq!((v, kind), (json!({"stopped":true,"terminals":2}), StopKind::Stop));
+    for (params, resume) in [(json!({}), false), (json!({"resume":true}), true)] {
+        let (v, kind) = stop(&h.request(1, "core.stop", params), 1);
+        assert_eq!(v, json!({"stopped":true,"terminals":2}));
+        assert_eq!(kind, StopKind::Stop { resume });
+    }
     assert_eq!(err(&h.request(2, "core.stop", json!(5)), 2).code, ErrorCode::BadRequest);
 }
 

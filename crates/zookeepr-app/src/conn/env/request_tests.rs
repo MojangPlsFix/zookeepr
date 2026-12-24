@@ -375,3 +375,22 @@ fn an_exited_tab_is_closed_once_a_close_can_be_sent() {
     c.seed(Vec::new(), Vec::new(), tabs);
     assert_eq!(closed(&mut c), [json!("t_1")]);
 }
+
+/// AC-MODAL-40: the stop always asks for the terminals back; that they come back is told only by a core that knows the
+/// wish, while `[resume]` is on.
+#[test]
+fn a_stop_brings_back_only_what_its_core_says_and_the_settings_allow() {
+    let (mut c, rx, _) = live();
+    assert!(!c.resumes_stopped(), "an older core");
+    let features = &mut c.welcome.as_mut().expect("a welcome").features;
+    features.push("core.stop.resume".into());
+    assert!(c.resumes_stopped());
+    c.settings.as_mut().expect("settings").resume.enabled = false;
+    assert!(!c.resumes_stopped());
+    // The core keeps its last ones, which the app does not know.
+    c.settings = None;
+    assert!(c.resumes_stopped());
+    assert!(c.stop_core());
+    let request = last_request(&rx);
+    assert_eq!((request.m.as_str(), request.p), ("core.stop", json!({"resume": true})));
+}

@@ -483,7 +483,7 @@ impl Drain for RealDrain<'_> {
 
     fn hang_up(&mut self) {
         self.server.hang_up(self.kind);
-        if self.kind == StopKind::Stop {
+        if matches!(self.kind, StopKind::Stop { .. }) {
             self.holders.shutdown();
         }
     }
@@ -584,6 +584,7 @@ fn serve() -> i32 {
     info.features
         .push(zookeepr_proto::terminal::TERMINAL_PUT_FILE.to_owned());
     info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
+    info.features.push(zookeepr_proto::mgmt::CORE_STOP_RESUME.to_owned());
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
     info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());

@@ -93,6 +93,7 @@ impl RootView {
                 Action::CloseTab { id, .. } => ("close_tab", Some(id.as_str()), Some(Kind::Terminal)),
                 Action::Paste { terminal, .. } => ("paste", Some(terminal.as_str()), Some(Kind::Terminal)),
                 Action::QuitAndStop => ("quit_and_stop", None, None),
+                Action::Quit => ("quit", None, None),
                 Action::Agents(_) => ("agents", None, None),
                 Action::UpdateFirst { .. } => ("update_first", None, None),
                 Action::RemoveWorktree(r) => ("remove_worktree", Some(r.id.as_str()), Some(Kind::Worktree)),

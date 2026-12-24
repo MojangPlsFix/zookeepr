@@ -105,8 +105,11 @@ pub fn sys_process_cwd(pid: u32) -> Option<String> {
         .filter(|cwd| !cwd.is_empty())
 }
 
-/// No process identity for the duplicate guard: it never holds a resume back here, where a terminal's programs end with
-/// its kill-on-close job.
-pub fn sys_pid_start(_pid: u32) -> Option<(u32, u64)> {
-    None
+/// `pid` and its start time while it runs, for the duplicate guard: a holder that lives on gives a program it was told to
+/// end `KILL_GRACE` before its job ends it.
+pub fn sys_pid_start(pid: u32) -> Option<(u32, u64)> {
+    match sys_process(pid) {
+        Proc::Alive { identity, .. } => Some((identity.pid, identity.start)),
+        Proc::Gone | Proc::Unknown => None,
+    }
 }

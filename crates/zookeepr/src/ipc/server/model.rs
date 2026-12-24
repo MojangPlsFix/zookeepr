@@ -36,10 +36,11 @@ impl Shared {
     }
 
     /// The reply to an accepted stop. `core.stop` is answered only once every terminal is `stopped` on disk, so a
-    /// core killed right after the answer cannot bring one back (AC-PERSIST-14); admission closes first, so the
+    /// core killed right after the answer cannot bring one back (AC-PERSIST-14), or `lost`, so the next one resumes it
+    /// (AC-RESUME-39); admission closes first, so the
     /// set stays whole and no exit overwrites it. A failed write answers with its error; the core stops anyway.
     pub(crate) fn before_stop(&self, kind: StopKind, response: Response) -> Response {
-        if kind != StopKind::Stop {
+        if !matches!(kind, StopKind::Stop { .. }) {
             return response;
         }
         self.close_admission();
