@@ -4,7 +4,7 @@
 
 <p align="center"><b>Agents run wild. You hold the keys.</b></p>
 
-<p align="center">A terminal multiplexer for coding agents.<br>Claude Code, Codex, omp and Pi in real terminals, grouped by project and git worktree, with a status for every agent.<br>Windows with WSL, and Linux.</p>
+<p align="center">A terminal multiplexer for coding agents.<br>Claude Code, Codex, omp and Pi in real terminals, grouped by project and git worktree, with a status for every agent.<br>Windows with WSL, and Linux. Your Linux servers over SSH.</p>
 
 <p align="center">
   <a href="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml"><img src="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -35,7 +35,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 <table>
 <tr><td width="52%">
 
-**Windows and WSL, side by side.** Windows itself and every WSL distro sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL: the first connection copies zookeepr's small Linux core in.
+**Windows and WSL, side by side.** Windows itself and every WSL distro sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL: the first connection copies zookeepr's small Linux core in. [Linux servers](#linux-servers-over-ssh) join them over SSH.
 
 </td><td><img src="docs/assets/env-wsl.png" width="200" alt="WSL Ubuntu selected in the rail"> <img src="docs/assets/env-windows.png" width="200" alt="Windows selected in the rail"></td></tr>
 <tr><td>
@@ -60,7 +60,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 </td><td><img src="docs/assets/palette-crop.png" width="400" alt="The command palette"></td></tr>
 <tr><td colspan="2">
 
-**Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (on the WSL side for a WSL tab) and pastes the path, which Claude Code, Codex, omp and Pi attach. Dropped files paste as paths, quoted for the shell or agent in front.
+**Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (inside WSL for a WSL tab, on the server for a server's) and pastes the path, which Claude Code, Codex, omp and Pi attach. Dropped files paste as paths, quoted for the shell or agent in front.
 
 **Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50).
 
@@ -91,7 +91,7 @@ status reports. Other programs still run in terminals.
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
 - The Linux app needs a Vulkan driver and `libxkbcommon-x11`, also on Wayland.
 - Screen contents are not saved: a resumed agent redraws its own history.
-- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
+- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, a chat view, diff review. Deferred past v1: saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
 
 At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
@@ -172,10 +172,44 @@ An environment is a place where terminals run, each with its own core process:
 
 - **Native**: Windows itself on Windows, the machine you are on in Linux. Windows tabs run `pwsh` (PowerShell 7) if it is installed, otherwise Windows PowerShell.
 - **WSL distros** (Windows only): every distro you have, as `wsl:<name>`, in the rail on the left. `docker-desktop*` is never listed; hide others with `hidden = ["wsl:Name"]` under `[environments]`.
+- **Linux servers** you reach with SSH: see [below](#linux-servers-over-ssh).
+
+Drag an environment's icon in the rail to move it, or press `Alt+↑` / `Alt+↓` while the icon has the focus. The palette has `Move environment up` and `down`.
 
 Selecting a WSL distro that is not running asks before starting it; zookeepr never boots a distro by itself except at login, when it starts the distros that had live agents. The first connection copies zookeepr's Linux core into the distro (`~/.local/share/zookeepr`), and checks it on every start. Nothing needs installing inside WSL. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
 
 A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds.
+
+### Linux servers over SSH
+
+A server works like a WSL distro: it has its own projects, terminals, agents and usage, and its programs run there, not on your PC.
+
+**Add one.** Click `+` below the environments and type `user@server`. Add `:2222` for another port, or type a name from your `~/.ssh/config`. **Settings › Environments** lists your servers, with `Connect`, `Disconnect`, `Edit` and `Remove`.
+
+**Signing in.** zookeepr uses the SSH program of your PC, with your keys and settings. The first time it shows the server's fingerprint, and you decide whether it is the right one. If SSH needs a password, a passphrase or a code, a window asks for it. zookeepr never stores the answer and only asks after you click. With a key that needs no question it connects by itself, at its start and after a lost connection.
+
+**What it puts there.** One program of about 11 MB, in `~/.local/share/zookeepr`, and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
+
+**What keeps running:**
+
+| What happens | Programs on the server |
+|---|---|
+| You close zookeepr or switch off the PC | keep running |
+| The connection drops | keep running; zookeepr connects again and shows them as they are now. What you type meanwhile is not sent |
+| You log out of the server | keep running, unless the server ends them ([see below](#when-terminals-will-not-survive-persistence-degraded)) |
+| The server restarts | end; agents and shells come back once zookeepr is connected again, not before |
+
+**Files.** Paste a picture or drop files into a terminal there: zookeepr sends them and types their path. Each file may have up to 8 MiB, at most 32 files and 64 MiB at once, and no folders. They are deleted when you close the terminal.
+
+**Limits:**
+
+- The server must run Linux on x86_64. Your PC needs OpenSSH 8.5 or newer; if it is missing or too old, zookeepr says so.
+- Your SSH agent and ports are not forwarded, even if your SSH settings ask for it. `git push` on the server needs a key or login of its own there. A link to `localhost` in a server's terminal does not open.
+- "Open in Explorer" and your own pictures as project icons are not offered for a server.
+
+**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself. Uninstalling zookeepr from your PC changes nothing on your servers.
+
+What a server can and cannot do to your PC: [Security](docs/security.md#servers-over-ssh).
 
 ## Keyboard
 
@@ -270,6 +304,7 @@ After a reboot, zookeepr starts at login (tray only) and resumes your agents wit
 
 - **A WSL distro without a keeper.** WSL stops a distro when its last window closes. The core keeps it running with a hidden helper process started through Windows interop. If interop is turned off (`[interop] enabled=false` in `/etc/wsl.conf`) or the helper is not connected, the banner says terminals in that distro will not survive closing WSL windows. Turn interop on, or keep a WSL window open.
 - **A core started inside a job that kills its children.** When whatever started zookeepr (an editor, a terminal, a CI runner) ends the processes it started, it ends the core too. The banner says "Closing the program that started zookeepr interrupts your terminals. They resume on the next start." Start the app from the Start menu or launcher instead.
+- **A server that ends your programs when you log out.** Most servers do not. If yours does, the banner says "Programs on *name* end when you disconnect." Click **Keep them running** to change that for your user on the server. If only an administrator may do it, zookeepr shows the command to run there once.
 - **Windows ConPTY fallback.** If `conpty\conpty.dll` or `conpty\x64\OpenConsole.exe` is missing next to the app, Windows terminals run on the system's older console. They work, but agent status is unreliable and the tooltip says `Status degraded (inbox ConPTY)`. Reinstall to restore them.
 
 ## Agents
