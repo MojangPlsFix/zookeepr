@@ -599,6 +599,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// AC-SSH-22, AC-SSH-29: what the system's own `ssh -G` prints is read, on Windows too.
+    #[test]
+    fn the_systems_ssh_tells_what_it_makes_of_a_config() {
+        let program = ssh_program();
+        let Ok(version) = version(&program) else {
+            return eprintln!("no ssh here");
+        };
+        let dir = std::env::temp_dir().join(format!("zk-ssh-gü-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config");
+        let ssh = Ssh {
+            options: vec!["-F".into(), file.clone().into()],
+            destination: Destination::new("dev@box").unwrap(),
+            asking: false,
+            bundle: PathBuf::new(),
+            root: String::new(),
+            isolated: false,
+        };
+        let read = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            Config::of(&ssh, &program, version).read()
+        };
+        let Local::Reads(config) =
+            read("Host box\n  HostName Build.Example\n  Port 2222\n  StrictHostKeyChecking yes\n")
+        else {
+            panic!("a config in order")
+        };
+        assert!(crate::vm::ssh_local::only_known_hosts(&config));
+        let forget = crate::vm::ssh_local::forget_known_key(&config);
+        assert_eq!(forget.as_deref(), Some("ssh-keygen -R \"[build.example]:2222\""));
+        let fault = read("NoSuchOption x\n");
+        assert!(
+            matches!(&fault, Local::Fault(why) if why.contains("Bad configuration option")),
+            "{fault:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn ids_are_words_that_differ() {
         let (a, b) = (random_id(), random_id());

@@ -199,7 +199,7 @@ fn programs_are_kept_after_a_logout_by_a_click() {
                 }
             }
             let (_, text, actions) = app.banner().expect("a banner");
-            assert!(text.contains("sudo loginctl enable-linger dev"), "{text}");
+            assert!(text.contains("sudo loginctl enable-linger \"$USER\""), "{text}");
             assert_eq!(actions, ["Copy command", "Try again"]);
             app.picture("logout-refused");
             app.d.click("term.banner.action:Copy command");
@@ -207,7 +207,7 @@ fn programs_are_kept_after_a_logout_by_a_click() {
                 .d
                 .cx
                 .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-            assert_eq!(copied.as_deref(), Some("sudo loginctl enable-linger dev"));
+            assert_eq!(copied.as_deref(), Some("sudo loginctl enable-linger \"$USER\""));
         },
     );
 }

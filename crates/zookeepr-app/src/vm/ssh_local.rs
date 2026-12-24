@@ -106,6 +106,7 @@ mod tests {
             &["host box", "port 22"][..],
             &["hostname a;b", "port 22"],
             &["hostname -oProxyCommand=x", "port 22"],
+            &["hostname -f", "port 22"],
             &["hostname build", "port 22", "proxyjump gate"],
             &["hostname build", "port 22", "proxycommand nc %h %p"],
         ] {
