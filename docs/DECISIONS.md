@@ -1624,9 +1624,9 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
     and with no flags but those that `agent/harness/claude.rs` lists as opening an empty session. A missing file alone proves
     nothing: it may have been deleted or be kept elsewhere.
     - Everything else stands in the way as before, with the same row text: no session id (Codex, until it has told one), an
-      agent that works or asks, and every agent typed into a shell, because the flags it was typed with are not known (Claude
-      Code replaces its own command line). A spawned agent whose file cannot be looked at still comes back with its id, and omp
-      and Pi with theirs, which they open or create.
+      agent that works or asks, and every agent typed into a shell: zookeepr does not record the words it was started with,
+      and a typed one without its session comes back as a shell (user, 2026-12-21). A spawned agent whose file cannot be
+      looked at still comes back with its id, and omp and Pi with theirs, which they open or create.
     - One that gets its first message between the click and its end is a used one: the update waits for it, also in the moment
       in which it works and its session is not written yet, and it comes back with that session. Nothing notes that it
       starts empty: its record keeps the old id, and the file is looked for again when it starts, by whichever core does.

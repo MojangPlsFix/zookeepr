@@ -117,7 +117,8 @@ fn only_an_agent_nobody_can_have_written_to_starts_empty() {
         Some(Back::Session),
         "zookeepr cannot tell: with its id, as ever"
     );
-    let changes: [(&str, fn(&mut TerminalRec)); 8] = [
+    type Change = fn(&mut TerminalRec);
+    let changes: [(&str, Change); 8] = [
         ("it works", |rec| rec.status.word = Some(Word::Working)),
         ("it asks", |rec| rec.status.word = Some(Word::Blocked)),
         ("it worked", |rec| rec.status.last_reason = Some(Reason::Interrupted)),
