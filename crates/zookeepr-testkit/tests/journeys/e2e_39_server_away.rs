@@ -196,7 +196,9 @@ zk_journey! {
         j.step("Quit and stop all terminals ends them on the server too", &["AC-SSH-56"], || {
             app.tray("quit_and_stop");
             dialog(&mut app, &copy("confirm_title_quit_stop"));
-            app.click_shown("dialog.btn:action");
+            // The app may be gone before it could be asked anything more.
+            let clicked = app.try_request(json!({"cmd": "click", "ui_id": "dialog.btn:action"}), PATIENCE);
+            assert!(clicked.is_ok(), "{clicked:?}");
             app.wait_exit(PATIENCE).must("the app quits");
             eventually("nothing runs on the server", PATIENCE, || running_from(&home.join(".zookeepr-home")).is_empty());
         });
