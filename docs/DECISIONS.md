@@ -1531,12 +1531,15 @@ the pointer becomes the hand only with Ctrl. Where the address must be told, the
 Hovering costs no redraw within one link or over plain text and does not flicker under heavy output. There is no hint while
 text is selected or a button is down. A program that has the mouse still gets its moves.
 
-- **The hint and the address are the same with Ctrl and without** (agent, 2026-12-24), so pressing Ctrl changes the pointer and
-  nothing else, and the address was told before the hand that opens it appears.
+- **The hint and the address are the same with Ctrl and without** (agent, 2026-12-24), so pressing Ctrl over a shown hint
+  changes the pointer and nothing else, and the address was told before the hand that opens it appears.
+- **Ctrl alone opens no hint** (agent, 2026-12-24, review): where none shows, Ctrl underlines the link and brings the hand,
+  as before. Ctrl+C with the pointer parked on an address would put a tooltip over the prompt each time. Only a pointer
+  that moves onto a link shows the hint; a link that has to tell its address tells it however it was found.
 - **Output alone shows no hint** (agent, 2026-12-24). Without Ctrl a link appears when the pointer moves onto it, and stays
   while each frame shows the same link in the same place. When output puts something else under a resting pointer, the
   hint goes and waits for the next move: a log full of addresses that runs by would flash at every frame otherwise. With
-  Ctrl held the link under the pointer follows the output, as before.
+  Ctrl held the link under the pointer follows the output, as before, without a hint.
 - **What ends the hint** (agent, 2026-12-24): any press, the click that opens included until its release; typing, as it ends every
   hover in the app; the pointer leaving the terminal or the window; something opening over the terminal.
 - **The tooltip stands above a link near the bottom of the window** (agent, 2026-12-24): moved up into the window it would cover

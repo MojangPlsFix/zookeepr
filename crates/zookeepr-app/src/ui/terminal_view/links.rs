@@ -1,5 +1,5 @@
-//! The terminal view's links (AC-TERM-14 to 16): the link under the pointer is underlined and its tooltip says how to open
-//! it, and its address when its text does not. With Ctrl held a click asks the host to open it. What a link is and when it
+//! The terminal view's links (AC-TERM-14 to 16): the link under the pointer is underlined, and a tooltip says how to open
+//! one the pointer moved onto, and the address of one whose text does not. With Ctrl held a click asks the host to open it. What a link is and when it
 //! opens is decided in `vm/links.rs`.
 //!
 //! Without Ctrl only a pointer that moves finds a link; output keeps the one found or ends it. So output running by under
@@ -39,6 +39,9 @@ pub(super) struct Pointer {
     over: bool,
     /// The window said that it had the pointer.
     in_window: bool,
+    /// A move brought it to the link, or to where the next frame finds one: its tooltip says how to open it. A link
+    /// that Ctrl or output alone put under it opens none, unless it has to tell its address.
+    hint: bool,
     /// The link under it as the last frame showed it. Held frames keep it as it is.
     link: Option<Placed>,
     /// Its tooltip, made for the first frame after the one that found the link.
@@ -56,10 +59,18 @@ impl TerminalView {
         if self.drag.is_some() || !self.held.is_empty() {
             return;
         }
+        let at = window.mouse_position();
+        // Not on a link and none awaited: what this key finds was not hovered.
+        if self.link_on(at).is_none()
+            && let Some(p) = &mut self.pointer
+            && !p.moved
+        {
+            p.hint = false;
+        }
         match &self.pointer {
             Some(p) if !ctrl && !p.over => self.leave_link(cx),
             None if !ctrl => {}
-            _ => self.point(window.mouse_position(), ctrl, cx),
+            _ => self.point(at, ctrl, cx),
         }
     }
 
@@ -73,6 +84,10 @@ impl TerminalView {
         if let Some(pointer) = &mut self.pointer {
             pointer.over = true;
             pointer.in_window = window.is_window_hovered();
+            // A move within a link that Ctrl found asks for its hint.
+            if !std::mem::replace(&mut pointer.hint, true) && pointer.link.is_some() {
+                cx.notify();
+            }
         }
     }
 
@@ -87,6 +102,7 @@ impl TerminalView {
             blank: None,
             over: false,
             in_window: false,
+            hint: false,
             link: None,
             tip: None,
         });
@@ -260,14 +276,15 @@ impl TerminalView {
     }
 
     /// The link's tooltip, right below it, or above it near the bottom of the window: how to open it, and its address when it
-    /// does not show it. None while the button is down on the link.
+    /// does not show it. None while the button is down on the link, and none for a link that shows its address unless the
+    /// pointer moved onto it.
     pub(super) fn link_tip(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.link_press.is_some() {
             return None;
         }
         let cell = self.cells?.grid.cell;
         let pointer = self.pointer.as_mut()?;
-        let link = pointer.link.as_ref()?;
+        let link = pointer.link.as_ref().filter(|l| pointer.hint || l.tell)?;
         let (first, last) = (link.spans.first()?, link.spans.last()?);
         let tip = pointer
             .tip
@@ -303,11 +320,13 @@ impl TerminalView {
     ) {
         let Some(pointer) = &mut self.pointer else { return };
         let at = pointer.at;
+        let mut moved = false;
         let link = if held {
             self.link_on(at).cloned().map(|l| l.under(self.covered_rows()))
         } else {
             pointer.blank = None;
-            let any = std::mem::take(&mut pointer.moved) || pointer.ctrl;
+            moved = std::mem::take(&mut pointer.moved);
+            let any = moved || pointer.ctrl;
             if any {
                 self.find_link(at)
             } else {
@@ -318,6 +337,11 @@ impl TerminalView {
         };
         let Some(pointer) = &mut self.pointer else { return };
         if pointer.link != link {
+            // Output put another link, or the same one elsewhere, under a pointer that did not move.
+            let same = |old: &Placed| link.as_ref().is_some_and(|l| l.url == old.url && l.spans == old.spans);
+            if !moved && !pointer.link.as_ref().is_some_and(same) {
+                pointer.hint = false;
+            }
             pointer.link = link;
             pointer.tip = None;
             cx.defer_in(window, |_, _, cx| cx.notify());

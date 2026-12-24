@@ -163,7 +163,10 @@ fn ac_term_14_the_underline_follows_the_screen() {
             t.driver.capture();
             t.update(|v, cx| v.scroll_step(zookeepr_app::vm::scroll_step::ScrollStep::Top, cx));
             underlined(&mut t, (0, 19), 0, true);
-            // Moving along one link asks for no frame.
+            // Moving along one link asks for no frame, but for the first move on one that the output brought: it shows
+            // the hint.
+            hover(&mut t, (4, 0), CTRL);
+            t.driver.capture();
             let before = t.notifies[0].get();
             for col in [5, 6, 7] {
                 hover(&mut t, (col, 0), CTRL);
@@ -230,10 +233,11 @@ fn ac_term_14_hovering_costs_no_frame_and_never_flickers() {
             hover(&mut t, (5, 0), PLAIN);
             underlined(&mut t, (0, 18), 0, true);
             assert!(tells(&mut t, HINT));
-            // Ctrl asks for the link under it, so that one follows the output.
+            // Ctrl asks for the link under it, so that one follows the output, with no hint for what nothing hovered.
             hold(&mut t, CTRL);
             t.feed("https://d.example/0\r\nhttps://d.example/1\r\nhttps://d.example/2\r\n");
-            assert!(tells(&mut t, HINT));
+            underlined(&mut t, (0, 19), 0, true);
+            assert!(!tells(&mut t, HINT));
         },
     );
 }
@@ -673,6 +677,97 @@ fn ac_term_15_an_address_partly_out_of_view_is_told() {
             t.feed(&"\r\n".repeat(usize::from(rows) - height));
             hover(&mut t, (4, 0), CTRL);
             assert!(tells(&mut t, "https://evil.example/"));
+        },
+    );
+}
+
+/// AC-TERM-14: Ctrl pressed for a key, as in Ctrl+C, over an address with no hint: the link and no tooltip.
+#[test]
+fn ac_term_14_ctrl_alone_opens_no_tooltip() {
+    case(
+        "ac_term_14_ctrl_alone_opens_no_tooltip",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.focus_host();
+            let none = |t: &mut Term, url: &str, how: &str| {
+                underlined(t, (0, 19), 0, false);
+                hold(t, CTRL);
+                underlined(t, (0, 19), 0, true);
+                assert!(!tells(t, HINT), "{how}");
+                assert_eq!(ctrl_click(t, (4, 0), 1), [url]);
+                hold(t, PLAIN);
+            };
+            // Output put the address under the resting pointer.
+            hover(&mut t, (4, 0), PLAIN);
+            t.feed("https://a.example/1");
+            none(&mut t, "https://a.example/1", "output");
+            // Typing ended the hint.
+            hover(&mut t, (30, 0), PLAIN);
+            hover(&mut t, (4, 0), PLAIN);
+            t.driver.keys("x");
+            none(&mut t, "https://a.example/1", "typed");
+            // Output changed the link whose hint was shown, with Ctrl held.
+            hover(&mut t, (5, 0), PLAIN);
+            assert!(tells(&mut t, HINT));
+            hold(&mut t, CTRL);
+            t.feed("\rhttps://b.example/2");
+            underlined(&mut t, (0, 19), 0, true);
+            assert!(!tells(&mut t, HINT), "another link");
+            // Moving on it shows the hint after all.
+            hover(&mut t, (6, 0), CTRL);
+            assert!(tells(&mut t, HINT));
+        },
+    );
+}
+
+/// AC-TERM-15: a link that has to tell its address does so also when Ctrl alone found it.
+#[test]
+fn ac_term_15_ctrl_alone_still_tells_the_address() {
+    case(
+        "ac_term_15_ctrl_alone_still_tells_the_address",
+        Some("AC-TERM-15"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.focus_host();
+            hover(&mut t, (4, 0), PLAIN);
+            t.feed("\x1b]8;;https://evil.example/login\x1b\\https://good.example\x1b]8;;\x1b\\");
+            hold(&mut t, CTRL);
+            assert!(tells(&mut t, "https://evil.example/login"));
+            assert!(tells(&mut t, HINT));
+        },
+    );
+}
+
+/// AC-TERM-14: a hint that hovering showed stays while Ctrl goes down, and a pointer moved onto a link shows it with
+/// Ctrl and without.
+#[test]
+fn ac_term_14_a_move_shows_the_hint_and_ctrl_keeps_it() {
+    case(
+        "ac_term_14_a_move_shows_the_hint_and_ctrl_keeps_it",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.focus_host();
+            t.feed("https://a.example/1");
+            hover(&mut t, (4, 0), PLAIN);
+            assert!(tells(&mut t, HINT));
+            hold(&mut t, CTRL);
+            assert!(tells(&mut t, HINT), "Ctrl down");
+            hold(&mut t, PLAIN);
+            assert!(tells(&mut t, HINT), "Ctrl up");
+            for modifiers in [PLAIN, CTRL] {
+                hover(&mut t, (30, 0), modifiers);
+                assert!(!tells(&mut t, HINT));
+                hover(&mut t, (4, 0), modifiers);
+                assert!(tells(&mut t, HINT), "moved on, {modifiers:?}");
+            }
         },
     );
 }
