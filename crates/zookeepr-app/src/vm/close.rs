@@ -47,6 +47,9 @@ pub enum Action {
     QuitAndStop,
     /// The plain Quit: the app exits, every core keeps running.
     Quit,
+    /// The app stays although a core did not stop ([`crate::vm::quit_stop::unstopped`]): the stopped ones are connected
+    /// again.
+    StayOpen,
     /// `worktree.remove` (M2.U3, `vm/remove.rs`).
     RemoveWorktree(crate::vm::remove::RemoveWorktree),
     /// `project.remove {id}`: the project leaves the list; nothing on disk changes.
@@ -90,7 +93,7 @@ pub struct Dialog {
     pub alternate: Option<Box<Alternate>>,
     /// A question rather than a destructive confirmation: its left button says this in place of `Cancel` and runs it, as
     /// Escape and the scrim do, its confirm button is not red, and the focus starts on the alternate action, or without one
-    /// on this.
+    /// on this; where it asks whether to quit, on that.
     pub decline: Option<Box<Alternate>>,
     /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
     pub option: Option<String>,
@@ -127,6 +130,7 @@ impl Dialog {
             Action::RemoveProject { id, .. } => Subject::Project(id),
             Action::QuitAndStop
             | Action::Quit
+            | Action::StayOpen
             | Action::Agents(_)
             | Action::UpdateFirst { .. }
             | Action::RemoveServer { .. } => Subject::App,
@@ -342,10 +346,10 @@ impl DialogState {
     /// The state of `dialog`: three buttons when it has an alternate action.
     pub fn of(dialog: &Dialog) -> Self {
         DialogState {
-            focus: if dialog.decline.is_some() && dialog.alternate.is_some() {
-                Button::Alternate
-            } else {
-                Button::Cancel
+            focus: match &dialog.decline {
+                Some(_) if dialog.alternate.is_some() => Button::Alternate,
+                Some(_) if dialog.action == Action::Quit => Button::Confirm,
+                _ => Button::Cancel,
             },
             alternate: dialog.alternate.is_some(),
             option: dialog.option.is_some(),
@@ -521,13 +525,12 @@ pub enum StopResult {
     Unreachable,
     /// The core refused or errored; its terminals may still run.
     Failed(String),
+    /// A server said nothing for a while, or its connection ended first: what runs there goes on.
+    Silent,
 }
 
 /// Why an environment did not stop when its `core.stop` could not be sent.
 pub const NOT_SENT: &str = "no connection to its core, so no stop was sent";
-
-/// Why a server did not stop when nothing came back for a while.
-pub const NO_ANSWER: &str = "it does not answer";
 
 /// Where a quit-and-stop stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -536,8 +539,9 @@ pub enum QuitProgress {
     Waiting,
     /// Every core is stopped or gone: exit the app.
     Exit,
-    /// Every core answered and these environments (with the reason) did not stop: stay open and say so.
-    Failed(Vec<(String, String)>),
+    /// No answer is waited for any more, and these environments did not stop (with the reason, or `None`: a server that
+    /// does not answer): the user says whether the app stays.
+    Failed(Vec<(String, Option<String>)>),
 }
 
 /// `core.stop` to every connected core, then exit (D12). Stopped distros have no core and are never started to
@@ -545,6 +549,7 @@ pub enum QuitProgress {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuitStop {
     answers: BTreeMap<String, Option<StopResult>>,
+    asked: bool,
 }
 
 impl QuitStop {
@@ -560,7 +565,13 @@ impl QuitStop {
                     (e.id.clone(), unsent)
                 })
                 .collect(),
+            asked: false,
         }
+    }
+
+    /// Whether the user was asked about what did not stop; from now on he was.
+    pub fn ask(&mut self) -> bool {
+        std::mem::replace(&mut self.asked, true)
     }
 
     /// Records an answer; an environment that is not a target is ignored.
@@ -581,11 +592,12 @@ impl QuitStop {
         if self.answers.values().any(Option::is_none) {
             return QuitProgress::Waiting;
         }
-        let failed: Vec<(String, String)> = self
+        let failed: Vec<(String, Option<String>)> = self
             .answers
             .iter()
             .filter_map(|(env, answer)| match answer {
-                Some(StopResult::Failed(why)) => Some((env.clone(), why.clone())),
+                Some(StopResult::Failed(why)) => Some((env.clone(), Some(why.clone()))),
+                Some(StopResult::Silent) => Some((env.clone(), None)),
                 _ => None,
             })
             .collect();

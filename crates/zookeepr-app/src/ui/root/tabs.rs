@@ -12,7 +12,7 @@ use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, Subject, TabClose, TabFacts, close_refused, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
 };
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
@@ -340,7 +340,12 @@ impl RootView {
             }
             Action::QuitAndStop => self.quit_and_stop(cx),
             // As the tray's Quit.
-            Action::Quit => cx.emit(RootEvent::Quit),
+            Action::Quit => {
+                // What did not stop is left alone, and nothing that did is started again.
+                s.quit = Some(QuitStop::start(&[], |_| true));
+                cx.emit(RootEvent::Quit);
+            }
+            Action::StayOpen => self.stay_open(cx),
             Action::Paste { terminal, text } => {
                 if let Some(view) = s.mirrors.view(&terminal) {
                     view.update(cx, |v, cx| v.paste_confirmed(text, cx));

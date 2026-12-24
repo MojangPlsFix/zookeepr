@@ -334,7 +334,7 @@ fn quit_stop_reports_failures_only_after_everyone_answered() {
     );
     assert_eq!(
         q.record("wsl:Ubuntu", StopResult::Stopped),
-        QuitProgress::Failed(vec![("native".into(), "busy".into())])
+        QuitProgress::Failed(vec![("native".into(), Some("busy".into()))])
     );
     // No connected core: nothing to wait for.
     assert_eq!(
@@ -351,7 +351,7 @@ fn quit_stop_never_waits_for_a_request_that_was_not_sent() {
         env("native", EnvState::Connected),
         env("wsl:Ubuntu", EnvState::Connected),
     ];
-    let unsent = |env: &str| (env.to_owned(), NOT_SENT.to_owned());
+    let unsent = |env: &str| (env.to_owned(), Some(NOT_SENT.to_owned()));
     let mut q = QuitStop::start(&envs, |env| env == "native");
     assert_eq!(q.progress(), QuitProgress::Waiting, "native was asked");
     assert_eq!(
@@ -400,7 +400,7 @@ fn a_dialog_is_moot_once_its_subject_is_gone() {
     let with = |action| Dialog { action, ..tab.clone() };
     assert_eq!(with(Action::RemoveWorktree(remove)).subject(), Subject::Worktree("w_1"));
     assert_eq!(with(Action::HideWorktree(hide)).subject(), Subject::Worktree("w_2"));
-    for action in [Action::QuitAndStop, Action::Quit] {
+    for action in [Action::QuitAndStop, Action::Quit, Action::StayOpen] {
         assert_eq!(with(action).subject(), Subject::App);
     }
 

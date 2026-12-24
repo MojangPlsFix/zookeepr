@@ -228,6 +228,7 @@ impl Host {
             Action::RemoveProject { .. }
             | Action::RemoveServer { .. }
             | Action::Quit
+            | Action::StayOpen
             | Action::Paste { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => {}

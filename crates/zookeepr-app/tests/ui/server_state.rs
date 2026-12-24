@@ -212,7 +212,30 @@ fn programs_are_kept_after_a_logout_by_a_click() {
     );
 }
 
-/// AC-SSH-56: a server that answers no more does not hold up "Quit and stop all terminals"; the app stays and names it.
+/// Two servers that are connected, and this computer, which is not.
+fn silent_servers() -> App {
+    let mut app = App::start(&format!("{SERVER}[servers.web]\ndestination = \"dev@web\"\n"));
+    app.welcome(1, 1000);
+    app.welcome(2, 1000);
+    app
+}
+
+/// "Quit and stop all terminals", confirmed; then `stopped` answer by ending as a core that stops does, and the other
+/// servers nothing for as long as the app waits.
+fn stop_all(app: &mut App) {
+    assert!(app.run("core.stop"));
+    app.d.click("dialog.btn:action");
+    app.d.advance(Duration::from_secs(4));
+    assert!(app.read(|root, cx| root.quit_progress() == Some(QuitProgress::Waiting) && root.dialog(cx).is_none()));
+    app.d.advance(Duration::from_secs(2));
+}
+
+fn tries(app: &mut App, id: &str) -> bool {
+    app.read(|root, _| root.bridge_pids().iter().any(|(env, _)| env == id))
+}
+
+/// AC-SSH-56: servers that answer no more do not hold up "Quit and stop all terminals"; the app names them and asks, with
+/// the focus on Quit, which ends it and starts nothing again.
 #[test]
 fn a_silent_server_does_not_hold_up_the_stop() {
     case(
@@ -221,16 +244,56 @@ fn a_silent_server_does_not_hold_up_the_stop() {
         "s-server-state",
         "interact",
         || {
-            let mut app = App::start(SERVER);
-            app.welcome(1, 1000);
-            assert!(app.run("core.stop"));
-            app.d.click("dialog.btn:action");
-            app.d.advance(Duration::from_secs(4));
-            assert!(app.read(|root, _| root.quit_progress() == Some(QuitProgress::Waiting) && root.notice().is_none()));
-            app.d.advance(Duration::from_secs(2));
-            let told = app.read(|root, _| root.notice().map(|notice| notice.text.clone()));
-            assert_eq!(told.as_deref(), Some("Could not stop Build box: it does not answer"));
-            assert_eq!(app.read(|root, _| root.quit_progress()), None);
+            let mut app = silent_servers();
+            stop_all(&mut app);
+            let (title, body) = app.read(|root, cx| {
+                let dialog = root.dialog(cx).expect("the question");
+                (dialog.title.clone(), dialog.body.clone())
+            });
+            assert_eq!(title, "Quit zookeepr?");
+            assert_eq!(body, "Build box and web do not answer. What runs there goes on.");
+            app.picture("unstopped");
+            // Their connections end while the user reads.
+            app.fail(1, End::Lost);
+            app.fail(2, End::Lost);
+            app.d.advance(Duration::from_secs(60));
+            assert!(app.read(|root, cx| root.dialog(cx).is_some()), "asked until he answers");
+            assert!(!tries(&mut app, "ssh:build") && !tries(&mut app, "ssh:web"));
+            app.d.keys("enter");
+            app.d.advance(Duration::from_secs(60));
+            assert_eq!(app.read(|root, _| root.quit_progress()), Some(QuitProgress::Exit));
+            assert!(!tries(&mut app, "ssh:build"), "nothing is started again");
+        },
+    );
+}
+
+/// AC-SSH-56: the app that stays, by the button or by closing the question, connects again what stopped.
+#[test]
+fn an_app_that_stays_after_a_stop_connects_again() {
+    case(
+        "an_app_that_stays_after_a_stop_connects_again",
+        None,
+        "s-server-state",
+        "interact",
+        || {
+            for close in ["cancel", "escape"] {
+                let mut app = silent_servers();
+                stop_all(&mut app);
+                app.fail(1, End::Lost);
+                assert!(!tries(&mut app, "ssh:build"));
+                match close {
+                    "cancel" => app.d.click("dialog.btn:cancel"),
+                    key => app.d.keys(key),
+                };
+                app.d.advance(Duration::from_secs(1));
+                assert!(app.read(|root, cx| root.dialog(cx).is_none()), "{close}");
+                assert_eq!(app.read(|root, _| root.quit_progress()), None);
+                assert!(tries(&mut app, "ssh:build"), "{close}: connected again");
+                // The other one is lost now, as at any other time.
+                app.fail(2, End::Lost);
+                app.d.advance(Duration::from_secs(1));
+                assert!(tries(&mut app, "ssh:web"), "{close}");
+            }
         },
     );
 }

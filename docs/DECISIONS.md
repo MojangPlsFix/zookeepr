@@ -2060,7 +2060,13 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
     on Linux (release build, one server away, no window focus): at most 70 ms of CPU in 2 min for the app and its `ssh` while it
     is tried every 30 s, then 10 to 30 ms for each attempt, and not one wake-up between two of them.
   - *Nothing waits for a server*: not the start, not the questions about setting up agents or updating them, and not
-    "Quit and stop all terminals", where one that does not answer within 5 s keeps the app open and is named.
+    "Quit and stop all terminals", which waits 5 s for its answer.
+  - *What did not stop is a question* (user, 2026-12-24): "*name* does not answer. What runs there goes on.", with `Quit`
+    (focused) and `Keep zookeepr open`. Until the answer nothing that stopped is started again, since a core that starts
+    resumes the agents the user has just stopped. `Quit` ends the app; keeping it open, also by closing the question or the
+    window, connects everything again as after any loss. An environment of this computer that fails to stop is named with its
+    reason in the same question. (Agent:) a server whose connection ends before it answers counts as silent, not as
+    stopped; without a window one opens for the question; a late answer that leaves nothing running quits the app.
   - *A server that is away is not counted* in the tray and the closing dialog, which says that what runs there goes on.
   - *The offer after a logout warning* is one banner with "Keep them running". Where only an administrator may change it, it shows
     the command, "Copy command" and "Try again", as the same request finishes the job.
