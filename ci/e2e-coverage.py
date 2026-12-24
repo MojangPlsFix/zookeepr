@@ -18,6 +18,8 @@ Rules (each violation prints `e2e-coverage: <rule>: <message>`):
                together they cover every platform of the row
   pointers     every `Test:` pointer of docs/acceptance/*.md and docs/ui/ACCEPTANCE.md names a file, function, CI
                step or heading that exists, or is listed as unproven in ci/test-pointer-allow.txt (ci/test_pointers.py)
+  waiting      a criterion whose Test is `Slice <letter>` has no test yet (docs/acceptance/servers.md): printed as
+               pending, not failed
   journey-acs  a journey's tests tag only ACs of its §7.2 row; once its last milestone is due, their union equals
                the row. Until then the ACs still missing are printed as pending, not failed.
 A journey's §3.1 milestone is due when earlier than the one in progress or, in it, once every ROADMAP task of that
@@ -41,6 +43,7 @@ import test_pointers  # noqa: E402
 
 CORE_COLUMNS = {"stmt": 1, "verify": 2, "test": 3, "ms": 5}
 UI_COLUMNS = {"stmt": 1, "verify": 3, "ms": 5}
+WAITING = re.compile(r"Slices? [A-Z]\b")
 TRACED = re.compile(r"\b(e2e|integration|windows|wsl)\b", re.I)
 PLATFORM = {"L": "linux", "W": "windows", "WSL": "wsl", "WSL2": "wsl2"}
 WSL_PLATFORMS = {"wsl", "wsl2"}
@@ -134,6 +137,9 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str], 
     known = core | ui
     pointer_problems, *unproven = test_pointers.check(root, known)
     problems += pointer_problems
+    waiting = [ac for ac, c in core.items() if WAITING.match(c.get("test", "")) and not withdrawn(c)]
+    if waiting:
+        pending.append(f"{len(waiting)} criteria wait for their test: {', '.join(waiting)}")
     for ac in sorted(cited72 | cited73):
         if ac not in known:
             problems.append(f"known-ids: §7 cites {ac}, which no acceptance file defines")
@@ -240,6 +246,7 @@ def report(problems: list[str], pending: list[str], unproven: list[int], current
     return 0
 
 
+SLICED = ("| AC-CORE-03 | unit only | unit | `t` |", "| AC-CORE-03 | unit only | unit | Slice B, H |")
 FIXTURE = {
     "justfile": "a-recipe:\n    true\n",
     ".github/workflows/w.yml": "jobs:\n  job:\n    steps:\n      - name: a step\n        run: x\n",
@@ -315,9 +322,12 @@ def selftest() -> int:
             failures.append(f"E2E-03's WSL test was not pending before {WSL_TASK} (got {pending})")
         if expect is None and current is None and not any(p.startswith("E2E-04: 1 AC") for p in pending):
             failures.append(f"E2E-04's M3 part was not pending (got {pending})")
+        if (SLICED in edits.values()) != any(p.startswith("1 criteria wait for their test: AC-CORE-03") for p in pending):
+            failures.append(f"a criterion without a test yet is pending, and only that one (got {pending})")
 
     e2e = "docs/testing/E2E.md"
     run({}, None)
+    run({"docs/acceptance/a.md": SLICED}, None)
     run({e2e: ("| E2E-03 | AC-CORE-01, AC-TRAY-01 |", "| E2E-03 | AC-CORE-01, AC-TRAY-01, AC-CORE-09 |")},
         "known-ids: §7 cites AC-CORE-09")
     run({e2e: ("| E2E-20 | AC-PTY-01 |", "| E2E-20 | AC-PTY-01, AC-CORE-04 |")}, "known-ids: §7 cites AC-CORE-04")
