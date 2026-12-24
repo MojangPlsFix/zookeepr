@@ -112,7 +112,7 @@ fn a_folder_or_a_large_file_sends_nothing_and_says_why() {
     sparse.set_len((8 << 20) + 1).expect("sparse");
     for (paths, want) in [
         (
-            vec![small.clone(), folder.clone()],
+            vec![small, folder],
             "Could not send 2 files to Build box: photos is a folder, and only files can be sent",
         ),
         (
