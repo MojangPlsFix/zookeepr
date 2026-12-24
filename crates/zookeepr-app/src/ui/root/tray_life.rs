@@ -135,6 +135,10 @@ impl RootView {
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.cancel();
+        // With the window its question about a stop closes, so the app stays.
+        if self.asks_unstopped(cx) {
+            self.stay_open(cx);
+        }
         self.dialog = None;
         self.take_settings(cx);
         self.skills = None;

@@ -94,6 +94,7 @@ impl RootView {
                 Action::Paste { terminal, .. } => ("paste", Some(terminal.as_str()), Some(Kind::Terminal)),
                 Action::QuitAndStop => ("quit_and_stop", None, None),
                 Action::Quit => ("quit", None, None),
+                Action::StayOpen => ("stay_open", None, None),
                 Action::RemoveServer { .. } => ("remove_server", None, None),
                 Action::Agents(_) => ("agents", None, None),
                 Action::UpdateFirst { .. } => ("update_first", None, None),

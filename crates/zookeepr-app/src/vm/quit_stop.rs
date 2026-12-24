@@ -3,6 +3,8 @@
 //! plain Quit beside it. Without a running terminal nothing is lost, so there is no question.
 //!
 //! An agent counts as coming back only when that is so: its core resumes what the stop ended, and it knows the session.
+//!
+//! What did not stop is said in a second question ([`unstopped`]): nothing starts again before the user chose to stay.
 
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 
@@ -44,6 +46,15 @@ const AWAY: Forms = [
     "{name} is not connected: what runs there goes on.",
     "{name} are not connected: what runs there goes on.",
 ];
+/// `copy.confirm_title_unstopped`, `copy.confirm_unstopped_silent`, `_failed`, `copy.confirm_action_quit` and `_stay`.
+const TITLE_UNSTOPPED: &str = "Quit zookeepr?";
+const SILENT: Forms = [
+    "{name} does not answer. What runs there goes on.",
+    "{name} do not answer. What runs there goes on.",
+];
+const FAILED: &str = "Could not stop {failed}.";
+const QUIT: &str = "Quit";
+const STAY: &str = "Keep zookeepr open";
 /// `copy.confirm_quit_stop_unknown` and `copy.confirm_quit_stop_nothing`.
 const UNKNOWN: &str = "Every terminal in every environment stops and its program ends.";
 const NOTHING: &str = "No terminal is running.";
@@ -148,13 +159,14 @@ impl Stake {
     }
 }
 
-fn away(names: &[String]) -> Option<String> {
+/// `forms` about the servers `names`.
+fn about(forms: Forms, names: &[String]) -> Option<String> {
     let (last, rest) = names.split_last()?;
     let all = match rest {
         [] => last.clone(),
         rest => format!("{} and {last}", rest.join(", ")),
     };
-    Some(AWAY[usize::from(!rest.is_empty())].replace("{name}", &all))
+    Some(forms[usize::from(!rest.is_empty())].replace("{name}", &all))
 }
 
 fn form(forms: Forms, n: usize) -> String {
@@ -165,7 +177,7 @@ fn form(forms: Forms, n: usize) -> String {
 pub fn dialog(stake: &Stake) -> Dialog {
     Dialog {
         title: TITLE.to_owned(),
-        body: match away(&stake.away) {
+        body: match about(AWAY, &stake.away) {
             Some(away) => format!("{} {away}", stake.body()),
             None => stake.body(),
         },
@@ -176,6 +188,32 @@ pub fn dialog(stake: &Stake) -> Dialog {
             action: Action::Quit,
         })),
         decline: None,
+        option: None,
+    }
+}
+
+/// The dialog after a stop that these environments, by name, did not follow: each with the reason, or `None` for a server
+/// that does not answer. Everything else has stopped, so Quit is what the user wanted.
+pub fn unstopped(failed: &[(String, Option<String>)]) -> Dialog {
+    let told = failed.iter().filter_map(|(name, why)| {
+        let why = why.as_deref()?;
+        Some(format!("{name}: {}", why.trim_end_matches('.')))
+    });
+    let told = told.collect::<Vec<_>>().join("; ");
+    let silent = failed.iter().filter(|(_, why)| why.is_none());
+    let silent: Vec<String> = silent.map(|(name, _)| name.clone()).collect();
+    let told = (!told.is_empty()).then(|| FAILED.replace("{failed}", &told));
+    let body: Vec<String> = told.into_iter().chain(about(SILENT, &silent)).collect();
+    Dialog {
+        title: TITLE_UNSTOPPED.to_owned(),
+        body: body.join(" "),
+        confirm: QUIT.to_owned(),
+        action: Action::Quit,
+        alternate: None,
+        decline: Some(Box::new(Alternate {
+            label: STAY.to_owned(),
+            action: Action::StayOpen,
+        })),
         option: None,
     }
 }
@@ -357,6 +395,31 @@ mod tests {
         assert!(said(&[]).ends_with("lost."));
     }
 
+    /// AC-SSH-56.
+    #[test]
+    fn what_did_not_stop_is_named_and_quit_is_a_key_away() {
+        let said = |failed: &[(&str, Option<&str>)]| {
+            let named = failed
+                .iter()
+                .map(|&(name, why)| (name.to_owned(), why.map(str::to_owned)));
+            unstopped(&named.collect::<Vec<_>>()).body
+        };
+        assert_eq!(said(&[("cut", None)]), "cut does not answer. What runs there goes on.");
+        assert_eq!(
+            said(&[("a", None), ("b", None), ("c", None)]),
+            "a, b and c do not answer. What runs there goes on."
+        );
+        assert_eq!(
+            said(&[("native", Some("busy.")), ("cut", None), ("wsl:A", Some("gone"))]),
+            "Could not stop native: busy; wsl:A: gone. cut does not answer. What runs there goes on."
+        );
+        let dialog = unstopped(&[("cut".to_owned(), None)]);
+        assert_eq!(DialogState::of(&dialog).focus(), Button::Confirm);
+        assert_eq!(dialog.action_for(Resolution::Confirmed, false), Some(Action::Quit));
+        assert_eq!(dialog.action_for(Resolution::Cancelled, false), Some(Action::StayOpen));
+        assert_eq!(dialog.subject(), Subject::App);
+    }
+
     #[test]
     fn copy_matches_the_spec() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
@@ -369,27 +432,32 @@ mod tests {
             ("confirm_action_quit_stop", STOP),
             ("confirm_quit_stop_unknown", UNKNOWN),
             ("confirm_quit_stop_nothing", NOTHING),
+            ("confirm_title_unstopped", TITLE_UNSTOPPED),
+            ("confirm_unstopped_failed", FAILED),
+            ("confirm_action_quit", QUIT),
+            ("confirm_action_stay", STAY),
         ] {
             assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
         }
         for (key, ours) in [
-            ("agents", AGENTS),
-            ("working", WORKING),
-            ("others", OTHERS),
-            ("terminals", TERMINALS),
-            ("return", RETURN),
-            ("return_some", RETURN_SOME),
-            ("return_none", RETURN_NONE),
-            ("rest", [REST, REST_ALL]),
-            ("away", AWAY),
+            ("quit_stop_agents", AGENTS),
+            ("quit_stop_working", WORKING),
+            ("quit_stop_others", OTHERS),
+            ("quit_stop_terminals", TERMINALS),
+            ("quit_stop_return", RETURN),
+            ("quit_stop_return_some", RETURN_SOME),
+            ("quit_stop_return_none", RETURN_NONE),
+            ("quit_stop_rest", [REST, REST_ALL]),
+            ("quit_stop_away", AWAY),
+            ("unstopped_silent", SILENT),
         ] {
-            let theirs: Vec<&str> = copy[&format!("confirm_quit_stop_{key}")]
+            let theirs: Vec<&str> = copy[&format!("confirm_{key}")]
                 .as_array()
                 .expect("a list")
                 .iter()
                 .filter_map(toml::Value::as_str)
                 .collect();
-            assert_eq!(theirs, ours, "copy.confirm_quit_stop_{key}");
+            assert_eq!(theirs, ours, "copy.confirm_{key}");
         }
     }
 }

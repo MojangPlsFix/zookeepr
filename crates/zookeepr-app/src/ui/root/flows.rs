@@ -180,6 +180,7 @@ impl RootView {
             Action::CloseTab { .. }
             | Action::QuitAndStop
             | Action::Quit
+            | Action::StayOpen
             | Action::Paste { .. }
             | Action::RemoveServer { .. }
             | Action::Agents(_)
