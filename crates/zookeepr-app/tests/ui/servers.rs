@@ -242,10 +242,7 @@ fn a_server_is_added_with_one_field() {
             assert!(error && text.starts_with("web-2 does not answer."), "{text}");
             assert_eq!(app.rail()[1], row("ssh:web-2", EnvState::Stopped));
             app.d.advance(Duration::from_secs(60));
-            assert_eq!(
-                app.read(|root, _| root.bridge_pids().iter().any(|(id, _)| id == "ssh:web-2")),
-                false
-            );
+            assert!(!app.read(|root, _| root.bridge_pids().iter().any(|(id, _)| id == "ssh:web-2")));
 
             // Corrected, the new entry takes the place of the old one.
             app.d.keys("ctrl-a");
