@@ -13,7 +13,7 @@ const TAIL: usize = 5;
 /// The tail's letters: 32 of them, so that a random byte picks each as often as any other.
 const LETTERS: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 /// The longest line a caller may send: a question with every byte escaped, and the rest.
-const LINE_MAX: u64 = 6 * PROMPT_MAX as u64 + 1024;
+const LINE_MAX: u64 = 51_200;
 
 /// The name of a socket for `random`.
 fn socket_name(random: [u8; TAIL]) -> String {
@@ -101,6 +101,17 @@ mod tests {
         let c = waiting.ask('c');
         assert!(c != a && c != b);
         assert_eq!((waiting.take(a), waiting.take(c)), (Some('a'), Some('c')));
+    }
+
+    #[test]
+    fn the_longest_question_fits_into_a_line() {
+        let asked = Asked {
+            token: "0".repeat(32),
+            prompt: "\u{1}".repeat(PROMPT_MAX),
+            hint: Some("confirm".into()),
+        };
+        let line = serde_json::to_vec(&asked).unwrap().len() as u64;
+        assert!(line < LINE_MAX, "{line}");
     }
 
     #[test]
