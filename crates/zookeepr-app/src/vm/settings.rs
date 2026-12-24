@@ -11,11 +11,13 @@ use std::collections::BTreeMap;
 
 use toml::Value;
 
+use crate::vm::about::{About, NEWS};
 use crate::vm::config::keys::{self, Kind, Word};
 use crate::vm::config::{Config, Problem, Section as Table, keys_path, same_env, servers};
 use crate::vm::env_chooser::CONNECT;
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::EnvState;
+use crate::vm::update::{self, Line};
 use crate::vm::wsl_id;
 use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT};
 
@@ -27,6 +29,8 @@ const AUTOMATIC: &str = "Automatic";
 const AUTO: &str = "auto";
 /// The list the environments' switches change.
 pub const HIDDEN: &str = "environments.hidden";
+/// The row of the app's version, an entry of the switch that turns its check on.
+pub const VERSION_ROW: &str = "app.check_updates:version";
 /// The most characters of a path its field shows.
 const SHOWN_PATH: usize = 22;
 const MIB: f64 = 1_048_576.0;
@@ -100,6 +104,12 @@ pub enum Act {
         id: String,
         shown: bool,
     },
+    /// Put this text on the clipboard.
+    Copy(String),
+    /// Open this address in the browser.
+    Open(String),
+    /// Do this about a newer zookeepr.
+    Update(update::Action),
     /// Do this to the server `id`.
     Server {
         id: String,
@@ -188,6 +198,8 @@ pub struct Input<'a> {
     /// Every action's id and title.
     pub actions: &'a [(&'static str, &'static str)],
     pub keymap: &'a Keymap,
+    pub version: &'a Line,
+    pub about: &'a About,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +208,8 @@ pub struct Page {
     pub broken: Option<String>,
     pub close: Cell,
     pub sections: Vec<Section>,
+    /// This zookeepr, to copy, and what is new in it.
+    pub footer: [Cell; 2],
 }
 
 /// The value at the dotted `path` of `config`.
@@ -362,6 +376,7 @@ impl Page {
                 act: Some(Act::Close),
             },
             sections,
+            footer: footer(input.about),
         }
     }
 
@@ -372,11 +387,46 @@ impl Page {
     /// The control with element id `stop`.
     pub fn cell(&self, stop: &str) -> Option<&Cell> {
         let rows = self.rows().flat_map(Row::stops);
-        std::iter::once(&self.close).chain(rows).find(|cell| cell.id == stop)
+        std::iter::once(&self.close)
+            .chain(&self.footer)
+            .chain(rows)
+            .find(|cell| cell.id == stop)
     }
 }
 
-/// A row that runs `action`, with a broken file too.
+/// The page's last line, which a broken file leaves as it is.
+fn footer(about: &About) -> [Cell; 2] {
+    let cell = |id: &str, label: String, name: String, act| Cell {
+        id: id.to_owned(),
+        label,
+        name,
+        look: Look::Button,
+        act: Some(act),
+    };
+    let shown = about.shown();
+    let name = format!("Copy version: {shown}");
+    [
+        cell("settings.about", shown, name, Act::Copy(about.copied())),
+        cell(
+            "settings.news",
+            NEWS.to_owned(),
+            NEWS.to_owned(),
+            Act::Open(about.news_url()),
+        ),
+    ]
+}
+
+/// The control that runs `action`, with a broken file too.
+fn action_cell(action: &Action) -> Cell {
+    Cell {
+        id: format!("settings.control:{}", action.id),
+        label: action.button.to_owned(),
+        name: action.name.to_owned(),
+        look: Look::Action,
+        act: Some(Act::Run(action.id)),
+    }
+}
+
 fn action_row(action: &Action) -> Row {
     Row {
         id: action.id.to_owned(),
@@ -384,13 +434,7 @@ fn action_row(action: &Action) -> Row {
         about: Some(action.about.to_owned()),
         keys: None,
         problem: None,
-        cells: vec![Cell {
-            id: format!("settings.control:{}", action.id),
-            label: action.button.to_owned(),
-            name: action.name.to_owned(),
-            look: Look::Action,
-            act: Some(Act::Run(action.id)),
-        }],
+        cells: vec![action_cell(action)],
         reset: None,
     }
 }
@@ -436,6 +480,7 @@ impl Builder<'_> {
                     .chain(wrong)
                     .collect()
             }
+            Item::Action(action) if action.id == update::CHECK => vec![self.version(action)],
             Item::Action(action) => vec![action_row(action)],
         }
     }
@@ -465,6 +510,29 @@ impl Builder<'_> {
             rows.extend(self.environments());
         }
         rows
+    }
+
+    /// The app's version, with what `action` found out about a newer one.
+    fn version(&self, action: &Action) -> Row {
+        let line = self.input.version;
+        let newer = line.action.map(|what| Cell {
+            id: format!("settings.update:{VERSION_ROW}"),
+            label: what.label().to_owned(),
+            name: what.label().to_owned(),
+            look: Look::Action,
+            act: Some(Act::Update(what)),
+        });
+        let check = line.checks.then(|| Cell {
+            id: format!("settings.control:{VERSION_ROW}"),
+            ..action_cell(action)
+        });
+        Row {
+            id: VERSION_ROW.to_owned(),
+            title: format!("{} {}", action.title, line.version),
+            about: Some(line.about.clone()),
+            cells: newer.into_iter().chain(check).collect(),
+            ..action_row(action)
+        }
     }
 
     /// A server: to connect or disconnect it, to change its entry, to hide it and to remove it.

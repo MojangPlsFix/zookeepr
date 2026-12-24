@@ -6,14 +6,16 @@
 //! where the keys go are in `vm/settings.rs`. The view holds what is only here: the focus, a value being typed, the
 //! shortcut being recorded and why the last change was refused. It emits [`SettingsEvent`]; the root writes the file.
 
+mod footer;
 mod side;
 
 use std::collections::BTreeMap;
 
 use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, point, prelude::FluentBuilder as _, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Task, Toggled, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use toml::Value;
 
@@ -32,6 +34,7 @@ use crate::vm::config::keys_path;
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
 use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, ServerAct, Step, TITLE, entered};
+use crate::vm::update;
 
 // The Agents page's sizes (`ui/skills.rs`), without its box.
 const WIDTH: f32 = 736.0;
@@ -78,6 +81,8 @@ pub enum SettingsEvent {
         id: String,
         shown: bool,
     },
+    /// Do this about a newer zookeepr.
+    Update(update::Action),
     /// Do this to the server `id`.
     Server {
         id: String,
@@ -116,6 +121,8 @@ pub struct SettingsView {
     /// The row that has something to say scrolls into view.
     reveal: Option<String>,
     scroll: ScrollHandle,
+    /// The version was copied a moment ago.
+    copied: Option<Task<()>>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -145,6 +152,7 @@ impl SettingsView {
             refused: None,
             reveal: None,
             scroll: ScrollHandle::new(),
+            copied: None,
         };
         view.reveal = view.shown.problem().map(str::to_owned);
         view.sync_stops(cx);
@@ -270,6 +278,15 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Brings the row `id` into view with its category.
+    pub fn show_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.shown.reveal(id) {
+            self.other_rows(cx);
+        }
+        self.reveal = Some(id.to_owned());
+        cx.notify();
+    }
+
     /// A click, Enter or Space on the control `id`.
     fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(act) = self.page().cell(id).and_then(|cell| cell.act.clone()) else {
@@ -283,6 +300,9 @@ impl SettingsView {
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
             Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
             Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
+            Act::Copy(text) => self.copy(text, cx),
+            Act::Open(address) => cx.open_url(&address),
+            Act::Update(action) => cx.emit(SettingsEvent::Update(action)),
             Act::Server { id, what } => cx.emit(SettingsEvent::Server { id, what }),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
@@ -510,14 +530,26 @@ impl SettingsView {
                 ),
             Look::Button => base.role(Role::Button).child(label),
         };
-        let Some(handle) = self.stops.get(&cell.id).filter(|_| live) else {
+        self.control(drawn, cell, !recording, window, cx)
+    }
+
+    /// `drawn` as the focus stop `cell`, with a focus `ring`; plain while the control cannot be used.
+    fn control(
+        &self,
+        drawn: Stateful<Div>,
+        cell: &Cell,
+        ring: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(handle) = self.stops.get(&cell.id).filter(|_| cell.act.is_some()) else {
             return ui_id(drawn, cell.id.clone()).into_any_element();
         };
         let focused = handle.is_focused(window);
         let id = cell.id.clone();
         let drawn = drawn
             .track_focus(handle)
-            .when(focused && !recording && window.last_input_was_keyboard(), |d| {
+            .when(focused && ring && window.last_input_was_keyboard(), |d| {
                 d.child(theme::focus_ring(window))
             })
             // Enter and Space act on key down; GPUI's key-up click for them is ignored.
@@ -712,7 +744,9 @@ impl SettingsView {
             self.shown.place(|row| row.id == id)
         } else if now.is_some() && now != self.focused && window.last_input_was_keyboard() {
             let focused = |cell: &Cell| Some(&cell.id) == now.as_ref();
-            self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused))
+            let in_footer = self.page().footer.iter().any(focused);
+            let row = self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused));
+            row.or(in_footer.then(|| self.shown.lines_in_view()))
         } else {
             None
         };
@@ -753,6 +787,7 @@ impl Render for SettingsView {
         if children.is_empty() {
             children.push(Self::nothing_found());
         }
+        children.push(self.footer(window, cx));
         let list = div()
             .id("settings.body")
             .size_full()

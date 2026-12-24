@@ -21,6 +21,8 @@ struct Reply {
     body: Vec<u8>,
     /// The length it announces.
     length: usize,
+    /// Header lines besides, each with its line end.
+    headers: String,
 }
 
 #[derive(Default)]
@@ -67,11 +69,28 @@ impl ReleaseServer {
 
     /// Answers `path` with `status` and `body`.
     pub fn answer(&self, path: &str, status: u16, body: impl Into<Vec<u8>>) {
+        self.answer_with(path, status, &[], body);
+    }
+
+    /// [`Self::answer`] with `headers`.
+    pub fn answer_with(&self, path: &str, status: u16, headers: &[(&str, &str)], body: impl Into<Vec<u8>>) {
         let body = body.into();
-        let length = body.len();
-        self.lock()
-            .replies
-            .insert(path.to_owned(), Reply { status, body, length });
+        let reply = Reply {
+            status,
+            length: body.len(),
+            body,
+            headers: headers
+                .iter()
+                .map(|(name, value)| format!("{name}: {value}\r\n"))
+                .collect(),
+        };
+        self.lock().replies.insert(path.to_owned(), reply);
+    }
+
+    /// `/releases/latest` redirects to the page of release `version`, as github.com's does.
+    pub fn latest(&self, version: &str) {
+        let page = format!("{}/releases/tag/v{version}", self.url());
+        self.answer_with("/releases/latest", 302, &[("location", &page)], "");
     }
 
     /// The release list, as GitHub's API answers it.
@@ -123,12 +142,18 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>) {
         state.seen.push(head);
         state.replies.get(&path).cloned()
     };
-    let Reply { status, body, length } = reply.unwrap_or(Reply {
+    let Reply {
+        status,
+        body,
+        length,
+        headers,
+    } = reply.unwrap_or(Reply {
         status: 404,
         body: Vec::new(),
         length: 0,
+        headers: String::new(),
     });
-    let head = format!("HTTP/1.1 {status} x\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n");
+    let head = format!("HTTP/1.1 {status} x\r\ncontent-length: {length}\r\n{headers}connection: close\r\n\r\n");
     // The client may have given up; its test sees that.
     let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
 }

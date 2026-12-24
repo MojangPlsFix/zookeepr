@@ -22,7 +22,7 @@ use crate::vm::{rail, wsl_id};
 mod wsl_sys;
 
 #[cfg(windows)]
-pub use wsl_sys::SystemHost;
+pub use wsl_sys::{SystemHost, windows_build};
 
 // ---------------------------------------------------------------------------------------------------------
 // Discovery (W1)

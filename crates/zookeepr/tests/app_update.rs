@@ -32,8 +32,33 @@ fn update(inst: &Instance, url: Option<&str>, args: &[&str]) -> (i32, String, St
 fn check(inst: &Instance, server: &ReleaseServer) -> Value {
     let (code, out, err) = update(inst, Some(&server.url()), &["check"]);
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
-    serde_json::from_str(&out).expect("the answer is JSON")
+    let printed: Value = serde_json::from_str(&out).expect("the answer is JSON");
+    printed["listed"].clone()
 }
+
+/// The paths asked for so far, each of whose requests says nothing about the user.
+fn asked(server: &ReleaseServer) -> Vec<String> {
+    let requests = server.requests();
+    let paths = requests.iter().map(|request| {
+        let mut lines = request.lines().filter(|line| !line.is_empty());
+        let path = lines
+            .next()
+            .and_then(|line| line.strip_prefix("GET ")?.strip_suffix(" HTTP/1.1"));
+        for line in lines {
+            let (name, value) = line.split_once(':').expect("a header");
+            match name.to_ascii_lowercase().as_str() {
+                "host" | "accept" | "accept-encoding" => {}
+                "user-agent" => assert_eq!(value.trim(), format!("zookeepr/{RUNNING}")),
+                _ => panic!("the check sends {line:?}"),
+            }
+        }
+        path.expect("a GET").to_owned()
+    });
+    paths.collect()
+}
+
+const LIST: &str = "/releases?per_page=20";
+const LATEST: &str = "/releases/latest";
 
 /// AC-PKG-30: newer, same and older releases, and no trace of the user in the request.
 #[test]
@@ -51,42 +76,68 @@ fn the_check_finds_a_newer_release_and_says_nothing_about_the_user() {
         server.list(&json!([{"tag_name": format!("v{tag}")}]));
         assert_eq!(check(&inst, &server)["newer"], Value::Null, "{tag}");
     }
-    let requests = server.requests();
-    assert_eq!(requests.len(), 3);
-    for request in requests {
-        let mut lines = request.lines().filter(|line| !line.is_empty());
-        assert_eq!(lines.next(), Some("GET /releases?per_page=20 HTTP/1.1"));
-        for line in lines {
-            let (name, value) = line.split_once(':').expect("a header");
-            match name.to_ascii_lowercase().as_str() {
-                "host" | "accept" | "accept-encoding" => {}
-                "user-agent" => assert_eq!(value.trim(), format!("zookeepr/{RUNNING}")),
-                _ => panic!("the check sends {line:?}"),
-            }
-        }
-    }
+    assert_eq!(asked(&server), [LIST; 3]);
+}
+
+/// AC-PKG-30: an app that knows the latest release asks one page that is no part of GitHub's API; the list only when
+/// that is another one, or says nothing.
+#[test]
+fn a_check_reads_the_list_only_for_another_release() {
+    let inst = Instance::builder().build();
+    let server = ReleaseServer::start();
+    server.list(&json!([{"tag_name": format!("v{NEXT}")}]));
+    let known = |known: &str| {
+        let before = asked(&server).len();
+        let (code, out, err) = update(&inst, Some(&server.url()), &["check", known]);
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        let printed: Value = serde_json::from_str(&out).expect("the answer is JSON");
+        (printed, asked(&server).split_off(before))
+    };
+    server.latest(NEXT);
+    assert_eq!(known(NEXT), (json!("unchanged"), vec![LATEST.to_owned()]));
+    let (printed, paths) = known(RUNNING);
+    assert_eq!(printed["listed"]["newer"]["version"], NEXT);
+    assert_eq!(paths, [LATEST, LIST]);
+    // A repository without a release leads to its empty list; a server of the user's may have no such page.
+    server.answer_with(LATEST, 302, &[("location", &format!("{}/releases", server.url()))], "");
+    assert_eq!(known(NEXT).1, [LATEST, LIST]);
+    server.answer(LATEST, 404, "");
+    assert_eq!(known(NEXT).1, [LATEST, LIST]);
 }
 
 #[test]
-fn a_check_that_fails_says_why_and_prints_no_answer() {
+fn a_check_that_fails_says_why() {
     let inst = Instance::builder().build();
     let server = ReleaseServer::start();
     let gone = {
         let gone = ReleaseServer::start();
         gone.url()
     };
-    let failed = |url: &str, reason: &str| {
-        let (code, out, err) = update(&inst, Some(url), &["check"]);
-        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    let failed = |url: &str, reason: &str, why: Value| {
+        let (code, out, err) = update(&inst, Some(url), &["check", RUNNING]);
+        assert_eq!(code, 1, "{err}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&out).expect("the kind is JSON"),
+            why,
+            "{err}"
+        );
         assert!(err.contains(reason) && err.lines().count() == 1, "{err}");
     };
-    failed(&server.url(), "404");
+    failed(&server.url(), "404", json!("unusable"));
     server.answer("/releases", 200, "<html>not a list</html>");
-    failed(&server.url(), "unreadable");
-    failed(&gone, "cannot reach 127.0.0.1");
+    failed(&server.url(), "unreadable", json!("unusable"));
+    failed(&gone, "cannot reach 127.0.0.1", json!("unreachable"));
+    // Refused by the list, then by the page before it, after which the list is not asked.
+    let spent = [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "4102444800")];
+    server.answer_with("/releases", 403, &spent, "");
+    failed(&server.url(), "403", json!({"refused": {"wait_s": 86_400}}));
+    server.answer_with(LATEST, 429, &[("retry-after", "1800")], "");
+    let before = asked(&server).len();
+    failed(&server.url(), "429", json!({"refused": {"wait_s": 1800}}));
+    assert_eq!(asked(&server)[before..], [LATEST]);
     // An instance with its own home asks nobody without a configured server.
-    let (code, _, err) = update(&inst, None, &["check"]);
-    assert_eq!(code, 1);
+    let (code, out, err) = update(&inst, None, &["check"]);
+    assert_eq!((code, out.trim()), (1, "\"local\""));
     assert!(err.contains("does not look for updates"), "{err}");
 }
 

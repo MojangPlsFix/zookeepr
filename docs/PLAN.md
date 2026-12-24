@@ -1123,7 +1123,7 @@ update_before_resume = "ask"       # User decisions 2026-12-22: "ask" | "always"
 
 [app]
 start_at_login = true              # D12: background tray client at login
-check_updates = true               # D55: ask GitHub for a newer zookeepr at the start and once a day
+check_updates = true               # D55: ask GitHub for a newer zookeepr at the start and every hour
 
 [notify]
 os_toasts = true                   # D30, M3
@@ -1188,7 +1188,7 @@ A wrong value falls back alone, to the one in force before; it and an unknown ke
                                  "tab_per_worktree": { "w_5d1c9a07": "t_7a01c3e2" } } },
   "collapsed_projects": ["p_1c2d3e4f"],
   "zoom": 0, "terminal_zoom": 0, "last_new_tab_kind": "claude",
-  "updates": { "offer": { "version": "0.4.1", "in_short": ["…"] }, "notified": "0.4.1", "seen": "0.4.0" } }
+  "updates": { "offer": { "version": "0.4.1", "in_short": ["…"] }, "seen": "0.4.0" } }
 ```
 
 `envs/wsl-<hash8>.json` (app): `{ "version": 1, "env": "wsl:Ubuntu", "name": "Ubuntu", "guid": "{…}", "saved_ms": …, "had_live_agents": true, "projects": […], "agents": […] }`.

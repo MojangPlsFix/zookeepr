@@ -1,41 +1,45 @@
-//! The app's own update in the root (D55): the release check at the start and once a day, its notification, the rail's
-//! button and the card, and "Update now" up to the restart. The decisions are `vm::update`; the check, the download and
+//! The app's own update in the root (D55): the release check at the start, every hour and by hand (`update.check`), the
+//! rail's button, the card and the row on the settings page, and "Update now" up to the restart. The decisions are `vm::update`; the check, the download and
 //! the installer run on threads of their own (`update_sys`) and report here.
 //!
-//! Between two checks one timer sleeps for the whole day (D15); a window that gains focus catches up on a failed one.
+//! Between two checks one timer sleeps for the whole hour (D15); a window that gains focus catches up on a failed one.
 //! An instance with its own `ZOOKEEPR_HOME` has none of this unless a test server is configured (`Source::of`).
 
+use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, ClipboardItem, Context, Entity, Subscription, Task, Window};
-use zookeepr_proto::release::{Answer, Source, Version};
+use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Subscription, Task, Window};
+use zookeepr_proto::release::{Checked, Source, Version};
 
-use super::{RootEvent, RootView, Toasts};
+use super::{RootEvent, RootView};
 use crate::ui::rail::usage_button_height;
 use crate::ui::tray::Mailbox;
 use crate::ui::update_card::{CardEvent, UpdateCard};
 use crate::ui::window::{AppConfig, native_launch, state_dir};
+use crate::ui::{about, clock};
 use crate::update_sys;
 use crate::vm::rail::{BUTTON, Stop, UpdateButton};
-use crate::vm::update::{Action, CHECK_EVERY_MS, COMMAND, TITLE, TOAST_BODY, Updates};
-use crate::vm::usage::on_trigger;
+use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::settings::VERSION_ROW;
+use crate::vm::update::{Action, CHECK_FAILED, CHECKING, COMMAND, Line, NONE, TITLE, Unanswered, Updates};
+use crate::vm::usage::{moment_text, on_trigger};
 
-type Job<A, R> = Arc<dyn Fn(A) -> Result<R, String> + Send + Sync>;
+type Job<A, R, E = String> = Arc<dyn Fn(A) -> Result<R, E> + Send + Sync>;
 
 /// The three jobs, each run on a thread of its own.
 #[derive(Clone)]
 pub struct Jobs {
-    pub check: Job<(), Answer>,
+    /// Of an app that knows all about this release ([`Updates::known`]).
+    pub check: Job<Option<Version>, Checked, Unanswered>,
     pub fetch: Job<Version, ()>,
     /// `Ok`: the app quits now, and the new one starts.
     pub install: Job<(), ()>,
 }
 
 enum Event {
-    /// The check of this number answered.
-    Checked(u64, Result<Answer, String>),
+    Checked(Result<Checked, Unanswered>),
     Stepped(Result<(), String>),
 }
 
@@ -49,8 +53,6 @@ pub(super) struct UpdateNotice {
     vm: Updates,
     jobs: Jobs,
     events: Mailbox<Event>,
-    /// The number of the latest check: the answer of one it replaced is not news.
-    check: u64,
     /// Sleeps until the next check.
     next: Option<Task<()>>,
     card: Option<OpenCard>,
@@ -76,7 +78,7 @@ pub fn follow_updates(root: &Entity<RootView>, cx: &mut App) {
     let jobs = Jobs {
         check: {
             let zookeepr = zookeepr.clone();
-            Arc::new(move |()| update_sys::check(&zookeepr))
+            Arc::new(move |known: Option<Version>| update_sys::check(&zookeepr, known.as_ref()))
         },
         fetch: {
             let dir = dir.clone();
@@ -125,14 +127,13 @@ impl RootView {
             vm,
             jobs,
             events,
-            check: 0,
             next: None,
             card: None,
             _pump: pump,
         });
         self.updates_changed(cx);
         self.show_unseen_update(cx);
-        self.check_updates(cx);
+        self.check_updates(false, cx);
     }
 
     /// As if version `seen` had run here before.
@@ -156,25 +157,88 @@ impl RootView {
         self.updates.as_ref()?.card.as_ref().map(|card| &card.view)
     }
 
-    /// Asks now, unless `[app] check_updates` is off.
-    fn check_updates(&mut self, cx: &mut Context<Self>) {
-        if !wanted(cx) {
+    /// Asks now, unless a check runs already; for the clock (not `by_hand`) only while `[app] check_updates` is on.
+    fn check_updates(&mut self, by_hand: bool, cx: &mut Context<Self>) {
+        if !by_hand && !wanted(cx) {
             return;
         }
-        let now = self.clock.unix_ms();
         let Some(updates) = self.updates.as_mut() else { return };
+        if !updates.vm.ask(by_hand) {
+            return;
+        }
         updates.next = None;
-        updates.vm.asked(now);
-        updates.check += 1;
-        let (number, check, events) = (updates.check, updates.jobs.check.clone(), updates.events.clone());
-        std::thread::spawn(move || events.push(Event::Checked(number, check(()))));
+        let (known, check, events) = (updates.vm.known(), updates.jobs.check.clone(), updates.events.clone());
+        std::thread::spawn(move || events.push(Event::Checked(check(known))));
+        self.sync_settings(cx);
     }
 
-    /// A window gained focus: asks again when the last check failed or the timer slept through the day.
+    /// `update.check`: asks now. The version's row on the open settings page comes into view, else a notice says it.
+    pub(super) fn check_updates_by_hand(&mut self, cx: &mut Context<Self>) {
+        self.check_updates(true, cx);
+        if let Some(view) = self.settings().cloned() {
+            view.update(cx, |view, cx| view.show_row(VERSION_ROW, cx));
+        } else {
+            self.notice = Some(Notice::new(NoticeKind::Progress, CHECKING.to_owned()));
+            cx.notify();
+        }
+    }
+
+    /// What the check the user waited for brought, where the settings page does not say it: a newer release opens its
+    /// card, everything else is a notice.
+    fn tell_checked(&mut self, cx: &mut Context<Self>) {
+        if self.notice.as_ref().is_some_and(|notice| notice.text == CHECKING) {
+            self.notice = None;
+        }
+        cx.notify();
+        if self.settings.is_some() {
+            return;
+        }
+        let Some(updates) = self.updates.as_ref() else { return };
+        let failed = updates.vm.why_unanswered(self.moment(cx));
+        let offer = updates.vm.offer().map(|offer| offer.version.to_string());
+        self.notice = Some(match (failed, offer) {
+            (Some(why), _) => Notice::new(NoticeKind::Error, CHECK_FAILED.replace("{why}", &why)),
+            (None, None) => Notice::new(NoticeKind::Done, NONE.to_owned()),
+            // Not over what the user opened meanwhile.
+            (None, Some(version)) if self.covered() => {
+                Notice::new(NoticeKind::Info, TITLE.replace("{version}", &version))
+            }
+            (None, Some(_)) => return self.open_update(cx),
+        });
+    }
+
+    /// A moment (Unix ms) as the user's clock shows it.
+    fn moment<'a>(&self, cx: &'a App) -> impl Fn(u64) -> String + use<'a> {
+        let ms = |at: u64| i64::try_from(at).unwrap_or(i64::MAX);
+        let now = ms(self.clock.unix_ms());
+        move |at| moment_text(now, ms(at), clock::utc_offset_s(cx, ms(at)))
+    }
+
+    /// What the settings page says about the app's version.
+    pub(super) fn version_line(&self, cx: &App) -> Line {
+        match &self.updates {
+            Some(updates) => updates.vm.line(self.moment(cx)),
+            None => Line::development(&about::own(cx, None).version),
+        }
+    }
+
+    /// The button beside a newer release on the settings page.
+    pub(super) fn run_update(&mut self, action: Action, cx: &mut Context<Self>) {
+        match action {
+            Action::Update => {
+                let version = self.updates.as_mut().and_then(|updates| updates.vm.start_by_hand());
+                self.fetch_update(version, cx);
+            }
+            Action::Copy => cx.write_to_clipboard(ClipboardItem::new_string(COMMAND.to_owned())),
+            Action::Close => {}
+        }
+    }
+
+    /// A window gained focus: asks again when the last check failed or the timer slept through the hour.
     pub fn check_updates_when_due(&mut self, cx: &mut Context<Self>) {
         let now = self.clock.unix_ms();
         if self.updates.as_ref().is_some_and(|u| u.vm.due(now)) {
-            self.check_updates(cx);
+            self.check_updates(false, cx);
         }
     }
 
@@ -188,33 +252,34 @@ impl RootView {
         }
         self.updates_changed(cx);
         if ask {
-            self.check_updates(cx);
+            self.check_updates(false, cx);
         }
     }
 
     fn update_event(&mut self, event: Event, cx: &mut Context<Self>) {
+        let now = self.clock.unix_ms();
         let Some(updates) = self.updates.as_mut() else { return };
         match event {
-            Event::Checked(number, _) if number != updates.check => return,
-            Event::Checked(_, checked) => {
-                let told = match checked {
-                    Ok(answer) => updates.vm.answered(answer),
-                    // Offline is no news: only the log says so.
-                    Err(why) => {
-                        tracing::info!("the update check failed: {why}");
-                        updates.vm.unanswered();
-                        None
+            Event::Checked(checked) => {
+                let by_hand = updates.vm.asked_by_hand();
+                match checked {
+                    Ok(answer) => updates.vm.answered(answer, now),
+                    // Offline is no news: only the log, and the settings page, say so.
+                    Err(Unanswered { why, detail }) => {
+                        tracing::info!("the update check failed: {detail}");
+                        updates.vm.unanswered(why, now);
                     }
-                };
+                }
+                let chance = RandomState::new().build_hasher().finish();
+                let wait = Duration::from_millis(updates.vm.next_ms(chance));
                 updates.next = wanted(cx).then(|| {
                     cx.spawn(async move |this, cx| {
-                        let day = Duration::from_millis(CHECK_EVERY_MS);
-                        cx.background_executor().timer(day).await;
-                        let _ = this.update(cx, |this, cx| this.check_updates(cx));
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update(cx, |this, cx| this.check_updates(false, cx));
                     })
                 });
-                if let Some(version) = told {
-                    self.raise_update_toast(&version, cx);
+                if by_hand {
+                    self.tell_checked(cx);
                 }
             }
             Event::Stepped(done) => {
@@ -237,18 +302,6 @@ impl RootView {
         self.show_unseen_update(cx);
     }
 
-    fn raise_update_toast(&self, version: &Version, cx: &mut Context<Self>) {
-        let enabled = cx
-            .try_global::<AppConfig>()
-            .is_none_or(|config| config.config().notify.os_toasts);
-        if !enabled || !cx.has_global::<Toasts>() {
-            return;
-        }
-        let title = TITLE.replace("{version}", &version.to_string());
-        let now_ms = self.now_ms(cx);
-        cx.update_global::<Toasts, _>(|toasts, _| toasts.raise_update(title, TOAST_BODY, now_ms));
-    }
-
     /// What the rail, the card and `ui.json` show of the state.
     fn updates_changed(&mut self, cx: &mut Context<Self>) {
         let bottom = self.update_inset(cx);
@@ -267,6 +320,7 @@ impl RootView {
             self.changed(cx);
         }
         self.refresh_rail(cx);
+        self.sync_settings(cx);
         cx.notify();
     }
 
@@ -334,7 +388,7 @@ impl RootView {
         }
     }
 
-    /// The notification was clicked: the card opens, or stays open.
+    /// The tray's row was clicked: the card opens, or stays open.
     pub(super) fn open_update_card(&mut self, cx: &mut Context<Self>) {
         if self.update_card().is_none() {
             self.open_update(cx);
@@ -358,8 +412,14 @@ impl RootView {
     }
 
     fn update_now(&mut self, cx: &mut Context<Self>) {
-        let Some(updates) = self.updates.as_mut() else { return };
-        let Some(version) = updates.vm.start() else { return };
+        let version = self.updates.as_mut().and_then(|updates| updates.vm.start());
+        self.fetch_update(version, cx);
+    }
+
+    fn fetch_update(&mut self, version: Option<Version>, cx: &mut Context<Self>) {
+        let (Some(updates), Some(version)) = (self.updates.as_mut(), version) else {
+            return;
+        };
         let (fetch, events) = (updates.jobs.fetch.clone(), updates.events.clone());
         std::thread::spawn(move || events.push(Event::Stepped(fetch(version))));
         self.updates_changed(cx);

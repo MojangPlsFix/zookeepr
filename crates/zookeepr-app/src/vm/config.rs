@@ -87,7 +87,7 @@ impl From<CodexNoDaemon> for CodexNoDaemonRaw {
 pub struct App {
     /// D12: background tray client at login.
     pub start_at_login: bool,
-    /// D55: ask GitHub for a newer zookeepr at the app's start and once a day.
+    /// D55: ask GitHub for a newer zookeepr at the app's start and every hour.
     pub check_updates: bool,
 }
 

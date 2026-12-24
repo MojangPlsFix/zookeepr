@@ -41,8 +41,6 @@ pub const RATE_LIMIT_MS: u64 = 5_000;
 pub const KEPT: usize = 64;
 /// An `attention` for a terminal the app does not list yet waits this long (ms) for its listing.
 pub const DEFER_MS: u64 = 10_000;
-/// The `env` of a toast about zookeepr itself.
-const UPDATE_ENV: &str = "";
 /// At most this many unlisted terminals' `attention` events of an environment wait.
 const DEFERRED: usize = 16;
 /// The longest project name a server's notification shows, in characters: its own name follows on the same line.
@@ -79,8 +77,6 @@ pub enum Kind {
     Done,
     /// A `notify` event.
     Notify,
-    /// A newer zookeepr (D55).
-    Update,
 }
 
 impl Kind {
@@ -90,7 +86,6 @@ impl Kind {
             Kind::Error => "error",
             Kind::Done => "done",
             Kind::Notify => "notify",
-            Kind::Update => "update",
         }
     }
 }
@@ -221,8 +216,6 @@ pub struct Notifier {
     shown: VecDeque<(u64, String, Option<String>)>,
     /// `attention` events that arrived before their terminal was listed: `(env, event, arrival ms)`.
     deferred: Vec<(String, Attention, u64)>,
-    /// The last toast for a newer zookeepr.
-    update: Option<u64>,
     /// What the servers may still raise.
     servers: NotifyBudget,
 }
@@ -235,7 +228,6 @@ impl Notifier {
             last: HashMap::new(),
             shown: VecDeque::new(),
             deferred: Vec::new(),
-            update: None,
             servers: NotifyBudget::default(),
         }
     }
@@ -332,24 +324,6 @@ impl Notifier {
             attribution: attributed.or_else(|| facts.server.map(str::to_owned)),
         };
         Some(self.raise(env, terminal, payload, facts.now_ms))
-    }
-
-    /// The toast for a newer zookeepr; it belongs to no environment.
-    pub fn on_update(&mut self, title: String, body: &str, now_ms: u64) -> Toast {
-        let payload = Payload {
-            kind: Kind::Update,
-            title,
-            body: body.to_owned(),
-            attribution: None,
-        };
-        let toast = self.raise(UPDATE_ENV, None, payload, now_ms);
-        self.update = Some(toast.id);
-        toast
-    }
-
-    /// Whether toast `id` is the one for a newer zookeepr.
-    pub fn is_update(&self, id: u64) -> bool {
-        self.update == Some(id)
     }
 
     fn raise(&mut self, env: &str, terminal: Option<&str>, payload: Payload, now_ms: u64) -> Toast {

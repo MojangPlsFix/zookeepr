@@ -26,7 +26,7 @@ pub const OPEN: &str = "Open zookeepr";
 /// `copy.tray_settings`.
 pub const SETTINGS: &str = "Settings";
 /// `copy.tray_update`.
-const UPDATE: &str = "Update to {version}";
+const UPDATE: &str = "Update to {version}…";
 /// `copy.tray_quit`.
 pub const QUIT: &str = "Quit (terminals keep running)";
 /// `copy.tray_quit_stop`, without a running terminal.

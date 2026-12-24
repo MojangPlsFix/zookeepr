@@ -104,7 +104,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D48 | **Match Orca, plus a manual reload.** **[user]** Sources: Claude uses the live `rate_limits` from a launch-scoped statusline injected via `--settings`. It chains only a **user-scoped** statusline. If the repo's project or local settings define one, zookeepr doesn't inject (it never runs repo commands, D34), and polling covers that project. plus `GET api.anthropic.com/api/oauth/usage`. Codex uses `GET chatgpt.com/backend-api/wham/usage` with the existing token. We deliberately differ from Orca here: no automatic `codex app-server` fallback, because app-server may refresh tokens, which would break D51. Copilot uses `gh api /copilot_internal/user`, falling back to Copilot CLI's `copilot-user-cache.json`. |
 | D49 | Usage runs in **each environment's daemon**, which reads that environment's credentials locally, so no UNC paths are used. Only token-free readings reach the app. The app shows the selected environment's accounts. |
-| D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22). |
+| D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22; every hour, 2026-12-24). |
 | D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the aws-lc-rs provider (since 2026-12-23, [below](#agent-decision-2026-12-23-tls-on-aws-lc)); before it ring. |
 
 ## Persistence and paths
@@ -1386,11 +1386,11 @@ job blocks the release.
       `core.log` still names it.
     - The page now fits the smallest window: narrower than its 736 px it puts a row's status and action below the name.
 - **Update notice** **[user]** (amends D55, D50's network rule and `docs/security.md`; AC-PKG-30 to 32, AC-PKG-08,
-  AC-RAIL-24, AC-STATE-27). The app asks GitHub for the newest release at its start and once a day, tells about a newer one
-  once as a notification, and shows it on the rail until it runs, with the release's "In short" and **Update now**.
+  AC-RAIL-24, AC-STATE-27). The app asks GitHub for the newest release at its start and every hour (2026-12-24; a day before), shows a newer one
+  on the rail until it runs (never as a notification, user, 2026-12-25), with the release's "In short" and **Update now**.
   Nothing is installed without that click; after an update the app shows "In short" once. `[app] check_updates = false`
   (`Check for updates` on the settings page) turns the check, and with it the notice, off.
-  - The request is a plain `GET` of the public release list with `User-Agent: zookeepr/<version>`: no account, no id,
+  - (When it asks, and what: amended by "The update check every hour and by hand", 2026-12-24.) The request is a plain `GET` of the public release list with `User-Agent: zookeepr/<version>`: no account, no id,
     nothing about the machine. It is silent when it fails. The next one is 24 hours after the last answer: one timer, no
     polling in between (D15). (agent) A window that gains focus asks as well when the last check failed at least 5 minutes
     ago (an app started at login is often there before the network) or the timer slept through the day. A pre-release
@@ -1690,7 +1690,7 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
 - **Top to bottom** (user, 2026-12-22): the agents that need the user, at most three, longest waiting first, then `+N more`,
   each with its name, project and worktree; a click opens that tab, as a toast does. One line of counts, such as
   `3 working · 1 done`. One line with each provider's tightest limit (`Claude 42 % · Codex 82 %`) from the readings already
-  there: opening the menu asks nobody. Then Open zookeepr, Settings and `Update to <version>` when there is one, then
+  there: opening the menu asks nobody. Then Open zookeepr, Settings and `Update to <version>…` when there is one, then
   `Quit (terminals keep running)` and `Quit and stop all terminals (N)`, so the difference is in the words.
 - **The icon** gets a small mark while an agent needs the user, and its tooltip the counts (user, 2026-12-22). Agents of every
   connected environment count, as the rail's badges do. Never by a timer; names follow the rule for hidden characters.
@@ -1707,7 +1707,7 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   included, are the rows above the line, so only the tooltip counts them: `zookeepr · 2 blocked · 3 working · 1 done`.
 - **The limits are those of the environment shown last**, as on the rail (D49), and follow `show_remaining`. A provider in error
   has no number and is left out (agent, 2026-12-23).
-- **`+N more` opens the window**, whose Attention section lists them all. `Update to <version>` opens the update card and does
+- **`+N more` opens the window**, whose Attention section lists them all. `Update to <version>…` opens the update card and does
   not start the update: that ends the app, and the card says what is new. Settings from the tray closes a palette or dialog
   that is open in the window as Cancel, as going to another environment does (agent, 2026-12-23). A question about the
   agents (their setup, their update before they resume) closes unanswered and is asked again once the page closes: over the
@@ -2228,3 +2228,45 @@ new-tab menu and the palette; small and simple; no harness and no resume command
   moved the screen before the update, the first command after it can still land on old output.
 - **Not changed**: after a core *crashed*, the screen is rebuilt from the output's tail at the last size and may differ from the
   host's, in `cmd.exe` until it has scrolled through (as in alpha 4).
+
+## The update check every hour and by hand (user and agent, 2026-12-24)
+
+(The user: waiting a day for a new version is annoying; every hour, as VS Code and Zed do, and a manual check in the settings.
+On 2026-12-25, after a Windows notification of a new version: annoying. Amends "Update notice" and D50's network rule. AC-PKG-30, AC-CONFIG-18, AC-RAIL-24. The rest is the agent's.)
+
+- **No notification of an update** **[user, 2026-12-25]** (replaces that part of "Update notice"): a newer zookeepr raises none of the
+  operating system's, on no system, focused or not, nothing that covers something in the window, no sound, taskbar flash or
+  Attention entry. It is told quietly: the rail's button, the version's row on the settings page and `Update to <version>…` in the
+  tray menu, each until it is installed. Agents' updates never raised one, and do not. `ui.json` no longer keeps which version
+  was told; an older file's `notified` is dropped at the next write.
+- **The clock**: at the start, then an hour after each answer or failure plus up to 5 minutes by chance, so that apps started
+  together drift apart. It is one timer that sleeps (D15), in the tray too. It stands still while a PC sleeps; a window that gains
+  focus asks when the last answer is an hour old, or the last failure 5 minutes as before, and that restarts the timer: one check.
+- **One check at a time.** Whoever asks while one runs, the user or the switch turned off and on, gets the answer of that one.
+- **It asks `github.com/…/releases/latest` first**, not the API. GitHub allows an address without a login 60 API requests an hour,
+  shared by everybody behind it, and counts a `304` too. That page is a redirect without a body whose address names the version;
+  measured, three of them left the API's count as it was, and one takes 0.24 s against 0.34 s and 40 KB for the list. It has no
+  "In short", so the API's list is read only when the latest release is not the one the app knows, or its own "In short" is missing
+  after an update. This relies on every release being marked latest, as the one-line installs do (2026-12-20).
+- **A refusal waits as long as it says** (`Retry-After`, else `X-RateLimit-Reset`; a day at most, 60 s when it says nothing) and is
+  no error: the clock's shows only on the version's row. A 403 without a word about a limit is a proxy's, a failure like any other.
+- **By hand** is `Check now` on the version's row below `Check for updates`, and `Check for updates` in the palette. It asks during
+  a refusal too, once per click. With the page closed a newer release opens its card, which is how one the user closed comes back,
+  but without the focus: he may be typing. The clock never opens it.
+- **With the switch off** a release found by hand shows like any other, until the app ends or the switch is turned off
+  again. The row offers a release the app knows of in any case.
+- **An instance that never asks** (its own `ZOOKEEPR_HOME`) is what the row calls a development build.
+- The agents' version check stays daily.
+
+## The settings page says which zookeepr this is (user and agent, 2026-12-24)
+
+(The user: a footer with the version info, in gray, as other apps have. AC-CONFIG-19. The rest is the agent's.)
+
+- **It ends the scrolled rows of every category**, so it takes no room from them in a small window. ↑/↓ and `End` stay among the
+  rows; `Tab` reaches it.
+- **The build is the hash of `zookeepr --version`**, known once the native environment's link has started. Windows 11 calls itself
+  Windows 10 in the registry, so its build number decides.
+- **What is copied names nobody**: a distro and a server can be called after a person or a company, so the text has only their kind.
+  A core's version is its own word, a server's too, so anything that is no version is left out.
+- **A report of an error does not use this line**: it carries the build and system the program had when the error happened, which may
+  be older than the one that shows the list.

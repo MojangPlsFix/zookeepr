@@ -2,6 +2,7 @@
 //! search are in `settings/shown.rs`.
 
 mod shown;
+mod version;
 
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::config::TEMPLATE;
@@ -464,6 +465,8 @@ fn ac_config_13_every_control_is_reached_and_named() {
 fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext) {
     use std::collections::BTreeSet;
     use zookeepr_app::ui::{actions, settings::SettingsView};
+    use zookeepr_app::vm::about::{About, Own};
+    use zookeepr_app::vm::update::{Action, Line};
     use zookeepr_app::vm::{config::Config, keymap::Keymap, settings};
 
     let titles: Vec<_> = actions::ACTIONS.iter().map(|a| (a.id, a.title)).collect();
@@ -476,11 +479,30 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         distros: &["wsl:Arch".to_owned()],
         actions: &titles,
         keymap: &Keymap::defaults(),
+        version: &Line {
+            action: Some(Action::Update),
+            checks: true,
+            ..Line::development("0.1.0-alpha.6")
+        },
+        about: &About {
+            own: Own {
+                version: "0.1.0-alpha.6".into(),
+                build: None,
+                system: "Windows 11 26100".into(),
+            },
+            dev: false,
+            cores: Vec::new(),
+        },
     });
     let named: [(&str, &[(&str, &str)]); 7] = [
         (
             "General",
-            &[("Start at login", "Switch"), ("Open config file", "Button")],
+            &[
+                ("Start at login", "Switch"),
+                ("Update now", "Button"),
+                ("Check now for a newer zookeepr", "Button"),
+                ("Open config file", "Button"),
+            ],
         ),
         ("Terminal", &[("Font size: 13 px", "Button")]),
         ("Environments", &[("Show Arch", "Switch")]),
@@ -521,6 +543,8 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             (title, "Heading"),
             ("Search settings", "TextInput"),
             ("Categories", "ListBox"),
+            ("Copy version: zookeepr 0.1.0-alpha.6 · Windows 11 26100", "Button"),
+            ("What's new", "Link"),
             ("Close settings", "Button"),
         ];
         for (name, role) in controls.iter().copied().chain(page) {

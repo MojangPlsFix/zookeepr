@@ -501,6 +501,18 @@ fn ac_copy_13_last_update_reads_an_age() {
     assert_eq!(ago_text(NOW, NOW + MIN), "just now", "a check from a clock ahead");
 }
 
+/// A moment of today is a time; of another day, by the user's clock, it has its date.
+#[test]
+fn a_moment_has_its_date_unless_it_is_today() {
+    let hour = 60 * MIN;
+    // 2026-12-13T14:32Z.
+    assert_eq!(moment_text(NOW, NOW, 0), "14:32");
+    assert_eq!(moment_text(NOW, NOW - 14 * hour, 0), "00:32");
+    assert_eq!(moment_text(NOW, NOW - 15 * hour, 0), "Dec 12 23:32");
+    assert_eq!(moment_text(NOW, NOW - 15 * hour, 3600), "00:32", "local time");
+    assert_eq!(moment_text(NOW, NOW + 10 * hour, 0), "Dec 14 00:32");
+}
+
 #[test]
 fn reset_texts_by_distance() {
     let hour = 60 * MIN;

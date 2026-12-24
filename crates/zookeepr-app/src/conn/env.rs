@@ -373,6 +373,8 @@ pub struct EnvConn {
     /// Every project's worktrees, by project order, then worktree order.
     worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
+    /// The build of a core that refused the current link.
+    refused_build: Option<String>,
     /// The core that answered last ([`twin`]).
     core: Option<twin::Core>,
     /// The current link's core against the build its bridge starts: what may be sent, and the update banner (M5.D1).
@@ -431,6 +433,7 @@ impl EnvConn {
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,
+            refused_build: None,
             core: None,
             upgrade: Upgrade::Current,
             held_view: None,
@@ -485,6 +488,17 @@ impl EnvConn {
     /// Where the current link's core stands against this app's build.
     pub fn upgrade(&self) -> Upgrade {
         self.upgrade
+    }
+
+    /// The build (`<version>+<hash>`) of the core at the other end of the link.
+    pub fn core_build(&self) -> Option<&str> {
+        let welcomed = self.welcome.as_ref().map(|welcome| &welcome.build);
+        welcomed.or(self.refused_build.as_ref()).map(String::as_str)
+    }
+
+    /// The build the link's bridge starts.
+    pub fn link_build(&self) -> Option<&str> {
+        self.link_build.as_deref()
     }
 
     /// The core's pid, while connected.
