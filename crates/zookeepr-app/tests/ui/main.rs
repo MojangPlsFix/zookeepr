@@ -49,10 +49,7 @@ mod scroll;
 mod scrollbars;
 mod search;
 mod server_files;
-<<<<<<< HEAD
 mod server_state;
-=======
->>>>>>> agent/s2
 mod servers;
 mod settings;
 mod setup;
