@@ -227,7 +227,7 @@ fn error_messages_name_the_problem() {
     }
 }
 
-/// AC-ENV-15: snapshot file names are `native.json` or `wsl-<hash8>.json` of the lowercased registration GUID,
+/// AC-ENV-15: snapshot file names are `native.json`, `ssh-<key>.json` or `wsl-<hash8>.json` of the lowercased registration GUID,
 /// else of the lowercased distro name; never the logical id, so never a `:`.
 #[test]
 fn env_snapshot_filenames() {
@@ -259,6 +259,8 @@ fn env_snapshot_filenames() {
             "{got} matches ^(native|wsl-[0-9a-f]{{8}})\\.json$"
         );
     }
+    let server: EnvId = "ssh:build-2".parse().expect("a server's id");
+    assert_eq!(env_snapshot_file(&server, None), "ssh-build-2.json");
     // The case of the GUID or name never changes the file; the GUID wins over the name.
     assert_eq!(env_snapshot_file(&ubuntu, Some(&guid.to_lowercase())), cases[2].0);
     assert_eq!(env_snapshot_file(&EnvId::Wsl("UBUNTU".into()), None), cases[3].0);

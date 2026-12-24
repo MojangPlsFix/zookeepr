@@ -652,13 +652,14 @@ pub fn hash8(s: &str) -> String {
 /// The app's per-environment snapshot directory inside the state dir (`<state>/envs/`, D9, D52).
 pub const ENVS_DIR: &str = "envs";
 
-/// The snapshot file name of environment `env` inside [`ENVS_DIR`] (D9, AC-ENV-15): `native.json`, else
+/// The snapshot file name of environment `env` inside [`ENVS_DIR`] (D9, AC-ENV-15): `native.json`, `ssh-<key>.json`, or
 /// `wsl-<hash8>.json` of the distro's registration GUID, or of its name when no GUID is known, lowercased first
 /// (WSL compares both case-insensitively). The logical id is never part of it, so it never contains `:`.
 pub fn env_snapshot_file(env: &EnvId, guid: Option<&str>) -> String {
     match env {
         EnvId::Native => "native.json".to_owned(),
         EnvId::Wsl(name) => format!("wsl-{}.json", hash8(&guid.unwrap_or(name).to_lowercase())),
+        EnvId::Ssh(key) => format!("ssh-{key}.json"),
     }
 }
 

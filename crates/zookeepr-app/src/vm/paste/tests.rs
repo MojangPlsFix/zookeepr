@@ -64,6 +64,10 @@ fn the_target_follows_environment_and_shell() {
     assert_eq!(native("nu.exe").shell, ShellKind::PowerShell);
     let linux = PasteTarget::new("native", "/bin/bash", false, None, None, true);
     assert_eq!((linux.shell, linux.wsl), (ShellKind::Posix, None));
+    for shell in ["/bin/bash", "/bin/tcsh", "/usr/bin/pwsh"] {
+        let server = PasteTarget::new("ssh:build", shell, true, Some("/mnt/"), None, true);
+        assert_eq!((server.shell, server.wsl), (ShellKind::Posix, None), "{shell}");
+    }
     assert_eq!(
         PasteTarget::new("native", "cmd.exe", false, None, None, true).shell,
         ShellKind::Posix

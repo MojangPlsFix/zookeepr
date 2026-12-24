@@ -56,14 +56,15 @@ fn a_changed_list_is_read_again() {
     assert_eq!(requests(&rx), [("errors.list".to_owned(), json!({}))]);
 }
 
-/// AC-ERR-07: the app's errors go to the core of a distro; the native core reads the app's own file. A core that keeps
-/// none is asked for nothing.
+/// AC-ERR-07: the app's errors go to the core of a distro; the native core reads the app's own file. A server
+/// learns nothing of them, and a core that keeps none is asked for nothing.
 #[test]
 fn only_a_distro_that_keeps_errors_gets_the_apps() {
     for (id, keeps, clears, takes) in [
         ("native", true, true, false),
         ("wsl:Ubuntu", true, true, true),
         ("wsl:Ubuntu", false, false, false),
+        ("ssh:build", true, true, false),
     ] {
         let (mut c, rx, _) = live();
         c.spec.id = id.to_owned();

@@ -22,6 +22,8 @@ use std::collections::VecDeque;
 
 use zookeepr_proto::handshake::PTY_HOLDER;
 
+use crate::vm::server::End;
+
 /// Nominal waits before the next attempt, by the number of failures in a row (the last repeats).
 pub const BACKOFF_MS: [u64; 6] = [0, 1_000, 2_000, 5_000, 10_000, 30_000];
 /// At most this many attempts …
@@ -258,6 +260,8 @@ pub struct ConnState {
     sent_view: Option<EnvView>,
     /// When the running attempt is over without a `welcome`; `None` once it was answered or ended.
     deadline: Option<u64>,
+    /// Why the last attempt or connection to a server ended; `None` for any other environment, and once it is tried again.
+    end: Option<End>,
     /// "Restart core" was chosen on the update banner: once the refusing core is gone, reconnect (the app's own
     /// build autostarts) instead of staying refused.
     restart: Restart,
@@ -280,6 +284,7 @@ impl ConnState {
             warnings: Vec::new(),
             sent_view: None,
             deadline: None,
+            end: None,
             restart: Restart::None,
             update: None,
             holder: false,
@@ -293,7 +298,18 @@ impl ConnState {
     /// An attempt (a `core connect` spawn) starts at `now`; it must be welcomed by [`ConnState::welcome_deadline`].
     pub fn attempt(&mut self, now: u64) {
         self.backoff.attempted(now);
+        self.end = None;
         self.deadline = Some(now.saturating_add(CONNECT_TIMEOUT_MS));
+    }
+
+    /// The server's link ends because of `end`; [`ConnState::lost`] follows.
+    pub fn ended_by(&mut self, end: End) {
+        self.end = Some(end);
+    }
+
+    /// Why the server is not connected.
+    pub fn end(&self) -> Option<&End> {
+        self.end.as_ref()
     }
 
     /// When the running attempt ends unless welcomed, so the caller arms one timer; `None` when no attempt waits.
@@ -382,6 +398,7 @@ impl ConnState {
     /// update banner (AC-UPG-11) the refusing core is asked to restart; its exit then reconnects.
     pub fn restart(&mut self) {
         self.backoff.succeeded();
+        self.end = None;
         if matches!(self.phase, Phase::Refused { .. }) {
             self.restart = Restart::Asked;
         }
@@ -393,8 +410,11 @@ impl ConnState {
     }
 
     /// When to spawn the next `core connect`, `now` being when the last attempt ended; `None` when nothing is to be
-    /// attempted.
+    /// attempted, also when a server waits for the user ([`End::retries`]).
     pub fn retry_at(&self, now: u64) -> Option<u64> {
+        if self.end.as_ref().is_some_and(|end| !end.retries()) {
+            return None;
+        }
         match self.phase {
             Phase::Disconnected { .. } => Some(self.backoff.next_at(now)),
             Phase::NotDeployed | Phase::Starting | Phase::Connected | Phase::Refused { .. } => None,

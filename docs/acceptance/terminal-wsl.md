@@ -739,7 +739,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-32 · Bridge argv is an exec of an absolute path
 - **Statement:** For `wsl:Ubuntü`, the app spawns exactly `wsl.exe -d Ubuntü --exec <absolute versioned bin> core connect`; in isolated mode it is `wsl.exe -d Ubuntü --exec env ZOOKEEPR_HOME=<root> <bin> core connect`. The argv contains no `sh`, `-c`, `--cd` or `$`. The process is created with `CREATE_NO_WINDOW` and placed in the app's bridge job. The distro name is passed byte-exact.
 - **Verify:** unit (spawn recorder)
-- **Test:** `crates/zookeepr-app/src/conn/mod.rs::wsl_launch_execs_the_deployed_core`; `crates/zookeepr-app/src/vm/deploy.rs::bridge_execs_the_versioned_binary_with_the_isolated_home` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-app/src/conn/launch.rs::wsl_launch_execs_the_deployed_core`; `crates/zookeepr-app/src/vm/deploy.rs::bridge_execs_the_versioned_binary_with_the_isolated_home` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D7, D14; PLAN §WSL deploy step 3
 - **Milestone:** M1
 

@@ -531,3 +531,24 @@ fn update_pending_banner_until_confirmed() {
     );
     assert_eq!(c.note(9, "Linux"), None);
 }
+
+/// A server that refused the sign-in is not asked again by itself, whatever the backoff says; a cut connection is, and an
+/// attempt the user made starts afresh.
+#[test]
+fn a_server_that_waits_for_the_user_is_not_tried_again() {
+    let mut c = ConnState::new(true);
+    c.attempt(0);
+    c.ended_by(End::SignIn);
+    c.lost(10);
+    assert_eq!((c.end(), c.retry_at(10)), (Some(&End::SignIn), None));
+    c.attempt(20);
+    assert_eq!(c.end(), None);
+    c.ended_by(End::Unreachable);
+    c.lost(30);
+    assert_eq!(c.end(), Some(&End::Unreachable));
+    assert!(c.retry_at(30).is_some());
+    c.ended_by(End::ChangedHost);
+    assert_eq!(c.retry_at(40), None);
+    c.restart();
+    assert_eq!((c.end(), c.retry_at(40)), (None, Some(40)));
+}

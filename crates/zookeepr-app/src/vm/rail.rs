@@ -21,6 +21,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use zookeepr_proto::model::EnvId;
 use zookeepr_proto::usage::Provider;
 
 use crate::icons::Icon;
@@ -170,12 +171,12 @@ impl Default for NativeOs {
 }
 
 /// An environment's display label (rail tooltip, panel head; AC-RAIL-13, AC-PANEL-02): `WSL · <distro>` for a
-/// `wsl:<distro>` id, else `name` (the native host's name).
+/// `wsl:<distro>` id, `SSH · <name>` for a server, else `name` (the native host's name).
 pub fn env_label(id: &str, name: &str) -> String {
-    if id.starts_with(wsl_id::PREFIX) {
-        format!("WSL · {name}")
-    } else {
-        name.to_string()
+    match id.parse() {
+        Ok(EnvId::Wsl(_)) => format!("WSL · {name}"),
+        Ok(EnvId::Ssh(_)) => format!("SSH · {name}"),
+        Ok(EnvId::Native) | Err(_) => name.to_string(),
     }
 }
 

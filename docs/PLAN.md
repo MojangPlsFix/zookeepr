@@ -30,7 +30,7 @@ zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, 
 | G10 | Usage display "like Orca" plus manual reload | D48–D51 | [Usage](#usage) |
 | G11 | Terminals survive closing the app; agents auto-resume | D6, D10, D41, D42 | [Core daemon](#core-daemon) |
 | G12 | No splits: one terminal, tabs per worktree | D26 | [UI › Layout](#layout) |
-| G13 | Terminal-only: no chat, ACP, remoting, MCP | D2, D47 | [Non-goals](#non-goals-d2) |
+| G13 | Terminal-only: no chat, ACP, MCP; remoting only to Linux servers over SSH (alpha 6) | D2, D47 | [Non-goals](#non-goals-d2) |
 | G14 | Correctness > minimal/maintainable > potato performance | D5, D15, D23 | [Performance budgets](#performance-budgets) |
 | G15 | CLI named `zookeepr`; two binaries | D13 | [Repository layout](#repository-layout) |
 | G16 | Sibling worktree location | D33 | [Worktree create flow](#create-flow) |
@@ -41,7 +41,7 @@ zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, 
 
 ### Non-goals (D2)
 
-Chat view, ACP, remoting (SSH, mobile, cloud, bots), MCP server, split panes, mods/plugins, in-app diff/review, $-cost estimates, automatic worktree cleanup. Also out of v1: arm64 (D3), signing and package managers (D55), and everything in [Deferred past v1](#deferred-past-v1).
+Chat view, ACP, remoting (mobile, cloud, bots; Linux servers over SSH come in alpha 6), MCP server, split panes, mods/plugins, in-app diff/review, $-cost estimates, automatic worktree cleanup. Also out of v1: arm64 (D3), signing and package managers (D55), and everything in [Deferred past v1](#deferred-past-v1).
 
 ### Priorities (D5)
 
@@ -79,7 +79,7 @@ flowchart LR
   LD --> LPTY["Linux PTYs: bash, zsh, fish, claude, codex, pi, omp"]
 ```
 
-- One daemon per environment (`native`, `wsl:<distro>`), identical code everywhere (D6, D7). Native Linux is the left half only: app → `zookeepr core connect` → `$XDG_RUNTIME_DIR/zookeepr/core.sock` → daemon; no keepalive.
+- One daemon per environment (`native`, `wsl:<distro>`, `ssh:<key>`), identical code everywhere (D6, D7). Native Linux is the left half only: app → `zookeepr core connect` → `$XDG_RUNTIME_DIR/zookeepr/core.sock` → daemon; no keepalive.
 - The app reaches **every** daemon, native included, through a `zookeepr core connect` child process speaking the framed protocol on stdio (Herdr's `hc connect` shape, `research/core-daemon.md §How Herdr does it`; `wsl.exe -d <distro> --exec …` for WSL). Endpoint resolution, autostart, lock handling, the versioned-copy launcher and `uds_windows` live **only** in `zookeepr::ipc`; the app has no socket code and never depends on the `zookeepr` crate (D14).
 - The CLI talks directly to its own environment's socket (D43, D45). Inside a terminal, `PATH` starts with `<state>/terminal-bin`, whose `zookeepr` runs the serving core's build, so CLI and daemon builds match also after an upgrade (D11, D22; [Upgrades](#upgrades-and-versioned-copies-d11)).
 - Terminal children run in the environment's **PTY holder** ([PTY holder](#pty-holder)), not in `core serve`: they outlive a core restart, upgrade or crash, and end with their holder (a reboot, a holder crash, `core stop`), after which they are auto-resumed (D10, D41). Windows: per-terminal kill-on-close jobs (a hard guarantee). A packaged app's children (pwsh from the Store) start outside every job, even one that forbids breakaway; while a terminal's own program is packaged, the daemon puts them into its job within 250 ms (only a daemon that dies inside that window leaves one behind), and a tab close puts back the rest first. Linux under systemd: the transient service's cgroup is cleaned up by systemd (default `KillMode`). Linux without systemd: SIGHUP on master close plus `killpg`, which a process that ignores SIGHUP or changes session can escape; before auto-resuming an agent the daemon checks that the recorded pid/start time is gone, and otherwise marks it `Stopped{still_running}` instead of starting a duplicate.
@@ -101,7 +101,7 @@ flowchart LR
 | Environment list, order, hidden envs | app | `config.toml`, `ui.json` | D9, D37 |
 | Selection, collapse, panel width, window geometry | app | `ui.json` | D9, D52 |
 | Single-instance lock | app | `app.lock` | D9 |
-| Cached per-env snapshot (projects, agent rows, live-agent flag) for stopped distros | app | `envs/native.json`, `envs/wsl-<hash8>.json` | lazy connect, D42 boot rule (D9) |
+| Cached per-env snapshot (projects, agent rows, live-agent flag) for stopped distros | app | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` | lazy connect, D42 boot rule (D9) |
 | Mirror VTs, render state, fonts | app | — | visible tab + LRU 2 (D8) |
 | `config.toml` | user; the app's settings page changes one key at a time | `config.toml` | D29, D52 |
 
@@ -692,7 +692,7 @@ Window title `(N) zookeepr` (N = blocked agents across connected envs); rail bad
 ### Data model (daemon, `zookeepr-proto::model` for wire records)
 
 ```rust
-pub enum EnvId { Native, Wsl(String) }                    // "native" | "wsl:<distro>" (D7)
+pub enum EnvId { Native, Wsl(String), Ssh(ServerKey) }     // "native" | "wsl:<distro>" | "ssh:<key>" (D7); a server's core says "native"
 pub struct EnvPath(pub String);                            // env-native syntax; Linux paths in WSL (D53)
 pub struct Project {
     pub id: ProjectId,                                     // "p_<8 hex>", random
@@ -1037,7 +1037,7 @@ pub struct Reading {
 | Item | Linux native | WSL distro | Windows | `ZOOKEEPR_HOME=<h>` |
 |---|---|---|---|---|
 | `config.toml` (app) | `$XDG_CONFIG_HOME/zookeepr/` | — | `%APPDATA%\zookeepr\` | `<h>/config/` |
-| `ui.json`, `app-errors.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `ui.json`, `app-errors.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `core.sock`, reporter stamps `sl-<terminal>` | `$ZOOKEEPR_SOCKET` › `$XDG_RUNTIME_DIR/zookeepr/` (owned by us, 0700, **not under `/mnt/wslg`**) › `$XDG_STATE_HOME/zookeepr/run/` (owner-checked 0700); a running core or PTY holder keeps the instance in the run dir it was started with (`core.json.run_dir`) | same rule; anything under `/mnt/wslg` is rejected even if owner/mode checks pass (D45) | `%LOCALAPPDATA%\zookeepr\run\` | `<h>/run/` |
 | versioned core | `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/` | `~/.local/share/zookeepr/core/<ver>-<hash8>/` + `bin/zookeepr` link (D54) | `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` | `<h>/core/` (WSL: `$HOME/.zookeepr-home/<hash8 of full Windows path>/core/`) |
@@ -1171,7 +1171,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
 | `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
-| `envs/native.json`, `envs/wsl-<hash8>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
+| `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 
 **A newer file** has a higher `version`, or, at the reader's own version, an enum value the reader does not have, or a key or value that reading it and writing it back would drop. It is never renamed, rewritten or replaced with defaults, as the primary or as the `.bak`. Refusing rather than carrying unknown records along is what loses nothing when two builds take turns: a build that cannot interpret a record would still prune, reorder or reconcile the records around it. So **every change of what a file holds raises its version**, adds the ladder rung and a new fixture, and leaves the old fixtures; the unknown-value and unknown-key rules only catch a change that forgot to.
 

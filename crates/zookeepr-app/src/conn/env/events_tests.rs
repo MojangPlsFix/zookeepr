@@ -314,6 +314,7 @@ fn adding_a_project_on_a_windows_drive_in_a_distro_brings_the_drvfs_notice() {
     c.on_item(link, ok(3, json!({"seq": 0})), 2);
     c.on_item(link, ok(4, json!([])), 2);
     let added = |c: &mut EnvConn, env: &str, root: &str, kind: &str| {
+        c.spec.id = env.to_owned();
         assert!(c.add_project(root));
         let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
         let view = json!({"env": env, "id": "p_x", "name": "app", "root": root, "kind": kind, "order": 0});

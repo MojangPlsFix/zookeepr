@@ -32,6 +32,7 @@ use gpui::{
     WindowingRequest, point, px, size,
 };
 use zookeepr_proto::layout::{self, ENV_KEYS, Platform};
+use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::Settings;
 
 use crate::conn::env::EnvSpec;
@@ -464,12 +465,14 @@ impl AppConfig {
         environments(native, &self.visible_distros())
     }
 
-    /// `core.settings` for environment `env_id`: the native core uses this OS's `[shell]` entry, a distro `unix`.
+    /// `core.settings` for environment `env_id`: the native core uses this OS's `[shell]` entry, a distro `unix`, a
+    /// server neither.
     /// `None` from a start with an unusable file until it is fixed (AC-CONFIG-03).
     pub fn settings_for(&self, env_id: &str) -> Option<Settings> {
-        let os = match NativeOs::CURRENT {
-            NativeOs::Windows if env_id == NATIVE_ID => CoreOs::Windows,
-            _ => CoreOs::Unix,
+        let os = match (env_id.parse(), NativeOs::CURRENT) {
+            (Ok(EnvId::Native), NativeOs::Windows) => CoreOs::Windows,
+            (Ok(EnvId::Native), NativeOs::Linux) | (Ok(EnvId::Wsl(_)), _) => CoreOs::Unix,
+            (Ok(EnvId::Ssh(_)) | Err(_), _) => CoreOs::Server,
         };
         self.loader.usable().then(|| self.config().core_settings(os))
     }

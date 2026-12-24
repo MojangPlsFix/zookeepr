@@ -97,11 +97,14 @@ fn keys_name_their_files() {
     let file = format!("envs/wsl-{}.json", hash8(&GUID.to_lowercase()));
     assert_eq!(ubuntu("Ubuntu").relative(), Some(PathBuf::from(&file)));
     assert_eq!(ubuntu("Ubuntu-Work").relative(), Some(PathBuf::from(file)));
-    let bad = EnvKey {
-        id: "ssh:box".into(),
+    let named = |id: &str| EnvKey {
+        id: id.into(),
         ..native()
     };
-    assert_eq!(bad.relative(), None);
+    assert_eq!(named("ssh:box").relative(), Some(PathBuf::from("envs/ssh-box.json")));
+    for bad in ["vm:box", "ssh:../box", "ssh:a/b"] {
+        assert_eq!(named(bad).relative(), None, "{bad}");
+    }
 }
 
 #[test]

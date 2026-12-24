@@ -1,6 +1,6 @@
 //! The root's connections (M1.U12, M1.U15, M1.U21): building the root, starting the session with one [`EnvConn`]
 //! per environment, which of them connect at start (the D42 boot rule, M3.A13), adding discovered distros after a
-//! config reload, link spawn and reconnect backoff, applying each environment's updates, and refreshing the phase
+//! config reload, applying each environment's updates, and refreshing the phase
 //! banner and the rail.
 
 use std::cell::{Cell, RefCell};
@@ -8,11 +8,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Window};
-use zookeepr_proto::msg::{Activate, FocusRequested, Settings};
+use zookeepr_proto::msg::Settings;
 
 use super::batch::Changes;
 use super::editing;
 use super::envs::setting_up;
+use super::focus::Focus;
 use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
@@ -27,49 +28,11 @@ use crate::ui::window::AppConfig;
 use crate::ui::{actions, theme, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
-use crate::vm::rail::{Distro, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
+use crate::vm::rail::{Distro, NATIVE_ID, RailInput, RailModel, wsl_env_id};
 use crate::vm::saver::Saver;
-use crate::vm::session::focus_worktree;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
 use crate::vm::{boot, env_chooser, panel as panel_vm};
-
-/// What an `app.activate` or `focus_requested` from environment `env` (index into the session's) asks to show.
-pub(super) struct Focus {
-    env: usize,
-    project: Option<String>,
-    worktree: Option<String>,
-    terminal: Option<String>,
-}
-
-impl Focus {
-    pub(super) fn activate(env: usize, target: Activate) -> Focus {
-        Focus {
-            env,
-            project: target.project.map(|p| p.as_str().to_owned()),
-            worktree: target.worktree.map(|w| w.as_str().to_owned()),
-            terminal: target.terminal.map(|t| t.as_str().to_owned()),
-        }
-    }
-
-    /// Its `env` field is the core's own name for itself; the connection it came on is what the rail selects.
-    pub(super) fn requested(env: usize, target: FocusRequested) -> Focus {
-        let FocusRequested {
-            project,
-            worktree,
-            terminal,
-            ..
-        } = target;
-        Focus::activate(
-            env,
-            Activate {
-                project,
-                worktree,
-                terminal,
-            },
-        )
-    }
-}
 
 impl RootView {
     /// `ui` is the loaded `ui.json`; `store` is `None` where nothing may be persisted (fixtures, tests).
@@ -376,65 +339,6 @@ impl RootView {
         })
     }
 
-    /// One `core connect` attempt for environment `env`; a failed spawn schedules the next.
-    pub(super) fn spawn_link(&mut self, env: usize, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
-        let Some(s) = self.session.as_mut() else { return };
-        s.retry[env] = None;
-        if s.envs[env].spec.launch.is_none() || !s.linked[env] {
-            return;
-        }
-        if let Err(e) = s.envs[env].connect(&s.inbox, now) {
-            tracing::error!(error = e, "a connection did not start");
-            self.schedule_retry(env, cx);
-        }
-    }
-
-    /// `env`'s link ended: a real distro's running state is asked first (one `wsl.exe -l --running -q`, off the UI
-    /// thread); a distro that stopped is drawn stopped and not booted again until a confirmed start, anything else
-    /// reconnects at its backoff time.
-    fn after_loss(&mut self, env: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.session.as_mut() else { return };
-        let Some(launch) = s.envs[env].spec.launch.clone().filter(|l| l.deploy.is_some()) else {
-            self.schedule_retry(env, cx);
-            return;
-        };
-        let name = s.envs[env].spec.name.clone();
-        s.retry[env] = Some(cx.spawn(async move |this, cx| {
-            let running = cx
-                .background_executor()
-                .spawn(async move { launch.distro_running() })
-                .await;
-            released(cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if env_chooser::reconnects_after_loss(running) {
-                    this.schedule_retry(env, cx);
-                    return;
-                }
-                this.distro_stopped(env, &name, cx);
-            });
-        }));
-    }
-
-    /// Arms the reconnect of `env` at its backoff time; it runs with or without a window (tray-only).
-    pub(super) fn schedule_retry(&mut self, env: usize, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
-        let Some(s) = self.session.as_mut() else { return };
-        let Some(at) = s.envs[env].state.retry_at(now) else {
-            return;
-        };
-        if at <= now {
-            self.spawn_link(env, cx);
-            return;
-        }
-        let wait = Duration::from_millis(at - now);
-        s.retry[env] = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            // The root may be gone; nothing is left to reconnect then.
-            let _ = this.update(cx, |this, cx| this.spawn_link(env, cx));
-        }));
-    }
-
     pub(super) fn apply(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let selected = env == s.selected;
@@ -623,50 +527,6 @@ impl RootView {
     }
 
     /// Raises and focuses the window (`app.activate`, `focus_requested`), showing what `focus` names.
-    fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = self.session.as_mut() {
-            s.activations += 1;
-        }
-        window.activate_window();
-        self.show_focus(focus, window, cx);
-        self.push_views(window, cx);
-    }
-
-    /// Shows what `focus` names: its environment (the one that asked), then its worktree (else its project's first)
-    /// and its terminal. A bare `app.activate` (a second launch) names nothing and changes nothing.
-    pub(super) fn show_focus(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
-        let Focus {
-            env,
-            project,
-            worktree,
-            terminal,
-        } = focus;
-        if project.is_none() && worktree.is_none() && terminal.is_none() {
-            return;
-        }
-        let Some(id) = self
-            .session
-            .as_ref()
-            .and_then(|s| s.envs.get(env))
-            .map(|c| c.spec.id.clone())
-        else {
-            return;
-        };
-        let worktree = focus_worktree(worktree, terminal.as_deref(), &id, &self.sessions_now(cx));
-        self.rail_action(RailAction::SelectEnv(id), window, cx);
-        match (worktree, project) {
-            // As a tree click: remembered at once, so the worktree the switch restored does not come back when the
-            // tree's `Selected` events are delivered.
-            (Some(worktree), _) => self.open_worktree(&worktree, window, cx),
-            (None, Some(project)) => self.projects.update(cx, |p, cx| p.select_project(&project, cx)),
-            (None, None) => {}
-        }
-        if let Some(id) = terminal {
-            self.select_tab(Some(id), window, cx);
-            self.refresh_tabs(window, cx);
-        }
-    }
-
     /// Title, rail, banner timer and input gating after a phase change.
     pub(super) fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);

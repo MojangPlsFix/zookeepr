@@ -231,6 +231,7 @@ fn ac_panel_02_env_label() {
     assert_eq!(env_label("wsl:Ubuntu", "Ubuntu"), "WSL · Ubuntu");
     assert_eq!(env_label("native", "Windows"), "Windows");
     assert_eq!(env_label("native", "Linux"), "Linux");
+    assert_eq!(env_label("ssh:build", "Build box"), "SSH · Build box");
 }
 
 #[test]

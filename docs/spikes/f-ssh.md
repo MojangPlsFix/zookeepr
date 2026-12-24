@@ -239,14 +239,14 @@ never decides anything on the PC.**
 
 | # | Way | Where | Needed |
 |---|---|---|---|
-| T1 | "Open in Explorer" treats every id that is not `wsl:` as native: `explorer.exe <path from the server>`, which starts a program or opens a share | `reveal_plan.rs` `reveal` | match on the kind; not offered for servers |
+| T1, fixed in slice 0 | "Open in Explorer" treats every id that is not `wsl:` as native: `explorer.exe <path from the server>`, which starts a program or opens a share | `reveal_plan.rs` `reveal` | match on the kind; not offered for servers |
 | T2 | A project icon `{image: path}` is loaded from the PC's disk without a click. On Windows `\\host\share\x.png` signs in there with the user's hash [inferred: not tried] | `ui/projects/cells.rs` | never a path from a server; its default icon |
 | T3 | `focus_requested` and `app.activate` raise the window and switch to the server's tab: **what the user is typing, a password perhaps, goes there** | `session.rs` `activate`, `tray_life.rs` | `app.activate` from the native core only; a focus request from a server only while that server is selected, else an unread mark |
-| T4 | The app sends its own kept errors to every core that is not native | `conn/env/kept.rs` | never to a server |
+| T4, fixed in slice 0 | The app sends its own kept errors to every core that is not native | `conn/env/kept.rs` | never to a server |
 | T5 | Frames up to 16 MiB go into an inbox without a limit; the credit window is only the core's promise | `conn/mod.rs` `Inbox` | a byte limit; beyond it the link ends |
 | T6 | Terminal ids are unique per core, but views and image pastes look them up without the environment. Worktree ids are a hash of env and path, and a server calls itself `native`, so equal paths give equal ids | `ui/root/mirrors.rs`, `paste.rs` | key by environment and id |
 | T7 | Harness keys and names from a core are kept for the life of the process | `vm/tabs/harness.rs` | limit count and length |
-| T8 | `welcome.env` (id, kind, automount root) and each record's `env` are the core's own claim; pasting uses the latter | `ui/root/paste.rs` | the connection says which environment it is |
+| T8, fixed in slice 0 | `welcome.env` (id, kind, automount root) and each record's `env` are the core's own claim; pasting uses the latter | `ui/root/paste.rs` | the connection says which environment it is |
 | T9 | Notifications are limited per terminal (one in 5 s), and a server can invent terminals; one for an unknown terminal does not name its environment | `vm/attention.rs` | limit per server, always name it |
 
 **Already right** [read]: titles, messages and notifications lose control and hidden characters, and toast XML is escaped; links
@@ -265,7 +265,7 @@ root: agents there can change everything on this server." Not refused.
 
 ## 6. The third kind of environment
 
-- **Wire form `ssh:<key>`**, `EnvId::Ssh(String)`. The key is the entry's name in `config.toml`, `[a-z0-9-]`, 1 to 32
+- **Wire form `ssh:<key>`**, `EnvId::Ssh(ServerKey)`. The key is the entry's name in `config.toml`, `[a-z0-9-]`, 1 to 32
   characters, made from the host when the server is added and never changed:
 
   ```toml
@@ -280,7 +280,9 @@ root: agents there can change everything on this server." Not refused.
   puts the connection's id on everything it receives, in one place. `PROTO` stays 2.
 - **One type for the kind, matched exhaustively.** T1 exists because the code asks "is it `wsl:`?" and takes the rest as native.
 
-| Place that asks for `wsl:` today | For a server |
+Slice 0 did all of this table but the server icon, connecting at the start (`vm/boot.rs`) and the texts of `vm/conn_state.rs`.
+
+| Place that asked for `wsl:` | For a server |
 |---|---|
 | `proto/model.rs` `EnvId`; `proto/layout.rs` `env_snapshot_file` | third variant; `ssh-<key>.json` |
 | `vm/wsl_id.rs`, `vm/rail.rs` (`env_label`, icon), `vm/env_chooser.rs`, `vm/settings.rs`, `vm/config.rs` (hidden) | name, server icon, "SSH · *name*" |
@@ -336,45 +338,61 @@ model in `docs/security.md` and a security review.
 **May follow**: hosts offered from `~/.ssh/config` (typing an alias works without it), port forwarding, larger uploads, image
 icons, a shell per server, compressed deploy, starting agents at boot, arm64, reconnecting at once when the PC wakes.
 
-## Proposed section for DECISIONS.md
+## Decision
 
-> **PROPOSAL, not a decision.** The user approves it first; "(user)" marks what he already decided.
-
-### Servers over SSH (user decision 2026-12-24)
-
-(The user: servers come in alpha 6 and work starts now. Amends D2, D7, D10, D11, D14 and D45. Proof: `docs/spikes/f-ssh.md`.)
-
-- **An environment can be a Linux x86_64 server** (user), id `ssh:<key>`, listed in `config.toml` under `[servers.<key>]`. Its
-  core calls itself `native`; the app decides from the connection which environment something belongs to.
-- **The system's `ssh` makes the connection**, one per server, for deploy and bridge together. Keys, agent, config and known hosts
-  are its own. zookeepr stores no password, passphrase or key, writes no `known_hosts`, and forwards no agent and no port.
-- **Only a click may ask.** Automatic connects use `BatchMode=yes`. Questions come through `SSH_ASKPASS`. An unknown host is
-  accepted only by the user, by its fingerprint; a changed one is never accepted from the window. A refused sign-in is not repeated.
-- **A core started from an SSH login outlives it**: with linger as a user unit, else by `setsid` with its run dir in the state
-  dir, holders the same way. Where the server ends a user's processes at logout, it says `degraded`, and the app names the command.
-- **A new `hello` of the same app closes its older connection**, so nothing typed before a cut arrives after it.
-- **What a server sends is shown and decides nothing on the PC**: no path of it is opened or loaded, it neither raises the window
-  nor changes the tab unless it is the selected environment, it gets none of the app's errors, and what waits is limited.
-- **A server's core is never replaced by an older app.**
+Taken on 2026-12-24: DECISIONS.md "Linux servers over SSH (user and agent, 2026-12-24)", with the four recommendations at the
+[end](#questions-for-the-user).
 
 ## Slices
 
-Slice 0 goes first and alone; the others then run in parallel. `conn/mod.rs`, `session.rs`, `window.rs`, `incoming.rs`, `tabs.rs`,
-`hub.rs` and `server.rs` are close to the 32 KB limit, so new code goes into new files.
+Slice 0 is done (branch `alpha-6`). A to H can start at once: each file has one owner, and what two slices share exists
+already. Paths without a crate are in `crates/zookeepr-app/src/`.
+
+### What slice 0 left
+
+| Name | Where | What it is, and who goes on with it |
+|---|---|---|
+| `EnvId::Ssh(ServerKey)`, `ServerKey::new`, `SERVER_KEY_MAX` | `zookeepr-proto/src/model.rs` | the third kind; `id.parse::<EnvId>()` gives the kind of any id, `Err` is no environment and never this computer |
+| `env_snapshot_file` | `zookeepr-proto/src/layout.rs` | `envs/ssh-<key>.json`; F draws from it |
+| `Server`, `Destination::new`, `End`, `End::retries` | `vm/server.rs` | a server's entry (E reads and writes it, B connects it), the check of an address, why a link ended (B says it, F shows it) |
+| `Item::Why(End)`, then `Item::Ended` | `conn/mod.rs` | what B's starter thread sends when a link fails |
+| `ConnState::{ended_by, end, retry_at}` | `vm/conn_state.rs` | a server that waits for the user is not tried again; F adds the texts |
+| `Launch`, `Launch::open` → `Opened { child, build }` | `conn/launch.rs` | everything before the bridge, off the UI thread. B adds `Launch::server(&Server, asking: bool)` and its branch in `open`; the child's next byte must be the protocol's. C's questions are variables in `Launch::env` |
+| `EnvConn::{read, record, records}` | `conn/env/records.rs` | every record becomes the connection's (T8). D takes a server's image icon out here (T2) |
+| `Inbox::push` | `conn/inbox.rs` | D limits it by letting a link's reader wait, so nothing else changes; `Ended` and `NoWelcome` never wait |
+| `RootView::{activate, show_focus}`, `Focus` | `ui/root/focus.rs` | D's rule for T3 |
+| `RootView::{spawn_link, after_loss, schedule_retry, banner_action}` | `ui/root/links.rs` | F's reconnects and buttons |
+| `on_rail` | `ui/root/envs.rs` | says no for every server until E lists them |
+| `CoreOs::Server` | `vm/config.rs` | a server gets `[shell] = "auto"` |
+| `reveal`, `env_label`, `PasteTarget::new` | `reveal_plan.rs`, `vm/{rail,paste}.rs` | done for servers: refused (T1), `SSH · <name>`, POSIX quoting |
+
+**Where an id is kept or sent.** The app keeps ids as text in `ui.json` (order, selection), in `[environments] hidden` and
+inside `envs/*.json`: an older app finds no such environment, starts on the first one and keeps the entries. It does not open
+`envs/ssh-*.json`. A core never gets an environment's id from the app, and no core calls itself `ssh:`, so an older core meets
+none. An id this build cannot read costs no record any more.
+
+### The slices
 
 | # | Slice | Owns | Done when |
 |---|---|---|---|
-| 0 | **The kind.** `EnvId::Ssh`, one exhaustive type for native, distro and server, `Launch` in its own file, T1, T4, T8 | `proto/{model,layout}.rs`; app: `vm/wsl_id.rs`, new `vm/env_kind.rs`, `vm/{rail,env_chooser,paste,boot}.rs`, `reveal_plan.rs`, `conn/{mod,paste_path}.rs`, new `conn/launch.rs`, `conn/env/kept.rs` | every `match` names the server; WSL and native tests unchanged |
-| A | **Core on a server.** Start rule, run dir, `degraded` warning, one connection per app | `zookeepr/src/ipc/launch/*`, `ipc/platform/linux.rs`, `ipc/{hub,conn,daemon}.rs`, `core/{app,info}.rs`, `layout/sys.rs`, `proto/handshake.rs` | the tables of sections 2 and 3 pass as tests |
-| B | **Connection.** Script, pre-`hello` steps, command line, error texts by cause, version rules | new app files `assets/ssh-connect.sh`, `ssh_deploy.rs`, `vm/{ssh_deploy,ssh_args,ssh_error}.rs`; `vm/upgrade.rs`, shared hashing in `wsl_deploy.rs` | the tables of section 1 pass; an askpass program can be plugged in |
-| C | **Questions.** `zookeepr ssh-ask`, the askpass mode, the dialogs | new `zookeepr/src/ssh_ask/`, `main.rs`, `cli/args.rs`; new app files `conn/ask.rs`, `vm/ask.rs`, `ui/ask_dialog.rs` | every row of the questions table; no secret in a log or a dump of the messages |
-| D | **Limits on a core.** T2, T3, T5, T6, T7, T9 | new `conn/inbox.rs`, `conn/env/incoming.rs`, `vm/{tree,attention}.rs`, `vm/tabs/harness.rs`, `ui/projects/cells.rs`, `ui/root/{mirrors,paste,session,tray_life}.rs` | a fake hostile core in the tests gets nothing |
-| E | **Servers in the GUI.** Add, name, reorder, remove, uninstall; config | new `vm/{servers,config/servers}.rs`, `ui/server_dialog.rs`, `ui/root/servers.rs`; `vm/{config,settings}.rs`, `ui/{window,rail}.rs`, `ui/root/envs.rs` | journey: add, use, restart the app, remove |
-| F | **States and bad networks.** The new states, banners, backoff by cause, cached tree, tray counts | `vm/conn_state.rs`, `conn/env.rs`, `ui/root/{render,snapshots,tray}.rs` | cut, delay and reboot journeys |
-| G | **Files and links.** Uploads, `localhost` links | `vm/paste/uploads.rs`, `ui/terminal_view/paste.rs`, `vm/links.rs` | paste and link cases of section 6 |
-| H | **Test bed and rules.** Unprivileged `sshd` on localhost, relay with cuts and delay, systemd job, `docs/security.md`, acceptance file, PLAN | new `zookeepr-testkit/src/{sshd,relay}.rs`, workflows, `docs/` | A to G use it; security review done |
+| A | **Core on a server.** Start rule, run dir, `degraded` with the warning `logout_ends_terminals`, one connection per app (`Hello.app`) | `zookeepr/src/ipc/launch/*`, `ipc/platform/linux.rs`, `ipc/{hub,conn,daemon}.rs`, `core/{app,info}.rs`, `layout/sys.rs`, `zookeepr-proto/src/handshake.rs` | the tables of sections 2 and 3 pass as tests |
+| B | **Connection.** Script, steps before `hello`, command line, `End` from what `ssh` says, version rules | new `assets/ssh-connect.sh`, `ssh_deploy.rs`, `vm/{ssh_deploy,ssh_args,ssh_end}.rs`; `conn/{mod,launch,upgrade}.rs`, `vm/{server,upgrade}.rs`, `wsl_deploy.rs` | the tables of section 1 pass; any askpass program can be plugged in |
+| C | **Questions.** `zookeepr ssh-ask`, the askpass mode, the dialogs | new `zookeepr/src/ssh_ask/`; `zookeepr/src/{main.rs,cli/args.rs}`; new `conn/ask.rs`, `vm/ask.rs`, `ui/ask_dialog.rs`, `ui/root/ask.rs` | every row of the questions table; no secret in a log or a dump of the messages |
+| D | **Limits on a core.** T2, T3, T5, T6, T7, T9 | `conn/inbox.rs`, `conn/env/records.rs`, `ui/root/{focus,batch,tray_life,toasts}.rs`, `vm/attention.rs`, `vm/tabs/harness.rs` | a fake hostile core in the tests gets nothing |
+| E | **Servers in the GUI.** `[servers.<key>]`, add, name, reorder, remove, uninstall | new `vm/config/servers.rs`, `ui/server_dialog.rs`, `ui/root/servers.rs`; `vm/{config,settings,rail,env_chooser}.rs`, `vm/config/*`, `ui/{window,rail}.rs`, `ui/root/{envs,session,distros,settings}.rs` | journey: add, use, restart the app, remove |
+| F | **States and bad networks.** The new states, banners, backoff, cached tree, tray counts, connecting at the start | `vm/{conn_state,boot}.rs`, `conn/env.rs`, `conn/env/incoming.rs`, `ui/root/{links,render,snapshots,tray}.rs` | cut, delay and reboot journeys |
+| G | **Files and links.** Uploads, `localhost` links; no "Open in Explorer" and no image icon offered for a server | `vm/{paste,links,remove}.rs`, `vm/paste/*`, `conn/paste_path.rs`, `ui/terminal_view/*`, `ui/root/{paste,editing,flows}.rs` | the paste and link rows of section 6 |
+| H | **Test bed and rules.** Unprivileged `sshd` on localhost, relay with cuts and delay, systemd job, `ssh:` in `ZOOKEEPR_TEST_ENVS`, `docs/security.md`, acceptance file, PLAN | new `zookeepr-testkit/src/{sshd,relay}.rs`; `vm/e2e_control.rs`, `e2e_control.rs`, workflows, `docs/` | A to G use it; security review done |
 
-- G also needs the paste target from slice 0. D and G both reach the paste code: D owns `ui/root/paste.rs`, G the two files named.
+**All eight can be built at once.** What they still touch together:
+
+- **One line each**: `mod` lines (`ui/root.rs`, `vm/mod.rs`, `ui/mod.rs`, `lib.rs`, `zookeepr/src/lib.rs`); a field in `RootView`
+  or `Session` (`ui/root.rs`: C, E); the `Hello` literal in `Wire::hello` (`conn/mod.rs`, B's: A adds its field there); acceptance
+  rows and `ui-spec.toml` copy (each slice its own).
+- **T6 without new keys**: a server's terminal whose id another environment already lists is not listed (D, in `ui/root/batch.rs`),
+  so the views and G's paste code keep looking up by terminal id.
+- **Order of merging**: A, B, C, D and G in any order, then E, then F. Before E is merged no server is on the rail, so nothing of
+  the others can show; F's journeys need A, B and E. H's `sshd` and relay come first if possible: B, C and F test with them.
 - For H: `sshd` runs as a normal user from its extracted package with `UsePAM no`, `StrictModes no`, its own host key, and
   `SshdSessionPath`/`SshdAuthPath` (10.x); its config path must be absolute. [run] `PerSourcePenalties no`, or failing tests lock the rest out.
 

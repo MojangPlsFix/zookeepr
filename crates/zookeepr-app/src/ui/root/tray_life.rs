@@ -7,7 +7,7 @@
 use gpui::{AppContext as _, Context, Task, Window};
 
 use super::batch::Changes;
-use super::session::Focus;
+use super::focus::Focus;
 use super::{
     CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, Update,
     ViewInput, view_for,

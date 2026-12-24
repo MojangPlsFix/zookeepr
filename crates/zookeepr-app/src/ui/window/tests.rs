@@ -168,6 +168,11 @@ fn settings_follow_the_core_os() {
     let settings = |env| config.settings_for(env).expect("a usable file");
     assert_eq!(settings(NATIVE_ID).shell, native);
     assert_eq!(settings("wsl:Ubuntu").shell, "/bin/fish");
+    assert_eq!(
+        settings("ssh:build").shell,
+        "auto",
+        "a path of this computer is none there"
+    );
     assert_eq!(settings(NATIVE_ID).scrollback.lines, 100);
 }
 

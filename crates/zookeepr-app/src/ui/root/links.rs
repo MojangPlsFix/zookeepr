@@ -1,0 +1,111 @@
+//! The environments' links as the root runs them: an attempt, what follows a loss, the reconnect at its backoff time, and
+//! the actions of the banner that tells about it.
+
+use std::time::Duration;
+
+use gpui::Context;
+
+use super::RootView;
+use crate::ui::press::released;
+use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
+use crate::vm::env_chooser;
+
+impl RootView {
+    /// One `core connect` attempt for environment `env`; a failed spawn schedules the next.
+    pub(super) fn spawn_link(&mut self, env: usize, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        s.retry[env] = None;
+        if s.envs[env].spec.launch.is_none() || !s.linked[env] {
+            return;
+        }
+        if let Err(e) = s.envs[env].connect(&s.inbox, now) {
+            tracing::error!(error = e, "a connection did not start");
+            self.schedule_retry(env, cx);
+        }
+    }
+
+    /// `env`'s link ended: a real distro's running state is asked first (one `wsl.exe -l --running -q`, off the UI
+    /// thread); a distro that stopped is drawn stopped and not booted again until a confirmed start, anything else
+    /// reconnects at its backoff time.
+    pub(super) fn after_loss(&mut self, env: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(launch) = s.envs[env].spec.launch.clone().filter(|l| l.deploy.is_some()) else {
+            self.schedule_retry(env, cx);
+            return;
+        };
+        let name = s.envs[env].spec.name.clone();
+        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+            let running = cx
+                .background_executor()
+                .spawn(async move { launch.distro_running() })
+                .await;
+            released(cx).await;
+            let _ = this.update(cx, |this, cx| {
+                if env_chooser::reconnects_after_loss(running) {
+                    this.schedule_retry(env, cx);
+                    return;
+                }
+                this.distro_stopped(env, &name, cx);
+            });
+        }));
+    }
+
+    /// Arms the reconnect of `env` at its backoff time; it runs with or without a window (tray-only).
+    pub(super) fn schedule_retry(&mut self, env: usize, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(at) = s.envs[env].state.retry_at(now) else {
+            return;
+        };
+        if at <= now {
+            self.spawn_link(env, cx);
+            return;
+        }
+        let wait = Duration::from_millis(at - now);
+        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            // The root may be gone; nothing is left to reconnect then.
+            let _ = this.update(cx, |this, cx| this.spawn_link(env, cx));
+        }));
+    }
+
+    /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens
+    /// the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
+    /// D11) a connected one of another build.
+    pub(super) fn banner_action(&mut self, label: &str, cx: &mut Context<Self>) {
+        if label == OPEN_LOGS {
+            self.open_logs(cx);
+            return;
+        }
+        if label == RESUME_ALL {
+            if let Some(s) = self.session.as_mut() {
+                s.envs[s.selected].resume_all();
+            }
+            return;
+        }
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        let env = s.selected;
+        match s.envs[env].state.phase() {
+            Phase::Refused { .. } => {
+                // The refusing core drains and exits; its link's end reconnects (AC-UPG-11). Already gone: now.
+                s.envs[env].state.restart();
+                if !s.envs[env].restart_core() {
+                    s.envs[env].state.lost(now);
+                    self.schedule_retry(env, cx);
+                }
+            }
+            Phase::Connected => {
+                // The update banner (AC-STATE-12): the core drains and exits, and the link's end reconnects to the
+                // app's own build.
+                s.envs[env].restart_core();
+                cx.notify();
+            }
+            _ => {
+                s.envs[env].state.restart();
+                self.schedule_retry(env, cx);
+            }
+        }
+    }
+}

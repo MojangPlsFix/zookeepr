@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscription, Task, Window};
 
-use super::session::Focus;
+use super::focus::Focus;
 use super::{Errand, RootView, UiZoom};
 use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent};
 use crate::ui::projects::ProjectsView;

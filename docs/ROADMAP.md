@@ -693,11 +693,12 @@ uses the shared contracts rather than adding a second implementation of existing
 
 **Goal:** add a machine such as `user@server` in the GUI and get it in the rail like a WSL distro, with its own projects,
 worktrees, agents and usage. The core runs on the server, so its terminals keep running when the connection drops or
-the PC is off. Comes before the browser companion (user, 2026-12-22); D2 changes when the first item starts.
+the PC is off. Comes in alpha 6 (user, 2026-12-24), before the browser companion; DECISIONS "Linux servers over SSH".
 
-- [ ] **Prove it with one Linux server.** Run `zookeepr core connect` over the system's `ssh` and deploy the static Linux
-  core the way the WSL deploy does (same check, versions and cleanup), in the user's home, without root. Nothing listens
-  on the network but the server's own SSH. arm64 servers need an arm64 core (D3).
+- [x] **Prove it with one Linux server.** (`docs/spikes/f-ssh.md`, with the slices A to H of what
+  follows.) Run `zookeepr core connect` over the system's `ssh` and deploy the static Linux core the way the WSL deploy does
+  (same check, versions and cleanup), in the user's home, without root. Nothing listens on the network but the server's own
+  SSH. arm64 servers need an arm64 core (D3).
 - [ ] **Settle the security rules first.** `ssh` owns keys, agent, config and known hosts: zookeepr stores no password or key
   and never accepts an unknown host by itself. Decide how `ssh` asks for a password, a passphrase or a host key in the
   GUI. Agent logins, tokens and usage stay on the server. Threat model in `docs/security.md`, and a security review.

@@ -463,11 +463,13 @@ impl ConfigDiff {
 }
 
 /// The OS a core runs on, which picks its `[shell]` entry (D24): `windows` for the native Windows core, `unix`
-/// for a Linux core (native Linux or a WSL distro).
+/// for a Linux core of this computer (native Linux or a WSL distro). A path from here means nothing on a server, whose
+/// core finds its shell itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoreOs {
     Windows,
     Unix,
+    Server,
 }
 
 impl Config {
@@ -483,12 +485,13 @@ impl Config {
     /// entry, `[shell_integration]`, `[terminal]` scrollback, `[resume]`, `[agents]` and the `[usage.*]` switches.
     pub fn core_settings(&self, os: CoreOs) -> Settings {
         let shell = match os {
-            CoreOs::Windows => &self.shell.windows,
-            CoreOs::Unix => &self.shell.unix,
+            CoreOs::Windows => self.shell.windows.clone(),
+            CoreOs::Unix => self.shell.unix.clone(),
+            CoreOs::Server => Settings::default().shell,
         };
         let usage = &self.usage;
         Settings {
-            shell: shell.clone(),
+            shell,
             shell_integration: self.shell_integration.enabled,
             scrollback: Scrollback {
                 lines: self.terminal.scrollback_lines,

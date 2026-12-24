@@ -87,8 +87,10 @@ mod envs;
 /// The kept errors: the count at the gear and the list.
 mod errors;
 mod flows;
+mod focus;
 mod keys;
 mod layout;
+mod links;
 mod overlays;
 mod paste;
 /// `Quit and stop all terminals`: the question, the stop and its answers.

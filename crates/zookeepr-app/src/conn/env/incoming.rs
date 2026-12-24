@@ -74,6 +74,10 @@ impl EnvConn {
                 }
                 vec![Update::Stream { terminal, frame }]
             }
+            Item::Why(end) => {
+                self.state.ended_by(end);
+                Vec::new()
+            }
             Item::Ended(_) => self.end_link(now),
             Item::Build(build) => {
                 self.link_build = Some(build);
@@ -340,7 +344,7 @@ impl EnvConn {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::RemovalChecked(removal)]
             }
-            Pending::Hide { hidden, .. } => match serde_json::from_value::<Worktree>(value) {
+            Pending::Hide { hidden, .. } => match self.read::<Worktree>(value) {
                 Ok(worktree) => {
                     let id = worktree.id.as_str().to_owned();
                     self.upsert_worktree(worktree);
@@ -373,7 +377,7 @@ impl EnvConn {
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {
-                if let Some(projects) = self.skipped.rows("project", value) {
+                if let Some(projects) = self.records("project", value) {
                     self.projects = projects;
                     self.projects.sort_by_key(|p| p.project.order);
                 }
@@ -381,7 +385,7 @@ impl EnvConn {
                 Vec::new()
             }
             Pending::WorktreeList { project } => {
-                if let Some(listed) = self.skipped.rows::<Worktree>("worktree", value) {
+                if let Some(listed) = self.records::<Worktree>("worktree", value) {
                     match project {
                         Some(id) => {
                             self.worktrees.retain(|w| w.project.as_str() != id);
@@ -393,7 +397,7 @@ impl EnvConn {
                 self.sort_worktrees();
                 vec![Update::Projects]
             }
-            Pending::TerminalNew { request } => match serde_json::from_value::<TerminalInfo>(value) {
+            Pending::TerminalNew { request } => match self.read::<TerminalInfo>(value) {
                 Ok(info) => {
                     let terminal = info.id.as_str().to_owned();
                     self.upsert_terminal(info);
@@ -404,7 +408,7 @@ impl EnvConn {
                     message: err.to_string(),
                 }],
             },
-            Pending::AgentSpawn { request } => match serde_json::from_value::<AgentSpawned>(value) {
+            Pending::AgentSpawn { request } => match self.read::<AgentSpawned>(value) {
                 Ok(spawned) => {
                     let terminal = spawned.terminal.id.as_str().to_owned();
                     self.upsert_terminal(spawned.terminal);
@@ -435,7 +439,7 @@ impl EnvConn {
             }
             Pending::ProjectAdd { .. } => {
                 let mut updates = vec![Update::Projects];
-                if let Some(view) = self.skipped.row::<ProjectView>("project", value) {
+                if let Some(view) = self.record::<ProjectView>("project", value) {
                     let id = view.project.id.as_str().to_owned();
                     self.request(
                         WORKTREE_LIST,
@@ -463,7 +467,7 @@ impl EnvConn {
                 vec![Update::Completed { prefix: typed, paths }]
             }
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
-            Pending::WorktreeCreate { branch } => match serde_json::from_value::<WorktreeCreated>(value) {
+            Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
                 Ok(done) => {
                     self.upsert_worktree(done.worktree.clone());
                     vec![
@@ -538,7 +542,7 @@ impl EnvConn {
     /// The terminals as the core listed them: nothing held for the old list applies any more.
     pub(super) fn set_terminals(&mut self, list: Value) {
         self.pace.clear();
-        if let Some(terminals) = self.skipped.rows("terminal", list) {
+        if let Some(terminals) = self.records("terminal", list) {
             self.terminals = terminals;
             self.terminals_listed = true;
         }
@@ -546,8 +550,7 @@ impl EnvConn {
 
     /// The readable rows of a readings list; true when they changed.
     fn set_usage(&mut self, readings: Value) -> bool {
-        self.skipped
-            .rows("usage reading", readings)
+        self.records("usage reading", readings)
             .is_some_and(|readings| self.usage.set(readings))
     }
 
@@ -556,7 +559,7 @@ impl EnvConn {
             EventBody::Upsert {
                 kind: RecordKind::Terminal,
                 value,
-            } => match self.skipped.row::<TerminalInfo>("terminal", value) {
+            } => match self.record::<TerminalInfo>("terminal", value) {
                 Some(info) => self.upsert_terminal(info),
                 None => Vec::new(),
             },
@@ -576,7 +579,7 @@ impl EnvConn {
                 kind: RecordKind::Project,
                 value,
             } => {
-                let view = self.skipped.row::<ProjectView>("project", value);
+                let view = self.record::<ProjectView>("project", value);
                 let changed = view.is_some_and(|view| self.upsert_project(view));
                 changed.then_some(Update::Projects).into_iter().collect()
             }
@@ -592,7 +595,7 @@ impl EnvConn {
                 kind: RecordKind::Worktree,
                 value,
             } => {
-                let worktree = self.skipped.row::<Worktree>("worktree", value);
+                let worktree = self.record::<Worktree>("worktree", value);
                 let changed = worktree.is_some_and(|worktree| self.upsert_worktree(worktree));
                 changed.then_some(Update::Projects).into_iter().collect()
             }

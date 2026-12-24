@@ -131,7 +131,7 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   "<impl Debug for .*>::fmt",              # formatting only, no behaviour contract
   "replace sys_[a-z0-9_]+ ",               # thin syscall wrappers named `sys_*` (platform code is otherwise confined to pty/ and ipc/platform/)
   "replace discover_app ",                 # wsl.rs IO shell over SystemHost (Windows only); constant empty elsewhere, logic lives in discover/rail_distros
-  'conn/mod\.rs:.*\b(Launch::start|Launch::distro_running|Link::spawn|pump|read_loop|forward_stderr)\b', # IO shell of the client engine: bridge spawn, its reader, writer and stderr threads, the `wsl.exe` liveness query; frame decoding stays in scope
+  'conn/(mod|launch)\.rs:.*\b(Launch::start|Launch::open|Launch::distro_running|Link::spawn|pump|read_loop|forward_stderr)\b', # IO shell of the client engine: bridge spawn, its reader, writer and stderr threads, the `wsl.exe` liveness query; frame decoding stays in scope
   'replace EnvConn::(link_no|sync) ',       # compiled only with `ui-test` (the UI harness); the mutation suite builds without it
   'EnvConn::requests_pending',             # compiled only with `ui-test`, as above
   'replace Inbox::is_empty ',              # compiled only with `ui-test`, as above

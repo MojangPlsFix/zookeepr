@@ -1,13 +1,13 @@
 //! Environment starts and the rail (M1.U16, M1.U17, D37): the start prompt and its commands, rail clicks, focus
-//! back to the terminal, the reconnect banner's actions and `Open logs`.
+//! back to the terminal, and `Open logs`.
 
 use gpui::{AppContext as _, Context, Window};
+use zookeepr_proto::model::EnvId;
 
 use super::RootView;
 use crate::conn::Launch;
 use crate::conn::env::Update;
 use crate::ui::window::AppConfig;
-use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser::{self, Command, EnvOp};
 use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
@@ -262,45 +262,6 @@ impl RootView {
         }
     }
 
-    /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens
-    /// the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
-    /// D11) a connected one of another build.
-    pub(super) fn banner_action(&mut self, label: &str, cx: &mut Context<Self>) {
-        if label == OPEN_LOGS {
-            self.open_logs(cx);
-            return;
-        }
-        if label == RESUME_ALL {
-            if let Some(s) = self.session.as_mut() {
-                s.envs[s.selected].resume_all();
-            }
-            return;
-        }
-        let now = self.now_ms(cx);
-        let Some(s) = self.session.as_mut() else { return };
-        let env = s.selected;
-        match s.envs[env].state.phase() {
-            Phase::Refused { .. } => {
-                // The refusing core drains and exits; its link's end reconnects (AC-UPG-11). Already gone: now.
-                s.envs[env].state.restart();
-                if !s.envs[env].restart_core() {
-                    s.envs[env].state.lost(now);
-                    self.schedule_retry(env, cx);
-                }
-            }
-            Phase::Connected => {
-                // The update banner (AC-STATE-12): the core drains and exits, and the link's end reconnects to the
-                // app's own build.
-                s.envs[env].restart_core();
-                cx.notify();
-            }
-            _ => {
-                s.envs[env].state.restart();
-                self.schedule_retry(env, cx);
-            }
-        }
-    }
-
     pub(super) fn open_logs(&mut self, cx: &mut Context<Self>) {
         match crate::ui::window::state_dir() {
             Ok(dir) => cx.open_with_system(&dir),
@@ -322,10 +283,13 @@ pub(super) fn setting_up(id: &str, cx: &gpui::App) -> bool {
     wsl_id::distro_of(id).is_some_and(|name| cx.try_global::<AppConfig>().is_some_and(|c| c.setting_up(name)))
 }
 
-/// Whether the rail lists environment `id`: the native one, or a registered distro that is not hidden.
+/// Whether the rail lists environment `id`: the native one, or a registered distro that is not hidden. No server is
+/// listed yet.
 pub(super) fn on_rail(id: &str, cx: &gpui::App) -> bool {
-    let Some(name) = wsl_id::distro_of(id) else {
-        return id == NATIVE_ID;
+    let name = match id.parse() {
+        Ok(EnvId::Native) => return true,
+        Ok(EnvId::Wsl(name)) => name,
+        Ok(EnvId::Ssh(_)) | Err(_) => return false,
     };
     cx.try_global::<AppConfig>()
         .is_some_and(|c| !c.config().environments.is_hidden(id) && c.distros().iter().any(|d| d.name == name))

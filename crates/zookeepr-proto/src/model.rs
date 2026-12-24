@@ -19,17 +19,49 @@ pub struct EnvIdError(pub String);
 
 impl fmt::Display for EnvIdError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} is not `native` or `wsl:<distro>`", self.0)
+        write!(f, "{:?} is not `native`, `wsl:<distro>` or `ssh:<server>`", self.0)
     }
 }
 
 impl std::error::Error for EnvIdError {}
 
-/// An environment: the native OS or one WSL distro (D7). Wire form `"native"` / `"wsl:<distro>"`.
+/// The longest [`ServerKey`], in bytes.
+pub const SERVER_KEY_MAX: usize = 32;
+
+/// The name of a server's entry in `config.toml` (`[servers.<key>]`) and so its identity: 1 to [`SERVER_KEY_MAX`] of
+/// `a-z`, `0-9` and `-`. It goes into a file name as it is ([`crate::layout::env_snapshot_file`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ServerKey(String);
+
+impl ServerKey {
+    /// `None` for a text that is no key.
+    pub fn new(key: &str) -> Option<ServerKey> {
+        let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        ((1..=SERVER_KEY_MAX).contains(&key.len()) && key.bytes().all(ok)).then(|| ServerKey(key.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ServerKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// An environment: the native OS, one WSL distro, or a server over SSH (D7). Wire form `"native"`, `"wsl:<distro>"`,
+/// `"ssh:<key>"`.
+///
+/// Match on it, or on what [`str::parse`] makes of an id, without a wildcard: whoever asks "is it a distro?" and takes the
+/// rest for this computer opens a server's paths here.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum EnvId {
     Native,
     Wsl(String),
+    /// Only the app calls it that: the core on a server is `native` to itself.
+    Ssh(ServerKey),
 }
 
 impl fmt::Display for EnvId {
@@ -37,6 +69,7 @@ impl fmt::Display for EnvId {
         match self {
             EnvId::Native => f.write_str("native"),
             EnvId::Wsl(distro) => write!(f, "wsl:{distro}"),
+            EnvId::Ssh(key) => write!(f, "ssh:{key}"),
         }
     }
 }
@@ -48,10 +81,12 @@ impl FromStr for EnvId {
         if s == "native" {
             return Ok(EnvId::Native);
         }
-        match s.strip_prefix("wsl:") {
-            Some(distro) if !distro.is_empty() => Ok(EnvId::Wsl(distro.to_owned())),
-            _ => Err(EnvIdError(s.to_owned())),
-        }
+        let known = match s.split_once(':') {
+            Some(("wsl", distro)) if !distro.is_empty() => Some(EnvId::Wsl(distro.to_owned())),
+            Some(("ssh", key)) => ServerKey::new(key).map(EnvId::Ssh),
+            _ => None,
+        };
+        known.ok_or_else(|| EnvIdError(s.to_owned()))
     }
 }
 

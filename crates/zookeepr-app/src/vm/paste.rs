@@ -7,9 +7,11 @@
 //! src/terminal/drag_paths.rs `quote_paths`/`validate_paths`, Apache-2.0) and Orca (`sanitizeBracketedPasteText`,
 //! the image-path rule of `terminal-drop-path-writer.ts`); see DECISIONS "Paste, image paste and drops".
 
+use zookeepr_proto::model::EnvId;
+
 use crate::vm::close::{Action, Dialog};
 use crate::vm::tabs::Harness;
-use crate::vm::wsl_id::{self, DEFAULT_AUTOMOUNT_ROOT};
+use crate::vm::wsl_id::DEFAULT_AUTOMOUNT_ROOT;
 
 /// What ESC becomes in pasted text: the visible SYMBOL FOR ESCAPE (Orca), so no pasted sequence (a nested
 /// `ESC[20ESC[201~1~` included) can end the bracketed paste early or drive the terminal.
@@ -50,7 +52,7 @@ pub struct PasteTarget {
 }
 
 impl PasteTarget {
-    /// The target of a terminal in environment `env` (`native`, `wsl:<distro>`) whose core reports default shell
+    /// The target of a terminal in environment `env` whose core reports default shell
     /// `shell` and, for a distro, `automount_root` (default `/mnt/`). `host_windows`: the app runs on Windows, so the
     /// native environment's shell is PowerShell or cmd.
     pub fn new(
@@ -61,14 +63,14 @@ impl PasteTarget {
         harness: Option<Harness>,
         takes_files: bool,
     ) -> PasteTarget {
-        let wsl = wsl_id::distro_of(env).map(|distro| WslTarget {
-            distro: distro.to_owned(),
-            automount_root: automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned(),
-        });
-        let shell = if wsl.is_some() || !host_windows {
-            ShellKind::Posix
-        } else {
-            windows_shell(shell)
+        let (shell, wsl) = match env.parse() {
+            Ok(EnvId::Wsl(distro)) => {
+                let automount_root = automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned();
+                (ShellKind::Posix, Some(WslTarget { distro, automount_root }))
+            }
+            Ok(EnvId::Ssh(_)) => (ShellKind::Posix, None),
+            Ok(EnvId::Native) | Err(_) if host_windows => (windows_shell(shell), None),
+            Ok(EnvId::Native) | Err(_) => (ShellKind::Posix, None),
         };
         PasteTarget {
             shell,

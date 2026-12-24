@@ -1,12 +1,14 @@
 //! What opens a folder in the file manager (M2.U3 "Open in Explorer"): `explorer.exe` with the Windows path on
 //! Windows (a WSL path through [`crate::wsl::linux_to_windows`] over the distro's automount root); `xdg-open` on
-//! Linux. Pure; `open_path.rs` runs it. Outside `ui/` and `vm/`, which never name WSL paths (D37).
+//! Linux; nothing for a server's paths, which name nothing here. Pure; `open_path.rs` runs it. Outside `ui/` and `vm/`, which never name WSL paths (D37).
+
+use zookeepr_proto::model::EnvId;
 
 use crate::vm::remove::HostOs;
 use crate::vm::wsl_id;
 use crate::wsl;
 
-/// The program and argument that open `path` of environment `env` (`native`, `wsl:<distro>`) in the file manager.
+/// The program and argument that open `path` of environment `env` in the file manager.
 /// `automount_root` is the one the distro's core reported (default `/mnt/`). An error for an environment this host
 /// cannot show and for a path [`wsl::linux_to_windows`] refuses.
 pub fn reveal(
@@ -15,16 +17,17 @@ pub fn reveal(
     path: &str,
     automount_root: Option<&str>,
 ) -> Result<(&'static str, String), String> {
-    match (host, env.strip_prefix(wsl_id::PREFIX)) {
-        (HostOs::Windows, None) => Ok(("explorer.exe", path.to_owned())),
-        (HostOs::Windows, Some(distro)) => {
+    let id = env.parse().map_err(|e| format!("cannot open {path} of {env}: {e}"))?;
+    match (host, id) {
+        (HostOs::Windows, EnvId::Native) => Ok(("explorer.exe", path.to_owned())),
+        (HostOs::Windows, EnvId::Wsl(distro)) => {
             let root = automount_root.unwrap_or(wsl_id::DEFAULT_AUTOMOUNT_ROOT);
-            wsl::linux_to_windows(path, distro, root)
+            wsl::linux_to_windows(path, &distro, root)
                 .map(|windows| ("explorer.exe", windows))
                 .map_err(|e| format!("cannot open {path} of {env}: {e}"))
         }
-        (HostOs::Linux, None) => Ok(("xdg-open", path.to_owned())),
-        (HostOs::Linux, Some(_)) => Err(format!("cannot open {path} of {env} here")),
+        (HostOs::Linux, EnvId::Native) => Ok(("xdg-open", path.to_owned())),
+        (HostOs::Linux, EnvId::Wsl(_)) | (_, EnvId::Ssh(_)) => Err(format!("cannot open {path} of {env} here")),
     }
 }
 
@@ -53,6 +56,27 @@ mod tests {
             reveal(HostOs::Linux, "wsl:Ubuntu", "/home/n/z", None),
             Err("cannot open /home/n/z of wsl:Ubuntu here".into())
         );
+    }
+
+    /// A server's path is never opened here, whatever it spells: `explorer.exe` starts a program and signs in to a share.
+    /// Nor is the path of an id this build does not know.
+    #[test]
+    fn a_servers_path_is_never_opened_here() {
+        for path in [
+            r"C:\Windows\System32\calc.exe",
+            r"\\host\share\x",
+            "/etc/passwd",
+            "https://example.com",
+        ] {
+            for host in [HostOs::Windows, HostOs::Linux] {
+                for env in ["ssh:build", "ssh:", "ssh:../x", "", "docker:x", "wsl"] {
+                    assert!(
+                        reveal(host, env, path, Some("/mnt/")).is_err(),
+                        "{host:?} {env:?} {path}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
