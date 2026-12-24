@@ -7,6 +7,7 @@ mod harness;
 
 mod a11y;
 mod agents;
+mod ask;
 mod close;
 mod config;
 mod conn;
@@ -47,6 +48,7 @@ mod scale;
 mod scroll;
 mod scrollbars;
 mod search;
+mod servers;
 mod settings;
 mod setup;
 mod skills;

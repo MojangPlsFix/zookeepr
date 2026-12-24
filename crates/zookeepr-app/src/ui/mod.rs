@@ -4,6 +4,7 @@
 
 pub mod actions;
 pub mod agents;
+pub mod ask_dialog;
 pub mod clock;
 pub mod close_confirm;
 pub mod config_watch;
@@ -26,6 +27,7 @@ pub mod projects;
 pub mod rail;
 pub mod root;
 pub mod scrollbar;
+pub mod server_dialog;
 pub mod settings;
 pub mod skills;
 pub mod smoke;

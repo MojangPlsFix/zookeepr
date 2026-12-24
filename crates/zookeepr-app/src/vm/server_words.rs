@@ -1,0 +1,132 @@
+//! What the app says about a server's connection: how it comes about, and for each way it fails one sentence that says why
+//! and one that says what to do.
+
+use super::config::servers::known_host;
+use super::server::{End, Server};
+
+/// `copy.server_*`.
+pub const CHECKING: &str = "Checking {name}…";
+pub const INSTALLING: &str = "Installing zookeepr on {name}, {percent} %…";
+pub const STARTING: &str = "Starting zookeepr on {name}…";
+pub const ROOT: &str = "Connected. You sign in as root: agents there can change everything on this server.";
+
+/// How far a connection that comes about is; `installing`: how much of the program was sent, where it had to be.
+pub fn progress(name: &str, installing: Option<u8>) -> String {
+    match installing {
+        None => CHECKING.replace("{name}", name),
+        Some(100..) => STARTING.replace("{name}", name),
+        Some(percent) => INSTALLING
+            .replace("{percent}", &percent.to_string())
+            .replace("{name}", name),
+    }
+}
+
+/// `words` as a part of a sentence: without a full stop.
+fn part(words: &str) -> &str {
+    words.trim().trim_end_matches('.')
+}
+
+/// Why `server` is not connected, and the next step.
+pub fn failure(server: &Server, end: &End) -> String {
+    let name = server.name();
+    match end {
+        End::SignIn => {
+            format!("{name} did not accept the sign-in. Check the user name and your key or password, then try again.")
+        }
+        End::UnknownHost => {
+            format!("The identity of {name} was not confirmed. Try again and compare the fingerprint it shows.")
+        }
+        End::ChangedHost => format!(
+            "The identity of {name} has changed. If you did not reinstall it, someone may be intercepting the connection. \
+             If you did, run ssh-keygen -R {} and try again.",
+            known_host(&server.destination)
+        ),
+        End::Unreachable(words) if words.contains("resolve hostname") => {
+            format!("There is no server with this address: {name}. Check how it is spelled.")
+        }
+        End::Unreachable(words) if words.contains("Connection refused") => {
+            format!("{name} takes no SSH connections at this port. Check the port and that SSH runs there.")
+        }
+        End::Unreachable(_) => {
+            format!("{name} does not answer. Check the address, your network and that the server is on.")
+        }
+        End::Ssh(words) => format!("ssh on this computer reports: {}.", part(words)),
+        End::Unsupported(system) => {
+            format!(
+                "{name} is a {} system. zookeepr runs on Linux x86_64 servers only for now.",
+                part(system)
+            )
+        }
+        End::NotInstalled(words) if words.contains("No space left") => {
+            format!("The disk of {name} is full. Free 30 MB there, then try again.")
+        }
+        End::NotInstalled(words) => {
+            format!(
+                "zookeepr could not start on {name}: {}. Fix that there, then try again.",
+                part(words)
+            )
+        }
+        End::NewerCore => format!("{name} runs a newer zookeepr. Update zookeepr on this computer."),
+        End::Lost => format!("The connection to {name} ended. Try again."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zookeepr_proto::model::ServerKey;
+
+    use super::*;
+    use crate::vm::server::Destination;
+
+    #[test]
+    fn progress_names_the_step() {
+        assert_eq!(progress("box", None), "Checking box…");
+        assert_eq!(progress("box", Some(0)), "Installing zookeepr on box, 0 %…");
+        assert_eq!(progress("box", Some(99)), "Installing zookeepr on box, 99 %…");
+        assert_eq!(progress("box", Some(100)), "Starting zookeepr on box…");
+        // A name is text, not a template.
+        assert_eq!(progress("{percent}", Some(7)), "Installing zookeepr on {percent}, 7 %…");
+    }
+
+    #[test]
+    fn each_failure_has_its_reason_and_a_next_step() {
+        let server = Server {
+            key: ServerKey::new("box").unwrap(),
+            destination: Destination::new("ssh://dev@box.example:2222").unwrap(),
+            name: Some("My box".into()),
+        };
+        for (end, said) in [
+            (End::SignIn, ["did not accept the sign-in", "try again"]),
+            (End::UnknownHost, ["was not confirmed", "fingerprint"]),
+            (End::ChangedHost, ["has changed", "ssh-keygen -R [box.example]:2222 "]),
+            (
+                End::Unreachable("Could not resolve hostname box.example: Name or service not known".into()),
+                ["no server with this address", "spelled"],
+            ),
+            (
+                End::Unreachable("connect to host box.example port 2222: Connection refused".into()),
+                ["no SSH connections", "Check the port"],
+            ),
+            (End::Unreachable(String::new()), ["does not answer", "server is on"]),
+            (
+                End::Ssh("This computer has no ssh. Install the OpenSSH client.".into()),
+                ["has no ssh.", "Install the OpenSSH client."],
+            ),
+            (End::Unsupported("Linux aarch64".into()), ["Linux aarch64", "x86_64"]),
+            (
+                End::NotInstalled("head: write error: No space left on device".into()),
+                ["disk of My box is full", "try again"],
+            ),
+            (
+                End::NotInstalled("The server runs no programs from /home/dev/x.".into()),
+                ["from /home/dev/x. Fix that", "try again"],
+            ),
+            (End::NewerCore, ["newer zookeepr", "Update zookeepr"]),
+            (End::Lost, ["ended", "Try again"]),
+        ] {
+            let text = failure(&server, &end);
+            assert!(said.iter().all(|part| text.contains(part)), "{end:?}: {text}");
+            assert!(!text.contains(".."), "{text}");
+        }
+    }
+}

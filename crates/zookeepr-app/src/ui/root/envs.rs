@@ -11,10 +11,12 @@ use crate::ui::window::AppConfig;
 use crate::vm::env_chooser::{self, Command, EnvOp};
 use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::settings::ServerAct;
 use crate::vm::wsl_id;
 
 impl RootView {
-    /// The panel notice's `Start <distro>`: the palette confirmation, never the start itself (AC-STATE-06).
+    /// The panel notice's action: a server is connected at once; `Start <distro>` opens the palette confirmation, never the
+    /// start itself (AC-STATE-06).
     pub(super) fn ask_to_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.session.as_ref().map(|s| s.env().spec.id.clone()) else {
             return;
@@ -24,6 +26,9 @@ impl RootView {
 
     /// The same confirmation for distro `id` (the Agents page's stopped line, M3.U12).
     pub(super) fn ask_to_start_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(id.parse(), Ok(EnvId::Ssh(_))) {
+            return self.server_act(id, ServerAct::Connect, window, cx);
+        }
         let Some(s) = &self.session else { return };
         let envs = &s.rail.read(cx).model().envs;
         let Some((palette, prompt)) = env_chooser::start_confirmation(envs, id) else {
@@ -88,6 +93,7 @@ impl RootView {
                 self.connect_shown(env, name, cx);
             }
         }
+        self.reconcile_servers(window, cx);
         self.refresh_rail(cx);
         cx.notify();
     }
@@ -200,7 +206,7 @@ impl RootView {
         match action {
             RailAction::SelectEnv(id) => {
                 // An open palette may still name a distro that was unregistered meanwhile.
-                if unregistered(&id, cx) {
+                if gone(&id, cx) {
                     return;
                 }
                 self.leave_settings(window, cx);
@@ -212,15 +218,16 @@ impl RootView {
                     // What the old environment had open goes with it: dialogs, the Edit modal and the palette
                     // close as Cancel, and its notice is cleared, so nothing confirms against the new one.
                     let dismissed = self.dismiss_overlays(cx);
-                    self.switch_env(i, cx);
-                    self.refresh_phase(window, cx);
-                    self.refresh_tabs(window, cx);
-                    self.push_views(window, cx);
+                    self.show_env_at(i, window, cx);
                     if dismissed {
                         self.focus_terminal(window, cx);
                     }
                 }
             }
+            RailAction::AddServer => {
+                self.run_action(super::servers::SERVER_ADD, window, cx);
+            }
+            RailAction::Move { id, to } => self.move_env(&id, to, cx),
             RailAction::OpenErrors => self.open_errors(window, cx),
             RailAction::OpenSettings => self.toggle_settings(window, cx),
             RailAction::Leave => self.focus_terminal(window, cx),
@@ -228,6 +235,14 @@ impl RootView {
             RailAction::OpenUsage(provider) => self.toggle_usage(provider, window, cx),
             RailAction::OpenUpdate => self.toggle_update(window, cx),
         }
+    }
+
+    /// Makes environment `i` the selected one in the window; what is open over it stays.
+    pub(super) fn show_env_at(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_env(i, cx);
+        self.refresh_phase(window, cx);
+        self.refresh_tabs(window, cx);
+        self.push_views(window, cx);
     }
 
     /// Makes environment `i` the selected one, window or not; what shows it is refreshed by the caller.
@@ -283,22 +298,29 @@ pub(super) fn setting_up(id: &str, cx: &gpui::App) -> bool {
     wsl_id::distro_of(id).is_some_and(|name| cx.try_global::<AppConfig>().is_some_and(|c| c.setting_up(name)))
 }
 
-/// Whether the rail lists environment `id`: the native one, or a registered distro that is not hidden. No server is
-/// listed yet.
+/// Whether the rail lists environment `id`: the native one, or a registered distro or a server that is not hidden.
 pub(super) fn on_rail(id: &str, cx: &gpui::App) -> bool {
-    let name = match id.parse() {
-        Ok(EnvId::Native) => return true,
-        Ok(EnvId::Wsl(name)) => name,
-        Ok(EnvId::Ssh(_)) | Err(_) => return false,
+    let Ok(env) = id.parse() else { return false };
+    let shown = |known: &dyn Fn(&AppConfig) -> bool| {
+        cx.try_global::<AppConfig>()
+            .is_some_and(|c| !c.config().environments.is_hidden(id) && known(c))
     };
-    cx.try_global::<AppConfig>()
-        .is_some_and(|c| !c.config().environments.is_hidden(id) && c.distros().iter().any(|d| d.name == name))
+    match env {
+        EnvId::Native => true,
+        EnvId::Wsl(name) => shown(&|c| c.distros().iter().any(|d| d.name == name)),
+        EnvId::Ssh(key) => shown(&|c| c.config().servers.contains_key(key.as_str())),
+    }
 }
 
-/// Whether `id` names a WSL distro that is no longer registered; false without an [`AppConfig`] (fixtures).
-fn unregistered(id: &str, cx: &gpui::App) -> bool {
-    wsl_id::distro_of(id).is_some()
-        && cx
-            .try_global::<AppConfig>()
-            .is_some_and(|c| !c.distros().iter().any(|d| wsl_env_id(&d.name) == id))
+/// Whether `id` names a WSL distro that is no longer registered or a server that `config.toml` has no more; false without
+/// an [`AppConfig`] (fixtures).
+fn gone(id: &str, cx: &gpui::App) -> bool {
+    let Some(config) = cx.try_global::<AppConfig>() else {
+        return false;
+    };
+    match id.parse() {
+        Ok(EnvId::Native) | Err(_) => false,
+        Ok(EnvId::Wsl(name)) => !config.distros().iter().any(|d| d.name == name),
+        Ok(EnvId::Ssh(key)) => !config.config().servers.contains_key(key.as_str()),
+    }
 }

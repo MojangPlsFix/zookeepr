@@ -77,6 +77,8 @@ fn rail(selected: &str, arch: EnvState) -> Vec<EnvButton> {
                 guid: None,
             },
         ],
+        servers: Vec::new(),
+        add_server: false,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some(selected.into()),
@@ -201,6 +203,7 @@ impl Render for Host {
         let host = cx.entity().downgrade();
         let notice = env_chooser::notice(
             &self.selected,
+            "",
             self.state_of(&self.selected).unwrap_or(EnvState::Connected),
         );
         let panel = div()

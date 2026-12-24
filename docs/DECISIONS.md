@@ -2015,3 +2015,36 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   `sshd` such a test is reported as skipped on a developer's machine and fails in CI, whose int jobs declare the capability. What
   only logind decides, a core after the last logout, runs every night over real logins to the runner itself (`ci/ssh-server.sh`).
   Criteria are the area SSH (`docs/acceptance/servers.md`), the threat model is `docs/security.md` "Servers over SSH".
+
+## Questions of a server's ssh (agent, 2026-12-24)
+
+(Part of "Linux servers over SSH"; the choices of its slice C.)
+
+- **One listener for one sign-in.** For a connection the user starts, the app runs the `zookeepr` of this computer's own
+  bridge as `zookeepr ssh-ask`. It binds a socket of its own in the run dir (`ask-<5 letters>`, as long as `core.sock`, the
+  user's alone like that one), makes a random token, and speaks JSON lines on stdio. It ends, and its socket goes, when the core
+  answers or the link ends, so there is no way in while a server is merely connected. A socket that a killed listener left is
+  removed by the next one after a minute.
+- **`zookeepr` is also the askpass program.** With `ZOOKEEPR_ASK_SOCKET` and `ZOOKEEPR_ASK_TOKEN` set and one argument, that
+  argument is a question and never a command. Only the environment of that `ssh` has these variables. They hold no secret of the
+  user: whoever can read them runs as the user already.
+- **An answer is a type without a text for logs** (`Secret`), wiped when dropped. It exists in the field, on two pipes and the
+  socket. The field shows bullets, also to assistive technology and the input method, and copies nothing. What the window
+  system, the clipboard it was pasted from and `ssh` keep is theirs.
+- **An answer belongs to one question id**, which is never used again. A question that ends while the user has it in front of
+  him turns into "*name* is no longer waiting" with a Close button, so what he types on reaches no other question.
+- **A question shows only while its server is the selected environment** and nothing else is open; it waits otherwise, also
+  while the window is closed to the tray. A dialog that came over another server or terminal would take keys meant for that one.
+  Several servers can ask at once, each on its own page.
+- **Cancel ends the connection**: `ssh` is killed before it could send an empty password, and nothing is tried again. A wrong
+  answer is asked again as often as `ssh` does (`NumberOfPasswordPrompts`), with "That was not accepted."
+- **The window's own words are only for `ssh`'s own two questions**, a key's passphrase and an unknown host. OpenSSH puts
+  `(user@host)` in front of whatever a server writes, so a prompt that starts with a bracket is never one of them. Everything else
+  stands in a box under "*name* asks:", and under "The server wrote this text." when a server did.
+- **Trusting a host sends its fingerprint**, not `yes`, and Cancel has the focus first.
+- **Refused without asking**: a host that is known by a key of another type, where `ssh` asks (10.6 refuses it by
+  itself): a known server that suddenly has only another key looks the same as an interception, a key that differs from the one known for the address, a
+  host question whose fingerprint cannot be read, and learning further host keys (`UpdateHostKeys ask`). The first three show the
+  text of a changed host.
+- **The command for a changed host** is made only of a plain host name and file name: a jump host can write to the same stream,
+  and the user may paste the command into a shell.

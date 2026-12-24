@@ -22,7 +22,7 @@ use zookeepr_proto::setup::{SetupAction, SetupRow, SetupState, SetupStatus};
 use crate::vm::env_chooser;
 use crate::vm::harness_versions::{HarnessVersions, Shown};
 use crate::vm::keymap::{Chord, Key};
-use crate::vm::rail::EnvState;
+use crate::vm::rail::{EnvState, SERVER_LABEL};
 use crate::vm::session_updates;
 use crate::vm::setup::{Run, SetupCall};
 use crate::vm::tabs::Harness;
@@ -345,15 +345,17 @@ pub struct Page {
 }
 
 fn body_for(env: &EnvInfo) -> Body {
-    match env.state {
-        EnvState::Connected => Body::Loading,
-        EnvState::Stopped => Body::Stopped(start_line(&env.id)),
-        EnvState::Starting => Body::Starting(starting_line(&env.id)),
+    let server = env.label.strip_prefix(SERVER_LABEL);
+    match (env.state, server) {
+        (EnvState::Connected, _) => Body::Loading,
+        (EnvState::Stopped, Some(name)) => Body::Stopped(format!("Connect to {name} to set up its agents")),
+        (EnvState::Stopped, None) => Body::Stopped(start_line(&env.id)),
+        (EnvState::Starting, name) => Body::Starting(starting_line(&env.id, name.unwrap_or_default())),
     }
 }
 
-fn starting_line(env_id: &str) -> String {
-    env_chooser::notice(env_id, EnvState::Starting).map_or_else(
+fn starting_line(env_id: &str, name: &str) -> String {
+    env_chooser::notice(env_id, name, EnvState::Starting).map_or_else(
         || format!("Starting {}", env_chooser::env_name(env_id)),
         |notice| notice.text,
     )

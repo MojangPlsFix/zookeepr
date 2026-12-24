@@ -177,7 +177,7 @@ impl RootView {
             .as_deref()
             .and_then(|id| conn.terminals.iter().find(|t| t.id.as_str() == id))
             .cloned();
-        if self.palette.is_none() && self.dialog.is_none() && self.settings.is_none() {
+        if self.palette.is_none() && self.dialog.is_none() && self.asking.is_closed() && self.settings.is_none() {
             match &id {
                 Some(id) => s.mirrors.focus(id, window, cx),
                 // The focused view may be gone with its tab: global chords still reach the root.
@@ -346,6 +346,7 @@ impl RootView {
             Action::RemoveWorktree(_)
             | Action::RemoveProject { .. }
             | Action::HideWorktree(_)
+            | Action::RemoveServer { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => {}
         }
@@ -378,6 +379,7 @@ impl RootView {
             match action {
                 Some(Action::Agents(reply)) => this.setup_reply(reply, Plan::All, window, cx),
                 Some(Action::UpdateFirst { update, named }) => this.update_first(update, named, cx),
+                Some(Action::RemoveServer { key, uninstall }) => this.remove_server(&key, uninstall, window, cx),
                 Some(action) => this.perform(action, &env, cx),
                 None => {}
             }

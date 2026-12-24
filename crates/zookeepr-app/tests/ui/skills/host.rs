@@ -71,6 +71,8 @@ fn rail(arch: EnvState) -> Vec<EnvButton> {
                 guid: None,
             },
         ],
+        servers: Vec::new(),
+        add_server: false,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some("native".into()),

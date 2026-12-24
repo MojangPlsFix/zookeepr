@@ -114,6 +114,7 @@ fn defaults_match_plan_sketch() {
     assert_eq!((c.shell.windows.as_str(), c.shell.unix.as_str()), ("auto", "auto"));
     assert!(c.shell_integration.enabled);
     assert!(c.environments.hidden.is_empty());
+    assert!(c.servers.is_empty());
     assert!(c.resume.enabled);
     assert_eq!(c.resume.max_parallel_agents, 2);
     assert!(c.resume.harness_hooks);
@@ -140,7 +141,7 @@ fn section_names_are_exactly_the_top_level_keys() {
     names.sort();
     keys.sort();
     assert_eq!(names, keys);
-    assert_eq!(Section::ALL.len(), 12);
+    assert_eq!(Section::ALL.len(), 13);
 }
 
 #[test]

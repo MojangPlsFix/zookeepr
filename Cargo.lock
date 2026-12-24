@@ -7521,6 +7521,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

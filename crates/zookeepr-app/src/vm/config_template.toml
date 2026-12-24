@@ -35,6 +35,14 @@
 # Environment ids not shown, e.g. ["wsl:Arch"]. docker-desktop* distros are always hidden.
 #hidden = []
 
+[servers]
+# Linux servers over SSH, each a section of its own as "Add server" writes it. The part behind the dot is the entry's
+# key: a-z, 0-9 and -, and it stays as it is. destination is user@server, ssh://user@server:2222 or a name from
+# ~/.ssh/config, never with a password.
+# [servers.build]
+# destination = "dev@build.example"
+# name = "Build box"
+
 [resume]
 # Resume agents after a core restart.
 #enabled = true
