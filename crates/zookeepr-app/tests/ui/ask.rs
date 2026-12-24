@@ -293,6 +293,101 @@ fn cancel_ends_the_link_and_nothing_is_tried_again() {
     assert!(sheet(&mut app).is_none());
 }
 
+/// The app's own connection to the test bed's `sshd`, each question answered in the window.
+#[cfg(target_os = "linux")]
+mod with_ssh {
+    use zookeepr_app::conn::{Before, bin_name};
+    use zookeepr_app::vm::server::{Destination, End, Server};
+    use zookeepr_proto::model::ServerKey;
+    use zookeepr_testkit::sshd::HOST;
+    use zookeepr_testkit::{Sshd, skip_without};
+
+    use super::*;
+
+    fn launch(sshd: &Sshd, home: &Home) -> Launch {
+        let server = Server {
+            key: ServerKey::new("build").expect("a key"),
+            destination: Destination::new(HOST).expect("a destination"),
+            name: Some("Build box".into()),
+        };
+        // No program of ours: the sign-in works, and nothing is installed.
+        let bundle = home.root.join(bin_name());
+        std::fs::write(&bundle, "no program").expect("write the bundle");
+        let mut launch = Launch::server(&server, true);
+        launch.program = sshd.client_dir().join("ssh");
+        match launch.deploy.as_mut() {
+            Some(Before::Server(ssh)) => ssh.bundle = bundle,
+            other => panic!("a server's launch: {other:?}"),
+        }
+        launch
+    }
+
+    fn connect(app: &mut App, sshd: &Sshd, home: &Home) {
+        let launch = launch(sshd, home);
+        update(app, |root, _, cx| root.connect_asking(0, launch, cx));
+    }
+
+    fn end(app: &mut App) -> End {
+        let mut end = None;
+        app.wait("the end of the link", |a| {
+            end = a.read(|r, _| r.end().cloned());
+            end.is_some()
+        });
+        end.expect("waited for")
+    }
+
+    /// AC-SSH-27, AC-SSH-28, AC-SSH-29.
+    #[test]
+    fn the_window_answers_a_real_sign_in() {
+        let sshd = match Sshd::start() {
+            Ok(sshd) => sshd,
+            Err(why) => return skip_without("sshd", &why),
+        };
+        let home = Home::new();
+        let mut app = open(&home);
+        sshd.forget_host();
+        sshd.lock_key("open sesame");
+
+        connect(&mut app, &sshd, &home);
+        wait_title(&mut app, "Is this the right server?");
+        app.driver.keys("escape");
+        assert_eq!(end(&mut app), End::UnknownHost);
+
+        connect(&mut app, &sshd, &home);
+        let asked = wait_title(&mut app, "Is this the right server?");
+        assert!(asked.facts.contains(&("Fingerprint", sshd.fingerprint())), "{asked:?}");
+        app.driver.keys("tab enter");
+        wait_title(&mut app, "Passphrase of your SSH key");
+        app.driver.type_text("wrong").keys("enter");
+        app.wait("the question again", |a| sheet(a).is_some_and(|sheet| sheet.again));
+        app.driver.type_text("open sesame").keys("enter");
+        let end_of_it = end(&mut app);
+        assert!(matches!(end_of_it, End::NotInstalled(_)), "signed in: {end_of_it:?}");
+        assert!(sheet(&mut app).is_none());
+
+        connect(&mut app, &sshd, &home);
+        wait_title(&mut app, "Passphrase of your SSH key");
+        app.driver.keys("escape");
+        assert_eq!(end(&mut app), End::SignIn);
+
+        sshd.change_host_key();
+        connect(&mut app, &sshd, &home);
+        let changed = wait_title(&mut app, "The identity of Build box has changed");
+        assert_eq!(changed.facts, [("New fingerprint", sshd.fingerprint())]);
+        app.driver.keys("shift-tab enter");
+        let copied = app
+            .driver
+            .cx
+            .update(|cx| cx.read_from_clipboard())
+            .and_then(|item| item.text());
+        assert_eq!(copied, changed.command);
+        app.driver.keys("escape");
+        assert!(sheet(&mut app).is_none());
+        update(&mut app, |root, _, cx| root.show_changed_host(0, cx));
+        assert_eq!(sheet(&mut app), Some(changed), "again, on request");
+    }
+}
+
 fn unknown_host() -> String {
     format!(
         "The authenticity of host 'build.example (192.0.2.17)' can't be established.\nED25519 key fingerprint is {PRINT}.\n\

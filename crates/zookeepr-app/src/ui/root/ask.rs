@@ -13,7 +13,7 @@ use crate::conn::{Item, Launch};
 use crate::ui::actions;
 use crate::ui::ask_dialog::{AskEvent, AskView, ask_key};
 use crate::ui::press::released;
-use crate::vm::ask::{About, Asks, ChangedHost, GivenUp};
+use crate::vm::ask::{About, Asks, GivenUp};
 use crate::vm::conn_state::Phase;
 use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::rail::NATIVE_ID;
@@ -57,6 +57,12 @@ struct Open {
 }
 
 impl RootView {
+    /// Why the selected server is not connected.
+    #[cfg(feature = "ui-test")]
+    pub fn end(&self) -> Option<&End> {
+        self.session.as_ref()?.env().state.end()
+    }
+
     /// Shows environment `id`, also one that the rail does not list.
     #[cfg(feature = "ui-test")]
     pub fn show_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,6 +161,27 @@ impl RootView {
         self.asking.connections.insert(id, connection);
     }
 
+    /// The dialog about the changed identity of environment `env`, when that is why it is not connected.
+    pub fn show_changed_host(&mut self, env: usize, cx: &mut Context<Self>) {
+        let Some(conn) = self.session.as_ref().map(|s| &s.envs[env]) else {
+            return;
+        };
+        if let Some(End::ChangedHost(host)) = conn.state.end() {
+            let mut asks = Asks::new(&conn.spec.name);
+            asks.host_changed(host.clone());
+            let connection = Connection {
+                no: 0,
+                asks,
+                asker: None,
+                link: false,
+                cancelled: None,
+                _pump: Task::ready(()),
+            };
+            self.asking.connections.insert(conn.spec.id.clone(), connection);
+            cx.notify();
+        }
+    }
+
     /// The listener of sign-in `no` runs, or not.
     fn asker_started(
         &mut self,
@@ -244,10 +271,10 @@ impl RootView {
             let Some(conn) = self.session.as_ref().map(|s| &s.envs[env]) else {
                 return;
             };
-            if conn.state.end() == Some(&End::ChangedHost)
+            if let Some(End::ChangedHost(host)) = conn.state.end()
                 && let Some(connection) = self.asking.connections.get_mut(&conn.spec.id)
             {
-                connection.asks.host_changed(ChangedHost::default());
+                connection.asks.host_changed(host.clone());
             }
             self.end_questions(env, cx);
         }
