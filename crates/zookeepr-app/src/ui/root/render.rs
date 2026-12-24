@@ -31,7 +31,7 @@ use crate::vm::server_state::ServerBanner;
 use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
 
 /// Above and below the lines of a banner that wraps.
-const BANNER_PADDING_Y: f32 = 6.0;
+const BANNER_PADDING_Y: f32 = 4.0;
 /// Between the line and the action of a work column without a project.
 const EMPTY_GAP: f32 = 4.0;
 
