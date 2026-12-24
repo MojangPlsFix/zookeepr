@@ -7,6 +7,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0-alpha.5] - 2026-12-24
+
+### In short
+
+- Hover over a link to see it, Ctrl+click to open it.
+- Ctrl+Shift+F finds text in the terminal. The project filter is now Ctrl+Shift+S.
+- The tray menu shows which agents need you, and takes you there.
+- Agents can be updated before they resume, and while their sessions are open.
+- "Quit and stop all terminals" says what ends, and your sessions come back at the next start.
+- Windows programs started from a WSL terminal stay open when zookeepr quits.
+
+### New
+
+- Ctrl+Shift+F finds text in a terminal and its history; Enter, the arrow keys or two buttons step through the matches.
+- Web addresses in a terminal are underlined under the pointer; Ctrl+click opens them in the browser.
+- The tray menu shows which agents need you, the counts and your usage limits; a click opens the agent. The icon gets a dot while one waits.
+- A setting for updating agents before their sessions resume: ask, always or never.
+- After a restart zookeepr asks before it resumes agents that have a newer version: update them first, or resume them as they are.
+- The Agents page updates agents with open sessions: they end once idle and come back in the same tabs, a never used one empty.
+
+### Changed
+
+- Windows terminals use Microsoft's newer console host (1.25): in PowerShell the prompt stays in place when the window changes size.
+- Agents that report what they are doing no longer make zookeepr write to the disk several times a second.
+- The project filter now opens with Ctrl+Shift+S, because Ctrl+Shift+F finds in the terminal.
+- "Quit and stop all terminals" says what ends and offers to just quit. Its agents and tabs come back at the next start.
+
+### Fixed
+
+- After /clear or /resume an agent tab comes back with the conversation it showed last, not the one it was started with.
+- A click on a button or row is no longer lost when something appears above it just then, such as a distro that connects.
+- Dialogs, the Edit window and the usage details fit the narrowest window; buttons without room take a second line.
+- An agent that a failed update removed is no longer offered for an update.
+- Typing stays quick while several other terminals print a lot at once.
+- Windows notifications get their icon back when its file was moved or deleted.
+- "Quit and stop all terminals" in the tray menu brings an open window to the front, so its question is seen.
+- When a core refuses "Restart core", its environment stays usable and offers the restart again.
+- A tab whose program is not running no longer says that it could not show the terminal, for example after a restart.
+- The question about setting up your agents also comes when the core on this computer is of another version.
+- On Windows the tray icon and its menu are sharp at 125 %, 150 % and 200 % display scale.
+- A finished agent you have not looked at yet stays in Attention when its session comes back after an update or a restart.
+- A Windows program started in a WSL terminal, like VS Code or Explorer, stays open when zookeepr quits or updates.
+
 ## [0.1.0-alpha.4] - 2026-12-23
 
 ### In short
