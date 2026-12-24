@@ -25,9 +25,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::linger::CORE_LINGER;
-use zookeepr_proto::mgmt::{
-    CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreStatusParams, CoreStopParams, CoreStopResult,
-};
+use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP, CoreStatusParams};
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{
     APP_ACTIVATE, APP_VIEW, Activate, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
@@ -50,7 +48,6 @@ use crate::agent::harness::Harness;
 use crate::core::app::{self, AppConn};
 use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
 use crate::core::info::{DaemonInfo, Live};
-use crate::core::restart;
 use crate::core::settings::Push;
 use crate::skill::Op as SkillOp;
 
@@ -70,6 +67,7 @@ mod long;
 mod replies;
 mod report;
 mod setup;
+mod stop;
 mod term_update;
 mod usage;
 mod workspace;
@@ -306,7 +304,8 @@ impl Method {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopKind {
     /// `core.stop`: every program ends; terminals become `Stopped{user}`, or `Lost` to `resume` with the next daemon.
-    Stop { resume: bool },
+    /// `for_good`: the other apps are told, so that none starts the next one by itself.
+    Stop { resume: bool, for_good: bool },
     /// `core.restart` (also an accepted `if_idle`): terminals become `Lost` and are resumed by the next daemon.
     Restart,
     /// SIGTERM: a planned resumable shutdown, like a restart; not `core.stop`.
@@ -320,6 +319,8 @@ pub enum StopKind {
 pub struct Conn {
     state: ConnState,
     caller: Option<Caller>,
+    /// When it was last answered `core.status` ([`Ctx::now_ms`]).
+    told_ms: Option<u64>,
 }
 
 impl Conn {
@@ -349,6 +350,8 @@ impl Conn {
 pub struct Ctx<'a> {
     pub info: &'a DaemonInfo,
     pub live: Live,
+    /// The daemon's monotonic clock.
+    pub now_ms: u64,
     /// The harness lookup of `welcome` / `core.status` `harnesses` (`agent::sys::Agents::harnesses`), run per use.
     pub harnesses: &'a dyn Fn() -> Vec<String>,
     /// Admission is closed: the daemon is stopping.
@@ -566,7 +569,7 @@ pub fn on_msg(conn: &mut Conn, msg: Result<ClientMsg, BadMessage>, ctx: &Ctx<'_>
     }
 }
 
-fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
+fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
     if let Err(err) = conn.state.admit(&req.m) {
         return send(req.id, Err(err));
     }
@@ -581,11 +584,14 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
     };
     let live = ctx.live;
     match method {
-        Method::CoreStatus => send(
-            req.id,
-            req.params::<CoreStatusParams>()
-                .and_then(|_| to_value(&core_status(ctx))),
-        ),
+        Method::CoreStatus => {
+            conn.told_ms = Some(ctx.now_ms);
+            send(
+                req.id,
+                req.params::<CoreStatusParams>()
+                    .and_then(|_| to_value(&core_status(ctx))),
+            )
+        }
         // `status` and `events.subscribe` take no params; unknown ones are ignored (additive protocol).
         Method::Status => Action::Status {
             id: req.id,
@@ -649,24 +655,8 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(p) => Action::Release(req.id, p.point),
             Err(err) => send(req.id, Err(err)),
         },
-        Method::CoreStop => match req.params::<CoreStopParams>().and_then(|params| {
-            let stopped = to_value(&CoreStopResult {
-                stopped: true,
-                terminals: live.live_terminals,
-            })?;
-            Ok((stopped, params.resume))
-        }) {
-            Ok((ok, resume)) => stop(req.id, ok, StopKind::Stop { resume }),
-            Err(err) => send(req.id, Err(err)),
-        },
-        Method::CoreRestart => match req
-            .params::<CoreRestartParams>()
-            .and_then(|params| restart::decide(params.if_idle, live))
-            .and_then(|ok| to_value(&ok))
-        {
-            Ok(ok) => stop(req.id, ok, StopKind::Restart),
-            Err(err) => send(req.id, Err(err)),
-        },
+        Method::CoreStop => stop::on_stop(req, live, conn.told_ms, ctx.now_ms),
+        Method::CoreRestart => stop::on_restart(req, live),
         Method::TerminalNew => {
             let by = conn.creator();
             match req.params::<TerminalNewAt>() {

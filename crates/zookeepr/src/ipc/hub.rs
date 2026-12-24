@@ -9,11 +9,12 @@
 //! With idle exit enabled, every change of the load (a client added or removed, a role accepted, the terminal
 //! counts) re-evaluates the idle deadline under the lock and re-arms the timer thread when it moved.
 //!
-//! Each entry also keeps its connection's `app.view`, so removing the entry (EOF) clears it; app-only events go to
-//! the one connection `core::app` picks.
+//! Each entry also keeps its connection's `app.view`, so removing the entry (EOF) clears it; which app gets an
+//! app-only event is in `apps`.
 //!
 //! The hub is also the terminals' [`Host`]: their events, their live count and their coalescing deadlines.
 
+mod apps;
 mod pulse;
 
 use std::collections::HashMap;
@@ -89,6 +90,8 @@ struct Entry {
     subscribed: bool,
     /// The connection's last `app.view`.
     view: Option<AppView>,
+    /// [`Registry::views`] at its last view that had the focus.
+    focused: u64,
     /// The running app it belongs to (`Hello::app`).
     app: Option<String>,
 }
@@ -113,6 +116,8 @@ struct Registry {
     waiting: Waiting,
     /// The lists being built ([`Hub::reply_list`]).
     lists: Vec<Weak<Watch>>,
+    /// How many `app.view`s came.
+    views: u64,
 }
 
 /// What a logout of the login over SSH ends ([`Live::logout_ends`]).
@@ -129,16 +134,6 @@ impl Registry {
         self.clients.values().any(|e| e.role == Some(role))
     }
 
-    /// The current app connection.
-    fn app(&self) -> Option<AppConn<'_>> {
-        app::current(self.clients.iter().map(|(&id, e)| AppConn {
-            id,
-            role: e.role,
-            subscribed: e.subscribed,
-            view: e.view.as_ref(),
-        }))
-    }
-
     /// Queues `body` under the next `seq` for every subscribed client; returns its `seq`.
     fn broadcast(&mut self, body: &EventBody) -> u64 {
         self.seq += 1;
@@ -153,20 +148,6 @@ impl Registry {
             entry.subscribed = entry.queue.push(Arc::clone(&frame));
         }
         seq
-    }
-
-    /// Queues `body` under the next `seq` for client `id`; unsubscribes it when its queue refuses.
-    fn push_event(&mut self, id: ClientId, body: &EventBody) -> bool {
-        let seq = self.seq + 1;
-        let Some(entry) = self.clients.get_mut(&id) else {
-            return false;
-        };
-        let Some(frame) = encode(&EventRef { seq, body }) else {
-            return false;
-        };
-        self.seq = seq;
-        entry.subscribed = entry.queue.push(frame);
-        entry.subscribed
     }
 
     fn live(&self) -> Live {
@@ -380,6 +361,7 @@ impl Hub {
                 role: None,
                 subscribed: false,
                 view: None,
+                focused: 0,
                 app: None,
             },
         );
@@ -552,7 +534,7 @@ impl Hub {
             if queued && subscribed {
                 // The `remove` first: a record of that id made again since is in `replay`, after it.
                 for body in gone.iter().chain(&replay) {
-                    reg.push_event(id, body);
+                    reg.send_event(&[id], body);
                 }
             }
             return queued;
@@ -617,28 +599,6 @@ impl Hub {
         let cmd = at_ms.map_or(Cmd::Cancel(Deadline::Usage), |at| Cmd::Arm(Deadline::Usage, at));
         // A send fails only while the server shuts down.
         let _ = idle.hook.timer.send(cmd);
-    }
-
-    /// The current app connection's last `app.view`; `None` with no app or before its first.
-    pub(crate) fn app_view(&self) -> Option<AppView> {
-        self.lock().app().and_then(|app| app.view.cloned())
-    }
-
-    /// Keeps `view` as client `id`'s `app.view` until it sends another or disconnects.
-    pub(crate) fn set_view(&self, id: ClientId, view: AppView) {
-        if let Some(entry) = self.lock().clients.get_mut(&id) {
-            entry.view = Some(view);
-        }
-    }
-
-    /// Sends an app-only event to the attached app ([`app::target`]) under the next `seq`. Returns whether it was
-    /// queued; otherwise it is dropped, never kept for a later app.
-    pub(crate) fn to_app(&self, body: &EventBody) -> bool {
-        let mut reg = self.lock();
-        let Some(id) = app::target(reg.app().as_ref()) else {
-            return false;
-        };
-        reg.push_event(id, body)
     }
 
     /// Publishes the event `build` returns, if any, built under the registry lock as a subscription's snapshot is:
@@ -769,8 +729,8 @@ impl Host for Hub {
         Hub::publish(self, body);
     }
 
-    fn to_app(&self, body: &EventBody) -> bool {
-        Hub::to_app(self, body)
+    fn to_apps(&self, body: &EventBody) -> bool {
+        self.to_apps_but(None, body)
     }
 
     fn set_live(&self, running: &AtomicU32) {
@@ -787,13 +747,11 @@ impl Host for Hub {
     }
 
     fn watched(&self, terminal: &zookeepr_proto::ids::TerminalId) -> bool {
-        self.app_view()
-            .is_some_and(|view| crate::status::watched(&view, terminal))
+        self.any_view(|view| crate::status::watched(view, terminal))
     }
 
     fn on_screen(&self, terminal: &zookeepr_proto::ids::TerminalId) -> bool {
-        self.app_view()
-            .is_some_and(|view| crate::status::on_screen(&view) == Some(terminal))
+        self.any_view(|view| crate::status::on_screen(view) == Some(terminal))
     }
 }
 

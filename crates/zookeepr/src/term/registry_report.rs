@@ -80,7 +80,7 @@ impl Report {
         if applied.changed || settled {
             status_changed(terminal, status, &*self.host, &*self.records);
             if let Some(reason) = applied.attention {
-                self.host.to_app(&EventBody::Attention(Attention {
+                self.host.to_apps(&EventBody::Attention(Attention {
                     terminal: terminal.clone(),
                     reason,
                 }));

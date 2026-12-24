@@ -45,6 +45,7 @@ struct Harness {
     info: DaemonInfo,
     conn: Conn,
     live: Live,
+    now_ms: u64,
     draining: bool,
     test_clock: bool,
     /// The current app connection's view: `None` = no app attached, `Some(None)` = attached without a view.
@@ -59,6 +60,7 @@ impl Harness {
             info: info(),
             conn: Conn::default(),
             live: Live::default(),
+            now_ms: 0,
             draining: false,
             test_clock: false,
             app: None,
@@ -73,6 +75,7 @@ impl Harness {
         let ctx = Ctx {
             info: &self.info,
             live: self.live,
+            now_ms: self.now_ms,
             harnesses: &lookup,
             draining: self.draining,
             test_clock: self.test_clock,
@@ -81,6 +84,7 @@ impl Harness {
                 role: Some(Role::App),
                 subscribed: true,
                 view: view.as_ref(),
+                focused: 0,
             }),
         };
         on_msg(&mut self.conn, decode_client_msg(&bytes), &ctx)
@@ -441,7 +445,10 @@ fn mismatched_proto_is_refused_but_management_still_answers() {
     }
     assert_eq!(
         stop(&h.request(5, "core.stop", json!({})), 5).1,
-        StopKind::Stop { resume: false }
+        StopKind::Stop {
+            resume: false,
+            for_good: false
+        }
     );
     assert_eq!(
         stop(&h.request(6, "core.restart", json!({"if_idle":false})), 6).1,
@@ -756,12 +763,37 @@ fn core_stop_reports_stopped_terminals() {
     let mut h = Harness::new();
     h.hello(PROTO, "cli");
     h.live.live_terminals = 2;
-    for (params, resume) in [(json!({}), false), (json!({"resume":true}), true)] {
+    for (params, resume, for_good) in [
+        (json!({}), false, false),
+        (json!({"resume":true}), true, false),
+        (json!({"resume":true,"for_good":true}), true, true),
+    ] {
         let (v, kind) = stop(&h.request(1, "core.stop", params), 1);
         assert_eq!(v, json!({"stopped":true,"terminals":2}));
-        assert_eq!(kind, StopKind::Stop { resume });
+        assert_eq!(kind, StopKind::Stop { resume, for_good });
     }
     assert_eq!(err(&h.request(2, "core.stop", json!(5)), 2).code, ErrorCode::BadRequest);
+}
+
+/// AC-SSH-78: a stop that the network kept too long after the last `core.status` does nothing.
+#[test]
+fn a_stop_that_comes_late_is_refused() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let fresh = json!({"resume":true,"for_good":true,"fresh_ms":5000});
+    let refused = |h: &mut Harness| err(&h.request(9, "core.stop", fresh.clone()), 9).code;
+    assert_eq!(refused(&mut h), ErrorCode::Timeout, "never told");
+    h.now_ms = 1_000;
+    ok(&h.request(1, "core.status", json!({})), 1);
+    h.now_ms = 6_001;
+    assert_eq!(refused(&mut h), ErrorCode::Timeout);
+    h.now_ms = 6_000;
+    stop(&h.request(2, "core.stop", fresh.clone()), 2);
+    h.now_ms = 90_000;
+    ok(&h.request(3, "core.status", json!({})), 3);
+    stop(&h.request(4, "core.stop", fresh.clone()), 4);
+    h.now_ms = 990_000;
+    stop(&h.request(5, "core.stop", json!({})), 5);
 }
 
 #[test]

@@ -234,7 +234,10 @@ fn stop_records(layout: &Layout) -> Result<(), String> {
     let Some(mut model) = model else {
         return Ok(());
     };
-    let stop = StopKind::Stop { resume: false };
+    let stop = StopKind::Stop {
+        resume: false,
+        for_good: false,
+    };
     model
         .set_terminal_states(|rec| final_state(stop, &rec.state, false))
         .map(drop)

@@ -2,10 +2,11 @@
 //! `status` reports from its `app.view`, and where app-only events (`app.activate`, `focus_requested`) go.
 //!
 //! - The current app connection is the newest subscribed connection whose `hello` was accepted with the `app`
-//!   role, else the newest such connection. A second `zookeepr-app` launch (an `app` connection that only sends
+//!   role, the one whose window last got the focus before the others, else the newest such connection. Two computers may
+//!   show one core: what the user asks for in a terminal happens where he is. A second `zookeepr-app` launch (an `app` connection that only sends
 //!   `app.activate`, never subscribing) therefore never displaces the running app.
 //! - `app.view` is connection-scoped: it lives with the connection's registry entry, so EOF clears it.
-//! - An app-only event goes to the current app connection once it has subscribed (its events carry `seq`s
+//! - An app-only event that asks for a window goes to the current app connection once it has subscribed (its events carry `seq`s
 //!   after its snapshot). With no such connection the event is dropped (`shown:false`), never queued.
 //!
 //! Pure: the client registry (`ipc::hub`) describes its connections as [`AppConn`]s and performs the result.
@@ -22,14 +23,17 @@ pub struct AppConn<'a> {
     pub subscribed: bool,
     /// Its last `app.view`.
     pub view: Option<&'a AppView>,
+    /// The higher, the later its window last said that it has the focus; 0 before it did.
+    pub focused: u64,
 }
 
-/// The current app connection: the newest subscribed one with the `app` role, else the newest with that role.
+/// The current app connection: of the subscribed ones with the `app` role the one whose window last got the focus,
+/// else the newest, else the newest with that role.
 pub fn current<'a>(conns: impl IntoIterator<Item = AppConn<'a>>) -> Option<AppConn<'a>> {
     conns
         .into_iter()
         .filter(|conn| conn.role == Some(Role::App))
-        .max_by_key(|conn| (conn.subscribed, conn.id))
+        .max_by_key(|conn| (conn.subscribed, conn.focused, conn.id))
 }
 
 /// The connections that `id`, which just said hello, replaces, out of all of its app's (`same`): the older ones. A cut
@@ -48,7 +52,7 @@ pub fn older(id: u64, same: impl IntoIterator<Item = u64>) -> Option<Vec<u64>> {
     Some(older)
 }
 
-/// Where an app-only event goes: the current app connection, once it has subscribed.
+/// Where an app-only event that asks for a window goes: the current app connection, once it has subscribed.
 pub fn target(current: Option<&AppConn<'_>>) -> Option<u64> {
     current.filter(|conn| conn.subscribed).map(|conn| conn.id)
 }
