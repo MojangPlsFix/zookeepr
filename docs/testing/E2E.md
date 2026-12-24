@@ -456,6 +456,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-36 | Update now: an installed app finds a release on a stand-in for GitHub, survives a broken download, then replaces itself while a terminal runs; "In short" once | APP BR D CLI | L | fast | M5 |
 | E2E-37 | Agents updated before their sessions come back: after a loss the question, the updater, then the sessions; with sessions open a wait that is called off, then their end, the update and their return | APP D CLI | L, W | fast | M5 |
 | E2E-38 | A Linux server over SSH: added with one field, a project, a shell and an agent there, the window and the app closed and opened, removed with everything on it | APP D | L | fast | M5 |
+| E2E-39 | A Linux server that goes away: a cut, a PC that slept, a laptop without its network, a restart of the server, and 20 MB over a slow connection | APP D | L | full | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -918,6 +919,20 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   4. **Quit and start the app.** The server connects by itself, with the same two terminals (AC-SSH-21, AC-SSH-47).
   5. **Remove, with the tick.** The question counts both; afterwards nothing of zookeepr runs or lies on the server, and the entry and its snapshot are gone here (AC-SSH-42, AC-SSH-43).
 - **ACs:** AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26.
+
+#### E2E-39 · A Linux server that goes away and comes back
+
+- **Setup:** as E2E-38, with a relay (§2.15) between the app's `ssh` and the server, which is in `config.toml` from the start. Two tests:
+- **Steps** (`e2e_39_a_server_goes_away_and_comes_back_full`):
+  1. **Tray and dialog.** They count the server's agent and shell (AC-SSH-56).
+  2. **Cut.** Nothing passes and nobody is told: within 25 s the banner says that the connection is lost, the tree stays, what is typed goes nowhere, and native works; the closing dialog says that what runs on the server goes on (AC-SSH-23, AC-SSH-48, AC-SSH-50, AC-SSH-56).
+  3. **Back.** The same tabs with their text, and nothing runs that was typed meanwhile; the agent was not started again (AC-SSH-49, AC-SSH-50, AC-SSH-51).
+  4. **A PC that slept.** The old connection is dead and new ones pass: the app makes one by itself (AC-SSH-23, AC-SSH-51).
+  5. **No network at the start.** The app shows the server's tree and connects native; when the window gets the focus it tries at once (AC-SSH-49, AC-SSH-50, AC-SSH-53).
+  6. **Restart of the server.** Every process there was killed: the agent comes back with `--resume <id>`, the shell in its tab (AC-SSH-54).
+  7. **Quit and stop all terminals** ends the server's too (AC-SSH-56).
+- **Steps** (`e2e_39_a_slow_network_ends_in_the_last_screen_full`): 10 Mbit/s and 150 ms round trip. 20 MB of output would take 16 s; the last screen is there within 5 s of its end, and a new shell opened meanwhile within 5 s (AC-SSH-52).
+- **ACs:** AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56.
 
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
@@ -1383,6 +1398,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
 | E2E-38 | AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26 |
+| E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

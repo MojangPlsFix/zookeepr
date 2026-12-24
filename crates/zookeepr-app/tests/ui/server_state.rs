@@ -43,10 +43,10 @@ fn unreachable() -> End {
 
 /// AC-SSH-48: every reason shows its text and its button over the terminal, once, and the rail tells what the app does.
 #[test]
-fn ac_ssh_48_every_state_of_a_server_is_told() {
+fn every_state_of_a_server_is_told() {
     case(
-        "ac_ssh_48_every_state_of_a_server_is_told",
-        Some("AC-SSH-48"),
+        "every_state_of_a_server_is_told",
+        None,
         "s-server-state",
         "interact",
         || {
@@ -135,10 +135,10 @@ fn ac_ssh_48_every_state_of_a_server_is_told() {
 
 /// AC-SSH-49: the app's own attempts change neither the text nor the rail, and one that waits for the user is not made.
 #[test]
-fn ac_ssh_49_a_server_is_tried_again_by_what_ended_it() {
+fn a_server_is_tried_again_by_what_ended_it() {
     case(
-        "ac_ssh_49_a_server_is_tried_again_by_what_ended_it",
-        Some("AC-SSH-49"),
+        "a_server_is_tried_again_by_what_ended_it",
+        None,
         "s-server-state",
         "interact",
         || {
@@ -161,10 +161,10 @@ fn ac_ssh_49_a_server_is_tried_again_by_what_ended_it() {
 
 /// AC-SSH-55: the offer, what a refusal leaves to do, and the end of it.
 #[test]
-fn ac_ssh_55_programs_are_kept_after_a_logout_by_a_click() {
+fn programs_are_kept_after_a_logout_by_a_click() {
     case(
-        "ac_ssh_55_programs_are_kept_after_a_logout_by_a_click",
-        Some("AC-SSH-55"),
+        "programs_are_kept_after_a_logout_by_a_click",
+        None,
         "s-server-state",
         "interact",
         || {

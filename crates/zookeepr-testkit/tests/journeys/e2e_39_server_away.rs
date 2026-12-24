@@ -204,7 +204,8 @@ zk_journey! {
 }
 
 /// What the flood prints: 20 MB in lines.
-const FLOOD: &str = "yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678 | head -c 20000000";
+const FLOOD: &str =
+    "yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678 | head -c 20000000";
 
 zk_journey! {
     id = "E2E-39", milestone = "M5", platforms = "linux", tier = "full",
