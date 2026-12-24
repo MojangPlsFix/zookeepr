@@ -364,6 +364,30 @@ mod tests {
         }
     }
 
+    /// AC-SSH-24: a server's link has no fixed deadline, and no `wsl.exe` is asked about it.
+    #[test]
+    fn a_server_launch_times_itself_and_is_no_distro() {
+        let server = Server {
+            key: zookeepr_proto::model::ServerKey::new("build").unwrap(),
+            destination: crate::vm::server::Destination::new("dev@build.example").unwrap(),
+            name: Some("Build box".into()),
+        };
+        let bundle = PathBuf::from("/app/linux/zookeepr");
+        let ssh = Ssh::new(&server, true, bundle.clone(), Some("/home/u/zk"));
+        assert!(ssh.asking && ssh.isolated && ssh.root.starts_with(".zookeepr-home/"));
+        let plain = Ssh::new(&server, false, bundle.clone(), None);
+        assert!(!plain.asking && !plain.isolated);
+        assert_eq!(
+            (plain.root.as_str(), &plain.bundle),
+            (crate::vm::deploy::DEFAULT_ROOT, &bundle)
+        );
+        let launch = Launch::ssh(&server, plain);
+        assert_eq!(launch.label, "ssh:build");
+        assert!(launch.times_itself() && launch.distro_running().is_none());
+        let distro = Launch::wsl(Deploy::wsl("Ubuntu", bundle, None));
+        assert!(!distro.times_itself() && !Launch::native("/z".into()).times_itself());
+    }
+
     #[test]
     fn a_native_bridge_build_names_the_binary_it_runs() {
         assert_eq!(bin_name(), if cfg!(windows) { "zookeepr.exe" } else { "zookeepr" });

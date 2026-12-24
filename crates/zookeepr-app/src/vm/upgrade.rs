@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(Upgrade::welcome(OLD, None), (Upgrade::Current, Welcomed::Connect));
     }
 
-    /// AC-UPG-17: two computers with different versions use one server.
+    /// AC-SSH-25: two computers with different versions use one server.
     #[test]
     fn an_older_app_leaves_a_servers_core_alone() {
         const APP: &str = "0.1.0-alpha.6+32be7311";

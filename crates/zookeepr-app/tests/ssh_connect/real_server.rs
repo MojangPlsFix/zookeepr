@@ -70,7 +70,7 @@ macro_rules! real {
     };
 }
 
-/// AC-ENV-26 on a real server: installed once, a cut upload leaves nothing, two at once both connect.
+/// AC-SSH-12, AC-SSH-13 on a real server: installed once, a cut upload leaves nothing, two at once both connect.
 #[test]
 fn installs_and_survives_a_cut_and_a_race() {
     let real = real!("a");

@@ -467,6 +467,8 @@ mod tests {
         assert_eq!(sum(&b"zookeepr".repeat(100)), 536_876_479);
     }
 
+    /// AC-SSH-24: a write that went through starts the wait anew. The last bytes are out of sight in the pipes and windows of
+    /// `ssh` (up to 4 MiB), which a line of 128 kbit/s empties in time.
     #[test]
     fn only_a_person_is_waited_for_without_an_end() {
         assert_eq!(patience(Stage::Connecting, true), None);
@@ -478,6 +480,8 @@ mod tests {
             );
         }
         assert_eq!(patience(Stage::Connected, false), None);
-        assert!(patience(Stage::Checking, false) > patience(Stage::Installing, false));
+        assert_eq!(patience(Stage::Installing, true), Some(Duration::from_secs(45)));
+        let unseen = Duration::from_secs((4 << 20) / (128_000 / 8));
+        assert!(patience(Stage::Checking, false) > Some(unseen));
     }
 }

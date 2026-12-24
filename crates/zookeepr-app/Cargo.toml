@@ -226,11 +226,11 @@ required-features = ["gui"]
 name = "int_wsl_deploy"
 path = "tests/int_wsl_deploy.rs"
 
-# A server's connection (AC-ENV-26 to AC-ENV-28, AC-UPG-18): `ssh`, the login shell and the script that installs and starts
+# A server's connection (area SSH, slice B): `ssh`, the login shell and the script that installs and starts
 # the bridge, against the testkit's `sshd` (Linux), and against the server of `ZOOKEEPR_TEST_SSH` where one is named.
 [[test]]
-name = "int_ssh_connect"
-path = "tests/int_ssh_connect.rs"
+name = "ssh_connect"
+path = "tests/ssh_connect.rs"
 
 # D53 on native Windows (M1.U3): a reader never finds `ui.json` missing or partial while `StdUiFs` saves it.
 [[test]]

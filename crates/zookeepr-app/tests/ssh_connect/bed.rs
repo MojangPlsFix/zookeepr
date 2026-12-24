@@ -3,14 +3,15 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use zookeepr_app::conn::Launch;
+use zookeepr_app::conn::{Inbox, Item, Launch, Link, StreamFrame};
 use zookeepr_app::vm::server::End;
 use zookeepr_app::vm::ssh_deploy::rank;
 use zookeepr_app::wsl_deploy;
 use zookeepr_proto::release::Version;
 use zookeepr_testkit::sshd::HOST;
-use zookeepr_testkit::{Must as _, Sshd, eventually, skip_without};
+use zookeepr_testkit::{Must as _, Relay, Sshd, eventually, skip_without};
 
 use super::{PATIENCE, ROOT, Scratch, attempt, attempt_until, launch, program, ssh_of};
 
@@ -101,7 +102,7 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// AC-ENV-26: a server without zookeepr gets it once, whole, with the link to it; the next connect only looks.
+/// AC-SSH-12, AC-SSH-16: a server without zookeepr gets it once, whole, with the link to it; the next connect only looks.
 #[test]
 fn a_fresh_server_gets_the_program_once() {
     let mut bed = bed!();
@@ -146,7 +147,7 @@ fn a_fresh_server_gets_the_program_once() {
     assert!(env.lines().any(|line| line == set), "{env}");
 }
 
-/// AC-ENV-26: whatever the login shell is and prints.
+/// AC-SSH-14: whatever the login shell is and prints.
 #[test]
 fn chatty_login_shells_are_no_matter() {
     let mut bed = bed!();
@@ -178,7 +179,7 @@ fn chatty_login_shells_are_no_matter() {
     assert!(tried >= 2, "sh and bash at least");
 }
 
-/// AC-ENV-26: a damaged program is replaced, also where only POSIX's `cksum` can tell.
+/// AC-SSH-13: a damaged program is replaced, also where only POSIX's `cksum` can tell.
 #[test]
 fn a_damaged_program_is_replaced_with_and_without_sha256sum() {
     for without in ["", "sha256sum"] {
@@ -208,7 +209,7 @@ fn a_damaged_program_is_replaced_with_and_without_sha256sum() {
     }
 }
 
-/// AC-ENV-26: what cannot be installed says why, is not tried again by itself and leaves nothing behind.
+/// AC-SSH-13, AC-SSH-14, AC-SSH-26: what cannot be installed says why, is not tried again by itself and leaves nothing behind.
 #[test]
 fn a_server_that_cannot_have_it_says_why_and_keeps_nothing() {
     // Another processor.
@@ -266,9 +267,117 @@ fn a_server_that_cannot_have_it_says_why_and_keeps_nothing() {
         attempt(&bed.launch()).failed(),
         End::NotInstalled("This service allows sftp connections only.".into())
     );
+
+    // Something that talks and never runs the command.
+    fs::write(&shell, "#!/bin/sh\necho Menu:\nexec cat /dev/zero\n").must("a shell");
+    assert_eq!(
+        attempt(&bed.launch()).failed(),
+        End::NotInstalled("No answer, but: Menu:".into())
+    );
 }
 
-/// AC-ENV-26: an upload that is cut, by the network or by the user, leaves nothing; the next connect installs.
+/// AC-SSH-17, AC-SSH-18: a config made for a person's terminal, straight and through a jump host. Nothing of it reaches the
+/// server or opens a port here.
+#[test]
+fn the_users_config_cannot_take_the_stream_or_forward_anything() {
+    let bed = bed!();
+    let agent = bed.scratch.0.join("agent");
+    let listening = std::os::unix::net::UnixListener::bind(&agent).must("an agent's socket");
+    // One without a key. It ends with the test.
+    std::thread::spawn(move || listening.incoming().for_each(drop));
+    let port = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").must("a free port");
+        free.local_addr().must("its address").port()
+    };
+    let ran = bed.scratch.0.join("ran");
+    let config = bed.sshd.client_dir().join("config");
+    let at = bed.sshd.addr();
+    let text = format!(
+        "{}Host near far\n  HostName {}\n  Port {}\n  HostKeyAlias {HOST}\n  RequestTTY force\n  RemoteCommand tmux\n  \
+         ForwardAgent yes\n  ForwardX11 yes\n  LocalForward {port} 127.0.0.1:1\n  PermitLocalCommand yes\n  \
+         LocalCommand touch {}\n  StdinNull yes\n  ForkAfterAuthentication yes\n  ControlMaster auto\n  \
+         ControlPath {}/%C\n  LogLevel QUIET\nHost far\n  ProxyJump {HOST}\n",
+        fs::read_to_string(&config)
+            .must("the client's config")
+            .replace("IdentityAgent none", &format!("IdentityAgent {}", agent.display())),
+        at.ip(),
+        at.port(),
+        ran.display(),
+        bed.scratch.0.display(),
+    );
+    fs::write(&config, text).must("write the client's config");
+    // The config does what it says.
+    let plain = [
+        "RemoteCommand=none",
+        "StdinNull=no",
+        "ForkAfterAuthentication=no",
+        "ControlPath=none",
+    ];
+    let mut ssh = bed.sshd.ssh();
+    ssh.args(plain.iter().flat_map(|option| ["-o", option]));
+    let out = ssh.args(["-T", "near", "echo $SSH_AUTH_SOCK"]).output().must("run ssh");
+    assert!(out.stdout.starts_with(b"/") && ran.exists(), "{out:?}");
+    fs::remove_file(&ran).must("remove");
+
+    let before = names(&bed.scratch.0);
+    for destination in ["near", "far"] {
+        let mut launch = launch(destination, bed.bundle.clone());
+        launch.program = bed.sshd.client_dir().join("ssh");
+        let connected = attempt(&launch).connected();
+        let env = fs::read_to_string(bed.installed().with_extension("env")).must("the bridge's environment");
+        assert!(
+            env.contains("SSH_CONNECTION=") && !env.contains("SSH_AUTH_SOCK"),
+            "{env}"
+        );
+        assert!(
+            std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "a port is open"
+        );
+        assert_eq!(
+            names(&bed.scratch.0),
+            before,
+            "no command ran here, and no master socket"
+        );
+        drop(connected);
+    }
+
+    // Why it fails is known also where the user wants no messages.
+    bed.sshd.refuse_key();
+    let mut launch = launch("near", bed.bundle.clone());
+    launch.program = bed.sshd.client_dir().join("ssh");
+    assert_eq!(attempt(&launch).failed(), End::SignIn);
+}
+
+/// AC-SSH-23: a cut network ends the connection soon, and a new one works meanwhile.
+#[test]
+fn a_cut_network_ends_the_connection_within_20_s() {
+    let mut bed = bed!();
+    let relay = Relay::to(bed.sshd.addr());
+    bed.sshd.via(relay.addr());
+    let inbox = Inbox::default();
+    let link = Link::spawn(&bed.launch(), &inbox, 0, 1).must("start");
+    let mut seen = Vec::new();
+    wait(&inbox, &mut seen, "the core's answer", |item| {
+        matches!(item, Item::Msg(_))
+    });
+    let cut = Instant::now();
+    relay.cut_open();
+    link.wire.data(3, b"typed during the cut");
+    attempt(&bed.launch()).connected();
+    wait(&inbox, &mut seen, "the end", |item| matches!(item, Item::Ended(_)));
+    assert!(cut.elapsed() < Duration::from_secs(20), "{:?}", cut.elapsed());
+    assert!(seen.contains(&Item::Why(End::Lost)), "{seen:?}");
+}
+
+/// Collects what `inbox` gets into `seen` until `found` holds for an item.
+fn wait(inbox: &Inbox, seen: &mut Vec<Item>, what: &str, found: impl Fn(&Item) -> bool) {
+    eventually(what, PATIENCE, || {
+        seen.extend(inbox.drain().into_iter().map(|incoming| incoming.item));
+        seen.iter().any(&found)
+    });
+}
+
+/// AC-SSH-13: an upload that is cut, by the network or by the user, leaves nothing; the next connect installs.
 #[test]
 fn a_cut_upload_leaves_nothing() {
     let bed = bed!();
@@ -292,7 +401,7 @@ fn a_cut_upload_leaves_nothing() {
     assert_eq!(whole.installing.last(), Some(&100));
 }
 
-/// AC-ENV-26: two apps that install at once both get a bridge, and one program stays.
+/// AC-SSH-12: two apps that install at once both get a bridge, and one program stays.
 #[test]
 fn two_apps_install_at_once() {
     let bed = bed!();
@@ -312,7 +421,7 @@ fn two_apps_install_at_once() {
     );
 }
 
-/// AC-UPG-18: where a newer version was, an older app runs that one and changes nothing; once it is gone, its own.
+/// AC-SSH-25: where a newer version was, an older app runs that one and changes nothing; once it is gone, its own.
 #[test]
 fn an_older_app_runs_the_newer_program_that_is_there() {
     let bed = bed!();
@@ -344,7 +453,7 @@ fn an_older_app_runs_the_newer_program_that_is_there() {
     );
 }
 
-/// AC-ENV-27: what the system's `ssh` says about each way a sign-in fails.
+/// AC-SSH-22: what the system's `ssh` says about each way a sign-in fails.
 #[test]
 fn a_failed_sign_in_says_who_has_to_act() {
     let mut bed = bed!();
@@ -375,23 +484,24 @@ fn a_failed_sign_in_says_who_has_to_act() {
     assert!(matches!(attempt(&missing).failed(), End::Ssh(_)));
 }
 
-/// AC-ENV-27: a connection that worked and ends is lost, whatever ended it.
+/// AC-SSH-15, AC-SSH-22: every byte passes both ways, and the end of a connection that worked is a loss, whatever ended it.
 #[test]
 fn a_connection_that_ends_is_lost() {
     let bed = bed!();
-    let inbox = zookeepr_app::conn::Inbox::default();
-    let link = zookeepr_app::conn::Link::spawn(&bed.launch(), &inbox, 0, 1).must("start");
+    let inbox = Inbox::default();
+    let link = Link::spawn(&bed.launch(), &inbox, 0, 1).must("start");
     let mut seen = Vec::new();
-    let mut wait = |what: &str, found: &dyn Fn(&zookeepr_app::conn::Item) -> bool| {
-        eventually(what, PATIENCE, || {
-            seen.extend(inbox.drain().into_iter().map(|i| i.item));
-            seen.iter().any(found)
-        });
+    let every: Vec<u8> = (0..=u8::MAX).cycle().take(200_000).collect();
+    link.wire.data(7, &every);
+    let back = Item::Stream {
+        stream: 7,
+        frame: StreamFrame::Data(every),
     };
-    use zookeepr_app::conn::Item;
-    wait("the core's answer", &|item| matches!(item, Item::Msg(_)));
+    wait(&inbox, &mut seen, "the bytes to come back", |item| *item == back);
+    assert!(matches!(seen[seen.len() - 2], Item::Msg(_)), "after the core's own");
+    assert_eq!(link.wire.queued(), 0);
     bed.sshd.kill_connections();
-    wait("the end", &|item| matches!(item, Item::Ended(_)));
+    wait(&inbox, &mut seen, "the end", |item| matches!(item, Item::Ended(_)));
     assert!(
         matches!(&seen[seen.len() - 2..], [Item::Why(End::Lost), Item::Ended(_)]),
         "{seen:?}"
@@ -399,7 +509,7 @@ fn a_connection_that_ends_is_lost() {
     drop(link);
 }
 
-/// AC-ENV-28: an `ssh` that waits for the user's answer ends when nobody wants the connection any more.
+/// AC-SSH-21: an `ssh` that waits for the user's answer ends when nobody wants the connection any more.
 #[test]
 fn a_dropped_link_ends_an_ssh_that_asks() {
     let bed = bed!();

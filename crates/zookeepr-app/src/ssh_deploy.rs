@@ -39,17 +39,20 @@ const CONFIG_VAR: &str = "ZOOKEEPR_SSH_CONFIG";
 /// `ssh`: on Windows the system's by its absolute path, so a `PATH` entry cannot substitute another; else the first on
 /// `PATH`, or just the name when there is none.
 pub fn ssh_program() -> PathBuf {
-    if cfg!(windows) {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    ssh_program_of(cfg!(windows), std::env::var_os("SystemRoot"), std::env::var_os("PATH"))
+}
+
+fn ssh_program_of(windows: bool, system_root: Option<OsString>, path: Option<OsString>) -> PathBuf {
+    if windows {
+        let root = system_root.unwrap_or_else(|| r"C:\Windows".into());
         return PathBuf::from(root).join("System32").join("OpenSSH").join("ssh.exe");
     }
-    std::env::var_os("PATH")
-        .and_then(|path| {
-            std::env::split_paths(&path)
-                .map(|dir| dir.join("ssh"))
-                .find(|p| p.is_file())
-        })
-        .unwrap_or_else(|| PathBuf::from("ssh"))
+    path.and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("ssh"))
+            .find(|p| p.is_file())
+    })
+    .unwrap_or_else(|| PathBuf::from("ssh"))
 }
 
 /// How to reach one server and what to put there.
@@ -447,8 +450,10 @@ fn version(program: &Path) -> Result<SshVersion, String> {
     });
     match asked {
         Ok(Some(version)) if version >= OLDEST => Ok(version),
-        Ok(_) => Err(format!("{} is older than OpenSSH 8.4.", program.display())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(format!("{} is not installed.", program.display())),
+        Ok(_) => Err("The ssh of this computer is older than 8.4. Update the OpenSSH client.".to_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Err("This computer has no ssh. Install the OpenSSH client.".to_owned())
+        }
         Err(e) => Err(format!("{}: {e}", program.display())),
     }
 }
@@ -491,6 +496,49 @@ mod tests {
         assert_eq!(lines.next(), Some(vec![b'x'; 1024]));
         let rest: Vec<Vec<u8>> = lines.collect();
         assert_eq!(rest, [b"abc\r".to_vec(), Vec::new(), b"last".to_vec()]);
+    }
+
+    /// AC-SSH-20.
+    #[test]
+    fn ssh_is_the_systems_own() {
+        let dir = std::env::temp_dir().join(format!("zk-ssh-path-{}", std::process::id()));
+        let (first, second) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let path = std::env::join_paths([&first, &second]).unwrap();
+        let on_path = || ssh_program_of(false, None, Some(path.clone()));
+        assert_eq!(on_path(), PathBuf::from("ssh"), "none: the start says so");
+        std::fs::write(second.join("ssh"), b"").unwrap();
+        assert_eq!(on_path(), second.join("ssh"));
+        std::fs::write(first.join("ssh"), b"").unwrap();
+        assert_eq!(on_path(), first.join("ssh"));
+        let windows = ssh_program_of(true, Some("D:/Win".into()), Some(path.clone()));
+        assert_eq!(
+            windows,
+            Path::new("D:/Win").join("System32").join("OpenSSH").join("ssh.exe")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AC-SSH-20: only the version is asked of a program that is not used then.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_or_old_ssh_is_said_and_not_used() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("zk-ssh-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, said, ok) in [
+            ("old", "OpenSSH_8.3p1, OpenSSL 1.1.1", false),
+            ("other", "Dropbear v2022.83", false),
+            ("new", "OpenSSH_8.4p1, OpenSSL 1.1.1", true),
+        ] {
+            let ssh = dir.join(name);
+            std::fs::write(&ssh, format!("#!/bin/sh\ntest \"$*\" = -V && echo '{said}' >&2\n")).unwrap();
+            std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(version(&ssh).is_ok(), ok, "{said}: {:?}", version(&ssh));
+        }
+        assert!(version(&dir.join("none")).is_err_and(|why| why.contains("Install")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

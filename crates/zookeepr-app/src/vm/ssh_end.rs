@@ -110,7 +110,7 @@ mod tests {
         }
     }
 
-    /// AC-ENV-27: what both `ssh` programs print (9.5 on Windows, 10.6 on Linux), and what it means.
+    /// AC-SSH-22: what both `ssh` programs print (9.5 on Windows, 10.6 on Linux), and what it means.
     #[test]
     fn what_ssh_says_tells_who_has_to_act() {
         let changed = [

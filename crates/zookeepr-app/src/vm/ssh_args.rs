@@ -36,8 +36,9 @@ pub fn args(version: SshVersion, destination: &Destination, asking: bool, comman
         "Tunnel=no",
         "ControlMaster=no",
         "ControlPath=none",
-        "ServerAliveInterval=5",
-        "ServerAliveCountMax=3",
+        // A dead network ends the connection 12 to 18 s after its last sign of life; `ssh` alone would wait for hours.
+        "ServerAliveInterval=6",
+        "ServerAliveCountMax=2",
         "ConnectTimeout=15",
         // Why it failed is read from its messages (`ssh_end.rs`): not fewer, and not the debug ones either.
         "LogLevel=INFO",

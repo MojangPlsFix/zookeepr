@@ -1,5 +1,5 @@
 //! A server's link from `ssh`'s start to the protocol's first message, and why it ends (DECISIONS "Linux servers over
-//! SSH"; AC-ENV-26 to AC-ENV-28): the app's own code against the test bed's `sshd` (Linux), and `real_server.rs` against
+//! SSH"; AC-SSH-12 to AC-SSH-26): the app's own code against the test bed's `sshd` (Linux), and `real_server.rs` against
 //! the server of `ZOOKEEPR_TEST_SSH` from both systems.
 //!
 //! The program that is installed is a shell script here, padded to a few MiB, that says one protocol message when it runs
@@ -17,9 +17,9 @@ use zookeepr_proto::model::ServerKey;
 use zookeepr_proto::msg::DaemonMsg;
 
 #[cfg(target_os = "linux")]
-#[path = "int_ssh_connect/bed.rs"]
+#[path = "ssh_connect/bed.rs"]
 mod bed;
-#[path = "int_ssh_connect/real_server.rs"]
+#[path = "ssh_connect/real_server.rs"]
 mod real_server;
 
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -45,14 +45,14 @@ impl Drop for Scratch {
 }
 
 /// A program of `len` bytes that does `version` for `--version`; as the bridge it writes its environment beside itself,
-/// says `{"id":1,"ok":{}}` and reads until its input ends.
+/// says `{"id":1,"ok":{}}` and sends back what it gets until its input ends.
 fn program(dir: &Path, version: &str, len: usize) -> PathBuf {
     let mut hello = Vec::new();
     encode_msg(&mut hello, &serde_json::json!({"id": 1, "ok": {}})).expect("a frame");
     let octal: String = hello.iter().map(|b| format!("\\{b:03o}")).collect();
     let mut bytes = format!(
         "#!/bin/sh\ncase \"$*\" in\n--version) {version}; exit ;;\n'core connect') env >\"$0.env\"; printf '{octal}'; \
-         cat >/dev/null; exit 0 ;;\nesac\nexit 9\n"
+         cat; exit 0 ;;\nesac\nexit 9\n"
     )
     .into_bytes();
     let mut x = 0x2545_f491_4f6c_dd1d_u64;
