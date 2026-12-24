@@ -2033,8 +2033,8 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   `(user@host)` in front of whatever a server writes, so a prompt that starts with a bracket is never one of them. Everything else
   stands in a box under "*name* asks:", and under "The server wrote this text." when a server did.
 - **Trusting a host sends its fingerprint**, not `yes`, and Cancel has the focus first.
-- **Refused without asking**: a host that is known by a key of another type (`ssh` asks then as for a new one, but a known server
-  that suddenly has only another key looks the same as an interception), a key that differs from the one known for the address, a
+- **Refused without asking**: a host that is known by a key of another type, where `ssh` asks (10.6 refuses it by
+  itself): a known server that suddenly has only another key looks the same as an interception, a key that differs from the one known for the address, a
   host question whose fingerprint cannot be read, and learning further host keys (`UpdateHostKeys ask`). The first three show the
   text of a changed host.
 - **The command for a changed host** is made only of a plain host name and file name: a jump host can write to the same stream,
