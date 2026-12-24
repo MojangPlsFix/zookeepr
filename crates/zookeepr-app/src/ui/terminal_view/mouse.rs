@@ -91,10 +91,11 @@ impl TerminalView {
         press::end(cx);
         window.focus(&self.focus, cx);
         let Some(b) = button(event.button) else { return };
-        if b == Button::Left && self.press_link(event.position, event.modifiers, event.click_count) {
+        if b == Button::Left && self.press_link(event.position, event.modifiers, event.click_count, cx) {
             cx.stop_propagation();
             return;
         }
+        self.leave_link(cx);
         let result = self.any_mode(&MOUSE_TRACKING).and_then(|tracking| {
             match terminal_input::press_route(tracking, event.modifiers.shift, b) {
                 PressRoute::Program => {
@@ -124,10 +125,8 @@ impl TerminalView {
         cx.notify();
     }
 
-    pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.pointer.is_some() || event.modifiers.control {
-            self.point(event.position, event.modifiers, cx);
-        }
+    pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.hover(event, window, cx);
         let result = if let Some(drag) = self.drag {
             self.drag_to(drag, event.position)
         } else {

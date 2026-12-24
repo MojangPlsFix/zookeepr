@@ -25,7 +25,7 @@ fn filter_focused(driver: &mut Driver) -> bool {
     focus(driver, |r, window, cx| r.projects().read(cx).filter_focused(window, cx))
 }
 
-/// AC-KEY-06: `Ctrl+Shift+P` opens the palette and `Ctrl+Shift+F` focuses the panel filter from the terminal, the
+/// AC-KEY-06: `Ctrl+Shift+P` opens the palette and `Ctrl+Shift+S` focuses the panel filter from the terminal, the
 /// tree, the filter and the open palette.
 #[test]
 fn ac_key_06_palette_and_filter_chords_from_any_focus() {
@@ -40,11 +40,11 @@ fn ac_key_06_palette_and_filter_chords_from_any_focus() {
             let states: [Step; 4] = [
                 ("terminal", "", terminal_focused),
                 ("tree", "ctrl-shift-e", tree_focused),
-                ("filter", "ctrl-shift-f", filter_focused),
+                ("filter", "ctrl-shift-s", filter_focused),
                 ("palette", "ctrl-shift-p", palette_focused),
             ];
             for (name, enter, check) in states {
-                for (chord, want) in [("ctrl-shift-p", "palette"), ("ctrl-shift-f", "filter")] {
+                for (chord, want) in [("ctrl-shift-p", "palette"), ("ctrl-shift-s", "filter")] {
                     if !enter.is_empty() {
                         d.keys(enter);
                     }

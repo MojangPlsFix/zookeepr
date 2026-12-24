@@ -12,7 +12,7 @@ pub struct Name<'a> {
 
 impl<'a> Name<'a> {
     /// The name of a control from its tooltip. R15 tooltips put the chord after two spaces
-    /// (`Filter projects  Ctrl+Shift+F`): the label is the text before them, the chord the text after.
+    /// (`Filter projects  Ctrl+Shift+S`): the label is the text before them, the chord the text after.
     pub fn of(tooltip: &'a str) -> Name<'a> {
         match tooltip.split_once("  ") {
             Some((label, chord)) if !chord.trim().is_empty() => Name {
@@ -124,10 +124,10 @@ mod tests {
     #[test]
     fn a_tooltip_chord_is_split_from_the_name() {
         assert_eq!(
-            Name::of("Filter projects  Ctrl+Shift+F"),
+            Name::of("Filter projects  Ctrl+Shift+S"),
             Name {
                 label: "Filter projects",
-                chord: Some("Ctrl+Shift+F")
+                chord: Some("Ctrl+Shift+S")
             }
         );
         assert_eq!(

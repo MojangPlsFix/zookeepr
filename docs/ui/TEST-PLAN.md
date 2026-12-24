@@ -166,7 +166,7 @@ let shot = Scenario::new("c3-filter")           // loads fixtures/base-c3.toml +
     .size(1280., 800.).scale(1.0)                // defaults; FIXTURES may override
     .at("2026-12-13T14:32:00+00:00")             // FakeClock start (default from fixture)
     .focus(Focus::PanelFilter)                   // initial focus from fixture; explicit override allowed
-    .step(|s| s.keys("ctrl-shift-f").type_text("log"))   // scripted input runs before capture
+    .step(|s| s.keys("ctrl-shift-s").type_text("log"))   // scripted input runs before capture
     .render();                                   // -> Shot (memoized by scenario id + steps hash)
 
 shot.probe_px(shot.center_of("panel.tree.row:w_login"), spec.colors.bg);
@@ -617,7 +617,7 @@ Setup for all of them:
 | Agent versions on the Agents page (alpha 3) | `skills/versions.rs`, `skills/tray.rs` | `s-agent-updates`, `s-agent-updates-small`, `s-agent-updating` | Real cores with fake harnesses, publishers and updaters for `Update agents`; the row's states over fake daemons (AC-PANEL-53 to 56). No golden. |
 | Agents updated with their sessions (alpha 4) | `update_first.rs`, `skills/sessions.rs` | `s-update-first`, `s-agent-sessions` | The `core` events are delivered by the tests; real cores, a real loss and a fake updater are E2E-37 (AC-MODAL-39, AC-PANEL-57, AC-STATE-28). |
 | Settings page (alpha 3) | `settings.rs`, `settings/shown.rs`, `tray/config.rs`, `stat/seen.rs`, `tests/fast_settings.rs`, `tests/fast_config/{edit,change}.rs` | `s-rail-settings`, `s-settings`, `s-settings-search`, `s-settings-small`, `s-settings-broken`, `s-settings-record` | The byte-exact edits, links and permissions are unit tests; the UI tests write to a `config.toml` in memory (AC-RAIL-15, AC-CONFIG-07 to 16). |
-| Links and find in the terminal (alpha 4) | `term_view/links.rs`, `term_view/find.rs`, `find.rs`, `zookeepr-vt/tests/find.rs` | `s-link`, `s-find` | The work of a search is counted in turns and matches per turn, never timed. |
+| Links and find in the terminal (alpha 4) | `term_view/links.rs`, `term_view/find.rs`, `find.rs`, `zookeepr-vt/tests/find.rs` | `s-link`, `s-link-hover`, `s-find` | The work of a search is counted in turns and matches per turn, never timed. |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
 | M1.U23 tray | `tray.rs` (unit: menu model, close → window, renderer and atlas handles dropped) | `s-tray-only`, `s-tray-dark`, `s-tray-light` | MAN-TRAY-*. Device destruction is the `bench` trace of AC-BUD-05. |

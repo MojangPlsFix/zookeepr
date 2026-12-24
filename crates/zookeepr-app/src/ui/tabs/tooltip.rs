@@ -9,6 +9,7 @@ use gpui::{
 
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{fonts::ui_font, root::UiZoom, test_ids::ui_id, theme};
+use crate::vm::links::OPEN_HINT;
 use crate::vm::rail::Tooltip;
 use crate::vm::tabs::TOOLTIP_MAX_WIDTH;
 
@@ -33,15 +34,14 @@ pub(super) fn tab_tooltip(tip: Tooltip, cx: &mut App) -> AnyView {
     cx.new(|_| StripTooltip(tip, Some(TOOLTIP_MAX_WIDTH))).into()
 }
 
-/// An address in the terminal's tooltip, wrapped like a tab's.
-pub(crate) fn address_tooltip(address: String, cx: &mut App) -> AnyView {
-    tab_tooltip(
-        Tooltip {
-            title: address,
-            note: None,
-        },
-        cx,
-    )
+/// The tooltip of a link in the terminal: how to open it, under its `address` when that must be told, wrapped like a tab's.
+pub(crate) fn link_tooltip(address: Option<String>, cx: &mut App) -> AnyView {
+    let hint = OPEN_HINT.to_owned();
+    let (title, note) = match address {
+        Some(address) => (address, Some(hint)),
+        None => (hint, None),
+    };
+    tab_tooltip(Tooltip { title, note }, cx)
 }
 
 /// The hover surface; the second field is the width its text wraps at.

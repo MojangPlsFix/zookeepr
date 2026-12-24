@@ -194,7 +194,7 @@ const POINTER_ONLY: &[Path] = &[
     Path {
         id: "panel.tree.header.filter",
         scene: "c3-main",
-        keys: ("ctrl-shift-f", "", ""),
+        keys: ("ctrl-shift-s", "", ""),
         effect: Effect::Shows("Filter projects"),
     },
     Path {

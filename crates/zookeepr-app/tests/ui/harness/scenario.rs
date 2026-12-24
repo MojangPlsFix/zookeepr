@@ -63,6 +63,9 @@ pub struct FixtureStep {
     /// Column and row of the visible terminal the pointer rests on while Ctrl is held.
     #[serde(default)]
     pub ctrl_hover: Option<[u16; 2]>,
+    /// The same without Ctrl.
+    #[serde(default)]
+    pub hover: Option<[u16; 2]>,
     #[serde(default)]
     pub dispatch: Option<String>,
     /// The fixture id (`p_*`, `w_*`, `g_*`) a `dispatch` acts on.
@@ -112,6 +115,9 @@ impl FixtureStep {
         }
         if let Some([col, row]) = self.ctrl_hover {
             driver.ctrl_hover(col, row);
+        }
+        if let Some([col, row]) = self.hover {
+            driver.cell_hover(col, row, gpui::Modifiers::default());
         }
         if let Some(action) = &self.action {
             let chord = Spec::get().raw["keys"][action.as_str()]

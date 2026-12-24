@@ -57,7 +57,7 @@ const WALK: &[Step] = &[
     ("tab", &["panel.tree.row:w_ui_mockups"]),
     // 11 the filter line, while it is open one stop between Attention and the tree; left empty, it closes.
     (
-        "ctrl-shift-f tab",
+        "ctrl-shift-s tab",
         &["panel.filter.input", "panel.tree.row:w_ui_mockups"],
     ),
     // 12 back to `rail.usage:claude`.
