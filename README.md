@@ -243,7 +243,7 @@ The screen contents and scrollback are not saved: a resumed terminal is new, and
 
 A resume that fails (the program exits with an error within 10 seconds) is retried five times with growing delays, then the tab shows **Could not resume**. If the core itself crashed three times within five minutes, nothing resumes and a banner says **Core crashed repeatedly** with **Resume all**.
 
-After a reboot, zookeepr starts at login (tray only) and resumes your agents without opening a window; on Windows it also starts the WSL distros that had live agents. Turn all resuming off with `enabled = false` under `[resume]`.
+After a reboot, zookeepr starts at login (tray only) and resumes your agents without opening a window; on Windows it also starts the WSL distros that had live agents. Agents with a newer version wait for your answer first (a row in the tray menu); **Settings › Agents** turns that question off. Turn all resuming off with `enabled = false` under `[resume]`.
 
 ### When terminals will not survive: `persistence: "degraded"`
 
