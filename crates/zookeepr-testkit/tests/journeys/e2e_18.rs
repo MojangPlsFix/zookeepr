@@ -7,7 +7,7 @@
 
 use serde_json::json;
 use zookeepr_testkit::app_driver::AppDriver;
-use zookeepr_testkit::{GitFixture, Must, PATIENCE, zk_journey};
+use zookeepr_testkit::{GitFixture, Must, PATIENCE, eventually, zk_journey};
 
 use crate::app_steps::{connected, shows};
 use crate::env_steps::{
@@ -241,7 +241,8 @@ zk_journey! {
             dialog(&mut app, "Quit and stop all terminals?");
             app.click_shown("dialog.btn:action");
             assert!(app.wait_exit(PATIENCE).is_some(), "the app quits after Stop all terminals");
-            assert!(inst.serve_processes().is_empty(), "no core is left");
+            // The core answers the stop before it exits, and the app quits on the answer.
+            eventually("no core is left", PATIENCE, || inst.serve_processes().is_empty());
         });
     }
 }
