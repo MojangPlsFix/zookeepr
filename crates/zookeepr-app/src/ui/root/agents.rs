@@ -124,6 +124,7 @@ impl RootView {
                     id: &e.spec.id,
                     label,
                     stale: *stale,
+                    known_ms: e.known_ms(),
                     projects: e.projects(),
                     worktrees: e.worktrees(),
                     terminals: &e.terminals,

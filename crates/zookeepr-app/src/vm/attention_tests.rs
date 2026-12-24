@@ -71,6 +71,7 @@ pub(super) fn session(
         markable: false,
         msg: msg.map(str::to_owned),
         since_ms: Some(0),
+        known_ms: 0,
     }
 }
 

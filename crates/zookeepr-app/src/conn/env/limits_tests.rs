@@ -464,10 +464,10 @@ fn the_command_of_a_linger_answer_is_one_plain_line() {
     assert_eq!(read.command.as_deref(), Some("sudo loginctl rm -rf ~ #"));
 }
 
-/// AC-SSH-67: what waits longest stands first in Attention, so an agent has waited since the app knew its server at most,
-/// also after another connection; and nothing happens after now.
+/// AC-SSH-67: the user reads since when an agent waits, also from before the app started; nothing happens after now. Since
+/// when the app knows the server does not change with another connection.
 #[test]
-fn a_server_cannot_claim_to_have_waited_forever() {
+fn a_servers_times_are_its_own_but_never_after_now() {
     let (mut c, _rx, link) = server();
     let told = |since: u64| {
         let mut record = terminal("t_a");
@@ -475,20 +475,12 @@ fn a_server_cannot_claim_to_have_waited_forever() {
         record["status"] = json!({"state": "blocked", "word": "blocked", "since_ms": since});
         upsert(RecordKind::Terminal, record)
     };
-    let times = |c: &EnvConn| {
-        let t = &c.terminals[0];
-        (t.status.as_ref().unwrap().status.since_ms, t.last_active_ms.unwrap())
-    };
-    for (at, claimed, taken) in [
-        (UNIX, 0, UNIX),
-        (UNIX + 100, 0, UNIX),
-        (UNIX + 100, UNIX + 50, UNIX + 50),
-        (UNIX + 100, u64::MAX, UNIX + 100),
-    ] {
+    assert_eq!(c.known_ms(), 0);
+    for (at, claimed, taken) in [(UNIX, 3, 3), (UNIX + 100, u64::MAX, UNIX + 100)] {
         c.receive(link, told(claimed), NOW, at, free);
-        assert_eq!(times(&c), (taken, taken), "{claimed} at {at}");
+        let t = &c.terminals[0];
+        let times = (t.status.as_ref().unwrap().status.since_ms, t.last_active_ms);
+        assert_eq!(times, (taken, Some(taken)), "{claimed} at {at}");
+        assert_eq!(c.known_ms(), UNIX);
     }
-    c.spec.id = "wsl:Ubuntu".to_owned();
-    c.receive(link, told(3), NOW, UNIX, free);
-    assert_eq!(times(&c), (3, 3), "a distro's are its own");
 }

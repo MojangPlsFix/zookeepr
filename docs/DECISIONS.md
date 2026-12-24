@@ -2030,8 +2030,8 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   - A server raises ten notifications at once, then one in 5 s.
   - It shows a tab of its own, and raises the window, once in 30 s at most, and only while it is selected and nothing is open
     over the terminal: a question of `ssh` is this computer's, and keeps the keys. Any other request is a mark.
-  - An agent there has waited since this run of the app first heard from its server at most, so none is first in Attention by
-    claiming an old time. The ages of a server's agents therefore start with the app; no time is after now.
+  - In the order of Attention an agent there has waited since this run of the app first heard from its server at most, so
+    none is first by claiming an old time. The age the user reads is the one the server gives; a time after now is now.
   - The mark of a tab that asked for the focus is the glyph of a finished agent, until the tab is seen.
   - A question that takes the keys (`Set up your agents?`, `Update agents before they resume?`) comes for a server only while
     it is selected. A server neither clears the app's own errors nor activates the app.

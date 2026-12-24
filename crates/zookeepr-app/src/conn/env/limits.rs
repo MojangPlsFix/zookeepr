@@ -13,7 +13,7 @@ use zookeepr_proto::text::hidden;
 
 use super::{EnvConn, Item, Pending, StreamFrame, Update, Wire};
 use crate::vm::tabs::Harness;
-use crate::vm::trust::{self, Times};
+use crate::vm::trust;
 
 /// The longest text, in bytes: a path has at most 4096.
 const TEXT_MAX: usize = 4096;
@@ -39,8 +39,8 @@ const UNREAD_MAX: usize = 256 << 20;
 pub(super) struct Limits {
     /// When this run of the app first heard from it (Unix ms).
     first: Option<u64>,
-    /// What its times may be in the message at hand.
-    times: Option<Times>,
+    /// The wall clock at the message at hand.
+    now_ms: u64,
     /// The harness keys it brought.
     harnesses: BTreeSet<String>,
     /// Its kept errors changed while a list of them was on its way: they are read again after it.
@@ -50,6 +50,11 @@ pub(super) struct Limits {
 }
 
 impl EnvConn {
+    /// Since when this run of the app knows the server (Unix ms), whatever its agents claim; 0 for this computer's cores.
+    pub fn known_ms(&self) -> u64 {
+        self.limits.first.unwrap_or(0)
+    }
+
     /// Whether the core runs on a server, which other computers may use too.
     pub(super) fn on_server(&self) -> bool {
         trust::is_server(&self.spec.id)
@@ -69,8 +74,8 @@ impl EnvConn {
         if !self.on_server() {
             return self.on_item(link_no, item, now);
         }
-        let first = *self.limits.first.get_or_insert(unix_ms);
-        self.limits.times = Some(Times { first, now: unix_ms });
+        self.limits.first.get_or_insert(unix_ms);
+        self.limits.now_ms = unix_ms;
         let item = match item {
             Item::Msg(msg) => Item::Msg(self.limits.tame(msg)),
             Item::Stream {
@@ -255,8 +260,8 @@ impl Limits {
                 }
             }
             Value::Number(number) => {
-                if let (Some(times), Some(claimed)) = (self.times, number.as_u64()) {
-                    *number = times.taken(key, claimed).into();
+                if let Some(claimed) = number.as_u64() {
+                    *number = trust::time(key, claimed, self.now_ms).into();
                 }
             }
             Value::Null | Value::Bool(_) => {}

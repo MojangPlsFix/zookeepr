@@ -19,6 +19,7 @@ fn agent(tab: &str, status: TabStatus, since_ms: u64) -> Session {
         markable: false,
         msg: None,
         since_ms: Some(since_ms),
+        known_ms: 0,
     }
 }
 

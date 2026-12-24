@@ -62,23 +62,13 @@ pub fn marked(status: Option<TabStatus>, asked: bool) -> Option<TabStatus> {
     }
 }
 
-/// Between what a server's times may be, in Unix ms on this computer's clock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Times {
-    /// When this run of the app first heard from the server.
-    pub first: u64,
-    pub now: u64,
-}
-
-impl Times {
-    /// The time a server gave under `key` as it is taken. What waits longest stands first in Attention, so no agent has
-    /// waited since before the app knew its server; and nothing has happened after now.
-    pub fn taken(self, key: &str, claimed: u64) -> u64 {
-        match key {
-            "since_ms" | "last_active_ms" => claimed.max(self.first).min(self.now),
-            "first_ms" | "last_ms" | "checked_ms" | "checked_at_ms" | "observed_at_ms" => claimed.min(self.now),
-            _ => claimed,
+/// The time (Unix ms) a server gave under `key`, as it is taken at `now_ms`: nothing has happened after now.
+pub fn time(key: &str, claimed: u64, now_ms: u64) -> u64 {
+    match key {
+        "since_ms" | "last_active_ms" | "first_ms" | "last_ms" | "checked_ms" | "checked_at_ms" | "observed_at_ms" => {
+            claimed.min(now_ms)
         }
+        _ => claimed,
     }
 }
 
@@ -157,28 +147,21 @@ mod tests {
     }
 
     #[test]
-    fn a_servers_times_are_between_its_first_word_and_now() {
-        let times = Times { first: 100, now: 200 };
-        for (key, claimed, taken) in [
-            ("since_ms", 0, 100),
-            ("since_ms", 150, 150),
-            ("since_ms", u64::MAX, 200),
-            ("last_active_ms", 99, 100),
-            ("last_active_ms", 201, 200),
-            // An error or a reading may be older than the connection.
-            ("last_ms", 7, 7),
-            ("first_ms", 201, 200),
-            ("checked_ms", 201, 200),
-            ("checked_at_ms", 201, 200),
-            ("observed_at_ms", 7, 7),
-            ("observed_at_ms", 201, 200),
-            ("resets_at_ms", 900, 900),
-            ("seq", 900, 900),
+    fn nothing_a_server_tells_happened_after_now() {
+        for key in [
+            "since_ms",
+            "last_active_ms",
+            "first_ms",
+            "last_ms",
+            "checked_ms",
+            "checked_at_ms",
+            "observed_at_ms",
         ] {
-            assert_eq!(times.taken(key, claimed), taken, "{key} {claimed}");
+            assert_eq!((time(key, 7, 200), time(key, 201, 200)), (7, 200), "{key}");
         }
-        // A clock that was set back.
-        assert_eq!(Times { first: 100, now: 50 }.taken("since_ms", 7), 50);
+        for key in ["resets_at_ms", "seq"] {
+            assert_eq!(time(key, 900, 200), 900, "{key}");
+        }
     }
 
     #[test]
