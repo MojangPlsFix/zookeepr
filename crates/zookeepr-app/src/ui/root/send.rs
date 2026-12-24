@@ -20,6 +20,7 @@ use crate::vm::remove::{Notice, NoticeKind};
 /// How long a paste is sent before its progress shows.
 const TELL_AFTER: Duration = Duration::from_secs(1);
 const NOT_CONNECTED: &str = "it is not connected";
+const LINK_ENDED: &str = "the connection ended";
 
 enum Load {
     Files(Vec<PathBuf>),
@@ -170,6 +171,7 @@ impl RootView {
             Ok(part) => part,
             Err(refusal) => return self.not_sent(env, &refusal.to_string(), cx),
         };
+        let begun = part.total.is_none();
         sending.percent = out.percent();
         sending.out = Some(out);
         sending.asked = Some((Instant::now(), part.last));
@@ -179,7 +181,8 @@ impl RootView {
             .as_mut()
             .and_then(|s| s.envs.iter_mut().find(|conn| conn.spec.id == env));
         if !conn.is_some_and(|conn| conn.put_part(&tab, part)) {
-            self.not_sent(env, NOT_CONNECTED, cx);
+            // The link may have ended while the part was read.
+            self.not_sent(env, if begun { LINK_ENDED } else { NOT_CONNECTED }, cx);
         }
     }
 
