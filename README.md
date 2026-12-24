@@ -223,7 +223,7 @@ The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`
 | Tray › **Open zookeepr**, or start the app again | opens | — | as they were |
 | Tray › **Quit (terminals keep running)** | closes | exits | keep running; they are there next time |
 | Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; agents and tabs come back at the next start (see below) |
-| `zookeepr core stop` | stays | exits | all stopped; **not** resumed next time |
+| `zookeepr core stop` | stays | stays, and starts a new core | all stopped; **not** resumed |
 | No tray on this system, and you close the window | closes | exits | keep running |
 
 Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
