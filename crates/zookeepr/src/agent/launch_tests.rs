@@ -497,6 +497,17 @@ fn resume_and_continue_carry_no_prompt() {
             prompt: PromptDelivery::None,
         })
     );
+    // A session omp named itself: `--session-id` takes only ids of zookeepr's kind.
+    let reported = plan(
+        Harness::Omp,
+        Kind::Reported("/h/s.jsonl"),
+        Some("other"),
+        &opts,
+        &target,
+    )
+    .unwrap();
+    assert_eq!(reported.argv[4..], s(&["/x/pi", "--resume=/h/s.jsonl"]));
+    assert_eq!((reported.session_id, reported.prompt), (None, PromptDelivery::None));
     let continued = plan(Harness::Omp, Kind::Continue, Some("other"), &opts, &target);
     assert_eq!(
         continued.map(|p| (p.session_id, p.prompt)),

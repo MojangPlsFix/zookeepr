@@ -4,7 +4,7 @@
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermState, TerminalRec};
 
-use super::plan::{Decision, Gate, Respawn, World, decide, plan};
+use super::plan::{AgentSession, Decision, Gate, Respawn, World, decide, plan};
 use crate::agent::harness::Harness;
 use crate::agent::launch;
 use crate::status;
@@ -16,9 +16,23 @@ pub type OnDisk<'a> = &'a dyn Fn(Harness, &str, &str) -> Option<bool>;
 pub fn typed_there(harness: Harness, rec: &TerminalRec, cwd: &str, world: &dyn World, on_disk: OnDisk<'_>) -> bool {
     !harness.missing_transcript_is_fresh()
         || rec.typed_agent.as_ref().is_some_and(|typed| match &typed.path {
-            Some(path) => world.is_file(path),
+            Some(path) => world.file(path) == Some(true),
             None => on_disk(harness, cwd, &typed.session_id) == Some(true),
         })
+}
+
+/// Whether the file of an agent tab's `session` is there: the one its harness reported, else where it keeps those of `cwd`.
+pub fn there(
+    harness: Harness,
+    session: &AgentSession,
+    cwd: &str,
+    world: &dyn World,
+    on_disk: OnDisk<'_>,
+) -> Option<bool> {
+    match session.file() {
+        Some(file) => world.file(file),
+        None => on_disk(harness, cwd, session.id()),
+    }
 }
 
 /// Whether what a [`Respawn`] starts can start here: its shell can run an agent inside it, the harness is installed.
@@ -75,8 +89,8 @@ pub fn returning(
                 session: Some(session),
                 cwd,
                 ..
-            } => match on_disk(harness, cwd, session) {
-                Some(false) => unwritten(rec, harness, session, cwd).then_some(Back::Empty),
+            } => match there(harness, session, cwd, world, on_disk) {
+                Some(false) => unwritten(rec, harness, session.id(), cwd).then_some(Back::Empty),
                 _ => Some(Back::Session),
             },
             Respawn::Typed { cwd, .. } => typed_there(harness, rec, cwd, world, on_disk).then_some(Back::Session),

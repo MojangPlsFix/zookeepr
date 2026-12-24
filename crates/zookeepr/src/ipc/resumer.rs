@@ -12,11 +12,9 @@
 //!
 //! The agents of an outdated harness may wait for its update first (`rounds`).
 
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
@@ -33,17 +31,18 @@ use crate::agent::sys::{Request, launch_settings};
 use crate::agent::update::gate::Starting;
 use crate::agent::update::rounds::Rounds;
 use crate::core::info::{DaemonInfo, Waiting};
-use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
-use crate::resume::program::Proc;
+use crate::resume::plan::{self, AgentSession, Decision, Gate, Respawn};
 use crate::resume::retry;
-use crate::resume::returns::typed_there;
+use crate::resume::returns::{there, typed_there};
 use crate::resume::sched::{Lane, Sched};
-use crate::term::registry::{Resumed, Terminals};
+use crate::term::registry::Resumed;
 use crate::term::{Records, Watch};
 
 mod returns;
 pub(crate) use returns::returning;
 mod rounds;
+mod world;
+use world::Real;
 
 /// The resume engine of one daemon.
 pub(crate) struct Resumer {
@@ -64,88 +63,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How long the duplicate guard waits, in all, for old programs to end: the hangup of the previous daemon's PTYs
-/// races its successor's start.
-const EXIT_GRACE: Duration = Duration::from_secs(2);
-
-/// How often it looks.
-const EXIT_POLL: Duration = Duration::from_millis(50);
-
 /// How often a terminal waiting to come back looks whether its harness's update is done.
 const UPDATE_POLL_MS: u64 = 1_000;
-
-/// The system facts of resume decisions.
-struct Real<'a> {
-    terminals: &'a Terminals,
-    worktrees: Vec<String>,
-    home: String,
-    /// The end of the duplicate guard's wait.
-    grace: Instant,
-}
-
-impl Real<'_> {
-    fn of(shared: &Shared) -> Real<'_> {
-        Real {
-            terminals: &shared.terminals,
-            worktrees: shared.projects.worktree_paths(),
-            home: shared.info.env.home.clone(),
-            grace: Instant::now() + EXIT_GRACE,
-        }
-    }
-
-    /// The OSC 7577 record of `rec`'s last run that a loss resumes, whether or not its owner still runs.
-    fn record(&self, rec: &TerminalRec) -> Option<Reported> {
-        let programs = self.terminals.program_records(&rec.id)?;
-        if crate::pty::sys_resume_user().as_ref() != Some(&programs.user) {
-            return None;
-        }
-        let record = programs.resumable()?;
-        Some(Reported {
-            root: programs.root?,
-            owner: record.owner,
-            argv: record.argv.clone(),
-            cwd: record.reported_cwd.clone(),
-            owner_cwd: record.owner_cwd.clone(),
-        })
-    }
-}
-
-impl World for Real<'_> {
-    fn reported(&self, rec: &TerminalRec) -> Option<Reported> {
-        // Its owner still runs (a terminal no core adopted): it is not started twice.
-        self.record(rec).filter(|reported| {
-            !matches!(crate::pty::sys_process(reported.owner.pid), Proc::Alive { identity, .. } if identity == reported.owner)
-        })
-    }
-
-    fn is_dir(&self, path: &str) -> bool {
-        Path::new(path).is_dir()
-    }
-
-    fn is_file(&self, path: &str) -> bool {
-        Path::new(path).is_file()
-    }
-
-    fn is_worktree(&self, path: &str) -> bool {
-        self.worktrees.iter().any(|worktree| worktree == path)
-    }
-
-    fn alive(&self, pid_start: (u32, u64)) -> bool {
-        loop {
-            if crate::pty::sys_pid_start(pid_start.0) != Some(pid_start) {
-                return false;
-            }
-            if Instant::now() >= self.grace {
-                return true;
-            }
-            thread::sleep(EXIT_POLL);
-        }
-    }
-
-    fn home(&self) -> &str {
-        &self.home
-    }
-}
 
 /// How [`Resumer::launch`] ended, with its last attempt and that one's lane.
 struct Launched {
@@ -384,7 +303,7 @@ impl Resumer {
             self.change(|sched| sched.postpone(id, at, Lane::Agent));
             return;
         }
-        let respawn = match plan::decide(&rec, &Real::of(shared)) {
+        let respawn = match plan::decide_among(&shared.projects.terminals(), &rec, &Real::of(shared)) {
             Decision::Respawn(respawn) => respawn,
             Decision::Stop(reason) => {
                 self.change(|sched| sched.cancel(id));
@@ -473,7 +392,7 @@ impl Resumer {
                 return ended(started, false);
             }
             tracing::warn!(terminal = %rec.id, error = %err.message, "the reported program cannot start; resuming without its record");
-            respawn = match plan::decide(rec, &Real::of(shared)) {
+            respawn = match plan::decide_among(&shared.projects.terminals(), rec, &Real::of(shared)) {
                 Decision::Respawn(respawn) => respawn,
                 Decision::Stop(_) => return ended(started, false),
             };
@@ -516,7 +435,7 @@ impl Resumer {
 
     /// `terminal.resume`: starts agent `id` now through its harness's resume argv (its queue place or backoff timer
     /// is dropped, and earlier failed attempts no longer count). `not_an_agent` for a shell or a command, `conflict`
-    /// while it runs or while another Codex pane of its worktree holds the guess it would make,
+    /// while it runs, while another tab has its conversation open or another Codex pane of its worktree holds the guess it would make,
     /// `worktree_not_found` when its worktree is gone, `busy` while its harness is being updated. A failed launch is a failed attempt like any other: recorded,
     /// and retried after its backoff.
     pub(crate) fn resume_one(&self, shared: &Shared, id: &TerminalId) -> Result<TerminalInfo, ErrorBody> {
@@ -562,11 +481,18 @@ impl Resumer {
             )),
             _ => None,
         };
+        let stored = rec.clone();
         let vet = |respawn: &Respawn| match &taken {
             Some(why) if matches!(respawn, Respawn::Agent { session: None, .. }) => {
                 Err(ErrorBody::new(ErrorCode::Conflict, why.clone()))
             }
-            _ => Ok(()),
+            _ => match plan::open_elsewhere(&records, &stored, respawn) {
+                Some(open) => Err(ErrorBody::new(
+                    ErrorCode::Conflict,
+                    format!("the conversation of {} is open in terminal {}", stored.id, open.id),
+                )),
+                None => Ok(()),
+            },
         };
         vet(&respawn)?;
         // Refused before its place in the schedule goes.
@@ -588,7 +514,10 @@ impl Resumer {
         let agent = respawn.is_agent();
         let mut run = Resumed::default();
         let (cwd, argv, note) = match respawn {
-            Respawn::Shell { cwd } => (cwd, Vec::new(), None),
+            Respawn::Shell { cwd } => {
+                rec.typed_agent = None;
+                (cwd, Vec::new(), None)
+            }
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
                 // A session whose transcript is gone has nothing to resume: the shell forgets it.
@@ -618,9 +547,9 @@ impl Resumer {
                 ..
             } => {
                 // Until its early window has passed (`recovered`), a loss resumes neither its new records nor the
-                // hand-typed agent the record may also hold.
+                // hand-typed agent the record may also hold. An agent tab falls back to the session it showed.
                 run.reported = true;
-                if let Some(typed) = rec.typed_agent.as_mut() {
+                if let Some(typed) = rec.typed_agent.as_mut().filter(|_| in_shell) {
                     typed.resumed = true;
                 }
                 if in_shell {
@@ -631,17 +560,22 @@ impl Resumer {
                 }
             }
             Respawn::Agent { harness, session, cwd } => {
-                let on_disk = session
-                    .as_deref()
-                    .and_then(|id| returns::on_disk(shared, harness, &cwd, id));
+                let on_disk = |harness, cwd: &str, id: &str| returns::on_disk(shared, harness, cwd, id);
+                let there = session
+                    .as_ref()
+                    .and_then(|session| there(harness, session, &cwd, &Real::of(shared), &on_disk));
                 let kind = if harness.unrecorded() == Unrecorded::Fresh && session.is_none() {
                     Kind::New { prompt: None }
                 } else {
-                    plan::agent_start(session.as_deref(), on_disk)
+                    plan::agent_start(harness, session.as_ref(), there)
                 };
+                let fresh = matches!(kind, Kind::New { .. });
                 let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
-                let replaced = session.as_deref().filter(|_| matches!(kind, Kind::New { .. }));
-                let flags = replaced.and_then(|id| empty_start(harness, &rec.argv, id));
+                // The flags are those of the launch, which began the session on the record's kind.
+                let flags = match &rec.kind {
+                    TermKind::Agent { session_id, .. } if fresh => empty_start(harness, &rec.argv, session_id),
+                    _ => None,
+                };
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,
@@ -649,15 +583,19 @@ impl Resumer {
                     settings: injected.as_deref(),
                     extra: flags.unwrap_or_default(),
                 })?;
-                rec.typed_agent = None;
+                if fresh || !matches!(session, Some(AgentSession::Shown { .. })) {
+                    rec.typed_agent = None;
+                }
                 if session.is_none() && harness.unrecorded() == Unrecorded::Latest {
                     rec.session_ambiguous = true;
                 }
-                if let (Kind::New { .. }, Some(id)) = (kind, &launch.session_id) {
+                if fresh {
+                    rec.session_ambiguous = false;
                     tracing::info!(terminal = %rec.id, harness = harness.key(), "no resumable session; the agent starts a fresh session");
                     rec.kind = TermKind::Agent {
                         harness: harness.key().to_owned(),
-                        session_id: id.clone(),
+                        // Codex names its new one itself.
+                        session_id: launch.session_id.clone().unwrap_or_default(),
                     };
                 }
                 (cwd, launch.argv, None)

@@ -25,8 +25,8 @@ impl World for Fake {
     fn is_dir(&self, path: &str) -> bool {
         self.there.contains(path)
     }
-    fn is_file(&self, path: &str) -> bool {
-        self.there.contains(path)
+    fn file(&self, path: &str) -> Option<bool> {
+        Some(self.there.contains(path))
     }
     fn is_worktree(&self, path: &str) -> bool {
         path == "/w"
@@ -71,6 +71,16 @@ fn agent(harness: &str, session: &str) -> TerminalRec {
 fn shell(n: u32, harness: &str, path: Option<&str>) -> TerminalRec {
     let typed = json!({"harness": harness, "session_id": U, "path": path, "seq": 1, "resumed": true});
     rec(n, json!({"type": "shell"}), typed)
+}
+
+/// The agent of a tab that shows session [`V`], kept in `path`, since it left [`U`].
+fn moved(path: &str) -> TerminalRec {
+    let mut rec = agent("claude", U);
+    rec.typed_agent = shell(1, "claude", Some(path)).typed_agent;
+    if let Some(typed) = &mut rec.typed_agent {
+        typed.session_id = V.to_owned();
+    }
+    rec
 }
 
 /// Whether `rec` alone comes back as an agent of [`H`], with its session file `on_disk`.
@@ -153,8 +163,8 @@ fn an_ended_unwritten_agent_starts_as_its_session_file_says_then() {
     let Decision::Respawn(Respawn::Agent { session, cwd, .. }) = decide(&rec, &world()) else {
         panic!("it is lost");
     };
-    assert_eq!((session.as_deref(), cwd.as_str()), (Some(U), "/w"));
-    let start = |on_disk| agent_start(session.as_deref(), on_disk);
+    assert_eq!((session.as_ref().map(AgentSession::id), cwd.as_str()), (Some(U), "/w"));
+    let start = |on_disk| agent_start(H, session.as_ref(), on_disk);
     assert_eq!(start(Some(false)), Kind::New { prompt: None });
     assert_eq!(start(Some(true)), Kind::Resume(U));
     assert_eq!(
@@ -176,6 +186,18 @@ fn only_a_session_the_resume_brings_back_returns() {
             "zookeepr cannot tell: the harness finds it",
         ),
         (agent("claude", U), Some(false), false, "it would start a fresh session"),
+        (
+            moved("/s/there.jsonl"),
+            Some(false),
+            true,
+            "it shows another one, whose file is there",
+        ),
+        (
+            moved("/s/gone.jsonl"),
+            there,
+            false,
+            "it was cleared: its own is not the one it shows",
+        ),
         (agent("claude", ""), there, false, "no session known"),
         (agent("claude", "--dangerous"), there, false, "no session id"),
         (agent("codex", U), there, false, "another harness's"),

@@ -384,10 +384,67 @@ fn agent_sessions_are_durable_and_never_shared() {
     let doc: Workspace = serde_json::from_slice(&fs.files()[&file]).unwrap();
     assert!(!doc.terminals[1].session_ambiguous && doc.terminals[0].session_ambiguous);
     assert_eq!(svc.set_agent_session(&two, "u"), Ok(false));
+    // What its hook reported stays while it is the same session and is over with the next one; meanwhile the pane holds the
+    // reported one, not its own.
+    let reports = |svc: &mut Service<_>, id: &TermId, session: &str| {
+        let typed = zookeepr_proto::model::TypedAgent {
+            harness: "codex".to_owned(),
+            session_id: session.to_owned(),
+            path: None,
+            seq: 1,
+            resumed: false,
+        };
+        svc.update_terminal(id, |rec| rec.typed_agent = Some(typed)).unwrap();
+    };
+    let shown = |svc: &Service<_>, at: usize| {
+        let rec = &svc.workspace().terminals[at];
+        rec.typed_agent.as_ref().map(|typed| typed.session_id.clone())
+    };
+    let (x, y) = (
+        "0150dfa9-cfda-469c-aca4-03b1d25b2a8f",
+        "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    );
+    reports(&mut svc, &one, x);
+    assert_eq!(svc.set_agent_session(&two, x), Ok(true));
+    assert_eq!(session(&on_disk(&fs), 1), "", "the first pane shows it");
+    assert_eq!(svc.set_agent_session(&one, x), Ok(true));
+    assert_eq!(shown(&svc, 0).as_deref(), Some(x));
+    assert_eq!(svc.set_agent_session(&one, y), Ok(true));
+    assert_eq!(shown(&svc, 0), None);
+    reports(&mut svc, &one, x);
+    assert_eq!(svc.set_agent_session(&one, y), Ok(true), "back to its own");
+    assert_eq!((shown(&svc, 0), session(&on_disk(&fs), 0)), (None, y.to_owned()));
     // A shell has no session; an unknown terminal is an error.
     assert_eq!(svc.set_agent_session(&three, "w"), Ok(false));
     assert_eq!(on_disk(&fs)[2], TermKind::Shell);
     assert!(svc.set_agent_session(&TermId::from_u32(9), "w").is_err());
+}
+
+/// A change without a core starts no workspace and leaves the file's environment to the next core.
+#[test]
+fn an_idle_workspace_is_opened_as_it_is() {
+    let fs = Arc::new(MapFs::default());
+    let file = PathBuf::from("/s/workspace.json");
+    let open = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open_idle(env, file.clone(), || 7).unwrap()
+    };
+    assert!(open().is_none());
+    assert!(fs.files().is_empty());
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = vec![rec(1, TermState::Lost)];
+    let bytes = to_bytes(&ws).unwrap();
+    fs.files().insert(file.clone(), bytes.clone());
+    let mut idle = open().expect("there");
+    assert_eq!(fs.files()[&file], bytes);
+    let stop = |_: &TerminalRec| Some(TermState::Stopped { reason: "user".into() });
+    idle.set_terminal_states(stop).unwrap();
+    let doc: Workspace = serde_json::from_slice(&fs.files()[&file]).unwrap();
+    assert!(matches!(doc.terminals[0].state, TermState::Stopped { .. }));
 }
 
 #[test]

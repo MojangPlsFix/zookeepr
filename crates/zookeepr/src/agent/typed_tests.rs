@@ -26,6 +26,21 @@ fn typed(harness: &str, id: &str, path: Option<&str>, seq: u64) -> TypedAgent {
 }
 
 #[test]
+fn only_another_process_starts_up_with_another_session() {
+    let from = |harness: &str, id: Option<&str>, source: Option<&str>| SessionReport {
+        source: source.map(str::to_owned),
+        ..report(harness, id, None, 1)
+    };
+    let startup = Some("startup");
+    assert!(nested(&from("claude", Some(V), startup), U));
+    assert!(!nested(&from("claude", Some(U), startup), U), "its own start");
+    assert!(!nested(&from("claude", Some(V), Some("clear")), U));
+    assert!(!nested(&from("claude", Some(V), None), U));
+    assert!(!nested(&from("claude", Some(V), startup), ""), "none is known");
+    assert!(!nested(&from("codex", Some(V), startup), U), "it picks its ids itself");
+}
+
+#[test]
 fn reports_validate_per_harness() {
     let t = "/home/u/.claude/projects/w/s.jsonl";
     assert_eq!(
