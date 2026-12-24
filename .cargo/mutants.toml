@@ -134,7 +134,7 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   'conn/(mod|launch)\.rs:.*\b(Launch::start|Launch::open|Launch::distro_running|Link::spawn|pump|read_loop|forward_stderr)\b', # IO shell of the client engine: bridge spawn, its reader, writer and stderr threads, the `wsl.exe` liveness query; frame decoding stays in scope
   'replace EnvConn::(link_no|sync) ',       # compiled only with `ui-test` (the UI harness); the mutation suite builds without it
   'EnvConn::requests_pending',             # compiled only with `ui-test`, as above
-  'replace Inbox::is_empty ',              # compiled only with `ui-test`, as above
+  'replace Inbox::(is_empty|push_here) ',  # compiled only with `ui-test`, as above
   'conn/mod\.rs:.*replace << with >>$',     # equivalent mutant: a THREAD_STACK below the platform minimum is rounded up to it
   "replace distro_running ",              # wsl.rs IO shell over SystemHost (Windows only); constant None elsewhere, logic lives in distro_running_on
   "replace <impl UsageProvider for Offline>::credential_files ",  # equivalent mutant: an offline provider watches no file, so `vec![]` is its body
