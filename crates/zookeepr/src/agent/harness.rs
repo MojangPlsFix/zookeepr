@@ -157,6 +157,9 @@ pub struct Spec {
     /// The first version that reports OSC 7501 (research/agents.md §2), itself or through its hook: one for each major
     /// version line, oldest first.
     pub min_versions: &'static [Version],
+    /// Whether it reports `done` at the end of a turn, so that `idle` after `working` is an interrupted one. Otherwise
+    /// `idle` is its only word for the end, and counts as a result.
+    pub reports_done: bool,
     /// The arguments that begin `start`, before the user's arguments and the prompt.
     pub launch: fn(Start<'_>, &Options<'_>) -> Vec<String>,
     /// The arguments that give a new session its prompt, after the user's ([`operand_prompt`]). No prompt may be read as
@@ -268,6 +271,13 @@ impl Harness {
 /// Whether an agent of the harness `key` gets its session id from its own resume report ([`Spec::session_id`]).
 pub fn captures_session(key: &str) -> bool {
     Harness::from_key(key).is_some_and(|harness| harness.spec().session_id == SessionId::ResumeCommand)
+}
+
+/// Whether the program that reports as `app` says `done` after a turn ([`Spec::reports_done`]); one the table does not know
+/// is taken by its word.
+pub fn reports_done(app: Option<&str>) -> bool {
+    let harness = app.and_then(Harness::from_app);
+    harness.is_none_or(|harness| harness.spec().reports_done)
 }
 
 /// A hand-typed agent's session, as its hook or extension reported it (D41, User decisions 2026-12-19).

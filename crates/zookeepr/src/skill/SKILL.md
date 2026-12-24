@@ -1,6 +1,6 @@
 ---
 name: zookeepr
-description: Drive the zookeepr terminal app with the `zookeepr` CLI - list projects, create or remove git worktrees, open terminals, start Claude Code, Codex, Pi or omp agents in a worktree, read or send to their terminals, check or wait on agent status. Use when the user mentions zookeepr, or asks to create a worktree or terminal, or to start, message or check another agent while ZOOKEEPR_TERMINAL_ID is set.
+description: Drive the zookeepr terminal app with the `zookeepr` CLI - list projects, create or remove git worktrees, open terminals, start Claude Code, Codex, Pi, omp or OpenCode agents in a worktree, read or send to their terminals, check or wait on agent status. Use when the user mentions zookeepr, or asks to create a worktree or terminal, or to start, message or check another agent while ZOOKEEPR_TERMINAL_ID is set.
 ---
 <!-- zookeepr:managed v1 -->
 # zookeepr

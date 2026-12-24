@@ -16,6 +16,7 @@ pub(super) const SPEC: Spec = Spec {
     name: "Codex",
     app_ids: &["codex"],
     min_versions: &[Version(0, 163, 0)],
+    reports_done: true,
     launch,
     prompt: operand_prompt,
     resume: |id| words(&["resume", id]),

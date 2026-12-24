@@ -4,7 +4,7 @@
 
 <p align="center"><b>Agents run wild. You hold the keys.</b></p>
 
-<p align="center">A terminal multiplexer for coding agents.<br>Claude Code, Codex, omp and Pi in real terminals, grouped by project and git worktree, with a status for every agent.<br>Windows with WSL, and Linux. Your Linux servers over SSH.</p>
+<p align="center">A terminal multiplexer for coding agents.<br>Claude Code, Codex, omp, Pi and OpenCode in real terminals, grouped by project and git worktree, with a status for every agent.<br>Windows with WSL, and Linux. Your Linux servers over SSH.</p>
 
 <p align="center">
   <a href="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml"><img src="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -60,7 +60,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 </td><td><img src="docs/assets/palette-crop.png" width="400" alt="The command palette"></td></tr>
 <tr><td colspan="2">
 
-**Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (inside WSL for a WSL tab, on the server for a server's) and pastes the path, which Claude Code, Codex, omp and Pi attach. Dropped files paste as paths, quoted for the shell or agent in front.
+**Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (inside WSL for a WSL tab, on the server for a server's) and pastes the path, which Claude Code, Codex, omp, Pi and OpenCode attach. Dropped files paste as paths, quoted for the shell or agent in front.
 
 **Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50).
 
@@ -79,6 +79,11 @@ Screenshots come from the UI test harness at 2x, with its fixture data (`just si
 | Codex | `Ctrl+Shift+3` | `codex resume <id>` |
 | omp | `Ctrl+Shift+4` | `omp --session-id <id>` |
 | Pi | `Ctrl+Shift+5` | `pi --session-id <id>` |
+| OpenCode 1 and 2 | the `+` menu | `opencode --session <id>` |
+
+OpenCode needs version 1.15.0 or 2.1.0, or newer. zookeepr learns its session, and the status of version 1, from the plugin
+that **Set up your agents?** adds. Without it a tab comes back with a new session, and version 1 shows no status. An
+interrupted turn of OpenCode counts as a finished one, since it tells no difference.
 
 Status uses [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status), the open Program Status Protocol
 [written by Mitchell Hashimoto](https://mitchellh.com/writing/program-status-osc7501). zookeepr shows valid root
@@ -219,7 +224,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 |---|---|
 | `Ctrl+Shift+P` | Command palette: every action, with its key |
 | `Ctrl+Shift+T` | New tab (a chooser; Enter repeats the last kind) |
-| `Ctrl+Shift+1` … `5` | New shell / Claude Code / Codex / omp / Pi tab in the current worktree (only programs found on `PATH`) |
+| `Ctrl+Shift+1` … `5` | New shell / Claude Code / Codex / omp / Pi tab in the current worktree (only programs found on `PATH`); OpenCode has no key of its own until you give `tab.new_opencode` one |
 | `Ctrl+Shift+W` | Close tab (asks first if its agent is working or blocked) |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (left to right, like a browser) |
 | `Ctrl+Shift+]`, `Ctrl+Shift+[` | Next, previous worktree |
@@ -237,7 +242,7 @@ Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch
 
 ### Changing keys with `[keys]`
 
-Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and search; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. With an image on the clipboard, a paste saves it next to the terminal and pastes its path, which Claude Code, Codex, omp and Pi attach; with nothing pasteable, `Ctrl+V` reaches the program as `^V`. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
+Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and search; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. With an image on the clipboard, a paste saves it next to the terminal and pastes its path, which Claude Code, Codex, omp, Pi and OpenCode attach; with nothing pasteable, `Ctrl+V` reaches the program as `^V`. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
 
 ```toml
 [keys]
@@ -247,7 +252,7 @@ Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shi
 "edit.paste"   = "Ctrl+Shift+V"  # gives Ctrl+V (^V) back to the program, keeps Ctrl+Shift+V
 ```
 
-The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `edit.find`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
+The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.new_opencode`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `edit.find`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
 
 ### Your own programs in the `+` menu
 
@@ -288,7 +293,7 @@ The tray menu also names the agents that need you, longest waiting first; a clic
 Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a reboot, a holder that died or **Quit and stop all terminals**, the next start brings back what was running:
 
 - **Shells** start again in the directory they were last in.
-- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
+- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, `opencode --session`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension, an OpenCode plugin) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
 - Programs that exited, agents you ended, tabs you closed and everything stopped by `zookeepr core stop` do not resume.
 

@@ -12,6 +12,7 @@ pub(super) const SPEC: Spec = Spec {
     name: "Test Harness",
     app_ids: &["zk-test-harness"],
     min_versions: &[Version(1, 0, 0)],
+    reports_done: true,
     launch: session_id_launch,
     prompt: operand_prompt,
     resume: |id| words(&["--session-id", id]),

@@ -186,6 +186,7 @@ pub struct AgentStatus {
 | `codex` | `codex` |
 | `pi` | `pi` |
 | `omp`, `oh-my-pi` | `omp` |
+| `opencode` | `opencode` |
 | anything else | `other` (status still shown) |
 
 ### 2. Per-harness table
@@ -217,10 +218,52 @@ docs; the addresses were fetched on that day.
 | omp | `omp update` ([`update-cli.ts`](https://github.com/can1357/oh-my-pi/blob/main/packages/coding-agent/src/cli/update-cli.ts)); `--check` only looks; `--canary` / `--stable` switch the channel | the npm dist-tag `latest` or `canary` for every kind of install, a registry of the user's `.npmrc` included | the dist-tags of `@oh-my-pi/pi-coding-agent`; `canary` when the installed version is one |
 | Pi | `pi update` ([`package-manager-cli.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/package-manager-cli.ts)): Pi alone, not its extensions; npm, pnpm, yarn, bun or its managed install | `pi.dev/api/latest-version` ([`version-check.ts`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/utils/version-check.ts)) for every kind of install | the same (78 bytes) |
 
+| OpenCode 1 | `opencode upgrade` ([`installation/index.ts`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/installation/index.ts)): the package manager that installed it (npm, bun, pnpm, yarn, Homebrew, Scoop, Chocolatey) or its install script; stays on 1 without `--major` (checked 2026-12-25) | npm: `latest` of `opencode-ai`; Homebrew, Scoop and Chocolatey: their own index | `registry.npmjs.org/opencode-ai/latest` (`version`) |
+| OpenCode 2 | `opencode upgrade`: npm, bun, pnpm, Homebrew or its native install (checked 2026-12-25) | its own service, `opencode.ai/update/api/latest/cli/<kind of install>` | `opencode.ai/update/api/latest/cli/npm` (`version`, under 1 KB); now and then it answers 503, then the version is unknown until the next check |
+
 - None of them asks a question on these paths [INFERENCE from the sources; no updater was run]. They get no input anyway.
+  OpenCode 1 is the exception: a program file that no known installer owns makes it ask `Install anyways?` and wait
+  (observed with a copied binary). zookeepr stops it at its 10 min and shows the question.
 - Not known to zookeepr, so an offered update may end without a change, which is then reported: Claude Code's
   `minimumVersion`, `DISABLE_UPDATES` and managed settings, an npm mirror that lags, omp's `update.channel` switched
   without an update since.
+
+### 2b. OpenCode 1 and 2 (checked 2026-12-25)
+
+One program name, two programs: OpenCode 1 (npm `opencode-ai`) and OpenCode 2 (npm `@opencode/cli`), of which the one
+found first on the `PATH` runs. Read from the sources of 1.19.6 and 2.6.7
+([anomalyco/opencode](https://github.com/anomalyco/opencode)) and tried on Linux with throwaway homes and a scripted model
+server. The plugin was tried on 1.15.0, 1.17.0, 1.18.0, 1.19.6, 2.1.0 and 2.6.7.
+
+| | OpenCode 1 | OpenCode 2 |
+|---|---|---|
+| Tested from | 1.15.0 | 2.1.0; 2.0.x tells no status |
+| `--version` | `1.19.6` | `opencode v2.6.7` |
+| Where a session runs | in the terminal's own process | in one background service per user, shared by its terminals, the web and the desktop app |
+| OSC 7501 | none; zookeepr's plugin sends it | native, `app=opencode`, after the probe is answered; kinds `permission` and `question`; a child report per session |
+| End of a turn | `idle` | `idle`; `done` only with its experiment `terminal-results` |
+| New session | none before the first message; `--session <unknown id>` ends with `Session not found` | none before the first message; `--session <unknown id>` creates it |
+| Resume, continue | `--session ses_…`, `--continue` | the same |
+| Prompt | `--prompt=<text>`, sent at the start | the same |
+| Plugin of the interface | an entry in `tui.jsonc` or `tui.json`, function `tui(api)` | each folder of `<config>/plugins` with a `tui.js`, function `setup(context)`; it does not read `tui.jsonc` |
+| Pasted image path | attached as `[Image 1]` | the same |
+| Skills | `~/.agents/skills` | the same |
+
+- **The prompt is one word.** An operand is the folder to open, and `--prompt --help` in two words prints the help.
+- **An interrupted or failed turn looks like a finished one**: all three end in `idle`. So `idle` after `working` counts as
+  a result.
+- **The service of 2 keeps the terminals apart.** Its interface uploads the environment of its terminal for each session, so
+  the commands of an agent see their own `ZOOKEEPR_TERMINAL_ID` (seen with two terminals on one service). The service
+  itself, and the MCP servers it starts, have the environment of the terminal that started it first. It is in a session of
+  its own and lives on when that tab closes or zookeepr stops. `--standalone` would give every terminal a server of its
+  own; Herdr does not use it and neither do we.
+- **2 removes `OSC7577_TOKEN` and does not report how to resume itself**, so the plugin is the only source of the session.
+- **The config folder** is `$OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`, on Windows too.
+- **Herdr** ([`herdr-tui-session.js`](https://github.com/herdrdev/herdr-app), fc0f99a5) solves the session the same way: a plugin in
+  the interface's process, one plain object for both versions, that polls the route. Orca starts a server of its own only
+  for accounts it manages.
+- **Windows:** the npm packages install a `.cmd` shim whose target is a real `opencode.exe`, which zookeepr starts directly.
+- **Seen without our plugin too:** 1 sometimes drops an Enter that comes within the first second.
 
 ### 3. Agent launch
 

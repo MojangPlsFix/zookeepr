@@ -108,6 +108,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-settings` | `c3-main` | M5 | Click `rail.config` over a `config.toml` with a font size, a shell path, a hidden distro and a shortcut; the category `Terminal`. |
 | `s-settings-search` | `c3-main` | M5 | The same page with `claude` in the search field. |
 | `s-own-programs` | `c3-main` | M5 | `Ctrl+Shift+T` over a `config.toml` with two `[[programs]]`, one with a shortcut. |
+| `s-opencode` | `c3-main` | M5 | Two OpenCode tabs, one working and one that asks. |
 | `s-link` | `c3-main` | M5 | Ctrl held over an OSC 8 link whose text is not its address. |
 | `s-link-hover` | `c3-main` | M5 | The pointer over an address, without Ctrl. |
 | `s-find` | `c3-main` | M5 | The find line over the terminal, one step into its matches. |
@@ -372,6 +373,8 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TABS-28 | Hovering a tab (not its status glyph or close button, which keep their own tooltips) shows its whole title, cleaned as AC-TABS-10 and cut only at `limits.tab_tooltip_title_max_chars`, wrapped at `metrics.strip.tooltip_max_width`, and on a second `colors.muted` line `project › worktree`; with either unknown, the title alone. | `s-tab-long-title` | interact, unit | user 2026-12-22 | M4 |
 | AC-TABS-29 | The user's own programs, `[[programs]]` of `config.toml` (AC-CONFIG-17), in every environment. The new-tab menu lists them by name behind the programs of AC-TABS-21, with the neutral icon; with one the menu opens where the shell alone would have started at once. The palette lists `New <name> tab` behind the actions of AC-TABS-25. Both show the shortcut `[keys]` gives `program.<name>`; there is no default one. Each way sends one `terminal.new` with the command as `argv` in the current worktree. A program that cannot start leaves the tabs as they were, and the notice says why (`Could not open the terminal: lazygit: command not found`). The one last started from the menu is preselected. A save of the file applies to an open menu. | `s-own-programs` | unit, interact | DECISIONS "Own programs in the new-tab menu", D4, D29 | M5 |
 | AC-TABS-30 | Golden: s-own-programs matches its approved baseline. | `s-own-programs` | golden | AC-TABS-29 | M5 |
+| AC-TABS-31 | OpenCode (user 2026-12-25) is the last program of AC-TABS-21 and of the palette's actions (`New OpenCode tab`, `tab.new_opencode`), with its own mark. It has no default shortcut, since `Ctrl+Shift+6` is `Ctrl+^` to the program in the terminal; one given under `[keys]` shows in both and starts it. | `s-new-tab-chooser` | layout, interact, unit | user 2026-12-25 | M5 |
+| AC-TABS-32 | Golden: s-opencode matches its approved baseline. | `s-opencode` | golden | AC-TABS-31 | M5 |
 
 ### TERM · Terminal view chrome
 
@@ -742,7 +745,7 @@ Moved out of the table above; PLAN, ROADMAP and `ui-spec.toml` now carry the dec
 | Attention badge | Plain number in the state colour (`1`, `9+`); PLAN §Attention and M3.U3 no longer say `!n`. | AC-RAIL-06, AC-RAIL-07 |
 | Faint text | `faint` is for icons only. Programs not on PATH are hidden from the chooser (no faint entry); the ConPTY note is `muted`, and PLAN §States now says so. | AC-TABS-21, AC-STATE-17, AC-A11Y-01 |
 | New-worktree steps | No program or prompt step: a new worktree opens one shell tab. `f3-new-worktree-agent` is superseded; agents start by quick launch from the tab strip (`Ctrl+Shift+1` … `5`, the `+` chooser). | AC-WT-05, AC-WT-06, AC-TABS-21, AC-TABS-25 (AC-WT-12 withdrawn) |
-| Harness order | Shell, Claude Code, Codex, omp, Pi (`copy.harness_names`), the only order left now that the program step is gone. | AC-TABS-21 |
+| Harness order | Shell, Claude Code, Codex, omp, Pi, OpenCode (`copy.harness_names`), the only order left now that the program step is gone. | AC-TABS-21 |
 | Unseen error | Counts as blocked (D39) and draws `status.error.glyph` in `status.error.color`; PLAN §Agents names the colour. | AC-STAT-09, AC-PANEL-20 |
 | Panel sections | `limits.projects_min_visible_rows` = 3 approved; resizable splitters between Attention, Projects and Agents (new). | AC-PANEL-28, AC-PANEL-42, AC-PANEL-43 |
 

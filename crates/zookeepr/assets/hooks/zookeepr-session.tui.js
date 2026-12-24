@@ -60,6 +60,8 @@ function setup(context) {
 async function tui(api) {
   if (!enabled) return;
   const sessions = api.state.session;
+  // The status is that of every session shown here, as version 2 tells it: one goes on when the user looks at another.
+  const shown = new Set();
   const children = new Map();
   const subscriptions = ["session.created", "session.updated"].map((type) =>
     api.event.on(type, (event) => {
@@ -76,18 +78,15 @@ async function tui(api) {
   };
   const stop = watch(() => {
     const route = api.route.current;
-    if (route.name !== "session") {
-      send("idle");
-      return {};
-    }
-    const id = rootOf(route.params.sessionID, get);
-    const busy = [id, ...children.keys()].filter(
-      (one) => rootOf(one, get) === id && (sessions.status(one)?.type ?? "idle") !== "idle",
+    const id = route.name === "session" ? rootOf(route.params.sessionID, get) : undefined;
+    if (id) shown.add(id);
+    const busy = [...shown, ...children.keys()].filter(
+      (one) => shown.has(rootOf(one, get)) && (sessions.status(one)?.type ?? "idle") !== "idle",
     );
     if (busy.some((one) => sessions.permission(one).length > 0)) send("blocked:kind=permission");
     else if (busy.some((one) => sessions.question(one).length > 0)) send("blocked:kind=question");
     else send(busy.length > 0 ? "working" : "idle");
-    return { id, working: busy.length > 0 };
+    return { id, working: busy.some((one) => rootOf(one, get) === id) };
   });
   api.lifecycle.onDispose(() => {
     stop();

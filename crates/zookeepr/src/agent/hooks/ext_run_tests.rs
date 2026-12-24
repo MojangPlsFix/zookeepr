@@ -227,7 +227,9 @@ fn the_plugin_reports_the_session_on_the_screen_and_the_status_version_1_does_no
             // A request that outlived its turn.
             ["root", {"root": [null, "idle", 1], "child": ["root", "idle"]}],
             ["root", {"root": [null, "retry"]}],
+            // The first one goes on while another is on the screen, or none.
             ["second", {"second": [null, null], "root": [null, "busy"]}],
+            [null, {"second": [null, null], "root": [null, "idle"]}],
         ])
         .to_string();
         let env = [

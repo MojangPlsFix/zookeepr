@@ -9,7 +9,7 @@ them. Every command but this guide and `errors` prints one JSON object; all exit
 ## Concepts
 
 - A project is a folder or git repo; each of its worktrees (the main checkout and the linked ones) holds tabs.
-- A tab is a terminal: a shell, a command, or an agent (claude, codex, omp or pi). Ids are opaque: `p_…` for
+- A tab is a terminal: a shell, a command, or an agent (claude, codex, omp, pi or opencode). Ids are opaque: `p_…` for
   projects, `w_…` for worktrees, `t_…` for terminals. Pass them back verbatim.
 - `$ZOOKEEPR_TERMINAL_ID` is your own terminal. `current` stands for it (`terminal read current`) or, for a
   worktree, for the one you are in (`--worktree current`). With no `--project` or `--worktree` the commands default

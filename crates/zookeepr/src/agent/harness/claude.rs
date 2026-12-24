@@ -23,6 +23,7 @@ pub(super) const SPEC: Spec = Spec {
     name: "Claude Code",
     app_ids: &["claude-code"],
     min_versions: &[Version(2, 1, 295)],
+    reports_done: true,
     launch,
     prompt: operand_prompt,
     resume: |id| words(&["--resume", id]),

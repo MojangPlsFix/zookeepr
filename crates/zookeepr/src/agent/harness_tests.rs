@@ -371,6 +371,20 @@ fn claude_session_file_follows_its_project_store_name() {
     }
 }
 
+/// D38: `idle` ends a turn of a harness that never says `done`; a program the table does not know is taken by its word.
+#[test]
+fn a_harness_that_never_says_done_ends_its_turn_idle() {
+    let says = [
+        None,
+        Some("vim"),
+        Some("claude-code"),
+        Some("oh-my-pi"),
+        Some("opencode"),
+    ]
+    .map(reports_done);
+    assert_eq!(says, [true, true, true, true, false]);
+}
+
 #[test]
 fn facts_the_core_asks_instead_of_naming_a_harness() {
     // Only Claude Code writes a transcript zookeepr can miss; only Codex names its session itself.

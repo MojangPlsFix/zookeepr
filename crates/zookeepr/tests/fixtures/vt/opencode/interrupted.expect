@@ -1,0 +1,8 @@
+# The OSC 7501 reports of a turn of OpenCode 2.6.7 ended with Esc: nothing tells it from a finished one, nor a failed one.
+# Displays collapse repeats; `none` = no record.
+sequence = idle working done
+completion_gen = 1
+last_reason = done
+after_seen = idle
+after_exit = done
+probe_replies = 1

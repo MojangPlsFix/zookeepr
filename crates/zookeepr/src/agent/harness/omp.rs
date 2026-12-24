@@ -14,6 +14,7 @@ pub(super) const SPEC: Spec = Spec {
     name: "omp",
     app_ids: &["omp", "oh-my-pi"],
     min_versions: &[Version(18, 10, 3)],
+    reports_done: true,
     launch: session_id_launch,
     prompt: operand_prompt,
     // omp's resume takes an id prefix or a file in one word; it has no `--session`.

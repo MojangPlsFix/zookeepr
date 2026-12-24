@@ -15,6 +15,7 @@ pub(super) const SPEC: Spec = Spec {
     name: "Pi",
     app_ids: &["pi"],
     min_versions: &[Version(1, 1, 0)],
+    reports_done: true,
     launch: session_id_launch,
     prompt: operand_prompt,
     resume: |value| words(&["--session", value]),

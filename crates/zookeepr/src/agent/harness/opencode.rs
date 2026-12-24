@@ -19,6 +19,8 @@ pub(super) const SPEC: Spec = Spec {
     name: "OpenCode",
     app_ids: &["opencode"],
     min_versions: &[Version(1, 15, 0), Version(2, 1, 0)],
+    // 2 says `done` only as an experiment its user turns on.
+    reports_done: false,
     launch,
     // One word: a prompt of its own word that starts with `-` is an option to both, and an operand is a folder.
     prompt: |prompt| vec![format!("--prompt={prompt}")],
