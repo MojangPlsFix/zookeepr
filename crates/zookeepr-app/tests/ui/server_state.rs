@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use zookeepr_app::conn::Item;
+use zookeepr_app::vm::ask::ChangedHost;
 use zookeepr_app::vm::rail::EnvState;
 use zookeepr_app::vm::server::End;
 use zookeepr_proto::msg::{DaemonMsg, Reply, Response};
@@ -85,6 +86,16 @@ fn ac_ssh_48_every_state_of_a_server_is_told() {
                     "Remove server",
                     EnvState::Stopped,
                 ),
+                (
+                    "changed",
+                    End::ChangedHost(ChangedHost {
+                        fingerprint: Some("SHA256:abc".into()),
+                        forget: Some("ssh-keygen -R build".into()),
+                    }),
+                    "The identity of Build box has changed",
+                    "Show details",
+                    EnvState::Stopped,
+                ),
                 ("newer", End::NewerCore, "Build box", "Try again", EnvState::Stopped),
             ] {
                 let mut app = App::start(SERVER);
@@ -99,11 +110,18 @@ fn ac_ssh_48_every_state_of_a_server_is_told() {
                 app.fail(1, end);
                 let (_, text, actions) = app.banner().expect("a banner");
                 assert!(text.contains(says), "{text}");
-                assert_eq!((actions, app.state()), (vec![button.to_owned()], state));
+                assert_eq!(
+                    (actions.first().map(String::as_str), app.state()),
+                    (Some(button), state)
+                );
                 app.picture(name);
                 // The button is there once.
                 assert!(!app.d.capture().has_id("panel.notice.action:stopped"));
-                if button != "Remove server" {
+                if button == "Show details" {
+                    app.d.click("term.banner.action:Show details");
+                    assert!(app.read(|root, _| root.ask_view().is_some()));
+                    app.picture("changed-details");
+                } else if button != "Remove server" {
                     app.d.click(&format!("term.banner.action:{button}"));
                     assert_eq!(app.attempts.borrow().len(), 1, "a click may ask");
                 } else {

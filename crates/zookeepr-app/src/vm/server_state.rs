@@ -24,6 +24,8 @@ const LOST: &str = "The connection to {name} is lost. zookeepr connects again.";
 /// `copy.server_waits`: an attempt of the app's own needed an answer.
 const SIGN_IN: &str = "{name} needs you to sign in.";
 const UNKNOWN: &str = "This computer does not know {name} yet. Connect and compare its fingerprint.";
+/// `copy.server_changed`.
+const CHANGED: &str = "The identity of {name} has changed, so zookeepr does not connect.";
 /// `copy.server_return`: the note of a server that is away.
 const RETURN: &str = "After a restart of the server its agents come back once zookeepr is connected.";
 /// `copy.server_logout`: a server that ends programs at logout; while that is changed; and what the change can come to.
@@ -39,12 +41,15 @@ const TRY_AGAIN: &str = "Try again";
 const REMOVE: &str = "Remove server";
 const KEEP: &str = "Keep them running";
 const COPY: &str = "Copy command";
+const DETAILS: &str = "Show details";
 
 /// What a button of the banner does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
     /// Connect now, and let `ssh` ask.
     Connect,
+    /// The dialog about the server's changed identity.
+    Details,
     /// Ask to remove the server.
     Remove,
     /// `core.linger`.
@@ -131,6 +136,13 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         }
         End::SignIn if !asked => ("server_sign_in", own(SIGN_IN)),
         End::UnknownHost if !asked => ("server_unknown", own(UNKNOWN)),
+        End::ChangedHost(_) => {
+            return Some(ServerBanner {
+                key: "server_changed",
+                text: named(CHANGED, server),
+                actions: vec![(DETAILS, Act::Details), (TRY_AGAIN, Act::Connect)],
+            });
+        }
         End::Unsupported(_) => {
             return Some(ServerBanner {
                 key: "server_unsupported",
@@ -140,7 +152,6 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         }
         End::SignIn => ("server_sign_in", failed(server, end)),
         End::UnknownHost => ("server_unknown", failed(server, end)),
-        End::ChangedHost => ("server_changed", failed(server, end)),
         End::Ssh(_) => ("server_ssh", failed(server, end)),
         End::NotInstalled(_) => ("server_not_installed", failed(server, end)),
         End::NewerCore => ("server_newer", failed(server, end)),
@@ -256,7 +267,7 @@ mod tests {
         [
             End::SignIn,
             End::UnknownHost,
-            End::ChangedHost,
+            End::ChangedHost(Default::default()),
             End::Unreachable("connect to host h port 22: Connection timed out".into()),
             End::Unreachable("Could not resolve hostname h: Name or service not known".into()),
             End::Unreachable("connect to host h port 22: Connection refused".into()),
@@ -268,7 +279,7 @@ mod tests {
         ]
     }
 
-    /// AC-SSH-48: each reason has its own words with the server's name, and one button.
+    /// AC-SSH-48: each reason has its own words with the server's name, and at least one button.
     #[test]
     fn every_reason_has_its_text_and_one_next_step() {
         let server = server();
@@ -276,7 +287,7 @@ mod tests {
             let mut texts = Vec::new();
             for end in every_end() {
                 let banner = banner(&link(&server, Some(&end), asked)).expect("a banner");
-                assert_eq!(banner.actions.len(), 1, "{end:?}");
+                assert!(!banner.actions.is_empty(), "{end:?}");
                 assert!(!banner.text.contains('{'), "{}", banner.text);
                 // The words of this computer's `ssh` are about no server.
                 assert!(
@@ -395,9 +406,13 @@ mod tests {
             ("server_installing", toml::Value::from(INSTALLING)),
             ("server_away", list(&[AWAY, NOT_FOUND, CLOSED, LOST])),
             ("server_waits", list(&[SIGN_IN, UNKNOWN])),
+            ("server_changed", toml::Value::from(CHANGED)),
             ("server_return", toml::Value::from(RETURN)),
             ("server_logout", list(&[ENDS, CHANGING, NOT_ALLOWED, CANNOT, LATER])),
-            ("server_actions", list(&[TRY_NOW, TRY_AGAIN, REMOVE, KEEP, COPY])),
+            (
+                "server_actions",
+                list(&[TRY_NOW, TRY_AGAIN, REMOVE, KEEP, COPY, DETAILS]),
+            ),
         ] {
             assert_eq!(spec["copy"][key], ours, "copy.{key}");
         }

@@ -36,7 +36,7 @@ pub fn failure(server: &Server, end: &End) -> String {
         End::UnknownHost => {
             format!("The identity of {name} was not confirmed. Try again and compare the fingerprint it shows.")
         }
-        End::ChangedHost => format!(
+        End::ChangedHost(_) => format!(
             "The identity of {name} has changed. If you did not reinstall it, someone may be intercepting the connection. \
              If you did, run ssh-keygen -R {} and try again.",
             known_host(&server.destination)
@@ -98,7 +98,10 @@ mod tests {
         for (end, said) in [
             (End::SignIn, ["did not accept the sign-in", "try again"]),
             (End::UnknownHost, ["was not confirmed", "fingerprint"]),
-            (End::ChangedHost, ["has changed", "ssh-keygen -R [box.example]:2222 "]),
+            (
+                End::ChangedHost(Default::default()),
+                ["has changed", "ssh-keygen -R [box.example]:2222 "],
+            ),
             (
                 End::Unreachable("Could not resolve hostname box.example: Name or service not known".into()),
                 ["no server with this address", "spelled"],

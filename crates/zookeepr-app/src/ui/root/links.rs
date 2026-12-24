@@ -94,6 +94,11 @@ impl RootView {
         };
         match act {
             Act::Connect => self.server_act(&id, ServerAct::Connect, window, cx),
+            Act::Details => {
+                if let Some(env) = self.env_at(&id) {
+                    self.show_changed_host(env, cx);
+                }
+            }
             Act::Remove => self.server_act(&id, ServerAct::Remove, window, cx),
             Act::KeepRunning => {
                 if let Some(s) = self.session.as_mut() {
