@@ -35,6 +35,14 @@ fn the_newest_subscribed_app_connection_is_current() {
 }
 
 #[test]
+fn a_hello_replaces_the_older_connections_of_its_app_and_no_newer_one() {
+    assert_eq!(older(7, []), Some(vec![]));
+    assert_eq!(older(7, [3, 5]), Some(vec![3, 5]));
+    assert_eq!(older(7, [3, 7]), Some(vec![3]), "itself stays");
+    assert_eq!(older(7, [3, 9]), None, "its hello came late");
+}
+
+#[test]
 fn events_go_only_to_a_subscribed_app() {
     assert_eq!(target(Some(&conn(3, Some(Role::App), true))), Some(3));
     assert_eq!(target(Some(&conn(3, Some(Role::App), false))), None);

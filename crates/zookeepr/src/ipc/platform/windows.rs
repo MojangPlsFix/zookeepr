@@ -35,7 +35,7 @@ use zookeepr_proto::layout::Env;
 
 use super::PathKind;
 use crate::core::boot::{BootFacts, filetime_to_unix_ms, windows_boot_id};
-use crate::ipc::launch::detach::win;
+use crate::ipc::launch::detach::{Login, win};
 use crate::ipc::launch::{DaemonCommand, SpawnError};
 
 pub use uds_windows::UnixListener as Listener;
@@ -44,6 +44,14 @@ pub use uds_windows::UnixListener as Listener;
 /// [`sys_shutdown`] can cancel the `recv`/`send` a reader or writer thread is blocked in on it.
 #[derive(Debug, Clone)]
 pub struct Stream(Arc<uds_windows::UnixStream>);
+
+#[cfg(test)]
+impl Stream {
+    /// Two connected ends, as `std`'s has them on Unix.
+    pub fn pair() -> io::Result<(Stream, Stream)> {
+        uds_windows::UnixStream::pair().map(|(a, b)| (Stream(Arc::new(a)), Stream(Arc::new(b))))
+    }
+}
 
 impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -627,6 +635,21 @@ pub fn sys_start_detached(_unit: &str, _caller: &Env, cmd: &DaemonCommand) -> Re
 /// [`sys_start_detached`] starts no services.
 pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
     Ok(false)
+}
+
+/// [`Login`] decides nothing here.
+pub fn sys_login(_caller: &Env) -> Login {
+    Login::default()
+}
+
+/// No login keeps a core here.
+pub fn sys_core_needs_login(_caller: &Env, _core: &Stream) -> bool {
+    false
+}
+
+/// No logout is known to end the core.
+pub fn sys_logout_ends(_caller: &Env, _held: impl IntoIterator<Item = u32>) -> bool {
+    false
 }
 
 #[cfg(test)]

@@ -462,6 +462,40 @@ fn small_queue_cap_applies_per_client() {
     assert_eq!(ok(&other.call(1, "core.status", json!({})))["running"], true);
 }
 
+/// "One app, one connection": a new `hello` of the same running app closes its older connection before the answer, whether
+/// it is accepted or refused; another app's, one without an id and a CLI's stay.
+#[test]
+fn a_new_hello_of_an_app_closes_its_older_connection() {
+    let home = Home::new();
+    let _server = home.serve(CLIENT_QUEUE_CAP);
+    let connect = |proto: u32, client: &str, app: Option<&str>| {
+        let mut c = home.client();
+        let mut hello = json!({"proto":proto,"client":client,"build":"t"});
+        if let Some(app) = app {
+            hello["app"] = json!(app);
+        }
+        c.send(&json!({ "hello": hello }));
+        let answer = c.recv().expect("handshake reply");
+        assert_eq!(matches!(answer, DaemonMsg::Welcome(_)), proto == PROTO);
+        c
+    };
+    let mut stay = [
+        connect(PROTO, "app", Some("another computer")),
+        connect(PROTO, "app", None),
+        connect(PROTO, "cli", Some("this one")),
+    ];
+    let mut first = connect(PROTO, "app", Some("this one"));
+    let mut second = connect(PROTO, "app", Some("this one"));
+    assert!(first.recv().is_none(), "closed");
+    let mut refused = connect(PROTO + 1, "app", Some("this one"));
+    assert!(second.recv().is_none(), "closed by a hello of another protocol");
+    let mut third = connect(PROTO, "app", Some("this one"));
+    assert!(refused.recv().is_none(), "a refused one still takes core.stop");
+    for c in stay.iter_mut().chain([&mut third]) {
+        assert_eq!(ok(&c.call(1, "core.status", json!({})))["running"], true);
+    }
+}
+
 #[test]
 fn restart_request_stops_the_server() {
     let home = Home::new();

@@ -25,11 +25,12 @@ pub mod paste_path;
 #[cfg(test)]
 mod upgrade;
 
+use std::hash::{BuildHasher as _, RandomState};
 use std::io::{BufReader, BufWriter, Write as _};
 use std::process::Child;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, LazyLock};
 use std::thread;
 
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Origin, PaintBegin, Payload, SizeMsg, encode_msg, read_frame};
@@ -45,6 +46,8 @@ use launch::{Opened, native_build};
 /// The `build` this app reports in `hello`: its product version. What a link's core is held against is the build
 /// of the `zookeepr` its bridge runs ([`Item::Build`]).
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
+/// This run of the app in every `hello` it sends: a core closes the older connection of the run that says hello again.
+static APP: LazyLock<String> = LazyLock::new(|| format!("{:016x}", RandomState::new().hash_one(std::process::id())));
 /// Reader and writer threads (PLAN §Threading model).
 const THREAD_STACK: usize = 128 << 10;
 
@@ -150,6 +153,7 @@ impl Wire {
             build: BUILD.to_owned(),
             features: Vec::new(),
             caller: None,
+            app: (role == Role::App).then(|| APP.clone()),
         }));
     }
 
@@ -362,6 +366,24 @@ fn decode_msg(bytes: &[u8]) -> Result<Item, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A core closes the older `app` connection with the same id, so this app says one on every link, and its management
+    /// connections, which must not end the link, say none.
+    #[test]
+    fn every_link_of_this_app_says_the_same_id() {
+        let app = |role| {
+            let (tx, rx) = mpsc::channel();
+            Wire::new(tx).hello(role);
+            let bytes: Vec<u8> = rx.recv().unwrap();
+            let frame = read_frame(&mut &bytes[..], Origin::Client).unwrap().unwrap();
+            let msg: serde_json::Value = serde_json::from_slice(frame.payload()).unwrap();
+            msg["hello"]["app"].as_str().map(str::to_owned)
+        };
+        let first = app(Role::App);
+        assert!(first.as_ref().is_some_and(|id| !id.is_empty()), "{first:?}");
+        assert_eq!(app(Role::App), first);
+        assert_eq!(app(Role::Cli), None);
+    }
 
     /// The parent pid of a live process `pid` (`/proc/<pid>/stat`: the field after the state).
     #[cfg(target_os = "linux")]

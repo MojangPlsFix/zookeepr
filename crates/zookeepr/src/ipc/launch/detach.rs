@@ -14,12 +14,96 @@ const WSL_INTEROP: &str = "WSL_INTEROP";
 /// WSL session facts, passed through only inside a distro.
 pub const WSL_KEYS: [&str; 2] = ["WSL_DISTRO_NAME", WSL_INTEROP];
 
+/// Set in the environment of what is started from an SSH login, and so in its terminals': a `core restart` typed in
+/// one of them starts the core as the login did.
+const SSH_LOGIN: &str = "ZOOKEEPR_SSH_LOGIN";
+/// What says that a caller comes from an SSH login: `sshd`'s own variable, or [`SSH_LOGIN`].
+pub const LOGIN_KEYS: [&str; 2] = [SSH_LOGIN, "SSH_CONNECTION"];
+
+/// Whether `caller` comes from an SSH login to a Linux host. Never in WSL, whose keeper decides what survives.
+pub fn from_ssh(platform: Platform, caller: &Env) -> bool {
+    platform == Platform::Linux && LOGIN_KEYS.iter().any(|key| caller.get(key).is_some())
+}
+
+/// The login a start comes from, as far as it decides what outlives it. The default is any other start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Login {
+    /// [`from_ssh`].
+    pub ssh: bool,
+    /// The user's systemd manager runs without a login (`loginctl enable-linger`).
+    pub linger: bool,
+    /// The caller runs in a unit of that manager ([`in_manager`]), whose end would take along what it starts itself.
+    pub in_unit: bool,
+}
+
+impl Login {
+    /// Whether the user's systemd manager and `$XDG_RUNTIME_DIR` end about 10 s after the last logout, with every unit
+    /// and socket in them, and something started by the login itself does not.
+    pub fn outlasts_manager(self) -> bool {
+        self.ssh && !self.linger && !self.in_unit
+    }
+}
+
+/// The components of the cgroup paths in `/proc/<pid>/cgroup` text.
+fn cgroups(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .filter_map(|line| line.splitn(3, ':').nth(2))
+        .flat_map(|path| path.split('/'))
+}
+
+/// Whether the process with this `/proc/<pid>/cgroup` runs under the user's systemd manager.
+pub fn in_manager(cgroup: &str) -> bool {
+    cgroups(cgroup).any(|part| part.starts_with("user@") && part.ends_with(".service"))
+}
+
+/// Whether the process with this `/proc/<pid>/cgroup` belongs to a login session of logind.
+pub fn in_session(cgroup: &str) -> bool {
+    cgroups(cgroup).any(|part| part.starts_with("session-") && part.ends_with(".scope"))
+}
+
+/// Whether a core with this `/proc/<pid>/cgroup` ends after the last logout although `login` could keep it: somebody at
+/// the server started it, in a unit of the manager that ends then.
+pub fn needs_login(login: Login, core_cgroup: &str) -> bool {
+    login.outlasts_manager() && in_manager(core_cgroup)
+}
+
+/// `busctl` arguments for what [`kills_at_logout`] reads; any user may ask.
+pub const LOGIND_ARGV: [&str; 8] = [
+    "--timeout=2",
+    "get-property",
+    "org.freedesktop.login1",
+    "/org/freedesktop/login1",
+    "org.freedesktop.login1.Manager",
+    "KillUserProcesses",
+    "KillExcludeUsers",
+    "KillOnlyUsers",
+];
+
+/// Whether logind ends the processes in `user`'s sessions at logout, from the answer to [`LOGIND_ARGV`], one line per
+/// property (`b true`, `as 2 "root" "dev"`), by logind's own rule: an excluded user never (root, unless others are named),
+/// else one of the named only ones when there are any, else as `KillUserProcesses` says.
+pub fn kills_at_logout(user: &str, answer: &str) -> bool {
+    let mut lines = answer.lines();
+    let kill = lines.next().is_some_and(|line| line.trim() == "b true");
+    let mut names = || {
+        lines
+            .next()
+            .map(|line| line.split('"').skip(1).step_by(2).collect::<Vec<_>>())
+    };
+    let (exclude, only) = (names().unwrap_or_default(), names().unwrap_or_default());
+    if exclude.contains(&user) || (exclude.is_empty() && user == "root") {
+        return false;
+    }
+    if only.is_empty() { kill } else { only.contains(&user) }
+}
+
 /// How `core serve` is started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Detach {
     /// Linux/WSL with a user systemd manager: a transient service.
     Systemd,
-    /// Double fork + `setsid` (Linux without systemd), or the breakaway `CreateProcessW` (Windows).
+    /// Double fork + `setsid` (Linux without systemd, or an SSH login that systemd's user manager does not outlive: it
+    /// stays in the login's session, which then stays too), or the breakaway `CreateProcessW` (Windows).
     Direct,
 }
 
@@ -33,8 +117,8 @@ pub fn systemd_private(platform: Platform, env: &Env) -> Option<PathBuf> {
     }
 }
 
-pub fn choose(systemd_manager: bool) -> Detach {
-    if systemd_manager {
+pub fn choose(systemd_manager: bool, login: Login) -> Detach {
+    if systemd_manager && !login.outlasts_manager() {
         Detach::Systemd
     } else {
         Detach::Direct
@@ -88,6 +172,9 @@ pub fn daemon_env(
             }
             out.push((key.to_owned(), value.to_owned()));
         }
+    }
+    if from_ssh(layout.platform, env) {
+        out.push((SSH_LOGIN.to_owned(), "1".to_owned()));
     }
     out.extend(extra.iter().cloned());
     out

@@ -1,23 +1,23 @@
-//! One client connection: its outbound queue, its reader thread (frames → dispatch) and its writer thread
-//! (queue → socket) (PLAN §Threading model). A frame error closes only this connection; a queue past its cap
-//! shuts the socket down, which also unblocks a writer stuck on a full socket buffer.
+//! One client connection: its outbound queue ([`queue`]), its reader thread (frames → dispatch) and its writer thread
+//! (queue → socket) (PLAN §Threading model). A frame error closes only this connection.
 //!
 //! Attach streams (M1.T9) share the queue: their frames do not count toward the stream-0 cap (their own flow
 //! bounds them), and a paint is followed by a notice the writer runs once the paint is on the socket. Stream
 //! frames from the client go to the terminal registry; the connection's end detaches its streams.
 
+mod queue;
+
 use std::io::{BufReader, BufWriter, Write};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, PoisonError};
 use std::thread;
 
-use serde::Serialize;
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
+use zookeepr_proto::frame::{Kind, Origin, read_frame};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::ProjectView;
-use zookeepr_proto::msg::{EventBody, Response, ResumedAll};
+use zookeepr_proto::msg::{ClientMsg, EventBody, Response, ResumedAll};
 
 use super::agent_ops;
 use super::agent_update;
@@ -34,137 +34,19 @@ use crate::core::dispatch::{
 };
 use crate::core::fs_complete;
 use crate::core::list_order::{List, RecordReply};
-use crate::core::queue::{OutQueue, Pop, Push};
+use crate::core::queue::Pop;
 use crate::git::resolve;
 use crate::model::{Choices, Outcome};
 use crate::term::attach::Outlet;
 use crate::term::{ExitWait, control};
+
+pub(crate) use queue::{ClientQueue, Out, encode};
 
 /// Stack size of every client thread (PLAN §Threading model).
 pub(crate) const CLIENT_STACK: usize = 128 << 10;
 
 /// Socket read buffer: one syscall usually covers many small requests.
 const READ_BUF: usize = 64 << 10;
-
-/// Encodes one `MSG` frame. Fails only for a message over the 16 MiB payload cap.
-pub(crate) fn encode<T: Serialize>(msg: &T) -> Option<Arc<[u8]>> {
-    let mut out = Vec::new();
-    match encode_msg(&mut out, msg) {
-        Ok(()) => Some(out.into()),
-        Err(err) => {
-            tracing::error!(%err, "cannot encode a stream-0 message");
-            None
-        }
-    }
-}
-
-/// One item for the writer.
-pub(crate) enum Out {
-    /// A stream-0 frame, counted toward the cap.
-    Msg(Arc<[u8]>),
-    /// Attach-stream frames.
-    Frames(Vec<u8>),
-    /// Runs once everything before it is written and flushed.
-    Written(Box<dyn FnOnce() + Send>),
-}
-
-impl AsRef<[u8]> for Out {
-    fn as_ref(&self) -> &[u8] {
-        match self {
-            Out::Msg(frame) => frame,
-            Out::Frames(frames) => frames,
-            Out::Written(_) => &[],
-        }
-    }
-}
-
-/// The outbound queue of one client plus the socket handle used to shut it down.
-pub(crate) struct ClientQueue {
-    queue: Mutex<OutQueue<Out>>,
-    ready: Condvar,
-    sock: Stream,
-}
-
-impl ClientQueue {
-    pub(crate) fn new(cap: usize, sock: Stream) -> Self {
-        Self {
-            queue: Mutex::new(OutQueue::new(cap)),
-            ready: Condvar::new(),
-            sock,
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, OutQueue<Out>> {
-        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Queues one encoded stream-0 frame; `false` when the client is gone or was just shut down for passing the
-    /// cap.
-    pub(crate) fn push(&self, frame: Arc<[u8]>) -> bool {
-        let pushed = self.lock().push(Out::Msg(frame));
-        self.queued(pushed)
-    }
-
-    /// Queues an item outside the cap; `false` when the client is gone.
-    fn push_free(&self, item: Out) -> bool {
-        let pushed = self.lock().push_free(item);
-        self.queued(pushed)
-    }
-
-    fn queued(&self, pushed: Push) -> bool {
-        match pushed {
-            Push::Queued => {
-                self.ready.notify_one();
-                true
-            }
-            Push::Overflow => {
-                tracing::warn!("client outbound queue passed its cap; shutting the client down");
-                self.shut();
-                false
-            }
-            Push::Closed => false,
-        }
-    }
-
-    /// The next item to write; blocks while the queue is open and empty when `block` is set.
-    pub(crate) fn next(&self, block: bool) -> Pop<Out> {
-        let mut queue = self.lock();
-        loop {
-            match queue.pop() {
-                Pop::Empty if block => queue = self.ready.wait(queue).unwrap_or_else(PoisonError::into_inner),
-                pop => return pop,
-            }
-        }
-    }
-
-    /// Graceful close: the writer flushes what is queued, then shuts the socket down.
-    pub(crate) fn close(&self) {
-        self.lock().close();
-        self.ready.notify_all();
-    }
-
-    /// Drops what is queued and shuts the socket down now.
-    pub(crate) fn kill(&self) {
-        self.lock().kill();
-        self.shut();
-    }
-
-    fn shut(&self) {
-        self.ready.notify_all();
-        // An already shut-down or reset socket is the state we want.
-        let _ = platform::sys_shutdown(&self.sock);
-    }
-}
-
-impl Outlet for ClientQueue {
-    fn send(&self, frames: Vec<u8>) -> bool {
-        self.push_free(Out::Frames(frames))
-    }
-
-    fn after_written(&self, done: Box<dyn FnOnce() + Send>) -> bool {
-        self.push_free(Out::Written(done))
-    }
-}
 
 /// Registers an accepted client and starts its writer and reader threads.
 pub(crate) fn spawn(stream: Stream, shared: &Arc<Shared>) -> std::io::Result<()> {
@@ -279,7 +161,11 @@ fn read_frames(
             continue;
         }
         let msg = decode(frame.payload());
-        let (action, work) = shared.hub.decide(id, |live, draining, app| {
+        let app = match &msg {
+            Ok(ClientMsg::Hello(hello)) if hello.client == Role::App => hello.app.clone(),
+            _ => None,
+        };
+        let decided = shared.hub.decide(id, |live, draining, app| {
             let ctx = Ctx {
                 info: &shared.info,
                 harnesses: &|| shared.agents.harnesses(),
@@ -292,11 +178,38 @@ fn read_frames(
             let admission = action.admission();
             (action, conn.role(), admission)
         });
+        // A newer connection of its app took over: nothing it still sends is carried out.
+        let Some((action, work)) = decided else {
+            queue.kill();
+            return;
+        };
+        // Before the answer goes out, so nothing of the app's older connection happens after it.
+        if let Some(app) = app
+            && !take_over(id, &app, shared)
+        {
+            queue.kill();
+            return;
+        }
         if !perform(id, conn.role(), action, work, queue, shared) {
             queue.kill();
             return;
         }
     }
+}
+
+/// Client `id` said hello as the running app `app`: that app's older connections are closed, their streams first.
+/// `false` when a newer one of it is there already, so `id` is the late one.
+fn take_over(id: ClientId, app: &str, shared: &Shared) -> bool {
+    let Some(older) = shared.hub.claim(id, app) else {
+        tracing::info!(client = id, "closing a late connection of the app");
+        return false;
+    };
+    for (old, queue) in older {
+        tracing::info!(client = old, by = id, "closing the app's older connection");
+        shared.terminals.disconnect(old);
+        queue.kill();
+    }
+    true
 }
 
 fn reply(queue: &ClientQueue, response: Response) -> bool {
