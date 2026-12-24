@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use git_fixture::{Repo, s, subcommand};
 use serde_json::Value;
 use zookeepr_testkit::Instance;
+#[cfg(target_os = "linux")]
+use zookeepr_testkit::{PATIENCE, wait_for};
 
 #[track_caller]
 fn ok(inst: &Instance, args: &[&str]) -> Value {
@@ -80,7 +82,11 @@ fn assert_spawned_only(inst: &Instance, trace: &Path, extra: &[&str]) {
         .next()
         .unwrap()
         .to_owned();
-    let log = fs::read_to_string(trace).unwrap();
+    // A child has no name between its clone and its `execve`.
+    let log = wait_for("a program in every child of the daemon", PATIENCE, || {
+        let log = fs::read_to_string(trace).unwrap();
+        (!spawned(&log).iter().any(|p| p == "(none)")).then_some(log)
+    });
     let programs = spawned(&log);
     assert!(
         programs.iter().any(|p| p == "git"),
