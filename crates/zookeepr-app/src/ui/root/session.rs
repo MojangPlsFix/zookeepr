@@ -153,7 +153,7 @@ impl RootView {
     #[cfg(feature = "ui-test")]
     pub fn deliver(&self, env: usize, item: crate::conn::Item) {
         if let Some(s) = self.session.as_ref() {
-            s.inbox.push(crate::conn::Incoming {
+            s.inbox.push_here(crate::conn::Incoming {
                 env,
                 link: s.envs[env].link_no(),
                 item,

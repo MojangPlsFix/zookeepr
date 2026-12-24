@@ -21,6 +21,9 @@ pub const RESUME: &str = "Resume without updating";
 /// names them all.
 pub const WAIT_MS: u64 = 8_000;
 
+/// How many failed updates wait to be told, the latest ones.
+const UNTOLD_MAX: usize = 32;
+
 /// One environment's word.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionUpdates {
@@ -42,6 +45,9 @@ impl SessionUpdates {
         let failed = |one: &&SessionUpdate| one.phase == SessionPhase::Failed && !before.contains(one);
         let failed: Vec<SessionUpdate> = updates.iter().filter(failed).cloned().collect();
         self.untold.extend(failed.iter().cloned());
+        // Told with the next window; a core has a handful of harnesses.
+        let over = self.untold.len().saturating_sub(UNTOLD_MAX);
+        self.untold.drain(..over);
         let gone = |one: &SessionUpdate| {
             one.phase == SessionPhase::Updating && !updates.iter().any(|now| now.harness == one.harness)
         };

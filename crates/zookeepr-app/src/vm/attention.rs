@@ -24,6 +24,8 @@ use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
 use crate::vm::agents::{DOT, Session};
 use crate::vm::session::Target;
 use crate::vm::status::sanitize_msg;
+use crate::vm::tabs::short_name;
+use crate::vm::trust::NotifyBudget;
 
 /// The AppUserModelID Windows toasts are raised under. The app registers it in `HKCU` ([`AUMID_KEY`]:
 /// `DisplayName`, `IconUri`), so uninstalled builds show toasts too; `install.ps1`'s Start-menu shortcut carries the
@@ -41,8 +43,10 @@ pub const KEPT: usize = 64;
 pub const DEFER_MS: u64 = 10_000;
 /// The `env` of a toast about zookeepr itself.
 const UPDATE_ENV: &str = "";
-/// At most this many unlisted terminals' `attention` events wait.
+/// At most this many unlisted terminals' `attention` events of an environment wait.
 const DEFERRED: usize = 16;
+/// The longest project name a server's notification shows, in characters: its own name follows on the same line.
+const PROJECT_MAX: usize = 40;
 
 /// Whether `agent.mark_unread` applies to the agent with status `view`: its latest turn ended done or failed
 /// ([`zookeepr_proto::model::AgentStatus::result`]) and that result was seen.
@@ -157,6 +161,8 @@ pub struct Facts<'a> {
     pub now_ms: u64,
     /// The terminal's session, when the app lists it.
     pub session: Option<&'a Session>,
+    /// The environment's label when it is a server, which has a limit of its own and is always named.
+    pub server: Option<&'a str>,
 }
 
 impl Facts<'_> {
@@ -185,11 +191,23 @@ fn body(session: &Session) -> String {
 }
 
 /// `copy.toast_attribution` (`{harness} · {project} · {env}`); a terminal outside every project has no project.
-fn attribution(session: &Session) -> String {
+fn attribution(session: &Session, server: bool) -> String {
+    let project = |name: &str| {
+        if server {
+            short_name(name, PROJECT_MAX)
+        } else {
+            sanitize_msg(name)
+        }
+    };
     let mut parts = vec![session.harness.name().to_owned()];
-    parts.extend(session.project_name.as_deref().map(sanitize_msg));
+    parts.extend(session.project_name.as_deref().map(project));
     parts.push(sanitize_msg(&session.env_label));
     parts.join(DOT)
+}
+
+/// Whether a toast at `at` still holds back the next one of its terminal at `now_ms`.
+fn recent(at: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(at) < RATE_LIMIT_MS
 }
 
 /// The toasts raised so far: ids, the per-terminal limit for `notify`, and the click targets of recent toasts.
@@ -197,7 +215,7 @@ fn attribution(session: &Session) -> String {
 pub struct Notifier {
     route: Route,
     next: u64,
-    /// The last toast of each `(env, terminal)`.
+    /// The last toast of each `(env, terminal)` that had one within the limit.
     last: HashMap<(String, Option<String>), u64>,
     /// `(id, env, terminal)` of the last [`KEPT`] toasts.
     shown: VecDeque<(u64, String, Option<String>)>,
@@ -205,6 +223,8 @@ pub struct Notifier {
     deferred: Vec<(String, Attention, u64)>,
     /// The last toast for a newer zookeepr.
     update: Option<u64>,
+    /// What the servers may still raise.
+    servers: NotifyBudget,
 }
 
 impl Notifier {
@@ -216,6 +236,7 @@ impl Notifier {
             shown: VecDeque::new(),
             deferred: Vec::new(),
             update: None,
+            servers: NotifyBudget::default(),
         }
     }
 
@@ -246,7 +267,7 @@ impl Notifier {
     fn limited(&self, env: &str, terminal: Option<&str>, now_ms: u64) -> bool {
         self.last
             .get(&(env.to_owned(), terminal.map(str::to_owned)))
-            .is_some_and(|&at| now_ms.saturating_sub(at) < RATE_LIMIT_MS)
+            .is_some_and(|&at| recent(at, now_ms))
     }
 
     /// The toast for the daemon's `attention` event in `env`, unless toasts are off, the tab is watched or the
@@ -259,12 +280,18 @@ impl Notifier {
         let Some(session) = facts.session else {
             self.deferred
                 .retain(|(e, a, _)| !(e == env && a.terminal == attention.terminal));
-            if self.deferred.len() == DEFERRED {
-                self.deferred.remove(0);
+            let mut waiting = self.deferred.iter().enumerate().filter(|(_, (e, ..))| e == env);
+            if let Some((first, _)) = waiting.next()
+                && waiting.count() + 1 == DEFERRED
+            {
+                self.deferred.remove(first);
             }
             self.deferred.push((env.to_owned(), attention.clone(), facts.now_ms));
             return None;
         };
+        if facts.server.is_some() && !self.servers.take(env, facts.now_ms) {
+            return None;
+        }
         let kind = match attention.reason {
             // A reason from a newer core: the agent still asks for the user.
             AttentionReason::Blocked | AttentionReason::Unknown => Kind::Blocked,
@@ -275,7 +302,7 @@ impl Notifier {
             kind,
             title: title(attention.reason, &sanitize_msg(&session.label)),
             body: body(session),
-            attribution: Some(attribution(session)),
+            attribution: Some(attribution(session, facts.server.is_some())),
         };
         Some(self.raise(env, Some(attention.terminal.as_str()), payload, facts.now_ms))
     }
@@ -287,18 +314,22 @@ impl Notifier {
         if facts.quiet() || self.limited(env, terminal, facts.now_ms) {
             return None;
         }
+        if facts.server.is_some() && !self.servers.take(env, facts.now_ms) {
+            return None;
+        }
         let title = notify
             .title
             .as_deref()
             .map(sanitize_msg)
             .filter(|t| !t.is_empty())
             .or_else(|| facts.session.map(|s| sanitize_msg(&s.label)))
-            .unwrap_or_else(|| APP_NAME.to_owned());
+            .unwrap_or_else(|| facts.server.unwrap_or(APP_NAME).to_owned());
+        let attributed = facts.session.map(|s| attribution(s, facts.server.is_some()));
         let payload = Payload {
             kind: Kind::Notify,
             title,
             body: sanitize_msg(&notify.body),
-            attribution: facts.session.map(attribution),
+            attribution: attributed.or_else(|| facts.server.map(str::to_owned)),
         };
         Some(self.raise(env, terminal, payload, facts.now_ms))
     }
@@ -324,6 +355,7 @@ impl Notifier {
     fn raise(&mut self, env: &str, terminal: Option<&str>, payload: Payload, now_ms: u64) -> Toast {
         self.next += 1;
         let terminal = terminal.map(str::to_owned);
+        self.last.retain(|_, at| recent(*at, now_ms));
         self.last.insert((env.to_owned(), terminal.clone()), now_ms);
         if self.shown.len() == KEPT {
             self.shown.pop_front();
@@ -366,6 +398,9 @@ pub fn click_target(env: &str, terminal: Option<&str>, sessions: &[Session]) -> 
         .map(Target::of)
 }
 
+#[cfg(test)]
+#[path = "attention_server_tests.rs"]
+mod server_tests;
 #[cfg(test)]
 #[path = "attention_tests.rs"]
 mod tests;

@@ -108,7 +108,7 @@ impl RootView {
                 name: resume::tab_title(&t.title, resume::resuming(t.state.as_ref())),
                 osc_title: None,
                 user_title: None,
-                status: tab_status(t),
+                status: tab_status(s.env(), t),
                 msg: tab_msg(t),
             })
             .chain(pending.into_iter().map(|key| TabInput {

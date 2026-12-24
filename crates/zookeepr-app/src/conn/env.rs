@@ -37,6 +37,7 @@ use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::server_state::Linger;
 use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
+use crate::vm::trust::Shows;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
 
@@ -70,6 +71,7 @@ mod harnesses;
 mod incoming;
 mod kept;
 mod lenient;
+mod limits;
 mod link;
 mod projects;
 mod records;
@@ -342,6 +344,8 @@ pub struct EnvConn {
     pub spec: EnvSpec,
     pub state: ConnState,
     pub plan: AttachPlan,
+    /// When a program there last showed its tab.
+    pub shows: Shows,
     link: Option<Link>,
     link_no: u64,
     /// The core answered the current link's `hello` (`welcome` or `refused`). Until then nothing but `hello` goes
@@ -383,6 +387,8 @@ pub struct EnvConn {
     resuming: Vec<TerminalId>,
     /// Exited tabs already sent `terminal.close` ([`EnvConn::close_exited`]).
     closing: Vec<String>,
+    /// What a server may still make the app do and keep.
+    limits: limits::Limits,
     /// What this core sent that could not be read.
     skipped: lenient::Skipped,
     /// The `core.settings` pushed on every connect; `None` while there are none of the user's (an unusable
@@ -407,6 +413,7 @@ impl EnvConn {
             spec,
             state,
             plan: AttachPlan::default(),
+            shows: Shows::default(),
             link: None,
             link_no: 0,
             answered: false,
@@ -429,6 +436,7 @@ impl EnvConn {
             pace: StatusPacer::default(),
             resuming: Vec::new(),
             closing: Vec::new(),
+            limits: Default::default(),
             skipped: Default::default(),
             settings: settings.into(),
             display,

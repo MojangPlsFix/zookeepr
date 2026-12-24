@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::EnvConn;
+use crate::vm::trust;
 
 /// The keys under which an answer carries a record of its own (`worktree.create`, `agent.spawn`).
 const CARRIED: [&str; 2] = ["worktree", "terminal"];
@@ -27,6 +28,19 @@ fn owned(mut value: Value, env: &str) -> Value {
 fn own(record: &mut Value, env: &str) {
     if let Some(named) = record.get_mut("env").filter(|named| **named != env) {
         *named = env.into();
+    }
+    if trust::is_server(env) {
+        drop_image(record);
+        let groups = record.get_mut("groups").and_then(Value::as_array_mut);
+        groups.into_iter().flatten().for_each(drop_image);
+    }
+}
+
+/// An icon that is a file of a server is none here: loading it would read this computer's disk, or sign in at a share
+/// the path names. The project or group has its default icon.
+fn drop_image(record: &mut Value) {
+    if let Some(icon) = record.get_mut("icon").filter(|icon| icon.get("image").is_some()) {
+        *icon = Value::Null;
     }
 }
 

@@ -7,17 +7,18 @@ use std::time::Duration;
 use gpui::{Context, Window};
 use zookeepr_proto::update::SessionUpdateOp;
 
-use super::setup::serving;
+use super::setup::{may_ask, serving};
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::vm::close::Action;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::session_updates::{self, Env, Named, SessionUpdates};
 
-/// The rail's environments with what each core told of its updates with sessions.
+/// The rail's environments that may ask now ([`may_ask`]) with what each core told of its updates with sessions.
 fn envs_of<'a>(s: &'a Session, none: &'a SessionUpdates, cx: &'a gpui::App) -> Vec<Env<'a>> {
     let rail = &s.rail.read(cx).model().envs;
     rail.iter()
+        .filter(|env| may_ask(s, &env.id))
         .map(|env| {
             let conn = s.envs.iter().find(|conn| conn.spec.id == env.id);
             Env {
@@ -85,10 +86,12 @@ impl RootView {
         }
     }
 
-    /// Whether sessions of any environment wait for the user's answer.
+    /// Whether sessions of any environment that may ask wait for the user's answer.
     pub(super) fn has_unanswered(&self) -> bool {
-        let envs = self.session.iter().flat_map(|s| &s.envs);
-        envs.into_iter().any(|conn| conn.versions.sessions.asks())
+        self.session.as_ref().is_some_and(|s| {
+            let mut asking = s.envs.iter().filter(|conn| conn.versions.sessions.asks());
+            asking.any(|conn| may_ask(s, &conn.spec.id))
+        })
     }
 
     pub(super) fn asks_update_first(&self, cx: &gpui::App) -> bool {

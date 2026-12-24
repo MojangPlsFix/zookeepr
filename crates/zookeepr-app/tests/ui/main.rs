@@ -23,6 +23,7 @@ mod find;
 mod frames;
 mod grid;
 mod harness_selftest;
+mod hostile_server;
 mod hover;
 mod key;
 mod key_focus;
