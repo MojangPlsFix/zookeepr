@@ -5,10 +5,14 @@ use std::path::{Path, PathBuf};
 
 use zookeepr_proto::layout::{Env, Layout, Platform};
 
+use crate::core::keeper::interop_server;
+
 /// Session facts the daemon needs, passed through when the caller has them.
 pub const SESSION_KEYS: [&str; 5] = ["HOME", "USER", "SHELL", "XDG_RUNTIME_DIR", "LANG"];
+/// The interop server Windows programs start through; unset exactly where interop is off, and on WSL1.
+const WSL_INTEROP: &str = "WSL_INTEROP";
 /// WSL session facts, passed through only inside a distro.
-pub const WSL_KEYS: [&str; 2] = ["WSL_DISTRO_NAME", "WSL_INTEROP"];
+pub const WSL_KEYS: [&str; 2] = ["WSL_DISTRO_NAME", WSL_INTEROP];
 
 /// How `core serve` is started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,8 +50,15 @@ pub fn env_id(platform: Platform, env: &Env) -> String {
 }
 
 /// The daemon's bootstrap env (AC-CORE-24): the resolved instance paths, the env id and the allowlisted session
-/// facts the caller has, then `extra` (the `test-hooks` bootstrap file). Nothing else from the caller's env.
-pub fn daemon_env(layout: &Layout, env: &Env, extra: &[(String, String)]) -> Vec<(String, String)> {
+/// facts the caller has, then `extra` (the `test-hooks` bootstrap file). Nothing else from the caller's env. A
+/// caller's `WSL_INTEROP` becomes the one that outlives it ([`interop_server`]; `answers`: whether a socket accepts a
+/// connection), here and nowhere else: terminals and the programs the core runs inherit the daemon's.
+pub fn daemon_env(
+    layout: &Layout,
+    env: &Env,
+    extra: &[(String, String)],
+    answers: impl Fn(&Path) -> bool,
+) -> Vec<(String, String)> {
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let mut out = Vec::with_capacity(SESSION_KEYS.len() + WSL_KEYS.len() + 4 + extra.len());
     if let Some(home) = &layout.home {
@@ -71,7 +82,10 @@ pub fn daemon_env(layout: &Layout, env: &Env, extra: &[(String, String)]) -> Vec
         &[]
     };
     for &key in SESSION_KEYS.iter().chain(wsl) {
-        if let Some(value) = env.get(key) {
+        if let Some(mut value) = env.get(key) {
+            if key == WSL_INTEROP {
+                value = interop_server(value, &answers);
+            }
             out.push((key.to_owned(), value.to_owned()));
         }
     }

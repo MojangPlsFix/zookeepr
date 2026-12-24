@@ -11,7 +11,7 @@ pub mod report;
 pub mod report_sys;
 pub mod rows;
 #[cfg(test)]
-mod scratch;
+pub(crate) mod scratch;
 pub mod setup;
 pub mod sys;
 pub mod typed;

@@ -1796,3 +1796,31 @@ Amends D39 and "Agent decisions (2026-12-20): status of an agent that is gone" (
   itself starts every process suspended inside `CreateProcessW` and a parent killed there leaves the same. Only
   `PROC_THREAD_ATTRIBUTE_JOB_LIST` closes it: about 150 lines of `CreateProcessW` in the app's `win_job.rs` (pipes, quoting,
   environment block, an own child type), or std's `spawn_with_attributes` once it is stable.
+
+## Windows programs of WSL terminals outlive the app (user report, 2026-12-24)
+
+(The user reported that `explorer.exe`, `code` or `Start-Process` from a WSL terminal ends when the app quits or updates; the
+details are the agent's. Amends D7 and D10; AC-WSL-60.)
+
+- **Cause**: `WSL_INTEROP` names the session whose `wsl.exe` starts a distro's Windows programs. The core inherited the one of
+  the app's bridge, so everything started in a terminal was born in the app's kill-on-close job.
+- **A core and a PTY holder get `WSL_INTEROP=/run/WSL/1_interop`**, the server of the distro's own init, which the keeper uses
+  already (D7). It is set in one place, the environment of everything started detached (`detach::daemon_env`); terminals,
+  agents, updaters and git inherit it. Such a program is a child of WSL's `wslhost.exe`. Input, output, exit code, folder,
+  window and Ctrl+C are as before.
+- **Where that socket is missing or refuses a connection**, the caller's value stays: programs start, and end with the app as
+  before. A server that accepts and then starts nothing is not noticed here; the keeper goes the same way, and the terminals then
+  say that they are not durable. With and without systemd the path is the same (a link to `2_interop` with it).
+- **Interop off, and WSL1**: nothing is set where the caller has no `WSL_INTEROP`, since that is how the core knows that interop
+  is off (D7), and the init's socket exists there all the same. WSL1 has no such variable and ignores it when set: there a
+  Windows program still ends with the app.
+- **An elevated `wsl.exe`** is a session like any other: a core started from it, or a terminal opened from it, does not start
+  Windows programs with its rights. They get the rights of whatever started the WSL VM, as for every process that uses the
+  init's server (read in WSL's source, not tried). So with a VM first started by an elevated program they are elevated; the
+  server is open to every process of the distro, so zookeepr opens nothing new there.
+- **What still ends such a program**: the end of the WSL VM (`wsl --shutdown`, or its idle stop after the last distro stopped),
+  because WSL keeps `wslhost.exe` in a kill-on-close job of the VM that allows no breakaway. Not the end of one distro. A
+  program started there also has the Windows environment of the VM's start: a `PATH` changed later shows after the next one.
+- **Terminals already running keep their old variable** until they are closed, also across the update: what they start still ends
+  with the app whose bridge started their core. Once that app is gone, so is its socket, and WSL itself goes to the init's.
+  A terminal opened after the core restarted has the new variable.
