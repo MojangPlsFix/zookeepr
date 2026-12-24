@@ -16,6 +16,7 @@
 //!   as a running (or `stopped`) distro and bridged by its own argv (a second instance's `core connect`) instead
 //!   of `wsl.exe`. A `real` entry (Windows, E2E.md §3.3) is the real distro of that name: discovery (registry and
 //!   one `wsl.exe -l --running -q`) gives its state, and the production deploy and `wsl.exe` bridge connect it.
+//!   A server (`ssh:build`) is bridged the same way instead of over `ssh`.
 //! - On Linux with `DBUS_SESSION_BUS_ADDRESS` set (the testkit's `FakeSessionBus`), the tray is the real
 //!   StatusNotifierItem on that bus instead, for the tray suites (INT-15, E2E-16); its host comes and goes with
 //!   the bus's watcher. Notifications then also go to the bus's `org.freedesktop.Notifications`, whose
@@ -38,6 +39,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::conn::Launch;
+use crate::conn::env::EnvSpec;
 use crate::conn::instance::{self, Instance};
 use crate::tray_sys::TrayEvent;
 use crate::ui::fonts;
@@ -142,9 +144,15 @@ pub fn run(background: bool) -> ! {
     let mut config = AppConfig::load(distros);
     config.follow();
     let mut envs = config.environments(window::native_launch());
-    for spec in &mut envs {
-        if let Some(t) = pseudo.iter().find(|t| t.id == spec.id && !t.real) {
-            spec.launch = Some(pseudo_launch(t));
+    for t in pseudo.iter().filter(|t| !t.real) {
+        let launch = Some(pseudo_launch(t));
+        match envs.iter_mut().find(|spec| spec.id == t.id) {
+            Some(spec) => spec.launch = launch,
+            None => envs.extend(t.server().map(|key| EnvSpec {
+                id: t.id.clone(),
+                name: key.to_string(),
+                launch,
+            })),
         }
     }
     let mut driver = Driver::start(backend, background, loaded, envs, config, read_stdin());
@@ -161,10 +169,10 @@ pub fn run(background: bool) -> ! {
     std::process::exit(0)
 }
 
-/// A pseudo distro's bridge: its argv with exactly its variables, no deploy.
+/// A pseudo environment's bridge: its argv with exactly its variables, no deploy.
 fn pseudo_launch(t: &TestEnv) -> Launch {
     Launch {
-        label: t.distro().to_owned(),
+        label: t.distro().unwrap_or(&t.id).to_owned(),
         program: t.argv[0].clone().into(),
         args: t.argv[1..].iter().map(Into::into).collect(),
         env: t.env.iter().map(|(k, v)| (k.into(), v.into())).collect(),
@@ -308,7 +316,7 @@ impl Driver {
             crate::vm::ui_state::UiStore,
             crate::vm::ui_state::Source,
         )>,
-        envs: Vec<crate::conn::env::EnvSpec>,
+        envs: Vec<EnvSpec>,
         config: AppConfig,
         lines: Receiver<String>,
     ) -> Driver {

@@ -226,6 +226,12 @@ required-features = ["gui"]
 name = "int_wsl_deploy"
 path = "tests/int_wsl_deploy.rs"
 
+# A server's connection (area SSH, slice B): `ssh`, the login shell and the script that installs and starts
+# the bridge, against the testkit's `sshd` (Linux), and against the real server of `ZOOKEEPR_TEST_SSH_SERVER` where one is named.
+[[test]]
+name = "ssh_connect"
+path = "tests/ssh_connect.rs"
+
 # D53 on native Windows (M1.U3): a reader never finds `ui.json` missing or partial while `StdUiFs` saves it.
 [[test]]
 name = "ui_state_windows"

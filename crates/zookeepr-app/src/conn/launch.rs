@@ -1,13 +1,16 @@
 //! How each environment's bridge starts: which program with which arguments, and what has to happen before it (a distro's
-//! deploy). [`super::Link::spawn`] runs it and speaks the protocol with what it started.
+//! deploy, a server's connection). [`super::Link::spawn`] runs it and speaks the protocol with what it started.
 
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
 use std::thread;
 
 use super::{BUILD, THREAD_STACK, distro_running};
+use crate::ssh_deploy::{self, Session, Ssh};
+use crate::vm::server::{End, Server};
 use crate::wsl_deploy::{Deploy, FileMemo};
 
 /// The build a native link's bridge starts: `<ver>+<hash8>` of `zookeepr`, the key its launcher names the
@@ -50,29 +53,41 @@ pub fn wsl_launch(distro: &str) -> Launch {
 
 /// [`wsl_launch`] of the app at `exe` run with `ZOOKEEPR_HOME` = `home`.
 fn wsl_launch_in(distro: &str, exe: Option<&Path>, home: Option<OsString>) -> Launch {
-    let home = home
-        .filter(|h| !h.is_empty())
-        .map(|h| std::path::absolute(&h).unwrap_or_else(|_| PathBuf::from(h)));
-    let home = home.as_deref().map(|h| h.to_string_lossy());
     Launch::wsl(Deploy::wsl(
         distro,
         crate::wsl_deploy::bundled_core(exe),
-        home.as_deref(),
+        absolute_home(home).as_deref(),
     ))
+}
+
+/// The `ZOOKEEPR_HOME` = `home` that isolates an instance; `None` when it is not set.
+fn absolute_home(home: Option<OsString>) -> Option<String> {
+    let home = home.filter(|h| !h.is_empty())?;
+    let home = std::path::absolute(&home).unwrap_or_else(|_| PathBuf::from(home));
+    Some(home.to_string_lossy().into_owned())
+}
+
+/// What has to happen before the bridge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Before {
+    /// A distro's deploy (M1.W2); `program` then runs with its bridge argv.
+    Distro(Deploy),
+    /// A server: one `ssh` signs in, puts the program there and is the bridge.
+    Server(Ssh),
 }
 
 /// How to start one environment's bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
-    /// The environment's name in `app.log` (`bridge[<label>]`): `native` or the distro.
+    /// The environment's name in `app.log` (`bridge[<label>]`): `native`, the distro or `ssh:<key>`.
     pub label: String,
     pub program: PathBuf,
     pub args: Vec<OsString>,
     /// Variables set on top of (or, with `clear_env`, instead of) the app's environment.
     pub env: Vec<(OsString, OsString)>,
     pub clear_env: bool,
-    /// WSL: deploy the core first (M1.W2); `program` then runs with the deploy's bridge argv.
-    pub deploy: Option<Deploy>,
+    /// `None`: `program` with `args` is the bridge.
+    pub deploy: Option<Before>,
     /// Native: the `zookeepr` the bridge runs, whose build its core's `welcome.build` is held against (M5.D1).
     /// `None` for a bridge that is no `zookeepr` (a test's stand-in): no build is known, so never a restart.
     pub zookeepr: Option<PathBuf>,
@@ -83,7 +98,16 @@ impl Launch {
     /// boots nothing); `None` for any other launch or when the query fails. Asked off the UI thread when the bridge
     /// ended, so a terminated distro is not booted again by the reconnect (D37).
     pub fn distro_running(&self) -> Option<bool> {
-        self.deploy.as_ref().and_then(|d| distro_running(&d.label))
+        match self.deploy.as_ref()? {
+            Before::Distro(deploy) => distro_running(&deploy.label),
+            Before::Server(_) => None,
+        }
+    }
+
+    /// Whether the link itself gives up an attempt on which nothing moves. Signing in and sending the program take as long
+    /// as they take, so no fixed deadline fits a server.
+    pub(super) fn times_itself(&self) -> bool {
+        matches!(self.deploy, Some(Before::Server(_)))
     }
 
     /// `<zookeepr> core connect` for the native environment.
@@ -108,25 +132,74 @@ impl Launch {
             args: Vec::new(),
             env: Vec::new(),
             clear_env: false,
-            deploy: Some(deploy),
+            deploy: Some(Before::Distro(deploy)),
             zookeepr: None,
         }
     }
 
-    /// Everything before the bridge, then the bridge: a distro's deploy. It takes as long as that does, so it runs on the
-    /// link's own thread; the reason of a failure is what the link ends with. Only for a launch that deploys.
-    pub(super) fn open(&self) -> Result<Opened, String> {
-        let deploy = self.deploy.as_ref().ok_or("nothing to deploy")?;
+    /// `server`'s connection. Unless `asking`, `ssh` fails where it needs an answer; else it asks through the `SSH_ASKPASS`
+    /// that the caller puts into [`Launch::env`] (with `SSH_ASKPASS_REQUIRE=force`, or it looks for a terminal).
+    pub fn server(server: &Server, asking: bool) -> Launch {
+        let exe = std::env::current_exe().ok();
+        let bundle = crate::wsl_deploy::bundled_core(exe.as_deref());
+        let home = absolute_home(std::env::var_os("ZOOKEEPR_HOME"));
+        Launch::ssh(server, Ssh::new(server, asking, bundle, home.as_deref()))
+    }
+
+    fn ssh(server: &Server, ssh: Ssh) -> Launch {
+        Launch {
+            label: server.env_id().to_string(),
+            program: ssh_deploy::ssh_program(),
+            args: Vec::new(),
+            env: Vec::new(),
+            clear_env: false,
+            deploy: Some(Before::Server(ssh)),
+            zookeepr: None,
+        }
+    }
+
+    /// Everything before the bridge, then the bridge. It takes as long as that does, so it runs on the link's own thread.
+    /// `session` is a server's `ssh`, and `installing` gets the percentage while the program is sent to it.
+    pub(super) fn open(&self, session: &Arc<Session>, installing: impl FnMut(u8)) -> Result<Opened, Failed> {
+        match &self.deploy {
+            None => Err(Failed::from("nothing to do before the bridge".to_owned())),
+            Some(Before::Distro(deploy)) => self.open_distro(deploy).map_err(Failed::from),
+            Some(Before::Server(ssh)) => {
+                let launch = |args| {
+                    let mut launch = self.clone();
+                    launch.args = args;
+                    launch.command()
+                };
+                let bridge = session
+                    .connect(ssh, &self.program, launch, installing)
+                    .map_err(|end| Failed {
+                        text: format!("bridge[{}] {end:?}", self.label),
+                        end: Some(end),
+                    })?;
+                Ok(Opened {
+                    stdin: bridge.stdin,
+                    stdout: bridge.stdout,
+                    process: Process::Ssh(Arc::clone(session)),
+                    build: bridge.build,
+                })
+            }
+        }
+    }
+
+    fn open_distro(&self, deploy: &Deploy) -> Result<Opened, String> {
         let outcome = deploy.ensure()?;
         let bridge = Launch {
             args: deploy.bridge_args(&outcome),
             ..self.clone()
         };
-        let child = bridge
+        let (stdin, stdout, process) = bridge
             .start()
+            .and_then(Process::of)
             .map_err(|e| format!("cannot start {}: {e}", bridge.program.display()))?;
         Ok(Opened {
-            child,
+            stdin,
+            stdout,
+            process,
             build: outcome.build,
         })
     }
@@ -174,10 +247,72 @@ impl Launch {
 
 /// What [`Launch::open`] started.
 pub(super) struct Opened {
-    /// The bridge, its stdin and stdout untouched: the next byte each way is the protocol's.
-    pub(super) child: Child,
+    /// The bridge's: the next byte each way is the protocol's.
+    pub(super) stdin: ChildStdin,
+    pub(super) stdout: ChildStdout,
+    pub(super) process: Process,
     /// The build of the core that was put in place (`<ver>+<hash8>`).
     pub(super) build: String,
+}
+
+/// Why [`Launch::open`] started nothing.
+pub(super) struct Failed {
+    pub(super) text: String,
+    /// A server's reason.
+    pub(super) end: Option<End>,
+}
+
+impl From<String> for Failed {
+    fn from(text: String) -> Failed {
+        Failed { text, end: None }
+    }
+}
+
+/// The process of a running bridge.
+pub(super) enum Process {
+    Child(Child),
+    Ssh(Arc<Session>),
+}
+
+impl Process {
+    /// `child`'s stdin, stdout and itself.
+    pub(super) fn of(mut child: Child) -> std::io::Result<(ChildStdin, ChildStdout, Process)> {
+        let pipes = (child.stdin.take(), child.stdout.take());
+        let mut process = Process::Child(child);
+        match pipes {
+            (Some(stdin), Some(stdout)) => Ok((stdin, stdout, process)),
+            _ => {
+                process.end();
+                Err(std::io::Error::other("the bridge has no stdio pipes"))
+            }
+        }
+    }
+
+    pub(super) fn pid(&self) -> Option<u32> {
+        match self {
+            Process::Child(child) => Some(child.id()),
+            Process::Ssh(session) => session.pid(),
+        }
+    }
+
+    /// The core sent its first frame.
+    pub(super) fn answered(&self) {
+        if let Process::Ssh(session) = self {
+            session.connected();
+        }
+    }
+
+    /// Reaps the bridge, which exits on its own once either side closed; a server's says why it ended.
+    pub(super) fn end(&mut self) -> Option<End> {
+        match self {
+            Process::Child(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                None
+            }
+            Process::Ssh(session) => Some(session.end()),
+        }
+    }
 }
 
 /// Logs each line of a bridge's stderr (lossy UTF-8) at `warn` under the `bridge` target.
@@ -233,6 +368,30 @@ mod tests {
         }
     }
 
+    /// AC-SSH-24: a server's link has no fixed deadline, and no `wsl.exe` is asked about it.
+    #[test]
+    fn a_server_launch_times_itself_and_is_no_distro() {
+        let server = Server {
+            key: zookeepr_proto::model::ServerKey::new("build").unwrap(),
+            destination: crate::vm::server::Destination::new("dev@build.example").unwrap(),
+            name: Some("Build box".into()),
+        };
+        let bundle = PathBuf::from("/app/linux/zookeepr");
+        let ssh = Ssh::new(&server, true, bundle.clone(), Some("/home/u/zk"));
+        assert!(ssh.asking && ssh.isolated && ssh.root.starts_with(".zookeepr-home/"));
+        let plain = Ssh::new(&server, false, bundle.clone(), None);
+        assert!(!plain.asking && !plain.isolated);
+        assert_eq!(
+            (plain.root.as_str(), &plain.bundle),
+            (crate::vm::deploy::DEFAULT_ROOT, &bundle)
+        );
+        let launch = Launch::ssh(&server, plain);
+        assert_eq!(launch.label, "ssh:build");
+        assert!(launch.times_itself() && launch.distro_running().is_none());
+        let distro = Launch::wsl(Deploy::wsl("Ubuntu", bundle, None));
+        assert!(!distro.times_itself() && !Launch::native("/z".into()).times_itself());
+    }
+
     #[test]
     fn a_native_bridge_build_names_the_binary_it_runs() {
         assert_eq!(bin_name(), if cfg!(windows) { "zookeepr.exe" } else { "zookeepr" });
@@ -250,7 +409,7 @@ mod tests {
         let launch = Launch::wsl(deploy.clone());
         assert_eq!(launch.label, "Ubuntu");
         assert_eq!(launch.program, crate::wsl_deploy::wsl_exe());
-        assert_eq!(launch.deploy, Some(deploy.clone()));
+        assert_eq!(launch.deploy, Some(Before::Distro(deploy.clone())));
         let outcome = crate::wsl_deploy::Outcome {
             root: "/home/u/.local/share/zookeepr".into(),
             key: "0.1.0-af6482d3".into(),

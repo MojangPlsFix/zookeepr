@@ -1992,9 +1992,32 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   dir, its PTY holders the same way. Where the server ends a user's processes at logout, the core says `degraded`, and the app
   offers to turn linger on. That changes a setting of the server, so it happens only on that click; where it is not allowed,
   the command is shown.
+  (Agent, slice A:) "From an SSH login" is `SSH_CONNECTION`, on Linux and not in WSL. The core and its terminals carry it on as
+  `ZOOKEEPR_SSH_LOGIN=1`, without the client's address, so holders and a `core restart` typed in a terminal start the same
+  way; a caller inside a unit of the user's manager starts a unit, since a `setsid` child would end with the caller's.
+  - *A run dir moves only when nothing runs in it*: whoever comes finds the core, or the holders of a dead one, where they are,
+    and a starting core accepts either of its instance's two run dirs.
+  - *A state dir on a file system other hosts may share* (NFS, SMB, AFS, Ceph, Lustre, GPFS, BeeGFS, FUSE), or too deep for a
+    socket, holds no run dir: `$XDG_RUNTIME_DIR` does, which the core's session keeps. Two servers that share one home still
+    share one state, so only one of them runs a core at a time.
+  - *A core somebody at the server started* keeps its unit. When the app comes to it over SSH and there is no linger, the bridge
+    leaves a `core keepalive` in its login's session, which keeps the manager until the core ends. Where logind ends that too,
+    the core says `degraded` while such an app is there; a native app at that computer then sees it as well.
+  - *The click is one request, `core.linger`* (feature flag of the same name): the core runs `loginctl enable-linger` for its own
+    user, opens a scope in the user's manager and has systemd move itself, its holders and their programs there. Nothing is
+    stopped or resumed, so no session is lost or doubled; the earlier plan (linger, stop, start again) would have ended every
+    command. Every step may be repeated: refused, it answers with the command to type, and the same click finishes the job. A
+    program run with `sudo` belongs to root and stays in the session. When logind does not answer, the core says `degraded`.
+  - *Linger turned on by hand alone* helps what starts after it; the same click moves what already runs.
 - **After a restart of the server its agents wait until zookeepr connects.** Starting by themselves would need linger and a
   service on every server, and they would work with nobody watching.
-- **A new `hello` of the same app closes its older connection**, so nothing typed before a cut arrives after it.
+- **A new `hello` of the same app closes its older connection**, so nothing typed before a cut arrives after it. (Agent:) the
+  app is one run of it, a random id in `Hello.app` sent to every core, so two computers never close each other's; a `hello` that
+  itself arrives late does not replace a newer connection. A refused connection is replaced too: it can still stop the core.
+  An app that is quit and started again during a cut has a new id, so what its earlier run typed may still arrive. Accepted: it
+  takes a cut, a quit and a start within the minutes the dead run's system keeps sending; a tab the new run attaches drops
+  the old input anyway, and a request that still runs is one the user made. An id kept in a file would close that gap, but two
+  computers with a copied state folder or disk image would close each other's connection for ever.
 - **What a server sends is shown and decides nothing on this computer**: none of its paths is opened or loaded here (AC-ENV-25),
   it gets none of the app's errors (AC-ERR-07), and what waits for the app is limited. A program there raises the window or
   changes the tab only while that server is selected, else its tab gets a mark: the focus catches what the user types.
@@ -2004,11 +2027,62 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   - A server's items have their turn only as long as a frame allows and while its output is parsed; the native core and the
     distros go on as before.
   - A terminal id belongs to one environment: the native core and the distros come first, then whoever has it.
-  - A server raises ten notifications at once, then one in 5 s, and the window once in 5 s while it is selected.
+  - A server raises ten notifications at once, then one in 5 s.
+  - It shows a tab of its own, and raises the window, once in 30 s at most, and only while it is selected and nothing is open
+    over the terminal: a question of `ssh` is this computer's, and keeps the keys. Any other request is a mark.
+  - An agent there has waited since this run of the app first heard from its server at most, so none is first in Attention by
+    claiming an old time. The ages of a server's agents therefore start with the app; no time is after now.
   - The mark of a tab that asked for the focus is the glyph of a finished agent, until the tab is seen.
   - A question that takes the keys (`Set up your agents?`, `Update agents before they resume?`) comes for a server only while
     it is selected. A server neither clears the app's own errors nor activates the app.
-  - Records, texts, requests on their way and unread input have limits ten times over what a busy core reaches (AC-SSH-62).
+  - Records, texts, requests on their way and unread input have limits ten times over what a busy core reaches (AC-SSH-65).
 - **An older app never replaces a server's core**: with the same protocol it connects, with another it says that zookeepr on this
   computer needs the update. Two computers can use one server.
+  Where a newer version was ever installed, an older app starts that one also when no core runs (`core/newest` on the server):
+  an older core cannot read a newer one's state, and two apps would otherwise replace each other's core after every restart.
+  Another binary of the same version is replaced as in a distro, since only a developer has two. (agent)
+- **How the connection is made** (agent, slice B): `/bin/sh` on the server runs `assets/ssh-connect.sh`, a readable script that
+  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`. A
+  dead network ends a connection 12 to 18 s after its last sign of life (`ServerAliveInterval=6`, `ServerAliveCountMax=2`), and
+  `LogLevel=INFO` is set, since the reason of a failure is read from what `ssh` says. Where `sha256sum` is missing, POSIX
+  `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
+  out for an older one. `ZOOKEEPR_SSH_CONFIG=<file>` makes `ssh` use that config instead of the user's, for tests and trials.
 - **Signing in as root is allowed**, and said once: agents there can change everything on that server.
+- **How it is tested** (agent, slice H). The system's own `sshd` runs as the tests' user on localhost, one `sshd -i` for each
+  connection, with a client that never reads or writes the user's `~/.ssh`; a relay in front of it cuts, delays and narrows. Without
+  `sshd` such a test is reported as skipped on a developer's machine and fails in CI, whose int jobs declare the capability. What
+  only logind decides, a core after the last logout, runs every night over real logins to the runner itself (`ci/ssh-server.sh`).
+  Criteria are the area SSH (`docs/acceptance/servers.md`), the threat model is `docs/security.md` "Servers over SSH".
+
+## Questions of a server's ssh (agent, 2026-12-24)
+
+(Part of "Linux servers over SSH"; the choices of its slice C.)
+
+- **One listener for one sign-in.** For a connection the user starts, the app runs the `zookeepr` of this computer's own
+  bridge as `zookeepr ssh-ask`. It binds a socket of its own in the run dir (`ask-<5 letters>`, as long as `core.sock`, the
+  user's alone like that one), makes a random token, and speaks JSON lines on stdio. It ends, and its socket goes, when the core
+  answers or the link ends, so there is no way in while a server is merely connected. A socket that a killed listener left is
+  removed by the next one after a minute.
+- **`zookeepr` is also the askpass program.** With `ZOOKEEPR_ASK_SOCKET` and `ZOOKEEPR_ASK_TOKEN` set and one argument, that
+  argument is a question and never a command. Only the environment of that `ssh` has these variables. They hold no secret of the
+  user: whoever can read them runs as the user already.
+- **An answer is a type without a text for logs** (`Secret`), wiped when dropped. It exists in the field, on two pipes and the
+  socket. The field shows bullets, also to assistive technology and the input method, and copies nothing. What the window
+  system, the clipboard it was pasted from and `ssh` keep is theirs.
+- **An answer belongs to one question id**, which is never used again. A question that ends while the user has it in front of
+  him turns into "*name* is no longer waiting" with a Close button, so what he types on reaches no other question.
+- **A question shows only while its server is the selected environment** and nothing else is open; it waits otherwise, also
+  while the window is closed to the tray. A dialog that came over another server or terminal would take keys meant for that one.
+  Several servers can ask at once, each on its own page.
+- **Cancel ends the connection**: `ssh` is killed before it could send an empty password, and nothing is tried again. A wrong
+  answer is asked again as often as `ssh` does (`NumberOfPasswordPrompts`), with "That was not accepted."
+- **The window's own words are only for `ssh`'s own two questions**, a key's passphrase and an unknown host. OpenSSH puts
+  `(user@host)` in front of whatever a server writes, so a prompt that starts with a bracket is never one of them. Everything else
+  stands in a box under "*name* asks:", and under "The server wrote this text." when a server did.
+- **Trusting a host sends its fingerprint**, not `yes`, and Cancel has the focus first.
+- **Refused without asking**: a host that is known by a key of another type, where `ssh` asks (10.6 refuses it by
+  itself): a known server that suddenly has only another key looks the same as an interception, a key that differs from the one known for the address, a
+  host question whose fingerprint cannot be read, and learning further host keys (`UpdateHostKeys ask`). The first three show the
+  text of a changed host.
+- **The command for a changed host** is made only of a plain host name and file name: a jump host can write to the same stream,
+  and the user may paste the command into a shell.

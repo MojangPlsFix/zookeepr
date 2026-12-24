@@ -137,6 +137,7 @@ impl RootView {
         self.passing = None;
         self.errors.close();
         self.drop_edit_modal();
+        self.drop_question();
         self.drop_update_card();
         self.leaving.clear();
         if let Some(s) = self.session.as_mut() {
@@ -174,7 +175,7 @@ impl RootView {
     }
 
     fn on_batch_headless(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
+        let now = (self.now_ms(cx), self.clock.unix_ms());
         let mut changes = Changes::default();
         let mut batch = Batch::new(batch);
         loop {
@@ -190,17 +191,14 @@ impl RootView {
             }
         }
         self.keep_lists(&mut changes, cx);
+        self.settle_questions(cx);
         self.flush_deferred_toasts(false, cx);
     }
 
     /// Asks for the window, which is to show `focus`, unless only its tab gets a mark ([`RootView::heed`]).
     fn ask_window(&mut self, focus: Focus, cx: &mut Context<Self>) {
-        let asked = self.heed(&focus, cx);
-        if asked == Asked::Mark {
-            return;
-        }
-        self.lists.focus_jump = Some(focus);
-        if asked == Asked::Raise {
+        if self.heed(&focus, false, cx) == Asked::Show {
+            self.lists.focus_jump = Some(focus);
             cx.emit(RootEvent::ShowWindow);
         }
     }

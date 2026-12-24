@@ -121,6 +121,53 @@ fn a_runtime_dir_resolving_under_wslg_is_rejected_by_the_daemon() {
     }
 }
 
+/// AC-ENV-23: the core died and its PTY holder still runs in the state dir, where a login without a runtime dir had
+/// started them. The next caller has one: its core starts beside the holder and goes on with the terminal.
+#[test]
+fn a_core_starts_where_its_holders_are() {
+    let root = std::env::temp_dir().join(format!("zkmv{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (home, runtime) = (root.join("home"), root.join("rt"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir(&runtime).unwrap();
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    let cli = |runtime: Option<&Path>, args: &[&str]| -> serde_json::Value {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_zookeepr"));
+        cmd.args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home);
+        if let Some(runtime) = runtime {
+            cmd.env("XDG_RUNTIME_DIR", runtime);
+        }
+        let out = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{args:?}: {text}");
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["result"].clone()
+    };
+    cli(None, &["project", "add", "--folder", home.to_str().unwrap()]);
+    let worktrees = cli(None, &["worktree", "list"]);
+    let worktree = worktrees[0]["id"].as_str().unwrap();
+    cli(None, &["terminal", "new", "--worktree", worktree, "--", "sleep", "600"]);
+    let status = cli(None, &["core", "status"]);
+    let pid = i32::try_from(status["pid"].as_i64().unwrap()).unwrap();
+    rustix::process::kill_process(
+        rustix::process::Pid::from_raw(pid).unwrap(),
+        rustix::process::Signal::KILL,
+    )
+    .unwrap();
+
+    cli(Some(&runtime), &["worktree", "list"]);
+    let next = cli(Some(&runtime), &["core", "status"]);
+    assert_eq!(next["paths"]["run"], status["paths"]["run"]);
+    assert_eq!(
+        (&next["live_terminals"], next["pid"] == status["pid"]),
+        (&serde_json::json!(1), false)
+    );
+    cli(Some(&runtime), &["core", "stop"]);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 fn proc_link(pid: u32, name: &str) -> PathBuf {
     fs::read_link(format!("/proc/{pid}/{name}")).unwrap()
 }

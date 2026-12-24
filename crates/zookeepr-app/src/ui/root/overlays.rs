@@ -239,7 +239,8 @@ impl RootView {
     /// new session. A question about every environment's agents stays. True when something was closed.
     pub(super) fn dismiss_overlays(&mut self, cx: &mut Context<Self>) -> bool {
         let dialog = self.dialog.is_some() && !self.asks(cx);
-        let open = self.palette.is_some() || dialog || self.edit_modal().is_some() || self.usage.is_some();
+        let question = self.hide_question(cx);
+        let open = question || self.palette.is_some() || dialog || self.edit_modal().is_some() || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette(cx);
         }

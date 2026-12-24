@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::handshake::Persistence;
-use zookeepr_proto::layout::{Inputs, Layout, Platform, SocketSource, resolve};
+use zookeepr_proto::layout::{Layout, LayoutError, Platform, SocketSource};
 use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::model::EnvId;
 
@@ -24,15 +24,15 @@ use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
 use crate::core::holder;
 use crate::core::info::{
-    BUILD_HOOK, DaemonInfo, NO_INTEROP, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info,
-    kills_on_close, layout_paths, proto_override, wsl_distro,
+    BUILD_HOOK, DaemonInfo, LOGOUT_ENDS_TERMINALS, LOGOUT_ENDS_TERMINALS_NOTE, NO_INTEROP, OUTER_KILL_JOB,
+    OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info, kills_on_close, layout_paths, proto_override,
+    wsl_distro,
 };
 use crate::core::keeper::{self, Keeper};
 use crate::core::lifecycle::{self, Deferred, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
 use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
 use crate::env::{Probe, shell_integration};
-use crate::layout::{RealFacts, current_platform, process_env};
 use crate::model::{Service, random_ids};
 use crate::store::{self, RealFs, Schema, Writer, to_bytes};
 
@@ -91,31 +91,15 @@ pub(crate) fn elevation() -> io::Result<bool> {
     }
 }
 
-/// The socket this process's layout resolves with `ZOOKEEPR_SOCKET` ignored: the one its `ZOOKEEPR_HOME` /
-/// `ZOOKEEPR_STATE_DIR` (or the platform defaults) give.
-fn own_socket() -> Result<PathBuf, String> {
-    let env = process_env().map_err(|err| err.to_string())?.without("ZOOKEEPR_SOCKET");
-    let cwd = std::env::current_dir().map_err(|err| format!("the working directory: {err}"))?;
-    let cwd = cwd.to_str().ok_or("the working directory is not valid Unicode")?;
-    resolve(&Inputs {
-        platform: current_platform(),
-        env: &env,
-        cwd,
-        facts: &RealFacts::new(),
-    })
-    .map(|layout| layout.socket)
-    .map_err(|err| err.to_string())
-}
-
-/// The socket self-check (AC-CORE-28, D10): the socket `core serve` was given must be the one its layout
-/// resolves for the same instance (`own`), else it would serve another instance's socket. The error names both.
-fn socket_check(given: &Path, own: Result<PathBuf, String>) -> Result<(), String> {
+/// The socket self-check (AC-CORE-28, D10): the socket `core serve` was given must be one its layout resolves for the
+/// same instance (`own`, `layout::own_sockets`), else it would serve another instance's socket. The error names both.
+fn socket_check(given: &Path, own: Result<Vec<PathBuf>, LayoutError>) -> Result<(), String> {
     match own {
-        Ok(own) if own == given => Ok(()),
+        Ok(own) if own.iter().any(|own| own == given) => Ok(()),
         Ok(own) => Err(format!(
             "ZOOKEEPR_SOCKET {} is not this instance's socket {}; refusing to serve",
             given.display(),
-            own.display()
+            own.first().map_or_else(String::new, |own| own.display().to_string())
         )),
         Err(err) => Err(format!(
             "ZOOKEEPR_SOCKET {} cannot be checked against this instance's socket ({err}); refusing to serve",
@@ -227,6 +211,7 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
         ),
         start_class: StartClass::Clean,
         safe_mode: false,
+        logout_ends: false,
         persistence: Persistence::Durable,
         features: Vec::new(),
         // `conpty_inbox` (D20) on Windows without the bundled ConPTY; loading it here also logs why.
@@ -350,6 +335,11 @@ impl StartIo for RealStart {
     fn take_over(&mut self, previous: Option<&CoreRecord>) -> Result<(), String> {
         let run = previous.and_then(|record| record.run_dir.as_deref()).map(Path::new);
         self.found = self.holders.connect_all(run).map_err(|err| err.to_string())?;
+        let held = self.found.held.iter().map(|held| held.pid);
+        if platform::sys_logout_ends(&super::launch::caller_env(), held) {
+            self.info.logout_ends = true;
+            tracing::warn!(code = LOGOUT_ENDS_TERMINALS, "{LOGOUT_ENDS_TERMINALS_NOTE}");
+        }
         Ok(())
     }
 
@@ -529,7 +519,7 @@ fn serve() -> i32 {
         }
     };
     if layout.socket_source == SocketSource::Explicit
-        && let Err(err) = socket_check(&layout.socket, own_socket())
+        && let Err(err) = socket_check(&layout.socket, crate::layout::own_sockets())
     {
         eprintln!("zookeepr core serve: {err}");
         return 1;
@@ -591,6 +581,9 @@ fn serve() -> i32 {
     info.features
         .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());
     info.features.push(zookeepr_proto::setup::SETUP_STATUS.to_owned());
+    if cfg!(target_os = "linux") && layout.platform == Platform::Linux {
+        info.features.push(zookeepr_proto::linger::CORE_LINGER.to_owned());
+    }
     if wsl_distro(&info.env).is_some() {
         info.env.automount_root = Some(probe.automount_root.clone());
     }
@@ -694,13 +687,17 @@ mod tests {
     #[test]
     fn socket_check_refuses_any_other_socket_naming_both() {
         let given = Path::new("/h/other/core.sock");
-        assert_eq!(socket_check(given, Ok(PathBuf::from("/h/other/core.sock"))), Ok(()));
-        let refused = socket_check(given, Ok(PathBuf::from("/h/run/core.sock"))).unwrap_err();
+        let own = |paths: &[&str]| Ok(paths.iter().map(PathBuf::from).collect());
+        assert_eq!(
+            socket_check(given, own(&["/h/run/core.sock", "/h/other/core.sock"])),
+            Ok(())
+        );
+        let refused = socket_check(given, own(&["/h/run/core.sock"])).unwrap_err();
         assert!(
             refused.contains("/h/other/core.sock") && refused.contains("/h/run/core.sock"),
             "{refused}"
         );
-        let unresolved = socket_check(given, Err("$HOME must be set".to_owned())).unwrap_err();
+        let unresolved = socket_check(given, Err(LayoutError::MissingVar("HOME"))).unwrap_err();
         assert!(
             unresolved.contains("/h/other/core.sock") && unresolved.contains("$HOME must be set"),
             "{unresolved}"

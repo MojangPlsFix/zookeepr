@@ -38,6 +38,7 @@ fn opening(call: &Call, caller: Caller) -> Result<(Vec<u8>, Vec<u8>), ErrorBody>
         build: VERSION.to_owned(),
         features: Vec::new(),
         caller: Some(caller),
+        app: None,
     });
     let request = Request {
         id: REQUEST_ID,

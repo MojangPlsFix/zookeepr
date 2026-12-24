@@ -60,8 +60,8 @@ fn shown(app: &mut App) -> (Option<String>, Option<String>, Vec<String>, u64) {
 }
 
 /// AC-SSH-34: a program of a server that asks to be shown takes neither the window nor the keys while the user is
-/// elsewhere: its tab has a mark, until the user sees it. While the server is selected it is shown, and the window is
-/// raised once.
+/// elsewhere: its tab has a mark, until the user sees it. While the server is selected it is shown once, and
+/// not again right after.
 #[test]
 fn a_server_takes_the_focus_only_while_it_is_selected() {
     let (mut app, _native, server) = open(false);
@@ -102,15 +102,31 @@ fn a_server_takes_the_focus_only_while_it_is_selected() {
     });
     assert_eq!(glyph(&mut app), None);
 
-    let raised = shown(&mut app).3;
-    for _ in 0..50 {
+    // Now it is selected: once it may show a tab, then the user types in whichever he likes.
+    app.driver.keys("escape");
+    let ask = |app: &mut App, tab: &str| {
         tell(
-            &mut app,
+            app,
             1,
             json!({"ev": "focus_requested", "seq": 1, "env": "native", "terminal": tab}),
         );
+    };
+    for other in ["t_one", "t_two"] {
+        tell(&mut app, 1, terminal(other, &work));
     }
-    assert_eq!(shown(&mut app).3, raised + 1);
+    let raised = shown(&mut app).3;
+    ask(&mut app, "t_one");
+    let after = shown(&mut app);
+    assert_eq!((after.1.as_deref(), after.3), (Some("t_one"), raised + 1));
+    for _ in 0..50 {
+        ask(&mut app, "t_two");
+    }
+    assert_eq!(shown(&mut app), after);
+    let status = app.read(|r, cx| r.strip_tabs(cx).iter().find(|t| t.id == "t_two").and_then(|t| t.status));
+    assert_eq!(status, Some(TabStatus::Done), "its mark in the strip");
+    app.driver.advance(std::time::Duration::from_secs(31));
+    ask(&mut app, "t_two");
+    assert_eq!(shown(&mut app).1.as_deref(), Some("t_two"));
 }
 
 /// AC-SSH-36: a server that lists the shown terminal of another environment, before or after that one does, gets neither

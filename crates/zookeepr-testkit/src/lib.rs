@@ -46,11 +46,15 @@ pub mod instance;
 #[cfg(any(target_os = "linux", windows))]
 pub mod procs;
 #[cfg(any(target_os = "linux", windows))]
+pub mod relay;
+#[cfg(any(target_os = "linux", windows))]
 pub mod release_server;
 #[cfg(any(target_os = "linux", windows))]
 pub mod repo;
 #[cfg(any(unix, windows))]
 pub mod resize;
+#[cfg(target_os = "linux")]
+pub mod sshd;
 #[cfg(windows)]
 pub mod sys_windows;
 #[cfg(any(target_os = "linux", windows))]
@@ -83,7 +87,11 @@ pub use fs_audit::FsAudit;
 #[cfg(any(target_os = "linux", windows))]
 pub use instance::{Instance, InstanceBuilder, TestHome};
 #[cfg(any(target_os = "linux", windows))]
+pub use relay::Relay;
+#[cfg(any(target_os = "linux", windows))]
 pub use repo::{Dirty, GitFixture, Repo, TreeDigest, tree_digest};
+#[cfg(target_os = "linux")]
+pub use sshd::Sshd;
 #[cfg(any(target_os = "linux", windows))]
 pub use wire::{ShellRun, TestApp};
 

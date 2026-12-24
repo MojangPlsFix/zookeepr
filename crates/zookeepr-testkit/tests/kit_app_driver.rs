@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use zookeepr_testkit::app_driver::AppDriver;
+use zookeepr_testkit::app_driver::{AppDriver, pseudo_env};
 use zookeepr_testkit::{Cli, Instance, PATIENCE, eventually, procs};
 
 fn connected(app: &mut AppDriver) -> Value {
@@ -71,6 +71,25 @@ fn tab_echo_hi_in_the_mirror_then_close() {
         Some(json!("quit"))
     );
     assert_eq!(inst.daemon().pid, core.pid, "Quit leaves the core running");
+}
+
+/// A server of `ZOOKEEPR_TEST_ENVS` is an environment of the app beside the native one, over its own bridge to the core
+/// of another instance.
+#[test]
+fn a_test_server_is_connected_beside_the_native_environment() {
+    let (here, server) = (Instance::builder().build(), Instance::builder().build());
+    let mut app = AppDriver::launch_env(&here, &[], &[pseudo_env(&[("ssh:build", &server)])]);
+    app.wait(json!({"path": "$.facts.envs[1].phase", "eq": "connected"}));
+    let state = connected(&mut app);
+    let ids: Vec<&Value> = state["facts"]["envs"]
+        .as_array()
+        .expect("envs")
+        .iter()
+        .map(|e| &e["id"])
+        .collect();
+    assert_eq!(ids, ["native", "ssh:build"], "{state:#}");
+    assert_ne!(here.daemon().pid, server.daemon().pid);
+    assert_eq!(app.bridges().len(), 2, "{:?}", app.bridges());
 }
 
 /// `git` in `dir` with the instance's environment and a fixed identity.

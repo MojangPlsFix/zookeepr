@@ -249,7 +249,7 @@ never decides anything on the PC.**
 | T8, fixed in slice 0 | `welcome.env` (id, kind, automount root) and each record's `env` are the core's own claim; pasting uses the latter | `ui/root/paste.rs` | the connection says which environment it is |
 | T9 | Notifications are limited per terminal (one in 5 s), and a server can invent terminals; one for an unknown terminal does not name its environment | `vm/attention.rs` | limit per server, always name it |
 | T10, found and fixed in slice D | Events that decide without being asked: `errors {cleared}` empties the app's own error list; a `core` event with a new round opens a question that takes the keys, again and again; a completed path may be `\\host\share`, which the add-project step gives to the native core | `conn/env/incoming.rs`, `ui/root/{update_first,setup}.rs`, `vm/palette/text.rs` | dropped; asked only while that server is selected; only its own paths |
-| T11, found and fixed in slice D | Sizes: a paint of 65535 x 65535 cells takes the memory at once; lists, texts and invented event names without end; events that make the app ask, never answered; input never read | `ui/terminal_view.rs`, `conn/env/*`, `conn/mod.rs` | limits (AC-SSH-35, AC-SSH-62) |
+| T11, found and fixed in slice D | Sizes: a paint of 65535 x 65535 cells takes the memory at once; lists, texts and invented event names without end; events that make the app ask, never answered; input never read | `ui/terminal_view.rs`, `conn/env/*`, `conn/mod.rs` | limits (AC-SSH-35, AC-SSH-65) |
 
 **Already right** [read]: titles, messages and notifications lose control and hidden characters, and toast XML is escaped; links
 open only for `http(s)`, on Ctrl+click, and show their address when the text differs; clipboard access by programs (OSC 52) and
@@ -372,6 +372,19 @@ already. Paths without a crate are in `crates/zookeepr-app/src/`.
 inside `envs/*.json`: an older app finds no such environment, starts on the first one and keeps the entries. It does not open
 `envs/ssh-*.json`. A core never gets an environment's id from the app, and no core calls itself `ssh:`, so an older core meets
 none. An id this build cannot read costs no record any more.
+
+### What slice B left
+
+| Name | Where | What it is, and who goes on with it |
+|---|---|---|
+| `Launch::server(&Server, asking)` | `conn/launch.rs` | E makes a server's launch with it, `asking` only from a click. `Launch::deploy` is a `Before::{Distro, Server}` now |
+| Questions | `Launch::env` | C puts `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=force` and its own variables there. While `asking`, nothing is timed until the server's first answer; dropping the link ends `ssh`, also while it asks |
+| `End::{Unreachable(words), Ssh(words), NewerCore}` | `vm/server.rs` | new or changed reasons for F's texts. `words` is one clean line of `ssh` or empty; `NotInstalled(words)` can be a sentence of ours or the server's |
+| `Item::Installing(percent)`, `EnvConn::installing` | `conn/mod.rs`, `conn/env.rs` | F shows "Installing"; each change comes as `Update::Phase` |
+| No deadline in `EnvConn::connect` for a server | `conn/env.rs`, `Launch::times_itself` | the link gives itself up (`vm/ssh_deploy.rs` `patience`) and says `Unreachable`; `ConnState::welcome_deadline` still names 45 s, and nobody arms it |
+| `EnvConn::on_server`, `Upgrade::server_welcome`; `Refused` by a newer core ends the link | `conn/env/incoming.rs`, `vm/upgrade.rs` | the version rules; F's banner needs no case for it, only a text for `End::NewerCore` |
+| `RootView::after_loss` | `ui/root/links.rs` | F: a server goes through the distro's query, which answers `None` at once and reconnects |
+| `Wire::queued` | `conn/mod.rs` | D's limit on what a server does not read |
 
 ### The slices
 

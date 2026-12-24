@@ -41,8 +41,14 @@ impl Batch {
         }
     }
 
-    /// The next item and what it changes in `s`; at the end the rest goes back.
-    pub(super) fn next(&mut self, s: &mut Session, now: u64, changes: &mut Changes) -> Option<(usize, Vec<Update>)> {
+    /// The next item and what it changes in `s` at `now` (the session's clock and the wall's, in ms); at the end the rest
+    /// goes back.
+    pub(super) fn next(
+        &mut self,
+        s: &mut Session,
+        now: (u64, u64),
+        changes: &mut Changes,
+    ) -> Option<(usize, Vec<Update>)> {
         for (at, incoming) in self.items.by_ref() {
             let env = incoming.env;
             let Some(conn) = s.envs.get(env) else { continue };
@@ -68,7 +74,7 @@ impl Batch {
 
 /// What `incoming` changes. A terminal's id belongs to one environment: a server's is not listed while another one has it,
 /// and leaves its list when the native core or a distro lists it.
-fn receive(s: &mut Session, incoming: Incoming, now: u64, changes: &mut Changes) -> Vec<Update> {
+fn receive(s: &mut Session, incoming: Incoming, (now, unix_ms): (u64, u64), changes: &mut Changes) -> Vec<Update> {
     let Incoming { env, link, item } = incoming;
     let selected = env == s.selected;
     let (before, rest) = s.envs.split_at_mut(env);
@@ -76,7 +82,7 @@ fn receive(s: &mut Session, incoming: Incoming, now: u64, changes: &mut Changes)
         return Vec::new();
     };
     let server = trust::is_server(&conn.spec.id);
-    let mut updates = conn.receive(link, item, now, |id| {
+    let mut updates = conn.receive(link, item, now, unix_ms, |id| {
         let mut others = before.iter().chain(after.iter());
         others.any(|other| other.terminals.iter().any(|t| t.id.as_str() == id))
     });
@@ -166,7 +172,7 @@ fn redraws_itself(update: &Update) -> bool {
 
 impl RootView {
     pub(super) fn on_batch(&mut self, batch: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
+        let now = (self.now_ms(cx), self.clock.unix_ms());
         let mut changes = Changes::default();
         let mut batch = Batch::new(batch);
         loop {
@@ -178,6 +184,7 @@ impl RootView {
         }
         self.settle(changes, window, cx);
         self.flush_deferred_toasts(window.is_window_active(), cx);
+        self.settle_questions(cx);
         self.open_waiting(window, cx);
         // Last, so the one frame that follows shows the output with everything else the batch brought.
         if let Some(s) = &self.session {

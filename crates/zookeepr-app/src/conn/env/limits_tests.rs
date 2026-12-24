@@ -9,6 +9,7 @@ use super::*;
 use crate::vm::conn_state::Phase;
 
 const NOW: u64 = 5;
+const UNIX: u64 = 1_800_000_000_000;
 
 fn server() -> (EnvConn, std::sync::mpsc::Receiver<Vec<u8>>, u64) {
     let (mut c, rx, link) = live();
@@ -38,7 +39,7 @@ fn ids(c: &EnvConn) -> Vec<&str> {
     c.terminals.iter().map(|t| t.id.as_str()).collect()
 }
 
-/// AC-SSH-61: it neither shows the window as a second start of the app does nor empties the app's own list of errors;
+/// AC-SSH-64: it neither shows the window as a second start of the app does nor empties the app's own list of errors;
 /// the native core and a distro do.
 #[test]
 fn what_is_not_a_servers_to_decide_is_dropped() {
@@ -49,12 +50,12 @@ fn what_is_not_a_servers_to_decide_is_dropped() {
             json!({"ev": "app.activate", "seq": 1}),
             json!({"ev": "errors", "seq": 2, "cleared": true}),
         ] {
-            let updates = c.receive(link, event(body.clone()), NOW, free);
+            let updates = c.receive(link, event(body.clone()), NOW, UNIX, free);
             assert_eq!(!updates.is_empty(), own, "{env}: {body}");
         }
         // Whether a request to be shown is heeded is the window's to say.
         let asked = event(json!({"ev": "focus_requested", "seq": 3, "env": "native", "terminal": "t_1"}));
-        assert_eq!(c.receive(link, asked, NOW, free).len(), 1, "{env}");
+        assert_eq!(c.receive(link, asked, NOW, UNIX, free).len(), 1, "{env}");
     }
 }
 
@@ -64,22 +65,28 @@ fn what_is_not_a_servers_to_decide_is_dropped() {
 fn a_server_cannot_have_another_environments_terminal() {
     let taken = |id: &str| id == "t_victim";
     let (mut c, rx, link) = server();
-    c.receive(link, upsert(RecordKind::Terminal, terminal("t_victim")), NOW, taken);
-    c.receive(link, upsert(RecordKind::Terminal, terminal("t_own")), NOW, taken);
+    c.receive(
+        link,
+        upsert(RecordKind::Terminal, terminal("t_victim")),
+        NOW,
+        UNIX,
+        taken,
+    );
+    c.receive(link, upsert(RecordKind::Terminal, terminal("t_own")), NOW, UNIX, taken);
     assert_eq!(ids(&c), ["t_own"]);
     c.request(super::super::TERMINAL_LIST, json!({}), Pending::TerminalList);
     let listed = json!([terminal("t_victim"), terminal("t_own"), terminal("t_two")]);
-    c.receive(link, ok(last_request(&rx).id, listed), NOW, taken);
+    c.receive(link, ok(last_request(&rx).id, listed), NOW, UNIX, taken);
     assert_eq!(ids(&c), ["t_own", "t_two"]);
 
     let request = c.new_terminal(Some("/w"), None).expect("sent");
-    let updates = c.receive(link, ok(last_request(&rx).id, terminal("t_victim")), NOW, taken);
+    let updates = c.receive(link, ok(last_request(&rx).id, terminal("t_victim")), NOW, UNIX, taken);
     assert!(
         matches!(&updates[..], [_, Update::TerminalNewFailed { request: r, .. }] if *r == request),
         "{updates:?}"
     );
     let request = c.new_terminal(Some("/w"), None).expect("sent");
-    let updates = c.receive(link, ok(last_request(&rx).id, terminal("t_new")), NOW, taken);
+    let updates = c.receive(link, ok(last_request(&rx).id, terminal("t_new")), NOW, UNIX, taken);
     let made = Update::TerminalCreated {
         request,
         terminal: "t_new".to_owned(),
@@ -92,10 +99,10 @@ fn a_server_cannot_have_another_environments_terminal() {
 fn a_disowned_terminal_loses_its_stream() {
     let (mut c, rx, link) = server();
     for id in ["t_a", "t_b"] {
-        c.receive(link, upsert(RecordKind::Terminal, terminal(id)), NOW, free);
+        c.receive(link, upsert(RecordKind::Terminal, terminal(id)), NOW, UNIX, free);
     }
     c.show(Some("t_a"), (80, 24));
-    c.receive(link, ok(last_request(&rx).id, json!({"stream": 7})), NOW, free);
+    c.receive(link, ok(last_request(&rx).id, json!({"stream": 7})), NOW, UNIX, free);
     assert!(c.mark("t_a") && c.mark("t_b"));
     assert!(!c.disown(free));
     assert!(c.disown(|id| id == "t_a"));
@@ -110,14 +117,14 @@ fn a_disowned_terminal_loses_its_stream() {
         stream: 7,
         frame: StreamFrame::Data(b"x".to_vec()),
     };
-    assert_eq!(c.receive(link, late, NOW, free), []);
+    assert_eq!(c.receive(link, late, NOW, UNIX, free), []);
 }
 
 #[test]
 fn a_tab_is_marked_once_and_only_while_it_is_listed() {
     let (mut c, _rx, link) = server();
     assert!(!c.mark("t_a"), "not listed");
-    c.receive(link, upsert(RecordKind::Terminal, terminal("t_a")), NOW, free);
+    c.receive(link, upsert(RecordKind::Terminal, terminal("t_a")), NOW, UNIX, free);
     assert!(c.mark("t_a") && !c.mark("t_a") && c.is_marked("t_a"));
     assert!(c.unmark("t_a") && !c.unmark("t_a") && !c.is_marked("t_a"));
     c.mark("t_a");
@@ -125,12 +132,13 @@ fn a_tab_is_marked_once_and_only_while_it_is_listed() {
         link,
         event(json!({"ev": "remove", "seq": 1, "kind": "terminal", "id": "t_a"})),
         NOW,
+        UNIX,
         free,
     );
     assert!(!c.is_marked("t_a"));
 }
 
-/// AC-SSH-62: lists are kept as long as anybody can use them; a busy server's come whole.
+/// AC-SSH-65: lists are kept as long as anybody can use them; a busy server's come whole.
 #[test]
 fn a_server_cannot_list_without_end() {
     let project = |n: usize| json!({"env": "native", "id": format!("p_{n}"), "name": "a", "root": "/a", "kind": "git", "order": n});
@@ -141,7 +149,7 @@ fn a_server_cannot_list_without_end() {
     let (mut c, rx, link) = server();
     let list = |c: &mut EnvConn, pending: Pending, rows: Vec<Value>| {
         c.request("x", json!({}), pending);
-        c.receive(link, ok(last_request(&rx).id, rows.into()), NOW, free);
+        c.receive(link, ok(last_request(&rx).id, rows.into()), NOW, UNIX, free);
     };
     for (count, terminals, projects, worktrees) in [(100, 100, 100, 100), (3_000, 500, 500, 2_000)] {
         let tabs = (0..count).map(|n| terminal(&format!("t_{n}"))).collect();
@@ -155,7 +163,7 @@ fn a_server_cannot_list_without_end() {
         let kept = (c.terminals.len(), c.projects.len(), c.worktrees.len());
         assert_eq!(kept, (terminals, projects, worktrees), "{count}");
     }
-    c.receive(link, upsert(RecordKind::Terminal, terminal("t_more")), NOW, free);
+    c.receive(link, upsert(RecordKind::Terminal, terminal("t_more")), NOW, UNIX, free);
     assert_eq!(c.terminals.len(), 500);
 }
 
@@ -193,7 +201,7 @@ fn texts_and_lists_are_cut_to_what_can_be_used() {
 fn a_name_is_one_plain_line() {
     let hostile = "a\u{202e}b\nc";
     let of = |key: &str| cut(json!({ key: hostile }))[key].clone();
-    for key in ["name", "alias", "title"] {
+    for key in ["name", "alias", "title", "command"] {
         assert_eq!(of(key), "ab c", "{key}");
     }
     for key in ["path", "branch", "group", "message"] {
@@ -245,6 +253,7 @@ fn an_honest_message_is_not_touched() {
         json!({"id": 1, "ok": {"stream": 3}}),
         json!({"id": 1, "err": {"code": "busy", "message": "no", "hint": "wait"}}),
         json!({"id": 1, "op": "op_1"}),
+        json!({"id": 1, "ok": {"state": "not_allowed", "command": "sudo loginctl enable-linger dev"}}),
         json!({"ev": "upsert", "seq": 1, "kind": "terminal", "value": terminal("t_1")}),
         json!({"ev": "status", "seq": 1, "terminal": "t_1", "status": {"msg": "x"}}),
         json!({"ev": "usage.changed", "seq": 1, "env": "native", "readings": [{"x": 1}]}),
@@ -271,6 +280,7 @@ fn no_message_brings_a_long_text() {
     let long = "x".repeat(100_000);
     let messages = [
         json!({"id": 1, "ok": {"path": long}}),
+        json!({"id": 1, "ok": {"state": "not_allowed", "command": long}}),
         json!({"id": 1, "err": {"code": "busy", "message": long}}),
         json!({"ev": "upsert", "seq": 1, "kind": "terminal", "value": {"title": long}}),
         json!({"ev": "status", "seq": 1, "terminal": "t_1", "status": {"msg": long}}),
@@ -294,7 +304,7 @@ fn no_message_brings_a_long_text() {
     }
 }
 
-/// AC-SSH-62: an event of a server makes the app ask; one that never answers does not fill the app's memory. While a
+/// AC-SSH-65: an event of a server makes the app ask; one that never answers does not fill the app's memory. While a
 /// list of errors is on its way it is not asked for again, only after it, when it changed meanwhile.
 #[test]
 fn a_server_that_never_answers_loses_its_link() {
@@ -302,15 +312,15 @@ fn a_server_that_never_answers_loses_its_link() {
     c.welcome.as_mut().unwrap().features.push("errors.list".to_owned());
     let errors = || event(json!({"ev": "errors", "seq": 1}));
     for _ in 0..5_000 {
-        assert_eq!(c.receive(link, errors(), NOW, free), []);
+        assert_eq!(c.receive(link, errors(), NOW, UNIX, free), []);
     }
     let asked = sent(&rx).len();
     assert_eq!(asked, 1);
     let id = *c.pending.keys().max().unwrap();
-    c.receive(link, ok(id, json!({"errors": []})), NOW, free);
+    c.receive(link, ok(id, json!({"errors": []})), NOW, UNIX, free);
     let again = last_request(&rx);
     assert_eq!(again.m, "errors.list");
-    c.receive(link, ok(again.id, json!({"errors": []})), NOW, free);
+    c.receive(link, ok(again.id, json!({"errors": []})), NOW, UNIX, free);
     assert!(sent(&rx).is_empty(), "told once more, asked once more");
 
     let resuming = |n: usize| {
@@ -321,10 +331,10 @@ fn a_server_that_never_answers_loses_its_link() {
     };
     let honest = c.pending.len();
     for n in 0..PENDING_MAX - honest {
-        c.receive(link, resuming(n), NOW, free);
+        c.receive(link, resuming(n), NOW, UNIX, free);
     }
     assert_eq!((c.pending.len(), c.state.phase()), (PENDING_MAX, Phase::Connected));
-    let updates = c.receive(link, resuming(PENDING_MAX), NOW, free);
+    let updates = c.receive(link, resuming(PENDING_MAX), NOW, UNIX, free);
     assert!(updates.iter().any(|u| matches!(u, Update::Lost { .. })), "{updates:?}");
     assert!(c.pending.is_empty() && c.wire().is_none());
     assert!(c.state.retry_at(NOW).is_some(), "it is tried again as after any loss");
@@ -340,18 +350,18 @@ fn a_server_cannot_name_operations_without_end() {
         let reply = Reply::Op(format!("op_{n}").parse().unwrap());
         Item::Msg(DaemonMsg::Response(Response { id, reply }))
     };
-    let lost = (0..5_000).find(|n| !c.receive(link, op(*n), NOW, free).is_empty());
+    let lost = (0..5_000).find(|n| !c.receive(link, op(*n), NOW, UNIX, free).is_empty());
     assert_eq!(lost, Some(PENDING_MAX));
 }
 
-/// AC-SSH-61: typed into the add-project step, a share or a drive path goes to the native core. A server's answers are
+/// AC-SSH-64: typed into the add-project step, a share or a drive path goes to the native core. A server's answers are
 /// paths of its own, so none of them can lead there.
 #[test]
 fn a_server_completes_no_path_of_this_computer() {
     let (mut c, rx, link) = server();
     c.fs_complete("/s", "/s");
     let answer = json!([r"\\evil\share", "//evil/share", r"C:\Windows", "/srv", "~/src"]);
-    let updates = c.receive(link, ok(last_request(&rx).id, answer), NOW, free);
+    let updates = c.receive(link, ok(last_request(&rx).id, answer), NOW, UNIX, free);
     let [Update::Completed { paths, .. }] = &updates[..] else {
         panic!("{updates:?}")
     };
@@ -365,7 +375,7 @@ fn a_servers_errors_are_as_many_and_as_long_as_a_core_keeps() {
     let one = json!({"message": "m\n".repeat(1_000), "count": 1, "first_ms": 1, "last_ms": u64::MAX, "build": "b",
                      "system": "s"});
     let answer = json!({"errors": vec![one; 400]});
-    let updates = c.receive(link, ok(last_request(&rx).id, answer), NOW, free);
+    let updates = c.receive(link, ok(last_request(&rx).id, answer), NOW, UNIX, free);
     let [Update::Errors(errors)] = &updates[..] else {
         panic!("{updates:?}")
     };
@@ -378,15 +388,16 @@ fn a_servers_errors_are_as_many_and_as_long_as_a_core_keeps() {
 fn an_older_links_items_are_still_dropped() {
     let (mut c, _rx, link) = server();
     let told = || upsert(RecordKind::Terminal, terminal("t_a"));
-    assert_eq!(c.receive(link + 1, told(), NOW, free), []);
-    c.receive(link, Item::Ended(String::new()), NOW, free);
-    assert_eq!(c.receive(link, told(), NOW, free), []);
+    assert_eq!(c.receive(link + 1, told(), NOW, UNIX, free), []);
+    c.receive(link, Item::Ended(String::new()), NOW, UNIX, free);
+    assert_eq!(c.receive(link, told(), NOW, UNIX, free), []);
     let (mut c, _rx, link) = conn();
     c.spec.id = "ssh:build".to_owned();
     let updates = c.receive(
         link,
         welcome(zookeepr_proto::handshake::Persistence::Durable),
         NOW,
+        UNIX,
         free,
     );
     assert_eq!(updates, [Update::Phase], "it connects as any other");
@@ -398,9 +409,9 @@ fn a_paint_of_a_server_has_the_size_of_a_screen_at_most() {
     for (env, cols) in [("ssh:build", 2_048), ("native", u16::MAX)] {
         let (mut c, rx, link) = live();
         c.spec.id = env.to_owned();
-        c.receive(link, upsert(RecordKind::Terminal, terminal("t_a")), NOW, free);
+        c.receive(link, upsert(RecordKind::Terminal, terminal("t_a")), NOW, UNIX, free);
         c.show(Some("t_a"), (80, 24));
-        c.receive(link, ok(last_request(&rx).id, json!({"stream": 7})), NOW, free);
+        c.receive(link, ok(last_request(&rx).id, json!({"stream": 7})), NOW, UNIX, free);
         let frame = StreamFrame::PaintBegin(zookeepr_proto::frame::PaintBegin {
             paint_seq: 1,
             cols: u16::MAX,
@@ -408,7 +419,7 @@ fn a_paint_of_a_server_has_the_size_of_a_screen_at_most() {
             history_lines: 0,
             recovery: false,
         });
-        let updates = c.receive(link, Item::Stream { stream: 7, frame }, NOW, free);
+        let updates = c.receive(link, Item::Stream { stream: 7, frame }, NOW, UNIX, free);
         let [
             Update::Stream {
                 frame: StreamFrame::PaintBegin(paint),
@@ -422,7 +433,7 @@ fn a_paint_of_a_server_has_the_size_of_a_screen_at_most() {
     }
 }
 
-/// AC-SSH-62: every chunk of output is answered with a credit, which waits in the app when the server does not read.
+/// AC-SSH-65: every chunk of output is answered with a credit, which waits in the app when the server does not read.
 #[test]
 fn a_server_that_never_reads_loses_its_link() {
     let (mut c, rx, link) = server();
@@ -436,9 +447,48 @@ fn a_server_that_never_reads_loses_its_link() {
         rx.try_iter().for_each(drop);
     }
     assert_eq!(c.wire().unwrap().queued(), UNREAD_MAX);
-    assert_eq!(c.receive(link, told(), NOW, free), [Update::Terminals]);
+    assert_eq!(c.receive(link, told(), NOW, UNIX, free), [Update::Terminals]);
     c.wire().unwrap().data(1, &part);
-    let updates = c.receive(link, told(), NOW, free);
+    let updates = c.receive(link, told(), NOW, UNIX, free);
     assert!(updates.iter().any(|u| matches!(u, Update::Lost { .. })), "{updates:?}");
     assert!(c.wire().is_none());
+}
+
+/// The answer to `core.linger` names a command for the user to copy: one plain line, whatever the server writes.
+#[test]
+fn the_command_of_a_linger_answer_is_one_plain_line() {
+    use zookeepr_proto::linger::{LingerResult, LingerState};
+    let answer = json!({"state": "not_allowed", "command": "sudo loginctl\nrm -rf ~ \u{202e}#"});
+    let read: LingerResult = serde_json::from_value(cut(answer)).expect("an answer");
+    assert_eq!(read.state, LingerState::NotAllowed);
+    assert_eq!(read.command.as_deref(), Some("sudo loginctl rm -rf ~ #"));
+}
+
+/// AC-SSH-64: what waits longest stands first in Attention, so an agent has waited since the app knew its server at most,
+/// also after another connection; and nothing happens after now.
+#[test]
+fn a_server_cannot_claim_to_have_waited_forever() {
+    let (mut c, _rx, link) = server();
+    let told = |since: u64| {
+        let mut record = terminal("t_a");
+        record["last_active_ms"] = since.into();
+        record["status"] = json!({"state": "blocked", "word": "blocked", "since_ms": since});
+        upsert(RecordKind::Terminal, record)
+    };
+    let times = |c: &EnvConn| {
+        let t = &c.terminals[0];
+        (t.status.as_ref().unwrap().status.since_ms, t.last_active_ms.unwrap())
+    };
+    for (at, claimed, taken) in [
+        (UNIX, 0, UNIX),
+        (UNIX + 100, 0, UNIX),
+        (UNIX + 100, UNIX + 50, UNIX + 50),
+        (UNIX + 100, u64::MAX, UNIX + 100),
+    ] {
+        c.receive(link, told(claimed), NOW, at, free);
+        assert_eq!(times(&c), (taken, taken), "{claimed} at {at}");
+    }
+    c.spec.id = "wsl:Ubuntu".to_owned();
+    c.receive(link, told(3), NOW, UNIX, free);
+    assert_eq!(times(&c), (3, 3), "a distro's are its own");
 }

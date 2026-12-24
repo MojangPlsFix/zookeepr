@@ -13,7 +13,7 @@ use zookeepr_proto::text::hidden;
 
 use super::{EnvConn, Item, Pending, StreamFrame, Update, Wire};
 use crate::vm::tabs::Harness;
-use crate::vm::trust;
+use crate::vm::trust::{self, Times};
 
 /// The longest text, in bytes: a path has at most 4096.
 const TEXT_MAX: usize = 4096;
@@ -37,6 +37,10 @@ const UNREAD_MAX: usize = 256 << 20;
 /// What is remembered of a server for its limits.
 #[derive(Debug, Default)]
 pub(super) struct Limits {
+    /// When this run of the app first heard from it (Unix ms).
+    first: Option<u64>,
+    /// What its times may be in the message at hand.
+    times: Option<Times>,
     /// The harness keys it brought.
     harnesses: BTreeSet<String>,
     /// Its kept errors changed while a list of them was on its way: they are read again after it.
@@ -46,16 +50,22 @@ pub(super) struct Limits {
 }
 
 impl EnvConn {
-    fn is_server(&self) -> bool {
-        trust::is_server(&self.spec.id)
-    }
-
     /// [`EnvConn::on_item`], within a server's limits. `taken` says whether another environment has a terminal of this
     /// id: the views and the pastes find a terminal by its id alone, so a server cannot have it too.
-    pub fn receive(&mut self, link_no: u64, item: Item, now: u64, taken: impl Fn(&str) -> bool) -> Vec<Update> {
-        if !self.is_server() {
+    /// `unix_ms` is the wall clock, which the server's times are held against.
+    pub fn receive(
+        &mut self,
+        link_no: u64,
+        item: Item,
+        now: u64,
+        unix_ms: u64,
+        taken: impl Fn(&str) -> bool,
+    ) -> Vec<Update> {
+        if !self.on_server() {
             return self.on_item(link_no, item, now);
         }
+        let first = *self.limits.first.get_or_insert(unix_ms);
+        self.limits.times = Some(Times { first, now: unix_ms });
         let item = match item {
             Item::Msg(msg) => Item::Msg(self.limits.tame(msg)),
             Item::Stream {
@@ -239,14 +249,19 @@ impl Limits {
                     self.cut(field, name, key);
                 }
             }
-            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+            Value::Number(number) => {
+                if let (Some(times), Some(claimed)) = (self.times, number.as_u64()) {
+                    *number = times.taken(key, claimed).into();
+                }
+            }
+            Value::Null | Value::Bool(_) => {}
         }
     }
 
     fn cut_text(&mut self, text: &mut String, key: &str, of: &str) {
         text.truncate(text.floor_char_boundary(TEXT_MAX));
         // What only names something on the screen. A group's name is also what its core finds it by.
-        let shown = matches!(key, "name" | "alias" | "title") && of != "groups";
+        let shown = matches!(key, "name" | "alias" | "title" | "command") && of != "groups";
         if shown && text.contains(|c: char| c.is_control() || hidden(c)) {
             let plain = text.chars().filter(|c| !hidden(*c));
             *text = plain.map(|c| if c.is_control() { ' ' } else { c }).collect();

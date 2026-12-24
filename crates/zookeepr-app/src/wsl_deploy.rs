@@ -259,7 +259,8 @@ impl Deploy {
     }
 }
 
-fn spawn(cmd: &mut Command) -> io::Result<Child> {
+/// Starts `cmd`: on Windows without a window and in the app's bridge job.
+pub(crate) fn spawn(cmd: &mut Command) -> io::Result<Child> {
     #[cfg(windows)]
     {
         crate::win_job::spawn(cmd)
@@ -345,7 +346,7 @@ pub fn run(mut cmd: Command, input: Option<impl Read + Send + 'static>, timeout:
 }
 
 /// The [`deploy::FORWARDED_FLAGS`] this app runs with set to `1`.
-fn allowed_flags() -> Vec<&'static str> {
+pub(crate) fn allowed_flags() -> Vec<&'static str> {
     deploy::FORWARDED_FLAGS
         .into_iter()
         .filter(|flag| std::env::var(flag).is_ok_and(|value| value == zookeepr_proto::layout::ALLOW_VALUE))

@@ -55,6 +55,7 @@ fn daemon(fs: &Arc<MemFs>, terminals: Vec<TerminalRec>) -> Arc<Shared> {
         env: crate::core::info::env_info(zookeepr_proto::layout::Platform::Linux, None, "/", None, 0),
         start_class: zookeepr_proto::mgmt::StartClass::Clean,
         safe_mode: false,
+        logout_ends: false,
         persistence: zookeepr_proto::handshake::Persistence::Durable,
         features: Vec::new(),
         warnings: Vec::new(),

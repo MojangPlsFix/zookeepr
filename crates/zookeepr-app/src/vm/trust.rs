@@ -17,32 +17,39 @@ pub fn is_server(env: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asked {
     /// The window comes to the front with its tab.
-    Raise,
-    /// Its tab shows, in the window as it is.
     Show,
     /// Its tab gets a mark: the focus would catch what the user types elsewhere.
     Mark,
 }
 
-/// When a server last raised the window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Raised(Option<u64>);
+/// How often a server shows a tab: in between, the user types in any other in peace.
+pub const SHOW_EVERY_MS: u64 = 30_000;
 
-impl Raised {
-    /// A program of an environment, a `server` or not and `selected` or not, asks to be shown at `now_ms`. A server
-    /// raises the window once in [`RATE_LIMIT_MS`] at most, so that the user can always leave it.
-    pub fn asked(&mut self, server: bool, selected: bool, now_ms: u64) -> Asked {
+/// Where the user is when a program asks to be shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The program's environment is selected.
+    pub selected: bool,
+    /// Something is open over the terminal: a question of `ssh`, a dialog, the palette, a page.
+    pub covered: bool,
+}
+
+/// When a server last showed one of its tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shows(Option<u64>);
+
+impl Shows {
+    /// A program of an environment, a `server` or not, asks to be shown at `now_ms` while the user is at `place`.
+    pub fn asked(&mut self, server: bool, place: Place, now_ms: u64) -> Asked {
         if !server {
-            return Asked::Raise;
-        }
-        if !selected {
-            return Asked::Mark;
-        }
-        if self.0.is_some_and(|at| now_ms.saturating_sub(at) < RATE_LIMIT_MS) {
             return Asked::Show;
         }
+        let lately = self.0.is_some_and(|at| now_ms.saturating_sub(at) < SHOW_EVERY_MS);
+        if !place.selected || place.covered || lately {
+            return Asked::Mark;
+        }
         self.0 = Some(now_ms);
-        Asked::Raise
+        Asked::Show
     }
 }
 
@@ -52,6 +59,26 @@ pub fn marked(status: Option<TabStatus>, asked: bool) -> Option<TabStatus> {
     match status {
         None | Some(TabStatus::Idle) if asked => Some(TabStatus::Done),
         status => status,
+    }
+}
+
+/// Between what a server's times may be, in Unix ms on this computer's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Times {
+    /// When this run of the app first heard from the server.
+    pub first: u64,
+    pub now: u64,
+}
+
+impl Times {
+    /// The time a server gave under `key` as it is taken. What waits longest stands first in Attention, so no agent has
+    /// waited since before the app knew its server; and nothing has happened after now.
+    pub fn taken(self, key: &str, claimed: u64) -> u64 {
+        match key {
+            "since_ms" | "last_active_ms" => claimed.max(self.first).min(self.now),
+            "first_ms" | "last_ms" | "checked_ms" | "checked_at_ms" | "observed_at_ms" => claimed.min(self.now),
+            _ => claimed,
+        }
     }
 }
 
@@ -107,19 +134,51 @@ mod tests {
         }
     }
 
-    /// The focus catches what the user types: a server gets it only while the user is on that server.
+    /// The focus catches what the user types: a server gets it only where the user is on that server with nothing open,
+    /// and not again while he may be typing in another of its tabs.
     #[test]
-    fn a_server_raises_the_window_only_while_it_is_selected() {
-        let mut raised = Raised::default();
-        for selected in [true, false] {
-            assert_eq!(raised.asked(false, selected, 0), Asked::Raise, "this computer's own");
-            assert_eq!(raised.asked(false, selected, 1), Asked::Raise);
+    fn a_server_shows_a_tab_only_where_the_user_is_and_not_all_the_time() {
+        let at = |selected, covered| Place { selected, covered };
+        let (here, away) = (at(true, false), at(false, false));
+        let mut shows = Shows::default();
+        for place in [here, away, at(true, true)] {
+            assert_eq!(shows.asked(false, place, 0), Asked::Show, "this computer's own");
+            assert_eq!(shows.asked(false, place, 1), Asked::Show);
         }
-        assert_eq!(raised.asked(true, false, 5), Asked::Mark);
-        assert_eq!(raised.asked(true, true, 10), Asked::Raise);
-        assert_eq!(raised.asked(true, true, 10 + RATE_LIMIT_MS - 1), Asked::Show);
-        assert_eq!(raised.asked(true, false, 10 + RATE_LIMIT_MS), Asked::Mark);
-        assert_eq!(raised.asked(true, true, 10 + RATE_LIMIT_MS), Asked::Raise);
+        assert_eq!(shows.asked(true, away, 5), Asked::Mark);
+        assert_eq!(shows.asked(true, at(true, true), 6), Asked::Mark);
+        assert_eq!(
+            shows.asked(true, here, 10),
+            Asked::Show,
+            "what was refused does not count"
+        );
+        assert_eq!(shows.asked(true, here, 10 + SHOW_EVERY_MS - 1), Asked::Mark);
+        assert_eq!(shows.asked(true, here, 10 + SHOW_EVERY_MS), Asked::Show);
+    }
+
+    #[test]
+    fn a_servers_times_are_between_its_first_word_and_now() {
+        let times = Times { first: 100, now: 200 };
+        for (key, claimed, taken) in [
+            ("since_ms", 0, 100),
+            ("since_ms", 150, 150),
+            ("since_ms", u64::MAX, 200),
+            ("last_active_ms", 99, 100),
+            ("last_active_ms", 201, 200),
+            // An error or a reading may be older than the connection.
+            ("last_ms", 7, 7),
+            ("first_ms", 201, 200),
+            ("checked_ms", 201, 200),
+            ("checked_at_ms", 201, 200),
+            ("observed_at_ms", 7, 7),
+            ("observed_at_ms", 201, 200),
+            ("resets_at_ms", 900, 900),
+            ("seq", 900, 900),
+        ] {
+            assert_eq!(times.taken(key, claimed), taken, "{key} {claimed}");
+        }
+        // A clock that was set back.
+        assert_eq!(Times { first: 100, now: 50 }.taken("since_ms", 7), 50);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 pub mod a11y;
 pub mod agents;
+pub mod ask;
 pub mod attach_plan;
 pub mod attention;
 pub mod autostart;
@@ -54,6 +55,9 @@ pub mod session_updates;
 pub mod settings;
 pub mod setup;
 pub mod skills;
+pub mod ssh_args;
+pub mod ssh_deploy;
+pub mod ssh_end;
 pub mod status;
 pub mod status_pace;
 pub mod tabs;

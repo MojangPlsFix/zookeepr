@@ -6,7 +6,7 @@ use zookeepr_proto::msg::{Activate, FocusRequested};
 use super::RootView;
 use crate::vm::rail::RailAction;
 use crate::vm::session::focus_worktree;
-use crate::vm::trust::{self, Asked};
+use crate::vm::trust::{self, Asked, Place};
 
 /// What an `app.activate` or `focus_requested` from environment `env` (index into the session's) asks to show.
 pub(super) struct Focus {
@@ -46,21 +46,33 @@ impl Focus {
 }
 
 impl RootView {
-    /// What `focus` may do ([`Raised::asked`]). A tab that is not to be shown gets its mark here.
+    /// What `focus` may do ([`Shows::asked`]), `covered` when something is open over the terminal. A tab that is not to be
+    /// shown gets its mark here.
     ///
-    /// [`Raised::asked`]: crate::vm::trust::Raised::asked
-    pub(super) fn heed(&mut self, focus: &Focus, cx: &mut Context<Self>) -> Asked {
+    /// [`Shows::asked`]: crate::vm::trust::Shows::asked
+    pub(super) fn heed(&mut self, focus: &Focus, covered: bool, cx: &mut Context<Self>) -> Asked {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else {
-            return Asked::Raise;
+            return Asked::Show;
         };
-        let selected = focus.env == s.selected;
+        let place = Place {
+            selected: focus.env == s.selected,
+            covered,
+        };
+        let seen = place.selected && !covered;
+        let active = s.active.clone();
         let Some(conn) = s.envs.get_mut(focus.env) else {
-            return Asked::Raise;
+            return Asked::Show;
         };
-        let asked = conn.raised.asked(trust::is_server(&conn.spec.id), selected, now);
-        if asked == Asked::Mark && focus.terminal.as_deref().is_some_and(|tab| conn.mark(tab)) {
+        let asked = conn.shows.asked(trust::is_server(&conn.spec.id), place, now);
+        if asked == Asked::Mark
+            && let Some(tab) = focus.terminal.as_deref()
+            // The user is looking at it.
+            && !(seen && active.as_deref() == Some(tab))
+            && conn.mark(tab)
+        {
             self.refresh_rail(cx);
+            cx.notify();
         }
         asked
     }
@@ -72,16 +84,15 @@ impl RootView {
     }
 
     pub(super) fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
-        match self.heed(&focus, cx) {
-            Asked::Raise => {
-                if let Some(s) = self.session.as_mut() {
-                    s.activations += 1;
-                }
-                window.activate_window();
-            }
-            Asked::Show => {}
-            Asked::Mark => return,
+        if self.heed(&focus, self.covered(), cx) == Asked::Mark {
+            // The strip of the selected server shows the mark.
+            self.refresh_tabs(window, cx);
+            return;
         }
+        if let Some(s) = self.session.as_mut() {
+            s.activations += 1;
+        }
+        window.activate_window();
         self.show_focus(focus, window, cx);
         self.push_views(window, cx);
     }

@@ -80,7 +80,7 @@ flowchart LR
 ```
 
 - One daemon per environment (`native`, `wsl:<distro>`, `ssh:<key>`), identical code everywhere (D6, D7). Native Linux is the left half only: app → `zookeepr core connect` → `$XDG_RUNTIME_DIR/zookeepr/core.sock` → daemon; no keepalive.
-- The app reaches **every** daemon, native included, through a `zookeepr core connect` child process speaking the framed protocol on stdio (Herdr's `hc connect` shape, `research/core-daemon.md §How Herdr does it`; `wsl.exe -d <distro> --exec …` for WSL). Endpoint resolution, autostart, lock handling, the versioned-copy launcher and `uds_windows` live **only** in `zookeepr::ipc`; the app has no socket code and never depends on the `zookeepr` crate (D14).
+- The app reaches **every** daemon, native included, through a `zookeepr core connect` child process speaking the framed protocol on stdio (Herdr's `hc connect` shape, `research/core-daemon.md §How Herdr does it`; `wsl.exe -d <distro> --exec …` for WSL, the system's `ssh` for a server, [below](#linux-servers-over-ssh)). Endpoint resolution, autostart, lock handling, the versioned-copy launcher and `uds_windows` live **only** in `zookeepr::ipc`; the app has no socket code and never depends on the `zookeepr` crate (D14).
 - The CLI talks directly to its own environment's socket (D43, D45). Inside a terminal, `PATH` starts with `<state>/terminal-bin`, whose `zookeepr` runs the serving core's build, so CLI and daemon builds match also after an upgrade (D11, D22; [Upgrades](#upgrades-and-versioned-copies-d11)).
 - Terminal children run in the environment's **PTY holder** ([PTY holder](#pty-holder)), not in `core serve`: they outlive a core restart, upgrade or crash, and end with their holder (a reboot, a holder crash, `core stop`), after which they are auto-resumed (D10, D41). Windows: per-terminal kill-on-close jobs (a hard guarantee). A packaged app's children (pwsh from the Store) start outside every job, even one that forbids breakaway; while a terminal's own program is packaged, the daemon puts them into its job within 250 ms (only a daemon that dies inside that window leaves one behind), and a tab close puts back the rest first. Linux under systemd: the transient service's cgroup is cleaned up by systemd (default `KillMode`). Linux without systemd: SIGHUP on master close plus `killpg`, which a process that ignores SIGHUP or changes session can escape; before auto-resuming an agent the daemon checks that the recorded pid/start time is gone, and otherwise marks it `Stopped{still_running}` instead of starting a duplicate.
 
@@ -276,6 +276,39 @@ Connect sequence for `wsl:<D>`, run only when the distro is already running (`ws
 
 Headless D42: the app is the only writer of `envs/*.json`, so a WSL agent created while the app is closed only triggers the post-reboot boot rule if the app saw it before shutdown. This limitation remains if the app was quit or never saw the agent; `zookeepr status` inside the distro and the reconnect snapshot show everything that did resume.
 
+### Linux servers over SSH
+
+From alpha 6 (DECISIONS "Linux servers over SSH"; proof, measurements and the remote script: `docs/spikes/f-ssh.md`; criteria: `docs/acceptance/servers.md`). A server is the environment `ssh:<key>`, an entry `[servers.<key>]` of `config.toml`. It runs the same static core as a distro, which calls itself `native`; the app puts the connection's id on everything it receives.
+
+**Connect.** One `ssh` child per server: `%SystemRoot%\System32\OpenSSH\ssh.exe` on Windows, the first `ssh` on `PATH` on Linux, 8.4 or newer. One sign-in covers all of it:
+
+1. `ssh <fixed options> [-o BatchMode=yes] -- <destination> <one-line sh start>`. The options switch off what a user's config may add and a bridge cannot bear: a terminal, a remote command, forwarded agents and ports, a shared connection. Keys, jump hosts and known hosts stay the user's.
+2. The app sends the script (`assets/ssh-connect.sh`) on stdin. It checks the installed core by SHA-256 (by `cksum` where there is no `sha256sum`) and answers a line that starts with this connection's nonce; what a login shell prints before that line is skipped, up to 64 KiB.
+3. On `missing` the app sends the binary, which is checked, tried and put into place. Where a newer version was ever installed (`core/newest`), the script runs that one instead and asks for nothing.
+4. The script becomes `zookeepr core connect` with the same stdin and stdout, and the app sends `hello`.
+
+The app sends nothing before the answer to the step before. Installing times out 45 s after the last progress, not after its start.
+
+**Questions.** `ssh` asks through `SSH_ASKPASS`, which is `zookeepr` itself; it reaches the window over an owner-only socket of a `zookeepr ssh-ask` child, since the app has no socket code (D14). Only a click connects without `BatchMode=yes`.
+
+**Why a connection ended** is one value (`vm/server.rs` `End`), and it decides what follows: `Unreachable` and `Lost` are tried again with the usual backoff (0, 1, 2, 5, 10, 30 s); a refused sign-in, an unknown or changed host key, a system without a core, a failed installation, an unusable `ssh` here and a newer core of another protocol wait for the user, because servers lock out an address that keeps failing. `ServerAliveInterval` and `ServerAliveCountMax` end a dead connection within 20 s.
+
+**One connection per app.** `hello.app` is the id of the app instance. A new `hello` with the same id first closes that app's older connection, so input and requests from before a cut are dropped with it. Another id closes nothing: two computers can use one server.
+
+**Lifetime.** A server has no keeper. A core started by a login over SSH (`SSH_CONNECTION`) outlives that login:
+
+| On the server | Core and PTY holders | Run dir | `persistence` |
+|---|---|---|---|
+| linger is on for the user | user unit, as on a desktop | `$XDG_RUNTIME_DIR/zookeepr` | `durable` |
+| no linger, or no systemd | `setsid`, in the login's session | `<state>/run` | `durable` |
+| no linger, and logind ends the user's processes at logout | as above | `<state>/run` | `degraded`, warning `logout_ends_terminals` |
+
+A login shell on a desktop keeps its present start rule. After a restart of the server nothing runs until the app connects.
+
+**Versions.** Two computers with different versions can share a server, so an app never replaces a newer core there: the same protocol connects, a newer protocol says that zookeepr on this computer needs the update.
+
+**Limits on a core.** What waits for the app from one connection is limited in bytes: beyond that its reader waits, and the core with it. Paths, focus requests, ids, names and notifications of a server are bound by the rules of `docs/security.md` "Servers over SSH".
+
 ### Upgrades and versioned copies (D11)
 
 - Daemons only run from `…/zookeepr/core/<ver>-<hash8>/` (Windows `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\{zookeepr.exe, conpty\, ghostty-vt.dll}`, Linux `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/zookeepr`, WSL per D54). The launcher in `zookeepr::ipc` copies from the install dir (tmp + rename, idempotent). This sidesteps Windows exe/DLL locks and Linux `ETXTBSY` during app updates.
@@ -362,6 +395,7 @@ Order: all shells, then agents (and shells with a hand-typed agent) most-recentl
 
 - Same OS user only (D45). Unix: socket dir 0700 + owner check, `SO_PEERCRED` uid must equal ours; reject otherwise. Windows: `%LOCALAPPDATA%\zookeepr\run\` created with an explicit owner-only DACL (do not rely on inheritance), and the socket file's own ACL is checked too; M0 tests that a second local user is denied (`research/_factcheck-stack.md`).
 - Never TCP, no token. **Trust model, stated plainly in `docs/security.md`:** access to the socket is **full terminal control**: anything running as you (including every agent in every tab) can create terminals, type into any terminal, read any screen and run commands as you. Agents are **not isolated from each other**: one agent can read or drive another's terminal. The `client` role in the handshake is lifecycle accounting, not authentication. `workspace.json` contains argv/cwd/status text; scrollback stays in memory and is never written to disk (D23).
+- **A server over SSH is trusted less than a distro**: what it sends is shown and decides nothing on this computer. The threat model, with the criterion of each rule, is `docs/security.md` "Servers over SSH".
 - Tokens never leave the daemon process or get logged (D51). zookeepr never runs commands from a repository (D34). Resume argv never comes from repo or user strings, nor from unauthenticated terminal output; the one exception is an OSC 7577 record authenticated by the terminal's own token, from an owner of this user below the terminal's first process (`argv[0]` absolute or a bare name run without shell parsing, no control characters, ≤ 64 elements, an existing reported cwd; User decisions 2026-12-20); terminal env is never persisted. OSC 52 clipboard **writes** and reads are disabled in v1 (D44).
 
 ---
@@ -1363,12 +1397,14 @@ The table above lists what is tested; `testing/E2E.md` is the plan for the tests
 | Tier | What | Build | Where it runs |
 |---|---|---|---|
 | unit + integration-fast (`fast_*`) | injected `Clock`, fakes, no process/socket/PTY/git; whole tier ≤ 60 s | default features | every PR job; the only tier mutation testing runs |
-| int | one subsystem against real dependencies: a real `zookeepr core serve` in a temp `ZOOKEEPR_HOME`, real PTYs, real git, real sockets, `core connect`, fake harnesses; INT-01 … INT-16; test ≤ 10 s | `test-hooks` | PR (`int-e2e-linux`, `int-e2e-windows`, `pr` scale); nightly (`nightly` scale, matrices) |
+| int | one subsystem against real dependencies: a real `zookeepr core serve` in a temp `ZOOKEEPR_HOME`, real PTYs, real git, real sockets, `core connect`, fake harnesses; INT-01 … INT-17; test ≤ 10 s | `test-hooks` | PR (`int-e2e-linux`, `int-e2e-windows`, `pr` scale); nightly (`nightly` scale, matrices) |
 | e2e | journeys E2E-01 … E2E-17 across `zookeepr-app` (headless, through `AppDriver`), bridges, daemons and the CLI called from managed terminals; crash, restart, upgrade, reboot simulation; ≤ 90 s per journey on PR | `test-hooks`; app also `ui-test` | PR fast tier on Linux and Windows; nightly full |
 | e2e (WSL) | E2E-20 … E2E-23 and WSL variants: real native + WSL topology | `test-hooks`; musl `linux/zookeepr` with `test-hooks` | `windows-2025` with WSL1 distros, nightly and on WSL-relevant PRs; the WSL2-only tests locally before each release (`just win-e2e-wsl2`) |
+| real server | `ssh_lifetime`: what outlives the last logout, over logins that logind manages | `test-hooks`, musl | nightly (`systemd-linux`, `ci/ssh-server.sh`); by hand against another distro |
 | manual | real harnesses, real reboots, real WSL idle timeouts as evidence, Explorer/WT/VS Code launch, IME | release build | per release (M5.X3, M5.X4) |
 
 - **Harness.** All helpers live in the test-only crate `zookeepr-testkit` (`Instance`, `TestApp`, `Mirror`, `Repo`, `Cli`, `AppDriver`, `Clock`, `Journey`, and the binaries `zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`). `just e2e-build` builds the binaries under test into `target/e2e/bin/`; a missing one fails, never skips.
+- **Servers over SSH.** `Sshd` is the system's own `sshd`, run by the test's user on localhost with a client of its own, and `Relay` a slow, narrow or cut network in front of it (`testing/E2E.md` §2.15). Neither needs a network, root or the user's `~/.ssh`.
 - **Fake harnesses.** `claude`, `codex`, `pi` and `omp` are one Rust binary, `zk-fake-harness`, driven by `.zkfake` scripts and a control channel; it replaces POSIX-sh fakes so it also runs on Windows. Real harnesses are never used in automated tests.
 - **`AppDriver`** launches the real `zookeepr-app` headless (`ui-test` + `test-hooks`, `--e2e-control stdio`) with the production `CoreTransport`. It is built in M2.X3 and depends on M0.S3 confirming that the headless window can be pumped by external IO; until then M1 journeys use the wire-level `TestApp`/`Mirror`; fallback: a hidden window (Windows) or `weston --backend=headless` (Linux) with the same control protocol.
 - **Scale and determinism.** `ZOOKEEPR_TEST_SCALE=pr|nightly` sets iteration counts; product timers run on virtual time; seeds come from `ZOOKEEPR_TEST_SEED`; nextest `retries = 0`; flaky tests are quarantined only with an issue link and the user's approval (cap 2 %), never retried.
@@ -1377,7 +1413,7 @@ The table above lists what is tested; `testing/E2E.md` is the plan for the tests
   - Existing (acceptance files): the bootstrap file `<h>/test/bootstrap.toml` with direct `core serve`; `ZOOKEEPR_TEST_FAULT=<point>` (points include `connect.eperm`, the CLI's injected `EPERM` on connect, and `proto.reject`, the forced rejection), `ZOOKEEPR_TEST_CLIENT_QUEUE_CAP`, `ZOOKEEPR_TEST_PROTO` (there is no `ZOOKEEPR_TEST_IDLE_MS`: the virtual clock below covers idle exit); wire `test.screen_dump`; the fixture HTTP transport (`<h>/test/http.json`, `http-requests.jsonl`, `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` for the shortened timeout, HOLD point `usage.after_provider` for the hold after provider completion); `ZOOKEEPR_TEST_INTEROP_LAUNCHER` (fake interop launcher), `ZOOKEEPR_TEST_REGISTRY_FILE` (registry reader), `ZOOKEEPR_TEST_SPAWN_LOG` (spawn recorder) and `ZOOKEEPR_TEST_PROC_ROOT` (`/proc` read counter).
   - Adopted for D18b (eight): `ZOOKEEPR_TEST_CLOCK=virtual` + wire `test.clock {advance_ms}` (virtual time for every daemon timer, through the `Clock` seam); `ZOOKEEPR_TEST_BOOT_ID_FILE` (boot identity, for reboot simulation); `ZOOKEEPR_TEST_BUILD=<ver+hash>` (reported build and versioned-dir name, so an "old core" needs no old binary); `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}` (holds `worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn` open); `ZOOKEEPR_TEST_CONPTY=inbox` (forces the inbox ConPTY); `ZOOKEEPR_TEST_JOB=<name>` (Windows: the daemon joins a named test job after its breakaway check, for cleanup); the app's `--e2e-control stdio`; the app's `ZOOKEEPR_TEST_ENVS=<json>` (extra pseudo environments on Linux).
   - UI test variables (only with the app's `ui-test` feature): `ZOOKEEPR_TEST_UI_BACKEND`, `ZOOKEEPR_TEST_UI_REPORT` and the app's `--fixture`.
-  - Testkit-only knobs: `ZOOKEEPR_TEST_SCALE`, `_SEED`, `_CAPS`, `_KEEP_ARTIFACTS`, `_BIN_DIR`, `_WSL_DISTRO`, `_ALLOW_WSL_SHUTDOWN` and the sentinels `ZOOKEEPR_TEST_REG_SENTINEL`, `ZOOKEEPR_TEST_CALLER_ONLY`, `ZOOKEEPR_TEST_SECRET_SENTINEL`. The testkit reads them and never passes them to the daemon unless a hook above explicitly says so.
+  - Testkit-only knobs: `ZOOKEEPR_TEST_SCALE`, `_SEED`, `_CAPS`, `_KEEP_ARTIFACTS`, `_BIN_DIR`, `_SSH_SERVER`, `_WSL_DISTRO`, `_ALLOW_WSL_SHUTDOWN` and the sentinels `ZOOKEEPR_TEST_REG_SENTINEL`, `ZOOKEEPR_TEST_CALLER_ONLY`, `ZOOKEEPR_TEST_SECRET_SENTINEL`. The testkit reads them and never passes them to the daemon unless a hook above explicitly says so.
   - Hooks are thin IO-side switches outside the mutation scope; a decision that needs one (the virtual clock) goes through the existing `Clock` seam, so unit tests mutate the same code.
 
 ### Mutation testing (D18a)
@@ -1518,6 +1554,8 @@ Ranked by impact × likelihood.
 | 5 | Detached daemon lands in the GUI's kill job, or an outer launcher job forbids breakaway | High: closing the app (or the launcher) kills every terminal | `BREAKAWAY_OK` on our bridge job, explicit breakaway, post-launch membership check, never accept the app's kill job (`breakaway_denied`); an outer kill-on-close job is accepted and reported as `persistence:"degraded"` (S5: it does not fail the spawn). S5 passed the real GUI → bridge → daemon chain from Explorer, WT and VS Code (`docs/spikes/d-wsl.md`) | M0 detach spike (done) |
 | 5a | WSL keeper launched via interop is not detached on the Windows side, or interop is missing (`WSL_INTEROP` unset) | High: headless WSL agents die with the last WSL window | daemon-owned keeper launched through `/run/WSL/1_interop`, relaunch with backoff, `persistence:"degraded"` surfaced everywhere; S5 headless test passed (every WSL window closed, 200 s past idle, same daemon and PTY) | M0 keepalive spike (done) |
 | 5b | `systemd-run` service starts against the wrong instance (env not inherited) or collides between isolated homes | High: dev/test runs touch real workspaces | allowlisted `--setenv`, instance-namespaced unit, socket-path self-check, two-home coexistence test | M0 S5 |
+| 5c | A server's core or terminals end with the last login although the core says `durable` | High: agents die when the user disconnects | start rule by linger, logind's settings and `SSH_CONNECTION`; proven over real logins, by hand on two distros and nightly on Ubuntu | `ssh_lifetime`, nightly |
+| 5d | A server that was taken over attacks this computer through the app | High: opened paths, stolen focus or sign-in | the rule and the table of `docs/security.md` "Servers over SSH"; a fake hostile core in the tests; security review before alpha 6 | Alpha 6 |
 | 6 | Daemon crash kills all terminals (no holder) | Medium-High: lost builds/dev servers | panic isolation per thread, fuzz/soak PTY→VT path, auto-resume for agents/shells, holder seam kept | M1 + M5 soak |
 | 6a | Crash loop resumes the crashing terminal forever, or resumes a normally exited one | Medium-High | synchronous marker + crash window before recovery; synchronous lifecycle writes; repeated-crash and exit-then-kill tests | M1 |
 | 6b | Mirror corruption across repaint/resize (orphaned escape suffix, old-width bytes parsed at new width) | Medium-High: garbled screens | `PAINT_BEGIN/END`, continuation tracking, size owner + `SIZE_APPLIED`, input gating; split-sequence and resize tests | M1 |

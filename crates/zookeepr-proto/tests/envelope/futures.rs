@@ -20,10 +20,15 @@ use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
 use zookeepr_proto::worktree::WorktreeRemoved;
 
 /// Enums read from the wire that need no unknown case, and why.
-const EXEMPT: [(&str, &str); 5] = [
+const EXEMPT: [(&str, &str); 7] = [
     ("Handshake", "which message this is: the protocol itself"),
     ("Reply", "which message this is: the protocol itself"),
     ("OpOutcome", "ok or err: the reply shape, the protocol itself"),
+    (
+        "FromAsk",
+        "which message this is, between the app and the `zookeepr` of its own bridge",
+    ),
+    ("ToAsk", "as `FromAsk`"),
     ("EnvId", "an id: a client names the environment it connects to"),
     ("Raw", "the private reader of `AutoBool`"),
 ];
