@@ -194,7 +194,6 @@ fn terminal_shapes() {
     assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), stopped);
     let active = TerminalInfo {
         last_active_ms: Some(1_797_172_320_000),
-        sessions: 0,
         ..busy.clone()
     };
     let value = serde_json::to_value(&active).unwrap();
@@ -202,10 +201,11 @@ fn terminal_shapes() {
     assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), active);
     let agent = TerminalInfo {
         harness: Some("claude".into()),
+        sessions: 2,
         ..busy
     };
     let value = serde_json::to_value(&agent).unwrap();
-    assert_eq!(value["harness"], "claude");
+    assert_eq!((&value["harness"], &value["sessions"]), (&json!("claude"), &json!(2)));
     assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), agent);
 }
 
