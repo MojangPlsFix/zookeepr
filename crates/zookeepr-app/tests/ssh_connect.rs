@@ -76,6 +76,7 @@ fn launch(destination: &str, bundle: PathBuf) -> Launch {
     };
     let mut launch = Launch::server(&server, false);
     let ssh = ssh_of(&mut launch);
+    ssh.options = Vec::new();
     ssh.bundle = bundle;
     ssh.root = ROOT.to_owned();
     ssh.isolated = false;
