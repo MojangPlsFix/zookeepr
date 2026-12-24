@@ -139,12 +139,13 @@ impl RootView {
         self.show_unseen_update(cx);
     }
 
-    /// Asks the question when it is due: once connected cores have told, with a window, and with nothing else open. An
+    /// Asks the question when it is due: once connected cores have told, with a window, with nothing else open and with no
+    /// session waiting for the other question, which may still wait for what it is to name. An
     /// open one is withdrawn when something else is offered by now (an environment that was answered for joined): what
     /// is offered then comes by itself.
     fn ask_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.asks_setup(cx);
-        if !asked && (self.setup_run.is_some() || self.covered()) {
+        if !asked && (self.setup_run.is_some() || self.update_first.is_some() || self.covered()) {
             return;
         }
         let question = match setup::offer(&self.setup_envs(cx), NATIVE_ID) {

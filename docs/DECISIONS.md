@@ -1651,7 +1651,8 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   answer` (agent, 2026-12-23; AC-TRAY-32). They need the user as a blocked one does, so they put the dot on the icon and
   come first in the tooltip; before, the menu called them `resuming`, which nobody has to do anything about. It is one row
   for all, since one question asks about all. A click opens the window and closes what covers the question there (a page,
-  a palette, the update card). Once answered they count as `resuming`.
+  a palette, the update card). The question about the agents' setup closes unanswered, waits while sessions wait for this
+  one, and comes back after its answer. Once answered they count as `resuming`.
 - **Idle agents are not mentioned** (agent, 2026-12-23): they are the normal state, the rail does not count them either, and with
   only idle agents there is no line. An agent that is coming back counts as `resuming`. The blocked ones, unseen errors
   included, are the rows above the line, so only the tooltip counts them: `zookeepr · 2 blocked · 3 working · 1 done`.

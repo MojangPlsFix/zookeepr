@@ -93,6 +93,8 @@ impl RootView {
             Errand::Question if !self.has_unanswered() || self.asks_update_first(cx) => {}
             Errand::Question => {
                 self.close_pages(cx);
+                // The setup's question closes unanswered: it comes back after this one's answer.
+                self.withdraw_question(window, cx);
                 self.dismiss_overlays(cx);
                 self.drop_update_card();
                 self.leave_settings(window, cx);

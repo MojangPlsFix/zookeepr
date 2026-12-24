@@ -10,12 +10,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use zookeepr_app::conn::Item;
 use zookeepr_app::conn::env::EnvSpec;
 use zookeepr_app::ui::root::{Errand, RootView, UpdateJobs};
 use zookeepr_app::vm::close::Action;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::setup::{BODY, BODY_NO_HOOKS, Offer};
 use zookeepr_app::vm::skills::Body;
+use zookeepr_proto::msg::DaemonMsg;
 use zookeepr_proto::release::{Answer, Release, Version};
 use zookeepr_proto::setup::{SetupState, SetupStatus};
 
@@ -589,4 +591,46 @@ fn ac_panel_49_a_later_environment_gets_a_bar() {
     settled(&[&fake]);
     let mut app = reopened(app, &mut native, Some(&fake));
     quiet(&mut app, &[&native, &fake]);
+}
+
+/// AC-TRAY-32: the tray's row leads to the question it names also while this one is open. It closes answered by nobody, waits
+/// while the other one does, and comes back after its answer.
+#[test]
+fn ac_tray_32_the_update_question_comes_before_the_setups() {
+    let mut native = home(&["claude"]);
+    let mut app = open(vec![native.spec()]);
+    app.connected(&mut native);
+    wait_question(&mut app);
+    let (root, window) = (app.root.clone(), app.driver.window);
+    // As the core tells that sessions of Claude Code wait, and that it still reads (or has read) a version of Codex.
+    let tell = |app: &mut App, codex: &str| {
+        let round = |harness: &str, round: u64, phase: &str| json!({"harness": harness, "round": round, "name": harness, "phase": phase, "from": "1.0", "to": "1.1", "sessions": 1});
+        let core = json!({"seq": 1_000_000, "ev": "core", "safe_mode": false, "persistence": "durable",
+            "updates": [round("claude", 1, "asking"), round("codex", 2, codex)]});
+        let event = Item::Msg(DaemonMsg::Event(serde_json::from_value(core).expect("a core event")));
+        app.driver.cx.update(|cx| root.update(cx, |r, _| r.deliver(0, event)));
+        app.driver.cx.run_until_parked();
+    };
+    let update = |app: &mut App| {
+        app.read(|r, cx| {
+            r.dialog(cx)
+                .is_some_and(|d| matches!(d.action, Action::UpdateFirst { .. }))
+        })
+    };
+    tell(&mut app, "checking");
+    assert!(asks(&mut app), "nothing takes an open question away by itself");
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            root.update(cx, |r, cx| r.run_errand(Errand::Question, window, cx))
+        })
+        .expect("window");
+    app.driver.cx.run_until_parked();
+    assert_eq!((asks(&mut app), update(&mut app)), (false, false), "it waits for Codex");
+    tell(&mut app, "asking");
+    assert_eq!((asks(&mut app), update(&mut app)), (false, true));
+    app.driver.keys("escape");
+    assert!(!update(&mut app));
+    wait_question(&mut app);
+    assert_eq!(written(&native), Vec::<PathBuf>::new());
 }
