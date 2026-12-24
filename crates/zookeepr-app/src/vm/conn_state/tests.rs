@@ -616,6 +616,13 @@ fn a_user_who_is_back_does_not_wait_for_the_slow_part() {
     assert!((0..130).all(|from| after(from) <= CAP_ATTEMPTS), "{tried:?}");
     // Four of its own, one for the user, and the next one when the first of the five is a minute old.
     assert_eq!(tried[..5], [2, 4, 9, 10, 60]);
+    let mut full = ConnState::new(true);
+    for second in 0..5 {
+        full.attempt(second * S);
+        full.ended_by(End::Lost);
+        full.lost(second * S);
+    }
+    assert!(!full.hurry(CAP_WINDOW_MS - 1) && full.hurry(CAP_WINDOW_MS));
 
     // What waits for the user's answer, and an environment on this computer, are none of it.
     let mut asks = ConnState::new(true);
