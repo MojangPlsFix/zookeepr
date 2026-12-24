@@ -344,6 +344,25 @@ fn quit_stop_reports_failures_only_after_everyone_answered() {
     assert_eq!(QuitStop::start(&[], |_| true).progress(), QuitProgress::Exit);
 }
 
+/// AC-SSH-56: a server without an answer did not stop, and the user is asked about it once.
+#[test]
+fn quit_stop_asks_once_about_a_silent_server() {
+    let envs = [
+        env("native", EnvState::Connected),
+        env("ssh:build", EnvState::Connected),
+    ];
+    let mut q = QuitStop::start(&envs, |_| true);
+    q.record("native", StopResult::Stopped);
+    assert_eq!(
+        q.record("ssh:build", StopResult::Silent),
+        QuitProgress::Failed(vec![("ssh:build".into(), None)])
+    );
+    assert!(!q.ask(), "not asked before");
+    assert!(q.ask());
+    // It answers after all.
+    assert_eq!(q.record("ssh:build", StopResult::Stopped), QuitProgress::Exit);
+}
+
 /// A `core.stop` that could not be sent has no answer to wait for: that environment did not stop.
 #[test]
 fn quit_stop_never_waits_for_a_request_that_was_not_sent() {
