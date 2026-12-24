@@ -9,7 +9,7 @@ use crate::vm::conn_state::RESTART_CORE;
 use crate::vm::harness_versions::titles;
 use crate::vm::rail::EnvState;
 use crate::vm::remove::sentence;
-use crate::vm::server::is_server;
+use crate::vm::trust::is_server;
 
 /// `copy.update_first_title`, `copy.update_first_body` and `copy.update_first_answers`.
 pub const TITLE: &str = "Update agents before they resume?";

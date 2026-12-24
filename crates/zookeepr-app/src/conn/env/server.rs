@@ -12,15 +12,10 @@ use crate::conn::Before;
 use crate::vm::conn_state::{Banner, Phase};
 use crate::vm::env_chooser::{self, Notice};
 use crate::vm::rail::EnvState;
-use crate::vm::server::{Destination, Server, is_server};
+use crate::vm::server::{Destination, Server};
 use crate::vm::server_state::{self, Linger, Link};
 
 impl EnvConn {
-    /// Whether the core runs on a server, which other computers may use too.
-    pub fn on_server(&self) -> bool {
-        is_server(&self.spec.id)
-    }
-
     /// The server this environment is.
     fn server(&self) -> Option<Server> {
         let Ok(EnvId::Ssh(key)) = self.spec.id.parse() else {

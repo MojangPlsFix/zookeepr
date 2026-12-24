@@ -9,7 +9,7 @@ use super::{RootView, Session};
 use crate::vm::close::{self, Action, QuitProgress, QuitStop, StopResult};
 use crate::vm::quit_stop::{self, Env, Stake};
 use crate::vm::rail::{EnvButton, EnvState};
-use crate::vm::server::is_server;
+use crate::vm::trust::is_server;
 
 /// How long the app waits for a server's answer to the stop.
 const SERVER_ANSWERS: Duration = Duration::from_secs(5);

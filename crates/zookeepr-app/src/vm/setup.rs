@@ -11,7 +11,7 @@ use zookeepr_proto::skill::{SkillState, SkillStatus, SkillTarget};
 
 use crate::vm::close::{Action, Alternate, Dialog};
 use crate::vm::rail::EnvState;
-use crate::vm::server::is_server;
+use crate::vm::trust::is_server;
 
 /// `copy.setup_title`, and `copy.setup_answers`.
 pub const TITLE: &str = "Set up your agents?";
