@@ -269,7 +269,7 @@ impl RootView {
         };
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(target.env.clone()), window, cx);
         match state {
-            EnvState::Stopped => {
+            EnvState::Stopped | EnvState::Away => {
                 self.ask_to_start(window, cx);
                 self.lists.jump.ask(target);
             }

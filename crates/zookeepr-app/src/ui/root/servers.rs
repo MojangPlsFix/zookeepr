@@ -109,7 +109,7 @@ impl RootView {
         match id {
             SERVER_ADD => self.session.is_some() && cx.has_global::<AppConfig>(),
             SERVER_EDIT | SERVER_REMOVE => self.selected_server(cx).is_some(),
-            SERVER_CONNECT => state() == Some(EnvState::Stopped),
+            SERVER_CONNECT => matches!(state(), Some(EnvState::Stopped | EnvState::Away)),
             SERVER_DISCONNECT => state().is_some_and(|state| state != EnvState::Stopped),
             ENV_MOVE_UP | ENV_MOVE_DOWN => self.moved_place(id == ENV_MOVE_DOWN, cx).is_some(),
             _ => false,
@@ -541,7 +541,11 @@ impl RootView {
     /// After every change of the root: a sign-in given up before its `ssh` ran ends no link that would tell the dialog.
     pub(super) fn follow_given_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let env = self.servers.adding.as_ref().and_then(|key| self.env_index(&id_of(key)));
-        let ended = |env: &usize| self.session.as_ref().is_some_and(|s| s.envs[*env].state.end().is_some());
+        let ended = |env: &usize| {
+            self.session
+                .as_ref()
+                .is_some_and(|s| s.envs[*env].state.end().is_some())
+        };
         if let Some(env) = env.filter(ended) {
             self.follow_adding(env, false, window, cx);
         }

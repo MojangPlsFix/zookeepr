@@ -526,6 +526,9 @@ pub enum StopResult {
 /// Why an environment did not stop when its `core.stop` could not be sent.
 pub const NOT_SENT: &str = "no connection to its core, so no stop was sent";
 
+/// Why a server did not stop when nothing came back for a while.
+pub const NO_ANSWER: &str = "it does not answer";
+
 /// Where a quit-and-stop stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QuitProgress {
@@ -566,6 +569,12 @@ impl QuitStop {
             *slot = Some(result);
         }
         self.progress()
+    }
+
+    /// The environments that have not answered.
+    pub fn waiting(&self) -> impl Iterator<Item = &str> {
+        let open = self.answers.iter().filter(|(_, answer)| answer.is_none());
+        open.map(|(env, _)| env.as_str())
     }
 
     pub fn progress(&self) -> QuitProgress {

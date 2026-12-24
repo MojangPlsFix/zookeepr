@@ -9,9 +9,9 @@ use gpui::{
 
 use super::batch::Drawn;
 use super::{
-    COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
-    PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar, bar_action,
-    dim, search,
+    BANNER_HEIGHT, COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT,
+    ICON_BOX, PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar,
+    bar_action, dim, search,
 };
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
@@ -24,18 +24,23 @@ use crate::ui::window::dev_mark;
 use crate::ui::{fonts, panel, panel_search, press, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
-use crate::vm::env_chooser;
 use crate::vm::palette::NEW_TAB_PLACEHOLDER;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
+use crate::vm::server_state::ServerBanner;
 use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
 
+/// Above and below the lines of a banner that wraps.
+const BANNER_PADDING_Y: f32 = 6.0;
 /// Between the line and the action of a work column without a project.
 const EMPTY_GAP: f32 = 4.0;
 
 impl RootView {
     /// The connection banner above the terminal (`term.banner:<key>`).
-    fn banner_row(&self, banner: &Banner, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn banner_row(&self, banner: &Banner, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Banner::Server(banner) = banner {
+            return self.server_banner(banner, window, cx).into_any_element();
+        }
         let actions: Vec<AnyElement> = banner
             .actions()
             .into_iter()
@@ -55,6 +60,44 @@ impl RootView {
                 .child(div().flex_1().text_color(theme::FG).child(banner.text()))
                 .children(actions),
             format!("term.banner:{}", banner.key()),
+        )
+        .into_any_element()
+    }
+
+    /// The banner of a server, whose text wraps: it has a reason and a next step.
+    fn server_banner(
+        &self,
+        banner: &ServerBanner,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let actions: Vec<AnyElement> = banner
+            .actions
+            .iter()
+            .map(|(label, act)| {
+                let act = act.clone();
+                bar_action(
+                    format!("term.banner.action:{label}"),
+                    (*label).to_owned(),
+                    cx.listener(move |this, _, window, cx| this.server_banner_act(&act, window, cx)),
+                )
+            })
+            .collect();
+        ui_id(
+            bar(window)
+                .h_auto()
+                .min_h(px(BANNER_HEIGHT))
+                .py(px(BANNER_PADDING_Y))
+                .child(banner_glyph())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(theme::FG)
+                        .child(banner.text.clone()),
+                )
+                .children(actions),
+            format!("term.banner:{}", banner.key),
         )
     }
 
@@ -303,9 +346,8 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = &s.env().spec.id;
-        let notice = s
-            .rail_state(id, cx)
-            .and_then(|state| env_chooser::notice(id, &s.env().spec.name, state));
+        let now = self.now_ms_at(s, cx);
+        let notice = s.rail_state(id, cx).and_then(|state| s.env().panel_notice(state, now));
         let body = match notice {
             Some(notice) => {
                 let root = cx.entity().downgrade();
@@ -538,7 +580,7 @@ impl RootView {
     ) -> AnyElement {
         let now = self.now_ms_at(s, cx);
         let state = &s.env().state;
-        let banner = state.banner(now, &s.env().spec.name);
+        let banner = s.env().banner(now);
         let frozen = state.frozen();
         let mut row = root
             .relative()

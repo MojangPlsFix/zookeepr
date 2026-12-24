@@ -222,6 +222,7 @@ impl RootView {
                     if dismissed {
                         self.focus_terminal(window, cx);
                     }
+                    self.hurry_servers(cx);
                 }
             }
             RailAction::AddServer => {

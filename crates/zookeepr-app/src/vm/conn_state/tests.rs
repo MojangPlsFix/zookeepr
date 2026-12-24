@@ -552,3 +552,87 @@ fn a_server_that_waits_for_the_user_is_not_tried_again() {
     c.restart();
     assert_eq!((c.end(), c.retry_at(40)), (None, Some(40)));
 }
+
+/// The waits between attempts of a server that never answers, each attempt taking a second, for `hours`.
+fn waits(c: &mut ConnState, hours: u64) -> Vec<u64> {
+    let (mut now, mut waits) = (0, Vec::new());
+    while now < hours * 3_600 * S {
+        c.attempt(now);
+        c.ended_by(End::Unreachable("Connection timed out".into()));
+        c.lost(now + S);
+        let at = c.retry_at(now + S).expect("tried again");
+        waits.push((at - now - S) / S);
+        now = at;
+    }
+    waits
+}
+
+/// AC-SSH-49: a server that stays away is tried soon, then every 30 s, and after ten minutes every five.
+#[test]
+fn a_server_that_stays_away_costs_little() {
+    let mut c = ConnState::new(true);
+    let waits = waits(&mut c, 24);
+    assert_eq!(waits[..4], [1, 2, 5, 10]);
+    let slow = waits
+        .iter()
+        .position(|&w| w == SERVER_SLOW_MS / S)
+        .expect("the slow part");
+    assert!((15..=25).contains(&slow), "{waits:?}");
+    assert!(waits[slow..].iter().all(|&w| w == SERVER_SLOW_MS / S));
+    assert!(waits.len() < 320, "{} attempts in a day", waits.len());
+    // An environment on this computer keeps its 30 s.
+    let mut native = ConnState::new(true);
+    native.lost(0);
+    assert_eq!(native.retry_at(3_600 * S), Some(3_600 * S + BACKOFF_MS[1]));
+}
+
+/// AC-SSH-49: the user comes back after a sleep or to a network: now, not when the five minutes are over.
+#[test]
+fn a_user_who_is_back_does_not_wait_for_the_slow_part() {
+    let mut c = ConnState::new(true);
+    waits(&mut c, 1);
+    let now = 3_700 * S;
+    assert!(c.hurry(now));
+    // The network may need a moment: the first waits are short again.
+    c.attempt(now);
+    c.ended_by(End::Unreachable(String::new()));
+    c.lost(now + S);
+    assert_eq!(c.retry_at(now + S), Some(now + 2 * S));
+    assert!(!c.hurry(now + S), "it is about to try anyway");
+
+    // Never more attempts than the window holds, however often the focus changes.
+    let mut tries = 0;
+    for second in 0..60 {
+        let now = 8_000 * S + second * S;
+        if c.hurry(now) {
+            c.attempt(now);
+            c.ended_by(End::Unreachable(String::new()));
+            c.lost(now);
+            tries += 1;
+        }
+    }
+    assert!((1..=5).contains(&tries), "{tries}");
+
+    // What waits for the user's answer, and an environment on this computer, are none of it.
+    let mut asks = ConnState::new(true);
+    asks.ended_by(End::SignIn);
+    asks.lost(0);
+    let mut native = ConnState::new(true);
+    native.lost(0);
+    assert!(!asks.hurry(9_000 * S) && !native.hurry(9_000 * S));
+}
+
+#[test]
+fn a_reason_stays_until_the_server_is_connected() {
+    let mut c = ConnState::new(true);
+    c.ended_by(End::Lost);
+    c.lost(0);
+    c.attempt(1);
+    assert_eq!((c.end(), c.reason()), (None, Some(&End::Lost)));
+    assert_eq!(c.banner_changes_at(2), None, "its banner changes by what happens");
+    c.welcomed(false);
+    assert_eq!(c.reason(), None);
+    c.ended_by(End::Lost);
+    c.refused(0);
+    assert_eq!(c.reason(), None);
+}

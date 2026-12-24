@@ -133,6 +133,9 @@ fn a_starting_environment_is_waited_for_but_not_for_ever() {
     for state in [EnvState::Connected, EnvState::Stopped] {
         assert_eq!(asked_at(&with(state), 100, 100), None, "{state:?}");
     }
+    // A server may never answer.
+    let server = env("ssh:build", "Build box", EnvState::Starting, &none);
+    assert_eq!(asked_at(&[server], 100, 100), None);
 }
 
 /// A core that still reads a version may ask about that harness too: one question names both.
@@ -149,6 +152,8 @@ fn a_version_that_is_read_is_waited_for() {
     assert!(checking(&two(EnvState::Connected, &reads)));
     assert!(!checking(&two(EnvState::Connected, &asks)));
     assert!(!checking(&two(EnvState::Stopped, &reads)), "nothing comes from there");
+    let server = env("ssh:build", "Build box", EnvState::Connected, &reads);
+    assert!(!checking(&[server]), "a server holds up no question");
     assert!(!told(&[one("pi", "checking", 1)]).asks());
 }
 

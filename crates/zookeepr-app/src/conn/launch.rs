@@ -110,6 +110,11 @@ impl Launch {
         matches!(self.deploy, Some(Before::Server(_)))
     }
 
+    /// Whether its `ssh` may ask the user, who started it then.
+    pub(super) fn asks(&self) -> bool {
+        matches!(&self.deploy, Some(Before::Server(ssh)) if ssh.asking)
+    }
+
     /// `<zookeepr> core connect` for the native environment.
     pub fn native(zookeepr: PathBuf) -> Launch {
         Launch {

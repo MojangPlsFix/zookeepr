@@ -68,6 +68,11 @@ fn the_question_covers_what_is_connected_and_comes_only_before_the_first_answer(
     // One that could not tell holds nothing up, the native one neither.
     let new_there = ubuntu(Connected, Known::Status(&new));
     assert_eq!(asked(&[windows(Known::Failed), new_there]), question);
+    // A server that says nothing holds nothing up either.
+    for state in [Connected, Starting, EnvState::Away] {
+        let server = env("ssh:build", "Build box", state, Known::Nothing);
+        assert_eq!(asked(&[windows(Known::Status(&new)), server]), question, "{state:?}");
+    }
     assert_eq!(asked(&[windows(Known::Failed)]), None);
 
     // Answered anywhere: no question again, a bar names what is new.

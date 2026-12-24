@@ -1,12 +1,18 @@
 //! `Quit and stop all terminals` on the root (D12; user, 2026-12-24): it asks while something runs and follows the lists
 //! while it asks, then stops every connected core and exits. What it says is decided in `vm/quit_stop.rs`.
 
+use std::time::Duration;
+
 use gpui::{Context, Window};
 
 use super::{RootView, Session};
-use crate::vm::close::{Action, QuitProgress, QuitStop, StopResult};
+use crate::vm::close::{self, Action, QuitProgress, QuitStop, StopResult};
 use crate::vm::quit_stop::{self, Env, Stake};
-use crate::vm::rail::EnvState;
+use crate::vm::rail::{EnvButton, EnvState};
+use crate::vm::server::is_server;
+
+/// How long the app waits for a server's answer to the stop.
+const SERVER_ANSWERS: Duration = Duration::from_secs(5);
 
 /// What the stop would end now.
 fn stake(s: &Session, cx: &gpui::App) -> Stake {
@@ -20,8 +26,17 @@ fn stake(s: &Session, cx: &gpui::App) -> Stake {
         })
     });
     // The rail has no entry before the first environment told anything.
-    let starting = rail.is_empty() || rail.iter().any(|env| env.state == EnvState::Starting);
-    Stake::of(connected, starting)
+    let starting = |env: &EnvButton| env.state == EnvState::Starting && !is_server(&env.id);
+    let starting = rail.is_empty() || rail.iter().any(starting);
+    let away = rail
+        .iter()
+        .filter(|env| is_server(&env.id) && env.state != EnvState::Connected);
+    let away = away.filter(|env| {
+        let conn = s.envs.iter().find(|conn| conn.spec.id == env.id);
+        conn.is_some_and(|conn| conn.terminals.iter().any(|t| t.running))
+    });
+    let away = away.map(|env| env.name.clone()).collect();
+    Stake::of(connected, starting).keeping(away)
 }
 
 impl RootView {
@@ -34,6 +49,13 @@ impl RootView {
         } else {
             self.open_dialog(quit_stop::dialog(&stake), window, cx);
         }
+    }
+
+    /// What the user calls environment `id`: a server's id is a key he never chose.
+    fn env_name(&self, id: &str) -> String {
+        let named = self.env_at(id).filter(|_| is_server(id));
+        let name = named.and_then(|at| Some(self.session.as_ref()?.envs[at].spec.name.clone()));
+        name.unwrap_or_else(|| id.to_owned())
     }
 
     /// Whether `Quit and stop all terminals` ends nothing, so that it needs no window to ask in.
@@ -67,6 +89,36 @@ impl RootView {
         let progress = quit.progress();
         s.quit = Some(quit);
         self.settle_quit(progress, cx);
+        self.time_quit(cx);
+    }
+
+    /// A server whose network went away answers no more, which its connection notices late: it holds up the stop of the
+    /// others only this long.
+    fn time_quit(&mut self, cx: &mut Context<Self>) {
+        let waits = self.session.as_ref().and_then(|s| s.quit.as_ref());
+        let waits = waits.map(|quit| {
+            quit.waiting()
+                .filter(|env| is_server(env))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        });
+        let Some(servers) = waits.filter(|servers| !servers.is_empty()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SERVER_ANSWERS).await;
+            // The app may be gone by then.
+            let _ = this.update(cx, |this, cx| {
+                for env in servers {
+                    let waits = |quit: &QuitStop| quit.waiting().any(|id| id == env);
+                    let Some(at) = this.env_at(&env) else { continue };
+                    if this.session.as_ref().and_then(|s| s.quit.as_ref()).is_some_and(waits) {
+                        this.record_stop(at, StopResult::Failed(close::NO_ANSWER.to_owned()), cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// Where a running "Quit and stop all terminals" stands; `None` when none runs.
@@ -95,7 +147,11 @@ impl RootView {
                 for (env, why) in &failed {
                     tracing::error!(shown, env, detail = why, "a core did not stop");
                 }
-                self.notice = Some(crate::vm::remove::not_stopped(&failed));
+                let named = failed
+                    .into_iter()
+                    .map(|(env, why)| (self.env_name(&env), why))
+                    .collect::<Vec<_>>();
+                self.notice = Some(crate::vm::remove::not_stopped(&named));
                 cx.notify();
             }
             QuitProgress::Waiting => {}

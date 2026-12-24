@@ -52,6 +52,7 @@ pub mod sections;
 pub mod server;
 pub mod server_dialog;
 pub mod server_remove;
+pub mod server_state;
 pub mod server_words;
 pub mod session;
 pub mod session_updates;

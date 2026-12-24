@@ -88,6 +88,9 @@ impl RootView {
                 // The focus trace `just perf-budget` reads: the unfocused-window idle rows (AC-BUD-03) hold only
                 // while the last record says `active=false`.
                 tracing::info!(target: "zookeepr::perf", active = window.is_window_active(), "window activation");
+                if window.is_window_active() {
+                    this.hurry_servers(cx);
+                }
                 this.push_views(window, cx)
             }));
             // Minimized or hidden: the working glyph stops turning (AC-PERF-02).

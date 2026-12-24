@@ -23,6 +23,12 @@ impl Server {
     }
 }
 
+/// Whether the environment id `id` is a server's. Nothing that all environments are waited for waits for one: it may be
+/// slow, or answer no more.
+pub fn is_server(id: &str) -> bool {
+    matches!(id.parse(), Ok(EnvId::Ssh(_)))
+}
+
 /// The longest [`Destination`], in bytes: a name, a host of 253 and room for `ssh://` and a port.
 pub const DESTINATION_MAX: usize = 512;
 

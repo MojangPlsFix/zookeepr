@@ -18,13 +18,13 @@ use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemov
 
 use super::refusal::{log_refusal, refused};
 use super::{
-    EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update,
-    WORKTREE_HIDE, WORKTREE_LIST,
+    EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update, WORKTREE_HIDE,
+    WORKTREE_LIST,
 };
 use crate::vm::close::StopResult;
-use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
 use crate::vm::server::End;
+use crate::vm::server_state::Linger;
 use crate::vm::status_pace::Offer;
 use crate::vm::tabs::Harness;
 use crate::vm::upgrade::{Upgrade, Welcomed};
@@ -35,24 +35,6 @@ const LINK_ENDED: &str = "the connection ended";
 const NO_STREAM: &str = "the core opened no stream";
 
 impl EnvConn {
-    /// Whether the link is subscribed and the core's first lists arrived: only then does the app get the core's
-    /// events and app-only requests (`focus_requested`), which a core drops while no subscribed app is attached.
-    /// The `welcome` (phase `Connected`) comes before both.
-    pub fn listed(&self) -> bool {
-        self.link.is_some()
-            && self.state.phase() == Phase::Connected
-            && self.upgrade.connects()
-            && !self.pending.values().any(|p| {
-                matches!(
-                    p,
-                    Pending::Subscribe
-                        | Pending::TerminalList
-                        | Pending::ProjectList
-                        | Pending::WorktreeList { project: None }
-                )
-            })
-    }
-
     /// One item from the reader thread at `now`.
     pub fn on_item(&mut self, link_no: u64, item: Item, now: u64) -> Vec<Update> {
         if link_no != self.link_no || self.link.is_none() {
@@ -130,6 +112,7 @@ impl EnvConn {
         self.held_view = None;
         self.link_build = None;
         self.installing = None;
+        self.linger = Linger::Untold;
         self.pending.clear();
         self.ops.clear();
         self.streams.clear();
@@ -219,12 +202,6 @@ impl EnvConn {
         }
     }
 
-    /// After `welcome` (or a refused silent restart): `core.settings`, `display.set`, then `events.subscribe`.
-    pub(super) fn connect_sequence(&mut self) {
-        self.send_preferences();
-        self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
-    }
-
     /// The answer `reply` to request `id`.
     fn on_reply(&mut self, id: u64, pending: Pending, reply: Reply) -> Vec<Update> {
         let value = match reply {
@@ -308,6 +285,7 @@ impl EnvConn {
                     Pending::WorktreeList { project: None } => vec![Update::Projects],
                     Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
                     Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
+                    Pending::Linger => self.lingers(Err(&err)),
                     Pending::Fire(CORE_RESTART) => self.restart_refused(&err),
                     Pending::Fire(method) => refused(method, &err),
                     _ => Vec::new(),
@@ -483,6 +461,7 @@ impl EnvConn {
                 vec![Update::Completed { prefix: typed, paths }]
             }
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
+            Pending::Linger => self.lingers(Ok(value)),
             Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
                 Ok(done) => {
                     self.upsert_worktree(done.worktree.clone());

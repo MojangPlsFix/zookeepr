@@ -8,19 +8,17 @@
 //! [`Update`]s into views.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::thread;
-use std::time::Duration;
+use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
-use zookeepr_proto::handshake::{Role, Welcome};
+use zookeepr_proto::handshake::Welcome;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_STATUS, CORE_STOP};
-use zookeepr_proto::model::{EnvId, ProjectView, StatusView, Worktree};
+use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
     APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH,
     TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
@@ -30,12 +28,13 @@ use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
-use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
+use super::{Item, Launch, Link, StreamFrame, Wire};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::server_state::Linger;
 use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
 use crate::vm::upgrade::Upgrade;
@@ -71,10 +70,12 @@ mod harnesses;
 mod incoming;
 mod kept;
 mod lenient;
+mod link;
 mod projects;
 mod records;
 mod refusal;
 mod restart;
+mod server;
 mod settings;
 mod setup;
 mod statuses;
@@ -168,6 +169,8 @@ enum Pending {
     },
     /// `core.status`, read for the harnesses on PATH (the new-tab chooser).
     CoreStatus,
+    /// `core.linger`.
+    Linger,
     /// `core.resume_all`: its terminals come back as they are listed again.
     ResumeAll,
     /// `agent.versions` or `agent.update`, answered as [`Update::Versions`].
@@ -363,6 +366,7 @@ pub struct EnvConn {
     link_build: Option<String>,
     /// How much of the program was sent to a server that had none, in percent; `None` while nothing is sent.
     pub installing: Option<u8>,
+    linger: Linger,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
@@ -411,6 +415,7 @@ impl EnvConn {
             held_view: None,
             link_build: None,
             installing: None,
+            linger: Linger::Untold,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
             closing: Vec::new(),
@@ -458,11 +463,6 @@ impl EnvConn {
     /// Where the current link's core stands against this app's build.
     pub fn upgrade(&self) -> Upgrade {
         self.upgrade
-    }
-
-    /// Whether the core runs on a server, which other computers may use too.
-    fn on_server(&self) -> bool {
-        matches!(self.spec.id.parse(), Ok(EnvId::Ssh(_)))
     }
 
     /// The core's pid, while connected.
@@ -519,72 +519,6 @@ impl EnvConn {
     /// The wire of the current link.
     pub fn wire(&self) -> Option<&Wire> {
         self.link.as_ref().map(|l| &l.wire)
-    }
-
-    /// Spawns the bridge (one attempt at `now`) and says `hello`. A spawn failure is a lost link; the caller
-    /// schedules the next attempt with [`ConnState::retry_at`].
-    pub fn connect(&mut self, inbox: &Inbox, now: u64) -> Result<(), String> {
-        let Some(launch) = self.spec.launch.clone() else {
-            return Err(format!("{} is not deployed", self.spec.id));
-        };
-        self.link_no += 1;
-        self.answered = false;
-        self.link_build = None;
-        self.state.attempt(now);
-        match Link::spawn(&launch, inbox, self.index, self.link_no) {
-            Ok(link) => {
-                link.wire.hello(Role::App);
-                self.link = Some(link);
-                if !launch.times_itself() {
-                    self.watch(inbox, now);
-                }
-                Ok(())
-            }
-            Err(err) => {
-                self.state.lost(now);
-                Err(format!("cannot start {}: {err}", launch.program.display()))
-            }
-        }
-    }
-
-    /// Queues [`Item::NoWelcome`] for the current link at the attempt's connect deadline, unless the attempt is
-    /// answered or over first (then the thread ends at once). A thread rather than a UI timer: a cancelled timer
-    /// still wakes the idle app once it elapses (AC-BUD idle wakeups).
-    fn watch(&mut self, inbox: &Inbox, now: u64) {
-        let Some(at) = self.state.welcome_deadline() else {
-            return;
-        };
-        let (tx, rx) = mpsc::channel::<()>();
-        let wait = Duration::from_millis(at.saturating_sub(now));
-        let item = Incoming {
-            env: self.index,
-            link: self.link_no,
-            item: Item::NoWelcome,
-        };
-        let inbox = inbox.clone();
-        let spawned = thread::Builder::new()
-            .name(format!("zk-conn-d{}", self.index))
-            .stack_size(THREAD_STACK)
-            .spawn(move || {
-                if rx.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
-                    inbox.push(item);
-                }
-            });
-        match spawned {
-            Ok(_) => self.watchdog = Some(tx),
-            Err(err) => tracing::error!(%err, "a connection has no deadline"),
-        }
-    }
-
-    /// Uses an already running link (tests drive the wire directly).
-    pub fn adopt(&mut self, wire: Wire, now: u64) -> u64 {
-        self.link_no += 1;
-        self.answered = false;
-        self.link_build = None;
-        self.state.attempt(now);
-        wire.hello(Role::App);
-        self.link = Some(Link::adopted(wire));
-        self.link_no
     }
 
     /// Sends a request on the current link once its `hello` was answered and its core takes it (only the
@@ -819,6 +753,8 @@ pub(crate) fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
     }
 }
 
+#[cfg(test)]
+mod link_tests;
 #[cfg(test)]
 mod request_tests;
 #[cfg(test)]

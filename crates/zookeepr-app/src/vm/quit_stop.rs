@@ -39,6 +39,11 @@ const RETURN_NONE: Forms = [
 /// `copy.confirm_quit_stop_rest`.
 const REST: &str = "Everything else running in a terminal is lost.";
 const REST_ALL: &str = "Everything running in a terminal is lost.";
+/// `copy.confirm_quit_stop_away`: servers that are not connected.
+const AWAY: Forms = [
+    "{name} is not connected: what runs there goes on.",
+    "{name} are not connected: what runs there goes on.",
+];
 /// `copy.confirm_quit_stop_unknown` and `copy.confirm_quit_stop_nothing`.
 const UNKNOWN: &str = "Every terminal in every environment stops and its program ends.";
 const NOTHING: &str = "No terminal is running.";
@@ -53,7 +58,7 @@ pub struct Env<'a> {
 }
 
 /// What the stop ends.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stake {
     agents: usize,
     /// Of `agents`: those that work.
@@ -65,6 +70,8 @@ pub struct Stake {
     unknown: bool,
     /// An environment is still being connected: what runs there is not known, and not stopped.
     starting: bool,
+    /// The names of the servers that are not connected and where something ran when they were.
+    away: Vec<String>,
 }
 
 impl Stake {
@@ -93,9 +100,15 @@ impl Stake {
         stake
     }
 
+    /// What runs on the servers `away` goes on.
+    pub fn keeping(mut self, away: Vec<String>) -> Stake {
+        self.away = away;
+        self
+    }
+
     /// Whether the stop ends nothing, so that there is nothing to ask.
     pub fn is_nothing(&self) -> bool {
-        *self == Stake::default()
+        self.agents + self.others == 0 && !self.unknown && !self.starting
     }
 
     fn body(&self) -> String {
@@ -135,6 +148,15 @@ impl Stake {
     }
 }
 
+fn away(names: &[String]) -> Option<String> {
+    let (last, rest) = names.split_last()?;
+    let all = match rest {
+        [] => last.clone(),
+        rest => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(AWAY[usize::from(!rest.is_empty())].replace("{name}", &all))
+}
+
 fn form(forms: Forms, n: usize) -> String {
     forms[usize::from(n != 1)].replace("{n}", &n.to_string())
 }
@@ -143,7 +165,10 @@ fn form(forms: Forms, n: usize) -> String {
 pub fn dialog(stake: &Stake) -> Dialog {
     Dialog {
         title: TITLE.to_owned(),
-        body: stake.body(),
+        body: match away(&stake.away) {
+            Some(away) => format!("{} {away}", stake.body()),
+            None => stake.body(),
+        },
         confirm: STOP.to_owned(),
         action: Action::QuitAndStop,
         alternate: Some(Box::new(Alternate {
@@ -319,6 +344,19 @@ mod tests {
         assert_eq!(dialog.subject(), Subject::App);
     }
 
+    /// AC-SSH-56: a server that is not connected neither asks a question nor holds one up; the question names it when
+    /// there is one.
+    #[test]
+    fn a_server_that_is_away_is_named_and_not_counted() {
+        let away = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+        assert!(Stake::of([], false).keeping(away(&["Build box"])).is_nothing());
+        let tabs = [shell()];
+        let said = |names| dialog(&Stake::of([env(&tabs, true)], false).keeping(away(names))).body;
+        assert!(said(&["Build box"]).ends_with("lost. Build box is not connected: what runs there goes on."));
+        assert!(said(&["a", "b", "c"]).ends_with(" a, b and c are not connected: what runs there goes on."));
+        assert!(said(&[]).ends_with("lost."));
+    }
+
     #[test]
     fn copy_matches_the_spec() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
@@ -343,6 +381,7 @@ mod tests {
             ("return_some", RETURN_SOME),
             ("return_none", RETURN_NONE),
             ("rest", [REST, REST_ALL]),
+            ("away", AWAY),
         ] {
             let theirs: Vec<&str> = copy[&format!("confirm_quit_stop_{key}")]
                 .as_array()
