@@ -11,8 +11,8 @@
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, img, px,
+    IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
 };
 
 use crate::icons::Icon;
@@ -21,6 +21,7 @@ use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icon_picker, icons,
+    scrollbar::scrollbar,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
@@ -46,6 +47,8 @@ const BUTTONS_MARGIN_TOP: f32 = 24.0;
 const BUTTONS_GAP: f32 = 8.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const BUTTON_PADDING_X: f32 = 12.0;
+/// The rows of the body before those of [`icon_picker::rows`]: the name, its error and the info line.
+const FIRST_ROW: usize = 3;
 /// `metrics.icon_box`, `limits.custom_icon_px`.
 pub const ICON_BOX: f32 = 14.0;
 const CUSTOM_ICON: f32 = 16.0;
@@ -101,6 +104,8 @@ pub struct EditModal {
     pub(crate) drag: Option<Drag>,
     /// Where the SV square and hue strip were painted.
     picker_bounds: icon_picker::PickerBounds,
+    /// What is between the title and the buttons, in a window too low for all of it.
+    scroll: ScrollHandle,
     /// The open and close slides.
     slides: OverlaySlide,
 }
@@ -143,6 +148,7 @@ impl EditModal {
             focus: cx.focus_handle(),
             drag: None,
             picker_bounds: icon_picker::PickerBounds::default(),
+            scroll: ScrollHandle::new(),
             slides: OverlaySlide::default(),
         }
     }
@@ -196,7 +202,10 @@ impl EditModal {
     /// Applies an outcome: focus follows the stop; the host closes, sends or chooses.
     pub(crate) fn after(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         match outcome {
-            Outcome::Stay => self.sync_focus(window, cx),
+            Outcome::Stay => {
+                self.sync_focus(window, cx);
+                self.reveal_focus();
+            }
             Outcome::Close => cx.emit(ModalEvent::Closed),
             Outcome::Save(request) => cx.emit(ModalEvent::Save(request)),
             Outcome::ChooseImage => cx.emit(ModalEvent::ChooseImage),
@@ -225,6 +234,18 @@ impl EditModal {
         if !target.is_focused(window) {
             window.focus(&target, cx);
         }
+    }
+
+    /// Scrolls the row that has the focus into view.
+    fn reveal_focus(&self) {
+        let row = match self.edit.focus() {
+            Stop::Name => 0,
+            Stop::Icons | Stop::Glyphs => FIRST_ROW + icon_picker::ICONS_ROW,
+            Stop::Colors => FIRST_ROW + icon_picker::COLOURS_ROW,
+            Stop::Hex => FIRST_ROW + icon_picker::PICKER_ROW,
+            Stop::Cancel | Stop::Primary => return,
+        };
+        self.scroll.scroll_to_item(row);
     }
 
     /// The hex field shows the model's text when they differ (the picker opened, a drag).
@@ -423,6 +444,7 @@ impl Render for EditModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = ui_id(
             div()
+                .flex_none()
                 .mb(px(TITLE_MARGIN_BOTTOM))
                 .font(ui_font(600))
                 .text_size(px(TITLE_SIZE))
@@ -432,11 +454,24 @@ impl Render for EditModal {
             "modal.title",
         );
         let pickers = if self.edit.styled() {
-            Some(icon_picker::rows(self, window, cx))
+            icon_picker::rows(self, window, cx)
         } else {
-            None
+            Vec::new()
         };
+        // Out to the edges, so that the scrollbar stands beside the rows.
+        let body = div()
+            .id("modal.body")
+            .mx(px(-PADDING))
+            .px(px(PADDING))
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(self.name_field(window, cx))
+            .child(div().children(self.error_line()))
+            .child(div().children(self.info_line()))
+            .children(pickers);
         let buttons = div()
+            .flex_none()
             .mt(px(BUTTONS_MARGIN_TOP))
             .flex()
             .justify_end()
@@ -451,6 +486,10 @@ impl Render for EditModal {
             .track_focus(&self.focus)
             .flex_none()
             .w(px(WIDTH))
+            .max_w(window.viewport_size().width - px(2.0 * PADDING))
+            .max_h(window.viewport_size().height - px(2.0 * PADDING))
+            .flex()
+            .flex_col()
             .p(px(PADDING))
             .bg(theme::BG)
             .rounded(px(theme::RADIUS_MAX))
@@ -466,10 +505,8 @@ impl Render for EditModal {
                 }),
             )
             .child(title)
-            .child(self.name_field(window, cx))
-            .children(self.error_line())
-            .children(self.info_line())
-            .children(pickers)
+            .child(body)
+            .child(scrollbar("modal.scrollbar", &self.scroll))
             .child(buttons)
             .hairline_frame(theme::LINE_STRONG, window);
         let modal = self.slides.place(modal, cx);
@@ -484,8 +521,8 @@ impl Render for EditModal {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.after(Outcome::Close, window, cx)),
             );
-        // `TOP` from the top while the window has room; in a short window that gap gives way first, so the buttons
-        // stay inside the window, `PADDING` clear of its bottom edge.
+        // `TOP` from the top while the window has room; in a short window that gap gives way first and then the rows
+        // scroll, so the buttons stay inside the window, `PADDING` clear of its edges.
         div()
             .absolute()
             .inset_0()
@@ -498,7 +535,7 @@ impl Render for EditModal {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(div().h(px(TOP)))
+                    .child(div().h(px(TOP)).min_h(px(PADDING)))
                     .child(ui_id(modal, "modal")),
             )
     }

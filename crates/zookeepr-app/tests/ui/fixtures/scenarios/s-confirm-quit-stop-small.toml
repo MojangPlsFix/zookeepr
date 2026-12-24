@@ -1,0 +1,16 @@
+# docs/ui/FIXTURES.md `s-confirm-quit-stop-small`: `s-confirm-quit-stop-all` in the smallest window the app allows.
+id = "s-confirm-quit-stop-small"
+available = "M5"
+base = "base-c3"
+scene = "app-root"
+size = [349.0, 360.0]
+scales = [1.0]
+
+[[step]]
+action = "palette.open"
+
+[[step]]
+type = "Quit and stop"
+
+[[step]]
+keys = "enter"

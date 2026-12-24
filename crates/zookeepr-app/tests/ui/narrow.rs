@@ -22,7 +22,11 @@ fn open(width: f32) -> Driver {
 
 /// The window is resized to `width` × [`HEIGHT`], as the OS reports a resize.
 fn resize(d: &mut Driver, width: f32) {
-    d.cx.update_window(d.window, |_, window, _| window.resize(size(px(width), px(HEIGHT))))
+    resize_to(d, (width, HEIGHT));
+}
+
+fn resize_to(d: &mut Driver, (width, height): (f32, f32)) {
+    d.cx.update_window(d.window, |_, window, _| window.resize(size(px(width), px(height))))
         .expect("window open");
     let scale =
         d.cx.update_window(d.window, |_, window, _| window.scale_factor())
@@ -243,6 +247,143 @@ fn ac_tabs_27_c_window_minimum_size() {
             let spec = &crate::harness::Spec::get().raw["metrics"]["window"];
             assert_eq!(f32::from(min.width), spec["min_width"].as_integer().unwrap() as f32);
             assert_eq!(f32::from(min.height), spec["min_height"].as_integer().unwrap() as f32);
+        },
+    );
+}
+
+/// The smallest window the app allows, at 100 % and 200 %, and one that is only narrow.
+fn small_windows() -> [((f32, f32), f32); 3] {
+    let min = zookeepr_app::ui::titlebar::min_size();
+    let (width, height) = (f32::from(min.width), f32::from(min.height));
+    [((width, height), 1.0), ((width, height), 2.0), ((width, 800.0), 1.0)]
+}
+
+/// The overlay `overlay` of `scene` lies whole in the small windows, and all it shows in a large one inside it.
+fn assert_fits(scene: &str, overlay: &str) {
+    let mut d = Scenario::new(scene).open();
+    let whole = d.layout();
+    for (size, scale) in small_windows() {
+        resize_to(&mut d, size);
+        rescale(&mut d, scale);
+        let shot = d.layout();
+        let at = format!("{scene} at {size:?} ×{scale}");
+        shot.assert_inside(overlay, "window.root");
+        let outer = shot.bounds_of(overlay);
+        for id in whole.ids_matching(overlay) {
+            let id = &id.id;
+            if id == overlay || id.ends_with(".scrim") {
+                continue;
+            }
+            if !shot.has_id(id) {
+                // Rows of the Edit modal may be scrolled out of a low window; no button ever is.
+                let row = overlay == "modal" && size.1 < 800.0 && !id.contains(".btn:");
+                assert!(row, "{at}: {id} is gone");
+                continue;
+            }
+            let inner = shot.bounds_of(id);
+            assert!(
+                inner.x >= outer.x - 0.5 && inner.right() <= outer.right() + 0.5,
+                "{at}: {id} {inner:?} in {outer:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ac_modal_41_dialogs_fit_the_narrowest_window() {
+    case(
+        "ac_modal_41_dialogs_fit_the_narrowest_window",
+        Some("AC-MODAL-41"),
+        "s-confirm-quit-stop-all",
+        "layout",
+        || {
+            for scene in ["s-confirm-quit-stop-all", "s-confirm-remove-worktree", "f3-confirm"] {
+                assert_fits(scene, "dialog");
+            }
+        },
+    );
+}
+
+#[test]
+fn ac_modal_41_the_usage_popover_fits_the_narrowest_window() {
+    case(
+        "ac_modal_41_the_usage_popover_fits_the_narrowest_window",
+        Some("AC-MODAL-41"),
+        "c3-usage",
+        "layout",
+        || assert_fits("c3-usage", "usage.popover"),
+    );
+}
+
+#[test]
+fn ac_modal_41_the_edit_modal_fits_the_narrowest_window() {
+    case(
+        "ac_modal_41_the_edit_modal_fits_the_narrowest_window",
+        Some("AC-MODAL-41"),
+        "c3-edit-custom-color",
+        "layout",
+        || {
+            for scene in ["c3-edit-custom-icon", "c3-edit-custom-color"] {
+                assert_fits(scene, "modal");
+            }
+        },
+    );
+}
+
+/// In the lowest window the rows of the Edit modal scroll between the title and the buttons, and the row with the focus is
+/// in view.
+#[test]
+fn ac_modal_41_the_edit_modal_scrolls_to_the_focus() {
+    case(
+        "ac_modal_41_the_edit_modal_scrolls_to_the_focus",
+        Some("AC-MODAL-41"),
+        "c3-edit-custom-color",
+        "layout, interact",
+        || {
+            let min = zookeepr_app::ui::titlebar::min_size();
+            let min = (f32::from(min.width), f32::from(min.height));
+            let mut d = Scenario::new("c3-edit-project").open();
+            resize_to(&mut d, min);
+            let within = |d: &mut Driver, id: &str| {
+                let shot = d.layout();
+                for button in ["modal.btn:cancel", "modal.btn:primary"] {
+                    shot.assert_inside(button, "modal");
+                }
+                shot.assert_inside("modal", "window.root");
+                if !shot.has_id(id) {
+                    return false;
+                }
+                let (row, title, buttons) = (
+                    shot.bounds_of(id),
+                    shot.bounds_of("modal.title"),
+                    shot.bounds_of("modal.btn:primary"),
+                );
+                row.y >= title.bottom() - 0.5 && row.bottom() <= buttons.y + 0.5
+            };
+            assert!(within(&mut d, "modal.name") && !within(&mut d, "modal.colors"));
+            d.keys("tab tab");
+            assert!(within(&mut d, "modal.colors"), "the swatches have the focus");
+            d.keys("shift-tab");
+            assert!(within(&mut d, "modal.icons"));
+            d.keys("shift-tab");
+            assert!(within(&mut d, "modal.name"));
+            // The picker opens under the swatches, with the focus in its field.
+            d.keys("tab tab");
+            d.click("modal.color:custom");
+            assert!(within(&mut d, "modal.picker.hex"));
+        },
+    );
+}
+
+#[test]
+fn ac_modal_41_golden_s_confirm_quit_stop_small() {
+    case(
+        "ac_modal_41_golden_s_confirm_quit_stop_small",
+        Some("AC-MODAL-41"),
+        "s-confirm-quit-stop-small",
+        "golden",
+        || {
+            Scenario::new("s-confirm-quit-stop-small").open().capture().golden();
         },
     );
 }

@@ -1,1 +1,1 @@
-New: The Agents page updates an agent that has open sessions: they end once all are idle and come back in the same tabs.
+New: The Agents page updates agents with open sessions: they end once idle and come back in the same tabs, a never used one empty.

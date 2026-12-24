@@ -263,7 +263,7 @@ cell_height_fixture = 20    # round(17 × 1.2 = 20.4); 3 extra px, 2 above and 1
 # R12 popovers and menus; the usage popover (D51).
 padding = 12                # R12; c3:114
 section_gap = 12            # R12; c3:114 gap 12px
-usage_width = 320           # c3:114
+usage_width = 320           # c3:114; less in a window too narrow for it (agent, 2026-12-24; AC-MODAL-41)
 header_height = 24          # c3:115
 account_height = 16         # user 2026-12-22: the account line under the popover head
 bar_height = 4              # user 2026-12-22: each window's bar, under its line
@@ -276,7 +276,7 @@ anchor = "bottom-aligned to trigger, right of rail"   # c3:500-504
 
 [metrics.modal]
 # Edit modal (R6, D31) and the custom pickers.
-width = 420                 # R6 "≈ 420 px"; c3:129
+width = 420                 # R6 "≈ 420 px"; c3:129; less in a window too narrow for it and `padding` on both sides (agent, 2026-12-24; AC-MODAL-41)
 padding = 16                # c3:129
 top = 160                   # c3:129 (horizontally centred: left = (window.width - width) / 2 = 430)
 title_size = 15             # R0, R13; c3:130
@@ -320,14 +320,14 @@ bar_height = 12             # c3:158
 
 [metrics.dialog]
 # Destructive confirmation (R13).
-width = 420                 # R13; f3:87
+width = 420                 # R13; f3:87; less in a window too narrow for it and `edge` on both sides (agent, 2026-12-24; AC-MODAL-41)
 padding = 16                # f3:87
 top = 248                   # f3:87 (horizontally centred, left 430); less where it would not fit
 edge = 16                   # agent, 2026-12-23: kept free above and below it in a low window; what then does not fit of the text scrolls (AC-MODAL-39)
 body_margin_top = 8         # f3:89
 body_line_height = 20       # f3:89
 buttons_margin_top = 24     # f3:90
-buttons_gap = 8             # f3:90
+buttons_gap = 8             # f3:90; also between the lines when the buttons take two (agent, 2026-12-24)
 button_height = 28          # f3:91
 option_margin_top = 12      # PROPOSED (user 2026-12-15 checkbox): the "Also delete branch" row under the sentence
 option_box = 14             # PROPOSED: checkbox square (metrics.icon_box), 1 px line_strong border, codicon check in fg_strong when checked
@@ -880,6 +880,8 @@ skills_sessions_end_shell = "Anything else in the tab ends too."  # after it, wh
 skills_sessions_end_busy = "Waits while {agents} is busy."  # after it, when an agent works or asks
 skills_waits_for = "Starts once {agents} is done. Waits 10 minutes at most."  # while it waits (AC-PANEL-57)
 skills_sessions_stuck = "{agents} has no session to come back to. Send it a message or close it, then update."  # agent, 2026-12-23: the tabs that stand in the way, and no other (AC-PANEL-55)
+skills_runs_in_restart = "Runs in {agents}. Click “Restart core” above the terminal, then update here with {it} open."  # agent, 2026-12-24: instead, under an older core that cannot tell what comes back, while its restart is offered ({it}: it or them; AC-PANEL-55)
+skills_runs_in = "Runs in {agents}. Quit {it} there to update."  # the same without that offer
 skills_sessions_updating = "Its sessions come back when this ends. The updater is stopped after 10 minutes."  # beside `Updating…` with ended sessions (AC-PANEL-57)
 skills_start_env = "Start {distro} to set up its agents"  # stopped environment on the Agents page (AC-PANEL-38)
 skills_title = "Agents"                    # user 2026-12-22: page heading (M3.U12, D47)

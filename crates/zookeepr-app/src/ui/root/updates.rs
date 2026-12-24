@@ -378,7 +378,6 @@ impl RootView {
                 self.focus_terminal(window, cx);
             }
         }
-        self.open_waiting(window, cx);
     }
 
     /// The window is gone, and the card with it.

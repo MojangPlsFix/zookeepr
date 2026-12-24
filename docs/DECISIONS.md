@@ -1872,6 +1872,21 @@ he wanted `Quit`, confirmed, and his agents did not come back: the dialog only s
   does while the only one is still being connected. Beside connected ones, one that is not connected yet is not counted, since
   it is not stopped either.
 
+## Questions and dialogs are always found (agent, 2026-12-24)
+
+- **One place opens what waits.** The question about updates and the one about the setup wait while something covers the
+  window. The root now looks at that after each change of its own and opens them when nothing covers it any more. The
+  single ways to close something do not know of it; the usage popover and the Edit modal had been forgotten.
+- **"Quit and stop all terminals" in the tray raises an open window** like every other row that shows something: its question
+  opened unseen in a minimized one.
+- **Dialogs and the Edit modal fit the smallest window** (349 × 360): they were 420 px wide in any window, which cut their
+  buttons off. They keep their width where there is room; buttons that do not fit take a second line in the same order.
+  The Edit modal is also higher than such a window, so its rows scroll between the title and the buttons. The usage popover and
+  the update card (320 px beside the rail) become narrower as well.
+- **The Agents page under an older core** (alpha 3 and 4 do not tell which sessions come back) says where the harness runs and
+  names "Restart core", which the bar above the terminal offers; without that offer it says to quit the agent, as alpha 4
+  did. It had claimed that no agent had a session.
+
 ## An agent tab comes back with the conversation it showed last (user, 2026-12-24)
 
 (The user approved it after the last review before alpha 5; the details are the agent's. Amends D41 and "Harness session hooks,

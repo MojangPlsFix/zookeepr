@@ -9,6 +9,7 @@ use zookeepr_proto::update::{
 };
 
 use super::{EnvConn, Pending, Update};
+use crate::vm::harness_versions::OlderCore;
 
 /// A request about the harnesses' versions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +30,9 @@ impl EnvConn {
         if !self.updates_harnesses() || !self.admits() {
             return false;
         }
+        self.versions.older = (!self.has_feature(AGENT_SESSION_UPDATE)).then(|| OlderCore {
+            restart: self.upgrade.banner().is_some(),
+        });
         !self.versions.ask(&self.terminals)
             || self.request(AGENT_VERSIONS, json!({}), Pending::Harness(HarnessCall::Versions))
     }
@@ -130,7 +134,7 @@ fn read<T: DeserializeOwned>(answer: Result<Value, String>) -> Result<T, String>
 
 #[cfg(test)]
 mod tests {
-    use zookeepr_proto::error::{ErrorBody, ErrorCode};
+    use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
     use zookeepr_proto::msg::{
         ClientMsg, DaemonMsg, EventBody, OpDone, OpOutcome, Reply, Request, Response, decode_client_msg,
     };
@@ -221,6 +225,28 @@ mod tests {
         c.on_item(link, reply(asked[0].id, refused), 2);
         let asked: Vec<String> = requests(&rx).into_iter().map(|req| req.m).collect();
         assert_eq!(asked, ["agent.versions"]);
+    }
+
+    /// The Agents page tells a core that cannot bring sessions back apart, and whether the banner offers its restart.
+    #[test]
+    fn the_versions_know_an_older_core() {
+        let (mut c, _rx, _link) = live();
+        c.welcome.as_mut().unwrap().features.push(AGENT_UPDATE.to_owned());
+        assert!(c.read_versions());
+        assert_eq!(c.versions.older, Some(OlderCore { restart: false }));
+        c.upgrade = Upgrade::Pending(Busy {
+            live_terminals: 1,
+            pending: 0,
+        });
+        c.read_versions();
+        assert_eq!(c.versions.older, Some(OlderCore { restart: true }));
+        c.welcome
+            .as_mut()
+            .unwrap()
+            .features
+            .push(AGENT_SESSION_UPDATE.to_owned());
+        c.read_versions();
+        assert_eq!(c.versions.older, None);
     }
 
     /// The core's rounds come with `core`, in its event and the first snapshot; once one is over the versions are read

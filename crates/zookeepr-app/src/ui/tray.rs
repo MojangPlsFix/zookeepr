@@ -338,12 +338,8 @@ impl TrayApp {
                     self.root.update(cx, |root, cx| root.detach_window(cx));
                     self.release_gpu(cx);
                 }
-                // Done with the window it needs: by `OpenWindow` once it exists, else in the open one.
-                Effect::ConfirmQuitStop => {
-                    if !effects.contains(&Effect::OpenWindow) && !effects.contains(&Effect::RaiseWindow) {
-                        self.in_window(cx, |root, window, cx| root.confirm_quit_and_stop(window, cx));
-                    }
-                }
+                // Done with the window it comes with.
+                Effect::ConfirmQuitStop => {}
                 Effect::Exit => {
                     self.icon = None;
                     cx.quit();

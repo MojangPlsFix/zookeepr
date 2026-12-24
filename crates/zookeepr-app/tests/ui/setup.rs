@@ -13,6 +13,7 @@ use serde_json::json;
 use zookeepr_app::conn::Item;
 use zookeepr_app::conn::env::EnvSpec;
 use zookeepr_app::ui::root::{Errand, RootView, UpdateJobs};
+use zookeepr_app::ui::settings::SettingsEvent;
 use zookeepr_app::vm::close::Action;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::setup::{BODY, BODY_NO_HOOKS, Offer};
@@ -459,6 +460,28 @@ fn ac_panel_48_the_question_never_covers_an_overlay_and_waits_for_a_window() {
     assert!(!asks(&mut app));
     app.driver.keys("escape");
     wait_question(&mut app);
+    drop(app);
+    // It waits for the Edit modal as well, which here outlives the settings page under it.
+    native.cli(&["core", "stop"], &[]);
+    crate::conn::add_work_project(&native.env());
+    native.cli(&["core", "stop"], &[]);
+    let mut app = open(vec![native.spec()]);
+    run(&mut app, "settings.open");
+    app.connected(&mut native);
+    wait_due(&mut app);
+    app.wait("the project", |app| app.read(crate::conn::has_worktree));
+    run(&mut app, "worktree.rename");
+    app.driver.cx.update(|cx| {
+        let page = app.root.read(cx).settings().cloned().expect("the page");
+        page.update(cx, |_, cx| cx.emit(SettingsEvent::Close));
+    });
+    app.driver.cx.run_until_parked();
+    assert!(app.read(|r, _| r.edit_modal().is_some() && r.settings().is_none()));
+    app.driver.capture();
+    assert!(!asks(&mut app));
+    app.driver.keys("escape");
+    assert!(app.read(|r, _| r.edit_modal().is_none()));
+    assert!(asks(&mut app), "at once, not with what the core tells next");
     drop(app);
     // The settings page is no overlay, and the question waits for it all the same. The core is stopped first: one that
     // runs could answer, and the question open, before the page does.
