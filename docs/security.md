@@ -55,7 +55,7 @@ On Windows the core refuses to run elevated (as Administrator). A core run that 
 
 | What | Linux (and inside WSL) | Windows |
 |---|---|---|
-| Socket `core.sock` | `$ZOOKEEPR_SOCKET`, else `$XDG_RUNTIME_DIR/zookeepr/` if that folder is yours with mode `0700` and not under `/mnt/wslg` (WSLg shares it between distros), else `~/.local/state/zookeepr/run/` (checked the same way) | `%LOCALAPPDATA%\zookeepr\run\` |
+| Socket `core.sock` | `$ZOOKEEPR_SOCKET`, else `$XDG_RUNTIME_DIR/zookeepr/` if that folder is yours with mode `0700` and not under `/mnt/wslg` (WSLg shares it between distros), else `~/.local/state/zookeepr/run/` (checked the same way). In an SSH login the order of the last two is the other way round, because `$XDG_RUNTIME_DIR` is deleted at logout; not with linger, nor where the home is on a network drive. A core that runs stays where it is | `%LOCALAPPDATA%\zookeepr\run\` |
 | State: `workspace.json`, `core.json`, `usage.json`, `agent-versions.json`, `setup.json`, `ui.json`, `errors.json`, `app-errors.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Settings `config.toml` | `$XDG_CONFIG_HOME/zookeepr/` (`~/.config/zookeepr/`) | `%APPDATA%\zookeepr\` |
 | Core programs `core/<version>-<hash>/` | `$XDG_DATA_HOME/zookeepr/` (`~/.local/share/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
@@ -103,7 +103,7 @@ A program in a terminal cannot read or write your clipboard: OSC 52 clipboard wr
 
 ## Network
 
-Besides the usage requests above, the app and core make two kinds of network connections of their own. There is no telemetry.
+Besides the usage requests above, the app and core make three kinds of network connections of their own. There is no telemetry.
 
 **The check for a newer zookeepr.** At its start and then every 24 hours the app asks `api.github.com` for zookeepr's public release list, with `User-Agent: zookeepr/<version>` and nothing else: no account, no id, nothing about your machine or projects. GitHub sees your IP address, as with any visit. `[app] check_updates = false` in `config.toml` turns it off. An instance with its own `ZOOKEEPR_HOME` never asks, unless `ZOOKEEPR_UPDATE_URL` names a server.
 
@@ -113,7 +113,7 @@ Besides the usage requests above, the app and core make two kinds of network con
 - The connection is HTTPS, checked against your system's certificates.
 - `ZOOKEEPR_UPDATE_URL` makes the app look at, download and install from another server, plain HTTP included. Any program running as you could set it, and could as well replace zookeepr's files itself; do not set it for normal use.
 
-**The version check of your installed agents.** While an app shows an environment, or when you run `zookeepr agent update`, its core asks each installed agent's publisher (`downloads.claude.ai`, `releases.openai.com`, `pi.dev` or `registry.npmjs.org`) for the newest version, at most once a day (after a failed request again after an hour at the earliest). The request is a plain `GET` of a public address with `User-Agent: zookeepr/<version>`: no account, token or installed version. Which address is asked depends only on how the agent was installed (npm or not) and its release channel. `[agents] check_updates = false` in `config.toml` turns it off. There is no telemetry and no check for zookeepr's own updates.
+**The version check of your installed agents.** While an app shows an environment, or when you run `zookeepr agent update`, its core asks each installed agent's publisher (`downloads.claude.ai`, `releases.openai.com`, `pi.dev` or `registry.npmjs.org`) for the newest version, at most once a day (after a failed request again after an hour at the earliest). The request is a plain `GET` of a public address with `User-Agent: zookeepr/<version>`: no account, token or installed version. Which address is asked depends only on how the agent was installed (npm or not) and its release channel. `[agents] check_updates = false` in `config.toml` turns it off.
 
 `zookeepr agent update <agent>` runs that agent's own updater (`claude update`, `codex update`, `omp update`, `pi update`) as you, with your login environment; what it downloads and installs is the agent's maker's business. zookeepr never replaces an agent's files itself, never uses `sudo`, and shows the command instead for an install that belongs to root or a package manager. Any program running as you can start such an update, as it could run the updater itself. After a restart zookeepr offers to run it before your sessions come back, and with `[agents] update_before_resume = "always"` it runs it then without asking; `"never"` turns that off. The last lines of a failed updater are shown with tokens, passwords and address credentials removed; the removal goes by names and known forms, so look before you share them.
 
