@@ -1360,10 +1360,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 591 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 592 |
 | … exercised by at least one E2E journey (§7.2) | 242 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
-| … in neither, assigned below (§7.3) | 281 |
+| … in neither, assigned below (§7.3) | 282 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1425,7 +1425,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 | INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32, AC-WTREE-33 |
 | INT-13 WSL logic on Linux | AC-WSL-02, AC-WSL-03, AC-WSL-05, AC-WSL-06, AC-WSL-27, AC-WSL-28, AC-WSL-29, AC-WSL-30, AC-WSL-34, AC-WSL-35, AC-WSL-42, AC-WSL-46 |
 | INT-17 Servers over SSH | AC-SSH-01, AC-SSH-02, AC-SSH-03, AC-SSH-05, AC-SSH-06, AC-SSH-07, AC-SSH-08, AC-SSH-09, AC-SSH-10, AC-SSH-11, AC-SSH-62, AC-SSH-63, AC-SSH-12, AC-SSH-13, AC-SSH-14, AC-SSH-15, AC-SSH-16, AC-SSH-17, AC-SSH-18, AC-SSH-21, AC-SSH-22, AC-SSH-23, AC-SSH-26, AC-SSH-27, AC-SSH-28, AC-SSH-31, AC-SSH-32, AC-SSH-43, AC-SSH-46, AC-SSH-47, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-55, AC-SSH-58 |
-| INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
+| INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-SEC-19, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
 | INT-15 App-side integration | AC-PKG-16, AC-PKG-17, AC-PKG-18, AC-PROJ-32 |
 | INT-16 Windows platform | AC-ENV-09, AC-PKG-27, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |
 | † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-PKG-28, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-BUILD-27, AC-BUILD-28, AC-BUILD-29, AC-BUILD-30, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11, AC-PKG-29 |
