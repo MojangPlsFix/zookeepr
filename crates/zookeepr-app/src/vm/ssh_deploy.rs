@@ -159,10 +159,10 @@ impl Listener {
             .and_then(|line| line.trim_end_matches('\r').strip_prefix(&self.mark))
             .map(answer);
         if answer.is_none() {
-            self.skipped += self.line.len();
+            self.skipped += self.line.len() + 1;
             let room = NOISE_KEPT.saturating_sub(self.printed.len());
+            self.line.push(byte);
             self.printed.extend(self.line.iter().take(room));
-            self.printed.push(b'\n');
         }
         self.line.clear();
         answer
@@ -362,14 +362,16 @@ mod tests {
         answers(&mut listener, b"This service allows sftp connections only.\n");
         answers(&mut listener, b"bye");
         assert_eq!(listener.printed(), "This service allows sftp connections only.\nbye");
-        answers(&mut listener, &vec![b'x'; NOISE_MAX - 45]);
+        answers(&mut listener, &vec![b'x'; NOISE_MAX - 46]);
         assert!(!listener.flooded());
         answers(&mut listener, b"x");
         assert!(listener.flooded());
-        assert!(listener.printed().len() < 2 * NOISE_KEPT + 100);
+        assert!(listener.printed().len() <= 2 * NOISE_KEPT);
         let mut lines = Listener::new("n1");
-        answers(&mut lines, &b"0123456789\n".repeat(NOISE_MAX / 10 + 1));
-        assert!(lines.flooded() && lines.printed().len() < 2 * NOISE_KEPT);
+        answers(&mut lines, &vec![b'\n'; NOISE_MAX]);
+        assert!(!lines.flooded());
+        answers(&mut lines, b"\n");
+        assert!(lines.flooded() && lines.printed().len() == NOISE_KEPT);
     }
 
     #[test]
