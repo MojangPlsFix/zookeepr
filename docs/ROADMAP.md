@@ -671,7 +671,7 @@ criteria and mockup with it.
 
 Both moved here on 2026-12-23 (user):
 
-- [x] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
+- [x] **Ctrl+click opens a link.** The pointer over an address underlines it, Ctrl+click opens it in the browser: OSC 8 links and
   plain URLs, also across wrapped rows, `http` and `https` only. An OSC 8 link whose text is not its address tells the address first.
 - [x] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
   (libghostty-vt's search), opened with `Ctrl+Shift+F`.
