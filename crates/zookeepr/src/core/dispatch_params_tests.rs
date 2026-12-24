@@ -307,6 +307,23 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         }
     );
     assert_eq!(
+        h.request(
+            7,
+            "terminal.put_part",
+            json!({"id":"t_9f2c1a00","total":2,"name":"a b.png","data":"aGk=","last":true})
+        ),
+        Action::Terminal {
+            id: 7,
+            op: TermOp::PutPart(zookeepr_proto::terminal::TerminalPutPart {
+                id: id.clone(),
+                total: Some(2),
+                name: Some("a b.png".to_owned()),
+                data: "aGk=".to_owned(),
+                last: true,
+            }),
+        }
+    );
+    assert_eq!(
         h.request(3, "terminal.read", json!({"id":"t_9f2c1a00","lines":5})),
         Action::Terminal {
             id: 3,

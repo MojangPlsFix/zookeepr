@@ -10,6 +10,7 @@ use zookeepr_proto::agent::{Agent, AgentList, AgentSpawned, AgentWait};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Hello, Refused, Welcome};
+use zookeepr_proto::linger::LingerResult;
 use zookeepr_proto::mgmt::CoreStatus;
 use zookeepr_proto::model::{ProjectView, TerminalRec};
 use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, TerminalInfo, decode_daemon_msg};
@@ -185,6 +186,7 @@ fn table() -> Vec<Message> {
             ],
         ),
         message::<SetupAnswer>(json!({"answer":"not_now"}), &[("Answer", "/answer")]),
+        message::<LingerResult>(json!({"state":"kept"}), &[("LingerState", "/state")]),
         message::<Reading>(
             json!({"provider":"claude","env":"native","windows":[{"kind":"weekly","used_pct":1.0,"window_min":1}],
                 "status":"error","failure":"network","source":"codex_http","observed_at_ms":1,"checked_at_ms":2}),

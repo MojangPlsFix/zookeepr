@@ -2032,6 +2032,21 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   `LogLevel=INFO` is set, since the reason of a failure is read from what `ssh` says. Where `sha256sum` is missing, POSIX
   `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
   out for an older one. `ZOOKEEPR_SSH_CONFIG=<file>` makes `ssh` use that config instead of the user's, for tests and trials.
+- **Files and links of a server** (agent, 2026-12-24, slice G):
+  - Pasted or dropped files and a pasted picture are sent to the server over its connection, and their paths there are pasted
+    as for a file dropped there. All of them or none: one that cannot go stops the paste, and the notice names it.
+  - Limits: 32 files, 8 MiB each, 64 MiB together, and 64 MiB of files for one terminal (the core's limit since 2026-12-18).
+    Folders are refused; they and larger files may follow.
+  - They go in parts (`terminal.put_part {id, total?, name?, data, last?}`), one at a time and one paste after the other per
+    server. A part starts at 4 KiB and grows to 512 KiB, or as far as it keeps the connection for 200 ms, because a key typed
+    meanwhile waits behind it. This computer's core and WSL keep `terminal.put_file` in one piece.
+  - The files of an upload become the terminal's with the last part, `0600` in a `0700` dir. The core drops an unfinished one
+    with its connection, its terminal or a refusal, so a cut leaves nothing. It is not resumed; the user pastes again.
+  - Names keep the core's `[A-Za-z0-9._-]`, so `a b.png` arrives as `a_b.png`: safe in every shell and locale there.
+  - When the tab is not shown any more once the files are there, the notice says their paths instead of typing into it.
+  - A link to the server itself (`localhost`, `127.*`, `0.0.0.0`, `[::1]`, `[::]`) and a `file://` address, in a server's terminal
+    only, say in the tooltip and on a click that they are there, not on this PC. Nothing is opened or forwarded.
+  - "Open in Explorer" and `Choose image…` are not listed for a server, rather than listed and refused.
 - **Signing in as root is allowed**, and said once: agents there can change everything on that server.
 - **How it is tested** (agent, slice H). The system's own `sshd` runs as the tests' user on localhost, one `sshd -i` for each
   connection, with a client that never reads or writes the user's `~/.ssh`; a relay in front of it cuts, delays and narrows. Without

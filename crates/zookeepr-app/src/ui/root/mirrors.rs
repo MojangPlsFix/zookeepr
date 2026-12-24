@@ -100,6 +100,11 @@ impl Mirrors {
         }
     }
 
+    /// The paste target of tab `id`.
+    pub fn target(&self, id: &str) -> Option<PasteTarget> {
+        self.2.borrow().get(id).cloned()
+    }
+
     pub fn drop_ids(&mut self, ids: &[String]) {
         for id in ids {
             self.0.remove(id);

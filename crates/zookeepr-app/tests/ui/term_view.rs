@@ -38,6 +38,7 @@ mod links;
 mod memory;
 mod output;
 mod paste;
+mod server_links;
 
 /// Output waiting for the mirror, shared with the test.
 #[derive(Clone, Default)]

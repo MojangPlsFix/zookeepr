@@ -25,6 +25,8 @@
 
 use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll, time::Instant};
 
+use std::path::PathBuf;
+
 use gpui::{
     App, Context, ElementInputHandler, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
@@ -81,8 +83,12 @@ pub enum TerminalEvent {
     /// A clipboard image to put on the terminal's machine; the host pastes the path it gets back with
     /// [`TerminalView::paste_image_path`].
     PasteImage(ClipImage),
-    /// A paste refused for a reason to show (a dropped file another distro holds).
-    PasteNotice(String),
+    /// Copied or dropped files of this computer for a terminal on a server; the host sends them and pastes their paths
+    /// there with [`TerminalView::paste_sent_files`].
+    SendFiles(Vec<PathBuf>),
+    /// What was asked for and does not happen, to show with its reason: a dropped file another distro holds, a link to the
+    /// server the terminal is on.
+    Refused(String),
     /// A click with Ctrl on this `http` or `https` address: the host opens it in the browser.
     OpenLink(String),
     /// `Ctrl+wheel`: this many terminal zoom steps (positive zooms in); the host owns the level.
