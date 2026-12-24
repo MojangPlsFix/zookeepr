@@ -200,7 +200,8 @@ mod tests {
     fn a_session_whose_leader_runs_ends_whole() {
         let mut command = Command::new("/bin/sh");
         command
-            .args(["-c", "env -i sleep 60 & echo; wait"])
+            // The leader does not end by itself when what it waits for is ended before it.
+            .args(["-c", "env -i sleep 60 & echo; wait; exec sleep 60"])
             .stdout(std::process::Stdio::piped());
         let (mut child, tree) = sys_spawn_tree(&mut command).unwrap();
         let process = crate::pty::sys_pid_start(child.id()).unwrap();
