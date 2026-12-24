@@ -42,7 +42,46 @@ fn unreachable() -> End {
     End::Unreachable("connect to host build port 22: Connection timed out".into())
 }
 
-/// AC-SSH-48: every reason shows its text and its button over the terminal, once, and the rail tells what the app does.
+/// A state's name, what ended the connection, a part of the text, the first button and the rail's state.
+type Told = (&'static str, End, &'static str, &'static str, EnvState);
+
+/// Every one of `ends` shows its text and its button over the terminal, once, and the rail tells what the app does.
+fn each_is_told(ends: Vec<Told>) {
+    for (name, end, says, button, state) in ends {
+        let mut app = App::start(SERVER);
+        app.d.click("rail.env:ssh:build");
+        assert_eq!(
+            (app.banner(), app.state()),
+            (None, EnvState::Starting),
+            "the panel tells the first attempt"
+        );
+        app.deliver(1, Item::Installing(40));
+        app.picture("installing");
+        app.fail(1, end);
+        let (_, text, actions) = app.banner().expect("a banner");
+        assert!(text.contains(says), "{text}");
+        assert_eq!(
+            (actions.first().map(String::as_str), app.state()),
+            (Some(button), state)
+        );
+        app.picture(name);
+        // The button is there once.
+        assert!(!app.d.capture().has_id("panel.notice.action:stopped"));
+        if button == "Show details" {
+            app.d.click("term.banner.action:Show details");
+            assert!(app.read(|root, _| root.ask_view().is_some()));
+            app.picture("changed-details");
+        } else if button != "Remove server" {
+            app.d.click(&format!("term.banner.action:{button}"));
+            assert_eq!(app.attempts.borrow().len(), 1, "a click may ask");
+        } else {
+            app.d.click("term.banner.action:Remove server");
+            assert!(app.d.capture().has_id("dialog.btn:action"));
+        }
+    }
+}
+
+/// AC-SSH-48: what a click or time may mend.
 #[test]
 fn every_state_of_a_server_is_told() {
     case(
@@ -51,7 +90,7 @@ fn every_state_of_a_server_is_told() {
         "s-server-state",
         "interact",
         || {
-            for (name, end, says, button, state) in [
+            each_is_told(vec![
                 (
                     "sign-in",
                     End::SignIn,
@@ -80,6 +119,21 @@ fn every_state_of_a_server_is_told() {
                     "Try now",
                     EnvState::Away,
                 ),
+            ]);
+        },
+    );
+}
+
+/// AC-SSH-48: what needs something else first.
+#[test]
+fn a_server_that_no_click_mends_is_told() {
+    case(
+        "a_server_that_no_click_mends_is_told",
+        None,
+        "s-server-state",
+        "interact",
+        || {
+            each_is_told(vec![
                 (
                     "unsupported",
                     End::Unsupported("Linux riscv64".into()),
@@ -98,38 +152,7 @@ fn every_state_of_a_server_is_told() {
                     EnvState::Stopped,
                 ),
                 ("newer", End::NewerCore, "Build box", "Try again", EnvState::Stopped),
-            ] {
-                let mut app = App::start(SERVER);
-                app.d.click("rail.env:ssh:build");
-                assert_eq!(
-                    (app.banner(), app.state()),
-                    (None, EnvState::Starting),
-                    "the panel tells the first attempt"
-                );
-                app.deliver(1, Item::Installing(40));
-                app.picture("installing");
-                app.fail(1, end);
-                let (_, text, actions) = app.banner().expect("a banner");
-                assert!(text.contains(says), "{text}");
-                assert_eq!(
-                    (actions.first().map(String::as_str), app.state()),
-                    (Some(button), state)
-                );
-                app.picture(name);
-                // The button is there once.
-                assert!(!app.d.capture().has_id("panel.notice.action:stopped"));
-                if button == "Show details" {
-                    app.d.click("term.banner.action:Show details");
-                    assert!(app.read(|root, _| root.ask_view().is_some()));
-                    app.picture("changed-details");
-                } else if button != "Remove server" {
-                    app.d.click(&format!("term.banner.action:{button}"));
-                    assert_eq!(app.attempts.borrow().len(), 1, "a click may ask");
-                } else {
-                    app.d.click("term.banner.action:Remove server");
-                    assert!(app.d.capture().has_id("dialog.btn:action"));
-                }
-            }
+            ]);
         },
     );
 }
@@ -276,8 +299,8 @@ fn an_app_that_stays_after_a_stop_connects_again() {
         "s-server-state",
         "interact",
         || {
+            let mut app = silent_servers();
             for close in ["cancel", "escape"] {
-                let mut app = silent_servers();
                 stop_all(&mut app);
                 app.fail(1, End::Lost);
                 assert!(!tries(&mut app, "ssh:build"));
@@ -293,6 +316,8 @@ fn an_app_that_stays_after_a_stop_connects_again() {
                 app.fail(2, End::Lost);
                 app.d.advance(Duration::from_secs(1));
                 assert!(tries(&mut app, "ssh:web"), "{close}");
+                app.welcome(1, 1000);
+                app.welcome(2, 1000);
             }
         },
     );
