@@ -216,6 +216,16 @@ fn a_removed_entry_leaves_its_neighbours_and_is_not_hidden_any_more() {
         gone(three, "a").unwrap(),
         "x = 1\n\n[servers.b]\ndestination = \"b\"\n\n[log]\n"
     );
+    let parted = "x = 1\n[servers.a]\ndestination = \"a\"\n\n[log]\n";
+    assert_eq!(gone(parted, "a").unwrap(), "x = 1\n\n[log]\n");
+    let hidden = "[environments]\nhidden = [\"ssh:a\", \"ssh:b\"]\n[servers.a]\ndestination = \"a\"\n\
+                  [servers.b]\ndestination = \"b\"\n";
+    let both = |_: &Listed| {
+        Ok(["a", "b"]
+            .map(|key| Step::Remove(ServerKey::new(key).unwrap()))
+            .to_vec())
+    };
+    assert_eq!(after(hidden, both), "[environments]\nhidden = []\n");
     let top = "[servers.a]\ndestination = \"a\"\n\n[log]\n";
     assert_eq!(gone(top, "a").unwrap(), "[log]\n");
     let written = "[servers]\na = { destination = \"a\" }\nb.destination = \"b\"\n";

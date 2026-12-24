@@ -177,9 +177,7 @@ impl ServerDialog {
 
     /// The new server is being connected: `text` says how far it is.
     pub fn progress(&mut self, text: String) {
-        if !self.connecting() {
-            self.focus = Stop::Cancel;
-        }
+        self.focus = Stop::Cancel;
         self.error = None;
         self.stage = Stage::Connecting(text);
     }
@@ -288,9 +286,9 @@ impl ServerDialog {
         match key {
             DialogKey::Next => self.focus = stops[(at + 1) % stops.len()],
             DialogKey::Prev => self.focus = stops[(at + stops.len() - 1) % stops.len()],
-            DialogKey::Left if self.focus == Stop::Primary => self.set_focus(Stop::Cancel),
-            DialogKey::Right if self.focus == Stop::Cancel => self.set_focus(Stop::Primary),
-            DialogKey::Left | DialogKey::Right => {}
+            // In a field these are the field's.
+            DialogKey::Left => self.set_focus(Stop::Cancel),
+            DialogKey::Right => self.set_focus(Stop::Primary),
             DialogKey::Down if offered > 0 => {
                 self.cursor = Some(self.cursor.map_or(0, |at| (at + 1).min(offered - 1)));
             }

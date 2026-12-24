@@ -161,6 +161,14 @@ fn the_texts_are_the_specs() {
         settings::REMOVE,
     ];
     assert_eq!(copy("settings_servers"), list(&row));
+    let server = Server {
+        key: ServerKey::new("build").unwrap(),
+        destination: Destination::new("build").unwrap(),
+        name: None,
+    };
+    let named = |key: &str| copy(key).as_str().unwrap().replace("{name}", "build");
+    assert_eq!(server_remove::removing(&server), named("server_removing"));
+    assert_eq!(server_remove::removed(&server), named("server_removed"));
     assert_eq!(copy("confirm_title_remove_server"), server_remove::TITLE.into());
     assert_eq!(copy("confirm_action_remove_server"), server_remove::REMOVE.into());
     assert_eq!(copy("confirm_option_uninstall"), server_remove::OPTION.into());

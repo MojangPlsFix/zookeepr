@@ -45,6 +45,12 @@ fn servers_have_their_rows_below_the_one_that_adds_them() {
             "server.add:servers.e"
         ]
     );
+    let all = page.sections.iter().flat_map(|s| &s.rows);
+    assert_eq!(
+        all.filter(|row| row.id.starts_with("server.add:")).count(),
+        5,
+        "each in one place"
+    );
     assert!(ids.contains(&"environments.hidden:ssh:gone"));
     assert!(!ids.contains(&"environments.hidden:ssh:d"), "it has its own row");
 
