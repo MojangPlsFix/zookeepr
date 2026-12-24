@@ -24,6 +24,8 @@ pub(super) struct Start {
     pub(super) harness: Option<String>,
     /// The agent its record holds (a resumed shell's).
     pub(super) typed: Option<TypedAgent>,
+    /// A resumed shell runs again, inside it, what it ran before; false when it starts alone after all.
+    pub(super) inside: bool,
 }
 
 /// The shell a terminal starts: its launch (shell integration applied), its environment before shell integration
@@ -64,12 +66,13 @@ pub(super) fn start(
         *shell.env = wrapped.env;
         Some(*harness)
     });
+    let inside = relaunched.is_some();
     let harness = match (agent, relaunched) {
         (Some(TermKind::Agent { harness, .. }), _) => Some(harness.clone()),
         (_, Some(Some(resumed))) => Some(resumed.key().to_owned()),
         _ => None,
     };
-    Start { harness, typed }
+    Start { harness, typed, inside }
 }
 
 /// Writes terminal `id`'s launch file for `argv` in `cwd` and wraps its shell around the helper; `None` (logged)
