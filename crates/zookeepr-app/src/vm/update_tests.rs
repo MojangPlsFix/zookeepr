@@ -341,6 +341,9 @@ fn the_row_says_when_it_asked_and_what_came_out() {
         row(&updates),
         offers("0.1.0-alpha.4 is available. The update failed, nothing was changed: no space left. Last checked: [9].")
     );
+    // Withdrawn after that: nothing is left to say about it.
+    updates.listed_now(found(None));
+    assert_eq!(row(&updates), says("zookeepr is up to date. Last checked: [0]."));
 }
 
 /// Windows installs after the app quit: what failed there is told by the version that starts again.
