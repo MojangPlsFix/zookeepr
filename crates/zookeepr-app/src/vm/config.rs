@@ -21,6 +21,7 @@ mod edit;
 pub mod keys;
 mod load;
 mod notice;
+pub mod servers;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
 pub use edit::{Edit, EditError, Key, change};
@@ -376,6 +377,8 @@ pub struct Config {
     pub shell: Shell,
     pub shell_integration: ShellIntegration,
     pub environments: Environments,
+    /// The Linux servers over SSH, by their keys ([`Config::servers`]).
+    pub servers: BTreeMap<String, servers::Entry>,
     pub resume: Resume,
     pub agents: Agents,
     pub notify: Notify,
@@ -394,6 +397,7 @@ pub enum Section {
     Shell,
     ShellIntegration,
     Environments,
+    Servers,
     Resume,
     Agents,
     Notify,
@@ -405,12 +409,13 @@ pub enum Section {
 
 impl Section {
     /// Every section in file order.
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 13] = [
         Section::App,
         Section::Terminal,
         Section::Shell,
         Section::ShellIntegration,
         Section::Environments,
+        Section::Servers,
         Section::Resume,
         Section::Agents,
         Section::Notify,
@@ -428,6 +433,7 @@ impl Section {
             Section::Shell => "shell",
             Section::ShellIntegration => "shell_integration",
             Section::Environments => "environments",
+            Section::Servers => "servers",
             Section::Resume => "resume",
             Section::Agents => "agents",
             Section::Notify => "notify",
@@ -541,6 +547,7 @@ impl Config {
                 Section::Shell => self.shell != new.shell,
                 Section::ShellIntegration => self.shell_integration != new.shell_integration,
                 Section::Environments => self.environments != new.environments,
+                Section::Servers => self.servers != new.servers,
                 Section::Resume => self.resume != new.resume,
                 Section::Agents => self.agents != new.agents,
                 Section::Notify => self.notify != new.notify,

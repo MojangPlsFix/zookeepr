@@ -146,6 +146,8 @@ fn envs() -> Vec<EnvButton> {
                 guid: None,
             },
         ],
+        servers: Vec::new(),
+        add_server: false,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some("native".into()),
@@ -224,6 +226,7 @@ impl Host {
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
             // This harness opens none of these.
             Action::RemoveProject { .. }
+            | Action::RemoveServer { .. }
             | Action::Quit
             | Action::Paste { .. }
             | Action::Agents(_)

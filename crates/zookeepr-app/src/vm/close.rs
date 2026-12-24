@@ -55,6 +55,11 @@ pub enum Action {
     HideWorktree(crate::vm::remove::HideWorktree),
     /// A multi-line paste into a program without bracketed paste, sent once confirmed (`vm/paste.rs`).
     Paste { terminal: String, text: String },
+    /// The server leaves the list, and with `uninstall` zookeepr the server first (`vm/server_remove.rs`).
+    RemoveServer {
+        key: zookeepr_proto::model::ServerKey,
+        uninstall: bool,
+    },
     /// The answer to `Set up your agents?`, for every connected environment (`vm/setup.rs`).
     Agents(crate::vm::setup::Reply),
     /// The answer to `Update agents before they resume?`, for the harnesses it `named` (`vm/session_updates.rs`).
@@ -92,7 +97,8 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete).
+    /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete, and takes
+    /// zookeepr off a server that is removed).
     pub fn action_for(&self, resolution: Resolution, checked: bool) -> Option<Action> {
         match resolution {
             Resolution::Cancelled => self.decline.as_ref().map(|a| a.action.clone()),
@@ -102,6 +108,10 @@ impl Dialog {
                     delete_branch: r.delete_branch || checked,
                     ..r.clone()
                 }),
+                Action::RemoveServer { key, uninstall } => Action::RemoveServer {
+                    key: key.clone(),
+                    uninstall: *uninstall || checked,
+                },
                 other => other.clone(),
             }),
         }
@@ -115,7 +125,11 @@ impl Dialog {
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
-            Action::QuitAndStop | Action::Quit | Action::Agents(_) | Action::UpdateFirst { .. } => Subject::App,
+            Action::QuitAndStop
+            | Action::Quit
+            | Action::Agents(_)
+            | Action::UpdateFirst { .. }
+            | Action::RemoveServer { .. } => Subject::App,
         }
     }
 }
@@ -126,7 +140,7 @@ pub enum Subject<'a> {
     Tab(&'a str),
     Worktree(&'a str),
     Project(&'a str),
-    /// Every environment (`Quit and stop all terminals`, the questions about agents): never gone.
+    /// Every environment (`Quit and stop all terminals`, the questions about agents) or a server as a whole: never gone.
     App,
 }
 

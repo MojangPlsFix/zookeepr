@@ -38,11 +38,12 @@ const WALK: &[Step] = &[
     ),
     // 7 round to the rail, the panel head and the search.
     (
-        "tab tab tab tab tab tab tab tab tab",
+        "tab tab tab tab tab tab tab tab tab tab",
         &[
             "rail.env:native",
             "rail.env:wsl:Ubuntu",
             "rail.env:wsl:Arch",
+            "rail.add",
             "rail.usage:claude",
             "rail.usage:codex",
             "rail.usage:copilot",
@@ -144,6 +145,7 @@ pub(super) const FOCUS_IDS: &[&str] = &[
     "rail.env:native",
     "rail.env:wsl:Ubuntu",
     "rail.env:wsl:Arch",
+    "rail.add",
     "rail.usage:claude",
     "rail.usage:codex",
     "rail.usage:copilot",

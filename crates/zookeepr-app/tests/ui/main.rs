@@ -50,6 +50,7 @@ mod scroll;
 mod scrollbars;
 mod search;
 mod server_files;
+mod servers;
 mod settings;
 mod setup;
 mod skills;

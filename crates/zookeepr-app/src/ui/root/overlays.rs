@@ -240,7 +240,8 @@ impl RootView {
     pub(super) fn dismiss_overlays(&mut self, cx: &mut Context<Self>) -> bool {
         let dialog = self.dialog.is_some() && !self.asks(cx);
         let question = self.hide_question(cx);
-        let open = question || self.palette.is_some() || dialog || self.edit_modal().is_some() || self.usage.is_some();
+        let modal = question || self.edit_modal().is_some() || self.server_dialog().is_some();
+        let open = self.palette.is_some() || dialog || modal || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette(cx);
         }
@@ -249,6 +250,7 @@ impl RootView {
         }
         self.usage = None;
         self.close_edit_modal(cx);
+        self.close_server_dialog(cx);
         self.invoker = None;
         if open {
             cx.notify();

@@ -13,7 +13,7 @@ use crate::vm::keymap::{ALLOWED_CHORDS, Keymap, KeymapWarning};
 
 /// The most characters of a wrong value a problem shows.
 const SHOWN_VALUE: usize = 40;
-const IGNORED: &str = "It is ignored";
+pub(super) const IGNORED: &str = "It is ignored";
 
 /// Something in `config.toml` that does not apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +89,7 @@ pub(super) fn line_of(text: &str, at: usize) -> usize {
     1 + text.as_bytes().iter().take(at).filter(|b| **b == b'\n').count()
 }
 
-struct Walk<'a> {
+pub(super) struct Walk<'a> {
     text: &'a str,
     actions: &'a [&'static str],
     /// With the byte offset each is about.
@@ -98,7 +98,7 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn report(&mut self, at: usize, key: Option<String>, what: String, instead: String) {
+    pub(super) fn report(&mut self, at: usize, key: Option<String>, what: String, instead: String) {
         let problem = Problem {
             line: Some(line_of(self.text, at)),
             key,
@@ -132,6 +132,9 @@ impl Walk<'_> {
             match (slot, value.get_ref()) {
                 (Value::Table(slot), DeValue::Table(file)) if key == Section::Keys.name() => {
                     self.keys(file, slot, old.and_then(Value::as_table));
+                }
+                (Value::Table(slot), DeValue::Table(file)) if key == Section::Servers.name() => {
+                    self.servers(file, slot)
                 }
                 (Value::Table(slot), DeValue::Table(file)) => {
                     let empty = toml::Table::new();

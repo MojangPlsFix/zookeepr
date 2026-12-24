@@ -137,6 +137,7 @@ impl RootView {
         self.passing = None;
         self.errors.close();
         self.drop_edit_modal();
+        self.drop_server_dialog();
         self.drop_question();
         self.drop_update_card();
         self.leaving.clear();
