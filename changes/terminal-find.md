@@ -1,1 +1,1 @@
-New: Ctrl+Shift+S finds text in a terminal, on its screen and in its history; Enter steps through the matches.
+New: Ctrl+Shift+F finds text in a terminal and its history; Enter, the arrow keys or two buttons step through the matches.

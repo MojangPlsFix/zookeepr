@@ -55,7 +55,7 @@ use crate::{
 
 pub use crate::vm::tabs::TabsEvent;
 use tooltip::tab_tooltip;
-pub(crate) use tooltip::{address_tooltip, note_tooltip, tooltip};
+pub(crate) use tooltip::{link_tooltip, note_tooltip, tooltip};
 
 mod tooltip;
 mod zoom_label;

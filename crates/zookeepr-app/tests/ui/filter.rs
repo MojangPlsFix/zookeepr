@@ -1,4 +1,4 @@
-//! M2.U4 the project filter through the harness: `Ctrl+Shift+F` or the Projects header's glyph opens `panel.filter`
+//! M2.U4 the project filter through the harness: `Ctrl+Shift+S` or the Projects header's glyph opens `panel.filter`
 //! under the header, typing filters the PROJECTS tree (matches, muted ancestors, bright matched characters), `No
 //! matches`, Escape, when the line and the glyph show, the field's geometry and hairline, the steady caret, and
 //! c3-filter against base-c3's FakeCore. AC-PANEL-04 – 08, 10 – 13, 46, AC-KEY-06.
@@ -62,7 +62,7 @@ fn ac_panel_06_ctrl_shift_f_focuses_the_filter_and_typing_filters() {
         || {
             let mut app = c3_app(Backend::NoGpu, "ac-panel-06");
             assert!(!filter_focused(&mut app));
-            app.driver.keys("ctrl-shift-f");
+            app.driver.keys("ctrl-shift-s");
             assert!(filter_focused(&mut app), "AC-KEY-06: the chord focuses the filter");
             app.driver.type_text("log");
             assert_eq!(query(&app), "log");
@@ -74,7 +74,7 @@ fn ac_panel_06_ctrl_shift_f_focuses_the_filter_and_typing_filters() {
             // From the hidden panel the chord shows it first.
             app.driver.keys("escape escape ctrl-shift-b");
             assert!(!app.root.read_with(&app.driver.cx, |r, _| r.ui_state().panel.visible));
-            app.driver.keys("ctrl-shift-f");
+            app.driver.keys("ctrl-shift-s");
             assert!(app.root.read_with(&app.driver.cx, |r, _| r.ui_state().panel.visible));
             assert!(filter_focused(&mut app));
         },
@@ -90,7 +90,7 @@ fn ac_panel_07_08_09_log_leaves_matches_with_muted_ancestors_and_bright_matches(
         "unit, probe",
         || {
             let mut app = c3_app(Backend::selected(), "ac-panel-08");
-            app.driver.keys("ctrl-shift-f").type_text("log");
+            app.driver.keys("ctrl-shift-s").type_text("log");
             let marks = app.root.read_with(&app.driver.cx, |root, cx| {
                 root.projects().read(cx).tree().marks().to_vec()
             });
@@ -149,7 +149,7 @@ fn ac_panel_10_12_13_project_match_no_match_and_escape() {
         || {
             let mut app = c3_app(Backend::NoGpu, "ac-panel-13");
             let all = keys(&app);
-            app.driver.keys("ctrl-shift-f").type_text("HERDR");
+            app.driver.keys("ctrl-shift-s").type_text("HERDR");
             assert_eq!(
                 keys(&app),
                 [P_HERDR, W_HERDR_MAIN, W_SCROLL],
@@ -185,7 +185,7 @@ fn ac_panel_04_05_46_the_line_has_a_hairline_and_a_steady_caret() {
             let mut app = c3_app(Backend::selected(), "ac-panel-04");
             let closed = app.driver.capture();
             closed.assert_absent("panel.filter");
-            app.driver.keys("ctrl-shift-f");
+            app.driver.keys("ctrl-shift-s");
             let focused = app.driver.capture();
             app.driver.advance(Duration::from_millis(600));
             let later = app.driver.capture();
@@ -273,12 +273,12 @@ fn ac_panel_46_a_the_filter_line_opens_and_closes() {
             );
 
             // Left empty by Tab, by a click elsewhere and by the search.
-            d.keys("ctrl-shift-f tab");
+            d.keys("ctrl-shift-s tab");
             assert!(!shown(&mut d) && tree_focused(&mut d));
-            d.keys("ctrl-shift-f");
+            d.keys("ctrl-shift-s");
             d.click("term");
             assert!(!shown(&mut d));
-            d.keys("ctrl-shift-f ctrl-shift-o");
+            d.keys("ctrl-shift-s ctrl-shift-o");
             assert!(!shown(&mut d));
             d.keys("escape");
             assert!(terminal_focused(&mut d));
@@ -310,7 +310,7 @@ fn ac_panel_46_b_the_header_glyph_shows_on_hover_and_while_filtering() {
             let text = app.driver.text_dump();
             assert!(text.has(tip), "{:?}", text.strings());
             app.driver
-                .keys("ctrl-shift-f")
+                .keys("ctrl-shift-s")
                 .type_text("log")
                 .keys("tab")
                 .hover(&row(P_ZK));

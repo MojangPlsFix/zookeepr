@@ -10,7 +10,7 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
   Attention → project filter (while it is open) → tree → Agents → tab strip → `+` → caption buttons → back to the rail. Each list (Attention, tree,
   Agents, tab strip) is one stop; the terminal zoom label (shown while the zoom is not 100 %) is a stop between `+` and the caption buttons; arrows, `Home` and `End` move inside it, `Enter` (and `Space` on buttons)
   activates. The terminal keeps `Tab` for the program running in it; chrome focus is entered with a chord
-  (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+O` search, `Ctrl+Shift+F` project filter, `Ctrl+Shift+P`
+  (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+O` search, `Ctrl+Shift+S` project filter, `Ctrl+Shift+P`
   palette).
 - The settings page is part of the walk: `Tab` goes from the search to the categories (one stop, ↑/↓ show another) and
   through the controls in view, ↑/↓ by row, ←/→ within one (AC-CONFIG-13).

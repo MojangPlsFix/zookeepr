@@ -127,7 +127,7 @@ pub struct TerminalView {
     wheel: f32,
     /// `Ctrl+wheel` notches not yet a zoom step.
     zoom_wheel: WheelZoom,
-    /// The pointer and the link under it while Ctrl is held.
+    /// The pointer and the link under it.
     pointer: Option<links::Pointer>,
     /// A press with Ctrl on a link: the link as the screen showed it, or `None` when the click opens nothing (the screen
     /// did not show it yet, or a double click goes on).
@@ -514,7 +514,7 @@ impl TerminalView {
     fn focus_changed(&mut self, event: FocusEvent, cx: &mut Context<Self>) {
         report(self.send_focus(event));
         if event == FocusEvent::Lost {
-            // Another window may have it now, and Ctrl goes up there.
+            // Another window may have it now, and Ctrl goes up there; or something opened over the terminal.
             self.leave_link(cx);
             self.find_escape = false;
         }
@@ -721,6 +721,7 @@ impl Render for TerminalView {
         let entity = cx.entity();
         let focus = self.focus.clone();
         self.refresh_find(cx);
+        self.drop_left_pointer(window);
         let screen = div()
             .id("term.view")
             .key_context("Terminal")
@@ -737,14 +738,12 @@ impl Render for TerminalView {
             .on_mouse_up(GpuiButton::Middle, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::scroll))
-            .when(self.pointer.is_some(), |d| {
-                d.on_hover(cx.listener(|this, over: &bool, _, cx| {
-                    if !over {
-                        this.leave_link(cx);
-                    }
-                }))
-            })
-            .when(self.on_link(), |d| d.cursor_pointer())
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over {
+                    this.leave_link(cx);
+                }
+            }))
+            .when(self.opens_link(), |d| d.cursor_pointer())
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 window.focus(&this.focus, cx);
                 this.drop_paths(paths, cx);
@@ -765,6 +764,6 @@ impl Render for TerminalView {
             .size_full()
             .child(screen)
             .children(self.find_line(window, cx))
-            .children(self.link_tip(cx))
+            .children(self.link_tip(window, cx))
     }
 }

@@ -17,6 +17,9 @@ pub const PLACEHOLDER_SCREEN: &str = "Find on this screen";
 /// `copy.no_matches`, and `copy.find_none_screen` over a full-screen program.
 const NONE: &str = "No matches";
 const NONE_SCREEN: &str = "Not on this screen";
+/// `copy.tooltip_find_older` and `copy.tooltip_find_newer`: the buttons beside the count, with the field's keys.
+pub const TOOLTIP_OLDER: &str = "Older match  Up, Enter";
+pub const TOOLTIP_NEWER: &str = "Newer match  Down, Shift+Enter";
 
 pub const fn placeholder(full_screen: bool) -> &'static str {
     if full_screen { PLACEHOLDER_SCREEN } else { PLACEHOLDER }
@@ -39,12 +42,12 @@ pub fn count(found: &Found, full_screen: bool) -> String {
     }
 }
 
-/// The step a key of the line asks for: Enter goes up to older output, where a search from the prompt looks, and
-/// Shift+Enter back down.
+/// The step a key of the line asks for: Enter and Up go up to older output, where a search from the prompt looks, and
+/// Shift+Enter and Down back down.
 pub fn step(key: &str, shift: bool, other: bool) -> Option<Toward> {
     match (key, shift, other) {
-        ("enter", false, false) => Some(Toward::Older),
-        ("enter", true, false) => Some(Toward::Newer),
+        ("enter" | "up", false, false) => Some(Toward::Older),
+        ("enter", true, false) | ("down", false, false) => Some(Toward::Newer),
         _ => None,
     }
 }
@@ -107,11 +110,21 @@ mod tests {
     }
 
     #[test]
-    fn enter_steps_and_its_other_chords_do_not() {
-        assert_eq!(step("enter", false, false), Some(Toward::Older));
-        assert_eq!(step("enter", true, false), Some(Toward::Newer));
-        assert_eq!(step("enter", false, true), None);
-        assert_eq!(step("a", false, false), None);
+    fn enter_and_the_arrows_step_and_their_other_chords_do_not() {
+        for (key, shift, other, want) in [
+            ("enter", false, false, Some(Toward::Older)),
+            ("enter", true, false, Some(Toward::Newer)),
+            ("enter", false, true, None),
+            ("up", false, false, Some(Toward::Older)),
+            ("down", false, false, Some(Toward::Newer)),
+            ("up", true, false, None),
+            ("down", true, false, None),
+            ("up", false, true, None),
+            ("down", false, true, None),
+            ("a", false, false, None),
+        ] {
+            assert_eq!(step(key, shift, other), want, "{key} {shift} {other}");
+        }
     }
 
     #[test]

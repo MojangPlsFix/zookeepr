@@ -99,7 +99,8 @@ fn defaults_are_the_plan_table() {
     assert_eq!(map.chord_for("project.add"), None);
     assert_eq!(map.action_for(c("Ctrl+Shift+1")), Some("tab.new_shell"));
     assert_eq!(map.action_for(c("Ctrl+Shift+5")), Some("tab.new_pi"));
-    assert_eq!(map.action_for(c("Ctrl+Shift+S")), Some("edit.find"));
+    assert_eq!(map.action_for(c("Ctrl+Shift+F")), Some("edit.find"));
+    assert_eq!(map.action_for(c("Ctrl+Shift+S")), Some("panel.search"));
     assert_eq!(map.bindings().count(), 30);
     // Ctrl+V pastes beside Ctrl+Shift+V (D29 exception); the palette row shows Ctrl+Shift+V.
     assert_eq!(map.action_for(c("Ctrl+V")), Some("edit.paste"));
@@ -353,6 +354,26 @@ fn rebind_none_and_collisions() {
             dropped: "worktree.create"
         }]
     );
+
+    // An entry for find or the project filter wins over the other's default: the two swapped theirs (2026-12-24).
+    for (id, chord, other) in [
+        ("panel.search", "Ctrl+Shift+F", "edit.find"),
+        ("edit.find", "Ctrl+Shift+S", "panel.search"),
+    ] {
+        let (map, warnings) = Keymap::from_config(&keys(&[(id, chord)]), known);
+        assert_eq!(map.action_for(c(chord)), Some(id));
+        assert_eq!((map.chord_for(id), map.chord_for(other)), (Some(c(chord)), None));
+        let conflict = KeymapWarning::Conflict {
+            chord: c(chord),
+            kept: id,
+            dropped: other,
+        };
+        assert_eq!(warnings, [conflict]);
+        let both = keys(&[("panel.search", "Ctrl+Shift+F"), ("edit.find", "Ctrl+Shift+S")]);
+        let (map, warnings) = Keymap::from_config(&both, known);
+        assert_eq!(map.action_for(c(chord)), Some(id), "both as they were");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
 
     // Bad entries are reported and leave the default in force.
     let (map, warnings) = Keymap::from_config(

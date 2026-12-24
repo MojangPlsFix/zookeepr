@@ -62,7 +62,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal, **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both (*amended 2026-12-17* **[user]**: chrome icons are SVG assets, and the font is only the fallback for text programs produce; see User decisions 2026-12-17). The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
 | D29 | Keyboard-first. Global chords are limited to `Ctrl+Shift+<key>` and `Ctrl+Tab`/`Ctrl+Shift+Tab` (**positional**, left to right like a browser; no MRU and no second tab-switch scheme); everything else goes to the terminal. **Exception [user, 2026-12-14]:** the zoom chords `Ctrl+=` (and `Ctrl++`), `Ctrl+-` and `Ctrl+0` are app-global like in any app, zoom the terminal font, and can be rebound or unbound (`"none"`) under `[keys]` for programs that need them; `Ctrl+Shift+-` stays the terminal's. **Exception [user, 2026-12-18]:** `Ctrl+V` pastes (`edit.paste`, beside `Ctrl+Shift+V`), like Windows Terminal; see User decisions (2026-12-18). **No `Alt+<digit>` bindings in v1.** **[user]** A command palette (`Ctrl+Shift+P`) is the only menu, prompt and chooser. Its action IDs match CLI verbs. Settings live in `config.toml`, opened with "Open config"; there is no settings UI in v1. Every chord can be rebound under `[keys]`; that is the only fix for harness collisions (e.g. Pi uses `Ctrl+Shift+P`/`O` on Linux). Worktree next/previous on `Ctrl+Shift+]` / `[`. No "jump to most urgent agent" chord. Settings are limited to what the plan needs; there are no theme, harness-icon, font-family, cursor-blink, ligature, kitty-graphics, line-height or fps switches. `config.toml` is opened with "Open config" and reloaded on window focus; "Open logs folder" is a palette action. |
 | D30a | **Accessibility, minimal but real.** **[user]** Text contrast meets WCAG AA on `#000`. A visible 1 px focus ring is drawn on every focusable element. Everything is reachable by keyboard. Status is never shown by colour alone. UI and terminal font sizes are adjustable (zoom). Reduced-motion is respected. Controls have accessible names where the UI toolkit exposes them; GPUI's screen-reader support is a known risk, checked in M0 S3. |
-| D30b | **Search.** **[user]** One search over all environments (amended 2026-12-22, see its end): open tabs (agents and plain terminals, matched by title, harness, worktree or the agent's status message), projects and worktrees (name, alias, branch). The row on top of the panel, the rail's magnifier while the panel is hidden, and `Ctrl+Shift+O` (`session.goto`; rebindable; Pi collision per D29) open it in the palette. The PROJECTS tree has its own filter (projects, groups, worktrees, by name, alias or branch), opened from the Projects header or with `Ctrl+Shift+F`. |
+| D30b | **Search.** **[user]** One search over all environments (amended 2026-12-22, see its end): open tabs (agents and plain terminals, matched by title, harness, worktree or the agent's status message), projects and worktrees (name, alias, branch). The row on top of the panel, the rail's magnifier while the panel is hidden, and `Ctrl+Shift+O` (`session.goto`; rebindable; Pi collision per D29) open it in the palette. The PROJECTS tree has its own filter (projects, groups, worktrees, by name, alias or branch), opened from the Projects header or with `Ctrl+Shift+S` (`Ctrl+Shift+F` until 2026-12-24, which now finds in the terminal **[user]**). |
 | D30 | Attention: window title `(N) zookeepr` (on Windows the custom titlebar shows nothing, but the count still appears in the taskbar and Alt-Tab title), badges, and **OS notifications on by default** (`notify.os_toasts = true`). There is no taskbar flash or urgency hint, and BEL does not raise attention (scope review). **[user]** Notifications are raised by the app process, including while it sits in the tray with no window. They fire when an agent enters blocked or error, or finishes while its tab isn't focused. They are rate-limited to one per terminal per 5 s, and clicking one opens that exact tab. Windows uses toast notifications with an AppUserModelID (set via the Start-menu shortcut that `install.ps1` creates); Linux uses `org.freedesktop.Notifications`. |
 
 ## Projects and worktrees
@@ -1268,7 +1268,7 @@ job blocks the release.
   AC-RAIL-20, AC-PAL-15 to 19, AC-PAL-27). The row on top of the panel reads `Search everything` and opens the one search
   over the open tabs, projects and worktrees of every environment; "Go to project…" and "Go to session…" are gone as
   separate modes. The action id stays `session.goto`; `project.goto` is removed. The project filter is a line under the
-  Projects header, opened from the header's glyph or with `Ctrl+Shift+F`. The rail's magnifier stands on top of the rail,
+  Projects header, opened from the header's glyph or with `Ctrl+Shift+S` (since 2026-12-24). The rail's magnifier stands on top of the rail,
   only while the panel is hidden. The mockups are not redrawn. Details (agent):
   - Order: rows the query names (a tab's title or harness, a project's or worktree's name, alias or branch), then tabs
     found only by their place or message; within each, tabs by recency, then projects, each followed by its worktrees.
@@ -1519,11 +1519,28 @@ the errors are pressed. It stands in the space that was there, so nothing moves.
 
 ## Links and find in the terminal (user, 2026-12-23)
 
-The user moved both into alpha 4 (user, 2026-12-23); they leave "Deferred past v1". Acceptance: AC-TERM-14 to 20.
+The user moved both into alpha 4 (user, 2026-12-23); they leave "Deferred past v1". Acceptance: AC-TERM-14 to 21.
 
 **Ctrl+click opens a link** (user, 2026-12-22): "Holding Ctrl over an address underlines it, a click opens it in the
 browser: OSC 8 links and plain URLs, also across wrapped rows, `http` and `https` only." Whatever program runs, also one
 that has the mouse, and a link whose text shows another address tells its target first (user, 2026-12-23).
+
+**A link shows that it is one before Ctrl is held** (user, 2026-12-24; amends the sentence above): the pointer over it underlines
+it, with the hint `Ctrl+click to open`. Only Ctrl+click opens it, a plain click stays the terminal's or the program's, and
+the pointer becomes the hand only with Ctrl. Where the address must be told, the same tooltip tells the address and the hint.
+Hovering costs no redraw within one link or over plain text and does not flicker under heavy output. There is no hint while
+text is selected or a button is down. A program that has the mouse still gets its moves.
+
+- **The hint and the address are the same with Ctrl and without** (agent, 2026-12-24), so pressing Ctrl changes the pointer and
+  nothing else, and the address was told before the hand that opens it appears.
+- **Output alone shows no hint** (agent, 2026-12-24). Without Ctrl a link appears when the pointer moves onto it, and stays
+  while each frame shows the same link in the same place. When output puts something else under a resting pointer, the
+  hint goes and waits for the next move: a log full of addresses that runs by would flash at every frame otherwise. With
+  Ctrl held the link under the pointer follows the output, as before.
+- **What ends the hint** (agent, 2026-12-24): any press, the click that opens included until its release; typing, as it ends every
+  hover in the app; the pointer leaving the terminal or the window; something opening over the terminal.
+- **The tooltip stands above a link near the bottom of the window** (agent, 2026-12-24): moved up into the window it would cover
+  the link, and prompts and status lines are down there.
 
 - **What tells its address** (agent, 2026-12-23): every OSC 8 link whose text is not its address, `PR #212` as well as
   `https://good.example`, and an address that goes on out of view or under the find line. Guessing which text looks like
@@ -1532,13 +1549,13 @@ that has the mouse, and a link whose text shows another address tells its target
 - **A click opens what the screen shows** (agent, 2026-12-23, review): the link the last frame underlined, with its
   tooltip. Output not painted yet, or held back by synchronized output, neither opens nor changes a link; a click before
   the first such frame opens nothing, and the next one does. The link and its tooltip are read from the painted frame
-  and stay with it while it is held. Text the user cannot see there is no part of an address: concealed, or under a
+  and stay with it while the frame is held. Text the user cannot see there is no part of an address: concealed, or under a
   contrast of 2:1 in the colours it is painted with, whichever way the program set them. Our darkest text, faint
   `#6b6b6b`, has just more.
 - **What is painted over a cell counts too** (agent, 2026-12-24, review): the selection, the marks of find and a block
   cursor. While anything floats over the terminal, or text is composed in it, every address tells itself.
-- **Ctrl alone** (agent, 2026-12-23). Shift selects over a program that has the mouse, and AltGr is Ctrl+Alt on Windows.
-  The program gets every click that is not on a link.
+- **Ctrl alone opens** (agent, 2026-12-23). Shift selects over a program that has the mouse, and AltGr is Ctrl+Alt on Windows.
+  The program gets every other click.
 - **What does not open** (agent, 2026-12-23): another scheme, also when the text of that link shows an `https` address; an
   address with a name before its host (`https://good.example@evil.example`), a quote, a backslash, white space or a hidden
   character; an OSC 8 one that is not encoded; one over 4096 bytes. The browser gets the address as one argument through
@@ -1550,11 +1567,18 @@ that has the mouse, and a link whose text shows another address tells its target
 Large histories never block typing; a full-screen program has no history, so its screen is searched and the line says so
 (user, 2026-12-23).
 
-- **`Ctrl+Shift+S`, for search** (agent, 2026-12-23; extends D29). `Ctrl+Shift+F` filters the projects and stays. Of the free
-  letters `U` starts Unicode entry in Linux input methods. A program loses only `Ctrl+Shift+S`, which older encodings
-  cannot tell from `Ctrl+S`; `Ctrl+S` stays its own. Rebindable, and in the palette as `Find in terminal`.
+- **`Ctrl+Shift+F` finds, `Ctrl+Shift+S` filters the projects** (user, 2026-12-24; extends D29, amends D30b), as in Windows
+  Terminal and GNOME Terminal. No release had find on `Ctrl+Shift+S`; the filter had `Ctrl+Shift+F` up to alpha 4. Both can be rebound; an entry in
+  `[keys]` for either wins over the other's default (agent: the other then has no shortcut until it is given one, and stays
+  in the palette). `Ctrl+F` and `Ctrl+S` stay the program's. In the palette it is `Find in terminal`.
 - **Typing marks, Enter moves** (agent, 2026-12-23). `Enter` goes up to older output, where a search from the prompt looks;
   `Shift+Enter` comes back. The count starts at the newest match.
+- **Two buttons and the arrow keys** (user, 2026-12-24). An up and a down button beside the count step to the older and the newer
+  match, with tooltips that name the keys, disabled without matches and reachable by keyboard. In the field `Up` and `Down`
+  do the same, beside `Enter` and `Shift+Enter`. A click on a button keeps the focus in the field.
+  - (agent, 2026-12-24) `Tab` goes from the field to the buttons; a disabled one is no stop. On a button `Enter` and `Space` press
+    it, the arrows step as in the field, and `Escape` closes the line. A click takes the focus from nowhere, so with the
+    focus in the terminal it stays there.
 - **The line covers a corner, not a row of its own** (agent, 2026-12-23): taking a row would resize the program, and agents
   redraw everything then. At the very top of the history a match under that corner stays covered until the line closes.
 - **libghostty's search, owned by the terminal it searches** (agent, 2026-12-23), so it cannot outlive it. One page of rows

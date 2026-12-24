@@ -1,8 +1,8 @@
 //! Links in the terminal: what an address is, how far it reaches, and when it opens (AC-TERM-14 to 16).
 //!
-//! While Ctrl alone is held, the link under the pointer is underlined and a click opens it in the browser: an OSC 8
-//! link, or an address in the text, over soft-wrapped rows. Only `http` and `https`. The text of an OSC 8 link is
-//! whatever the program wrote, so its address is told before the first click unless the text is that address.
+//! The link under the pointer is underlined, and a click opens it in the browser while Ctrl alone is held: an OSC 8 link,
+//! or an address in the text, over soft-wrapped rows. Only `http` and `https`. The text of an OSC 8 link is whatever the
+//! program wrote, so its address is told before the first click unless the text is that address.
 
 use std::ops::Range;
 
@@ -23,7 +23,10 @@ const HOST_MAX: usize = 260;
 /// How much of a long address the tooltip shows, in characters: always its whole host.
 const TOLD_MAX: usize = 300;
 
-/// Whether these modifiers ask for links: Ctrl alone (AltGr is Ctrl+Alt on Windows; Shift selects).
+/// `copy.link_hint`: the tooltip of a link.
+pub const OPEN_HINT: &str = "Ctrl+click to open";
+
+/// Whether a click with these modifiers opens a link: Ctrl alone (AltGr is Ctrl+Alt on Windows; Shift selects).
 pub const fn wanted(ctrl: bool, shift: bool, alt: bool, super_key: bool) -> bool {
     ctrl && !(shift || alt || super_key)
 }
@@ -474,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_alone_asks_for_links() {
+    fn ctrl_alone_opens_links() {
         assert!(wanted(true, false, false, false));
         for (ctrl, shift, alt, super_key) in [
             (false, false, false, false),

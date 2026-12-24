@@ -116,10 +116,25 @@ impl Driver {
 
     /// Ctrl is held with the pointer on cell (`col`, `row`) of the visible terminal.
     pub fn ctrl_hover(&mut self, col: u16, row: u16) -> &mut Self {
-        use zookeepr_app::ui::root::RootView;
+        self.cell_hover(col, row, Modifiers::control())
+    }
+
+    /// The pointer is on cell (`col`, `row`) of the visible terminal while `modifiers` are held.
+    pub fn cell_hover(&mut self, col: u16, row: u16, modifiers: Modifiers) -> &mut Self {
         self.capture();
-        let position = self
-            .cx
+        let position = self.cell_at(col, row);
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            modifiers,
+            ..Default::default()
+        }));
+        self
+    }
+
+    /// The centre of cell (`col`, `row`) of the visible terminal.
+    pub fn cell_at(&mut self, col: u16, row: u16) -> Point<gpui::Pixels> {
+        use zookeepr_app::ui::root::RootView;
+        self.cx
             .update_window(self.window, |view, _, cx| {
                 let root = view.downcast::<RootView>().expect("the scene's root is a RootView");
                 let root = root.read(cx);
@@ -129,13 +144,7 @@ impl Driver {
                 let at = |cells: u16, size: f32| px((f32::from(cells) + 0.5) * size);
                 view.grid_origin() + gpui::point(at(col, w), at(row, h))
             })
-            .expect("window open");
-        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            modifiers: gpui::Modifiers::control(),
-            ..Default::default()
-        }));
-        self
+            .expect("window open")
     }
 
     pub fn click(&mut self, id: &str) -> &mut Self {

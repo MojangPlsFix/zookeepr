@@ -79,7 +79,7 @@ Type each sequence into `cat -v`. `^` is the key left of `1`, and `´` is the ke
 
 ## D. Text fields
 
-Repeat B1, B3 and C1 in the palette query (`Ctrl+Shift+P`) and in the project filter (`Ctrl+Shift+F`). Expected:
+Repeat B1, B3 and C1 in the palette query (`Ctrl+Shift+P`) and in the project filter (`Ctrl+Shift+S`). Expected:
 the characters appear in the field and the palette stays open.
 
 | # | Field | Win | X11 | WL |

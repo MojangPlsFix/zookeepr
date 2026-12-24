@@ -219,7 +219,7 @@ impl ProjectsView {
         self.stale
     }
 
-    /// `panel.search` (`Ctrl+Shift+F`, AC-PANEL-06): the filter line opens with keyboard focus, when there are projects.
+    /// `panel.search` (`Ctrl+Shift+S`, AC-PANEL-06): the filter line opens with keyboard focus, when there are projects.
     pub fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tree.count().is_some() {
             window.focus(&self.filter.focus_handle(cx), cx);
