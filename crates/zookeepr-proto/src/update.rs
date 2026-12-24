@@ -281,6 +281,21 @@ mod tests {
         assert_eq!((done.outcome, done.error), (UpdateOutcome::Unknown, None));
     }
 
+    /// A core that does not know of agents without a session yet tells nothing of them: they stay as they are.
+    #[test]
+    fn only_an_agent_told_to_return_or_to_be_empty_may_end() {
+        for (told, may) in [
+            (json!({}), false),
+            (json!({"returns": true}), true),
+            (json!({"empty": true}), true),
+        ] {
+            let mut at = json!({"terminal": "t_00000001", "title": "api"});
+            at.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
+            let at: RunningIn = serde_json::from_value(at).unwrap();
+            assert_eq!(at.comes_back(), may, "{told}");
+        }
+    }
+
     #[test]
     fn an_update_of_everything_is_asked_for_by_name() {
         // Left out, neither key means "all": the core refuses such a request.
