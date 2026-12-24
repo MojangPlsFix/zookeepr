@@ -4,6 +4,7 @@
 
 pub mod a11y;
 pub mod agents;
+pub mod ask;
 pub mod attach_plan;
 pub mod attention;
 pub mod autostart;

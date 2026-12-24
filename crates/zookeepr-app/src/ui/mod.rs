@@ -4,6 +4,7 @@
 
 pub mod actions;
 pub mod agents;
+pub mod ask_dialog;
 pub mod clock;
 pub mod close_confirm;
 pub mod config_watch;

@@ -16,6 +16,7 @@
 //! Every bridge (and the `app.activate` helper) starts through [`Launch::start`]: its stderr lines go to `app.log`
 //! as `bridge[<env>] <line>` (M1.D2), and on Windows it runs windowless in the app's bridge job (M1.T13).
 
+pub mod ask;
 pub mod env;
 mod inbox;
 pub mod instance;

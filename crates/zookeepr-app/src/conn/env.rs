@@ -448,7 +448,6 @@ impl EnvConn {
     }
 
     /// The number of the current link: what its items carry, so older links' are dropped.
-    #[cfg(feature = "ui-test")]
     pub fn link_no(&self) -> u64 {
         self.link_no
     }

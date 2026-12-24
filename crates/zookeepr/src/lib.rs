@@ -15,6 +15,7 @@ pub mod pty;
 pub mod resume;
 pub mod serving;
 pub mod skill;
+pub mod ssh_ask;
 pub mod status;
 pub mod store;
 pub mod term;
