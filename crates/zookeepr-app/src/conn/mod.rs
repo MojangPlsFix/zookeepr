@@ -25,11 +25,12 @@ pub mod paste_path;
 #[cfg(test)]
 mod upgrade;
 
+use std::hash::{BuildHasher as _, RandomState};
 use std::io::{BufReader, BufWriter, Write as _};
 use std::process::Child;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, LazyLock};
 use std::thread;
 
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Origin, PaintBegin, Payload, SizeMsg, encode_msg, read_frame};
@@ -45,6 +46,8 @@ use launch::{Opened, native_build};
 /// The `build` this app reports in `hello`: its product version. What a link's core is held against is the build
 /// of the `zookeepr` its bridge runs ([`Item::Build`]).
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
+/// This run of the app in every `hello` it sends: a core closes the older connection of the run that says hello again.
+static APP: LazyLock<String> = LazyLock::new(|| format!("{:016x}", RandomState::new().hash_one(std::process::id())));
 /// Reader and writer threads (PLAN §Threading model).
 const THREAD_STACK: usize = 128 << 10;
 
@@ -150,6 +153,7 @@ impl Wire {
             build: BUILD.to_owned(),
             features: Vec::new(),
             caller: None,
+            app: (role == Role::App).then(|| APP.clone()),
         }));
     }
 

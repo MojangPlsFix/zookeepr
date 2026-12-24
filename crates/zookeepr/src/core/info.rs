@@ -65,13 +65,25 @@ pub fn kills_on_close(job_limits: Option<u32>) -> bool {
 /// launch its keeper and stays `degraded` (D7, P2).
 pub const NO_INTEROP: &str = "no_interop";
 
-/// The user-facing reason for degraded persistence (PLAN §UI "Persistence degraded"): an outer kill-on-close job,
-/// else for a WSL daemon without a connected keeper why it has none (no interop, or the keeper is not connected:
+/// `warnings` code: this Linux server ends the user's programs when he logs out, so the core and its terminals end with
+/// the app's connection.
+pub const LOGOUT_ENDS_TERMINALS: &str = "logout_ends_terminals";
+
+/// What a user can do about [`LOGOUT_ENDS_TERMINALS`]. The core and its terminals stay in the session they were started
+/// in, so linger helps those started after it.
+pub const LOGOUT_ENDS_TERMINALS_NOTE: &str = "Programs here end when you log out. To keep them running, run \
+    `sudo loginctl enable-linger $USER` once, then `zookeepr core stop`; what starts after that stays.";
+
+/// The user-facing reason for degraded persistence (PLAN §UI "Persistence degraded"): an outer kill-on-close job, a server
+/// that ends programs at logout, else for a WSL daemon without a connected keeper why it has none (no interop, or the keeper is not connected:
 /// launching, between relaunches, or every launch failing).
 fn persistence_note(warnings: &[String], env: &EnvInfo, live: Live) -> Option<String> {
     let has = |code: &str| warnings.iter().any(|w| w == code);
     if has(OUTER_KILL_JOB) {
         return Some(OUTER_KILL_JOB_NOTE.to_owned());
+    }
+    if has(LOGOUT_ENDS_TERMINALS) {
+        return Some(LOGOUT_ENDS_TERMINALS_NOTE.to_owned());
     }
     if env.kind != EnvKind::Wsl || live.keeper_connected {
         return None;
@@ -123,9 +135,18 @@ pub struct DaemonInfo {
 impl DaemonInfo {
     /// Records that the daemon runs in an outer kill-on-close job: persistence is degraded, with a warning code.
     pub fn in_outer_kill_job(&mut self) {
+        self.degrade(OUTER_KILL_JOB);
+    }
+
+    /// Records that a logout ends the daemon or what it holds: persistence is degraded, with a warning code.
+    pub fn ends_at_logout(&mut self) {
+        self.degrade(LOGOUT_ENDS_TERMINALS);
+    }
+
+    fn degrade(&mut self, code: &str) {
         self.persistence = Persistence::Degraded;
-        if !self.warnings.iter().any(|w| w == OUTER_KILL_JOB) {
-            self.warnings.push(OUTER_KILL_JOB.to_owned());
+        if !self.warnings.iter().any(|w| w == code) {
+            self.warnings.push(code.to_owned());
         }
     }
 
@@ -431,6 +452,20 @@ mod tests {
             Persistence::Degraded
         );
         assert!(OUTER_KILL_JOB_NOTE.starts_with("Closing the program that started zookeepr"));
+    }
+
+    #[test]
+    fn a_server_that_ends_programs_at_logout_is_degraded_with_the_way_out() {
+        let mut info = info();
+        info.persistence = Persistence::Durable;
+        info.warnings.clear();
+        info.ends_at_logout();
+        let s = info.core_status(LIVE);
+        assert_eq!(s.persistence, Persistence::Degraded);
+        assert_eq!(s.warnings, ["logout_ends_terminals"]);
+        let note = s.persistence_note.unwrap_or_default();
+        assert!(note.contains("loginctl enable-linger"), "{note}");
+        assert_eq!(info.welcome(LIVE).warnings, ["logout_ends_terminals"]);
     }
 
     #[test]

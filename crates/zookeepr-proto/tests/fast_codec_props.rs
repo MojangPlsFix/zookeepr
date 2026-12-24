@@ -220,7 +220,7 @@ proptest! {
     /// 6. Negotiation over any offered proto is exact-match only, for every role; management stays admitted after a refusal.
     #[test]
     fn exact_match_handshake(daemon in any::<u32>(), offered in any::<u32>(), role in prop_oneof![Just(Role::App), Just(Role::Cli), Just(Role::Keepalive), Just(Role::Reporter)], method in "[a-z]{1,6}(\\.[a-z]{1,8})?") {
-        let hello = Hello { proto: offered, client: role, build: "b".into(), features: vec![], caller: None };
+        let hello = Hello { proto: offered, client: role, build: "b".into(), features: vec![], caller: None, app: None };
         let decision = decide_hello(daemon, &hello, false);
         if offered == daemon {
             prop_assert_eq!(decision, HelloDecision::Welcome(role));

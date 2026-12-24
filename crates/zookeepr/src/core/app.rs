@@ -32,6 +32,22 @@ pub fn current<'a>(conns: impl IntoIterator<Item = AppConn<'a>>) -> Option<AppCo
         .max_by_key(|conn| (conn.subscribed, conn.id))
 }
 
+/// The connections that `id`, which just said hello, replaces, out of all of its app's (`same`): the older ones. A cut
+/// connection may still deliver what was typed before the cut. `None` when a newer one is there: `id`'s own hello is
+/// what arrived late.
+pub fn older(id: u64, same: impl IntoIterator<Item = u64>) -> Option<Vec<u64>> {
+    let mut older = Vec::new();
+    for other in same {
+        if other > id {
+            return None;
+        }
+        if other < id {
+            older.push(other);
+        }
+    }
+    Some(older)
+}
+
 /// Where an app-only event goes: the current app connection, once it has subscribed.
 pub fn target(current: Option<&AppConn<'_>>) -> Option<u64> {
     current.filter(|conn| conn.subscribed).map(|conn| conn.id)

@@ -85,6 +85,8 @@ struct Entry {
     subscribed: bool,
     /// The connection's last `app.view`.
     view: Option<AppView>,
+    /// The running app it belongs to (`Hello::app`).
+    app: Option<String>,
 }
 
 #[derive(Default)]
@@ -394,6 +396,7 @@ impl Hub {
                 role: None,
                 subscribed: false,
                 view: None,
+                app: None,
             },
         );
         reg.retime();
@@ -422,13 +425,16 @@ impl Hub {
     /// registry lock, records the role it returns, so two `keepalive` hellos can never both be welcomed, and applies
     /// its [`Admission`] in the same lock (D11): an accepted stop closes admission, and a launch or mutation is
     /// pending work until the returned [`Work`] is dropped. So `restart_if_idle` sees every admitted launch, and
-    /// nothing is admitted once it said yes.
+    /// nothing is admitted once it said yes. `None`, and `decide` not run, once [`Hub::claim`] took the client out.
     pub(crate) fn decide<A>(
         self: &Arc<Self>,
         id: ClientId,
         decide: impl FnOnce(Live, bool, Option<AppConn<'_>>) -> (A, Option<Role>, Admission),
-    ) -> (A, Option<Work>) {
+    ) -> Option<(A, Option<Work>)> {
         let mut reg = self.lock();
+        if !reg.clients.contains_key(&id) {
+            return None;
+        }
         let (action, role, admission) = decide(reg.live(), reg.gate.closed(), reg.app());
         if let Some(entry) = reg.clients.get_mut(&id)
             && entry.role != role
@@ -441,7 +447,22 @@ impl Hub {
             reg.retime();
             Work(Arc::clone(self))
         });
-        (action, work)
+        Some((action, work))
+    }
+
+    /// Client `id` belongs to the running app `app`: that app's older connections leave the registry here and are
+    /// returned to be closed. `None` when a newer one is there: `id` is the one to close ([`app::older`]).
+    pub(crate) fn claim(&self, id: ClientId, app: &str) -> Option<Vec<(ClientId, Arc<ClientQueue>)>> {
+        let mut reg = self.lock();
+        let same = reg.clients.iter().filter(|(_, e)| e.app.as_deref() == Some(app));
+        let older = app::older(id, same.map(|(&id, _)| id))?;
+        reg.clients.get_mut(&id)?.app = Some(app.to_owned());
+        let closed = older
+            .into_iter()
+            .filter_map(|old| reg.clients.remove(&old).map(|entry| (old, entry.queue)))
+            .collect();
+        reg.retime();
+        Some(closed)
     }
 
     /// The live state now.

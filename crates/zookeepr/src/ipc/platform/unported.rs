@@ -10,6 +10,7 @@ use zookeepr_proto::layout::Env;
 
 use super::{Stream, sys_spawn_daemon};
 use crate::core::boot::BootFacts;
+use crate::ipc::launch::detach::Login;
 use crate::ipc::launch::{DaemonCommand, SpawnError};
 
 fn unported<T>(what: &str) -> io::Result<T> {
@@ -49,6 +50,21 @@ pub fn sys_start_detached(_unit: &str, _caller: &Env, cmd: &DaemonCommand) -> Re
 /// [`sys_start_detached`] starts no services.
 pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
     Ok(false)
+}
+
+/// [`Login`] decides nothing here.
+pub fn sys_login(_caller: &Env) -> Login {
+    Login::default()
+}
+
+/// No login keeps a core here.
+pub fn sys_core_needs_login(_caller: &Env, _core: &Stream) -> bool {
+    false
+}
+
+/// No logout is known to end the core.
+pub fn sys_logout_ends(_caller: &Env, _held: impl IntoIterator<Item = u32>) -> bool {
+    false
 }
 
 /// `Unsupported`: the caller links and unlinks instead.

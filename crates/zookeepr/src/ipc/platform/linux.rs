@@ -4,6 +4,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -13,9 +14,9 @@ use rustix::io::Errno;
 use rustix::path::Arg;
 use zookeepr_proto::layout::{Env, Platform};
 
-use super::{Stream, sys_spawn_daemon};
+use super::{Stream, sys_euid, sys_spawn_daemon};
 use crate::core::boot::{BootFacts, parse_btime_ms, parse_linux_boot_id};
-use crate::ipc::launch::detach::{self, Detach};
+use crate::ipc::launch::detach::{self, Detach, Login};
 use crate::ipc::launch::{DaemonCommand, SpawnError};
 
 /// The peer's effective uid at `connect` time (`SO_PEERCRED`).
@@ -46,7 +47,7 @@ pub fn sys_running_exes() -> io::Result<Vec<PathBuf>> {
 }
 
 /// Starts `cmd` detached from this process: as the transient user service `unit` where `caller` has a user systemd
-/// manager (which gives it its own log and working directory), else, or without `systemd-run`, by [`sys_spawn_daemon`].
+/// manager that outlives its login (it gives the service its own log and working directory), else, or without `systemd-run`, by [`sys_spawn_daemon`].
 pub fn sys_start_detached(unit: &str, caller: &Env, cmd: &DaemonCommand) -> Result<(), SpawnError> {
     if !user_manager(caller) {
         return sys_spawn_daemon(cmd);
@@ -82,10 +83,67 @@ pub fn sys_service_busy(unit_prefix: &str, caller: &Env) -> io::Result<bool> {
     }
 }
 
-/// Whether a user systemd manager runs for `caller`.
+/// Whether what `caller` starts goes to its user systemd manager: one runs, and outlives the login. Another user's
+/// (`$XDG_RUNTIME_DIR` after `su`) refuses the caller.
 fn user_manager(caller: &Env) -> bool {
     let private = detach::systemd_private(Platform::Linux, caller);
-    detach::choose(private.is_some_and(|path| path.exists())) == Detach::Systemd
+    let ours = |path: PathBuf| std::fs::metadata(path).is_ok_and(|md| md.uid() == sys_euid());
+    private.is_some_and(ours) && detach::choose(true, sys_login(caller)) == Detach::Systemd
+}
+
+/// The login `caller` comes from; nothing is read unless it is an SSH login.
+pub fn sys_login(caller: &Env) -> Login {
+    let platform = Platform::detect(false, caller.get("WSL_DISTRO_NAME"));
+    if !detach::from_ssh(platform, caller) {
+        return Login::default();
+    }
+    // logind's file names escape a backslash (`DOMAIN\user`).
+    let user = caller.get("USER").map(|user| user.replace('\\', "\\\\"));
+    Login {
+        ssh: true,
+        linger: user.is_some_and(|user| Path::new("/var/lib/systemd/linger").join(user).exists()),
+        in_unit: detach::in_manager(&cgroup("self")),
+    }
+}
+
+/// Whether the core at the other end of `core` ends at the last logout unless `caller`'s login stays
+/// ([`detach::needs_login`]).
+pub fn sys_core_needs_login(caller: &Env, core: &Stream) -> bool {
+    let login = sys_login(caller);
+    login.ssh
+        && rustix::net::sockopt::socket_peercred(core)
+            .is_ok_and(|peer| detach::needs_login(login, &cgroup(&peer.pid.as_raw_nonzero().to_string())))
+}
+
+fn cgroup(pid: &str) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default()
+}
+
+/// Whether the logout of the SSH login `caller` comes from ends this process or one of `held`: one of them is in a login
+/// session, and logind ends those. When it does not answer it may.
+pub fn sys_logout_ends(caller: &Env, held: impl IntoIterator<Item = u32>) -> bool {
+    let in_session = |pid: String| detach::in_session(&cgroup(&pid));
+    if !sys_login(caller).ssh
+        || !std::iter::once("self".to_owned())
+            .chain(held.into_iter().map(|pid| pid.to_string()))
+            .any(in_session)
+    {
+        return false;
+    }
+    match Command::new("busctl")
+        .args(detach::LOGIND_ARGV)
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(out) if out.status.success() => detach::kills_at_logout(
+            caller.get("USER").unwrap_or_default(),
+            &String::from_utf8_lossy(&out.stdout),
+        ),
+        other => {
+            tracing::warn!(?other, "cannot ask logind whether a logout ends this user's programs");
+            true
+        }
+    }
 }
 
 /// Runs `systemctl`/`systemd-run`, which reach the user manager through the caller's runtime dir.
