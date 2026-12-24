@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use super::super::report::untimed;
 use super::{Driver, PATIENCE, POLL};
 
 impl Driver {
@@ -14,6 +15,8 @@ impl Driver {
     /// 2. The app sends `worktree.list {refresh: true}` on that core's link ([`RootView::sync_shown_link`]); the
     ///    core answers it once every git project is refreshed (the refresh in flight, then one rerun, each applied)
     ///    and after all it queued for that link before, so once nothing is pending again the app has read it all.
+    ///
+    /// The case waits here for the cores' `git` processes, which is no work of its own ([`untimed`]).
     ///
     /// [`RootView::sync_shown_link`]: zookeepr_app::ui::root::RootView::sync_shown_link
     pub fn settle_cores(&mut self) {
@@ -28,8 +31,10 @@ impl Driver {
             assert!(start.elapsed() < PATIENCE, "{}: {what} never answered", driver.scenario);
             std::thread::sleep(POLL);
         };
-        answered(self, "the app's requests (its `app.view`)");
-        self.cx.update(|cx| root.update(cx, |root, _| root.sync_shown_link()));
-        answered(self, "the app's `worktree.list {refresh: true}` reads");
+        untimed(|| {
+            answered(self, "the app's requests (its `app.view`)");
+            self.cx.update(|cx| root.update(cx, |root, _| root.sync_shown_link()));
+            answered(self, "the app's `worktree.list {refresh: true}` reads");
+        });
     }
 }
