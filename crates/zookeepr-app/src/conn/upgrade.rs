@@ -340,12 +340,14 @@ mod tests {
         c.on_item(link, refused(PROTO + 1), 1);
         assert_eq!((c.state.end(), c.state.retry_at(1)), (Some(&End::NewerCore), None));
         assert!(!c.restart_core() && requests(&rx).is_empty() && c.wire().is_none());
-        // One of an older protocol gets the banner, as everywhere.
-        let (mut c, link, rx) = server();
-        c.on_item(link, refused(PROTO - 1), 1);
-        assert_eq!(c.state.phase(), Phase::Refused { live_terminals: 0 });
-        assert!(c.restart_core());
-        assert_eq!(restarts(&requests(&rx)), [json!(false)]);
+        // One of an older protocol, and one that refuses for another reason, get the banner, as everywhere.
+        for have in [PROTO - 1, PROTO] {
+            let (mut c, link, rx) = server();
+            c.on_item(link, refused(have), 1);
+            assert_eq!(c.state.phase(), Phase::Refused { live_terminals: 0 });
+            assert!(c.restart_core());
+            assert_eq!(restarts(&requests(&rx)), [json!(false)]);
+        }
     }
 
     /// AC-SSH-12: the program's way to a server shows while it lasts.

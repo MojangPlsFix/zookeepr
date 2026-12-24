@@ -165,7 +165,11 @@ impl Launch {
             None => Err(Failed::from("nothing to do before the bridge".to_owned())),
             Some(Before::Distro(deploy)) => self.open_distro(deploy).map_err(Failed::from),
             Some(Before::Server(ssh)) => {
-                let launch = |args| Launch { args, ..self.clone() }.command();
+                let launch = |args| {
+                    let mut launch = self.clone();
+                    launch.args = args;
+                    launch.command()
+                };
                 let bridge = session
                     .connect(ssh, &self.program, launch, installing)
                     .map_err(|end| Failed {

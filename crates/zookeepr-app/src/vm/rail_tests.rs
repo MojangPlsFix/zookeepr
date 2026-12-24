@@ -86,6 +86,8 @@ fn metrics_and_icons_equal_ui_spec() {
         ("badge_right", BADGE_RIGHT),
         ("badge_bottom", BADGE_BOTTOM),
         ("done_dot", DONE_DOT),
+        ("server_icon_width", SERVER_ICON_WIDTH),
+        ("server_letters", SERVER_LETTERS),
     ] {
         assert_eq!(num(rail, key), ours, "metrics.rail.{key}");
     }
