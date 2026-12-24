@@ -483,6 +483,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// What no writer takes off the queue is counted, in bytes.
+    #[test]
+    fn a_wire_counts_what_waits_on_it() {
+        let (tx, rx) = mpsc::channel();
+        let wire = Wire::new(tx);
+        assert_eq!(wire.queued(), 0);
+        wire.data(3, &[0; 5000]);
+        wire.clone().close(3);
+        let waiting: usize = rx.try_iter().map(|bytes| bytes.len()).sum();
+        assert!(waiting > 5000);
+        assert_eq!(wire.queued(), waiting);
+    }
+
     #[test]
     fn added_paths_go_to_the_environment_that_reads_them() {
         assert_eq!(
