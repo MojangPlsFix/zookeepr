@@ -475,7 +475,7 @@ impl RootView {
         let added = self.servers.adding.is_some();
         self.close_server_dialog(cx);
         if added {
-            self.focus_terminal(window, cx);
+            self.focus_shown(window, cx);
         } else {
             self.refocus(invoker, window, cx);
         }

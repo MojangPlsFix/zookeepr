@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context, Entity, Pixels, Point, Subscription, Task, Window};
+use gpui::{AppContext as _, Context, Entity, Focusable as _, Pixels, Point, Subscription, Task, Window};
 use zookeepr_proto::usage::Provider;
 
 use super::RootView;
@@ -99,7 +99,7 @@ impl RootView {
             cx.observe_window_activation(window, |this, window, cx| this.sync_usage(window, cx)),
             cx.observe_global_in::<AppConfig>(window, |this, window, cx| this.sync_usage(window, cx)),
         ];
-        view.update(cx, |view, cx| view.focus_refresh(window, cx));
+        window.focus(&view.focus_handle(cx), cx);
         self.usage = Some(OpenUsage {
             provider,
             view,
@@ -131,7 +131,7 @@ impl RootView {
         let rail = self.session.as_ref().map(|s| s.rail.clone());
         let refocused = rail.is_some_and(|rail| rail.update(cx, |rail, cx| rail.focus_stop(&stop, window, cx)));
         if !refocused {
-            self.focus_terminal(window, cx);
+            self.focus_shown(window, cx);
         }
         cx.notify();
     }

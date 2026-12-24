@@ -913,11 +913,11 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Setup:** Linux. The testkit's `sshd` (§2.15) as the server `box`, with a repository and a FAKE `claude` of its own; the app's `ssh` is the client that knows it. Skipped where there is no `sshd`.
 - **Steps** (`e2e_38_a_server_from_adding_to_removing`):
   1. **Add.** `+` on the rail, the address, Enter: the core is installed there and connected, with no question (AC-SSH-40, AC-RAIL-26, AC-SSH-12).
-  2. **Use.** A project by its path there, a shell and an agent in it (AC-SSH-47).
+  2. **Use.** The first project by its path there, then a shell by its shortcut with no click in between, and an agent (AC-SSH-47, AC-KEY-17).
   3. **Close and open the window.** Both are there and run (AC-SSH-47).
   4. **Quit and start the app.** The server connects by itself, with the same two terminals (AC-SSH-21, AC-SSH-47).
   5. **Remove, with the tick.** The question counts both; afterwards nothing of zookeepr runs or lies on the server, and the entry and its snapshot are gone here (AC-SSH-42, AC-SSH-43).
-- **ACs:** AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26.
+- **ACs:** AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26.
 
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
@@ -1382,7 +1382,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-35 | AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06 |
 | E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
-| E2E-38 | AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26 |
+| E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

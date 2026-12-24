@@ -286,6 +286,8 @@ fn a_server_is_added_with_one_field() {
             app.asking("ssh:web-1");
             app.welcome(3, 1000);
             assert_eq!((app.told(), app.selected()), (None, "ssh:web-1".to_owned()));
+            app.d.keys("ctrl-shift-p");
+            assert!(crate::pal::palette_focused(&mut app.d), "AC-KEY-17: the keys arrive");
         },
     );
 }

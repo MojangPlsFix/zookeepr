@@ -1,7 +1,7 @@
 //! The palette and its steps: opening and closing it, the chooser steps (`New worktree…`, the new tab),
 //! their picks and commands, and the `Add project…` path step.
 
-use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, Window};
+use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
 use super::{RootEvent, RootView, not_connected};
@@ -175,37 +175,6 @@ impl RootView {
             self.invoker = self.chrome_focus(window, cx);
         }
         self.push_views(window, cx);
-    }
-
-    /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
-    pub(super) fn chrome_focus(&self, window: &Window, cx: &gpui::App) -> Option<FocusHandle> {
-        let focused = window.focused(cx)?;
-        let terminal = self
-            .active_tab()
-            .and_then(|id| self.terminal_view(id))
-            .is_some_and(|view| view.focus_handle(cx) == focused);
-        (!terminal && focused != self.focus).then_some(focused)
-    }
-
-    /// Focus back to `invoker` (AC-TERM-08, AC-KEY-07) while it is still drawn, else to the terminal.
-    pub(super) fn refocus(&mut self, invoker: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
-        match invoker.filter(|handle| handle.is_rendered(window)) {
-            Some(handle) => window.focus(&handle, cx),
-            None => self.focus_terminal(window, cx),
-        }
-    }
-
-    /// Focus back to the invoker of the closed palette, dialog or page: the chrome stop it was opened from, else the
-    /// terminal, which it no longer covers.
-    pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.push_views(window, cx);
-        // A palette opened over the Agents page (a distro start) returns to the page.
-        if let Some(page) = &self.skills {
-            window.focus(&page.focus_handle(cx), cx);
-        } else {
-            let invoker = self.invoker.take();
-            self.refocus(invoker, window, cx);
-        }
     }
 
     /// Opens a palette text step with its starting text in the field (selected when `select`).

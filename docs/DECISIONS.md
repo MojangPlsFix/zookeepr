@@ -2118,3 +2118,15 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   text of a changed host.
 - **The command for a changed host** is made only of a plain host name and file name: a jump host can write to the same stream,
   and the user may paste the command into a shell.
+
+## The focus never ends nowhere (user and agent, 2026-12-24)
+
+(The user: shortcuts must work after the first project is added with the mouse, and in every other window without a focused
+view. How is the agent's.)
+
+- GPUI sends keys to the window's root only through a focused view that is drawn. `RootView::focus_shown`
+  (`ui/root/keyboard.rs`) is the one place that says where the focus belongs: the topmost thing open, else the settings page,
+  else the visible terminal, else the window itself. GPUI calls it once the focused view is not drawn any more, and whatever
+  closes or shows something without a place of its own for the focus calls it too.
+- So news from a core (a new worktree, another tab) no longer take the keys from an open dialog or palette, and a palette
+  opened over the error list returns to it.

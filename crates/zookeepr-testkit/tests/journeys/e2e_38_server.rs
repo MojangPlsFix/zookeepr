@@ -12,7 +12,7 @@ use zookeepr_testkit::sshd::HOST;
 use zookeepr_testkit::{Instance, Must as _, Sshd, bin_dir, skip_without, zk_journey};
 
 use crate::app_steps::{connected, copy, shows};
-use crate::env_steps::{echo_product, live_shell, open_worktree, screen_has};
+use crate::env_steps::{echo_product, live_shell, screen_has};
 use crate::git_steps::until;
 use crate::mouse_steps::{dialog, press};
 
@@ -97,15 +97,12 @@ zk_journey! {
             let config = std::fs::read_to_string(inst.path("config/config.toml")).must("config.toml");
             assert!(config.contains("[servers.box]\ndestination = \"box\"\n"), "{config}");
         });
-        let (shell, agent) = j.step("a project, a shell and an agent there, as in a distro", &["AC-SSH-47"], || {
+        let (shell, agent) = j.step("a project, a shell and an agent there, as in a distro", &["AC-SSH-47", "AC-KEY-17"], || {
             app.click_shown("panel.tree.add_project");
             app.wait(json!({"path": "$.palette.path", "eq": "Add project ›"}));
             app.type_text("~/work");
             app.keys("enter");
-            let state = until(&mut app, "the worktree", |state| {
-                (state["worktrees"].as_array()?.len() == 1).then(|| state.clone())
-            });
-            open_worktree(&mut app, state["worktrees"][0]["id"].as_str().must("its id"));
+            // Without a click in between: the button that had the focus went with the first project (AC-KEY-17).
             let shell = live_shell(&mut app);
             app.type_text("pwd\n");
             let work = home.join("work").display().to_string();

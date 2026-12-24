@@ -177,12 +177,8 @@ impl RootView {
             .as_deref()
             .and_then(|id| conn.terminals.iter().find(|t| t.id.as_str() == id))
             .cloned();
-        if self.palette.is_none() && self.dialog.is_none() && self.asking.is_closed() && self.settings.is_none() {
-            match &id {
-                Some(id) => s.mirrors.focus(id, window, cx),
-                // The focused view may be gone with its tab: global chords still reach the root.
-                None => window.focus(&self.focus, cx),
-            }
+        if self.settings.is_none() {
+            self.focus_shown(window, cx);
         }
         let worktree = self.projects.read(cx).tree().selected().cloned();
         if let (Some(tab), Some(worktree)) = (tab, worktree)
@@ -471,7 +467,7 @@ impl RootView {
                     .is_some_and(|s| s.tabs.read(cx).zoom_focused(window));
                 self.run_action("zoom.reset", window, cx);
                 if held {
-                    self.focus_terminal(window, cx);
+                    self.focus_shown(window, cx);
                 }
             }
             TabsEvent::CloseWindow => window.remove_window(),

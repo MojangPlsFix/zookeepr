@@ -30,12 +30,7 @@ pub(super) struct Asking {
     started: u64,
 }
 
-impl Asking {
-    /// No question is open.
-    pub(super) fn is_closed(&self) -> bool {
-        self.open.is_none()
-    }
-}
+impl Asking {}
 
 struct Connection {
     no: u64,

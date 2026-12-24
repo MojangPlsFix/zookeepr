@@ -220,7 +220,7 @@ impl RootView {
                     let dismissed = self.dismiss_overlays(cx);
                     self.show_env_at(i, window, cx);
                     if dismissed {
-                        self.focus_terminal(window, cx);
+                        self.focus_shown(window, cx);
                     }
                 }
             }
@@ -230,7 +230,7 @@ impl RootView {
             RailAction::Move { id, to } => self.move_env(&id, to, cx),
             RailAction::OpenErrors => self.open_errors(window, cx),
             RailAction::OpenSettings => self.toggle_settings(window, cx),
-            RailAction::Leave => self.focus_terminal(window, cx),
+            RailAction::Leave => self.focus_shown(window, cx),
             RailAction::OpenSearch => self.open_search(window, cx),
             RailAction::OpenUsage(provider) => self.toggle_usage(provider, window, cx),
             RailAction::OpenUpdate => self.toggle_update(window, cx),
@@ -259,22 +259,6 @@ impl RootView {
         self.ui.selected_env = Some(s.envs[i].spec.id.clone());
         self.changed(cx);
         self.feed_tree(i, cx);
-    }
-
-    /// Focus back to the work column: the open settings page, else the visible terminal, else the root.
-    pub(super) fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(page) = self.settings().cloned() {
-            page.update(cx, |page, cx| page.refocus(window, cx));
-            return;
-        }
-        match self.session.as_ref().and_then(|s| s.active.clone()) {
-            Some(id) => {
-                if let Some(s) = self.session.as_ref() {
-                    s.mirrors.focus(&id, window, cx);
-                }
-            }
-            None => window.focus(&self.focus, cx),
-        }
     }
 
     pub(super) fn open_logs(&mut self, cx: &mut Context<Self>) {

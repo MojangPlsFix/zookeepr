@@ -154,7 +154,12 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
     assert_eq!(role("Quit, keep them running"), Some("Button"));
     assert!(json_has(&tree, &d.body), "the dialog body is its description");
     let focused = tree.focus.as_ref().and_then(|key| tree.nodes[key].label.as_deref());
-    assert_eq!(focused, Some("Name"), "the focused field is reported");
+    // The modal of this scene has its glyph search open.
+    assert_eq!(
+        focused,
+        Some("Glyph name or codepoint"),
+        "the focused field is reported"
+    );
 }
 
 fn json_has(tree: &A11yTree, text: &str) -> bool {

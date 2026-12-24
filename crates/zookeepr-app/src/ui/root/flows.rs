@@ -226,7 +226,7 @@ impl RootView {
                 if created {
                     self.open_tab(Some(worktree.path.as_str()), window, cx);
                 } else {
-                    self.focus_terminal(window, cx);
+                    self.focus_shown(window, cx);
                 }
             }
             Update::WorktreeCreateFailed { branch, message } => {

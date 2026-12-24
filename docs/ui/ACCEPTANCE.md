@@ -592,6 +592,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-KEY-14 | Chords appear only on palette action rows and in tooltips: across all scenario text dumps, no other painted text matches a chord pattern. | all mockup scenarios except `f3-tray-toast` | text | R15, DD8 | M1 |
 | AC-KEY-15 | `Ctrl+Shift+O` opens the search from any focus state. Split from AC-KEY-06. | `c3-main` | interact | D29, D30b, M3.U11 | M3 |
 | AC-KEY-16 | `Ctrl+Shift+PageUp`/`PageDown` scroll the visible terminal by its height less one line, `Ctrl+Shift+Home`/`End` to the top and bottom; typing returns to the bottom and the scroll thumb shows as for the wheel. The chords send the program nothing, with mouse reporting too. On the alternate screen, where nothing scrolls, the program gets the plain `PageUp`, `PageDown`, `Ctrl+Home` or `Ctrl+End` instead. Rebound or `"none"`, the program gets the chord itself. The palette lists the actions with their chords. | `c3-main` | interact, unit | D29, user 2026-12-22 | M1 |
+| AC-KEY-17 | The shortcuts work whatever became of the view that had the focus: the first project was added with the mouse, the last tab was closed, a dialog closed whose invoker is gone, or the window shows an environment without the tree that had it. The focus is then on the topmost thing that is open, else on the settings page, else in the visible terminal, else on the window itself. | `c3-main` | interact | User decision 2026-12-24 | M5 |
 
 ### A11Y · Accessibility
 
@@ -873,7 +874,7 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | D27 | Theme, Signal palette, animation, scrim, no accent bars | AC-TOK-01, AC-TOK-03, AC-TOK-06, AC-TOK-07, AC-TOK-09, AC-TOK-10, AC-TOK-15, AC-RAIL-04, AC-PANEL-09, AC-TREE-10, AC-STAT-01, AC-STAT-03, AC-STAT-05, AC-STAT-06, AC-STAT-07, AC-STAT-14, AC-STAT-15, AC-TREE-05, AC-A11Y-02, AC-A11Y-07, AC-STATE-07, AC-STATE-20, AC-STATE-22, AC-PERF-02, AC-PERF-03, AC-PERF-04 |
 | D28 | Fonts (terminal size and line height configurable, user 2026-12-14) | AC-TYPE-01, AC-TYPE-07, AC-TYPE-08, AC-TYPE-10, AC-TYPE-13, AC-TERM-05 |
 | D28a | Logos | AC-MODAL-06, AC-TRAY-05, AC-TRAY-06, AC-TRAY-07, AC-TRAY-08, AC-TRAY-09, AC-TRAY-12, AC-TRAY-17, AC-TRAY-19, AC-TRAY-20, AC-TRAY-26 |
-| D29 | Keyboard, palette | AC-RAIL-15, AC-RAIL-20, AC-TREE-12, AC-TABS-15, AC-TABS-16, AC-TABS-21, AC-TABS-25, AC-PAL-24, AC-KEY-15, AC-PAL-01, AC-PAL-07, AC-PAL-09, AC-PAL-11, AC-PAL-12, AC-PAL-13, AC-WT-01, AC-KEY-01, AC-KEY-02, AC-KEY-03, AC-KEY-04, AC-KEY-06, AC-TABS-22, AC-STATE-26, AC-TERM-17 |
+| D29 | Keyboard, palette | AC-KEY-17, AC-RAIL-15, AC-RAIL-20, AC-TREE-12, AC-TABS-15, AC-TABS-16, AC-TABS-21, AC-TABS-25, AC-PAL-24, AC-KEY-15, AC-PAL-01, AC-PAL-07, AC-PAL-09, AC-PAL-11, AC-PAL-12, AC-PAL-13, AC-WT-01, AC-KEY-01, AC-KEY-02, AC-KEY-03, AC-KEY-04, AC-KEY-06, AC-TABS-22, AC-STATE-26, AC-TERM-17 |
 | D30 | Attention and notifications | AC-RAIL-06, AC-RAIL-07, AC-STAT-14, AC-TRAY-13, AC-TRAY-14, AC-TRAY-15, AC-TRAY-16, AC-TRAY-17, AC-TRAY-18, AC-TRAY-19, AC-TRAY-20, AC-TRAY-23 |
 | D30a | Accessibility | AC-STAT-07, AC-USAGE-09, AC-PANEL-33, AC-PANEL-39, AC-MODAL-11, AC-A11Y-01, AC-A11Y-02, AC-A11Y-03, AC-A11Y-04, AC-A11Y-06, AC-A11Y-07, AC-A11Y-08, AC-A11Y-09, AC-A11Y-10, AC-A11Y-11, AC-TABS-26, AC-TERM-12 |
 | D30b | Search | AC-RAIL-20, AC-PANEL-06, AC-PANEL-07, AC-PANEL-10, AC-PAL-15, AC-PAL-16, AC-PAL-18, AC-PAL-19, AC-PAL-23, AC-PAL-24, AC-PAL-25, AC-KEY-06, AC-KEY-15, AC-PAL-26, AC-PAL-27, AC-PANEL-45, AC-PANEL-46 |
@@ -967,6 +968,8 @@ Agents updated before their sessions come back (user, 2026-12-22 and 2026-12-23)
 The tray menu (user, 2026-12-22), no ID renumbered. New, appended: AC-TRAY-28 to AC-TRAY-32. Amended in place: AC-TRAY-02, AC-TRAY-20.
 
 Before alpha 5 (agent, 2026-12-24), no ID renumbered. New, appended: AC-MODAL-41. Amended in place: AC-MODAL-01, AC-MODAL-26, AC-MODAL-39, AC-PANEL-44, AC-PANEL-48, AC-PANEL-55, AC-TRAY-03, AC-USAGE-01.
+
+Shortcuts without a focused view (user, 2026-12-24), no ID renumbered. New, appended: AC-KEY-17.
 
 Linux servers in the rail (agent, 2026-12-24), no ID renumbered. New, appended: AC-RAIL-25, AC-RAIL-26, AC-RAIL-27. Amended in place: AC-RAIL-03.
 
