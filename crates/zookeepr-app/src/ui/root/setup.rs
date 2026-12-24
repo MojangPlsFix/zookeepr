@@ -121,6 +121,11 @@ impl RootView {
 
     /// Whether something that opens on its own has to wait: there is no window, or something else is open in it.
     pub(super) fn covered(&self) -> bool {
+        self.ask_view().is_some() || self.covered_for_question()
+    }
+
+    /// Whether a question of `ssh` has to wait: it comes before everything else that opens on its own.
+    pub(super) fn covered_for_question(&self) -> bool {
         self.window.is_none()
             || self.palette.is_some()
             || self.dialog.is_some()
@@ -133,6 +138,7 @@ impl RootView {
     /// After every change of the root: once what covered the window is gone, however it closed, what waited for it opens,
     /// unless the close itself opens something else.
     pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_question(window, cx);
         let covered = self.covered();
         if std::mem::replace(&mut self.was_covered, covered) && !covered {
             cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
@@ -142,6 +148,7 @@ impl RootView {
     /// Opens what waited for a window with nothing else open: the question sessions wait for first, then the setup's, else
     /// what the update notice has to say.
     pub(super) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_question(window, cx);
         self.was_covered = self.covered();
         self.tell_failed_updates(cx);
         self.ask_update_first(window, cx);

@@ -547,7 +547,7 @@ fn a_server_that_waits_for_the_user_is_not_tried_again() {
     c.lost(30);
     assert_eq!(c.end(), Some(&End::Unreachable(String::new())));
     assert!(c.retry_at(30).is_some());
-    c.ended_by(End::ChangedHost);
+    c.ended_by(End::ChangedHost(Default::default()));
     assert_eq!(c.retry_at(40), None);
     c.restart();
     assert_eq!((c.end(), c.retry_at(40)), (None, Some(40)));

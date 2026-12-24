@@ -71,6 +71,7 @@ use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::ui_state::UiState;
 
 mod agents;
+mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
 mod commands;
@@ -429,6 +430,8 @@ pub struct RootView {
     settings_category: Option<&'static str>,
     /// The "Set up all" that waits for its environments.
     setup_run: Option<crate::vm::setup::Run>,
+    /// What `ssh` asks for a connection the user started.
+    asking: ask::Asking,
     /// Since when `Update agents before they resume?` is due, and whether a timer asks it.
     update_first: Option<(u64, bool)>,
     /// The `Environment: <name>` rows of the open command palette.

@@ -18,6 +18,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/update/**/*.rs",    # the app's update: release choice, "In short", checksum check
   "crates/zookeepr/src/git/**/*.rs",       # porcelain parsers, command table
   "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
+  "crates/zookeepr/src/ssh_ask/**/*.rs",   # who may ask, which question an answer belongs to
   "crates/zookeepr/src/cli/**/*.rs",       # envelope and error mapping
   "crates/zookeepr/src/store/**/*.rs",     # recovery table, migration ladder, debounce, publish sequencing
   "crates/zookeepr/src/env/**/*.rs",       # shell detection, terminal env, shell integration decisions
@@ -106,6 +107,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/watch_sys.rs",  # inotify and Windows folder notifications; decisions in vm/config/load.rs
+  "crates/zookeepr-app/src/conn/ask.rs",  # IO shell: the `zookeepr ssh-ask` process and its pipes; decisions live in vm/ask.rs
+  "crates/zookeepr/src/ssh_ask/sys.rs",    # IO shell: the socket, a thread per caller, stdio; decisions live in ssh_ask/mod.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
