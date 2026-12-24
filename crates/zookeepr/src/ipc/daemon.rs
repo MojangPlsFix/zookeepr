@@ -524,7 +524,7 @@ fn serve() -> i32 {
         eprintln!("zookeepr core serve: {err}");
         return 1;
     }
-    if let Err(err) = std::fs::create_dir_all(&layout.state) {
+    if let Err(err) = crate::layout::prepare_state_dir(&layout) {
         eprintln!("zookeepr core serve: {}: {err}", layout.state.display());
         return 1;
     }

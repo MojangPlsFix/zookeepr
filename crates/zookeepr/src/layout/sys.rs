@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use zookeepr_proto::layout::{
     DirFacts, ENV_KEYS, Env, Facts, Inputs, Layout, LayoutError, Platform, SOCKET_NAME, SocketSource, check_run_dir,
-    resolve,
+    owns_state, resolve,
 };
 
 use crate::ipc::launch::{caller_env, detach::Login};
@@ -223,10 +223,23 @@ fn in_use(layout: Layout) -> Layout {
     }
 }
 
+/// Makes the state dir, whose files say what the user's terminals run: his alone, whatever the login's umask, also where
+/// an older version made it for more. One that the user names or links himself keeps its mode.
+pub fn prepare_state_dir(layout: &Layout) -> io::Result<()> {
+    let state = &layout.state;
+    let env = process_env().map_err(io::Error::other)?;
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let own = owns_state(layout.platform, &env, &cwd.to_string_lossy(), state);
+    sys_state_dir(state, own)
+}
+
 /// Creates the run dir (mode 0700; Windows: a DACL for this user alone) when it is missing, then re-checks owner and
 /// mode (Windows: owner and DACL). An existing dir that fails the check is an error and is left untouched.
 pub fn prepare_run_dir(layout: &Layout) -> Result<(), LayoutError> {
     let run = &layout.run;
+    if run.starts_with(&layout.state) {
+        prepare_state_dir(layout).map_err(|e| io_error(&layout.state.to_string_lossy(), &e))?;
+    }
     if let Some(parent) = run.parent() {
         std::fs::create_dir_all(parent).map_err(|e| io_error(&parent.to_string_lossy(), &e))?;
     }
@@ -299,6 +312,26 @@ fn sys_mkdir_private(path: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
+#[cfg(unix)]
+fn sys_state_dir(dir: &Path, own: bool) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let found = std::fs::symlink_metadata(dir)?;
+    if own && found.is_dir() && found.permissions().mode() & 0o777 != 0o700 {
+        // A file system without modes is no reason not to start.
+        if let Err(error) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+            tracing::warn!(%error, dir = %dir.display(), "others may read the state");
+        }
+    }
+    Ok(())
+}
+
+/// `%LOCALAPPDATA%` is the user's alone already.
+#[cfg(windows)]
+fn sys_state_dir(dir: &Path, _own: bool) -> io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
 #[cfg(windows)]
 fn sys_mkdir_private(path: &Path) -> io::Result<()> {
     platform::sys_create_private_dir(path)
@@ -307,6 +340,35 @@ fn sys_mkdir_private(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AC-SEC-19: the files in it name the user's folders and what he started.
+    #[cfg(unix)]
+    #[test]
+    fn the_state_dir_is_made_the_users_alone_and_his_own_folders_stay() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let root = std::env::temp_dir().join(format!("zk-state-dir-{}", std::process::id()));
+        let chmod = |dir: &Path, mode| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        let (home, state) = (root.join("user"), root.join("user/zookeepr"));
+        std::fs::create_dir_all(&home).unwrap();
+        chmod(&home, 0o755);
+        sys_state_dir(&state.join("new/zookeepr"), true).unwrap();
+        for made in [state.clone(), state.join("new"), state.join("new/zookeepr")] {
+            assert_eq!(mode(&made), 0o700, "{}", made.display());
+        }
+        for old in [0o775, 0o755, 0o500] {
+            chmod(&state, old);
+            sys_state_dir(&state, true).unwrap();
+            assert_eq!((mode(&state), mode(&home)), (0o700, 0o755), "{old:o}");
+        }
+        // Named by the user, or a link of his.
+        chmod(&state, 0o750);
+        sys_state_dir(&state, false).unwrap();
+        symlink(&state, home.join("link")).unwrap();
+        sys_state_dir(&home.join("link"), true).unwrap();
+        assert_eq!(mode(&state), 0o750);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn drvfs_is_9p_and_wsl1_drvfs_not_the_wsl1_root() {

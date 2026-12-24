@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use crate::conn::{Before, Launch};
-use crate::ssh_deploy::{random_id, version};
+use crate::ssh_deploy::{Config, random_id, version};
 use crate::vm::server::End;
 use crate::vm::ssh_args;
 use crate::vm::ssh_deploy::command;
@@ -51,6 +51,7 @@ impl Removal {
         };
         let cannot = |e: io::Error| Kept::NoLink(End::Ssh(format!("cannot start {}: {e}", launch.program.display())));
         let version = version(&launch.program).map_err(|why| Kept::NoLink(End::Ssh(why)))?;
+        let config = Config::of(ssh, &launch.program, version);
         let id = random_id();
         let text = script(&id, &ssh.root, ssh.isolated);
         let ours = ssh_args::args(version, &ssh.destination, ssh.asking, &command(&text));
@@ -94,7 +95,7 @@ impl Removal {
             errors: errors.unwrap_or_default().lines().map(str::to_owned).collect(),
         };
         let code = ended.and_then(Result::ok).and_then(|status| status.code());
-        outcome(&id, code, &said)
+        outcome(&id, code, &said, || config.read())
     }
 }
 

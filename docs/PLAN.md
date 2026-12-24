@@ -280,7 +280,7 @@ Headless D42: the app is the only writer of `envs/*.json`, so a WSL agent create
 
 From alpha 6 (DECISIONS "Linux servers over SSH"; proof, measurements and the remote script: `docs/spikes/f-ssh.md`; criteria: `docs/acceptance/servers.md`). A server is the environment `ssh:<key>`, an entry `[servers.<key>]` of `config.toml`. It runs the same static core as a distro, which calls itself `native`; the app puts the connection's id on everything it receives.
 
-**Connect.** One `ssh` child per server: `%SystemRoot%\System32\OpenSSH\ssh.exe` on Windows, the first `ssh` on `PATH` on Linux, 8.4 or newer. One sign-in covers all of it:
+**Connect.** One `ssh` child per server: `%SystemRoot%\System32\OpenSSH\ssh.exe` on Windows, the first `ssh` on `PATH` on Linux, 8.5 or newer. One sign-in covers all of it:
 
 1. `ssh <fixed options> [-o BatchMode=yes] -- <destination> <one-line sh start>`. The options switch off what a user's config may add and a bridge cannot bear: a terminal, a remote command, forwarded agents and ports, a shared connection. Keys, jump hosts and known hosts stay the user's.
 2. The app sends the script (`assets/ssh-connect.sh`) on stdin. It checks the installed core by SHA-256 (by `cksum` where there is no `sha256sum`) and answers a line that starts with this connection's nonce; what a login shell prints before that line is skipped, up to 64 KiB.

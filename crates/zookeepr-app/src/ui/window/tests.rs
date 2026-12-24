@@ -228,3 +228,21 @@ fn applied_reloads_run_the_hook_and_failed_ones_do_not() {
     assert_eq!(*seen.borrow(), [(false, true), (false, false)]);
     assert_eq!(config.generation(), 2);
 }
+
+/// AC-SEC-19.
+#[cfg(unix)]
+#[test]
+fn the_app_closes_its_state_dir_to_others() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = std::env::temp_dir().join(format!("zk-app-state-{}", std::process::id()));
+    let state = root.join("zookeepr");
+    let mode = || fs::metadata(&state).unwrap().permissions().mode() & 0o777;
+    sys_state_dir(&state, true).unwrap();
+    assert_eq!(mode(), 0o700);
+    for (own, left) in [(false, 0o755), (true, 0o700)] {
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap();
+        sys_state_dir(&state, own).unwrap();
+        assert_eq!(mode(), left);
+    }
+    fs::remove_dir_all(&root).unwrap();
+}

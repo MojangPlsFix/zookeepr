@@ -3,7 +3,7 @@
 
 use super::server::{End, Server};
 use super::server_words;
-use super::ssh_end::{self, Said, Stage};
+use super::ssh_end::{self, Local, Said, Stage};
 use super::status::sanitize_msg;
 
 /// The script (`assets/ssh-remove.sh`); [`script`] puts its settings in front.
@@ -26,8 +26,8 @@ pub enum Kept {
     Refused(String),
 }
 
-/// What came of the script, whose run ended with `code` and `said` this.
-pub fn outcome(id: &str, code: Option<i32>, said: &Said) -> Result<(), Kept> {
+/// What came of the script, whose run ended with `code` and `said` this. The user started it, so `local` may be asked.
+pub fn outcome(id: &str, code: Option<i32>, said: &Said, local: impl FnOnce() -> Local) -> Result<(), Kept> {
     let answer = said
         .printed
         .lines()
@@ -37,7 +37,7 @@ pub fn outcome(id: &str, code: Option<i32>, said: &Said) -> Result<(), Kept> {
         Some(("removed", _)) => Ok(()),
         Some(("own", _)) => Err(Kept::Own),
         Some((_, why)) => Err(Kept::Refused(sanitize_msg(why))),
-        None => Err(match ssh_end::end(Stage::Connecting, code, said) {
+        None => Err(match ssh_end::end(Stage::Connecting, code, said, true, local) {
             End::NotInstalled(why) => Kept::Refused(why),
             end => Kept::NoLink(end),
         }),
@@ -69,6 +69,10 @@ mod tests {
             printed: printed.to_owned(),
             errors: errors.iter().map(|line| (*line).to_owned()).collect(),
         }
+    }
+
+    fn outcome(id: &str, code: Option<i32>, said: &Said) -> Result<(), Kept> {
+        super::outcome(id, code, said, || Local::Unknown)
     }
 
     #[test]

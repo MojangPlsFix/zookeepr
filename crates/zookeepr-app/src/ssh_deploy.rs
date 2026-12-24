@@ -21,7 +21,7 @@ use crate::vm::deploy::{self, Bundle};
 use crate::vm::server::{Destination, End, Server};
 use crate::vm::ssh_args::{self, OLDEST, SshVersion};
 use crate::vm::ssh_deploy::{Answer, Cksum, Listener, Run, Step, command, next, patience, percent, rank, script};
-use crate::vm::ssh_end::{self, Said, Stage};
+use crate::vm::ssh_end::{self, Local, Said, Stage};
 use crate::vm::status::sanitize_msg;
 use crate::wsl_deploy::{self, FileMemo};
 
@@ -30,6 +30,8 @@ const THREAD_STACK: usize = 128 << 10;
 const CHUNK: usize = 64 << 10;
 /// How long `ssh` may take to end after its output ended, before it is killed.
 const LEAVE: Duration = Duration::from_secs(2);
+/// How long `ssh` may take for what it does without the network (`-V`, `-G`).
+const LOCAL: Duration = Duration::from_secs(10);
 /// What one link logs and keeps of `ssh`'s stderr, where a server can write.
 const LINES_MAX: usize = 100;
 const LINE_MAX: usize = 1024;
@@ -116,8 +118,48 @@ struct State {
     /// The session's end is being told: no thread has to look after it any more.
     over: bool,
     said: Said,
+    /// How [`Session::end`] asks `ssh` what it makes of the user's config, and whether the user started the connection.
+    config: Option<(Config, bool)>,
     /// Whether stderr is still read.
     reading: bool,
+}
+
+/// What `ssh` makes of the user's config for one server (`ssh -G`): a run without the network.
+#[derive(Debug)]
+pub(crate) struct Config {
+    program: PathBuf,
+    args: Vec<OsString>,
+}
+
+impl Config {
+    pub(crate) fn of(ssh: &Ssh, program: &Path, version: SshVersion) -> Config {
+        let ours = ssh_args::config_args(version, &ssh.destination);
+        Config {
+            program: program.to_owned(),
+            args: ssh
+                .options
+                .iter()
+                .cloned()
+                .chain(ours.into_iter().map(OsString::from))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn read(&self) -> Local {
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        match wsl_deploy::run(command, None::<io::Empty>, LOCAL) {
+            Ok(done) => Local::new(done.success, done.stdout, &done.stderr),
+            Err(err) => {
+                tracing::warn!(%err, "ssh -G");
+                Local::Unknown
+            }
+        }
+    }
 }
 
 impl Session {
@@ -132,6 +174,7 @@ impl Session {
                 quiet: None,
                 over: false,
                 said: Said::default(),
+                config: None,
                 reading: false,
             }),
             changed: Condvar::new(),
@@ -181,8 +224,8 @@ impl Session {
         mut installing: impl FnMut(u8),
     ) -> Result<Bridge, End> {
         let version = version(program).map_err(End::Ssh)?;
-        let (bundle, crc) =
-            bundle(&ssh.bundle).map_err(|e| End::NotInstalled(format!("{}: {e}", ssh.bundle.display())))?;
+        let (bundle, crc) = bundle(&ssh.bundle).map_err(|e| no_bundle(&ssh.bundle, &e))?;
+        self.state().config = Some((Config::of(ssh, program, version), ssh.asking));
         let id = random_id();
         let flags = if ssh.isolated {
             wsl_deploy::allowed_flags()
@@ -397,11 +440,26 @@ impl Session {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        match state.quiet {
-            Some(limit) => End::Unreachable(format!("No answer for {} s.", limit.as_secs())),
-            None => ssh_end::end(state.stage, code, &state.said),
+        if let Some(limit) = state.quiet {
+            return End::Unreachable(format!("No answer for {} s.", limit.as_secs()));
         }
+        // Nobody waits for the reason of a closed one.
+        let config = state.config.take().filter(|_| !state.closed);
+        let (stage, said) = (state.stage, std::mem::take(&mut state.said));
+        drop(state);
+        let asking = config.as_ref().is_some_and(|(_, asking)| *asking);
+        ssh_end::end(stage, code, &said, asking, || {
+            config.map_or(Local::Unknown, |(config, _)| config.read())
+        })
     }
+}
+
+/// Why there is nothing to send.
+fn no_bundle(path: &Path, error: &io::Error) -> End {
+    End::Bundle(match error.kind() {
+        io::ErrorKind::NotFound => format!("{} is missing. Install zookeepr again.", path.display()),
+        _ => error.to_string(),
+    })
 }
 
 /// The end of a connection to something that talks without running the script.
@@ -445,12 +503,12 @@ pub(crate) fn version(program: &Path) -> Result<SshVersion, String> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let done = wsl_deploy::run(command, None::<io::Empty>, Duration::from_secs(10)).map_err(io::Error::other)?;
+        let done = wsl_deploy::run(command, None::<io::Empty>, LOCAL).map_err(io::Error::other)?;
         Ok(SshVersion::parse(&done.stderr).or_else(|| SshVersion::parse(&done.stdout)))
     });
     match asked {
         Ok(Some(version)) if version >= OLDEST => Ok(version),
-        Ok(_) => Err("The ssh of this computer is older than 8.4. Update the OpenSSH client.".to_owned()),
+        Ok(_) => Err("The ssh of this computer is older than 8.5. Update the OpenSSH client.".to_owned()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             Err("This computer has no ssh. Install the OpenSSH client.".to_owned())
         }
@@ -528,9 +586,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zk-ssh-old-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (name, said, ok) in [
-            ("old", "OpenSSH_8.3p1, OpenSSL 1.1.1", false),
+            ("old", "OpenSSH_8.4p1, OpenSSL 1.1.1", false),
             ("other", "Dropbear v2022.83", false),
-            ("new", "OpenSSH_8.4p1, OpenSSL 1.1.1", true),
+            ("new", "OpenSSH_8.5p1, OpenSSL 1.1.1", true),
         ] {
             let ssh = dir.join(name);
             std::fs::write(&ssh, format!("#!/bin/sh\ntest \"$*\" = -V && echo '{said}' >&2\n")).unwrap();

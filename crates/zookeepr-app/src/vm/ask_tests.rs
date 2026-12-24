@@ -74,6 +74,9 @@ fn the_sheets_say_what_the_spec_says() {
     let body = format!("{} {}", copy("ask_changed_body", 0), copy("ask_changed_forget", 0));
     assert_eq!((changed.title, changed.body), (copy("ask_changed_title", 0), body));
     assert_eq!(changed.cancel, close);
+    let bare = super::changed("Build box", &ChangedHost::default());
+    let body = format!("{} {}", copy("ask_changed_body", 0), copy("ask_changed_remove", 0));
+    assert_eq!(bare.body, body);
     let over = over("Build box");
     assert_eq!(
         (over.title, over.body),
@@ -317,37 +320,14 @@ fn lines(lines: &[&str]) -> Vec<String> {
 /// AC-SSH-29: the new fingerprint, the command, and no way to accept.
 #[test]
 fn a_changed_host_is_explained_and_never_accepted() {
-    let said = |file: &str, host: &str| {
-        lines(&[
-            "The fingerprint for the ED25519 key sent by the remote host is",
-            &format!("{PRINT}.\r"),
-            "Please contact your system administrator.",
-            &format!("Offending ECDSA key in {file}:12\r"),
-            &format!("Host key for {host} has changed and you have requested strict checking.\r"),
-            "Host key verification failed.",
-        ])
-    };
-    let own = ChangedHost::read(&said("/home/u/.ssh/known_hosts", "build"));
+    let said = lines(&[
+        "The fingerprint for the ED25519 key sent by the remote host is",
+        &format!("{PRINT}.\r"),
+        "Host key verification failed.",
+    ]);
+    let own = ChangedHost::new(&said, Some("ssh-keygen -R build".to_owned()));
     assert_eq!(own.fingerprint.as_deref(), Some(PRINT));
-    assert_eq!(own.forget.as_deref(), Some("ssh-keygen -R build"));
-    let windows = ChangedHost::read(&said("C:\\Users\\A B/.ssh/known_hosts", "[build]:2222"));
-    assert_eq!(windows.forget.as_deref(), Some("ssh-keygen -R \"[build]:2222\""));
-    let elsewhere = ChangedHost::read(&said("C:\\my keys\\hosts", "build"));
-    assert_eq!(
-        elsewhere.forget.as_deref(),
-        Some("ssh-keygen -f \"C:\\my keys\\hosts\" -R build")
-    );
-    // A jump host writes to the same stream.
-    for (file, host) in [
-        ("/home/u/.ssh/known_hosts", "x;id"),
-        ("/home/u/.ssh/known_hosts", "-f"),
-        ("/home/u/.ssh/known_hosts", ""),
-        ("/tmp/$(id)", "build"),
-        ("/tmp/a\"b", "build"),
-    ] {
-        assert_eq!(ChangedHost::read(&said(file, host)).forget, None, "{file} {host}");
-    }
-    assert_eq!(ChangedHost::read(&lines(&["REVOKED"])), ChangedHost::default());
+    assert_eq!(ChangedHost::new(&lines(&["REVOKED"]), None), ChangedHost::default());
 
     let mut asks = Asks::new("Build box");
     asks.host_changed(own);
@@ -355,8 +335,12 @@ fn a_changed_host_is_explained_and_never_accepted() {
     assert_eq!((about, sheet.confirm, sheet.field), (About::Changed, None, None));
     assert_eq!(sheet.command.as_deref(), Some("ssh-keygen -R build"));
     assert!(sheet.body.contains("intercepting") && sheet.body.contains("run this command"));
-    assert_eq!(sheet.facts, [("New fingerprint", PRINT.to_owned())]);
-    assert!(!changed("b", &ChangedHost::default()).body.contains("command"));
+    assert_eq!(sheet.facts, [(REPORTED, PRINT.to_owned())]);
+    assert!(
+        changed("b", &ChangedHost::default())
+            .body
+            .contains("remove its old key")
+    );
     asks.dismiss(About::Changed);
     assert_eq!(asks.sheet(), None);
 }

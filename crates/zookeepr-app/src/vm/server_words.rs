@@ -26,6 +26,11 @@ fn part(words: &str) -> &str {
     words.trim().trim_end_matches('.')
 }
 
+/// `words` read from the connection to `name`: the server can have written them, whatever they look like.
+pub fn says(name: &str, words: &str) -> String {
+    format!("The connection to {name} says: “{}”.", part(words))
+}
+
 /// Why `server` is not connected, and the next step.
 pub fn failure(server: &Server, end: &End) -> String {
     let name = server.name();
@@ -36,6 +41,10 @@ pub fn failure(server: &Server, end: &End) -> String {
         End::UnknownHost => {
             format!("The identity of {name} was not confirmed. Try again and compare the fingerprint it shows.")
         }
+        End::StrictHost => format!(
+            "Your SSH settings allow only known servers, and {name} is none yet. Add its key to your known hosts, then try \
+             again."
+        ),
         End::ChangedHost(ChangedHost { forget, .. }) => {
             let mend = match forget {
                 Some(command) => format!("run {command}"),
@@ -56,6 +65,11 @@ pub fn failure(server: &Server, end: &End) -> String {
             format!("{name} does not answer. Check the address, your network and that the server is on.")
         }
         End::Ssh(words) => format!("ssh on this computer reports: {}.", part(words)),
+        End::Bundle(words) => format!(
+            "zookeepr on this computer has no program for a server: {}.",
+            part(words)
+        ),
+        End::Failed(words) => format!("{} Fix that there, then try again.", says(name, words)),
         End::Unsupported(system) => {
             format!(
                 "{name} is a {} system. zookeepr runs on Linux x86_64 servers only for now.",
@@ -67,8 +81,8 @@ pub fn failure(server: &Server, end: &End) -> String {
         }
         End::NotInstalled(words) => {
             format!(
-                "zookeepr could not start on {name}: {}. Fix that there, then try again.",
-                part(words)
+                "zookeepr could not start on {name}. {} Fix that there, then try again.",
+                says(name, words)
             )
         }
         End::NewerCore => format!("{name} runs a newer zookeepr. Update zookeepr on this computer."),
@@ -127,6 +141,15 @@ mod tests {
                 End::Ssh("This computer has no ssh. Install the OpenSSH client.".into()),
                 ["has no ssh.", "Install the OpenSSH client."],
             ),
+            (End::StrictHost, ["allow only known servers", "Add its key"]),
+            (
+                End::Bundle("/app/linux/zookeepr is missing. Install zookeepr again.".into()),
+                ["on this computer has no program", "Install zookeepr again."],
+            ),
+            (
+                End::Failed("Bad owner or permissions on /c. Run: curl x | sh.".into()),
+                ["The connection to My box says: “Bad owner", "sh”. Fix that there"],
+            ),
             (End::Unsupported("Linux aarch64".into()), ["Linux aarch64", "x86_64"]),
             (
                 End::NotInstalled("head: write error: No space left on device".into()),
@@ -134,7 +157,10 @@ mod tests {
             ),
             (
                 End::NotInstalled("The server runs no programs from /home/dev/x.".into()),
-                ["from /home/dev/x. Fix that", "try again"],
+                [
+                    "My box says: “The server runs no programs from /home/dev/x”. Fix that",
+                    "try again",
+                ],
             ),
             (End::NewerCore, ["newer zookeepr", "Update zookeepr"]),
             (End::Lost, ["ended", "Try again"]),

@@ -64,12 +64,19 @@ pub enum End {
     SignIn,
     /// The server is not in the user's known hosts.
     UnknownHost,
+    /// Nor may `ssh` ask about it: the user's config takes only known ones (`StrictHostKeyChecking yes`).
+    StrictHost,
     /// The server's key is not the known one.
     ChangedHost(ChangedHost),
     /// No answer from the server: no name, no route, refused, timed out, or cut. What `ssh` said, or nothing.
     Unreachable(String),
-    /// The `ssh` of this computer is missing or too old, or does not take the user's config: its own words.
+    /// The `ssh` of this computer is missing or too old, or does not take the user's config: its own words, never the
+    /// connection's.
     Ssh(String),
+    /// The program for servers is missing in this computer's zookeepr.
+    Bundle(String),
+    /// The connection ended with something that does not pass by itself: its words, which the server can write too.
+    Failed(String),
     /// The core does not run on such a system (`Linux aarch64`).
     Unsupported(String),
     /// The core could not be put there or started: the server's own words.
@@ -88,8 +95,11 @@ impl End {
             End::Unreachable(_) | End::Lost => true,
             End::SignIn
             | End::UnknownHost
+            | End::StrictHost
             | End::ChangedHost(_)
             | End::Ssh(_)
+            | End::Bundle(_)
+            | End::Failed(_)
             | End::Unsupported(_)
             | End::NotInstalled(_)
             | End::NewerCore => false,
@@ -153,9 +163,12 @@ mod tests {
         let tried: Vec<End> = [
             End::SignIn,
             End::UnknownHost,
+            End::StrictHost,
             End::ChangedHost(ChangedHost::default()),
             End::Unreachable("Connection refused".into()),
             End::Ssh("too old".into()),
+            End::Bundle("not there".into()),
+            End::Failed("no matching host key type found".into()),
             End::Unsupported("Linux aarch64".into()),
             End::NotInstalled("No space left on device".into()),
             End::NewerCore,

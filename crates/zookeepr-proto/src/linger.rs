@@ -15,7 +15,7 @@ pub const CORE_LINGER: &str = "core.linger";
 pub enum LingerState {
     /// The core and its terminals outlive the logout. A `core` event says `durable` before this answer.
     Kept,
-    /// The server does not let its user turn it on: [`LingerResult::command`] does. Nothing changed.
+    /// The server does not let its user turn it on; an administrator can. Nothing changed.
     NotAllowed,
     /// The server has no `loginctl`. Nothing changed.
     NoLoginctl,
@@ -30,7 +30,4 @@ pub enum LingerState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LingerResult {
     pub state: LingerState,
-    /// What the user can type on the server instead, before he asks again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
 }

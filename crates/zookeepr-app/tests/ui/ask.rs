@@ -416,7 +416,7 @@ mod with_ssh {
         sshd.change_host_key();
         connect(&mut app, &sshd, &home);
         let changed = wait_title(&mut app, "The identity of Build box has changed");
-        assert_eq!(changed.facts, [("New fingerprint", sshd.fingerprint())]);
+        assert_eq!(changed.facts, [("Reported fingerprint", sshd.fingerprint())]);
         app.driver.keys("shift-tab enter");
         let copied = app
             .driver

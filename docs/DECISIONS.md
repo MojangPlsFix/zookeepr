@@ -1981,7 +1981,7 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
 - **The connection says which environment something belongs to, never the core** (AC-ENV-24). A core on a server calls itself
   `native`. An id this build does not know is no environment, and is never taken for this computer.
 - **The system's `ssh` makes the connection**, one per server, for deploy and bridge together: `ssh.exe` of Windows by its
-  absolute path, the first `ssh` on `PATH` on Linux, 8.4 or newer. Keys, agent, config, jump hosts and known hosts are its own.
+  absolute path, the first `ssh` on `PATH` on Linux, 8.5 or newer. Keys, agent, config, jump hosts and known hosts are its own.
   zookeepr stores no password, passphrase or key and writes no `known_hosts`.
 - **No SSH agent and no port is forwarded**, also where the user's config asks for it. A forwarded agent lets a server use the
   user's keys as long as he is connected; `git push` there needs a login of its own.
@@ -2134,8 +2134,23 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   itself): a known server that suddenly has only another key looks the same as an interception, a key that differs from the one known for the address, a
   host question whose fingerprint cannot be read, and learning further host keys (`UpdateHostKeys ask`). The first three show the
   text of a changed host.
-- **The command for a changed host** is made only of a plain host name and file name: a jump host can write to the same stream,
-  and the user may paste the command into a shell.
+- **Everything on the connection's stderr may be the server's** (security review, 2026-12-24): its banner and the login shell write
+  there too, so a server account could forge "The identity of … has changed" with a command of its choice, or a fault of the
+  user's config. So:
+  - `ssh -G`, which does not connect, is the only source for host, port, alias, known-hosts file and config faults. It runs once
+    after a failure that waits for the user, or after a failed connect that he started; never for an attempt the app repeats, and
+    never when a connection succeeds. It takes about 50 ms on Linux and 130 to 200 ms on Windows (measured on a busy PC).
+  - The command for a changed host is made of that, only of a plain host name and file name. Through a jump host nobody can tell
+    whose key changed, so there is none, and the text says what to do.
+  - What the stream said is quoted as "The connection to *name* says: …".
+- **`ssh` must be 8.5 or newer**, not 8.4: only since then a server's question starts with `(user@host)`.
+- **No command that the user may copy is a server's word.** The app makes `sudo loginctl enable-linger <user>` itself, with the
+  user of the address or `"$USER"`; the answer to `core.linger` has no command. How to update an agent that zookeepr does not manage
+  is shown for a server as "*name* suggests: …", without Copy.
+- **The state dir is the user's alone** on Linux, on his PC as on a server: `workspace.json` holds command lines. It is made with
+  mode `0700` whatever the umask is, and an older one is closed at the next start of the core or the app. A folder the user names
+  with `ZOOKEEPR_STATE_DIR` or links keeps its mode, and so do `XDG_STATE_HOME` and `ZOOKEEPR_HOME` themselves.
+- **`bin/zookeepr` on a server** is left alone beside an own installation (`.install-manifest`) and where it is no link of ours.
 
 ## The focus never ends nowhere (user and agent, 2026-12-24)
 

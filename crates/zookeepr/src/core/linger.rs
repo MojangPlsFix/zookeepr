@@ -15,26 +15,15 @@ pub enum Linger {
     NoTool,
 }
 
-/// The answer for `user`: `left` when something of the instance is still in a login's session.
-pub fn answer(linger: Linger, left: bool, user: &str) -> LingerResult {
-    let (state, command) = match (linger, left) {
-        (Linger::On, false) => (LingerState::Kept, None),
-        (Linger::On, true) => (LingerState::NextStart, None),
-        (Linger::Refused, _) => (LingerState::NotAllowed, Some(command(user))),
-        (Linger::NoTool, _) => (LingerState::NoLoginctl, None),
+/// The answer: `left` when something of the instance is still in a login's session.
+pub fn answer(linger: Linger, left: bool) -> LingerResult {
+    let state = match (linger, left) {
+        (Linger::On, false) => LingerState::Kept,
+        (Linger::On, true) => LingerState::NextStart,
+        (Linger::Refused, _) => LingerState::NotAllowed,
+        (Linger::NoTool, _) => LingerState::NoLoginctl,
     };
-    LingerResult { state, command }
-}
-
-/// What an administrator types for `user`: his name where it is one plain word, else the variable his shell has it in.
-fn command(user: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "._-@".contains(c);
-    let name = if user.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && user.chars().all(plain) {
-        user
-    } else {
-        "\"$USER\""
-    };
-    format!("sudo loginctl enable-linger {name}")
+    LingerResult { state }
 }
 
 /// A process of the server.

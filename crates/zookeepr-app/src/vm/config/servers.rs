@@ -88,9 +88,14 @@ pub fn destination(text: &str) -> Result<Destination, &'static str> {
     Destination::new(&format!("ssh://{}", given.as_str()))
 }
 
+/// The user the address names.
+pub fn user(destination: &Destination) -> Option<&str> {
+    Address::of(destination.as_str()).user
+}
+
 /// Whether the address names the user `root`.
 pub fn is_root(destination: &Destination) -> bool {
-    Address::of(destination.as_str()).user == Some("root")
+    user(destination) == Some("root")
 }
 
 /// What a server is called by its address: the first part of its host's name, or the whole of an IP address.

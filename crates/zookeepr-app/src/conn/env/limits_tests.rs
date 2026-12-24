@@ -253,7 +253,7 @@ fn an_honest_message_is_not_touched() {
         json!({"id": 1, "ok": {"stream": 3}}),
         json!({"id": 1, "err": {"code": "busy", "message": "no", "hint": "wait"}}),
         json!({"id": 1, "op": "op_1"}),
-        json!({"id": 1, "ok": {"state": "not_allowed", "command": "sudo loginctl enable-linger dev"}}),
+        json!({"id": 1, "ok": {"state": "not_allowed"}}),
         json!({"ev": "upsert", "seq": 1, "kind": "terminal", "value": terminal("t_1")}),
         json!({"ev": "status", "seq": 1, "terminal": "t_1", "status": {"msg": "x"}}),
         json!({"ev": "usage.changed", "seq": 1, "env": "native", "readings": [{"x": 1}]}),
@@ -452,16 +452,6 @@ fn a_server_that_never_reads_loses_its_link() {
     let updates = c.receive(link, told(), NOW, UNIX, free);
     assert!(updates.iter().any(|u| matches!(u, Update::Lost { .. })), "{updates:?}");
     assert!(c.wire().is_none());
-}
-
-/// The answer to `core.linger` names a command for the user to copy: one plain line, whatever the server writes.
-#[test]
-fn the_command_of_a_linger_answer_is_one_plain_line() {
-    use zookeepr_proto::linger::{LingerResult, LingerState};
-    let answer = json!({"state": "not_allowed", "command": "sudo loginctl\nrm -rf ~ \u{202e}#"});
-    let read: LingerResult = serde_json::from_value(cut(answer)).expect("an answer");
-    assert_eq!(read.state, LingerState::NotAllowed);
-    assert_eq!(read.command.as_deref(), Some("sudo loginctl rm -rf ~ #"));
 }
 
 /// AC-SSH-67: the user reads since when an agent waits, also from before the app started; nothing happens after now. Since
