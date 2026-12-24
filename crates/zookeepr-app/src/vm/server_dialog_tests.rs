@@ -153,6 +153,7 @@ fn the_texts_are_the_specs() {
     assert_eq!(copy("server_buttons"), list(&[ADD, SAVE, RETRY, OK]));
     let progress = [words::CHECKING, words::INSTALLING, words::STARTING];
     assert_eq!(copy("server_progress"), list(&progress));
+    assert_eq!(copy("server_same"), list(&words::SAME));
     assert_eq!(copy("server_root"), words::ROOT.into());
     let row = [
         env_chooser::CONNECT,

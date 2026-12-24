@@ -2105,6 +2105,15 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
     snapshot, since the line may come back; Remove in the window deletes order, selection and snapshot.
   - *An address with a port* is saved as `ssh://user@host:port`. One with a password is refused, and what a wrong entry says is
     not repeated on the settings page.
+  - *One core, one connection.* A core is told from every other by its pid, start and home in `welcome`; that needs no new field, and
+    another server cannot know them. A second entry for it ends its own link and names the first. This computer's own
+    environments come first, and of two servers the connected one: moving a tab the user types in to the other entry would be
+    worse than an order that depends on who came first. An entry waits for the other's end, so two addresses of one server
+    (at home and through a VPN) work. After a restart of the server a disconnected entry's old list still keeps its terminals'
+    ids, until that entry is connected or removed.
+  - *The program for servers* is `linux/zookeepr` beside the app, and in the Linux package the app's own static `zookeepr`: one
+    file more would have been the same 11 MB again. `ci/dist-manifest.py` checks that it is static.
+  - *What is not zookeepr's stays*: a `bin/zookeepr` that is no link into `core/`, or an `.install-manifest`, makes removal refuse.
   - *Taking zookeepr off the server* is a tick that is off at first, not offered while the server is away, and a second `ssh`
     with a short script. It touches only zookeepr's folder, state, command link and what the agent setup added. An installation of
     the server's own (`install.sh` was there) stays, and so does everything when the core does not end or the agents' files

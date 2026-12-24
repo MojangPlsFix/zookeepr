@@ -51,7 +51,7 @@ fn zookeepr(dir: &Path) -> Launch {
             format!("@if \"%1\"==\"ssh-ask\" echo {ready}\r\n@more > nul\r\n"),
         )
     } else {
-        let script = format!("#!/bin/sh\n[ \"$1\" = ssh-ask ] && echo '{ready}'\nexec cat >/dev/null\n");
+        let script = format!("#!/bin/sh\n[ \"$1\" = ssh-ask ] && echo '{ready}'\ncat >/dev/null\n:\n");
         ("zookeepr", script)
     };
     let program = dir.join(file);
@@ -161,8 +161,13 @@ impl App {
     }
 
     pub(crate) fn welcome(&mut self, env: usize, uid: u32) {
+        self.welcome_of(env, uid, env);
+    }
+
+    /// Environment `env` is welcomed by the core `core`.
+    fn welcome_of(&mut self, env: usize, uid: u32, core: usize) {
         let welcome = json!({
-            "proto": 2, "build": "0.1.0+00000000", "pid": 7, "started_ms": 0, "ghostty": "x", "safe_mode": false,
+            "proto": 2, "build": "0.1.0+00000000", "pid": 7, "started_ms": core, "ghostty": "x", "safe_mode": false,
             "live_terminals": 0, "persistence": "durable",
             "env": {"id": "native", "kind": "native", "home": "/home/dev", "shell": "/bin/sh", "uid": uid},
         });
@@ -460,6 +465,42 @@ fn a_server_is_removed_from_the_list() {
             assert_eq!((app.rail().len(), app.selected().as_str()), (1, "native"));
             assert_eq!(app.file.text(), "");
             assert!(!app.run("server.remove"), "the shown environment is no server");
+        },
+    );
+}
+
+/// AC-SSH-73: an entry that leads to the core of another environment says which one, lists nothing and has no tick; this
+/// computer's own core stays with it, whoever comes first.
+#[test]
+fn an_entry_for_a_core_that_is_there_leads_to_it() {
+    case(
+        "an_entry_for_a_core_that_is_there_leads_to_it",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start(TWO);
+            let states = |app: &mut App| app.rail().into_iter().map(|(_, state)| state).collect::<Vec<_>>();
+            app.welcome_of(1, 1000, 1);
+            app.welcome_of(2, 1000, 1);
+            use EnvState::{Connected, Starting, Stopped};
+            assert_eq!(states(&mut app), [Starting, Connected, Stopped]);
+            app.d.click("rail.env:ssh:b");
+            let shot = app.d.capture();
+            assert!(shot.has_id("term.banner:server_same"));
+            app.picture("same-server");
+            assert!(app.d.text_dump().has("Bee is the same server as a."));
+            assert!(app.run("server.remove"));
+            assert!(!app.d.capture().has_id("dialog.option"));
+            app.d.keys("escape");
+
+            // The first one turns out to be this computer.
+            app.welcome_of(0, 1000, 1);
+            assert_eq!(states(&mut app), [Connected, Stopped, Stopped]);
+            app.d.click("rail.env:ssh:a");
+            app.d.capture();
+            assert!(app.d.text_dump().has("a is this computer."));
+            app.picture("this-computer");
         },
     );
 }

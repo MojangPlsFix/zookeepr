@@ -18,6 +18,7 @@ use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemov
 
 use super::features;
 use super::refusal::{log_refusal, refused};
+use super::twin::Core;
 use super::{
     EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update, WORKTREE_HIDE,
     WORKTREE_LIST,
@@ -163,6 +164,7 @@ impl EnvConn {
                 };
                 self.upgrade = upgrade;
                 Harness::describe(&welcome.harness_descriptors);
+                self.core = Some(Core::of(&welcome));
                 self.welcome = Some(*welcome);
                 match next {
                     Welcomed::Connect => self.connect_sequence(),

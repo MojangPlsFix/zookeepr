@@ -157,14 +157,20 @@ impl RootView {
             ServerAct::Remove => {
                 let there = self.session.as_ref().map_or(There::Away, |s| {
                     let conn = &s.envs[env];
+                    if let Some((id, name)) = conn.twin() {
+                        return There::Same(id, name);
+                    }
                     match conn.state.phase() {
-                        Phase::Connected if conn.terminals_live() => There::Told(Runs::of(&conn.terminals)),
+                        Phase::Connected if conn.terminals_live() => {
+                            There::Told(Runs::of(&conn.terminals, conn.unlisted()))
+                        }
                         // One of another protocol lists nothing.
                         Phase::Connected | Phase::Refused { .. } => There::Untold,
                         Phase::NotDeployed | Phase::Starting | Phase::Disconnected { .. } => There::Away,
                     }
                 });
-                self.open_dialog(server_remove::dialog(&server, there), window, cx);
+                let dialog = server_remove::dialog(&server, there);
+                self.open_dialog(dialog, window, cx);
             }
         }
     }
@@ -228,6 +234,9 @@ impl RootView {
                 self.end_questions(env, cx);
             }
             self.relaunch(env, launch, window.as_deref_mut(), cx);
+            if !connects {
+                self.wake_twins(env, cx);
+            }
             if let Some(s) = self.session.as_mut() {
                 if gone {
                     s.envs[env].forget();
@@ -261,8 +270,29 @@ impl RootView {
     /// starts again. What runs there goes on.
     fn disconnect_server(&mut self, env: usize, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.end_server_link(env, false, window, cx);
+        self.wake_twins(env, cx);
         self.refresh_rail(cx);
         cx.notify();
+    }
+
+    /// The entries that lead to the core of environment `env`.
+    fn twins(&self, env: usize) -> Vec<usize> {
+        let Some(s) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        let id = s.envs[env].spec.id.as_str();
+        let twins = s.envs.iter().filter(|conn| conn.twin().is_some_and(|(of, _)| of == id));
+        twins.map(|conn| conn.index).collect()
+    }
+
+    /// Environment `env` has its core no more: another entry that leads there may reach it.
+    pub(super) fn wake_twins(&mut self, env: usize, cx: &mut Context<Self>) {
+        for twin in self.twins(env) {
+            if let Some(s) = self.session.as_mut() {
+                s.envs[twin].state.forget_end();
+            }
+            self.spawn_link(twin, cx);
+        }
     }
 
     /// Ends the link of environment `env` and what waits to make another; `linked`: another follows.
@@ -569,7 +599,13 @@ impl RootView {
         let (Some(server), Some(env)) = (Self::server(&id, cx), self.env_index(&id)) else {
             return;
         };
-        // Left alone the link would put zookeepr back as soon as its core ends.
+        // Left alone a link would put zookeepr back as soon as its core ends, also one of another entry for this server.
+        for twin in self.twins(env) {
+            if let Some(s) = self.session.as_mut() {
+                s.envs[twin].state.forget_end();
+                s.linked[twin] = false;
+            }
+        }
         self.disconnect_server(env, Some(window), cx);
         self.leave_settings(window, cx);
         self.show_env_at(env, window, cx);

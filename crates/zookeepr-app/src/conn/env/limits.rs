@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use zookeepr_proto::msg::{DaemonMsg, Event, EventBody, OpDone, OpOutcome, Reply, Response};
+use zookeepr_proto::msg::{DaemonMsg, Event, EventBody, OpDone, OpOutcome, RecordKind, Reply, Response};
 use zookeepr_proto::text::hidden;
 
 use super::{EnvConn, Item, Pending, StreamFrame, Update, Wire};
@@ -47,12 +47,19 @@ pub(super) struct Limits {
     errors_again: bool,
     /// The tabs that asked to be shown while another environment was, and were not seen since.
     marked: BTreeSet<String>,
+    /// The running terminals of its core that are not listed.
+    unlisted: BTreeSet<String>,
 }
 
 impl EnvConn {
     /// Since when this run of the app knows the server (Unix ms), whatever its agents claim; 0 for this computer's cores.
     pub fn known_ms(&self) -> u64 {
         self.limits.first.unwrap_or(0)
+    }
+
+    /// How many terminals run in its core and are not in [`EnvConn::terminals`].
+    pub fn unlisted(&self) -> usize {
+        self.limits.unlisted.len()
     }
 
     /// Whether the core runs on a server, which other computers may use too.
@@ -76,6 +83,20 @@ impl EnvConn {
         }
         self.limits.first.get_or_insert(unix_ms);
         self.limits.now_ms = unix_ms;
+        match &item {
+            Item::Msg(DaemonMsg::Welcome(_)) => self.limits.unlisted.clear(),
+            Item::Msg(DaemonMsg::Event(Event {
+                body:
+                    EventBody::Remove {
+                        kind: RecordKind::Terminal,
+                        id,
+                    },
+                ..
+            })) => {
+                self.limits.unlisted.remove(id);
+            }
+            _ => {}
+        }
         let item = match item {
             Item::Msg(msg) => Item::Msg(self.limits.tame(msg)),
             Item::Stream {
@@ -130,7 +151,15 @@ impl EnvConn {
     pub fn disown(&mut self, taken: impl Fn(&str) -> bool) -> bool {
         let over = self.terminals.iter().enumerate();
         let over = over.filter(|(at, t)| *at >= TERMINALS_MAX || taken(t.id.as_str()));
-        let gone: Vec<String> = over.map(|(_, t)| t.id.as_str().to_owned()).collect();
+        let gone: Vec<(String, bool)> = over.map(|(_, t)| (t.id.as_str().to_owned(), t.running)).collect();
+        for (id, running) in &gone {
+            if *running {
+                self.limits.unlisted.insert(id.clone());
+            } else {
+                self.limits.unlisted.remove(id);
+            }
+        }
+        let gone: Vec<String> = gone.into_iter().map(|(id, _)| id).collect();
         for id in &gone {
             self.pace.forget(id);
             self.plan.forget(id);

@@ -7,7 +7,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
@@ -30,13 +30,43 @@ pub fn wsl_exe() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("wsl.exe"))
 }
 
-/// The bundled Linux core beside the app: `<exe dir>/linux/zookeepr` (D55 zip layout, `just win` staging).
+/// The static Linux `zookeepr` that the app brings for distros and servers: `linux/zookeepr` beside it (the Windows zip, `just
+/// win`). The Linux package has none, since its own `zookeepr` beside the app is that program (D55).
 pub fn bundled_core(app_exe: Option<&Path>) -> PathBuf {
-    app_exe
-        .and_then(Path::parent)
-        .unwrap_or_else(|| Path::new("."))
-        .join("linux")
-        .join("zookeepr")
+    bundled_core_of(cfg!(windows), app_exe)
+}
+
+/// [`bundled_core`] of an app that runs on Windows or on Linux.
+pub fn bundled_core_of(windows: bool, app_exe: Option<&Path>) -> PathBuf {
+    let dir = app_exe.and_then(Path::parent).unwrap_or_else(|| Path::new("."));
+    let bundled = dir.join("linux").join("zookeepr");
+    if windows || bundled.is_file() {
+        bundled
+    } else {
+        dir.join("zookeepr")
+    }
+}
+
+/// Whether the Linux program in `file` needs the libraries of the system it was built on: it names a loader
+/// (`PT_INTERP`). Such a development build runs here and perhaps nowhere else.
+fn needs_libraries(file: &mut (impl Read + Seek)) -> io::Result<bool> {
+    const PT_INTERP: u32 = 3;
+    let mut header = [0u8; 64];
+    if file.read_exact(&mut header).is_err() || !header.starts_with(b"\x7fELF\x02\x01") {
+        return Ok(false);
+    }
+    let field = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
+    let (size, count) = (field(54), field(56));
+    let table = header[32..40].iter().rev().fold(0u64, |n, &b| n << 8 | u64::from(b));
+    for at in 0..u64::from(count) {
+        file.seek(SeekFrom::Start(table.saturating_add(at * u64::from(size))))?;
+        let mut kind = [0u8; 4];
+        file.read_exact(&mut kind)?;
+        if u32::from_le_bytes(kind) == PT_INTERP {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// FNV-1a 32, streamed (the daemon launcher's `hash8` of a versioned copy).
@@ -143,8 +173,20 @@ pub fn hash_bundle(path: &Path, version: &str) -> io::Result<Bundle> {
 /// [`hash_bundle`] for this app's version, hashed once per file version (path, length, mtime) for the app's life.
 pub fn bundle(path: &Path) -> io::Result<Bundle> {
     static BUNDLE: FileMemo<Bundle> = FileMemo::new();
-    BUNDLE.get(path, |path| hash_bundle(path, env!("CARGO_PKG_VERSION")))
+    BUNDLE.get(path, |path| {
+        // The app's own `zookeepr` in the place of a bundled one.
+        let app = std::env::current_exe().ok();
+        let own = app.is_some_and(|app| app.parent() == path.parent());
+        if own && needs_libraries(&mut File::open(path)?)? {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, DEV_BUILD));
+        }
+        hash_bundle(path, env!("CARGO_PKG_VERSION"))
+    })
 }
+
+/// Why this app cannot put its own `zookeepr` anywhere else.
+pub const DEV_BUILD: &str = "This is a development build of zookeepr that runs only on this computer. Servers need the \
+                             static one: run just e2e-build-wsl, or use a release";
 
 /// A finished script call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -378,11 +420,19 @@ mod tests {
     }
 
     #[test]
-    fn bundled_core_sits_beside_the_app() {
-        assert_eq!(
-            bundled_core(Some(Path::new("/opt/zk/zookeepr-app"))),
-            Path::new("/opt/zk/linux/zookeepr")
-        );
-        assert_eq!(bundled_core(None), Path::new("./linux/zookeepr"));
+    fn a_program_that_names_a_loader_is_told_apart() {
+        // An ELF header, then one program header of `kind`.
+        let elf = |kind: u8| {
+            let mut file = vec![0u8; 64 + 56];
+            file[..6].copy_from_slice(b"\x7fELF\x02\x01");
+            (file[32], file[54], file[56], file[64]) = (64, 56, 1, kind);
+            io::Cursor::new(file)
+        };
+        assert!(needs_libraries(&mut elf(3)).unwrap());
+        assert!(!needs_libraries(&mut elf(1)).unwrap());
+        assert!(!needs_libraries(&mut io::Cursor::new(b"#!/bin/sh\n")).unwrap());
+        let mut cut = elf(3).into_inner();
+        cut.truncate(64);
+        assert!(needs_libraries(&mut io::Cursor::new(cut)).is_err());
     }
 }

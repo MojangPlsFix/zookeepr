@@ -81,6 +81,7 @@ mod server;
 mod settings;
 mod setup;
 mod statuses;
+mod twin;
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -372,6 +373,8 @@ pub struct EnvConn {
     /// Every project's worktrees, by project order, then worktree order.
     worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
+    /// The core that answered last ([`twin`]).
+    core: Option<twin::Core>,
     /// The current link's core against the build its bridge starts: what may be sent, and the update banner (M5.D1).
     upgrade: Upgrade,
     /// The view to tell the core of once it takes requests ([`EnvConn::push_view`]).
@@ -428,6 +431,7 @@ impl EnvConn {
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,
+            core: None,
             upgrade: Upgrade::Current,
             held_view: None,
             link_build: None,

@@ -21,7 +21,7 @@
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::worktree::{BranchKept, WorktreeRemoved};
 
-use crate::vm::close::{Action, Alternate, Dialog, TITLE_BLOCKED, TITLE_RUNNING, TITLE_WORKING};
+use crate::vm::close::{Action, Alternate, Choice, Dialog, TITLE_BLOCKED, TITLE_RUNNING, TITLE_WORKING};
 use crate::vm::status::counts_blocked;
 use crate::vm::tabs::{Harness, TabStatus};
 
@@ -132,7 +132,7 @@ pub fn worktree_dialog(facts: &WorktreeFacts<'_>) -> Dialog {
             }),
         })),
         decline: None,
-        option,
+        option: option.map(|label| Choice { label, body: None }),
     }
 }
 
@@ -452,7 +452,10 @@ mod tests {
                 action: Action::HideWorktree(hide(false)),
             }))
         );
-        assert_eq!(d.option.as_deref(), Some("Also delete branch feat/login"));
+        assert_eq!(
+            d.option.as_ref().map(|choice| choice.label.as_str()),
+            Some("Also delete branch feat/login")
+        );
         // The checkbox applies to Delete only.
         assert_eq!(
             d.action_for(Resolution::Confirmed, true),

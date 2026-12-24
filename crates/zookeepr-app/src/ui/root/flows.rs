@@ -341,6 +341,12 @@ impl RootView {
         self.dialog.as_ref().map(|view| view.read(cx).dialog())
     }
 
+    /// Its sentence, as its checkbox has it.
+    pub fn dialog_body<'a>(&self, cx: &'a gpui::App) -> Option<&'a str> {
+        let view = self.dialog.as_ref()?.read(cx);
+        Some(view.dialog().body(view.state().checked()))
+    }
+
     fn reveal_worktree(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let Some(s) = self.session.as_ref() else { return false };
         let Some(path) = s

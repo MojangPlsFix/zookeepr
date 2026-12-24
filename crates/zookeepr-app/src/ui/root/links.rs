@@ -10,6 +10,8 @@ use crate::conn::{Before, Launch};
 use crate::ui::press::released;
 use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser;
+use crate::vm::rail::RailAction;
+use crate::vm::server::End;
 use crate::vm::server_state::Act;
 use crate::vm::settings::ServerAct;
 
@@ -32,6 +34,11 @@ impl RootView {
     /// thread); a distro that stopped is drawn stopped and not booted again until a confirmed start, anything else
     /// reconnects at its backoff time.
     pub(super) fn after_loss(&mut self, env: usize, cx: &mut Context<Self>) {
+        // It was not reached again; another address of the same server may be.
+        let end = self.session.as_ref().and_then(|s| s.envs[env].state.end());
+        if end.is_some_and(|end| !matches!(end, End::Lost)) {
+            self.wake_twins(env, cx);
+        }
         let Some(s) = self.session.as_mut() else { return };
         let distro = |l: &Launch| matches!(l.deploy, Some(Before::Distro(_)));
         let Some(launch) = s.envs[env].spec.launch.clone().filter(distro) else {
@@ -60,6 +67,7 @@ impl RootView {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         let Some(at) = s.envs[env].state.retry_at(now) else {
+            s.retry[env] = None;
             return;
         };
         if at <= now {
@@ -100,6 +108,7 @@ impl RootView {
                 }
             }
             Act::Remove => self.server_act(&id, ServerAct::Remove, window, cx),
+            Act::Show(id) => self.rail_action(RailAction::SelectEnv(id.clone()), window, cx),
             Act::KeepRunning => {
                 if let Some(s) = self.session.as_mut() {
                     s.envs[s.selected].keep_running();

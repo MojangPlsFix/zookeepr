@@ -351,6 +351,12 @@ impl ConnState {
         self.end = Some(end);
     }
 
+    /// What ended the last connection does not hold any more.
+    pub fn forget_end(&mut self) {
+        self.end = None;
+        self.reason = None;
+    }
+
     /// Why the server was last not connected, also while it is tried again.
     pub fn reason(&self) -> Option<&End> {
         self.reason.as_ref()

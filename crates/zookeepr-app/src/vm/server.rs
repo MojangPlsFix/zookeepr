@@ -83,6 +83,8 @@ pub enum End {
     NotInstalled(String),
     /// The server runs a newer zookeepr with another protocol: this computer's needs the update.
     NewerCore,
+    /// This entry leads to the core that environment `id`, called `name`, is connected to: one connection is enough.
+    Same { id: String, name: String },
     /// It was connected; the bridge or the core ended.
     Lost,
 }
@@ -102,6 +104,7 @@ impl End {
             | End::Failed(_)
             | End::Unsupported(_)
             | End::NotInstalled(_)
+            | End::Same { .. }
             | End::NewerCore => false,
         }
     }
@@ -172,6 +175,10 @@ mod tests {
             End::Unsupported("Linux aarch64".into()),
             End::NotInstalled("No space left on device".into()),
             End::NewerCore,
+            End::Same {
+                id: "ssh:a".into(),
+                name: "a".into(),
+            },
             End::Lost,
         ]
         .into_iter()

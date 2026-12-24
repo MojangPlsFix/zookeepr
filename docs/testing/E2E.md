@@ -457,6 +457,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-37 | Agents updated before their sessions come back: after a loss the question, the updater, then the sessions; with sessions open a wait that is called off, then their end, the update and their return | APP D CLI | L, W | fast | M5 |
 | E2E-38 | A Linux server over SSH: added with one field, a project, a shell and an agent there, the window and the app closed and opened, removed with everything on it | APP D | L | fast | M5 |
 | E2E-39 | A Linux server that goes away: a cut, a PC that slept, a laptop without its network, a restart of the server, and 20 MB over a slow connection | APP D | L | full | M5 |
+| E2E-40 | One server in the list twice, and the program the Linux package puts on a server | APP D | L | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -934,6 +935,20 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Steps** (`e2e_39_a_slow_network_ends_in_the_last_screen_full`): 10 Mbit/s and 150 ms round trip. 20 MB of output would take 16 s; the last screen is there within 5 s of its end, and a new shell opened meanwhile within 5 s (AC-SSH-52).
 - **ACs:** AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56.
 
+#### E2E-40 · One server twice, and the Linux package's own program
+
+- **Setup:** Linux. The testkit's `sshd` (§2.15), known to the client by two names. Two tests; the second needs the static core (`just e2e-build-wsl`), which the nightly job `systemd-linux` has.
+- **Steps** (`e2e_40_two_entries_for_one_server`):
+  1. **The server.** Added, with a project and a shell (AC-SSH-40).
+  2. **Again.** Added by its other name, the dialog says which one it is, and Escape leaves no entry (AC-SSH-73).
+  3. **In the file.** Its entry shows that text and lists nothing, its removal has no tick, and the first one's shell goes on (AC-SSH-73).
+  4. **The other way.** The first is disconnected: the second connects and has the shell; the first, connected again, leads to it (AC-SSH-73).
+  5. **Removed with the tick.** The sentence follows the tick; nothing of zookeepr is left, and the other entry does not put it back (AC-SSH-43, AC-SSH-73).
+- **Steps** (`e2e_40_the_linux_packages_own_program_goes_to_the_server`):
+  1. **A development build** beside the app, no `linux/`: the dialog says so, and nothing is put on the server (AC-SSH-72).
+  2. **The static one** in its place is installed there and connects (AC-SSH-72).
+- **ACs:** AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73.
+
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
 These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) against throwaway distros imported fresh by `ci/wsl/setup.ps1` (§5.3) and named by `ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_WSL_SECOND` and `ZOOKEEPR_TEST_WSL_NOINTEROP` (CI: `zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nointerop`). The testkit refuses any distro whose name does not start with `zk-e2e-` or `zk-ci-`. The app sees only those distros: a `ZOOKEEPR_TEST_ENVS` entry `{"id": "wsl:<distro>", "real": true}` (§2.10) keeps the production deploy and `wsl.exe` bridge and the real discovery of that distro, and hides every other one.
@@ -1360,8 +1375,8 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 593 |
-| … exercised by at least one E2E journey (§7.2) | 242 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 595 |
+| … exercised by at least one E2E journey (§7.2) | 244 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
 | … in neither, assigned below (§7.3) | 283 |
 
@@ -1399,6 +1414,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
 | E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26 |
 | E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56 |
+| E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

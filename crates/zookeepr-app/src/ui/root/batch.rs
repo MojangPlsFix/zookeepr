@@ -9,6 +9,7 @@ use gpui::{Context, Window};
 
 use super::search::searchable;
 use super::{Incoming, RootView, Session, Update};
+use crate::conn::env::EnvConn;
 use crate::vm::resume::{self, Bar};
 use crate::vm::terminal_input::DrainTurn;
 use crate::vm::trust;
@@ -28,6 +29,8 @@ pub(super) struct Batch {
     /// Those whose turn is over.
     stopped: BTreeSet<usize>,
     held: Vec<(usize, Incoming)>,
+    /// What an item changed in another environment, to be applied next.
+    others: Vec<(usize, Vec<Update>)>,
 }
 
 impl Batch {
@@ -38,6 +41,7 @@ impl Batch {
             begun: BTreeSet::new(),
             stopped: BTreeSet::new(),
             held: Vec::new(),
+            others: Vec::new(),
         }
     }
 
@@ -49,6 +53,9 @@ impl Batch {
         now: (u64, u64),
         changes: &mut Changes,
     ) -> Option<(usize, Vec<Update>)> {
+        if let Some(other) = self.others.pop() {
+            return Some(other);
+        }
         for (at, incoming) in self.items.by_ref() {
             let env = incoming.env;
             let Some(conn) = s.envs.get(env) else { continue };
@@ -63,12 +70,43 @@ impl Batch {
                 }
                 self.begun.insert(env);
             }
-            return Some((env, receive(s, incoming, now, changes)));
+            let mut updates = receive(s, incoming, now, changes);
+            if updates.contains(&Update::Phase) {
+                self.part(s, env, now.0, &mut updates);
+            }
+            return Some((env, updates));
         }
         if !self.held.is_empty() {
             s.inbox.give_back(std::mem::take(&mut self.held));
         }
         None
+    }
+
+    /// Environment `env` may have been welcomed by a core that another one has or had. This computer's own keeps it, and of
+    /// two servers the one that is connected to it; the other lists nothing of it.
+    fn part(&mut self, s: &mut Session, env: usize, now: u64, updates: &mut Vec<Update>) {
+        let Some(conn) = s.envs.get(env) else { return };
+        let named = |conn: &EnvConn| (conn.spec.id.clone(), conn.spec.name.clone());
+        let twins = s.envs.iter();
+        let twins = twins.filter(|other| other.index != env && conn.leads_to_core_of(other));
+        let twins: Vec<&EnvConn> = twins.collect();
+        let has = twins.iter().find(|twin| twin.welcome.is_some());
+        if trust::is_server(&conn.spec.id)
+            && let Some((id, name)) = has.map(|twin| named(twin))
+        {
+            *updates = s.envs[env].yield_to(id, name, now);
+            return;
+        }
+        let servers = twins.iter().filter(|twin| trust::is_server(&twin.spec.id));
+        let servers: Vec<usize> = servers.map(|twin| twin.index).collect();
+        let (id, name) = named(conn);
+        for at in servers {
+            // One that knows already.
+            if s.envs[at].twin().is_none_or(|(of, _)| of != id) {
+                self.others
+                    .push((at, s.envs[at].yield_to(id.clone(), name.clone(), now)));
+            }
+        }
     }
 }
 

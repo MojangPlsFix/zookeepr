@@ -94,6 +94,43 @@ fn a_server_cannot_have_another_environments_terminal() {
     assert_eq!(updates, [Update::Terminals, made]);
 }
 
+/// AC-SSH-73: what runs in the core and is not listed counts until it ends, is removed or another core answers.
+#[test]
+fn terminals_that_are_not_listed_are_counted() {
+    let taken = |id: &str| id.starts_with("t_v");
+    let (mut c, _rx, link) = server();
+    let mut ended = terminal("t_v1");
+    ended["running"] = json!(false);
+    for (item, count) in [
+        (upsert(RecordKind::Terminal, terminal("t_v1")), 1),
+        (upsert(RecordKind::Terminal, terminal("t_v1")), 1),
+        (upsert(RecordKind::Terminal, terminal("t_v2")), 2),
+        (upsert(RecordKind::Terminal, terminal("t_own")), 2),
+        (upsert(RecordKind::Terminal, ended), 1),
+        (
+            event(json!({"ev": "remove", "seq": 9, "kind": "project", "id": "t_v2"})),
+            1,
+        ),
+        (
+            event(json!({"ev": "remove", "seq": 9, "kind": "terminal", "id": "t_v2"})),
+            0,
+        ),
+    ] {
+        c.receive(link, item, NOW, UNIX, taken);
+        assert_eq!(c.unlisted(), count);
+    }
+    assert_eq!(ids(&c), ["t_own"]);
+    c.receive(link, upsert(RecordKind::Terminal, terminal("t_v3")), NOW, UNIX, taken);
+    c.receive(
+        link,
+        welcome(zookeepr_proto::handshake::Persistence::Durable),
+        NOW,
+        UNIX,
+        taken,
+    );
+    assert_eq!(c.unlisted(), 0);
+}
+
 /// A terminal that turns out to be another environment's is gone with its stream: nothing typed goes there any more.
 #[test]
 fn a_disowned_terminal_loses_its_stream() {
