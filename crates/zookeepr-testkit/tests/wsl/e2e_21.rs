@@ -3,7 +3,7 @@
 //! keeper before it reports the agent durable; a second keeper is refused; a killed keeper is relaunched; with
 //! interop off everything is `degraded`; Quit and stop all stops the core and its keeper. The `wsl2` test: with every
 //! `wsl.exe` the test started closed, the distro and the core outlive WSL's idle timeouts, and once everything is
-//! stopped the distro stops within the idle timeout.
+//! stopped the distro stops within the idle timeout; what runs in a terminal, a Windows program too, outlives the app.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -26,6 +26,15 @@ fn keepers(side: &WslSide) -> Vec<ProcInfo> {
         .collect();
     let pids: Vec<u32> = all.iter().map(|p| p.pid).collect();
     all.into_iter().filter(|p| !pids.contains(&p.stat.ppid)).collect()
+}
+
+const POWERSHELL: &str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+
+/// The Windows programs the terminals of the side run ([`POWERSHELL`] with the side's root in a comment).
+fn windows_programs(side: &WslSide) -> Vec<ProcInfo> {
+    let mut all = procs::scan(Path::new(side.root()), false);
+    all.retain(|p| p.cmdline.contains("Start-Sleep") && !p.cmdline.contains("wsl.exe"));
+    all
 }
 
 /// Deploys the core into the side's distro with the app (select and start), then quits the app, stops the core and
@@ -169,18 +178,22 @@ zk_journey! {
         let repo = distro_repo(&side, "lib");
         side.ok(&["project", "add", &repo]);
         side.ok(&["terminal", "new", "--cwd", &repo, "--", "sleep", "600"]);
+        // The core was started through the app's bridge, a `wsl.exe` in the app's kill-on-close job.
+        let windows = format!("Start-Sleep 600 # {}", side.root());
+        side.ok(&["terminal", "new", "--cwd", &repo, "--", POWERSHELL, "-NoProfile", "-Command", &windows]);
 
-        j.step("the app killed: 5 s later the core, its keeper and the terminal's program are the same ones", &[
-            "AC-WSL-10",
+        j.step("the app killed: 5 s later the core, its keeper and the terminals' programs are the same ones", &[
+            "AC-WSL-10", "AC-WSL-60",
         ], || {
-            let pids = || -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+            let pids = || -> [Vec<u32>; 4] {
                 let inside = side.processes();
-                let sleeping = inside.iter().filter(|(_, c)| c.starts_with("sleep 600")).map(|(p, _)| *p).collect();
-                (side.pids("core serve"), keepers(&side).iter().map(|p| p.pid).collect(), sleeping)
+                let sleeping = inside.iter().filter(|(_, c)| c.ends_with("/sleep 600")).map(|(p, _)| *p).collect();
+                let of = |all: Vec<ProcInfo>| all.iter().map(|p| p.pid).collect();
+                [side.pids("core serve"), of(keepers(&side)), sleeping, of(windows_programs(&side))]
             };
-            let before = wait_for("a core, a keeper and the program", PATIENCE, || {
+            let before = wait_for("a core, a keeper and both programs", PATIENCE, || {
                 let now = pids();
-                (now.0.len() == 1 && now.1.len() == 1 && now.2.len() == 1).then_some(now)
+                now.iter().all(|of| of.len() == 1).then_some(now)
             });
             app.kill();
             // An observation window (E2E.md §2.12): no wsl.exe of the test holds the distro meanwhile.
@@ -188,8 +201,12 @@ zk_journey! {
             while killed.elapsed() < Duration::from_secs(5) {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            assert_eq!(pids(), before);
+            let left = windows_programs(&side);
+            assert_eq!(pids(), before, "the core, its keeper, the Linux and the Windows program");
             side.ok(&["core", "stop"]);
+            for program in left {
+                procs::kill9(program.pid, program.stat.start);
+            }
         });
     }
 }

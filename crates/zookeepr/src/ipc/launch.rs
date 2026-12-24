@@ -130,6 +130,11 @@ pub fn connect_socket(env: &Env, socket: &Path) -> io::Result<Stream> {
     platform::sys_connect(socket)
 }
 
+/// Whether something accepts connections on `socket`.
+pub(super) fn answers(socket: &Path) -> bool {
+    platform::sys_connect(socket).is_ok()
+}
+
 /// The real launcher effects.
 pub struct RealIo<'a> {
     layout: &'a Layout,
@@ -199,7 +204,7 @@ impl LaunchIo for RealIo<'_> {
             .take()
             .ok_or_else(|| io::Error::other("spawn before prepare"))?;
         platform::sys_unlink_stale_socket(&self.layout.socket)?;
-        let env = detach::daemon_env(self.layout, self.env, &self.bootstrap());
+        let env = detach::daemon_env(self.layout, self.env, &self.bootstrap(), answers);
         let cmd = DaemonCommand {
             bin: copy.bin,
             args: vec!["core".to_owned(), "serve".to_owned()],
