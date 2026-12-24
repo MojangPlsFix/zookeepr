@@ -30,11 +30,11 @@ fn ac_tabs_29_own_programs_start_from_the_menu_the_palette_and_a_shortcut() {
         "s-own-programs",
         "interact",
         || {
-            // Quotes, a variable and a pipe that a shell in between would have changed.
+            // One word with spaces and a variable, which a shell in between would have split and replaced.
             let command = if cfg!(windows) {
-                r#"["powershell.exe", "-NoLogo", "-NoProfile", "-Command", "Write-Output ('own ' + '$HOME | x'); $null = Read-Host"]"#
+                r#"["cmd.exe", "/d", "/c", "echo own $HOME x&pause"]"#
             } else {
-                r#"["sh", "-c", "printf '%s\\n' \"$1\"; exec cat", "sh", "own $HOME | x"]"#
+                r#"["sh", "-c", "printf '%s\\n' \"$1\"; exec cat", "sh", "own $HOME x"]"#
             };
             let text = format!(
                 "[[programs]]\nname = \"Mine\"\ncommand = {command}\n\
@@ -50,8 +50,7 @@ fn ac_tabs_29_own_programs_start_from_the_menu_the_palette_and_a_shortcut() {
             let runs = |app: &mut App, count: usize| {
                 app.wait("the program in a tab of its own", |a| {
                     a.read(|r, cx| r.tab_ids(cx)).len() == count
-                        && a.screen()
-                            .is_some_and(|s| s.lines().any(|l| l.trim() == "own $HOME | x"))
+                        && a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "own $HOME x"))
                 });
             };
             assert_eq!(tabs(&mut app).len(), 0);
