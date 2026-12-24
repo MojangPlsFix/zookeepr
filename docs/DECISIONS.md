@@ -2001,14 +2001,23 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
     socket, holds no run dir: `$XDG_RUNTIME_DIR` does, which the core's session keeps. Two servers that share one home still
     share one state, so only one of them runs a core at a time.
   - *A core somebody at the server started* keeps its unit. When the app comes to it over SSH and there is no linger, the bridge
-    leaves a `core keepalive` in its login's session, which keeps the manager until the core ends.
-  - *Turning linger on helps what starts after it.* A running core and its holders stay in the login's session, so a `degraded`
-    core stays so until `core stop` and the next start. When logind does not answer, the core says `degraded`.
+    leaves a `core keepalive` in its login's session, which keeps the manager until the core ends. Where logind ends that too,
+    the core says `degraded` while such an app is there; a native app at that computer then sees it as well.
+  - *The click is one request, `core.linger`* (feature flag of the same name): the core runs `loginctl enable-linger` for its own
+    user, opens a scope in the user's manager and has systemd move itself, its holders and their programs there. Nothing is
+    stopped or resumed, so no session is lost or doubled; the earlier plan (linger, stop, start again) would have ended every
+    command. Every step may be repeated: refused, it answers with the command to type, and the same click finishes the job. A
+    program run with `sudo` belongs to root and stays in the session. When logind does not answer, the core says `degraded`.
+  - *Linger turned on by hand alone* helps what starts after it; the same click moves what already runs.
 - **After a restart of the server its agents wait until zookeepr connects.** Starting by themselves would need linger and a
   service on every server, and they would work with nobody watching.
 - **A new `hello` of the same app closes its older connection**, so nothing typed before a cut arrives after it. (Agent:) the
   app is one run of it, a random id in `Hello.app` sent to every core, so two computers never close each other's; a `hello` that
   itself arrives late does not replace a newer connection. A refused connection is replaced too: it can still stop the core.
+  An app that is quit and started again during a cut has a new id, so what its earlier run typed may still arrive. Accepted: it
+  takes a cut, a quit and a start within the minutes the dead run's system keeps sending; a tab the new run attaches drops
+  the old input anyway, and a request that still runs is one the user made. An id kept in a file would close that gap, but two
+  computers with a copied state folder or disk image would close each other's connection for ever.
 - **What a server sends is shown and decides nothing on this computer**: none of its paths is opened or loaded here (AC-ENV-25),
   it gets none of the app's errors (AC-ERR-07), and what waits for the app is limited. A program there raises the window or
   changes the tab only while that server is selected, else its tab gets a mark: the focus catches what the user types.

@@ -69,6 +69,7 @@ impl Home {
             env: env_info(self.layout.platform, None, "/home/u", Some("/bin/zsh"), 1000),
             start_class: StartClass::Clean,
             safe_mode: false,
+            logout_ends: false,
             persistence: Persistence::Durable,
             features: Vec::new(),
             warnings: Vec::new(),
@@ -494,6 +495,15 @@ fn a_new_hello_of_an_app_closes_its_older_connection() {
     for c in stay.iter_mut().chain([&mut third]) {
         assert_eq!(ok(&c.call(1, "core.status", json!({})))["running"], true);
     }
+}
+
+/// `core.linger` where no logout ends anything: nothing is turned on or moved, and the answer says that all is well.
+#[test]
+fn linger_is_left_alone_where_nothing_ends_at_logout() {
+    let home = Home::new();
+    let _server = home.serve(CLIENT_QUEUE_CAP);
+    let mut c = Client::welcomed(&home, "app");
+    assert_eq!(ok(&c.call(1, "core.linger", json!({}))), &json!({"state": "kept"}));
 }
 
 #[test]

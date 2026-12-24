@@ -12,6 +12,7 @@ pub mod frame;
 pub mod handshake;
 pub mod ids;
 pub mod layout;
+pub mod linger;
 pub mod mgmt;
 pub mod model;
 pub mod msg;

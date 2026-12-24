@@ -14,7 +14,7 @@ use std::thread;
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Kind, Origin, read_frame};
-use zookeepr_proto::handshake::Role;
+use zookeepr_proto::handshake::{Handshake, Role};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::ProjectView;
 use zookeepr_proto::msg::{ClientMsg, EventBody, Response, ResumedAll};
@@ -90,7 +90,9 @@ fn start_threads(
             if writer.join().is_err() {
                 tracing::error!(client = id, "client writer panicked");
             }
-            shared.hub.remove(id);
+            if shared.hub.remove(id) {
+                shared.hub.publish_core(&shared.info);
+            }
             // The app may be the one that left (EOF clears its `app.view`).
             shared.view_changed();
             tracing::debug!(client = id, "client disconnected");
@@ -190,9 +192,14 @@ fn read_frames(
             queue.kill();
             return;
         }
+        let keepalive = matches!(&action, Action::Send(Outbound::Handshake(Handshake::Welcome(_))))
+            && conn.role() == Some(Role::Keepalive);
         if !perform(id, conn.role(), action, work, queue, shared) {
             queue.kill();
             return;
+        }
+        if keepalive {
+            super::linger::login_came(shared);
         }
     }
 }
@@ -702,6 +709,9 @@ fn terminal(
                 request,
                 shared.resumer.resume_all(shared).map(|resumed| ResumedAll { resumed }),
             )
+        }),
+        TermOp::Linger => offload((id, request), queue, shared, work, move |shared| {
+            result(request, Ok(super::linger::keep(shared)))
         }),
         TermOp::Kill(params) => match terminals.kill(&params) {
             Ok(()) => reply(queue, done(request)),

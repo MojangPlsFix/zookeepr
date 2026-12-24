@@ -82,7 +82,7 @@ fn persistence_note(warnings: &[String], env: &EnvInfo, live: Live) -> Option<St
     if has(OUTER_KILL_JOB) {
         return Some(OUTER_KILL_JOB_NOTE.to_owned());
     }
-    if has(LOGOUT_ENDS_TERMINALS) {
+    if live.logout_ends {
         return Some(LOGOUT_ENDS_TERMINALS_NOTE.to_owned());
     }
     if env.kind != EnvKind::Wsl || live.keeper_connected {
@@ -111,6 +111,8 @@ pub struct Live {
     pub keeper_connected: bool,
     /// Safe mode (M3.A9): a crash-loop start, until `core.resume_all`.
     pub safe_mode: bool,
+    /// The logout of the login over SSH ends the daemon or what it holds ([`LOGOUT_ENDS_TERMINALS`]).
+    pub logout_ends: bool,
 }
 
 /// What the daemon knows about itself from start-up on.
@@ -123,6 +125,8 @@ pub struct DaemonInfo {
     pub env: EnvInfo,
     pub start_class: StartClass,
     pub safe_mode: bool,
+    /// A logout ends what this start began with; the hub has it from then on ([`Live::logout_ends`]).
+    pub logout_ends: bool,
     /// Persistence from the start-up facts; a WSL daemon reports `durable` only with a keeper on top
     /// ([`DaemonInfo::persistence`]).
     pub persistence: Persistence,
@@ -135,18 +139,9 @@ pub struct DaemonInfo {
 impl DaemonInfo {
     /// Records that the daemon runs in an outer kill-on-close job: persistence is degraded, with a warning code.
     pub fn in_outer_kill_job(&mut self) {
-        self.degrade(OUTER_KILL_JOB);
-    }
-
-    /// Records that a logout ends the daemon or what it holds: persistence is degraded, with a warning code.
-    pub fn ends_at_logout(&mut self) {
-        self.degrade(LOGOUT_ENDS_TERMINALS);
-    }
-
-    fn degrade(&mut self, code: &str) {
         self.persistence = Persistence::Degraded;
-        if !self.warnings.iter().any(|w| w == code) {
-            self.warnings.push(code.to_owned());
+        if !self.warnings.iter().any(|w| w == OUTER_KILL_JOB) {
+            self.warnings.push(OUTER_KILL_JOB.to_owned());
         }
     }
 
@@ -159,12 +154,19 @@ impl DaemonInfo {
 
     /// The persistence reported now: the start-up value, and for a WSL daemon a connected keeper (D7, P6).
     pub fn persistence(&self, live: Live) -> Persistence {
-        keeper::persistence(self.persistence, self.env.kind == EnvKind::Wsl, live.keeper_connected)
+        let wsl = self.env.kind == EnvKind::Wsl;
+        keeper::persistence(self.persistence, wsl, live.keeper_connected, live.logout_ends)
     }
 
-    /// [`DaemonInfo::persistence`] for terminal records, over the hub's keeper flag.
-    pub fn durability(&self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) -> keeper::Durability {
-        keeper::Durability::new(self.persistence, self.env.kind == EnvKind::Wsl, flag)
+    /// The warnings reported now.
+    fn warnings(&self, live: Live) -> Vec<String> {
+        let logout = live.logout_ends.then(|| LOGOUT_ENDS_TERMINALS.to_owned());
+        self.warnings.iter().cloned().chain(logout).collect()
+    }
+
+    /// [`DaemonInfo::persistence`] for terminal records, over the hub's flags.
+    pub fn durability(&self, flags: keeper::Flags) -> keeper::Durability {
+        keeper::Durability::new(self.persistence, self.env.kind == EnvKind::Wsl, flags)
     }
 
     pub fn welcome(&self, live: Live) -> Welcome {
@@ -179,7 +181,7 @@ impl DaemonInfo {
             safe_mode: live.safe_mode,
             live_terminals: live.live_terminals,
             persistence: self.persistence(live),
-            warnings: self.warnings.clone(),
+            warnings: self.warnings(live),
             harnesses: Vec::new(),
             harness_descriptors: harness::descriptors(),
         }
@@ -209,7 +211,7 @@ impl DaemonInfo {
             persistence: self.persistence(live),
             persistence_note: persistence_note(&self.warnings, &self.env, live),
             app_attached: live.app_attached,
-            warnings: self.warnings.clone(),
+            warnings: self.warnings(live),
             paths: self.paths.clone(),
             harnesses: Vec::new(),
             harness_descriptors: harness::descriptors(),
@@ -223,7 +225,7 @@ impl DaemonInfo {
             safe_mode: live.safe_mode,
             resuming: waiting.resuming.clone(),
             persistence: self.persistence(live),
-            warnings: self.warnings.clone(),
+            warnings: self.warnings(live),
             updates: waiting.updates.clone(),
         }
     }
@@ -304,6 +306,7 @@ mod tests {
             env: env_info(Platform::Linux, None, "/home/u", Some("/bin/zsh"), 1000),
             start_class: StartClass::Crash,
             safe_mode: true,
+            logout_ends: false,
             persistence: Persistence::Degraded,
             features: vec!["f".to_owned()],
             warnings: vec!["w".to_owned()],
@@ -317,6 +320,7 @@ mod tests {
         app_attached: true,
         keeper_connected: false,
         safe_mode: true,
+        logout_ends: false,
     };
 
     #[test]
@@ -459,13 +463,24 @@ mod tests {
         let mut info = info();
         info.persistence = Persistence::Durable;
         info.warnings.clear();
-        info.ends_at_logout();
-        let s = info.core_status(LIVE);
+        assert_eq!(info.core_status(LIVE).persistence, Persistence::Durable);
+        let live = Live {
+            logout_ends: true,
+            ..LIVE
+        };
+        let s = info.core_status(live);
         assert_eq!(s.persistence, Persistence::Degraded);
         assert_eq!(s.warnings, ["logout_ends_terminals"]);
         let note = s.persistence_note.unwrap_or_default();
         assert!(note.contains("loginctl enable-linger"), "{note}");
-        assert_eq!(info.welcome(LIVE).warnings, ["logout_ends_terminals"]);
+        assert_eq!(info.welcome(live).warnings, ["logout_ends_terminals"]);
+        let event = info.core_event(live, &Waiting::default());
+        assert_eq!((event.persistence, event.warnings), (Persistence::Degraded, s.warnings));
+        let flags = keeper::Flags::default();
+        let records = info.durability(flags.clone());
+        assert_eq!(records.get(), Persistence::Durable);
+        flags.logout_ends.store(true, std::sync::atomic::Ordering::Release);
+        assert_eq!(records.get(), Persistence::Degraded);
     }
 
     #[test]
@@ -496,10 +511,10 @@ mod tests {
             None,
             "durable needs no note"
         );
-        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let records = info.durability(std::sync::Arc::clone(&flag));
+        let flags = keeper::Flags::default();
+        let records = info.durability(flags.clone());
         assert_eq!(records.get(), Persistence::Degraded);
-        flag.store(true, std::sync::atomic::Ordering::Release);
+        flags.keeper.store(true, std::sync::atomic::Ordering::Release);
         assert_eq!(records.get(), Persistence::Durable);
 
         info.no_interop();

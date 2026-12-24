@@ -14,8 +14,10 @@
 //!
 //! The hub is also the terminals' [`Host`]: their events, their live count and their coalescing deadlines.
 
+mod pulse;
+
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Instant;
@@ -33,10 +35,12 @@ use crate::core::app::{self, AppConn};
 use crate::core::dispatch::{Admission, Outbound};
 use crate::core::idle::{IdleTimer, Load, counted};
 use crate::core::info::{DaemonInfo, Live, Waiting};
+use crate::core::keeper::Flags;
 use crate::core::list_order::{List, Watch};
 use crate::core::restart::Gate;
 use crate::core::timer::Cmd;
 use crate::term::Host;
+use pulse::Pulse;
 
 /// The timer thread's deadlines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,14 +103,25 @@ struct Registry {
     /// [`Hub::set_terminals`]) and the admitted launches and mutations under way ([`Work`]).
     gate: Gate,
     idle: Option<IdleState>,
-    /// Whether a `keepalive` connection is accepted, readable without the lock (terminal records).
-    keeper: Arc<AtomicBool>,
+    /// Whether a `keepalive` connection is accepted and whether a logout ends the daemon, readable without the lock
+    /// (terminal records).
+    flags: Flags,
+    ends: Ends,
     /// Safe mode (M3.A9): set by a crash-loop start, cleared by `core.resume_all`.
     safe_mode: bool,
     /// The sessions that are not there yet (`ipc::resumer`), for the `core` banner; `resuming` is `pending` too.
     waiting: Waiting,
     /// The lists being built ([`Hub::reply_list`]).
     lists: Vec<Weak<Watch>>,
+}
+
+/// What a logout of the login over SSH ends ([`Live::logout_ends`]).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Ends {
+    /// The daemon or a program it holds, in the login's session.
+    pub(crate) session: bool,
+    /// The daemon's unit, once no login keeps the user's manager: while a `keepalive` says that an app came over SSH.
+    pub(crate) unit: bool,
 }
 
 impl Registry {
@@ -159,8 +174,13 @@ impl Registry {
             app_attached: self.has_role(Role::App),
             keeper_connected: self.has_role(Role::Keepalive),
             safe_mode: self.safe_mode,
+            logout_ends: self.logout_ends(),
             ..self.gate.live()
         }
+    }
+
+    fn logout_ends(&self) -> bool {
+        self.ends.session || (self.ends.unit && self.has_role(Role::Keepalive))
     }
 
     fn load(&self) -> Load {
@@ -173,11 +193,12 @@ impl Registry {
         }
     }
 
-    /// After a role change: mirrors whether a keeper is connected into [`Registry::keeper`] and, when that moved,
+    /// After a role change: mirrors whether a keeper is connected into [`Registry::flags`] and, when that moved,
     /// wakes the keeper shell on the timer thread.
     fn keeper_moved(&mut self) {
         let connected = self.has_role(Role::Keepalive);
-        if self.keeper.swap(connected, Ordering::AcqRel) == connected {
+        self.flags.logout_ends.store(self.logout_ends(), Ordering::Release);
+        if self.flags.keeper.swap(connected, Ordering::AcqRel) == connected {
             return;
         }
         if let Some(idle) = &self.idle {
@@ -266,43 +287,6 @@ fn deliver(waits: &[Arc<Waiter>], body: &EventBody) {
                 return;
             };
             waiter.deliver(at, change.clone());
-        }
-    }
-}
-
-/// A counter that moves whenever a terminal's record or status changes, a timeout falls due or a waiter's client
-/// leaves, and wakes the `agent wait`ers: each reads it before it takes its inbox, so a change delivered between
-/// the take and the wait is not slept through.
-#[derive(Default)]
-pub(crate) struct Pulse {
-    count: Mutex<u64>,
-    moved: Condvar,
-}
-
-impl Pulse {
-    pub(crate) fn now(&self) -> u64 {
-        *self.count.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn bump(&self) {
-        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        self.moved.notify_all();
-    }
-
-    /// Blocks until the count is past `seen`, or `limit` has passed (`None`: no limit).
-    pub(crate) fn wait_past(&self, seen: u64, limit: Option<std::time::Duration>) {
-        let guard = self.count.lock().unwrap_or_else(PoisonError::into_inner);
-        match limit {
-            Some(limit) => drop(
-                self.moved
-                    .wait_timeout_while(guard, limit, |count| *count <= seen)
-                    .unwrap_or_else(PoisonError::into_inner),
-            ),
-            None => drop(
-                self.moved
-                    .wait_while(guard, |count| *count <= seen)
-                    .unwrap_or_else(PoisonError::into_inner),
-            ),
         }
     }
 }
@@ -403,12 +387,15 @@ impl Hub {
         id
     }
 
-    /// Client `id` left: its entry goes, and so do its `agent wait`s (nothing would read their answers).
-    pub(crate) fn remove(&self, id: ClientId) {
+    /// Client `id` left: its entry goes, and so do its `agent wait`s (nothing would read their answers). Returns whether
+    /// what a logout ends moved: it was the `keepalive` of a login over SSH.
+    pub(crate) fn remove(&self, id: ClientId) -> bool {
         let mut reg = self.lock();
+        let ended = reg.logout_ends();
         reg.clients.remove(&id);
         reg.retime();
         reg.keeper_moved();
+        let moved = reg.logout_ends() != ended;
         drop(reg);
         self.changed.notify_all();
         let mut cancelled = false;
@@ -419,6 +406,7 @@ impl Hub {
         if cancelled {
             self.pulse.bump();
         }
+        moved
     }
 
     /// Runs `decide` against the current live state, whether admission is closed and the app connection under the
@@ -470,9 +458,19 @@ impl Hub {
         self.lock().live()
     }
 
-    /// The flag that says whether a keeper is connected, kept current under the registry lock.
-    pub(crate) fn keeper_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.lock().keeper)
+    /// What the persistence of a record follows, kept current under the registry lock.
+    pub(crate) fn flags(&self) -> Flags {
+        self.lock().flags.clone()
+    }
+
+    /// Changes what a logout ends; returns whether what the daemon reports moved.
+    pub(crate) fn set_ends(&self, change: impl FnOnce(&mut Ends)) -> bool {
+        let mut reg = self.lock();
+        let before = reg.logout_ends();
+        change(&mut reg.ends);
+        let ends = reg.logout_ends();
+        reg.flags.logout_ends.store(ends, Ordering::Release);
+        ends != before
     }
 
     /// Arms the keeper shell's next deadline on the timer thread, or cancels it.

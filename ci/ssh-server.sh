@@ -2,8 +2,9 @@
 # The real server of the SSH tests (testing/E2E.md §5.3a): logins that logind manages, which the testkit's own `Sshd` has
 # not. For a throwaway machine with systemd; `systemd-linux` of e2e-nightly.yml makes its runner one.
 #
-#   ci/ssh-server.sh users KEY.pub   three users that KEY signs in as: zk-ssh-plain; zk-ssh-linger, with linger; and
-#                                    zk-ssh-killed, whose processes logind ends at logout
+#   ci/ssh-server.sh users KEY.pub   four users that KEY signs in as: zk-ssh-plain; zk-ssh-linger, with linger; and
+#                                    zk-ssh-killed and zk-ssh-asks, whose processes logind ends at logout (the test of
+#                                    `core.linger` turns linger on for zk-ssh-asks and off again)
 #   ci/ssh-server.sh local DIR       `users`, root's key too, and an sshd of its own on 127.0.0.1:2222; DIR gets the key and
 #                                    the `config` that ZOOKEEPR_TEST_SSH_SERVER=DIR names
 #   ci/ssh-server.sh remove          the users, their files and processes, and the sshd
@@ -11,7 +12,7 @@
 # Runs as root or with sudo. Every name starts with `zk-ssh`; no other user's logins change.
 set -euo pipefail
 
-users=(zk-ssh-plain zk-ssh-linger zk-ssh-killed)
+users=(zk-ssh-plain zk-ssh-linger zk-ssh-killed zk-ssh-asks)
 logind=/etc/systemd/logind.conf.d/zk-ssh.conf
 sshd=zk-ssh-sshd
 port=2222
@@ -29,7 +30,7 @@ make_users() {
     done
     "${root[@]}" loginctl enable-linger zk-ssh-linger
     "${root[@]}" mkdir -p "${logind%/*}"
-    printf '[Login]\nKillUserProcesses=yes\nKillOnlyUsers=zk-ssh-killed\n' | "${root[@]}" tee "$logind" >/dev/null
+    printf '[Login]\nKillUserProcesses=yes\nKillOnlyUsers=zk-ssh-killed zk-ssh-asks\n' | "${root[@]}" tee "$logind" >/dev/null
     reload_logind
 }
 
