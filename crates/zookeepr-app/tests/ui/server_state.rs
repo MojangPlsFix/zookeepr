@@ -74,7 +74,7 @@ fn ac_ssh_48_every_state_of_a_server_is_told() {
                 (
                     "lost",
                     End::Lost,
-                    "The connection to Build box ended.",
+                    "The connection to Build box is lost.",
                     "Try now",
                     EnvState::Away,
                 ),

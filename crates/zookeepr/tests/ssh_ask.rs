@@ -2,14 +2,14 @@
 //! listener as the app runs it, a caller as `ssh` starts one, and on Linux the test bed's real `ssh` and `sshd`.
 
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use zookeepr_proto::ssh_ask::{FromAsk, HINT_VAR, SOCKET_VAR, Secret, TOKEN_VAR, ToAsk, VERB};
-use zookeepr_testkit::{Must as _, PATIENCE, eventually, outside_terminal};
+use zookeepr_testkit::{Must as _, PATIENCE, outside_terminal};
 
 const EXE: &str = env!("CARGO_BIN_EXE_zookeepr");
 /// Nothing may come for this long where nothing should.
@@ -224,7 +224,7 @@ fn a_stranger_gets_nothing_and_causes_nothing() {
 fn only_the_user_can_open_the_socket() {
     use std::os::unix::fs::PermissionsExt as _;
     let (one, other) = (Ask::start(), Ask::start());
-    let mode = |path: &Path| std::fs::metadata(path).must("its mode").permissions().mode() & 0o777;
+    let mode = |path: &std::path::Path| std::fs::metadata(path).must("its mode").permissions().mode() & 0o777;
     assert_eq!(mode(&one.socket), 0o600);
     assert_eq!(mode(one.socket.parent().must("a directory")), 0o700);
     assert!(one.socket != other.socket && one.token != other.token);
@@ -299,7 +299,7 @@ fn an_answer_is_in_no_file_argument_or_variable() {
 #[cfg(target_os = "linux")]
 mod with_ssh {
     use zookeepr_testkit::sshd::HOST;
-    use zookeepr_testkit::{Sshd, skip_without};
+    use zookeepr_testkit::{Sshd, eventually, skip_without};
 
     use super::*;
 

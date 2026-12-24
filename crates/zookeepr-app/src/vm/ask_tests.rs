@@ -14,6 +14,91 @@ fn text(asks: &Asks) -> Sheet {
     asks.sheet().expect("a sheet").1
 }
 
+/// `[copy]` of ui-spec.toml with the server's name in it: a text, or the `at`th of several.
+fn copy(key: &str, at: usize) -> String {
+    let spec: toml::Table = toml::from_str(include_str!("../../../../docs/ui/ui-spec.toml")).unwrap();
+    let value = &spec["copy"][key];
+    let text = value.as_str().or_else(|| value[at].as_str()).expect(key);
+    text.replace("{name}", "Build box")
+}
+
+/// Each sheet has the words of the spec.
+#[test]
+fn the_sheets_say_what_the_spec_says() {
+    let of = |prompt: &str| {
+        let mut asks = Asks::new("Build box");
+        asks.asked(1, prompt, None);
+        text(&asks)
+    };
+    let action = |at| copy("ask_actions", at);
+    let (cont, trust, close) = (action(0), action(1), action(3));
+    assert_eq!((AGAIN, COPY), (copy("ask_again", 0).as_str(), action(2).as_str()));
+
+    let host = of(&unknown(
+        "build (192.0.2.7)",
+        &format!("RSA key fingerprint is {PRINT}."),
+    ));
+    let names: Vec<String> = (0..4).map(|at| copy("ask_host_facts", at)).collect();
+    assert_eq!(host.facts.iter().map(|(name, _)| *name).collect::<Vec<_>>(), names);
+    let cases = [
+        (
+            of("Enter passphrase for key '/k': "),
+            "ask_passphrase_title",
+            "ask_passphrase_body",
+            Some(&cont),
+        ),
+        (host, "ask_host_title", "ask_host_body", Some(&trust)),
+        (of("(dev@build) Code: "), "ask_title", "ask_server_text", Some(&cont)),
+    ];
+    for (sheet, title, body, confirm) in cases {
+        assert_eq!((sheet.title, sheet.body), (copy(title, 0), copy(body, 0)));
+        assert_eq!((sheet.confirm, sheet.cancel), (confirm.map(String::as_str), CANCEL));
+    }
+    let password = of("dev@build's password: ");
+    assert_eq!((password.title, password.body), (copy("ask_title", 0), String::new()));
+    let mut notice = Asks::new("Build box");
+    notice.asked(1, "Confirm user presence for key ED25519-SK", Some("none"));
+    let notice = text(&notice);
+    assert_eq!((notice.title, notice.cancel), (copy("ask_title", 0), CANCEL));
+    assert_eq!(
+        notice.quote.as_deref(),
+        Some("Confirm user presence for key ED25519-SK")
+    );
+
+    let mut asks = Asks::new("Build box");
+    asks.host_changed(ChangedHost {
+        fingerprint: None,
+        forget: Some("x".into()),
+    });
+    let changed = text(&asks);
+    let body = format!("{} {}", copy("ask_changed_body", 0), copy("ask_changed_forget", 0));
+    assert_eq!((changed.title, changed.body), (copy("ask_changed_title", 0), body));
+    assert_eq!(changed.cancel, close);
+    let over = over("Build box");
+    assert_eq!(
+        (over.title, over.body),
+        (copy("ask_over_title", 0), copy("ask_over_body", 0))
+    );
+    assert_eq!(over.cancel, close);
+}
+
+#[test]
+fn a_fingerprint_is_one_whole_word_of_a_known_kind() {
+    for (text, print) in [
+        (" SHA256:ab+/9.", Some("SHA256:ab+/9")),
+        (": MD5:aa:bb", Some("MD5:aa:bb")),
+        (" SHA256:.", None),
+        (" SHA1:ab", None),
+        (" SHA256:ab;id", None),
+        (" gone", None),
+        ("", None),
+    ] {
+        assert_eq!(fingerprint_in(text).as_deref(), print, "{text:?}");
+    }
+    let whole = "x\n".repeat(LINES_MAX);
+    assert_eq!(shown(&whole).lines().count(), LINES_MAX, "just as many as fit");
+}
+
 /// AC-SSH-28.
 #[test]
 fn an_unknown_host_is_its_name_address_and_key() {
