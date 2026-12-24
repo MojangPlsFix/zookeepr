@@ -62,7 +62,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (on the WSL side for a WSL tab) and pastes the path, which Claude Code, Codex, omp and Pi attach. Dropped files paste as paths, quoted for the shell or agent in front.
 
-**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50); the static `zookeepr` core is 8.4 MB.
+**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50).
 
 **Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
 
@@ -91,7 +91,7 @@ status reports. Other programs still run in terminals.
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
 - The Linux app needs a Vulkan driver and `libxkbcommon-x11`, also on Wayland.
 - Screen contents are not saved: a resumed agent redraws its own history.
-- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: scrollback search, clickable plain URLs, saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
+- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
 
 At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
