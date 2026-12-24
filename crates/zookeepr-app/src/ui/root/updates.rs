@@ -375,7 +375,7 @@ impl RootView {
         if focused {
             let rail = self.session.as_ref().map(|s| s.rail.clone());
             if !rail.is_some_and(|rail| rail.update(cx, |rail, cx| rail.focus_stop(&Stop::Update, window, cx))) {
-                self.focus_terminal(window, cx);
+                self.focus_shown(window, cx);
             }
         }
     }

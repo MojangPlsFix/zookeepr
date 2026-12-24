@@ -29,6 +29,7 @@ mod key;
 mod key_focus;
 mod launch;
 mod layout;
+mod lost_focus;
 mod motion;
 mod narrow;
 mod pal;

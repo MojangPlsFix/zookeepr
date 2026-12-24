@@ -67,6 +67,7 @@ impl RootView {
         window.focus(&self.focus, cx);
         let mut subs = vec![
             cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
+            cx.on_focus_lost(window, Self::focus_shown),
             cx.subscribe_in(&self.projects, window, |this, _, event: &ProjectsEvent, window, cx| {
                 this.tree_event(event, window, cx)
             }),

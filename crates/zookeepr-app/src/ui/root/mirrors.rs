@@ -211,13 +211,13 @@ impl Mirrors {
         }
     }
 
-    /// Focuses tab `id`'s view; it owns text input from now on, before any frame draws it.
-    pub fn focus(&self, id: &str, window: &mut Window, cx: &mut Context<RootView>) {
-        if let Some(m) = self.0.get(id) {
-            *self.1.borrow_mut() = Some(m.view.downgrade());
-            let handle = m.view.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
+    /// Focuses tab `id`'s view; it owns text input from now on, before any frame draws it. False without one.
+    pub fn focus(&self, id: &str, window: &mut Window, cx: &mut Context<RootView>) -> bool {
+        let Some(m) = self.0.get(id) else { return false };
+        *self.1.borrow_mut() = Some(m.view.downgrade());
+        let handle = m.view.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        true
     }
 
     /// `event` to tab `id`'s view while it has the focus (`text`: take text keys too); true when taken.

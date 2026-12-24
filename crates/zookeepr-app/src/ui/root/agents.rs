@@ -228,7 +228,7 @@ impl RootView {
                 let shown = self.lists.model.read(cx).layout().attention_rows;
                 self.open_more_attention(shown, window, cx);
             }
-            PanelEvent::Leave => self.focus_terminal(window, cx),
+            PanelEvent::Leave => self.focus_shown(window, cx),
             PanelEvent::Reset(split) => self.set_caps(sections::reset(self.caps(), split), cx),
         }
     }
@@ -310,7 +310,7 @@ impl RootView {
             self.select_tab(Some(tab.clone()), window, cx);
         }
         self.refresh_tabs(window, cx);
-        self.focus_terminal(window, cx);
+        self.focus_shown(window, cx);
         self.push_views(window, cx);
     }
 

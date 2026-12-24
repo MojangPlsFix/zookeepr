@@ -89,6 +89,7 @@ mod envs;
 mod errors;
 mod flows;
 mod focus;
+mod keyboard;
 mod keys;
 mod layout;
 mod links;

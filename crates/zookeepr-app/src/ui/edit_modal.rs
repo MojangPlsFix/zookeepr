@@ -216,21 +216,17 @@ impl EditModal {
     /// Moves GPUI focus to the stop the model has; a newly opened search starts empty, a newly opened picker
     /// shows its colour.
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = match self.edit.focus() {
-            Stop::Name => self.name.focus_handle(cx),
+        match self.edit.focus() {
             Stop::Glyphs => {
                 if self.edit.glyphs().is_some_and(|(hits, _)| hits.is_empty()) && !self.query.read(cx).text().is_empty()
                 {
                     self.query.update(cx, |input, cx| input.set_text("", window, cx));
                 }
-                self.query.focus_handle(cx)
             }
-            Stop::Hex => {
-                self.sync_hex(window, cx);
-                self.hex.focus_handle(cx)
-            }
-            Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => self.focus.clone(),
-        };
+            Stop::Hex => self.sync_hex(window, cx),
+            Stop::Name | Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => {}
+        }
+        let target = self.focus_handle(cx);
         if !target.is_focused(window) {
             window.focus(&target, cx);
         }
@@ -420,8 +416,14 @@ impl EditModal {
 }
 
 impl Focusable for EditModal {
+    /// Of the stop the model has: the name in a new modal.
     fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.name.focus_handle(cx)
+        match self.edit.focus() {
+            Stop::Name => self.name.focus_handle(cx),
+            Stop::Glyphs => self.query.focus_handle(cx),
+            Stop::Hex => self.hex.focus_handle(cx),
+            Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => self.focus.clone(),
+        }
     }
 }
 
