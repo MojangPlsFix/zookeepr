@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::AppDriver;
+use zookeepr_testkit::fake_harness::claude_transcript;
 use zookeepr_testkit::relay::Relay;
 use zookeepr_testkit::{Instance, Journey, Must as _, Sshd, eventually, skip_without, wait_for, zk_journey};
 
@@ -94,15 +95,30 @@ zk_journey! {
         let shell = work(&mut app);
         app.type_text("echo before >> ~/ran\n");
         echo_product(&mut app, 6, 7);
-        until(&mut app, "the server's claude", |state| {
-            state["facts"]["harnesses"].as_array()?.contains(&json!("claude")).then_some(())
-        });
         app.action("tab.new_claude");
+        // The welcome of a core that just started may not name the programs yet: then the chooser asks which one.
+        let chooses = until(&mut app, "the server's claude", |state| {
+            let programs = state["palette"]["results"].as_array();
+            let chooses = programs.is_some_and(|rows| rows.contains(&json!("harness:claude")));
+            (chooses || tabs(state).len() == 2).then_some(chooses)
+        });
+        if chooses {
+            app.type_text("claude");
+            app.keys("enter");
+        }
         let agent = until(&mut app, "the agent's tab", |state| {
             let active = state["active_tab"].as_str()?;
             (tabs(state).len() == 2 && active != shell && !active.starts_with("pending:")).then(|| active.to_owned())
         });
         let first = wait_for("the agent's start", PATIENCE, || fake.launches().first().cloned());
+        let session = argv(&first).get(1).cloned().must("the session");
+        // The fake keeps its transcripts beside itself; the core looks where its isolated instance has them.
+        let roots = std::fs::read_dir(home.join(".zookeepr-home")).must("the core's root").flatten();
+        for root in roots {
+            let transcript = claude_transcript(&root.path().join("providers/claude"), &home.join("work"), &session);
+            std::fs::create_dir_all(transcript.parent().must("its folder")).must("create the transcripts' folder");
+            std::fs::write(transcript, "{}\n").must("write the transcript");
+        }
         app.click_shown(&format!("tabs.tab:{shell}"));
 
         j.step("the network is cut: the server is told to be away, its tree stays, and the others work", &[
@@ -116,7 +132,8 @@ zk_journey! {
             assert_eq!(rail(&state, SERVER).as_deref(), Some("away"), "{state:#}");
             assert_eq!(state["projects"].as_array().map(Vec::len), Some(1), "{state:#}");
             app.type_text("echo during >> ~/ran\n");
-            app.action("tab.new");
+            app.action("tab.new_shell");
+            assert_eq!(tabs(&app.query()).len(), 2, "no terminal comes from there");
             assert_eq!(select_env(&mut app, "native")["phase"], "connected");
             select_env(&mut app, SERVER);
         });
@@ -164,12 +181,62 @@ zk_journey! {
             app.window_focus(true);
             back(&mut app);
             let resumed = wait_for("the agent again", PATIENCE, || fake.launches().get(1).cloned());
-            let session = argv(&first).last().cloned().must("the session");
-            assert_eq!(argv(&resumed), ["--resume", session.as_str()], "{resumed}");
+            assert_eq!(argv(&resumed)[..2], ["--resume", session.as_str()], "{resumed}");
             let state = until(&mut app, "both tabs", |state| (tabs(state).len() == 2).then(|| state.clone()));
             assert!(!shows(&state, "term.banner:server_away"), "{state:#}");
             eventually("the shell is there again", PATIENCE, || tabs(&app.query()).contains(&shell));
             assert_eq!(lines(&ran), ["before", "after"]);
+        });
+    }
+}
+
+/// What the flood prints: 20 MB in lines.
+const FLOOD: &str = "yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678 | head -c 20000000";
+
+zk_journey! {
+    id = "E2E-39", milestone = "M5", platforms = "linux", tier = "full",
+    fn e2e_39_a_slow_network_ends_in_the_last_screen_full(j) {
+        let mut sshd = match Sshd::start() {
+            Ok(sshd) => sshd,
+            Err(why) => return skip_without("sshd", &why),
+        };
+        let (home, _fake) = furnish(&sshd);
+        let relay = Relay::to(sshd.addr());
+        sshd.via(relay.addr());
+        let inst = with_server(j);
+        let mut app = launch(&inst, &sshd);
+        connected(&mut app);
+        on_server(&mut app);
+        work(&mut app);
+        echo_product(&mut app, 6, 7);
+        relay.delay(Duration::from_millis(75));
+        relay.rate(Some(10_000_000 / 8));
+
+        j.step("20 MB over 10 Mbit/s: the last screen comes instead of a backlog, and a request meanwhile is answered", &[
+            "AC-SSH-52",
+        ], || {
+            app.type_text(&format!("{FLOOD}; touch ~/flooded; echo zk$((7*8))\n"));
+            wait_for("the flood on the screen", PATIENCE, || {
+                app.idle();
+                screen_has(&app.query(), "01234567890123456789").then_some(())
+            });
+            let asked = Instant::now();
+            app.action("tab.new_shell");
+            until(&mut app, "a second shell", |state| {
+                let active = state["active_tab"].as_str()?;
+                (tabs(state).len() == 2 && !active.starts_with("pending:") && !state["screen"][0].is_null()).then_some(())
+            });
+            let answered = asked.elapsed();
+            let first = tabs(&app.query())[0].clone();
+            app.click_shown(&format!("tabs.tab:{first}"));
+            eventually("the flood to end on the server", PATIENCE * 3, || home.join("flooded").exists());
+            let ended = Instant::now();
+            until(&mut app, "the last screen", |state| screen_has(state, "zk56").then_some(()));
+            let shown = ended.elapsed();
+            eprintln!("answered after {answered:?}, last screen {shown:?} after the end");
+            // The whole output would take 16 s.
+            assert!(answered < Duration::from_secs(5), "{answered:?}");
+            assert!(shown < Duration::from_secs(5), "{shown:?}");
         });
     }
 }
