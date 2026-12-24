@@ -73,6 +73,7 @@ mod tray;
 mod tray_login;
 mod tree;
 mod tree_actions;
+mod two_apps;
 mod type_;
 mod update;
 mod update_first;

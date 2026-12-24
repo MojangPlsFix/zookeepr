@@ -57,6 +57,8 @@ impl EnvConn {
         let asked = |pending: &Pending| matches!(pending, Pending::Stop | Pending::StopAsk);
         if !self.pending.values().any(asked) {
             self.state.stop_elsewhere();
+            // No other app shows anything of it any more.
+            self.taken = None;
             return Vec::new();
         }
         self.pending.retain(|_, pending| !asked(pending));

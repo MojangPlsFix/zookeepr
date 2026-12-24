@@ -470,6 +470,7 @@ impl EnvConn {
         self.spec.launch = launch;
         // It may lead to another core now: what it last led to must not pass for it.
         self.core = None;
+        self.taken = None;
         updates
     }
 
