@@ -137,6 +137,7 @@ impl RootView {
         self.errors.close();
         self.drop_edit_modal();
         self.drop_server_dialog();
+        self.drop_question();
         self.drop_update_card();
         self.leaving.clear();
         if let Some(s) = self.session.as_mut() {
@@ -189,6 +190,7 @@ impl RootView {
             }
         }
         self.keep_lists(&mut changes, cx);
+        self.settle_questions(cx);
         self.flush_deferred_toasts(false, cx);
     }
 

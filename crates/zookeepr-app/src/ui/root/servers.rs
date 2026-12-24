@@ -83,6 +83,11 @@ impl RootView {
         self.servers.dialog.as_ref()
     }
 
+    /// Whether the dialog waits for the user, and not for the server it adds, whose questions show over it.
+    pub(super) fn typing_server(&self) -> bool {
+        self.servers.dialog.is_some() && self.servers.adding.is_none()
+    }
+
     /// The server with the environment id `id`, as `config.toml` has it.
     fn server(id: &str, cx: &gpui::App) -> Option<Server> {
         let key = key_of(id)?;
@@ -219,6 +224,9 @@ impl RootView {
             {
                 self.show_before(window, cx);
             }
+            if launch.is_none() {
+                self.end_questions(env, cx);
+            }
             self.relaunch(env, launch, window.as_deref_mut(), cx);
             if let Some(s) = self.session.as_mut() {
                 if gone {
@@ -276,6 +284,7 @@ impl RootView {
             s.linked[env] = linked;
             s.stale[env] = true;
         }
+        self.end_questions(env, cx);
     }
 
     // The dialog.
@@ -444,8 +453,9 @@ impl RootView {
             view.update(cx, |view, cx| {
                 view.update_dialog(|d| d.progress(server_words::progress(server.name(), None)), window, cx);
             });
-            // A question shows only over the server it is about.
-            self.show_env(env, window, cx);
+            // A question shows only over the server it is about, and not over the settings page.
+            self.leave_settings(window, cx);
+            self.show_env_at(env, window, cx);
             view.update(cx, |view, cx| view.sync_focus(window, cx));
             self.connect_server(env, cx);
             self.follow_adding(env, false, window, cx);
@@ -465,8 +475,6 @@ impl RootView {
         let added = self.servers.adding.is_some();
         self.close_server_dialog(cx);
         if added {
-            // On to the new server, from the settings page too.
-            self.leave_settings(window, cx);
             self.focus_terminal(window, cx);
         } else {
             self.refocus(invoker, window, cx);
@@ -477,7 +485,7 @@ impl RootView {
     /// Shows the environment that was shown when the dialog opened, else the first.
     fn show_before(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.servers.before.as_deref().and_then(|id| self.env_index(id));
-        self.show_env(before.unwrap_or(0), window, cx);
+        self.show_env_at(before.unwrap_or(0), window, cx);
     }
 
     /// The dialog closes; a server it added and could not connect goes again.
@@ -530,6 +538,15 @@ impl RootView {
         }
     }
 
+    /// After every change of the root: a sign-in given up before its `ssh` ran ends no link that would tell the dialog.
+    pub(super) fn follow_given_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let env = self.servers.adding.as_ref().and_then(|key| self.env_index(&id_of(key)));
+        let ended = |env: &usize| self.session.as_ref().is_some_and(|s| s.envs[*env].state.end().is_some());
+        if let Some(env) = env.filter(ended) {
+            self.follow_adding(env, false, window, cx);
+        }
+    }
+
     // Removing.
 
     /// The confirmed removal of the server `key`; `uninstall`: zookeepr is taken off it first, and the entry stays when
@@ -550,7 +567,8 @@ impl RootView {
         };
         // Left alone the link would put zookeepr back as soon as its core ends.
         self.disconnect_server(env, Some(window), cx);
-        self.show_env(env, window, cx);
+        self.leave_settings(window, cx);
+        self.show_env_at(env, window, cx);
         self.notice = Some(Notice::new(NoticeKind::Progress, server_remove::removing(&server)));
         let removal = Removal::default();
         if let Some((_, other)) = self.servers.removal.replace((key.clone(), removal.clone())) {

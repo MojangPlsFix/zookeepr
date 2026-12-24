@@ -218,7 +218,7 @@ impl RootView {
                     // What the old environment had open goes with it: dialogs, the Edit modal and the palette
                     // close as Cancel, and its notice is cleared, so nothing confirms against the new one.
                     let dismissed = self.dismiss_overlays(cx);
-                    self.show_env(i, window, cx);
+                    self.show_env_at(i, window, cx);
                     if dismissed {
                         self.focus_terminal(window, cx);
                     }
@@ -238,7 +238,7 @@ impl RootView {
     }
 
     /// Makes environment `i` the selected one in the window; what is open over it stays.
-    pub(super) fn show_env(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_env_at(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.switch_env(i, cx);
         self.refresh_phase(window, cx);
         self.refresh_tabs(window, cx);

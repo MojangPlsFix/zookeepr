@@ -189,6 +189,13 @@ impl Driver {
                 json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
                        "alternate": d.alternate.as_ref().map(|a| a.label.clone())})
             });
+            // What the field holds is told to nobody.
+            let ask = r.ask_view().map(|view| {
+                let sheet = view.read(cx).sheet();
+                json!({"title": sheet.title, "body": sheet.body, "quote": sheet.quote, "again": sheet.again,
+                       "facts": sheet.facts, "command": sheet.command, "field": sheet.field.map(|f| f.name),
+                       "confirm": sheet.confirm, "cancel": sheet.cancel})
+            });
             let notice = r
                 .notice()
                 .map(|n| json!({"kind": format!("{:?}", n.kind), "text": n.text}));
@@ -260,6 +267,7 @@ impl Driver {
                 "selected_worktree": tree.selected().map(|w| w.id.as_str()),
                 "zoom": {"terminal": r.zoom().terminal.step(), "ui": r.zoom().ui.step()},
                 "dialog": dialog,
+                "ask": ask,
                 "skills": skills,
                 "errors": {"unseen": unseen, "rows": error_rows},
                 "notice": notice,
