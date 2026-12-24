@@ -99,7 +99,7 @@ impl RootView {
         cx.notify();
     }
 
-    fn env_index(&self, id: &str) -> Option<usize> {
+    pub(super) fn env_index(&self, id: &str) -> Option<usize> {
         self.session.as_ref()?.envs.iter().position(|e| e.spec.id == id)
     }
 }

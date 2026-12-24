@@ -17,7 +17,7 @@ use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
-use zookeepr_proto::handshake::{Role, Welcome};
+use zookeepr_proto::handshake::Welcome;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_STATUS, CORE_STOP};
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
@@ -546,7 +546,7 @@ impl EnvConn {
         self.state.attempt(now);
         match Link::spawn(&launch, inbox, self.index, self.link_no) {
             Ok(link) => {
-                link.wire.hello(Role::App);
+                link.wire.hello_app(&self.spec.id);
                 self.link = Some(link);
                 if !launch.times_itself() {
                     self.watch(inbox, now);
@@ -595,7 +595,7 @@ impl EnvConn {
         self.answered = false;
         self.link_build = None;
         self.state.attempt(now);
-        wire.hello(Role::App);
+        wire.hello_app(&self.spec.id);
         self.link = Some(Link::adopted(wire));
         self.link_no
     }

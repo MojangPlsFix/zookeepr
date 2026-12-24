@@ -58,6 +58,7 @@ impl RootView {
             || self.dialog.is_some()
             || self.page_open()
             || self.edit_modal().is_some()
+            || self.server_dialog().is_some()
             || self.ask_view().is_some()
             || self.usage.is_some();
         if let Some(step) = Traverse::from_chord(chord)
@@ -113,7 +114,7 @@ impl RootView {
         if self.palette.is_none() && (self.skills_key(event, cx) || self.errors_key(event, cx)) {
             return;
         }
-        if self.edit_key(event, window, cx) {
+        if self.server_key(event, window, cx) || self.edit_key(event, window, cx) {
             return;
         }
         if self.palette.is_none() && self.recording_key(event, cx) {

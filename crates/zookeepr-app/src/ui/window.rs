@@ -55,6 +55,8 @@ use crate::vm::keymap::Keymap;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 
+pub use servers::{ServerLaunch, SshHosts};
+
 /// `copy.window_title` (D30).
 pub const WINDOW_TITLE: &str = "zookeepr";
 /// Desktop entry / WM grouping id (Linux).
@@ -326,6 +328,10 @@ pub struct AppConfig {
     distro_launch: Box<dyn Fn(&str) -> Launch>,
     /// Whether a distro runs now ([`conn::distro_running`]; a test answers itself).
     distro_query: DistroQuery,
+    /// How a server is connected; true: `ssh` may ask ([`Launch::server`], a test names its stand-in).
+    server_launch: ServerLaunch,
+    /// Reads the host names of `~/.ssh/config` ([`crate::ssh_hosts`]).
+    ssh_hosts: SshHosts,
 }
 
 /// Whether the named distro runs now, `None` when that cannot be told. Asked off the UI thread.
@@ -348,6 +354,8 @@ impl AppConfig {
             on_applied: None,
             distro_launch: Box::new(wsl_launch),
             distro_query: Arc::new(conn::distro_running),
+            server_launch: Box::new(Launch::server),
+            ssh_hosts: Arc::new(crate::ssh_hosts::read),
         }
     }
 
@@ -460,9 +468,11 @@ impl AppConfig {
             .collect()
     }
 
-    /// The environments to connect to: `native` (launching its core) first, then the visible distros.
+    /// The environments to connect to: `native` (launching its core) first, then the visible distros and servers.
     pub fn environments(&self, native: Launch) -> Vec<EnvSpec> {
-        environments(native, &self.visible_distros())
+        let mut environments = environments(native, &self.visible_distros());
+        environments.extend(self.server_environments());
+        environments
     }
 
     /// `core.settings` for environment `env_id`: the native core uses this OS's `[shell]` entry, a distro `unix`, a
@@ -501,8 +511,15 @@ impl AppConfig {
         path: &str,
         edit: impl Fn(&Config) -> Result<Edit, String>,
     ) -> (bool, Result<(), ChangeError>) {
+        Self::changed(cx, |loader| loader.change(path, edit))
+    }
+
+    fn changed(
+        cx: &mut App,
+        change: impl FnOnce(&ConfigLoader<Box<dyn ConfigFs>>) -> Result<bool, ChangeError>,
+    ) -> (bool, Result<(), ChangeError>) {
         let config = cx.global_mut::<AppConfig>();
-        let result = config.loader.change(path, edit);
+        let result = change(&config.loader);
         let applied = config.check(if result == Ok(true) {
             Trigger::Action
         } else {
@@ -771,5 +788,6 @@ fn second_launch() -> ! {
     }
 }
 
+mod servers;
 #[cfg(test)]
 mod tests;

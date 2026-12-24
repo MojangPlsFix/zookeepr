@@ -232,6 +232,13 @@ path = "tests/int_wsl_deploy.rs"
 name = "ssh_connect"
 path = "tests/ssh_connect.rs"
 
+# Taking zookeepr off a server (AC-SSH-43): the script, over the testkit's `sshd`, with a real core (needs
+# `target/e2e/bin`).
+[[test]]
+name = "ssh_remove"
+path = "tests/ssh_remove.rs"
+required-features = ["int-tests"]
+
 # D53 on native Windows (M1.U3): a reader never finds `ui.json` missing or partial while `StdUiFs` saves it.
 [[test]]
 name = "ui_state_windows"
