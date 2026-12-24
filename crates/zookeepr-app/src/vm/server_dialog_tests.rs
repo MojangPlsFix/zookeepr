@@ -120,7 +120,7 @@ fn an_edit_starts_at_the_name() {
     let server = Server {
         key: ServerKey::new("build").unwrap(),
         destination: Destination::new("dev@build").unwrap(),
-        name: None,
+        name: Some("Box".into()),
     };
     let mut d = ServerDialog::edit(&server);
     d.set_hosts(vec!["build-2".into()]);
@@ -129,7 +129,7 @@ fn an_edit_starts_at_the_name() {
         (d.title(), d.primary(), d.focus()),
         (EDIT_TITLE, Some(SAVE), Stop::Name)
     );
-    assert_eq!((d.address(), d.name()), ("dev@build", ""));
+    assert_eq!((d.address(), d.name()), ("dev@build", "Box"));
     d.set_focus(Stop::Address);
     assert!(
         d.offered().0.is_empty(),
