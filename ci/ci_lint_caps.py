@@ -14,7 +14,7 @@ RULE = "test-caps"
 VAR = "ZOOKEEPR_TEST_CAPS"
 # Every capability a test may skip for; a value says why no CI job provides it (the run is manual).
 CAPS = {
-    "root": None, "unprivileged": None, "userns": None, "systemd-user": None, "dbus": None, "zsh": None, "fish": None, "pwsh": None,
+    "root": None, "unprivileged": None, "userns": None, "systemd-user": None, "dbus": None, "sshd": None, "ssh-server": None, "zsh": None, "fish": None, "pwsh": None,
     "xvfb": None, "weston": None, "taskbar": None, "pixels": None, "wsl": None,
     "node": None,
     "drvfs": "a repository on /mnt/c needs WSL2 (the manual git matrix)",

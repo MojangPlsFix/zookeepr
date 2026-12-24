@@ -14,6 +14,7 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use zookeepr_proto::model::{EnvId, ServerKey};
 
 use crate::vm::autostart::BACKGROUND_FLAG;
 use crate::vm::conn_state::Phase;
@@ -321,9 +322,9 @@ pub fn tab_entry(id: &str, title: Option<&str>, active: bool, mirror: Option<Mir
 /// The variable naming the extra pseudo environments of an E2E run (testing/E2E.md §2.10).
 pub const TEST_ENVS: &str = "ZOOKEEPR_TEST_ENVS";
 
-/// One pseudo environment of [`TEST_ENVS`]: shown in the rail as the distro `id` names (`wsl:Fake`), running unless
-/// `stopped`, and bridged by `argv` with exactly the variables `env` (a second instance's `core connect`), never
-/// through `wsl.exe`. With `real` it is the real distro of that name instead (Windows, the WSL journeys of E2E.md
+/// One pseudo environment of [`TEST_ENVS`], bridged by `argv` with exactly the variables `env` (a second instance's
+/// `core connect`), never through `wsl.exe` or `ssh`. `id` names a distro (`wsl:Fake`), shown in the rail as running unless
+/// `stopped`, or a server (`ssh:build`), which the app treats as one: `config.toml` lists it. With `real` it is the real distro of that name instead (Windows, the WSL journeys of E2E.md
 /// §3.3): its state comes from WSL discovery and it connects through the production deploy and `wsl.exe` bridge;
 /// it then has no `argv`, `env` or `stopped`. Every distro not listed stays hidden either way.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -343,10 +344,18 @@ pub struct TestEnv {
 }
 
 impl TestEnv {
-    /// The distro name the rail shows: `id` without its `wsl:` prefix (empty when `id` has none).
-    pub fn distro(&self) -> &str {
+    /// The distro the rail shows for it; none for a server.
+    pub fn distro(&self) -> Option<&str> {
         // Not `crate::wsl`: view models never reach the WSL module (D37, `fast_env_audit`).
-        self.id.strip_prefix("wsl:").unwrap_or_default()
+        self.id.strip_prefix("wsl:")
+    }
+
+    /// The key of the server it is.
+    pub fn server(&self) -> Option<ServerKey> {
+        match self.id.parse() {
+            Ok(EnvId::Ssh(key)) => Some(key),
+            Ok(EnvId::Native | EnvId::Wsl(_)) | Err(_) => None,
+        }
     }
 
     /// The state discovery reports for the distro.
@@ -359,16 +368,21 @@ impl TestEnv {
     }
 }
 
-/// [`TEST_ENVS`]'s value (a JSON array of [`TestEnv`]): none when unset or empty. Each id is `wsl:<name>`, unique,
-/// with a program to run, or `real` with none.
+/// [`TEST_ENVS`]'s value (a JSON array of [`TestEnv`]): none when unset or empty. Each id is `wsl:<name>` or
+/// `ssh:<key>`, unique, with a program to run, or a `real` distro with none.
 pub fn test_envs(value: Option<&str>) -> Result<Vec<TestEnv>, String> {
     let Some(value) = value.filter(|v| !v.trim().is_empty()) else {
         return Ok(Vec::new());
     };
     let envs: Vec<TestEnv> = serde_json::from_str(value).map_err(|e| format!("{TEST_ENVS}: {e}"))?;
     for (i, env) in envs.iter().enumerate() {
-        if env.distro().is_empty() {
-            return Err(format!("{TEST_ENVS}: {:?} is not a wsl:<name> id", env.id));
+        match env.id.parse() {
+            Ok(EnvId::Wsl(_)) => {}
+            Ok(EnvId::Ssh(_)) if !env.real && !env.stopped => {}
+            Ok(EnvId::Ssh(_)) => return Err(format!("{TEST_ENVS}: {} is a server: not real or stopped", env.id)),
+            Ok(EnvId::Native) | Err(_) => {
+                return Err(format!("{TEST_ENVS}: {:?} is not a wsl:<name> or ssh:<key> id", env.id));
+            }
         }
         if env.real && (!env.argv.is_empty() || !env.env.is_empty() || env.stopped) {
             return Err(format!(
@@ -390,19 +404,20 @@ pub fn test_envs(value: Option<&str>) -> Result<Vec<TestEnv>, String> {
 /// discovery `found` it (its registered name and running state); a real one discovery did not find is an error.
 pub fn listed_distros(envs: &[TestEnv], found: &[Distro]) -> Result<Vec<Distro>, String> {
     envs.iter()
-        .map(|t| {
+        .filter_map(|t| Some((t, t.distro()?)))
+        .map(|(t, name)| {
             if !t.real {
                 return Ok(Distro {
-                    name: t.distro().to_owned(),
+                    name: name.to_owned(),
                     state: t.discovered(),
                     guid: None,
                 });
             }
             found
                 .iter()
-                .find(|d| d.name.eq_ignore_ascii_case(t.distro()))
+                .find(|d| d.name.eq_ignore_ascii_case(name))
                 .cloned()
-                .ok_or_else(|| format!("{TEST_ENVS}: WSL discovery found no distro {}", t.distro()))
+                .ok_or_else(|| format!("{TEST_ENVS}: WSL discovery found no distro {name}"))
         })
         .collect()
 }
@@ -444,7 +459,7 @@ mod tests {
                 real: false,
             }]
         );
-        assert_eq!(envs[0].distro(), "Fake");
+        assert_eq!((envs[0].distro(), envs[0].server()), (Some("Fake"), None));
         assert_eq!(envs[0].discovered(), EnvState::Connected);
         let stopped = test_envs(Some(r#"[{"id":"wsl:B","argv":["zk"],"stopped":true}]"#)).expect("stopped");
         assert_eq!(stopped[0].discovered(), EnvState::Stopped);
@@ -454,7 +469,12 @@ mod tests {
         );
         let real = test_envs(Some(r#"[{"id":"wsl:zk-e2e-ubuntu","real":true}]"#)).expect("real");
         assert!(real[0].real && real[0].argv.is_empty());
-        assert_eq!(real[0].distro(), "zk-e2e-ubuntu");
+        assert_eq!(real[0].distro(), Some("zk-e2e-ubuntu"));
+        let server = test_envs(Some(r#"[{"id":"ssh:build","argv":["zk"]}]"#)).expect("a server");
+        assert_eq!(
+            (server[0].distro(), server[0].server()),
+            (None, ServerKey::new("build"))
+        );
         for bad in [
             r#"[{"id":"native","argv":["zk"]}]"#,
             r#"[{"id":"wsl:","argv":["zk"]}]"#,
@@ -466,6 +486,11 @@ mod tests {
             r#"[{"id":"wsl:A","real":true,"argv":["zk"]}]"#,
             r#"[{"id":"wsl:A","real":true,"env":[["A","1"]]}]"#,
             r#"[{"id":"wsl:A","real":true,"stopped":true}]"#,
+            r#"[{"id":"ssh:","argv":["zk"]}]"#,
+            r#"[{"id":"ssh:Build","argv":["zk"]}]"#,
+            r#"[{"id":"ssh:a"}]"#,
+            r#"[{"id":"ssh:a","argv":["zk"],"stopped":true}]"#,
+            r#"[{"id":"ssh:a","real":true}]"#,
             "{",
         ] {
             assert!(test_envs(Some(bad)).is_err(), "{bad}");
@@ -479,7 +504,7 @@ mod tests {
     #[test]
     fn listed_distros_take_real_ones_from_discovery() {
         let envs = test_envs(Some(
-            r#"[{"id":"wsl:Fake","argv":["zk"],"stopped":true},{"id":"wsl:zk-e2e-ubuntu","real":true}]"#,
+            r#"[{"id":"wsl:Fake","argv":["zk"],"stopped":true},{"id":"wsl:zk-e2e-ubuntu","real":true},{"id":"ssh:build","argv":["zk"]}]"#,
         ))
         .expect("parses");
         let found = [
