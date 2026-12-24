@@ -140,6 +140,7 @@ must_exclude = [
   "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs
   "crates/zookeepr-app/src/e2e_control/**",    # its query snapshot (IO shell over the app state)
   "crates/zookeepr-app/src/wsl_deploy.rs",    # WSL deploy IO shell (wsl.exe pipe, stdin bytes); plan in vm/deploy.rs
+  "crates/zookeepr-app/src/ssh_deploy.rs",    # IO shell: a server's `ssh`; decisions in vm/ssh_{args,deploy,end}.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO; decisions live in vm/tray.rs and vm/autostart.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO; decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec before any thread (D25a)

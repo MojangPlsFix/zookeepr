@@ -2014,6 +2014,15 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   changes the tab only while that server is selected, else its tab gets a mark: the focus catches what the user types.
 - **An older app never replaces a server's core**: with the same protocol it connects, with another it says that zookeepr on this
   computer needs the update. Two computers can use one server.
+  Where a newer version was ever installed, an older app starts that one also when no core runs (`core/newest` on the server):
+  an older core cannot read a newer one's state, and two apps would otherwise replace each other's core after every restart.
+  Another binary of the same version is replaced as in a distro, since only a developer has two. (agent)
+- **How the connection is made** (agent, slice B): `/bin/sh` on the server runs `assets/ssh-connect.sh`, a readable script that
+  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`. A
+  dead network ends a connection 12 to 18 s after its last sign of life (`ServerAliveInterval=6`, `ServerAliveCountMax=2`), and
+  `LogLevel=INFO` is set, since the reason of a failure is read from what `ssh` says. Where `sha256sum` is missing, POSIX
+  `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
+  out for an older one. `ZOOKEEPR_SSH_CONFIG=<file>` makes `ssh` use that config instead of the user's, for tests and trials.
 - **Signing in as root is allowed**, and said once: agents there can change everything on that server.
 - **How it is tested** (agent, slice H). The system's own `sshd` runs as the tests' user on localhost, one `sshd -i` for each
   connection, with a client that never reads or writes the user's `~/.ssh`; a relay in front of it cuts, delays and narrows. Without
