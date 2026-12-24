@@ -309,3 +309,79 @@ fn little_buffer(end: &TcpStream) -> std::io::Result<()> {
 fn little_buffer(_end: &TcpStream) -> std::io::Result<()> {
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PATIENCE, eventually};
+
+    /// A client and the server's side of one connection through `relay`.
+    fn pair(relay: &Relay, target: &TcpListener) -> (TcpStream, TcpStream) {
+        let client = TcpStream::connect(relay.addr()).must("connect");
+        client.set_read_timeout(Some(PATIENCE)).must("a deadline");
+        let server = target.accept().must("accept").0;
+        server.set_read_timeout(Some(PATIENCE)).must("a deadline");
+        (client, server)
+    }
+
+    /// Whether the connection has ended; Windows reports a reset.
+    fn ended(end: &mut TcpStream) -> bool {
+        match end.read(&mut [0]) {
+            Ok(read) => read == 0,
+            Err(e) => {
+                e.kind() == std::io::ErrorKind::ConnectionReset || e.kind() == std::io::ErrorKind::ConnectionAborted
+            }
+        }
+    }
+
+    #[test]
+    fn delay_and_rate_hold_each_way() {
+        let target = TcpListener::bind("127.0.0.1:0").must("bind");
+        let relay = Relay::to(target.local_addr().must("addr"));
+        let (mut client, mut server) = pair(&relay, &target);
+        let mut byte = [0];
+
+        relay.delay(Duration::from_millis(40));
+        let sent = Instant::now();
+        client.write_all(b"?").must("send");
+        server.read_exact(&mut byte).must("receive");
+        let there = sent.elapsed();
+        server.write_all(b"!").must("answer");
+        client.read_exact(&mut byte).must("receive");
+        assert!(there >= Duration::from_millis(40), "{there:?}");
+        assert!(sent.elapsed() >= Duration::from_millis(80), "{:?}", sent.elapsed());
+
+        // 100 kB at 500 kB/s take 200 ms, and the other way stays free.
+        relay.delay(Duration::ZERO);
+        relay.rate(Some(500_000));
+        let sent = Instant::now();
+        let flood = std::thread::spawn({
+            let mut server = server.try_clone().must("clone");
+            move || server.write_all(&[b'x'; 100_000]).must("flood")
+        });
+        client.write_all(b"?").must("send");
+        server.read_exact(&mut byte).must("receive");
+        let mut back = vec![0; 100_000];
+        client.read_exact(&mut back).must("receive");
+        assert!(sent.elapsed() >= Duration::from_millis(200), "{:?}", sent.elapsed());
+        flood.join().must("the flood");
+
+        // One side's end reaches the other after the bytes before it; the other way stays open.
+        relay.rate(None);
+        client.write_all(b"last").must("send");
+        client.shutdown(Shutdown::Write).must("end");
+        let mut rest = String::new();
+        server.read_to_string(&mut rest).must("receive");
+        assert_eq!(rest, "last");
+        server.write_all(b"!").must("answer");
+        client.read_exact(&mut byte).must("receive");
+        drop(server);
+        assert!(ended(&mut client));
+        eventually("the connection to be forgotten", PATIENCE, || relay.open() == 0);
+
+        let (mut client, mut server) = pair(&relay, &target);
+        relay.close_all();
+        assert!(ended(&mut client));
+        assert!(ended(&mut server));
+    }
+}

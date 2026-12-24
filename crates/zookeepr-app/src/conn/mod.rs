@@ -490,7 +490,7 @@ mod tests {
         let wire = Wire::new(tx);
         assert_eq!(wire.queued(), 0);
         wire.data(3, &[0; 5000]);
-        wire.clone().close(3);
+        wire.close(3);
         let waiting: usize = rx.try_iter().map(|bytes| bytes.len()).sum();
         assert!(waiting > 5000);
         assert_eq!(wire.queued(), waiting);

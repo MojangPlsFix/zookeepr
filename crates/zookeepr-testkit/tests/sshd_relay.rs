@@ -1,15 +1,13 @@
-//! The SSH test bed (testing/E2E.md §2.15): `Sshd` with the system's `ssh`, and `Relay` alone and between the two.
+//! The SSH test bed (testing/E2E.md §2.15): `Sshd` with the system's `ssh`, and `Relay` between the two.
 #![cfg(target_os = "linux")]
 
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
 
 use zookeepr_testkit::sshd::HOST;
-use zookeepr_testkit::{Must as _, PATIENCE, Relay, Sshd, eventually, skip_without, wait_for};
+use zookeepr_testkit::{Must as _, PATIENCE, Relay, Sshd, eventually, skip_without};
 
 /// A server, or this test ends here.
 macro_rules! sshd {
@@ -175,68 +173,6 @@ fn what_was_typed_into_a_cut_connection_arrives_when_it_heals() {
         .output()
         .must("ssh");
     assert!(text(&out.stderr).contains("timed out"), "{}", text(&out.stderr));
-}
-
-/// A client and the server's side of one connection through `relay`.
-fn pair(relay: &Relay, target: &TcpListener) -> (TcpStream, TcpStream) {
-    let client = TcpStream::connect(relay.addr()).must("connect");
-    client.set_read_timeout(Some(PATIENCE)).must("a deadline");
-    let server = target.accept().must("accept").0;
-    server.set_read_timeout(Some(PATIENCE)).must("a deadline");
-    (client, server)
-}
-
-#[test]
-fn delay_and_rate_hold_each_way() {
-    let target = TcpListener::bind("127.0.0.1:0").must("bind");
-    let relay = Relay::to(target.local_addr().must("addr"));
-    let (mut client, mut server) = pair(&relay, &target);
-    let mut byte = [0];
-
-    relay.delay(Duration::from_millis(40));
-    let sent = Instant::now();
-    client.write_all(b"?").must("send");
-    server.read_exact(&mut byte).must("receive");
-    let there = sent.elapsed();
-    server.write_all(b"!").must("answer");
-    client.read_exact(&mut byte).must("receive");
-    assert!(there >= Duration::from_millis(40), "{there:?}");
-    assert!(sent.elapsed() >= Duration::from_millis(80), "{:?}", sent.elapsed());
-
-    // 100 kB at 500 kB/s take 200 ms, and the other way stays free.
-    relay.delay(Duration::ZERO);
-    relay.rate(Some(500_000));
-    let sent = Instant::now();
-    let flood = std::thread::spawn({
-        let mut server = server.try_clone().must("clone");
-        move || server.write_all(&[b'x'; 100_000]).must("flood")
-    });
-    client.write_all(b"?").must("send");
-    server.read_exact(&mut byte).must("receive");
-    let mut back = vec![0; 100_000];
-    client.read_exact(&mut back).must("receive");
-    assert!(sent.elapsed() >= Duration::from_millis(200), "{:?}", sent.elapsed());
-    flood.join().must("the flood");
-
-    // One side's end reaches the other after the bytes before it; the other way stays open.
-    relay.rate(None);
-    client.write_all(b"last").must("send");
-    client.shutdown(std::net::Shutdown::Write).must("end");
-    let mut rest = String::new();
-    server.read_to_string(&mut rest).must("receive");
-    assert_eq!(rest, "last");
-    server.write_all(b"!").must("answer");
-    client.read_exact(&mut byte).must("receive");
-    drop(server);
-    assert_eq!(client.read(&mut byte).must("the end"), 0);
-    wait_for("the connection to be forgotten", PATIENCE, || {
-        (relay.open() == 0).then_some(())
-    });
-
-    let (mut client, mut server) = pair(&relay, &target);
-    relay.close_all();
-    assert_eq!(client.read(&mut byte).must("the end"), 0);
-    assert_eq!(server.read(&mut byte).must("the end"), 0);
 }
 
 #[test]

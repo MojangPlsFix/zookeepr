@@ -676,6 +676,11 @@ Both moved here on 2026-12-23 (user):
 - [x] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
   (libghostty-vt's search), opened with `Ctrl+Shift+F`.
 
+### Alpha 6
+
+- [ ] **`cmd.exe` after the window grows** (review of alpha 5): scrollback comes down and the core's cursor row differs from the
+  console host's, so the next command is drawn over old output. On a ConPTY terminal keep the cursor's row when rows are added.
+
 ### Later, after alpha 4 (user, 2026-12-22)
 
 - [ ] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
