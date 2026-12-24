@@ -351,6 +351,11 @@ fn a_cgroup_tells_a_login_session_from_a_user_unit() {
         (hybrid, false, true),
         (unit, true, false),
         ("0::/system.slice/sshd.service\n", false, false),
+        (
+            "0::/user.slice/user-1000.slice/user@1000.service/init.scope\n",
+            true,
+            false,
+        ),
         ("0::/\n", false, false),
         ("", false, false),
     ] {

@@ -367,6 +367,24 @@ fn decode_msg(bytes: &[u8]) -> Result<Item, String> {
 mod tests {
     use super::*;
 
+    /// A core closes the older `app` connection with the same id, so this app says one on every link, and its management
+    /// connections, which must not end the link, say none.
+    #[test]
+    fn every_link_of_this_app_says_the_same_id() {
+        let app = |role| {
+            let (tx, rx) = mpsc::channel();
+            Wire::new(tx).hello(role);
+            let bytes: Vec<u8> = rx.recv().unwrap();
+            let frame = read_frame(&mut &bytes[..], Origin::Client).unwrap().unwrap();
+            let msg: serde_json::Value = serde_json::from_slice(frame.payload()).unwrap();
+            msg["hello"]["app"].as_str().map(str::to_owned)
+        };
+        let first = app(Role::App);
+        assert!(first.as_ref().is_some_and(|id| !id.is_empty()), "{first:?}");
+        assert_eq!(app(Role::App), first);
+        assert_eq!(app(Role::Cli), None);
+    }
+
     /// The parent pid of a live process `pid` (`/proc/<pid>/stat`: the field after the state).
     #[cfg(target_os = "linux")]
     fn parent(pid: u32) -> Option<u32> {

@@ -1992,9 +1992,23 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   dir, its PTY holders the same way. Where the server ends a user's processes at logout, the core says `degraded`, and the app
   offers to turn linger on. That changes a setting of the server, so it happens only on that click; where it is not allowed,
   the command is shown.
+  (Agent, slice A:) "From an SSH login" is `SSH_CONNECTION`, on Linux and not in WSL. The core and its terminals carry it on as
+  `ZOOKEEPR_SSH_LOGIN=1`, without the client's address, so holders and a `core restart` typed in a terminal start the same
+  way; a caller inside a unit of the user's manager starts a unit, since a `setsid` child would end with the caller's.
+  - *A run dir moves only when nothing runs in it*: whoever comes finds the core, or the holders of a dead one, where they are,
+    and a starting core accepts either of its instance's two run dirs.
+  - *A state dir on a file system other hosts may share* (NFS, SMB, AFS, Ceph, Lustre, GPFS, BeeGFS, FUSE), or too deep for a
+    socket, holds no run dir: `$XDG_RUNTIME_DIR` does, which the core's session keeps. Two servers that share one home still
+    share one state, so only one of them runs a core at a time.
+  - *A core somebody at the server started* keeps its unit. When the app comes to it over SSH and there is no linger, the bridge
+    leaves a `core keepalive` in its login's session, which keeps the manager until the core ends.
+  - *Turning linger on helps what starts after it.* A running core and its holders stay in the login's session, so a `degraded`
+    core stays so until `core stop` and the next start. When logind does not answer, the core says `degraded`.
 - **After a restart of the server its agents wait until zookeepr connects.** Starting by themselves would need linger and a
   service on every server, and they would work with nobody watching.
-- **A new `hello` of the same app closes its older connection**, so nothing typed before a cut arrives after it.
+- **A new `hello` of the same app closes its older connection**, so nothing typed before a cut arrives after it. (Agent:) the
+  app is one run of it, a random id in `Hello.app` sent to every core, so two computers never close each other's; a `hello` that
+  itself arrives late does not replace a newer connection. A refused connection is replaced too: it can still stop the core.
 - **What a server sends is shown and decides nothing on this computer**: none of its paths is opened or loaded here (AC-ENV-25),
   it gets none of the app's errors (AC-ERR-07), and what waits for the app is limited. A program there raises the window or
   changes the tab only while that server is selected, else its tab gets a mark: the focus catches what the user types.
