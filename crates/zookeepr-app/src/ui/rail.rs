@@ -12,9 +12,10 @@
 use std::collections::BTreeMap;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, HighlightStyle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::theme::Hairlines as _;
@@ -29,9 +30,9 @@ use crate::{
     },
     vm::a11y::Name,
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, GAP, GROUP_SPACING, Nav,
-        NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH,
-        USAGE_GAP, USAGE_ICON, WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, EnvButton, EnvIcon, GAP,
+        GROUP_SPACING, Mark, Nav, NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, SERVER_ICON_WIDTH, SERVER_LETTERS,
+        Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON, WIDTH,
     },
     vm::usage::{provider_icon, provider_id},
 };
@@ -65,6 +66,20 @@ fn tone_color(tone: Tone) -> Color {
 pub struct Rail {
     model: RailModel,
     focus: BTreeMap<Stop, FocusHandle>,
+    /// The environment being dragged, and the place it would get.
+    drag: Option<(String, usize)>,
+}
+
+/// The GPUI drag payload of an environment; the rail shows it at its new place meanwhile.
+struct DraggedEnv;
+
+/// What GPUI draws at the pointer while dragging: nothing.
+struct DragGhost;
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
 }
 
 impl EventEmitter<RailAction> for Rail {}
@@ -74,6 +89,7 @@ impl Rail {
         let mut rail = Rail {
             model,
             focus: BTreeMap::new(),
+            drag: None,
         };
         rail.sync_focus_handles(cx);
         rail
@@ -109,6 +125,36 @@ impl Rail {
             self.sync_focus_handles(cx);
             cx.notify();
         }
+    }
+
+    /// The environments in the order they would have if the drag ended now.
+    fn drawn_envs(&self) -> Vec<EnvButton> {
+        let mut envs = self.model.envs.clone();
+        if let Some((id, to)) = &self.drag
+            && let Some(from) = envs.iter().position(|env| env.id == *id)
+        {
+            let env = envs.remove(from);
+            envs.insert((*to).min(envs.len()), env);
+        }
+        envs
+    }
+
+    /// The pointer drags an environment `y` px below the top of the first one.
+    fn drag_to(&mut self, y: f32, cx: &mut Context<Self>) {
+        let Some((_, to)) = self.drag.as_mut() else { return };
+        let place = (y / (BUTTON + GAP)).max(0.0) as usize;
+        let place = place.min(self.model.envs.len().saturating_sub(1));
+        if std::mem::replace(to, place) != place {
+            cx.notify();
+        }
+    }
+
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        let Some((id, to)) = self.drag.take() else { return };
+        if self.model.envs.get(to).is_some_and(|env| env.id != id) {
+            cx.emit(RailAction::Move { id, to });
+        }
+        cx.notify();
     }
 
     /// Moves keyboard focus to `stop`, e.g. back to `rail.config` when the settings page closes
@@ -165,6 +211,11 @@ impl Rail {
         let tooltip = self.model.tooltip(&stop);
         let name = Name::of(&tooltip.title);
         let focused = handle.is_focused(window);
+        let dragged = match &stop {
+            Stop::Env(id) if self.model.envs.len() > 1 => Some(id.clone()),
+            _ => None,
+        };
+        let weak = cx.entity().downgrade();
         let click_stop = stop.clone();
         let key_stop = stop;
         let button = div()
@@ -205,8 +256,32 @@ impl Rail {
                     cx.emit(click_stop.action());
                 }
             }))
+            .when_some(dragged, |d, id| {
+                d.on_drag(DraggedEnv, move |_, _, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let at = this.model.envs.iter().position(|env| env.id == id);
+                        this.drag = at.map(|at| (id.clone(), at));
+                        cx.notify();
+                    });
+                    cx.new(|_| DragGhost)
+                })
+            })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                let plain = !event.keystroke.modifiers.modified();
+                let modifiers = event.keystroke.modifiers;
+                let plain = !modifiers.modified();
+                if modifiers == Modifiers::alt()
+                    && let Some(down) = match event.keystroke.key.as_str() {
+                        "up" => Some(false),
+                        "down" => Some(true),
+                        _ => None,
+                    }
+                {
+                    cx.stop_propagation();
+                    if let Nav::Act(action) = this.model.shift(&key_stop, down) {
+                        cx.emit(action);
+                    }
+                    return;
+                }
                 let Some(key) = NavKey::parse(&event.keystroke.key, plain) else {
                     return;
                 };
@@ -227,17 +302,37 @@ impl Rail {
         ui_id(icons::icon(icon, size, tone_color(tone)), id).into_any_element()
     }
 
+    /// A server: its letters in a frame, which no distro has.
+    fn server_icon(mark: Mark, tone: Tone, id: String, window: &Window) -> AnyElement {
+        let ink = tone_color(tone);
+        let frame = div()
+            .relative()
+            .flex_none()
+            .w(px(SERVER_ICON_WIDTH))
+            .h(px(ENV_ICON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(BUTTON_RADIUS))
+            .font(ui_font(600))
+            .text_size(px(SERVER_LETTERS))
+            .line_height(px(ENV_ICON))
+            .text_color(ink)
+            .child(mark.text())
+            .hairline_frame(ink, window);
+        ui_id(frame, id).into_any_element()
+    }
+
     fn env_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let zoom = UiZoom::get(cx);
-        let envs = self.model.envs.clone();
+        let envs = self.drawn_envs();
         envs.into_iter()
             .map(|env| {
-                let mut content = vec![Self::icon(
-                    env.icon.icon(),
-                    ENV_ICON,
-                    env.tone(),
-                    format!("rail.env.icon:{}", env.id),
-                )];
+                let id = format!("rail.env.icon:{}", env.id);
+                let mut content = vec![match env.icon {
+                    EnvIcon::Server(mark) => Self::server_icon(mark, env.tone(), id, window),
+                    icon => Self::icon(icon.icon().unwrap_or(Icon::EnvLinux), ENV_ICON, env.tone(), id),
+                }];
                 if let Some(badge) = env.badge() {
                     content.push(
                         ui_id(
@@ -370,6 +465,10 @@ impl Rail {
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let envs = self.env_buttons(window, cx);
+        let add = self
+            .model
+            .add_server
+            .then(|| self.simple_button(Stop::Add, Icon::Add, false, window, cx));
         let usage = self.usage_buttons(window, cx);
         let search = self
             .model
@@ -386,7 +485,19 @@ impl Render for Rail {
         // (only while there is one), settings.
         let top = group()
             .children(search.map(|search| group().pb(px(GROUP_SPACING)).child(search)))
-            .child(group().gap(px(GAP)).children(envs));
+            .child(ui_id(
+                group()
+                    .id("rail.envs")
+                    .gap(px(GAP))
+                    .children(envs)
+                    .on_drag_move::<DraggedEnv>(cx.listener(|this, event: &DragMoveEvent<DraggedEnv>, _, cx| {
+                        this.drag_to(f32::from(event.event.position.y - event.bounds.origin.y), cx);
+                    }))
+                    .on_drop(cx.listener(|this, _: &DraggedEnv, _, cx| this.finish_drag(cx)))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_drag(cx))),
+                "rail.envs",
+            ))
+            .children(add.map(|add| group().pt(px(GAP)).child(add)));
         let usage = (!usage.is_empty()).then(|| {
             let line = div()
                 .absolute()

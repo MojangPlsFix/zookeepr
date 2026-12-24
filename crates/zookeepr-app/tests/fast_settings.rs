@@ -10,7 +10,12 @@ use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
 use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
 use zookeepr_app::vm::settings::shortcuts::{RECORDING, Shortcuts};
 use zookeepr_app::vm::settings::shown::{SEARCH_PLACEHOLDER, Shown};
-use zookeepr_app::vm::settings::{Act, Cell, Input, Look, Page, Row, Step, TITLE, cut_middle, entered, typed};
+use zookeepr_app::vm::settings::{
+    Act, Cell, Input, Look, Page, Row, ServerRow, Step, TITLE, cut_middle, entered, typed,
+};
+
+#[path = "fast_settings/servers.rs"]
+mod servers;
 
 const ACTIONS: [(&str, &str); 5] = [
     ("tab.new", "New tab…"),
@@ -26,6 +31,11 @@ fn ids() -> Vec<&'static str> {
 
 /// The page over `text` as `config.toml` with Ubuntu and Arch found.
 fn page(text: &str) -> Page {
+    page_with(text, &[])
+}
+
+/// [`page`] with the servers the app lists.
+fn page_with(text: &str, servers: &[ServerRow]) -> Page {
     let checked = check(text, &Config::default(), &ids());
     let broken = checked
         .as_ref()
@@ -46,6 +56,7 @@ fn page(text: &str) -> Page {
         problems: &problems,
         broken: broken.as_ref(),
         distros: &["wsl:Ubuntu".to_owned(), "wsl:Arch".to_owned()],
+        servers,
         actions: &ACTIONS,
         keymap: &keymap,
     })
@@ -147,6 +158,7 @@ fn every_row_is_in_a_category_and_found_by_its_title() {
         run,
         [
             ("config.open", "config.open", "settings.control:config.open"),
+            ("server.add", "server.add", "settings.control:server.add"),
             ("skills.open", "skills.open", "settings.control:skills.open"),
             ("errors.open", "errors.open", "settings.control:errors.open"),
             ("logs.open", "logs.open", "settings.control:logs.open"),

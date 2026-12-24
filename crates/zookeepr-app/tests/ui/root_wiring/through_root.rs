@@ -4,7 +4,11 @@ use super::*;
 
 /// A root in a headless window with `config` as the app's [`AppConfig`].
 pub(super) fn open_root(scenario: &str, config: AppConfig) -> (Driver, Entity<RootView>) {
-    let backend = Backend::selected();
+    open_root_on(Backend::selected(), scenario, config)
+}
+
+/// [`open_root`] drawn by `backend`.
+pub(crate) fn open_root_on(backend: Backend, scenario: &str, config: AppConfig) -> (Driver, Entity<RootView>) {
     let (mut cx, missing) = new_context(backend);
     let notifies = Rc::new(Cell::new(0));
     let slot = Rc::new(RefCell::new(None));
@@ -35,7 +39,7 @@ pub(super) fn open_root(scenario: &str, config: AppConfig) -> (Driver, Entity<Ro
     (driver, root)
 }
 
-pub(super) fn config(fs: &MemConfig, distros: Vec<Distro>) -> AppConfig {
+pub(crate) fn config(fs: &MemConfig, distros: Vec<Distro>) -> AppConfig {
     AppConfig::new(
         Box::new(fs.clone()),
         ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),
@@ -254,7 +258,12 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
             let native = format!("Environment: {}", NativeOs::CURRENT.name());
             assert_eq!(
                 palette_titles(&mut driver, &root),
-                [native.as_str(), "Environment: Ubuntu", "Environment: Arch"]
+                [
+                    native.as_str(),
+                    "Environment: Ubuntu",
+                    "Environment: Arch",
+                    "Move environment down"
+                ]
             );
             driver.keys("escape");
             driver.keys("ctrl-shift-p");

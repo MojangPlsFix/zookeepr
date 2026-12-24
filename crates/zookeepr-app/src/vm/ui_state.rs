@@ -110,6 +110,13 @@ impl UiState {
         self.selection.get(env)
     }
 
+    /// Environment `env` is gone for good: nothing of it stays.
+    pub fn forget_env(&mut self, env: &str) {
+        self.env_order.retain(|other| other != env);
+        self.selection.remove(env);
+        self.selected_env.take_if(|selected| selected == env);
+    }
+
     /// Worktree `worktree` of project `project` became current in `env`.
     pub fn record_worktree(&mut self, env: &str, project: &str, worktree: &str) {
         let selection = self.selection.entry(env.to_owned()).or_default();
@@ -596,6 +603,17 @@ impl<D: Document> Store<D> {
             }
             other => other,
         }
+    }
+
+    /// Deletes the file and its `.bak`; one that is not there is as good.
+    pub fn delete(&self) -> io::Result<()> {
+        for path in [&self.file, &bak_path(&self.file)] {
+            match self.fs.remove(path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Copies the current file to `.bak` through its own temp; a current file without a `version` envelope is

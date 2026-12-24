@@ -62,6 +62,9 @@ mod e2e_36_update;
 // Agents updated before their sessions come back, and with them open (E2E-37).
 #[path = "journeys/e2e_37_update_first.rs"]
 mod e2e_37_update_first;
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_38_server.rs"]
+mod e2e_38_server;
 #[path = "journeys/life_steps.rs"]
 mod life_steps;
 

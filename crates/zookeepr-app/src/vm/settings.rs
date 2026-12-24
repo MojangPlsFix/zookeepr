@@ -12,10 +12,12 @@ use std::collections::BTreeMap;
 use toml::Value;
 
 use crate::vm::config::keys::{self, Kind, Word};
-use crate::vm::config::{Config, Problem, keys_path, same_env};
+use crate::vm::config::{Config, Problem, Section as Table, keys_path, same_env, servers};
+use crate::vm::env_chooser::CONNECT;
 use crate::vm::keymap::Keymap;
+use crate::vm::rail::EnvState;
 use crate::vm::wsl_id;
-use catalog::{Action, Entry, Item, SECTIONS, SHORTCUTS, SHORTCUTS_ABOUT};
+use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT};
 
 /// `copy.settings_title`.
 pub const TITLE: &str = "Settings";
@@ -56,6 +58,30 @@ impl Step {
     }
 }
 
+/// What can be done to a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerAct {
+    Connect,
+    Disconnect,
+    Edit,
+    Remove,
+}
+
+/// `copy.server_disconnect` and the other words on a server's row.
+pub const DISCONNECT: &str = "Disconnect";
+pub const EDIT: &str = "Edit";
+pub const REMOVE: &str = "Remove";
+
+/// A server as the page lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerRow {
+    /// `ssh:<key>`.
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub state: EnvState,
+}
+
 /// What a control asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -73,6 +99,11 @@ pub enum Act {
     Show {
         id: String,
         shown: bool,
+    },
+    /// Do this to the server `id`.
+    Server {
+        id: String,
+        what: ServerAct,
     },
     /// Type a value for the key, starting from this text.
     Edit {
@@ -153,6 +184,7 @@ pub struct Input<'a> {
     pub broken: Option<&'a Problem>,
     /// The ids of the WSL environments found.
     pub distros: &'a [String],
+    pub servers: &'a [ServerRow],
     /// Every action's id and title.
     pub actions: &'a [(&'static str, &'static str)],
     pub keymap: &'a Keymap,
@@ -396,6 +428,14 @@ impl Builder<'_> {
     fn rows(&self, item: &Item) -> Vec<Row> {
         match item {
             Item::Key(entry) => self.settings(entry),
+            Item::Action(action) if action.id == SERVER_ADD => {
+                let servers = self.input.servers.iter().map(|server| self.server(server));
+                let wrong = self.wrong_servers();
+                std::iter::once(action_row(action))
+                    .chain(servers)
+                    .chain(wrong)
+                    .collect()
+            }
             Item::Action(action) => vec![action_row(action)],
         }
     }
@@ -425,6 +465,74 @@ impl Builder<'_> {
             rows.extend(self.environments());
         }
         rows
+    }
+
+    /// A server: to connect or disconnect it, to change its entry, to hide it and to remove it.
+    fn server(&self, server: &ServerRow) -> Row {
+        let ServerRow { id, name, address, .. } = server;
+        let cell = |what: ServerAct, label: &str, live: bool| Cell {
+            id: format!("settings.server.{}:{id}", label.to_lowercase()),
+            label: label.to_owned(),
+            name: format!("{label} {name}"),
+            look: Look::Button,
+            act: live
+                .then(|| Act::Server { id: id.clone(), what })
+                .or_else(|| self.act(Act::Server { id: id.clone(), what })),
+        };
+        let hidden = self.input.config.environments.is_hidden(id);
+        let (state, link) = match server.state {
+            _ if hidden => ("Hidden", None),
+            EnvState::Connected => ("Connected", Some((ServerAct::Disconnect, DISCONNECT))),
+            EnvState::Starting => ("Connecting", Some((ServerAct::Disconnect, DISCONNECT))),
+            EnvState::Stopped => ("Not connected", Some((ServerAct::Connect, CONNECT))),
+        };
+        let link = link.map(|(what, label)| cell(what, label, true));
+        let shown = self.shown_switch(id, name, hidden);
+        let key = id.split_once(':').map_or(id.as_str(), |(_, key)| key);
+        Row {
+            id: format!("{SERVER_ADD}:{id}"),
+            title: name.clone(),
+            about: Some(format!("{address}. {state}.")),
+            keys: None,
+            problem: self.problems.get(servers::path(key).as_str()).cloned(),
+            cells: link
+                .into_iter()
+                .chain([cell(ServerAct::Edit, EDIT, false), shown])
+                .collect(),
+            reset: Some(cell(ServerAct::Remove, REMOVE, false)),
+        }
+    }
+
+    /// The entries of the file that are no server: each says what is wrong with it.
+    fn wrong_servers(&self) -> Vec<Row> {
+        let listed = |key: &str| self.input.config.servers.contains_key(key);
+        let problems = self.problems.iter().filter_map(|(path, problem)| {
+            let key = path.strip_prefix(Table::Servers.name())?.strip_prefix('.')?;
+            (!listed(key)).then(|| Row {
+                id: format!("{SERVER_ADD}:{path}"),
+                title: key.to_owned(),
+                about: None,
+                keys: None,
+                problem: Some(problem.clone()),
+                cells: Vec::new(),
+                reset: None,
+            })
+        });
+        problems.collect()
+    }
+
+    /// The switch that shows or hides the environment `id`, called `title`.
+    fn shown_switch(&self, id: &str, title: &str, hidden: bool) -> Cell {
+        Cell {
+            id: format!("settings.control:{HIDDEN}:{id}"),
+            label: if hidden { "Hidden" } else { "Shown" }.to_owned(),
+            name: format!("Show {title}"),
+            look: Look::Switch(!hidden),
+            act: self.act(Act::Show {
+                id: id.to_owned(),
+                shown: hidden,
+            }),
+        }
     }
 
     fn set(&self, path: &str, value: Value) -> Option<Act> {
@@ -503,7 +611,8 @@ impl Builder<'_> {
         let (distros, hidden) = (self.input.distros, &environments.hidden);
         let found = distros.iter().map(|id| (id, None));
         let gone = hidden.iter().enumerate().filter(|(i, id)| {
-            let mut before = distros.iter().chain(&hidden[..*i]);
+            let servers = self.input.servers.iter().map(|server| &server.id);
+            let mut before = distros.iter().chain(&hidden[..*i]).chain(servers);
             !before.any(|other| same_env(other, id))
         });
         let gone = gone.map(|(_, id)| (id, Some("Not found on this computer.".to_owned())));
@@ -517,16 +626,7 @@ impl Builder<'_> {
                     about,
                     keys: None,
                     problem: None,
-                    cells: vec![Cell {
-                        id: format!("settings.control:{HIDDEN}:{id}"),
-                        label: if is_hidden { "Hidden" } else { "Shown" }.to_owned(),
-                        name: format!("Show {title}"),
-                        look: Look::Switch(!is_hidden),
-                        act: self.act(Act::Show {
-                            id: id.clone(),
-                            shown: is_hidden,
-                        }),
-                    }],
+                    cells: vec![self.shown_switch(id, &title, is_hidden)],
                     title,
                     reset: None,
                 }

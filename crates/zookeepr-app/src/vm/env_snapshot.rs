@@ -478,6 +478,30 @@ impl Snapshots {
         opened
     }
 
+    /// Environment `id` is gone for good, and its file with it, whether it was opened or not; returns the failures for the
+    /// log.
+    pub fn remove(&mut self, ui: &UiStore, id: &str) -> Vec<String> {
+        let key = EnvKey {
+            id: id.to_owned(),
+            name: String::new(),
+            guid: None,
+        };
+        let at = self.entries.iter().position(|entry| entry.key.id == id);
+        let saver = match (at, key.relative()) {
+            (Some(at), _) => self.entries.remove(at).saver,
+            (None, Some(relative)) => Saver::new(ui.sibling::<EnvSnapshot>(&relative)),
+            (None, None) => return Vec::new(),
+        };
+        let failed = saver.delete().err();
+        let told = failed.map(|e| format!("{}: {e}", saver.store().file().display()));
+        told.into_iter().collect()
+    }
+
+    /// Whether environment `id`'s lists are kept.
+    pub fn keeps(&self, id: &str) -> bool {
+        self.position(id).is_some()
+    }
+
     /// The entry environment `id`'s lists go to.
     fn position(&self, id: &str) -> Option<usize> {
         self.entries.iter().position(|e| !e.retired && e.key.id == id)

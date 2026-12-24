@@ -48,6 +48,7 @@ mod scale;
 mod scroll;
 mod scrollbars;
 mod search;
+mod servers;
 mod settings;
 mod setup;
 mod skills;

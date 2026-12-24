@@ -472,6 +472,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         is_set: &|_| false,
         problems: &[],
         broken: None,
+        servers: &[],
         distros: &["wsl:Arch".to_owned()],
         actions: &titles,
         keymap: &Keymap::defaults(),

@@ -8,6 +8,7 @@ use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_R
 use super::editing;
 use super::flows;
 use super::search::SESSION_GOTO;
+use super::servers;
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
     PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
@@ -143,6 +144,7 @@ impl RootView {
             TAB_MOVE_RIGHT => self.move_tab(Move::Right, cx),
             id if editing::is_edit(id) => return self.run_edit(id, window, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => return self.run_flow(id, window, cx),
+            id if servers::is_server(id) => self.run_server(id, window, cx),
             // An id `handles` accepts but no arm runs; `every_palette_row_runs` keeps listed rows off it.
             _ => return false,
         }
@@ -178,6 +180,7 @@ impl RootView {
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
+            id if servers::is_server(id) => self.server_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN
             | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME
