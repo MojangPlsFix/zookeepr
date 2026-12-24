@@ -53,6 +53,7 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 - No abstraction before a second caller. Keep files under 32 KB (`just lint` runs `ci/file-size-check.py`; files in `ci/file-size-allow.txt` may only shrink).
 - No new dependency without a stated reason (`docs/research/architecture.md` §12); `cargo-deny` must stay green.
 - Copied Herdr files carry a "Derived from herdr-… <path>, Apache-2.0; modified" header (D19).
+- What the UI can do an agent can do: a new action comes with its CLI command, or `ci/agent-commands.txt` says why not.
 - A change users notice adds one plain line in `changes/<name>.md` (format: `changes/README.md`), not in `CHANGELOG.md`.
 
 ## Tests

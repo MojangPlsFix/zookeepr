@@ -2228,3 +2228,42 @@ new-tab menu and the palette; small and simple; no harness and no resume command
   moved the screen before the update, the first command after it can still land on old output.
 - **Not changed**: after a core *crashed*, the screen is rebuilt from the output's tail at the last size and may differ from the
   host's, in `cmd.exe` until it has scrolled through (as in alpha 4).
+
+## Agents and the environments (user and agent, 2026-12-25)
+
+(The user, 2026-12-24: "make sure any new UI features can also be controlled by an agent; if possible it should be able to add an
+SSH server". What follows is the agent's. Amends D43, whose commands all acted on the caller's own environment, and D44.)
+
+- **`zookeepr env`** lists the environments of the window and adds, edits, connects, disconnects, shows, hides, moves and removes
+  them. `config.toml` and the connections are the app's, and a terminal reaches only its own core (D43), so the core passes the
+  question on: `app.ask` from the CLI, the event `app.asked`, `app.answer` from the app. One method with a typed `op` for all of it,
+  since the core only carries it. Without an app it is `not_available`; the core does not edit the file itself, or there would be two
+  ways to do each of these things.
+- **The app does it with the functions of its dialogs**, with a window or in the tray. It keeps showing what it showed.
+- **Only this computer's cores may ask**, native and WSL. The app refuses a core behind SSH everything, `list` included, by the link
+  the question came over and not by what the core says it is. The refusal is the same text for every question.
+- **Several apps on one core** (another computer's, over SSH): the newest is asked first, and the next one when it answers
+  `not_available`, which the app of another computer does.
+- **An agent answers no question.** Its connections are `BatchMode`, as the app's own. What only the user can do is `needs_user`,
+  with a sentence that says what: sign in, confirm a fingerprint, decide about a changed identity. The command that would forget a
+  changed key is not in it, nor is linger offered.
+- **What an agent reads of a server holds no word the server may have written.** The window shows the user "The connection to *name*
+  says: …"; to an agent that would be a line a server can put in front of it. It reads that the user can see the reason.
+- **After a refused sign-in the next attempt waits 30 s**; an earlier one gets the same answer without an attempt. Servers lock out
+  an address that fails too often, and that would hit the user.
+- **A server that could not be connected stays in the list**, unlike in the dialog, whose Cancel takes it back: the user's next click
+  on it is what the agent waits for. The error names the command that removes it.
+- **The user reads who did it**: a notice in the window names the terminal by its title when a server was added or removed or got
+  another address. The last one because the user might type his password there.
+- **`--force`** is needed to remove a server while terminals run there, and to disconnect or hide an environment whose terminals end
+  with the connection. `remove` counts what runs also when it would go on, since it leaves the user's view.
+- **Only a server is connected and disconnected.** A stopped distro is booted by the user alone (D37); this computer cannot be hidden.
+- **Waiting is limited** to `--timeout` seconds, 110 by default as for `agent wait`, for the same reason. There is no operation id: what
+  goes on after that is what `env list` shows.
+- **`terminal new --program NAME`** starts one of the user's `[[programs]]`. The CLI asks the app for the command and then makes the
+  terminal, so the command, which may hold a token, is in no core's settings. On a server it is refused with the rest.
+- **The rule**: every action of the app has its line in `ci/agent-commands.txt`, a command or the reason why there is none, and
+  `just test-policy` fails without it. It knows the actions alone; a new setting or button is for the reviewer.
+- **What an agent still cannot do**, and what would: rename a tab and the order of tabs, projects and worktrees (`terminal.update`,
+  `project.update` and `worktree.update` carry it already), read and change settings from a distro (another `op`), look for a new
+  zookeepr and start its update (another `op`; installing stays the user's click). It needs no search in a terminal: it reads the text.

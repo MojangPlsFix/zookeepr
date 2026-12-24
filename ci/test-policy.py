@@ -26,6 +26,8 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    with `return zookeepr_testkit::skip_without(cap, why)`
   defaulted-assert no test asserts over a value `unwrap_or_default()` may have emptied: fed to `.all(` or to a negated
                    `contains`, a missing value passes
+  agent-commands   every action of the app (`ACTIONS` in ui/actions.rs) has its line in ci/agent-commands.txt: the CLI
+                   command an agent uses for it, which the guide names, or why there is none (AGENTS.md)
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
   `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
@@ -54,6 +56,10 @@ LONG_SLEEP = re.compile(rf"sleep\(\s*{DURATION}")
 DURATION_CONST = re.compile(rf"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*(?:std::time::)?Duration\s*=\s*{DURATION}")
 SLEEP_NAMED = re.compile(r"sleep\(\s*([A-Z][A-Z0-9_]*)\s*\)")
 AFFECTED_AREA = re.compile(r"\bint\[([\w-]+)\]=1")
+ACTIONS = "crates/zookeepr-app/src/ui/actions.rs"
+ACTION_DEF = re.compile(r'^    def\(\s*(?:"([^"]+)"|([A-Z_]+))', re.M)
+AGENT_COMMANDS = "ci/agent-commands.txt"
+GUIDE = "crates/zookeepr/src/skill/GUIDE.md"
 HARNESS_TABLE = Path("crates/zookeepr/src/agent/harness.rs")
 HARNESS_ROW = re.compile(r"^\s*(\w+) = \w+::SPEC,", re.M)
 HARNESS_IDS = re.compile(r'\bkey:\s*"([^"]+)"|\bapp_ids:\s*&\[([^\]]*)\]')
@@ -358,6 +364,37 @@ def check_test_areas(root: Path, metadata: dict) -> list[str]:
     return problems
 
 
+def check_agent_commands(root: Path) -> list[str]:
+    source = (root / ACTIONS).read_text(encoding="utf-8")
+    guide = (root / GUIDE).read_text(encoding="utf-8").splitlines()
+    names = dict(re.findall(r'\bconst (\w+): &str = "([^"]+)";', source))
+    actions = [text or names.get(name, name) for text, name in ACTION_DEF.findall(source)]
+    problems, listed = [], set()
+    if not actions:
+        problems.append(f"agent-commands: no action found in {ACTIONS}: the rule has to follow the table")
+    for i, line in enumerate((root / AGENT_COMMANDS).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        where = f"agent-commands: {AGENT_COMMANDS}:{i}"
+        entry = re.fullmatch(r"(\S+) ([=-]) (\S.*)", line)
+        if not entry:
+            problems.append(f"{where}: write `<action> = <noun> [<verb>]` or `<action> - <reason>`")
+            continue
+        action, kind, what = entry.groups()
+        if action not in actions or action in listed:
+            problems.append(f"{where}: `{action}` is no action of the app, or stands here twice: delete the line")
+        listed.add(action)
+        noun, _, verb = what.partition(" ")
+        if kind == "=" and not any(f"zookeepr {noun}" in told and verb in told for told in guide):
+            problems.append(f"{where}: the guide ({GUIDE}) names no `zookeepr {what}`")
+    for action in actions:
+        if action not in listed:
+            problems.append(
+                f"agent-commands: agents cannot do `{action}`: give it a CLI command and its line in {AGENT_COMMANDS}, "
+                "or say there why not")
+    return problems
+
+
 def cargo_metadata(root: Path) -> dict:
     r = subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"],
@@ -454,6 +491,23 @@ def selftest() -> int:
                 "crates/a/tests/int_wait.rs:4", "crates/a/tests/int_wait.rs:9"]
         if where != want:
             failures.append(f"no-long-sleep flagged {where}, expected {want}")
+
+        for file, text in [
+            (ACTIONS, 'pub const OPEN: &str = "a.open";\npub const ACTIONS: &[ActionDef] = &[\n    def(OPEN, "x", Ctx::Global),\n'
+                      '    def(\n        "a.new",\n        "y",\n    ),\n    def("a.lost", "z", Ctx::Global),\n];\n'),
+            (GUIDE, "    zookeepr thing new X\n"),
+        ]:
+            (root / file).parent.mkdir(parents=True, exist_ok=True)
+            (root / file).write_text(text)
+        (root / AGENT_COMMANDS).write_text("# c\na.open - the window's\na.new = thing new\na.lost - gap\n")
+        if got := check_agent_commands(root):
+            failures.append(f"a complete list of commands reported {got}")
+        (root / AGENT_COMMANDS).write_text("a.open -\na.new = thing old\na.gone - x\n")
+        got = check_agent_commands(root)
+        want = ["write `<action>", "names no `zookeepr thing old`", "`a.gone` is no action", "cannot do `a.open`",
+                "cannot do `a.lost`"]
+        if len(got) != len(want) or not all(any(w in g for g in got) for w in want):
+            failures.append(f"agent-commands: got {got}")
 
         areas = root / "ci/test-areas.txt"
         (root / "ci/affected.sh").write_text("int[core]=1; int[INT-07]=1\n")
@@ -571,6 +625,7 @@ def main() -> int:
     problems += check_unit_root_safe(ROOT, unit_tier_files(ROOT, metadata))
     problems += check_no_long_sleep(ROOT, test_sources(ROOT))
     problems += check_test_areas(ROOT, metadata)
+    problems += check_agent_commands(ROOT)
     problems += check_harness_names(ROOT, test_sources(ROOT))
     problems += check_silent_skip(ROOT, test_sources(ROOT))
     problems += check_defaulted_assert(ROOT, test_sources(ROOT))

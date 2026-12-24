@@ -299,7 +299,7 @@ pub(super) fn on_rail(id: &str, cx: &gpui::App) -> bool {
 
 /// Whether `id` names a WSL distro that is no longer registered or a server that `config.toml` has no more; false without
 /// an [`AppConfig`] (fixtures).
-fn gone(id: &str, cx: &gpui::App) -> bool {
+pub(super) fn gone(id: &str, cx: &gpui::App) -> bool {
     let Some(config) = cx.try_global::<AppConfig>() else {
         return false;
     };

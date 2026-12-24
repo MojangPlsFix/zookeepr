@@ -86,6 +86,7 @@ impl RootView {
             skills: None,
             errors: super::errors::Errors::watch(cx),
             servers: Default::default(),
+            app_asks: Default::default(),
             settings: None,
             settings_category: None,
             setup_run: None,
@@ -523,6 +524,7 @@ impl RootView {
                     cx.notify();
                 }
             }
+            Update::Asked(asked) => self.app_asked(env, asked, Some(window), cx),
             Update::Errors(errors) => self.env_errors(env, errors, cx),
             Update::ErrorsCleared => self.clear_app_errors(cx),
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),

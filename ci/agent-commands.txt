@@ -1,0 +1,72 @@
+# What an agent types for each action of the app (`ACTIONS` in crates/zookeepr-app/src/ui/actions.rs), or why there is
+# nothing (AGENTS.md; DECISIONS "Agents and the environments"). `ci/test-policy.py` (rule agent-commands) fails on an
+# action without a line, a line without its action, and a command the guide (`zookeepr skill`) does not name.
+#   <action> = <noun> [<verb>]      the command
+#   <action> - <reason>             none: what an agent does instead, or why it is the user's alone
+palette.open - the window's own: it leads to the other actions
+tab.new = terminal new
+tab.new_shell = terminal new
+tab.new_claude = agent spawn
+tab.new_codex = agent spawn
+tab.new_omp = agent spawn
+tab.new_pi = agent spawn
+tab.close = terminal close
+tab.next - the user's view: `terminal new --focus` and `agent spawn --focus` show a tab he asked for
+tab.prev - as tab.next
+tab.rename - gap: only `terminal new --title`; `terminal.update` would carry it
+tab.move_left - gap: the order of tabs; `terminal.update` would carry it
+tab.move_right - as tab.move_left
+worktree.create = worktree create
+worktree.next - the user's view
+worktree.prev - the user's view
+worktree.rename = worktree rename
+worktree.move = worktree move
+worktree.remove = worktree remove
+worktree.reveal - opens the user's file manager
+project.add = project add
+project.rename = project rename
+project.remove = project remove
+group.create = group create
+group.rename = group rename
+group.remove = group remove
+session.goto - an agent finds a session with `agent list`, `terminal list` and `worktree list`
+agent.next_blocked = agent list
+agent.mark_unread - what the user has read is his
+panel.search - the user's view
+sidebar.focus - the user's view
+agents.focus - the user's view
+sidebar.toggle - the user's view
+panel.reset_width - the user's view
+panel.reset_sections - the user's view
+project.move_up - gap: the order of projects; `project.update` would carry it
+project.move_down - as project.move_up
+worktree.move_up - gap: the order of worktrees; `worktree.update` would carry it
+worktree.move_down - as worktree.move_up
+edit.copy - the user's clipboard; an agent reads with `terminal read`
+edit.paste = terminal send
+edit.find - an agent searches the text of `terminal read --lines 2000` itself
+scroll.page_up - the user's view; `terminal read` has the history
+scroll.page_down - the user's view
+scroll.top - the user's view
+scroll.bottom - the user's view
+scroll.prompt_prev - the user's view
+scroll.prompt_next - the user's view
+zoom.in - the user's view
+zoom.out - the user's view
+zoom.reset - the user's view
+server.add = env add
+server.edit = env edit
+server.connect = env connect
+server.disconnect = env disconnect
+server.remove = env remove
+env.move_up = env move
+env.move_down = env move
+usage.refresh - the user's limits are his (DECISIONS "Scope review")
+settings.open - gap: settings are read and changed in config.toml alone, which a WSL distro has to look for on Windows
+config.open - the user's editor
+config.reload - the app follows the file by itself
+skills.open - opens a page; `agent update` and `skill install` do what stands on it
+agents.install_all - the setup writes into the agents' own settings: only after the user agreed (D47)
+errors.open = errors
+logs.open - opens the user's file manager; `errors` prints the log lines around each error
+core.stop - ends every agent's work: the user's alone (the guide says so of `core stop`)

@@ -4,6 +4,7 @@
 //! `ghostty-vt-sys`, `zookeepr-vt` or any network crate.
 
 pub mod agent;
+pub mod app_ask;
 pub mod atomic;
 pub mod base64;
 pub mod error;

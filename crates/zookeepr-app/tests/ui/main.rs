@@ -7,6 +7,7 @@ mod harness;
 
 mod a11y;
 mod agents;
+mod app_asks;
 mod ask;
 mod close;
 mod config;

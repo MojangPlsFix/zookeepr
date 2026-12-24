@@ -106,7 +106,7 @@ fn lines_of<'a>(noun: &str) -> Vec<&'a str> {
 #[test]
 fn guide_covers_verbs_codes_and_rules() {
     // AC-CLI-35.
-    let verbs: [(&str, &[&str]); 10] = [
+    let verbs: [(&str, &[&str]); 11] = [
         ("project", &["add", "list", "remove", "rename"]),
         ("worktree", &["list", "current", "create", "rename", "move", "remove"]),
         ("group", &["create", "rename", "remove"]),
@@ -114,6 +114,20 @@ fn guide_covers_verbs_codes_and_rules() {
         (
             "agent",
             &["spawn", "list", "send", "output", "wait", "resume", "update"],
+        ),
+        (
+            "env",
+            &[
+                "list",
+                "add",
+                "edit",
+                "remove",
+                "connect",
+                "disconnect",
+                "show",
+                "hide",
+                "move",
+            ],
         ),
         ("notify", &[]),
         ("errors", &["--json"]),
@@ -154,10 +168,9 @@ fn guide_covers_verbs_codes_and_rules() {
     // Internal verbs and withdrawn ones do not appear.
     for hidden in [
         "core serve",
-        "connect",
+        "core connect",
         "keepalive",
         "report-claude",
-        "env list",
         "--env",
         "worktree prune",
         "agent clear",

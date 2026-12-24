@@ -30,8 +30,6 @@ pub(super) struct Asking {
     started: u64,
 }
 
-impl Asking {}
-
 struct Connection {
     no: u64,
     asks: Asks,
@@ -62,6 +60,11 @@ impl RootView {
     #[cfg(feature = "ui-test")]
     pub fn show_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(id.to_owned()), window, cx);
+    }
+
+    /// Whether the user is signing in to environment `id`, or may be asked to any moment.
+    pub(super) fn signing_in(&self, id: &str) -> bool {
+        self.asking.connections.get(id).is_some_and(|c| c.cancelled.is_some())
     }
 
     /// The open question.
