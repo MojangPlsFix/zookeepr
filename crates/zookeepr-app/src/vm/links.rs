@@ -13,7 +13,7 @@ use zookeepr_vt::{
     render::Frame,
 };
 
-use crate::vm::grid_ops;
+use crate::vm::grid_ops::Over;
 use crate::vm::terminal_input::Span;
 
 /// The longest address that opens, in bytes. Sign-in addresses of agents take a few hundred to two thousand.
@@ -54,6 +54,12 @@ pub struct Placed {
 }
 
 impl Placed {
+    /// The same link once something covers part of the first `covered` rows: on them it tells its address.
+    pub fn under(mut self, covered: u64) -> Placed {
+        self.tell |= self.spans.iter().any(|s| (s.row as u64) < covered);
+        self
+    }
+
     /// Whether viewport cell (`col`, `row`) is on it.
     pub fn covers(&self, (col, row): (u16, u16)) -> bool {
         let (col, row) = (usize::from(col), usize::from(row));
@@ -70,16 +76,16 @@ impl Placed {
 }
 
 impl Link {
-    /// The link as a viewport shows it, its first `covered` rows partly under the find line: one that goes on there, or
-    /// above or below the viewport, tells its address too.
-    pub fn seen(mut self, offset: u64, rows: u16, covered: u64) -> Placed {
+    /// The link as a viewport shows it, its first `covered` rows partly under something ([`Placed::under`]): one that goes
+    /// on above or below the viewport tells its address too.
+    pub fn seen(self, offset: u64, rows: u16, covered: u64) -> Placed {
         let spans = self.spans(offset, rows);
-        self.tell |= spans.len() < self.reach.len() || spans.iter().any(|s| (s.row as u64) < covered);
         Placed {
+            tell: self.tell || spans.len() < self.reach.len(),
             url: self.url,
             spans,
-            tell: self.tell,
         }
+        .under(covered)
     }
 
     /// The cells a `rows`-high viewport shows whose top is row `offset`.
@@ -98,19 +104,21 @@ impl Link {
     }
 }
 
-/// `line` with the text a reader sees in `frame`, whose top is row `offset`: concealed text is gone. The text of rows out
+/// `line` with the text a reader sees in `frame`, whose top is row `offset`, with `over` painted on it: concealed text is gone. The text of rows out
 /// of view stays; a link that reaches there tells its address ([`Link::seen`]).
-pub fn as_painted(mut line: Line, frame: &Frame, offset: u64) -> Line {
+pub fn as_painted(mut line: Line, frame: &Frame, over: &Over, offset: u64) -> Line {
     for cell in &mut line.cells {
         let Some(row) = u64::from(cell.y).checked_sub(offset) else {
             continue;
         };
-        let Some(row) = usize::try_from(row).ok().and_then(|y| frame.rows.get(y)) else {
+        let y = usize::try_from(row).unwrap_or(usize::MAX);
+        let Some(row) = frame.rows.get(y) else {
             continue;
         };
-        let text = row.cells.get(usize::from(cell.x));
+        let x = usize::from(cell.x);
+        let text = row.cells.get(x);
         cell.text = text
-            .map(|c| grid_ops::seen(c, frame.colors.background))
+            .map(|c| over.seen(c, x, y, frame.colors.background))
             .unwrap_or_default()
             .to_owned();
     }

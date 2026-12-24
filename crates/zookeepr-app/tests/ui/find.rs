@@ -49,6 +49,28 @@ fn ac_term_17_the_chord_and_the_palette_open_the_line() {
     assert_eq!(count(&mut app), None);
 }
 
+/// AC-TERM-15: while the root floats something over the terminal (here the zoom pill), an address that shows itself is
+/// told all the same.
+#[test]
+fn ac_term_15_an_address_under_the_zoom_pill_is_told() {
+    case(
+        "ac_term_15_an_address_under_the_zoom_pill_is_told",
+        Some("AC-TERM-15"),
+        "s-link",
+        "interact",
+        || {
+            let mut driver = Scenario::new("s-link").open();
+            let told = |driver: &mut crate::harness::render::Driver| {
+                driver.ctrl_hover(45, 6);
+                driver.capture().ids_matching("tooltip").len()
+            };
+            assert_eq!(told(&mut driver), 0);
+            driver.keys("ctrl--");
+            assert_eq!(told(&mut driver), 1);
+        },
+    );
+}
+
 fn golden(name: &str, ac: &str, scenario: &'static str) {
     case(name, Some(ac), scenario, "golden", || {
         Scenario::new(scenario).render().golden();
