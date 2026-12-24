@@ -5,7 +5,7 @@
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
 use serde_json::{Value, json};
-use zookeepr_testkit::fake_harness::launch_argv;
+use zookeepr_testkit::fake_harness::{claude_transcript, launch_argv};
 use zookeepr_testkit::{DaemonHandle, Instance, InstanceBuilder, PATIENCE, TestApp, procs, wait_for};
 
 /// The session of the claude typed by hand.
@@ -98,6 +98,17 @@ fn what_quit_and_stop_all_ended_comes_back_and_what_core_stop_ended_does_not() {
         let record = records.find(|r| r["id"] == typed.as_str())?;
         (record["typed_agent"]["session_id"] == U).then_some(())
     });
+    // One nobody has written to: Claude Code writes its transcript with the first message only.
+    let spawn = ["agent", "spawn", "claude", "--cwd", &cwd, "--", "--model", "opus"];
+    let new = inst.cli().args(spawn).run().assert_ok().clone();
+    let unused = new["terminal"]["id"].as_str().unwrap().to_owned();
+    let transcript = claude_transcript(
+        &inst.path("providers/claude"),
+        &inst.path("src/w"),
+        new["session_id"].as_str().unwrap(),
+    );
+    wait_for("its transcript", PATIENCE, || transcript.is_file().then_some(()));
+    std::fs::remove_file(&transcript).unwrap();
     let emit = inst.helper("zk-emit");
     let ended = app.terminal(&[emit.to_str().unwrap(), "--lines", "1"], None);
     wait_for("the ended command", PATIENCE, || {
@@ -122,7 +133,11 @@ fn what_quit_and_stop_all_ended_comes_back_and_what_core_stop_ended_does_not() {
         let resumed = wait_for("the resumed agent", PATIENCE, || launches(&inst, t).get(1).cloned());
         assert_eq!(launch_argv(&resumed), ["--resume", id]);
     }
-    for t in [&shell, &agent, &typed] {
+    let empty = wait_for("the empty agent", PATIENCE, || launches(&inst, &unused).get(1).cloned());
+    let args = launch_argv(&empty);
+    assert_ne!(args[1], new["session_id"].as_str().unwrap());
+    assert_eq!([&args[0], &args[2], &args[3]], ["--session-id", "--model", "opus"]);
+    for t in [&shell, &agent, &typed, &unused] {
         wait_for("the tab back", PATIENCE, || running(&mut app, t).then_some(()));
     }
     assert_eq!(state(&inst, &ended)["type"], "exited", "it had ended by itself");
@@ -132,11 +147,13 @@ fn what_quit_and_stop_all_ended_comes_back_and_what_core_stop_ended_does_not() {
     daemon.wait_exit(PATIENCE);
     let _daemon = inst.start_daemon_direct();
     let mut app = TestApp::connect(&inst);
-    for t in [&shell, &agent, &typed] {
+    for t in [&shell, &agent, &typed, &unused] {
         assert_eq!(state(&inst, t), json!({"type": "stopped", "reason": "user"}));
         assert!(!running(&mut app, t));
     }
-    assert_eq!((launches(&inst, &agent).len(), launches(&inst, &typed).len()), (2, 2));
+    for t in [&agent, &typed, &unused] {
+        assert_eq!(launches(&inst, t).len(), 2);
+    }
 }
 
 /// `kill -9` of the core alone: its PTY holder and what runs in it stay.

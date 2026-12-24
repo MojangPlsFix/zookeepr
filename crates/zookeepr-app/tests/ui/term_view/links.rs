@@ -1,8 +1,8 @@
-//! Links in the terminal (AC-TERM-14, AC-TERM-15): what Ctrl and the pointer show, and what a click opens.
+//! Links in the terminal (AC-TERM-14, AC-TERM-15): what the pointer and Ctrl show, and what a click opens.
 
 use gpui::{
-    EntityInputHandler as _, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput,
+    EntityInputHandler as _, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, PlatformInput,
 };
 use zookeepr_app::ui::terminal_view::TerminalEvent;
 
@@ -16,6 +16,8 @@ const CTRL: Modifiers = Modifiers {
     platform: false,
     function: false,
 };
+const PLAIN: Modifiers = Modifiers { control: false, ..CTRL };
+const HINT: &str = "Ctrl+click to open";
 
 fn hover(t: &mut Term, (col, row): (usize, usize), modifiers: Modifiers) {
     let position = t.at(col, row);
@@ -74,8 +76,9 @@ fn line(shot: &Shot, x0: u32, x1: u32, y: u32) -> bool {
     (x0..x1).all(|x| shot.pixel(x, y).max_channel_delta(fg) <= 8)
 }
 
-/// AC-TERM-14: Ctrl underlines the address under the pointer over its wrapped rows, wherever the focus is; a click
-/// opens it, also one the program would get, and without Ctrl everything stays as it was.
+/// AC-TERM-14: the address under the pointer is underlined over its wrapped rows and says how to open it, with Ctrl and
+/// without, wherever the focus is; Ctrl+click opens it, also one the program would get, and every other click goes where
+/// it went.
 #[test]
 fn ac_term_14_ctrl_click_opens_the_address_under_the_pointer() {
     case(
@@ -92,20 +95,25 @@ fn ac_term_14_ctrl_click_opens_the_address_under_the_pointer() {
             ));
             let last = 3 + url.len() - cols;
 
-            hover(&mut t, (6, 0), Modifiers::default());
-            underlined(&mut t, (3, 8), 0, false);
             t.focus_host();
-            hold(&mut t, CTRL);
-            for (cells, row, want) in [
-                ((3, cols), 0, true),
-                ((0, last), 1, true),
-                ((0, 3), 0, false),
-                ((last, last + 1), 1, false),
-            ] {
-                underlined(&mut t, cells, row, want);
+            hover(&mut t, (6, 0), PLAIN);
+            for modifiers in [PLAIN, CTRL, PLAIN] {
+                hold(&mut t, modifiers);
+                for (cells, row, want) in [
+                    ((3, cols), 0, true),
+                    ((0, last), 1, true),
+                    ((0, 3), 0, false),
+                    ((last, last + 1), 1, false),
+                ] {
+                    underlined(&mut t, cells, row, want);
+                }
+                assert!(tells(&mut t, HINT));
+                assert!(!tells(&mut t, "https://a.example/"), "the screen shows the address");
             }
-            hold(&mut t, Modifiers::default());
-            underlined(&mut t, (3, cols), 0, false);
+            // Nothing for an address that would not open.
+            hover(&mut t, (9, 3), PLAIN);
+            underlined(&mut t, (0, 18), 3, false);
+            assert!(!tells(&mut t, HINT));
 
             assert_eq!(ctrl_click(&mut t, (2, 1), 1), [url]);
             assert_eq!(ctrl_click(&mut t, (8, 2), 1), ["http://b.example/ü"]);
@@ -163,10 +171,159 @@ fn ac_term_14_the_underline_follows_the_screen() {
             assert_eq!(t.notifies[0].get(), before);
             hover(&mut t, (30, 0), CTRL);
             assert_eq!(t.notifies[0].get(), before + 1);
-            // Without Ctrl, and without a link, the pointer asks for none at all.
-            hover(&mut t, (31, 0), Modifiers::default());
-            hover(&mut t, (4, 0), Modifiers::default());
-            assert_eq!(t.notifies[0].get(), before + 1);
+        },
+    );
+}
+
+/// AC-TERM-14: a pointer without Ctrl costs a frame only where another link is under it: none within one link or over
+/// plain text, and none more than the output's own while a program draws the same link over and over. Output that runs by
+/// under a resting pointer shows no link, so nothing flickers, until the pointer moves again.
+#[test]
+fn ac_term_14_hovering_costs_no_frame_and_never_flickers() {
+    case(
+        "ac_term_14_hovering_costs_no_frame_and_never_flickers",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("https://a.example/1 and plain text");
+            let count = |t: &Term| t.notifies[0].get();
+            let along = |t: &mut Term, cols: std::ops::Range<usize>, row| {
+                for col in cols {
+                    hover(t, (col, row), PLAIN);
+                }
+            };
+            let start = count(&t);
+            along(&mut t, 20..34, 0);
+            along(&mut t, 0..34, 1);
+            assert_eq!(count(&t), start, "over plain text");
+            hover(&mut t, (4, 0), PLAIN);
+            assert!(tells(&mut t, HINT));
+            let on = count(&t);
+            along(&mut t, 0..19, 0);
+            assert_eq!(count(&t), on, "within the link");
+            hover(&mut t, (30, 0), PLAIN);
+            assert_eq!(count(&t), on + 1, "off the link");
+
+            // A program that draws its screen anew all the time.
+            hover(&mut t, (4, 0), PLAIN);
+            t.driver.capture();
+            let drawn = count(&t);
+            for step in 0..20 {
+                t.feed(&format!("\x1b[2J\x1b[Hhttps://a.example/1 step {step}"));
+                underlined(&mut t, (0, 19), 0, true);
+                assert!(tells(&mut t, HINT), "step {step}");
+            }
+            assert_eq!(count(&t), drawn + 20, "one frame for each output");
+
+            // Output that scrolls other links by.
+            t.feed(&"\r\n".repeat(30));
+            t.driver.capture();
+            let gone = count(&t);
+            for step in 0..20 {
+                t.feed(&format!("https://b.example/{step}\r\nhttps://c.example/{step}\r\n"));
+                underlined(&mut t, (0, 18), 0, false);
+                assert!(!tells(&mut t, HINT), "step {step}");
+            }
+            assert_eq!(count(&t), gone + 20, "one frame for each output");
+            hover(&mut t, (5, 0), PLAIN);
+            underlined(&mut t, (0, 18), 0, true);
+            assert!(tells(&mut t, HINT));
+            // Ctrl asks for the link under it, so that one follows the output.
+            hold(&mut t, CTRL);
+            t.feed("https://d.example/0\r\nhttps://d.example/1\r\nhttps://d.example/2\r\n");
+            assert!(tells(&mut t, HINT));
+        },
+    );
+}
+
+/// AC-TERM-14: nothing is shown while a button is down or text is selected, and a click without Ctrl on a link stays the
+/// terminal's: it selects, or it is the program's.
+#[test]
+fn ac_term_14_no_hint_with_a_button_down() {
+    case(
+        "ac_term_14_no_hint_with_a_button_down",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("https://a.example/1 https://b.example/2");
+            for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+                let (from, to) = (t.at(2, 0), t.at(25, 0));
+                hover(&mut t, (2, 0), PLAIN);
+                assert!(tells(&mut t, HINT), "{button:?}");
+                t.press(button, from, 1, PLAIN);
+                assert!(!tells(&mut t, HINT), "{button:?} pressed");
+                underlined(&mut t, (0, 19), 0, false);
+                t.drag(button, to);
+                assert!(!tells(&mut t, HINT), "{button:?} dragged");
+                if button == MouseButton::Left {
+                    hold(&mut t, CTRL);
+                    assert!(!tells(&mut t, HINT), "Ctrl while selecting");
+                    hold(&mut t, PLAIN);
+                }
+                t.release(button, to, 1);
+            }
+            let selected = t.update(|v, _| v.selection_text().expect("selection"));
+            assert_eq!(selected.as_deref(), Some("tps://a.example/1 https:"));
+            assert_eq!(opened(&mut t), [""; 0]);
+
+            // The click that opens, too: the hint is gone while it is down, the link stays.
+            let at = t.at(4, 0);
+            hover(&mut t, (4, 0), CTRL);
+            assert!(tells(&mut t, HINT));
+            t.press(MouseButton::Left, at, 1, CTRL);
+            assert!(!tells(&mut t, HINT));
+            underlined(&mut t, (0, 19), 0, true);
+            t.release(MouseButton::Left, at, 1);
+            assert_eq!(opened(&mut t), ["https://a.example/1"]);
+            assert!(tells(&mut t, HINT));
+
+            // A program that has the mouse gets its moves over a link as ever, and the click without Ctrl.
+            t.feed("\x1b[?1003h\x1b[?1006h");
+            t.take_sent();
+            for col in [5, 6] {
+                hover(&mut t, (col, 0), PLAIN);
+            }
+            assert!(tells(&mut t, HINT));
+            assert_eq!(t.take_sent().concat(), b"\x1b[<35;6;1M\x1b[<35;7;1M");
+            t.press(MouseButton::Left, at, 1, PLAIN);
+            assert!(!tells(&mut t, HINT));
+            t.release(MouseButton::Left, at, 1);
+            assert_eq!(t.take_sent().concat(), b"\x1b[<35;5;1M\x1b[<0;5;1M\x1b[<0;5;1m");
+            assert_eq!(opened(&mut t), [""; 0]);
+        },
+    );
+}
+
+/// AC-TERM-14: the hint goes with the pointer that leaves the window, and while the user types.
+#[test]
+fn ac_term_14_the_hint_goes_with_the_pointer() {
+    case(
+        "ac_term_14_the_hint_goes_with_the_pointer",
+        Some("AC-TERM-14"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("https://a.example/1");
+            hover(&mut t, (4, 0), PLAIN);
+            assert!(tells(&mut t, HINT));
+            t.dispatch(PlatformInput::MouseExited(MouseExitEvent {
+                position: Default::default(),
+                pressed_button: None,
+                modifiers: PLAIN,
+            }));
+            assert!(!tells(&mut t, HINT));
+            underlined(&mut t, (0, 19), 0, false);
+            hover(&mut t, (5, 0), PLAIN);
+            assert!(tells(&mut t, HINT));
+            t.driver.keys("x");
+            assert!(!tells(&mut t, HINT));
+            hover(&mut t, (4, 0), PLAIN);
+            assert!(tells(&mut t, HINT));
         },
     );
 }
@@ -217,13 +374,26 @@ fn ac_term_15_a_link_with_another_text_tells_its_address_first() {
             t.driver.cx.run_until_parked();
             assert_eq!(opened(&mut t), [""; 0]);
 
-            hover(&mut t, (4, 0), CTRL);
-            assert!(tip(&mut t), "the tooltip tells the address");
+            for modifiers in [PLAIN, CTRL] {
+                hover(&mut t, (4, 0), modifiers);
+                assert!(tip(&mut t), "the tooltip tells the address");
+                assert!(tells(&mut t, HINT), "and how to open it");
+            }
             assert_eq!(ctrl_click(&mut t, (4, 0), 1), ["https://evil.example/login"]);
             hover(&mut t, (4, 1), CTRL);
             assert!(!tip(&mut t));
             assert_eq!(ctrl_click(&mut t, (4, 1), 1), ["https://good.example/"]);
             assert_eq!(ctrl_click(&mut t, (4, 2), 1), [""; 0]);
+            hover(&mut t, (5, 2), PLAIN);
+            assert!(!tells(&mut t, HINT), "a link that does not open says nothing");
+
+            // On the last row the tooltip stands above the link, never on it.
+            let rows = usize::from(t.update(|v, _| v.grid().1));
+            t.feed(&format!("\x1b[{rows};1H{}", link("https://evil.example/login", "docs")));
+            hover(&mut t, (1, rows - 1), PLAIN);
+            let shot = t.driver.capture();
+            let row = t.at(1, rows - 1).y - gpui::px(t.geometry().1.1 / 2.0);
+            assert!(shot.bounds_of("tooltip").bottom() <= f32::from(row));
         },
     );
 }

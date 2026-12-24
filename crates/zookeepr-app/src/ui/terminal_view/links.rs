@@ -1,6 +1,9 @@
-//! The terminal view's links (AC-TERM-14 to 16): while Ctrl is held the link under the pointer is underlined, tells its
-//! address when its text does not, and a click asks the host to open it. What a link is and when it opens is decided
-//! in `vm/links.rs`. Without Ctrl nothing is read, kept or painted.
+//! The terminal view's links (AC-TERM-14 to 16): the link under the pointer is underlined and its tooltip says how to open
+//! it, and its address when its text does not. With Ctrl held a click asks the host to open it. What a link is and when it
+//! opens is decided in `vm/links.rs`.
+//!
+//! Without Ctrl only a pointer that moves finds a link; output keeps the one found or ends it. So output running by under
+//! a resting pointer shows nothing and reads nothing.
 //!
 //! The mirror runs ahead of the screen: output waits for its frame, and synchronized output holds the frame for up to a
 //! second. A click means what the screen shows, so links are read from the frame just painted, and it opens only one that frame underlined ([`Placed`]).
@@ -8,22 +11,34 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyView, Bounds, Context, IntoElement as _, Modifiers, ModifiersChangedEvent, ParentElement as _,
-    Pixels, Point, Window, anchored, deferred, div, fill, point, px, size,
+    Anchor, AnyElement, AnyView, Bounds, Context, IntoElement as _, Modifiers, ModifiersChangedEvent, MouseMoveEvent,
+    ParentElement as _, Pixels, Point, Window, anchored, deferred, div, fill, point, px, size,
 };
 use zookeepr_vt::{Error, link::LineCell, render::RenderState};
 
 use super::{Cells, TerminalEvent, TerminalView, hsla, report};
-use crate::ui::{grid_paint::snap_box, tabs::address_tooltip};
+use crate::ui::{grid_paint::snap_box, tabs::link_tooltip};
 use crate::vm::links::{self, Placed};
 use crate::vm::terminal_input;
 
 /// Between the link's row and its tooltip.
 const TIP_GAP: f32 = 4.0;
+/// Room for the tooltip of a long address. With less below the link, it stands above it where there is more.
+const TIP_ROOM: f32 = 120.0;
 
-/// The pointer while Ctrl is held.
+/// The pointer over the terminal, and anywhere while Ctrl is held.
 pub(super) struct Pointer {
     at: Point<Pixels>,
+    /// Ctrl alone is held: a click opens the link, and the next frame shows whichever is under the pointer.
+    ctrl: bool,
+    /// It moved, and the next frame may show a link it is on.
+    moved: bool,
+    /// The cell without a link it was last on, until the next frame.
+    blank: Option<(u16, u16)>,
+    /// It came over the terminal; else Ctrl alone put it here.
+    over: bool,
+    /// The window said that it had the pointer.
+    in_window: bool,
     /// The link under it as the last frame showed it. Held frames keep it as it is.
     link: Option<Placed>,
     /// Its tooltip, made for the first frame after the one that found the link.
@@ -37,33 +52,74 @@ fn wanted(m: Modifiers) -> bool {
 impl TerminalView {
     /// A modifier went down or up, the pointer resting anywhere. The host tells, as the focus may be elsewhere.
     pub fn modifiers_changed(&mut self, event: &ModifiersChangedEvent, window: &Window, cx: &mut Context<Self>) {
-        if self.pointer.is_some() || wanted(event.modifiers) {
-            self.point(window.mouse_position(), event.modifiers, cx);
+        let ctrl = wanted(event.modifiers);
+        if self.drag.is_some() || !self.held.is_empty() {
+            return;
+        }
+        match &self.pointer {
+            Some(p) if !ctrl && !p.over => self.leave_link(cx),
+            None if !ctrl => {}
+            _ => self.point(window.mouse_position(), ctrl, cx),
         }
     }
 
-    /// The pointer is at `at` with `modifiers`: asks for a frame only when another link may be under it.
-    pub(super) fn point(&mut self, at: Point<Pixels>, modifiers: Modifiers, cx: &mut Context<Self>) {
-        if !wanted(modifiers) {
+    /// The pointer moved over the terminal. A press on a link is still about that link, any other shows none.
+    pub(super) fn hover(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        if self.drag.is_some() || event.pressed_button.is_some() && self.link_press.is_none() {
             self.leave_link(cx);
             return;
         }
+        self.point(event.position, wanted(event.modifiers), cx);
+        if let Some(pointer) = &mut self.pointer {
+            pointer.over = true;
+            pointer.in_window = window.is_window_hovered();
+        }
+    }
+
+    /// The pointer is at `at`: asks for a frame only when another link may be under it, or Ctrl changes what a click on
+    /// it does.
+    fn point(&mut self, at: Point<Pixels>, ctrl: bool, cx: &mut Context<Self>) {
+        let cell = self.viewport_cell(at);
         let pointer = self.pointer.get_or_insert(Pointer {
             at,
+            ctrl,
+            moved: false,
+            blank: None,
+            over: false,
+            in_window: false,
             link: None,
             tip: None,
         });
         pointer.at = at;
-        if self.link_on(at).is_some() {
+        let turned = std::mem::replace(&mut pointer.ctrl, ctrl) != ctrl;
+        if cell.is_some() && pointer.blank == cell {
             return;
         }
-        let left = self.pointer.as_mut().and_then(|p| p.link.take());
-        if left.is_some() || self.find_link(at).is_some() {
+        if self.link_on(at).is_some() {
+            if turned {
+                cx.notify();
+            }
+            return;
+        }
+        // What a held frame hides is looked up in the next one.
+        let holds = self.holds_screen();
+        let found = !holds && self.find_link(at).is_some();
+        let Some(pointer) = &mut self.pointer else { return };
+        pointer.moved = holds || found;
+        pointer.blank = cell.filter(|_| !pointer.moved);
+        if pointer.link.take().is_some() || found {
             cx.notify();
         }
     }
 
-    /// The pointer left the terminal, or Ctrl is up.
+    /// Windows tells no element that the pointer left the window, only the window, which then draws a frame.
+    pub(super) fn drop_left_pointer(&mut self, window: &Window) {
+        if self.pointer.as_ref().is_some_and(|p| p.in_window) && !window.is_window_hovered() {
+            self.pointer = None;
+        }
+    }
+
+    /// The pointer left the terminal, or shows no link for another reason.
     pub(super) fn leave_link(&mut self, cx: &mut Context<Self>) {
         if self.pointer.take().is_some_and(|p| p.link.is_some()) {
             cx.notify();
@@ -161,7 +217,13 @@ impl TerminalView {
 
     /// A press with Ctrl on a link, whatever program runs; false when it is not one. The click opens it on release, if
     /// the screen showed it at the press.
-    pub(super) fn press_link(&mut self, at: Point<Pixels>, modifiers: Modifiers, clicks: usize) -> bool {
+    pub(super) fn press_link(
+        &mut self,
+        at: Point<Pixels>,
+        modifiers: Modifiers,
+        clicks: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.link_press = None;
         if !wanted(modifiers) {
             return false;
@@ -172,6 +234,7 @@ impl TerminalView {
         }
         // The second press of a double click belongs to the first.
         self.link_press = Some(shown.filter(|_| clicks <= 1));
+        cx.notify();
         true
     }
 
@@ -181,8 +244,9 @@ impl TerminalView {
         let Some(pressed) = self.link_press.take() else {
             return false;
         };
+        cx.notify();
         let Some(pressed) = pressed else { return true };
-        // With Ctrl up already nothing is underlined, and what the press was on stands.
+        // The pointer may be gone with Ctrl or the focus, and what the press was on stands.
         let same = self.pointer.is_none() || self.shown_at(at).is_some_and(|s| s.url == pressed.url);
         if same && self.viewport_cell(at).is_some_and(|cell| pressed.covers(cell)) {
             cx.emit(TerminalEvent::OpenLink(pressed.url));
@@ -190,32 +254,45 @@ impl TerminalView {
         true
     }
 
-    pub(super) fn on_link(&self) -> bool {
-        self.pointer.as_ref().is_some_and(|p| p.link.is_some())
+    /// Whether a click here opens a link.
+    pub(super) fn opens_link(&self) -> bool {
+        self.pointer.as_ref().is_some_and(|p| p.ctrl && p.link.is_some())
     }
 
-    /// The tooltip with the address of a link that does not show it, right below the link.
-    pub(super) fn link_tip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The link's tooltip, right below it, or above it near the bottom of the window: how to open it, and its address when it
+    /// does not show it. None while the button is down on the link.
+    pub(super) fn link_tip(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.link_press.is_some() {
+            return None;
+        }
         let cell = self.cells?.grid.cell;
         let pointer = self.pointer.as_mut()?;
-        let link = pointer.link.as_ref().filter(|l| l.tell)?;
+        let link = pointer.link.as_ref()?;
         let (first, last) = (link.spans.first()?, link.spans.last()?);
-        let tip = pointer.tip.get_or_insert_with(|| address_tooltip(link.told(), cx));
-        let at = self.origin
-            + point(
-                cell.width * first.from as f32,
-                cell.height * (last.row + 1) as f32 + px(TIP_GAP),
-            );
-        Some(
-            deferred(anchored().position(at).snap_to_window().child(div().child(tip.clone())))
-                .with_priority(1)
-                .into_any_element(),
-        )
+        let tip = pointer
+            .tip
+            .get_or_insert_with(|| link_tooltip(link.tell.then(|| link.told()), cx));
+        let left = self.origin.x + cell.width * first.from as f32;
+        let above = self.origin.y + cell.height * first.row as f32 - px(TIP_GAP);
+        let below = self.origin.y + cell.height * (last.row + 1) as f32 + px(TIP_GAP);
+        let room = window.viewport_size().height - below;
+        let (anchor, top) = if room < px(TIP_ROOM) && room < above {
+            (Anchor::BottomLeft, above)
+        } else {
+            (Anchor::TopLeft, below)
+        };
+        let tip = anchored()
+            .anchor(anchor)
+            .position(point(left, top))
+            .snap_to_window()
+            .child(div().child(tip.clone()));
+        Some(deferred(tip).with_priority(1).into_any_element())
     }
 
-    /// Finds the link under the pointer in the frame just painted and underlines it. One that must tell its address is
-    /// underlined with its tooltip, in the next frame. `held`: the frame is the last one again with the same fills, and so is
-    /// its link; what else covers it may have changed.
+    /// Finds the link under the pointer in the frame just painted and underlines it: whichever there is with Ctrl held or
+    /// after a move, else only the one shown already. One that must tell its address is underlined with its tooltip, in
+    /// the next frame. `held`: the frame is the last one again with the same fills, and so is its link; what else covers it
+    /// may have changed.
     pub(super) fn paint_link(
         &mut self,
         c: &Cells,
@@ -224,13 +301,20 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(at) = self.pointer.as_ref().map(|p| p.at) else {
-            return;
-        };
+        let Some(pointer) = &mut self.pointer else { return };
+        let at = pointer.at;
         let link = if held {
             self.link_on(at).cloned().map(|l| l.under(self.covered_rows()))
         } else {
-            self.find_link(at)
+            pointer.blank = None;
+            let any = std::mem::take(&mut pointer.moved) || pointer.ctrl;
+            if any {
+                self.find_link(at)
+            } else {
+                // The same link in the same place; it may have to tell its address now.
+                let shown = self.link_on(at);
+                shown.and_then(|old| self.find_link(at).filter(|l| l.url == old.url && l.spans == old.spans))
+            }
         };
         let Some(pointer) = &mut self.pointer else { return };
         if pointer.link != link {

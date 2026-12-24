@@ -222,7 +222,7 @@ Production-mirror measurements (repaint size/time of a 10k-line history and an a
 - [x] **M2.P7** Project add/remove, git (S) ⟵ G2: environment from flag, UNC path (GUI selection only), caller's `ZOOKEEPR_ENV` or the selection; remove forgets the project and deletes nothing on disk. [pw §7]
 
 ### UI
-- [x] **M2.U4** Panel search and Go to project (M) ⟵ U1, P8: filter projects, groups and worktrees by name, alias or branch; `Ctrl+Shift+F` focuses search; palette Go to project navigates across environments. [D30b]
+- [x] **M2.U4** Panel search and Go to project (M) ⟵ U1, P8: filter projects, groups and worktrees by name, alias or branch; `Ctrl+Shift+S` focuses search; palette Go to project navigates across environments. [D30b]
 - [x] **M2.U1** PROJECTS tree (M) ⟵ D1, M1.U22: `uniform_list` project/worktree rows with branch, `*`, `↑↓`; collapse; distinguish selection, cursor and hover without left bars or tinted blocks; ↑/↓/←/→/Enter/Esc keyboard nav; `Delete` → remove confirmation; reorder actions persisted in `workspace.json`; `worktree.next/prev` (`Ctrl+Shift+]`/`[`), `sidebar.focus` (`Ctrl+Shift+E`). [ul, us, D26, D27, RS-F19]
 - [x] **M2.U2** Palette modes (M) ⟵ M1.U19: jump (env › project › worktree › tab; tab search across environments is Go to session, M3.U11), prompts (new worktree name/base, add project path with completion via `fs.complete`, rename tab), new-tab chooser. [ul, us]
 - [x] **M2.U3** Flows (M) ⟵ U1, U2, P1, P6: add project from palette, new worktree (`Ctrl+Shift+N`) with source chooser and reuse of existing checkout (a created worktree opens one focused shell tab; no program or prompt step, user 2026-12-14; mockup `f3-new-worktree-agent` superseded), remove worktree/project; palette and modals dim background with a black scrim; "Open in Explorer" via `wslpath -w`. [ul, pw, D27, D33a]
@@ -593,7 +593,7 @@ criteria and mockup with it.
 - [x] **One search on top, the filter at its list** (user; amends D26, D30b). The row on top of the panel, the rail's
   magnifier (on top of the rail, only while the panel is hidden) and `Ctrl+Shift+O` open one search over the open tabs,
   projects and worktrees of all environments; "Go to project" and "Go to session" are gone as separate modes. The
-  project filter is a line under the Projects header, opened from its glyph or with `Ctrl+Shift+F`.
+  project filter is a line under the Projects header, opened from its glyph or with `Ctrl+Shift+S`.
 - [x] **Update notice** (proposed after the user's question; amends D55, D50's network rule and `docs/security.md`, which
   says "no update check"). The app asks GitHub for the latest release at its start and once a day, sends nothing about
   the user, and stays silent when that fails. A newer version shows once as a notification and stays visible in the app
@@ -671,10 +671,10 @@ criteria and mockup with it.
 
 Both moved here on 2026-12-23 (user):
 
-- [x] **Ctrl+click opens a link.** Holding Ctrl over an address underlines it, a click opens it in the browser: OSC 8 links and
+- [x] **Ctrl+click opens a link.** The pointer over an address underlines it, Ctrl+click opens it in the browser: OSC 8 links and
   plain URLs, also across wrapped rows, `http` and `https` only. An OSC 8 link whose text is not its address tells the address first.
 - [x] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
-  (libghostty-vt's search), opened with `Ctrl+Shift+S`.
+  (libghostty-vt's search), opened with `Ctrl+Shift+F`.
 
 ### Later, after alpha 4 (user, 2026-12-22)
 

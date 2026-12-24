@@ -941,6 +941,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D7; PLAN §WSL deploy step 4, §From WSL and with the window closed
 - **Milestone:** M3
 
+#### AC-WSL-60 · A Windows program started in a WSL terminal outlives the app
+- **Statement:** What starts a core or a PTY holder detached in a distro gives it `WSL_INTEROP=/run/WSL/1_interop` when it has a `WSL_INTEROP` itself and that socket accepts a connection; terminals and what the core runs inherit it. With the socket missing or its server gone, the caller's own value stays. Without the variable (interop off, WSL1) none is set, and whether the core counts interop as available does not change. On WSL2, with a core started through the app's bridge (in the app's kill-on-close job) and `powershell.exe` running in a terminal, the app is killed: 5 s later the same `powershell.exe` runs. On WSL1 the program still ends with the app.
+- **Verify:** unit; wsl (WSL2, automatable)
+- **Test:** `crates/zookeepr/src/ipc/launch/detach_tests.rs::a_terminals_windows_programs_start_outside_the_session_that_started_the_core`; `crates/zookeepr/src/ipc/launch/detach_tests.rs::the_inits_interop_server_is_found_through_systemds_link`; `crates/zookeepr-testkit/tests/wsl/e2e_21.rs::e2e_21_app_kill_wsl2_full`
+- **Source:** D7, D10; DECISIONS 2026-12-24 (Windows programs of WSL terminals)
+- **Milestone:** M5
+
 ---
 
 ## SHELL
@@ -1197,6 +1204,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr-app/tests/wsl_connect.rs` | AC-WSL-32, 36, 43 | M1.W3, M1.U12 |
 | `crates/zookeepr/tests/bridge.rs` | AC-WSL-33, 34, 35 | M1.W3 / M1.X4 |
 | `crates/zookeepr/tests/wsl_keepalive.rs` | AC-WSL-37 – 42 (AC-WSL-58 with M3.A1) | M1.W4 |
+| `crates/zookeepr/src/ipc/launch/detach_tests.rs` | AC-WSL-60 | alpha 5 |
 | `crates/zookeepr/benches/idle_processes.rs` | AC-WSL-44 | M1.X2; M5.X5 |
 | `crates/zookeepr/tests/env_probe.rs`, `crates/zookeepr/src/env/probe.rs` (unit tests) | AC-WSL-46, 47 | M1.W6 |
 | `crates/zookeepr-app/tests/wsl_paths.rs` | AC-WSL-48, 49, 50 | M1.W5 |

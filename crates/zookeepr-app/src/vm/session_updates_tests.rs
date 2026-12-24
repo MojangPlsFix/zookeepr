@@ -212,6 +212,25 @@ fn a_row_says_what_an_update_does_to_the_open_sessions() {
     assert_eq!(waits_for(&[]), "Starts in a moment.");
 }
 
+/// AC-PANEL-57: the tabs that have nothing to come back with are named; one that works by now has.
+#[test]
+fn a_row_says_which_tabs_start_empty() {
+    let empty = |title: &str, busy: bool| at(title, json!({"returns": false, "empty": true, "busy": busy}));
+    let lost = "3 open sessions end and come back in their tabs. Unsent text and earlier output are lost.";
+    let all = [at("api", json!({})), empty("notes", false), empty("docs", false)];
+    assert_eq!(ends(&all), format!("{lost} “notes” and “docs” start empty."));
+    let all = [
+        empty("notes", false),
+        empty("docs", true),
+        at("api", json!({"in_shell": true})),
+    ];
+    let says = " “notes” starts empty. Anything else in the tab ends too. Waits while “docs” is busy.";
+    assert_eq!(ends(&all), format!("{lost}{says}"));
+    // It stands in nobody's way.
+    let stuck = at("old", json!({"returns": false}));
+    assert!(stands_in_the_way(&[empty("notes", false), stuck]).starts_with("“old” has no session"));
+}
+
 #[test]
 fn a_failure_is_told_with_its_reason() {
     let failure = one("claude", "failed", 0);
@@ -305,10 +324,12 @@ fn copy_matches_the_ui_spec() {
     let agents = [("agents", "“a”")];
     let whole = [
         filled("skills_sessions_end", &[("count", "2")]),
+        filled("skills_sessions_end_empty", &[("agents", "“b”")]),
         filled("skills_sessions_end_shell", &[]),
         filled("skills_sessions_end_busy", &agents),
     ];
-    assert_eq!(ends(&[at("b", json!({})), busy.clone()]), whole.join(" "));
+    let empty = at("b", json!({"returns": false, "empty": true}));
+    assert_eq!(ends(&[empty, busy.clone()]), whole.join(" "));
     assert_eq!(waits_for(&[busy]), filled("skills_waits_for", &agents));
     assert_eq!(
         spec["motion"]["update_first_wait_ms"].as_integer(),

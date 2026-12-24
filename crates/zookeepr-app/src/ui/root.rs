@@ -166,7 +166,7 @@ const PROJECT_ADD: &str = "project.add";
 const WORKTREE_CREATE: &str = "worktree.create";
 /// The PROJECTS tree's actions (M2.U1, PLAN §Keybindings).
 const SIDEBAR_FOCUS: &str = "sidebar.focus";
-/// The project filter (M2.U4, `Ctrl+Shift+F`).
+/// The project filter (M2.U4, `Ctrl+Shift+S`).
 const PANEL_SEARCH: &str = "panel.search";
 const WORKTREE_NEXT: &str = "worktree.next";
 const WORKTREE_PREV: &str = "worktree.prev";

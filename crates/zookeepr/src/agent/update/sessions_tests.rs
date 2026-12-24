@@ -20,14 +20,19 @@ fn an_agent_that_does_not_tell_what_it_does_is_never_ended() {
         (Some("zz_future"), false, false),
         (None, false, false),
     ] {
-        let at = session(&info("command", state), true);
-        assert_eq!((at.busy, at.returns, at.in_shell), (busy, returns, false), "{state:?}");
+        let at = session(&info("command", state), Some(Back::Session));
+        assert_eq!(
+            (at.busy, at.returns, at.empty, at.in_shell),
+            (busy, returns, false, false),
+            "{state:?}"
+        );
+        // One nobody has written to is ended only while it rests.
+        let at = session(&info("command", state), Some(Back::Empty));
+        assert_eq!((at.returns, at.empty), (false, returns && !busy), "{state:?}");
     }
-    assert!(
-        !session(&info("command", Some("idle")), false).returns,
-        "its session would not come back"
-    );
-    assert!(session(&info("shell", None), true).in_shell);
+    let gone = session(&info("command", Some("idle")), None);
+    assert!(!gone.returns && !gone.empty, "its session would not come back");
+    assert!(session(&info("shell", None), Some(Back::Session)).in_shell);
 }
 
 #[test]
@@ -37,14 +42,24 @@ fn one_that_would_not_come_back_or_works_decides_for_all() {
         title: title.to_owned(),
         busy,
         returns,
+        empty: false,
         in_shell: false,
     };
-    assert_eq!(seen(&[], 7), Seen::Idle(7));
-    assert_eq!(seen(&[at("a", false, true), at("b", false, true)], 7), Seen::Idle(7));
+    let empty = RunningIn {
+        empty: true,
+        ..at("e", false, false)
+    };
+    assert_eq!(seen(&[], 7, &[]), Seen::Idle(7));
+    let idle = [at("a", false, true), empty, at("b", false, true)];
+    assert_eq!(
+        seen(&idle, 7, &[]),
+        Seen::Idle(7),
+        "one without a session is in nobody's way"
+    );
     let works = at("b", true, true);
     let busy = Seen::Busy(vec![works.clone()]);
-    assert_eq!(seen(&[at("a", false, true), works.clone()], 7), busy);
-    let stuck = |running: &[RunningIn]| match seen(running, 7) {
+    assert_eq!(seen(&[at("a", false, true), works.clone()], 7, &[]), busy);
+    let stuck = |running: &[RunningIn]| match seen(running, 7, &[]) {
         Seen::Stuck(error) => error.message,
         other => panic!("a session would be lost: {other:?}"),
     };

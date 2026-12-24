@@ -3,6 +3,18 @@ use std::path::{Path, PathBuf};
 use zookeepr_proto::layout::{Env, Layout, Platform, ProviderRoots, SkillRoots, SocketSource};
 
 use super::*;
+use crate::agent::scratch::Scratch;
+use crate::core::keeper::{INIT_INTEROP, interop_available};
+use crate::ipc::launch::answers;
+use crate::ipc::platform;
+use crate::term::spawn::{self, EnvFacts, Os};
+
+/// The interop socket of the `wsl.exe` a core was started through.
+const SESSION_INTEROP: &str = "/run/WSL/77_interop";
+
+fn no_init(_: &Path) -> bool {
+    false
+}
 
 fn layout(platform: Platform, home: Option<&str>) -> Layout {
     let p = PathBuf::from;
@@ -39,7 +51,7 @@ fn caller_env() -> Env {
         .with("XDG_RUNTIME_DIR", "/run/user/1000")
         .with("LANG", "C.UTF-8")
         .with("WSL_DISTRO_NAME", "Ubuntu")
-        .with("WSL_INTEROP", "/run/WSL/1_interop")
+        .with("WSL_INTEROP", SESSION_INTEROP)
         .with("ZOOKEEPR_TEST_CANARY", "leak")
         .with("PATH", "/bogus:/usr/bin")
         .with("ZOOKEEPR_ALLOW_NETWORK", "1")
@@ -53,7 +65,7 @@ fn strings(v: &[&str]) -> Vec<String> {
 fn argv_is_allowlisted() {
     // AC-CORE-24: the exact production argv for layout L, build 0.4.0+1a2b3c4d, env native.
     let l = layout(Platform::Linux, Some("/h"));
-    let env = daemon_env(&l, &caller_env(), &[]);
+    let env = daemon_env(&l, &caller_env(), &[], no_init);
     let argv = systemd_argv(
         &l.unit_name("0.4.0+1a2b3c4d"),
         Path::new("/h/core/0.4.0-1a2b3c4d/zookeepr"),
@@ -95,18 +107,18 @@ fn argv_is_allowlisted() {
 fn an_isolated_daemon_keeps_what_its_caller_allowed() {
     let mut l = layout(Platform::Linux, Some("/h"));
     l.real_home = true;
-    let env = daemon_env(&l, &Env::new(), &[]);
+    let env = daemon_env(&l, &Env::new(), &[], no_init);
     assert_eq!(env[1], ("ZOOKEEPR_ALLOW_REAL_HOME".to_owned(), "1".to_owned()));
     assert!(!env.iter().any(|(k, _)| k == "ZOOKEEPR_ALLOW_NETWORK"));
     l.network = true;
-    let env = daemon_env(&l, &Env::new(), &[]);
+    let env = daemon_env(&l, &Env::new(), &[], no_init);
     assert_eq!(env[2], ("ZOOKEEPR_ALLOW_NETWORK".to_owned(), "1".to_owned()));
     // Outside isolation the real home is the instance's anyway: no flag.
     let mut real = layout(Platform::Linux, None);
     real.real_home = true;
     real.network = true;
     assert!(
-        !daemon_env(&real, &Env::new(), &[])
+        !daemon_env(&real, &Env::new(), &[], no_init)
             .iter()
             .any(|(k, _)| k.contains("ALLOW"))
     );
@@ -118,7 +130,7 @@ fn daemon_env_variants() {
     let l = layout(Platform::Linux, None);
     let env = Env::new().with("HOME", "/home/u").with("USER", "");
     assert_eq!(
-        daemon_env(&l, &env, &[]),
+        daemon_env(&l, &env, &[], no_init),
         vec![
             ("ZOOKEEPR_STATE_DIR".to_owned(), "/h/state".to_owned()),
             ("ZOOKEEPR_SOCKET".to_owned(), "/h/run/core.sock".to_owned()),
@@ -129,7 +141,7 @@ fn daemon_env_variants() {
     // WSL: the env id and the two WSL facts; the bootstrap entries come last.
     let l = layout(Platform::Wsl, Some("/h"));
     let extra = [("ZOOKEEPR_TEST_CLOCK".to_owned(), "virtual".to_owned())];
-    let env = daemon_env(&l, &caller_env(), &extra);
+    let env = daemon_env(&l, &caller_env(), &extra, no_init);
     let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(
         keys,
@@ -150,6 +162,73 @@ fn daemon_env_variants() {
     );
     assert_eq!(env[3].1, "wsl:Ubuntu");
     assert_eq!(env[11].1, "virtual");
+}
+
+/// AC-WSL-60: the interop server of a terminal of a core started by a caller with `inherited`, where the init's socket
+/// is `init` (a real one in place of `/run/WSL/1_interop`).
+fn terminal_interop(platform: Platform, inherited: Option<&str>, init: &Path) -> Option<String> {
+    let mut caller = caller_env().without("WSL_INTEROP");
+    if let Some(socket) = inherited {
+        caller.insert("WSL_INTEROP", socket);
+    }
+    let core = daemon_env(&layout(platform, Some("/h")), &caller, &[], |asked| {
+        assert_eq!(asked, Path::new(INIT_INTEROP));
+        answers(init)
+    });
+    let facts = EnvFacts {
+        os: Os::Unix,
+        terminal: &"t_1".parse().unwrap(),
+        env: &"wsl:Ubuntu".parse().unwrap(),
+        socket: Path::new("/h/run/core.sock"),
+        bin_dir: Path::new("/h/bin"),
+    };
+    spawn::env(core.into_iter().map(|(k, v)| (k.into(), v.into())), &facts)
+        .into_iter()
+        .find(|(key, _)| key == "WSL_INTEROP")
+        .map(|(_, socket)| socket.into_string().unwrap())
+}
+
+#[test]
+fn a_terminals_windows_programs_start_outside_the_session_that_started_the_core() {
+    const WSL1: &str = "Linux version 4.4.0-26100-Microsoft";
+    const WSL2: &str = "Linux version 6.18.58.1-microsoft-standard-WSL2";
+    let dir = Scratch::new("interop");
+    let live = dir.path().join("live");
+    let _listener = platform::sys_bind_owner_only(&live).unwrap();
+    let dead = dir.path().join("dead");
+    drop(platform::sys_bind_owner_only(&dead).unwrap());
+    let missing = dir.path().join("missing");
+    let (app, admin) = (Some(SESSION_INTEROP), Some("/run/WSL/900_interop"));
+    let init = Some(INIT_INTEROP);
+    // Case, `/proc/version`, what the core's caller has, the init's socket; what a terminal gets, whether the core can
+    // start Windows programs. The init's socket is there with interop off and on WSL1 too.
+    for (case, version, caller, socket, wanted, interop) in [
+        ("the app's bridge", WSL2, app, &live, init, true),
+        ("an elevated wsl.exe", WSL2, admin, &live, init, true),
+        ("no socket of the init", WSL2, app, &missing, app, true),
+        ("the init's server is gone", WSL2, app, &dead, app, true),
+        ("interop off", WSL2, None, &live, None, false),
+        ("WSL1 sets no variable", WSL1, None, &live, None, true),
+    ] {
+        let got = terminal_interop(Platform::Wsl, caller, socket);
+        assert_eq!(got.as_deref(), wanted, "{case}");
+        let can = interop_available(got.as_deref(), version, Some("enabled\n"));
+        assert_eq!(can, interop, "{case}");
+    }
+    assert_eq!(terminal_interop(Platform::Linux, app, &live), None, "not WSL");
+}
+
+/// With systemd `/run/WSL/1_interop` is a link to the socket of WSL's own init, which is not process 1 there.
+#[cfg(unix)]
+#[test]
+fn the_inits_interop_server_is_found_through_systemds_link() {
+    let dir = Scratch::new("interop-link");
+    let socket = dir.path().join("2_interop");
+    let _listener = platform::sys_bind_owner_only(&socket).unwrap();
+    let link = dir.path().join("1_interop");
+    std::os::unix::fs::symlink(&socket, &link).unwrap();
+    let got = terminal_interop(Platform::Wsl, Some(SESSION_INTEROP), &link);
+    assert_eq!(got.as_deref(), Some(INIT_INTEROP));
 }
 
 #[test]

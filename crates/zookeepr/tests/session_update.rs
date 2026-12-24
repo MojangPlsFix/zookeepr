@@ -4,6 +4,8 @@
 //! back exactly once and never beside a running updater. Helpers come from `just e2e-build`.
 #![cfg(feature = "test-hooks")]
 
+#[path = "session_update/empty.rs"]
+mod empty;
 #[path = "session_update/unasked.rs"]
 mod unasked;
 

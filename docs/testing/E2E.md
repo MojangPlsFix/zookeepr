@@ -942,8 +942,8 @@ WSL1 is a CI vehicle, not a product platform (D3 supports WSL2): it has no WSL2 
   4. **Keeper lost.** Kill the keeper: it is relaunched with backoff (AC-WSL-41).
   5. **No interop.** On `zk-e2e-nointerop`, `welcome`, `status`, `terminal new`, `agent spawn` and `worktree create` all carry `persistence:"degraded"`, and the UI shows `⚠ not durable` (AC-WSL-09, AC-WSL-39, AC-WSL-58).
   6. **Stop all.** "Quit and stop all terminals" stops the WSL core too, and the keeper exits (AC-CORE-43). The VM stops within the idle timeout + 15 s (precheck of AC-WSL-12).
-  7. **App killed.** With the app connected and a terminal running, kill the app: 5 s later the same core, keeper and program are alive (the WSL2 part of AC-WSL-10).
-- **ACs:** AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43.
+  7. **App killed.** With the app connected and a terminal running, kill the app: 5 s later the same core, keeper and program are alive (the WSL2 part of AC-WSL-10), and so is a Windows program another terminal started (AC-WSL-60).
+- **ACs:** AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43.
 
 #### E2E-22 · Distro stop and start
 
@@ -1301,8 +1301,8 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 552 |
-| … exercised by at least one E2E journey (§7.2) | 231 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 553 |
+| … exercised by at least one E2E journey (§7.2) | 232 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
 | … in neither, assigned below (§7.3) | 253 |
 
@@ -1339,7 +1339,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
-| E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
+| E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |
 | E2E-23 | AC-CORE-54, AC-WSL-53, AC-WSL-54, AC-WSL-56 |
 | E2E-30 | AC-KEY-11, AC-KEY-12, AC-RAIL-14, AC-RAIL-19, AC-TRAY-01, AC-TRAY-03, AC-STATE-06, AC-STATE-25, AC-TERM-08, AC-CORE-39, AC-CORE-41, AC-CLI-41 |

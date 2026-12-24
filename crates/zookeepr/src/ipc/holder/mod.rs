@@ -134,7 +134,7 @@ pub fn launch(layout: &Layout) -> io::Result<String> {
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, &path)?;
     let caller = super::launch::caller_env();
-    let mut env = detach::daemon_env(layout, &caller, &[]);
+    let mut env = detach::daemon_env(layout, &caller, &[], super::launch::answers);
     if let Some(job) = super::daemon::hook(super::daemon::JOB_HOOK) {
         env.push((super::daemon::JOB_HOOK.to_owned(), job));
     }

@@ -339,8 +339,10 @@ impl HarnessVersions {
             let rows = self.answer.iter_mut().flat_map(|answer| &mut answer.harnesses);
             // What an answer on its way says of it is not known.
             let mut returns = !self.asking;
+            let mut empty = false;
             for at in rows.flat_map(|row| &mut row.running).filter(|at| at.terminal == now.id) {
                 returns &= at.returns;
+                empty |= at.empty;
                 let busy = match now.state {
                     Some(state) => matches!(state, State::Working | State::Blocked),
                     None => at.busy,
@@ -349,6 +351,8 @@ impl HarnessVersions {
             }
             if let Some(then) = self.seen.iter_mut().find(|then| then.is(&now)) {
                 self.moved |= now.sessions != then.sessions || (!returns && now.may_return_since(then));
+                // Whatever an agent does that nobody had written to, it may be used by now.
+                self.moved |= empty && now.state != then.state;
                 *then = now;
             }
         }
@@ -360,9 +364,10 @@ impl HarnessVersions {
         self.could(row) && row.running.is_empty()
     }
 
-    /// The open sessions an update of `row` ends and brings back, when that is offered: the core can bring each back.
+    /// The open sessions an update of `row` ends and brings back, when that is offered: the core can bring each back, or
+    /// start anew what has none yet.
     fn offers_sessions(&self, row: &HarnessVersion) -> Option<usize> {
-        let all = !row.running.is_empty() && row.running.iter().all(|at| at.returns);
+        let all = !row.running.is_empty() && row.running.iter().all(RunningIn::comes_back);
         (all && self.could(row)).then_some(row.running.len())
     }
 
@@ -435,7 +440,7 @@ impl HarnessVersions {
                     note(sentence(&manual.reason), false);
                     shown.command.clone_from(&manual.command);
                 }
-                None if row.running.iter().any(|at| !at.returns) => {
+                None if row.running.iter().any(|at| !at.comes_back()) => {
                     note(session_updates::stands_in_the_way(&row.running), false)
                 }
                 None => {}

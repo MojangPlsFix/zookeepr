@@ -28,7 +28,7 @@ use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
 use crate::agent::harness::{Harness, Unrecorded};
-use crate::agent::launch::Kind;
+use crate::agent::launch::{Kind, empty_start};
 use crate::agent::sys::{Request, launch_settings};
 use crate::agent::update::gate::Starting;
 use crate::agent::update::rounds::Rounds;
@@ -640,13 +640,16 @@ impl Resumer {
                     plan::agent_start(session.as_deref(), on_disk)
                 };
                 let injected = launch_settings(harness, &settings.usage.claude, Some(cwd.as_str()));
+                let replaced = session.as_deref().filter(|_| matches!(kind, Kind::New { .. }));
+                let flags = replaced.and_then(|id| empty_start(harness, &rec.argv, id));
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,
                     codex_no_daemon: settings.agents.codex_no_daemon,
                     settings: injected.as_deref(),
-                    extra: &[],
+                    extra: flags.unwrap_or_default(),
                 })?;
+                rec.typed_agent = None;
                 if session.is_none() && harness.unrecorded() == Unrecorded::Latest {
                     rec.session_ambiguous = true;
                 }

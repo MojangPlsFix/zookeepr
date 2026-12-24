@@ -542,6 +542,53 @@ fn windows_plans_run_the_resolved_program_and_check_only_prompts() {
     assert_eq!(plan.map(|p| p.argv), Ok(s(&want)));
 }
 
+/// AC-AGENT-54: a launch that surely began an empty session, with the user's flags; anything not known to is not one.
+#[test]
+fn only_a_launch_without_a_prompt_and_with_plain_flags_began_an_empty_session() {
+    let ours = r#"{"statusLine":{"type":"command","command":"/z/zookeepr usage report-claude --chain eA=="}}"#;
+    let theirs = r#"{"statusLine":{"type":"command","command":"mine"}}"#;
+    let launched = |harness, settings, extra: &[&str], prompt| {
+        let extra = s(extra);
+        let opts = Options {
+            settings,
+            extra: &extra,
+            ..Options::default()
+        };
+        plan(harness, Kind::New { prompt }, Some(U), &opts, &bash())
+            .unwrap()
+            .argv
+    };
+    let flags = ["--model", "opus", "--verbose", "--permission-mode", "plan"];
+    for settings in [None, Some(ours)] {
+        for extra in [&flags[..], &[]] {
+            let argv = launched(Harness::Claude, settings, extra, None);
+            assert_eq!(empty_start(Harness::Claude, &argv, U), Some(&s(extra)[..]), "{argv:?}");
+        }
+        let argv = launched(Harness::Claude, settings, &flags, Some("go"));
+        assert_eq!(empty_start(Harness::Claude, &argv, U), None, "a prompt");
+    }
+    for extra in [
+        &["--continue"][..],
+        &["--model", "opus", "--resume", "x"],
+        &["fix it"],
+        &["--model"],
+        &["--settings", theirs],
+    ] {
+        let argv = launched(Harness::Claude, None, extra, None);
+        assert_eq!(empty_start(Harness::Claude, &argv, U), None, "{extra:?}");
+    }
+    let argv = launched(Harness::Claude, None, &[], None);
+    assert_eq!(empty_start(Harness::Claude, &argv, "another"), None);
+    let resumed = plan(Harness::Claude, Kind::Resume(U), None, &Options::default(), &bash());
+    assert_eq!(empty_start(Harness::Claude, &resumed.unwrap().argv, U), None);
+    let argv = launched(Harness::Pi, None, &[], None);
+    assert_eq!(
+        empty_start(Harness::Pi, &argv, U),
+        None,
+        "it opens the same session again"
+    );
+}
+
 #[test]
 fn launch_errors_map_to_wire_codes() {
     let code = |err: LaunchError| ErrorBody::from(err).code;

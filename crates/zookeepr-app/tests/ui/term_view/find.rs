@@ -1,10 +1,12 @@
 //! Find in the terminal (AC-TERM-17 to 19): the line over the terminal, its marks, steps and focus.
 
-use zookeepr_app::ui::theme;
+use std::time::Duration;
+
+use zookeepr_app::{icons::Icon, ui::theme};
 use zookeepr_vt::text::Scrollbar;
 
 use super::{Term, cells, is, open, rgb};
-use crate::harness::{Backend, case};
+use crate::harness::{Backend, Spec, case, render::Shot};
 
 fn numbered(n: usize) -> String {
     (1..=n).map(|i| format!("line {i}\r\n")).collect()
@@ -76,6 +78,12 @@ fn ac_term_17_find_marks_counts_steps_and_closes() {
             t.driver.keys("enter");
             assert_eq!(count(&mut t).as_deref(), Some("1 of 11"));
 
+            // The arrows step as they point.
+            for (key, want) in [("up", "2 of 11"), ("up", "3 of 11"), ("down", "2 of 11")] {
+                t.driver.keys(key);
+                assert_eq!(count(&mut t).as_deref(), Some(want), "{key}");
+            }
+
             t.driver.type_text("x");
             assert_eq!(count(&mut t).as_deref(), Some("No matches"));
             open_find(&mut t);
@@ -89,6 +97,97 @@ fn ac_term_17_find_marks_counts_steps_and_closes() {
             assert!(t.take_sent().is_empty());
             t.driver.keys("a escape");
             assert_eq!(t.take_sent(), [b"a".to_vec(), b"\x1b".to_vec()]);
+        },
+    );
+}
+
+/// AC-TERM-17: the buttons beside the count step like the keys their tooltips name. A click leaves the focus in the
+/// field, `Tab` reaches them, and without a match they are off: no stop, and a click does nothing.
+#[test]
+fn ac_term_17_the_buttons_step_by_pointer_and_keyboard() {
+    case(
+        "ac_term_17_the_buttons_step_by_pointer_and_keyboard",
+        Some("AC-TERM-17"),
+        "term-view",
+        "interact, probe",
+        || {
+            const OLDER: &str = "term.find.older";
+            const NEWER: &str = "term.find.newer";
+            let mut t = open();
+            t.feed(&numbered(9));
+            open_find(&mut t);
+            let focus = |t: &mut Term| t.driver.capture().focus().map(str::to_owned);
+            let tab = |t: &mut Term, back: bool| {
+                t.ime(|_, window, cx| {
+                    if back {
+                        window.focus_prev(cx)
+                    } else {
+                        window.focus_next(cx)
+                    }
+                });
+            };
+            let looks = |t: &mut Term, id: &str, token: &str| {
+                let shot = t.driver.capture();
+                let icon = if id == OLDER {
+                    Icon::ChevronUp
+                } else {
+                    Icon::ChevronDown
+                };
+                let inked = |shot: &Shot| shot.icons_inked(&[(id, icon, 16.0)], Spec::get().color(token));
+                assert!(!shot.backend.has_pixels() || inked(&shot), "{id} is not {token}");
+            };
+
+            // Nothing to step through.
+            t.driver.type_text("nothing");
+            assert_eq!(count(&mut t).as_deref(), Some("No matches"));
+            for id in [OLDER, NEWER] {
+                looks(&mut t, id, "faint");
+                t.driver.click(id);
+                assert_eq!(count(&mut t).as_deref(), Some("No matches"));
+                assert_eq!(focus(&mut t).as_deref(), Some("term.find.input"));
+            }
+            tab(&mut t, false);
+            assert_eq!(focus(&mut t).as_deref(), Some("term.find.input"), "the only stop");
+
+            open_find(&mut t);
+            t.driver.type_text("line");
+            for (id, want) in [(OLDER, "1 of 9"), (OLDER, "2 of 9"), (NEWER, "1 of 9")] {
+                looks(&mut t, id, "muted");
+                t.driver.click(id);
+                assert_eq!(count(&mut t).as_deref(), Some(want), "{id}");
+            }
+            // The field still has the keys, and the text.
+            assert_eq!(focus(&mut t).as_deref(), Some("term.find.input"));
+            t.driver.type_text(" 7");
+            assert_eq!(count(&mut t).as_deref(), Some("1 match"));
+            open_find(&mut t);
+            t.driver.type_text("line");
+
+            for (id, tip) in [
+                (OLDER, "Older match  Up, Enter"),
+                (NEWER, "Newer match  Down, Shift+Enter"),
+            ] {
+                t.driver.hover(id).advance(Duration::from_millis(600));
+                assert!(t.driver.text_dump().has(tip), "{:?}", t.driver.text_dump().strings());
+            }
+
+            // By keyboard: field, older, newer, and back.
+            for (back, want) in [(false, OLDER), (false, NEWER), (true, OLDER)] {
+                tab(&mut t, back);
+                assert_eq!(focus(&mut t).as_deref(), Some(want));
+            }
+            for (key, want) in [("enter", "1 of 9"), ("space", "2 of 9"), ("up", "3 of 9")] {
+                t.driver.keys(key);
+                assert_eq!(count(&mut t).as_deref(), Some(want), "{key}");
+            }
+            tab(&mut t, false);
+            t.driver.keys("enter");
+            assert_eq!(count(&mut t).as_deref(), Some("2 of 9"));
+            assert!(t.take_sent().is_empty(), "the program got a key of the line");
+            t.driver.keys("escape");
+            assert_eq!(count(&mut t), None);
+            t.driver.keys("a");
+            assert_eq!(t.take_sent(), [b"a".to_vec()]);
         },
     );
 }

@@ -86,6 +86,9 @@ pub struct Transcript {
     pub dir: fn(&Roots) -> &Path,
     /// The file of session `id` of the agent started in `cwd`, under `dir`; `None` when zookeepr cannot tell.
     pub file: fn(dir: &Path, cwd: &str, id: &str) -> Option<PathBuf>,
+    /// The options a new session may be started with and still be empty, and whether each takes a value
+    /// ([`super::launch::empty_start`]): none that names a session, gives a prompt or takes any number of values.
+    pub plain_flags: &'static [(&'static str, bool)],
 }
 
 /// What a harness's updates depend on.
