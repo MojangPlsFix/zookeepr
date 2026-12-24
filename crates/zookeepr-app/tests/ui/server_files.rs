@@ -117,7 +117,7 @@ fn a_folder_or_a_large_file_sends_nothing_and_says_why() {
         ),
         (
             vec![large],
-            "Could not send large.iso to Build box: large.iso is larger than 8 MiB",
+            "Could not send large.iso to Build box: it is larger than 8 MiB",
         ),
     ] {
         paste_files(&mut app, &paths);

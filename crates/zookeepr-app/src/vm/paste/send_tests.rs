@@ -135,6 +135,14 @@ fn the_user_reads_what_goes_where() {
     ];
     assert_eq!(sending("a.png", "Build box", 40), copy("notice_sending", &to));
     assert_eq!(not_sent("a.png", "Build box", "no"), copy("notice_not_sent", &to));
+    assert_eq!(
+        not_sent("a", "B", "a is a folder"),
+        "Could not send a to B: it is a folder"
+    );
+    assert_eq!(
+        not_sent("a", "B", "ab is a folder"),
+        "Could not send a to B: ab is a folder"
+    );
     assert_eq!(sent_unseen("a.png", "Build box", "/x"), copy("notice_sent_unseen", &to));
     let refused = |url| crate::vm::links::refused(url, "Build box").expect("refused");
     assert_eq!(refused("http://localhost"), copy("link_on_server", &to));

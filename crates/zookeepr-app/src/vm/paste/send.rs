@@ -210,9 +210,12 @@ pub fn sending(what: &str, server: &str, percent: u64) -> String {
     format!("Sending {what} to {server}… {percent}%")
 }
 
-/// `copy.notice_not_sent`.
+/// `copy.notice_not_sent`; a reason about the one file that is sent does not name it again.
 pub fn not_sent(what: &str, server: &str, why: &str) -> String {
-    format!("Could not send {what} to {server}: {why}")
+    match why.strip_prefix(what) {
+        Some(rest) if rest.starts_with(' ') => format!("Could not send {what} to {server}: it{rest}"),
+        _ => format!("Could not send {what} to {server}: {why}"),
+    }
 }
 
 /// `copy.notice_sent_unseen`: the tab was left, so there is no prompt to paste into.

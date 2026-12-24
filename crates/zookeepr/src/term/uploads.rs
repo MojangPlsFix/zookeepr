@@ -129,6 +129,7 @@ mod tests {
         upload.add(&root, Some("a"), b"a").expect("a");
         upload.add(&root, Some("b"), b"b").expect("b");
         upload.complete().expect("complete");
+        assert!(upload.open.is_none(), "Windows moves no open file");
         assert!(matches!(upload.publish(&root, &id), Err(PutError::Full)));
         drop(upload);
         let names = |dir: &Path| {
@@ -137,6 +138,10 @@ mod tests {
         };
         assert_eq!(names(&dir), ["old"]);
         assert!(names(&root.join(".staging")).is_empty());
+        let other = TerminalId::try_from("t_00000002".to_owned()).expect("id");
+        assert!(files::fits(&root, &other, files::MAX_TOTAL).expect("it has no files yet"));
+        fs::write(files::dir(&root, &other), "not a folder").expect("file");
+        assert!(files::fits(&root, &other, 1).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }
