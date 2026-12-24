@@ -20,13 +20,24 @@ if test "$isolated" = 1; then
     state=$root/state
 fi
 
-# The installer leaves this list: then zookeepr is a program of this computer too, with a window of its own perhaps.
-if test -e "$root/.install-manifest"; then
+# The installer leaves this list, and what the app puts here is only a link into $root/core. Anything else is yours:
+# then zookeepr is a program of this computer too, with a window of its own perhaps.
+program=$root/bin/zookeepr
+own=no
+if test -e "$root/.install-manifest"; then own=yes; fi
+if test -L "$program"; then
+    case $(readlink "$program") in "$root/core"/*) ;; *) own=yes ;; esac
+elif test -e "$program"; then
+    own=yes
+fi
+if test "$own" = yes; then
     say own
     exit 0
 fi
 
-program=$root/bin/zookeepr
+newest='' key=''
+if test -r "$root/core/newest"; then read -r newest key <"$root/core/newest" || :; fi
+if test -n "$newest" && test -x "$root/core/$key/zookeepr"; then program=$root/core/$key/zookeepr; fi
 if test -x "$program"; then
     said=$("$program" core stop 2>&1 </dev/null) || case $said in
         *'no core is running'*) ;;

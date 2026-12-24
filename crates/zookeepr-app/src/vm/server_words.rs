@@ -1,6 +1,8 @@
 //! What the app says about a server's connection: how it comes about, and for each way it fails one sentence that says why
 //! and one that says what to do.
 
+use zookeepr_proto::model::EnvId;
+
 use super::ask::ChangedHost;
 use super::server::{End, Server};
 
@@ -24,6 +26,25 @@ pub fn progress(name: &str, installing: Option<u8>) -> String {
 /// `words` as a part of a sentence: without a full stop.
 fn part(words: &str) -> &str {
     words.trim().trim_end_matches('.')
+}
+
+/// `copy.server_same`: an entry `name` leads to the core of environment `id`, called `other`.
+pub const SAME: [&str; 3] = [
+    "{name} is the same server as {other}.",
+    "{name} is this computer.",
+    "{name} is {other} on this computer.",
+];
+
+pub fn same(name: &str, id: &str, other: &str) -> String {
+    let [server, here, distro] = SAME;
+    let text = match id.parse() {
+        Ok(EnvId::Native) => here,
+        Ok(EnvId::Wsl(_)) => distro,
+        Ok(EnvId::Ssh(_)) | Err(_) => server,
+    };
+    // `other` last: a name is text, not a template.
+    let (before, after) = text.split_once("{name}").unwrap_or(("", text));
+    format!("{before}{name}{}", after.replace("{other}", other))
 }
 
 /// `words` read from the connection to `name`: the server can have written them, whatever they look like.
@@ -86,6 +107,7 @@ pub fn failure(server: &Server, end: &End) -> String {
             )
         }
         End::NewerCore => format!("{name} runs a newer zookeepr. Update zookeepr on this computer."),
+        End::Same { id, name: other } => same(name, id, other),
         End::Lost => format!("The connection to {name} ended. Try again."),
     }
 }
@@ -105,6 +127,17 @@ mod tests {
         assert_eq!(progress("box", Some(100)), "Starting zookeepr on box…");
         // A name is text, not a template.
         assert_eq!(progress("{percent}", Some(7)), "Installing zookeepr on {percent}, 7 %…");
+    }
+
+    #[test]
+    fn an_entry_that_leads_to_another_ones_core_says_whose() {
+        for (id, other, said) in [
+            ("ssh:a", "{name}", "Box is the same server as {name}."),
+            ("native", "Linux", "Box is this computer."),
+            ("wsl:Ubuntu", "Ubuntu", "Box is Ubuntu on this computer."),
+        ] {
+            assert_eq!(same("Box", id, other), said);
+        }
     }
 
     #[test]

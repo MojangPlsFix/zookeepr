@@ -148,6 +148,11 @@ fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
     fs::write(own.join(".install-manifest"), "bin/zookeepr\n").must("its manifest");
     assert_eq!(Removal::default().run(&launch), Err(Kept::Own));
     assert!(own.join(".install-manifest").exists() && own.join("bin").exists());
+    // So does a program of the user's own there, whoever put it.
+    fs::remove_file(own.join(".install-manifest")).must("no manifest");
+    fs::write(own.join("bin/zookeepr"), "#!/bin/sh\necho mine\n").must("a program");
+    assert_eq!(Removal::default().run(&launch), Err(Kept::Own));
+    assert!(own.join("bin/zookeepr").exists());
 
     // No sign-in: nothing changed, and the reason is ssh's.
     sshd.refuse_key();

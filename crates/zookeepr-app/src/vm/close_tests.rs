@@ -181,7 +181,10 @@ fn three_button_dialog_walks_cancel_alternate_confirm() {
 #[test]
 fn checkbox_follows_the_buttons_and_toggles() {
     let mut dialog = ask_nvim();
-    dialog.option = Some("Also".into());
+    dialog.option = Some(Choice {
+        label: "Also".into(),
+        body: None,
+    });
     let mut s = DialogState::of(&dialog);
     assert!(!s.checked());
     let walk = |s: &mut DialogState, key| {

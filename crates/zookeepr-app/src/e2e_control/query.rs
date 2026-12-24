@@ -186,7 +186,7 @@ impl Driver {
                 rows.iter().map(row).collect::<Vec<Value>>()
             });
             let dialog = r.dialog(cx).map(|d| {
-                json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
+                json!({"title": d.title, "body": r.dialog_body(cx), "action": d.confirm, "option": d.option.as_ref().map(|choice| &choice.label),
                        "alternate": d.alternate.as_ref().map(|a| a.label.clone())})
             });
             // What the field holds is told to nobody.

@@ -321,14 +321,15 @@ jobs:
 
   # A real user systemd manager (linger for the runner user), no container: AC-CORE-25 (`launch_systemd`) must run, not
   # skip (the `systemd-user` capability); so must AC-WSL-06's test, which needs a user namespace, and AC-SSH-01 to 03
-  # (`ssh_lifetime`), which sign in to the runner itself over its own sshd, with the static core of build-linux. The bundle was built in the container at /__w/<repo>/<repo>; the test binaries'
+  # (`ssh_lifetime`), which sign in to the runner itself over its own sshd, with the static core of build-linux,
+  # and the journey that installs that core on a server (AC-SSH-72). The bundle was built in the container at /__w/<repo>/<repo>; the test binaries'
   # baked CARGO_BIN_EXE paths point there, so that path is linked to this checkout.
   systemd-linux:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      ZOOKEEPR_TEST_CAPS: unprivileged,userns,systemd-user,ssh-server
+      ZOOKEEPR_TEST_CAPS: unprivileged,userns,systemd-user,ssh-server,sshd,static-core
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -376,7 +377,7 @@ jobs:
           ci/ssh-server.sh local "$RUNNER_TEMP/ssh-server"
           echo "ZOOKEEPR_TEST_SSH_SERVER=$RUNNER_TEMP/ssh-server" >> "$GITHUB_ENV"
       - name: systemd group
-        run: ci/nightly-run.sh --filter 'binary(=launch_systemd) | binary(=ssh_lifetime) | test(=a_runtime_dir_resolving_under_wslg_is_rejected_by_the_daemon)' systemd-linux test-int
+        run: ci/nightly-run.sh --filter 'binary(=launch_systemd) | binary(=ssh_lifetime) | test(/::e2e_40_the_linux_packages_own_program_goes_to_the_server$/) | test(=a_runtime_dir_resolving_under_wslg_is_rejected_by_the_daemon)' systemd-linux test-int
       - name: quarantined (non-gating)
         if: always()
         run: ci/nightly-run.sh --quarantined --filter 'binary(=launch_systemd) | binary(=ssh_lifetime) | test(=a_runtime_dir_resolving_under_wslg_is_rejected_by_the_daemon)' systemd-linux test-int

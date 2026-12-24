@@ -43,6 +43,15 @@ pub fn furnish(sshd: &Sshd) -> (PathBuf, FakeHarness) {
     (home, fake)
 }
 
+/// The client's `ssh` knows the server by another name too: an address of its own for the same login.
+pub fn also_called(sshd: &Sshd, name: &str) {
+    let file = sshd.client_dir().join("config");
+    let config = std::fs::read_to_string(&file).must("the client's config");
+    let (first, rest) = config.split_once("Host *").must("the server's block");
+    let again = first.replacen("Host box\n", &format!("Host {name}\n"), 1);
+    std::fs::write(&file, format!("{first}{again}Host *{rest}")).must("write the client's config");
+}
+
 /// The app of `inst`, whose `ssh` knows the server and whose bundle holds the core under test.
 pub fn launch(inst: &Instance, sshd: &Sshd) -> AppDriver {
     let bundle = inst.path("install/linux");

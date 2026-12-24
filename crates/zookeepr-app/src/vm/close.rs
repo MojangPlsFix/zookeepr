@@ -96,10 +96,28 @@ pub struct Dialog {
     /// on this; where it asks whether to quit, on that.
     pub decline: Option<Box<Alternate>>,
     /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
-    pub option: Option<String>,
+    pub option: Option<Choice>,
+}
+
+/// The checkbox of a [`Dialog`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub label: String,
+    /// The sentence while it is checked; `None`: the same.
+    pub body: Option<String>,
 }
 
 impl Dialog {
+    /// The sentence, with the checkbox `checked`.
+    pub fn body(&self, checked: bool) -> &str {
+        let ticked = self
+            .option
+            .as_ref()
+            .filter(|_| checked)
+            .and_then(|choice| choice.body.as_deref());
+        ticked.unwrap_or(&self.body)
+    }
+
     /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete, and takes
     /// zookeepr off a server that is removed).
     pub fn action_for(&self, resolution: Resolution, checked: bool) -> Option<Action> {

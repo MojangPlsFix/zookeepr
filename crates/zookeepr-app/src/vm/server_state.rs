@@ -40,6 +40,7 @@ const LATER: &str =
 const TRY_NOW: &str = "Try now";
 const TRY_AGAIN: &str = "Try again";
 const REMOVE: &str = "Remove server";
+const SHOW: &str = "Show it";
 const KEEP: &str = "Keep them running";
 const COPY: &str = "Copy command";
 const DETAILS: &str = "Show details";
@@ -53,6 +54,8 @@ pub enum Act {
     Details,
     /// Ask to remove the server.
     Remove,
+    /// Select this environment.
+    Show(String),
     /// `core.linger`.
     KeepRunning,
     Copy(String),
@@ -149,6 +152,13 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
                 key: "server_unsupported",
                 text: server_words::failure(server, end),
                 actions: vec![(REMOVE, Act::Remove)],
+            });
+        }
+        End::Same { id, .. } => {
+            return Some(ServerBanner {
+                key: "server_same",
+                text: server_words::failure(server, end),
+                actions: vec![(SHOW, Act::Show(id.clone())), (REMOVE, Act::Remove)],
             });
         }
         End::SignIn => ("server_sign_in", failed(server, end)),
@@ -431,7 +441,7 @@ mod tests {
             ("server_logout", list(&[ENDS, CHANGING, NOT_ALLOWED, CANNOT, LATER])),
             (
                 "server_actions",
-                list(&[TRY_NOW, TRY_AGAIN, REMOVE, KEEP, COPY, DETAILS]),
+                list(&[TRY_NOW, TRY_AGAIN, REMOVE, KEEP, COPY, DETAILS, SHOW]),
             ),
         ] {
             assert_eq!(spec["copy"][key], ours, "copy.{key}");

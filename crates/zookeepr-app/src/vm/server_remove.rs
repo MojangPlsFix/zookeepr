@@ -2,9 +2,9 @@
 
 use zookeepr_proto::msg::TerminalInfo;
 
-use super::close::{Action, Dialog};
+use super::close::{Action, Choice, Dialog};
 use super::server::Server;
-use super::status;
+use super::{server_words, status};
 
 /// `copy.confirm_title_remove_server`, `copy.confirm_action_remove_server`.
 pub const TITLE: &str = "Remove a server?";
@@ -21,9 +21,14 @@ pub struct Runs {
 }
 
 impl Runs {
-    pub fn of(terminals: &[TerminalInfo]) -> Runs {
+    /// The core's `terminals`, and `unlisted` more that run in it.
+    pub fn of(terminals: &[TerminalInfo], unlisted: usize) -> Runs {
         let running = terminals.iter().filter(|t| t.running);
-        running.fold(Runs::default(), |mut runs, t| {
+        let first = Runs {
+            agents: 0,
+            others: unlisted,
+        };
+        running.fold(first, |mut runs, t| {
             let reported = t.status.as_ref().and_then(|s| s.status.harness.as_deref());
             match status::harness_of(t.harness.as_deref(), reported) {
                 Some(_) => runs.agents += 1,
@@ -49,7 +54,9 @@ impl Runs {
 
 /// What is known of a server when it is to be removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum There {
+pub enum There<'a> {
+    /// It is the core of the environment with this id and name.
+    Same(&'a str, &'a str),
     /// It is not connected: it can still be removed here, but nothing on it can change.
     Away,
     /// Connected, and it has not listed its terminals yet.
@@ -58,13 +65,21 @@ pub enum There {
 }
 
 /// The question about `server`.
-pub fn dialog(server: &Server, there: There) -> Dialog {
+pub fn dialog(server: &Server, there: There<'_>) -> Dialog {
     let name = server.name();
     let runs = match there {
         There::Told(runs) => runs.text(),
-        There::Away | There::Untold => None,
+        There::Same(..) | There::Away | There::Untold => None,
+    };
+    let ticked = match &runs {
+        Some(running) => format!("{running} still running on {name} and will end. zookeepr goes from it."),
+        None if there == There::Untold => format!("What runs on {name} ends, and zookeepr goes from it."),
+        None => format!("Nothing runs on {name} now. zookeepr goes from it."),
     };
     let body = match (there, runs) {
+        (There::Same(id, other), _) => {
+            format!("{} What runs there goes on.", server_words::same(name, id, other))
+        }
         (There::Away, _) => {
             format!("{name} is not connected. What runs there goes on, and you can add the server again.")
         }
@@ -84,7 +99,10 @@ pub fn dialog(server: &Server, there: There) -> Dialog {
         },
         alternate: None,
         decline: None,
-        option: (there != There::Away).then(|| OPTION.to_owned()),
+        option: matches!(there, There::Untold | There::Told(_)).then(|| Choice {
+            label: OPTION.to_owned(),
+            body: Some(ticked),
+        }),
     }
 }
 
@@ -133,9 +151,32 @@ mod tests {
             (vec![agent(), shell()], "1 agent and 1 terminal are still running on"),
             (vec![agent(), agent(), shell()], "2 agents and 1 terminal are still"),
         ] {
-            let body = dialog(&server(), There::Told(Runs::of(&tabs))).body;
+            let body = dialog(&server(), There::Told(Runs::of(&tabs, 0))).body;
             assert!(body.starts_with(said), "{body}");
         }
+    }
+
+    /// The sentence says what the tick does, and what runs unlisted counts. An entry that leads to another one's core has
+    /// no tick, since that would end the other's terminals.
+    #[test]
+    fn the_sentence_follows_the_tick() {
+        let runs = Runs::of(&[tab(json!("claude"), true)], 2);
+        let told = dialog(&server(), There::Told(runs));
+        assert!(
+            told.body(false)
+                .starts_with("1 agent and 2 terminals are still running on Build box and will go on.")
+        );
+        assert_eq!(
+            told.body(true),
+            "1 agent and 2 terminals are still running on Build box and will end. zookeepr goes from it."
+        );
+        let none = dialog(&server(), There::Told(Runs::default()));
+        assert!(none.body(true).starts_with("Nothing runs on Build box now."));
+        let untold = dialog(&server(), There::Untold);
+        assert!(untold.body(true).starts_with("What runs on Build box ends"));
+        let same = dialog(&server(), There::Same("ssh:a", "A"));
+        assert_eq!(same.option, None);
+        assert_eq!(same.body, "Build box is the same server as A. What runs there goes on.");
     }
 
     /// AC-SSH-42: nothing on the server changes unless the box is ticked, and one that is away is only taken off the list.
