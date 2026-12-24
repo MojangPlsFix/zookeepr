@@ -346,7 +346,7 @@ What the window shows of them is AC-ERR-05 and AC-ERR-06 in [`docs/ui/ACCEPTANCE
 | D15 | AC-CORE-21, AC-CORE-35, AC-CORE-36, AC-CORE-37, AC-PROTO-22 | Observed idle wakeups per process are in `usage-build.md` (BUD area). The 128 KiB stack size is not made testable: it has no observable consumer-visible effect beyond the RSS budgets, which BUD covers. |
 | D23 (memory-only scrollback; repaint past 4 MiB) | AC-PERSIST-18, AC-PROTO-20, AC-PROTO-21 | Scrollback caps, kitty graphics off and the read buffer are VT/PTY ACs in `terminal-wsl.md`. |
 | D42 | AC-CORE-45, AC-CORE-46, AC-CORE-54 | The rule for which distros boot at start is in `terminal-wsl.md` (WSL area). |
-| Linux servers over SSH (2026-12-24) | AC-ENV-15, AC-ENV-24, AC-ENV-25, AC-ERR-07 | The other criteria come with their slices (`docs/spikes/f-ssh.md`). |
+| Linux servers over SSH (2026-12-24) | AC-ENV-15, AC-ENV-24, AC-ENV-25, AC-ERR-07 | The other criteria are the SSH area, `servers.md`. |
 | D45 (paths) | AC-ENV-04 to AC-ENV-10, AC-ENV-16, AC-ENV-23 | `SO_PEERCRED`, ACLs and second-user denial are in `usage-build.md` (SEC area). |
 | D43 (core side) | AC-CORE-49, AC-CORE-52 | Managed terminals never autostart; ordinary autostart is for unmanaged callers only. Error mapping and the escalation hint at the CLI level are in `agents-cli.md` (CLI area). |
 | D46 | AC-PROTO-01 to AC-PROTO-36 | |

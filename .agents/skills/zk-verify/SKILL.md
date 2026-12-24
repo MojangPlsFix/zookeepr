@@ -19,7 +19,7 @@ description: >-
 | Tier | Command |
 |---|---|
 | Unit tests and `fast_*` targets | `just test-unit [crate]` |
-| Integration suites | `just test-int <area>`: core, pty, cli, git, agent, usage, wsl, app, or a test target's name |
+| Integration suites | `just test-int <area>`: core, pty, cli, git, agent, usage, wsl, app, ssh, or a test target's name |
 | Journeys | `just e2e <id>`, `just e2e --tier fast`; `just e2e-coverage` for AC traceability |
 | UI pixels | `just ui-test [filter]`, then read the `just ui-report` side-by-side |
 | Performance | `just perf` |
