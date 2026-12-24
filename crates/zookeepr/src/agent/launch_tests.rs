@@ -497,6 +497,17 @@ fn resume_and_continue_carry_no_prompt() {
             prompt: PromptDelivery::None,
         })
     );
+    // A session omp named itself: `--session-id` takes only ids of zookeepr's kind.
+    let reported = plan(
+        Harness::Omp,
+        Kind::Reported("/h/s.jsonl"),
+        Some("other"),
+        &opts,
+        &target,
+    )
+    .unwrap();
+    assert_eq!(reported.argv[4..], s(&["/x/pi", "--resume=/h/s.jsonl"]));
+    assert_eq!((reported.session_id, reported.prompt), (None, PromptDelivery::None));
     let continued = plan(Harness::Omp, Kind::Continue, Some("other"), &opts, &target);
     assert_eq!(
         continued.map(|p| (p.session_id, p.prompt)),
@@ -563,6 +574,7 @@ fn only_a_launch_without_a_prompt_and_with_plain_flags_began_an_empty_session() 
         for extra in [&flags[..], &[]] {
             let argv = launched(Harness::Claude, settings, extra, None);
             assert_eq!(empty_start(Harness::Claude, &argv, U), Some(&s(extra)[..]), "{argv:?}");
+            assert_eq!(start_flags(Harness::Claude, &argv), Some(&s(extra)[..]), "{argv:?}");
         }
         let argv = launched(Harness::Claude, settings, &flags, Some("go"));
         assert_eq!(empty_start(Harness::Claude, &argv, U), None, "a prompt");
@@ -580,7 +592,9 @@ fn only_a_launch_without_a_prompt_and_with_plain_flags_began_an_empty_session() 
     let argv = launched(Harness::Claude, None, &[], None);
     assert_eq!(empty_start(Harness::Claude, &argv, "another"), None);
     let resumed = plan(Harness::Claude, Kind::Resume(U), None, &Options::default(), &bash());
-    assert_eq!(empty_start(Harness::Claude, &resumed.unwrap().argv, U), None);
+    let resumed = resumed.unwrap().argv;
+    assert_eq!(empty_start(Harness::Claude, &resumed, U), None);
+    assert_eq!(start_flags(Harness::Claude, &resumed), None);
     let argv = launched(Harness::Pi, None, &[], None);
     assert_eq!(
         empty_start(Harness::Pi, &argv, U),

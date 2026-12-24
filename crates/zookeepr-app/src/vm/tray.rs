@@ -27,7 +27,7 @@ pub enum Effect {
     /// The window is gone: drop its views and mirrors, keep every connection, send
     /// `app.view{visible:false,focused:false}`.
     ReleaseWindow,
-    /// Show the Quit-and-stop confirmation in the window; confirming stops every core, then exits.
+    /// With the window `OpenWindow` or `RaiseWindow` shows: the Quit-and-stop confirmation in it; confirming stops every core, then exits.
     ConfirmQuitStop,
     /// Exit the app; no core is stopped.
     Exit,
@@ -81,11 +81,11 @@ impl Lifecycle {
                 }
             }
             Event::Activate => self.show(),
-            Event::Tray(command) => match on_tray(command, self.window) {
+            Event::Tray(command) => match on_tray(command) {
                 TrayStep::ShowWindow => self.show(),
                 TrayStep::Exit => vec![Effect::Exit],
-                TrayStep::Confirm { show_window } => {
-                    let mut effects = if show_window { self.show() } else { Vec::new() };
+                TrayStep::Confirm => {
+                    let mut effects = self.show();
                     effects.push(Effect::ConfirmQuitStop);
                     effects
                 }
@@ -140,7 +140,11 @@ mod tests {
             app.on(Event::Tray(TrayCommand::QuitAndStop)),
             [Effect::OpenWindow, Effect::ConfirmQuitStop]
         );
-        assert_eq!(app.on(Event::Tray(TrayCommand::QuitAndStop)), [Effect::ConfirmQuitStop]);
+        assert_eq!(
+            app.on(Event::Tray(TrayCommand::QuitAndStop)),
+            [Effect::RaiseWindow, Effect::ConfirmQuitStop],
+            "it may be minimized or behind others"
+        );
         // (e) no host: closing the window quits.
         let (mut bare, _) = Lifecycle::start(false, Absent);
         assert_eq!(bare.on(Event::WindowClosed), [Effect::Exit]);

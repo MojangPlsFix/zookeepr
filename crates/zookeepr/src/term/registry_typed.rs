@@ -1,6 +1,7 @@
-//! A shell tab's hand-typed agent (D41, User decisions 2026-12-19), the registry's side: the session its harness's
-//! hook or extension reports (`agent.report_session`), stored on the record at once, and the launch that brings it
-//! back inside a resumed shell ([`crate::agent::relaunch`]). The decisions live in [`crate::agent::typed`].
+//! The session a harness's hook or extension reports (`agent.report_session`; D41, User decisions 2026-12-19), the
+//! registry's side: stored on the record at once, for a shell tab's hand-typed agent and for an agent tab that shows
+//! another session than the one it was started with; and the launch that brings a hand-typed one back inside a resumed
+//! shell ([`crate::agent::relaunch`]). The decisions live in [`crate::agent::typed`].
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -15,7 +16,6 @@ use super::super::spawn::{self, EnvFacts, Launch, Os, Program, ShellFacts};
 use super::super::{Facts, Relaunch};
 use super::records::{record, upsert};
 use super::{Files, Origin, Terminals, lock, passwd_shell, settings};
-use crate::agent::harness::Harness;
 use crate::agent::relaunch::{self, LaunchFile, Wrapped};
 use crate::agent::{relaunch_sys, typed};
 
@@ -23,7 +23,7 @@ use crate::agent::{relaunch_sys, typed};
 pub(super) struct Start {
     /// The harness the tab shows: an agent terminal's, or the one a resumed shell runs again.
     pub(super) harness: Option<String>,
-    /// The agent its record holds (a resumed shell's).
+    /// The session its harness's hook had reported, which its record holds (a resumed terminal's).
     pub(super) typed: Option<TypedAgent>,
     /// A resumed shell runs again, inside it, what it ran before; false when it starts alone after all.
     pub(super) inside: bool,
@@ -51,6 +51,7 @@ pub(super) fn start(
 ) -> Start {
     let (run, typed) = match (origin, program) {
         (Origin::Resume { run, rec, .. }, Program::Shell) => (run.inside.as_ref(), rec.typed_agent.clone()),
+        (Origin::Resume { rec, .. }, Program::Argv(_)) => (None, rec.typed_agent.clone()),
         _ => (None, None),
     };
     let relaunched = run.zip(shell.plain_env).and_then(|((harness, argv), plain_env)| {
@@ -208,10 +209,11 @@ impl Terminals {
             })
     }
 
-    /// `agent.report_session`: the session hook or extension of the agent typed into shell tab `report.terminal`
-    /// names its session. A valid report newer than the one held replaces the record's `typed_agent` (durably)
-    /// at once; a terminal that is not a running shell tab, or a report that does not validate, is refused. The agent of an
-    /// agent tab whose session has a known file is heard too, and noted while it shows another session than its own.
+    /// `agent.report_session`: the session hook or extension of the agent in tab `report.terminal`, typed into a shell or
+    /// the tab's own, names its session. A valid report newer than the one held replaces the record's `typed_agent`
+    /// (durably) at once. An agent tab has one from the moment it shows another session than the one it was started with. A
+    /// terminal that ended or runs no agent of that harness, a report that does not validate, and one of an agent started
+    /// inside an agent tab ([`typed::nested`]) are refused.
     pub fn typed_report(&self, report: &SessionReport) -> Result<(), ErrorBody> {
         let new = typed::validate(report).map_err(|why| ErrorBody::bad_request(why.message()))?;
         let entry = self.find(&report.terminal)?;
@@ -220,23 +222,27 @@ impl Terminals {
             TermKind::Agent { harness, session_id } if harness == new.harness => Some(session_id),
             _ => None,
         });
-        let own = own.filter(|_| Harness::from_key(&new.harness).is_some_and(Harness::missing_transcript_is_fresh));
         let heard = info.kind == TerminalKind::Shell || own.is_some();
         if !heard || info.exit.is_some() || info.removed || info.suspended {
             return Err(ErrorBody::new(
                 ErrorCode::NotRunning,
-                format!("terminal {} is not a running shell tab", report.terminal),
+                format!("terminal {} runs no agent of this harness", report.terminal),
             ));
         }
-        let kept = typed::accept(info.typed.as_ref(), new).map_err(|why| ErrorBody::bad_request(why.message()))?;
-        let kept = Some(kept).filter(|kept| own.as_ref() != Some(&kept.session_id));
-        if kept.is_none() && info.typed.is_none() {
-            return Ok(());
+        if let Some(own) = &own {
+            let shown = info.typed.as_ref().map_or(own, |typed| &typed.session_id);
+            if typed::nested(report, shown) {
+                return Err(ErrorBody::bad_request(typed::Refused::Nested.message()));
+            }
+            if info.typed.is_none() && *own == new.session_id && !own.is_empty() {
+                return Ok(());
+            }
         }
+        let kept = typed::accept(info.typed.as_ref(), new).map_err(|why| ErrorBody::bad_request(why.message()))?;
         self.records
-            .update(&report.terminal, &mut |rec| rec.typed_agent.clone_from(&kept))?;
+            .update(&report.terminal, &mut |rec| typed::show(rec, &kept))?;
         let session = |typed: &TypedAgent| (typed.harness.clone(), typed.session_id.clone(), typed.path.clone());
-        let before = std::mem::replace(&mut info.typed, kept);
+        let before = info.typed.replace(kept);
         // Another session, `/clear`'s too, may come back where the last one would not, or the other way round.
         if before.as_ref().map(session) != info.typed.as_ref().map(session) {
             info.sessions = info.sessions.saturating_add(1);

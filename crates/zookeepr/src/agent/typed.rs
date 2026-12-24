@@ -1,10 +1,11 @@
-//! A harness agent the user typed into a shell tab (D41, User decisions 2026-12-19): the session its harness's own
-//! session hook or extension reports (`agent.report_session`), what the terminal's record keeps of it, and what a
-//! lost shell resumes. Best effort: a report that does not validate changes nothing, and a record that does not
-//! validate again at the next start leaves a plain shell. Pure: the terminal registry stores the record.
+//! The session a harness's own session hook or extension reports (`agent.report_session`; D41, User decisions
+//! 2026-12-19), what the terminal's record keeps of it, and what a lost terminal resumes: the agent the user typed into
+//! a shell tab, and the conversation an agent tab shows since `/clear` or `/resume` ([`shown`]). Best effort: a report
+//! that does not validate changes nothing, and a record that does not validate again at the next start leaves a plain
+//! shell, or the session the tab was started with. Pure: the terminal registry stores the record.
 
 use zookeepr_proto::agent::SessionReport;
-use zookeepr_proto::model::TypedAgent;
+use zookeepr_proto::model::{TermKind, TerminalRec, TypedAgent};
 
 use super::harness::{self, Harness, SessionRef};
 use crate::resume::plan::is_uuid;
@@ -24,6 +25,8 @@ pub enum Refused {
     BadPath,
     /// Not above the last accepted report's sequence number.
     Stale,
+    /// Of another agent, started inside the tab's own ([`nested`]).
+    Nested,
 }
 
 impl Refused {
@@ -33,6 +36,7 @@ impl Refused {
             Refused::BadSession => "the session id is not valid for this harness",
             Refused::BadPath => "the session path is not a clean absolute path",
             Refused::Stale => "a newer session report was accepted already",
+            Refused::Nested => "the session of an agent started inside this one is not the tab's",
         }
     }
 }
@@ -93,6 +97,16 @@ pub fn validate(report: &SessionReport) -> Result<TypedAgent, Refused> {
     })
 }
 
+/// Whether `report`, for an agent tab that shows session `shown`, comes from another agent of the harness that runs inside
+/// it, such as a `claude -p` it started. The tab's own agent starts once, with the id zookeepr gave it: only another process
+/// starts up with another one. A harness that picks its ids itself tells the two apart by its environment.
+pub fn nested(report: &SessionReport, shown: &str) -> bool {
+    !shown.is_empty()
+        && report.source.as_deref() == Some("startup")
+        && report.session_id.as_deref() != Some(shown)
+        && Harness::from_key(&report.harness).is_some_and(Harness::owns_session_id)
+}
+
 /// Whether `a` and `b` are one session of one harness.
 fn same_session(a: &TypedAgent, b: &TypedAgent) -> bool {
     a.harness == b.harness && a.session_id == b.session_id && a.path == b.path
@@ -112,11 +126,9 @@ pub fn accept(current: Option<&TypedAgent>, new: TypedAgent) -> Result<TypedAgen
     }
 }
 
-/// The table resume argv of the record `typed` and the session file it needs, if any: a harness that resumes from
-/// its session file uses the file when one was reported (it must still exist then); any other's reported transcript
-/// must exist too (an agent quit before its first message has none, and its id resumes nothing). `None` when the
-/// record does not validate again.
-pub fn resume_argv(typed: &TypedAgent) -> Option<(Harness, Vec<String>, Option<&str>)> {
+/// The harness of the record `typed`, what resumes its session, and its file when one was reported: a harness that resumes
+/// from its session file uses the file. `None` when the record does not validate again.
+fn checked(typed: &TypedAgent) -> Option<(Harness, SessionRef<'_>, Option<&str>)> {
     let harness = Harness::from_key(&typed.harness)?;
     let path = typed.path.as_deref().filter(|path| clean_path(path));
     let id = Some(typed.session_id.as_str()).filter(|id| valid_id(harness, id));
@@ -125,7 +137,83 @@ pub fn resume_argv(typed: &TypedAgent) -> Option<(Harness, Vec<String>, Option<&
         (_, Some(id)) => SessionRef::Id(id),
         _ => return None,
     };
+    Some((harness, session, path))
+}
+
+/// The table resume argv of the record `typed` ([`checked`]) and the session file it needs, if any: the file it resumes
+/// from must still exist, and any other's reported transcript too (an agent quit before its first message has none, and its
+/// id resumes nothing).
+pub fn resume_argv(typed: &TypedAgent) -> Option<(Harness, Vec<String>, Option<&str>)> {
+    let (harness, session, path) = checked(typed)?;
     Some((harness, harness::typed_argv(harness, session)?, path))
+}
+
+/// The conversation of a terminal's agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Session<'a> {
+    pub harness: &'a str,
+    /// Empty when only its file is known.
+    pub id: &'a str,
+    /// Its file, when the harness reported one.
+    pub file: Option<&'a str>,
+}
+
+impl Session<'_> {
+    /// Whether both are one conversation, wherever its two agents run.
+    pub fn same(&self, other: &Session<'_>) -> bool {
+        self.harness == other.harness
+            && if self.id.is_empty() || other.id.is_empty() {
+                self.file.is_some() && self.file == other.file
+            } else {
+                self.id == other.id
+            }
+    }
+}
+
+fn reported(rec: &TerminalRec) -> Option<Session<'_>> {
+    let typed = rec.typed_agent.as_ref()?;
+    let (_, _, file) = checked(typed)?;
+    Some(Session {
+        harness: &typed.harness,
+        id: &typed.session_id,
+        file,
+    })
+}
+
+/// The session an agent tab shows since it left the one it was started with (`/clear`, `/resume`), as its harness's hook
+/// reported it; `None` while it shows its own, and for every other terminal. Its id is on the tab's kind too ([`show`]): a
+/// core of 0.1.0-alpha.4 resumes that one, and where it wrote another there the report is an old one. A kind holds UUIDs
+/// only; Pi and omp may use other ids.
+pub fn shown(rec: &TerminalRec) -> Option<Session<'_>> {
+    let TermKind::Agent { harness, session_id } = &rec.kind else {
+        return None;
+    };
+    reported(rec).filter(|session| session.harness == harness && (session.id == session_id || !is_uuid(session.id)))
+}
+
+/// Records that `rec`'s agent told `reported`, which its tab shows from now on, or its shell runs.
+pub fn show(rec: &mut TerminalRec, reported: &TypedAgent) {
+    if let TermKind::Agent { session_id, .. } = &mut rec.kind
+        && is_uuid(&reported.session_id)
+    {
+        session_id.clone_from(&reported.session_id);
+    }
+    rec.typed_agent = Some(reported.clone());
+}
+
+/// The conversation `rec`'s agent has, in a tab of its own or typed into a shell; `None` when no session is known.
+pub fn session(rec: &TerminalRec) -> Option<Session<'_>> {
+    match &rec.kind {
+        TermKind::Shell => reported(rec),
+        TermKind::Agent { harness, session_id } => shown(rec).or_else(|| {
+            (!session_id.is_empty()).then_some(Session {
+                harness,
+                id: session_id,
+                file: None,
+            })
+        }),
+        TermKind::Command { .. } | TermKind::Unknown => None,
+    }
 }
 
 #[cfg(test)]

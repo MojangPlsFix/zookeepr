@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use zookeepr_app::vm::harness_versions::{Progress, Shown};
+use zookeepr_app::vm::harness_versions::{OlderCore, Progress, Shown};
 use zookeepr_proto::setup::SetupState;
 use zookeepr_testkit::FakeHarness;
 
@@ -161,6 +161,11 @@ fn ac_panel_55_a_row_says_why_it_was_not_updated() {
             let mut t = page_with(json!({"running": running}));
             assert!(says(&mut t, why));
             assert_eq!(parts(&t.driver.capture()), [true, false, false]);
+            // A core that cannot tell says nothing of sessions.
+            t.versions("native", |versions| versions.older = Some(OlderCore { restart: true }));
+            let older = "Runs in “fix login” and “api”. Click “Restart core” above the terminal, then update here with them open.";
+            assert!(says(&mut t, older) && !says(&mut t, why));
+            t.versions("native", |versions| versions.older = None);
             answer(&mut t, "native", json!([newer("claude", json!({}))]));
             assert!(!says(&mut t, why), "they are gone");
             t.driver.click(&format!("skills.row.update:{CLAUDE}"));

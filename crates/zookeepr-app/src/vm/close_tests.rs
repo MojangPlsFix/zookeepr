@@ -278,16 +278,9 @@ fn window_close_destroys_and_keeps_the_tray_client() {
 
 #[test]
 fn tray_items() {
-    assert_eq!(on_tray(TrayCommand::Open, false), TrayStep::ShowWindow);
-    assert_eq!(on_tray(TrayCommand::Open, true), TrayStep::ShowWindow);
-    assert_eq!(on_tray(TrayCommand::Quit, true), TrayStep::Exit);
-    assert_eq!(on_tray(TrayCommand::Quit, false), TrayStep::Exit);
-    for (window_open, show_window) in [(true, false), (false, true)] {
-        assert_eq!(
-            on_tray(TrayCommand::QuitAndStop, window_open),
-            TrayStep::Confirm { show_window }
-        );
-    }
+    assert_eq!(on_tray(TrayCommand::Open), TrayStep::ShowWindow);
+    assert_eq!(on_tray(TrayCommand::Quit), TrayStep::Exit);
+    assert_eq!(on_tray(TrayCommand::QuitAndStop), TrayStep::Confirm);
 }
 
 fn env(id: &str, state: EnvState) -> EnvButton {

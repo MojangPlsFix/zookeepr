@@ -222,7 +222,8 @@ The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`
 | Close the window (✕, `Alt+F4`) | closes | stays in the tray | keep running |
 | Tray › **Open zookeepr**, or start the app again | opens | — | as they were |
 | Tray › **Quit (terminals keep running)** | closes | exits | keep running; they are there next time |
-| Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; **not** resumed next time |
+| Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; agents and tabs come back at the next start (see below) |
+| `zookeepr core stop` | stays | exits | all stopped; **not** resumed next time |
 | No tray on this system, and you close the window | closes | exits | keep running |
 
 Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
@@ -231,12 +232,12 @@ The tray menu also names the agents that need you, longest waiting first; a clic
 
 ## Auto-resume
 
-Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a real loss, a reboot or a holder that died, zookeepr brings back what was running:
+Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a reboot, a holder that died or **Quit and stop all terminals**, the next start brings back what was running:
 
 - **Shells** start again in the directory they were last in.
 - **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
-- Programs that exited, tabs you closed, and everything after **Quit and stop all terminals** do not resume.
+- Programs that exited, agents you ended, tabs you closed and everything stopped by `zookeepr core stop` do not resume.
 
 The screen contents and scrollback are not saved: a resumed terminal is new, and an agent redraws its own history.
 

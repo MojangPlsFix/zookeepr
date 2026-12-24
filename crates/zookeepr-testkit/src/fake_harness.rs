@@ -219,6 +219,23 @@ pub fn claude_transcript(config: &Path, cwd: &Path, id: &str) -> std::path::Path
     config.join("projects").join(name).join(format!("{id}.jsonl"))
 }
 
+/// Whether the fake Claude Code started in `cwd` finds session `id`, as Claude Code 2.1.357 does: in that project's
+/// directory, else in exactly one other.
+pub fn claude_finds(config: &Path, cwd: &Path, id: &str) -> bool {
+    let own = claude_transcript(config, cwd, id);
+    let elsewhere = || {
+        let projects = std::fs::read_dir(config.join("projects"))
+            .into_iter()
+            .flatten()
+            .flatten();
+        projects
+            .filter(|project| project.path().join(format!("{id}.jsonl")).is_file())
+            .count()
+            == 1
+    };
+    own.is_file() || elsewhere()
+}
+
 /// The newest session of `harness` created in `cwd`, from `sessions.jsonl`.
 pub fn last_session(log: &str, harness: &str, cwd: &Path) -> Option<String> {
     let cwd = cwd.to_string_lossy();

@@ -154,7 +154,8 @@ pub struct Spec {
     pub uuid_sessions: bool,
     /// What a lost agent terminal with no stored session id comes back as.
     pub unrecorded: Unrecorded,
-    /// Where its transcript is: a session whose file is gone has nothing to resume, so it starts fresh. `None`: it
+    /// Where its transcript is, in a directory per project of which it searches all: a session whose file is in none has
+    /// nothing to resume, so it starts fresh. `None`: it
     /// opens or creates the id itself, or zookeepr cannot tell.
     pub transcript: Option<Transcript>,
     /// Its session hook: how it is installed and where; `None`: it needs none.
@@ -259,13 +260,17 @@ pub enum SessionRef<'a> {
 /// The argv (program first) that resumes hand-typed `harness`'s `session` (D41: the resume argv comes only from this
 /// table). `None` for a path of a harness that resumes by id only.
 pub fn typed_argv(harness: Harness, session: SessionRef<'_>) -> Option<Vec<String>> {
-    let value = match session {
-        SessionRef::Path(_) if !harness.resumes_by_path() => return None,
-        SessionRef::Id(value) | SessionRef::Path(value) => value,
-    };
+    match session {
+        SessionRef::Path(_) if !harness.resumes_by_path() => None,
+        SessionRef::Id(value) | SessionRef::Path(value) => Some(reported_argv(harness, value)),
+    }
+}
+
+/// The argv (program first) that resumes the session `harness` reported as `session`, its id or its file.
+pub fn reported_argv(harness: Harness, session: &str) -> Vec<String> {
     let mut argv = vec![harness.program().to_owned()];
-    argv.extend((harness.spec().resume)(value));
-    Some(argv)
+    argv.extend((harness.spec().resume)(session));
+    argv
 }
 
 /// A `major.minor.patch` version.

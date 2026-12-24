@@ -118,6 +118,7 @@ impl RootView {
             zoom_pill: None,
             image_paste: Default::default(),
             drawn: Default::default(),
+            was_covered: false,
             os_title: None,
             tray: Default::default(),
         }

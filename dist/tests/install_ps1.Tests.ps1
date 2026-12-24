@@ -65,6 +65,12 @@ class Stub {
         if (File.Exists(me + ".broken")) { Console.Error.WriteLine("libnew.dll not found"); return 3; }
         if (a.Length == 0 && File.Exists(me + ".crash")) return 3;
         if (a.Length > 0 && a[0] == "--version") { Console.WriteLine("zookeepr 0.0.1"); return 0; }
+        // No core, and records this build cannot change (AC-RESUME-07).
+        if (a.Length > 0 && a[0] == "core" && Environment.GetEnvironmentVariable("ZK_STUB_STUCK") != null) {
+            Console.WriteLine("no core is running (refused)");
+            Console.Error.WriteLine("zookeepr core stop: the next start may bring terminals back: too new");
+            return 3;
+        }
         if (a.Length > 0 && (a[0] == "core" || a[0] == "agent")) return 0;
         Thread.Sleep(120000);
         return 0;
@@ -667,7 +673,9 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
                 ZOOKEEPR_BIN_DIR = (Join-Path $dev 'state\terminal-bin') }
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
-            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override ($terminal + @{ ZK_STUB_STUCK = '1' })
+            $said = $r.Out -replace '\s+', ' '
+            Assert-True ($said -like '*the next start may bring terminals back*' -and $said -like '*no zookeepr core was running*') "nothing about the terminals: $said"
             Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
             $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',

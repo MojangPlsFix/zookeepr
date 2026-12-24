@@ -213,7 +213,7 @@ fn a_core_killed_after_it_ended_an_unwritten_tab_starts_it_once() {
 }
 
 /// Where zookeepr cannot be sure, nothing ends: the agent has worked although its transcript is not there, was started with a
-/// prompt, or shows another session than the one it was started with.
+/// prompt, or shows another session than the one it was started with, which has no transcript.
 #[test]
 fn a_tab_that_may_have_been_used_is_never_ended() {
     let inst = claude("version 2.1.360\n", |builder| builder);
@@ -239,10 +239,12 @@ fn a_tab_that_may_have_been_used_is_never_ended() {
 
     let elsewhere = unwritten(&inst);
     let other = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
-    says(&inst, &elsewhere.terminal, &format!("session hook {other} resume"));
+    says(&inst, &elsewhere.terminal, &format!("session hook {other} clear"));
     wait_for("the other session", PATIENCE, || {
-        told_of(&inst, &elsewhere.terminal)["empty"].is_null().then_some(())
+        (told_of(&inst, &elsewhere.terminal)["returns"] == true).then_some(())
     });
+    let shown = claude_transcript(&inst.path("providers/claude"), &inst.path("src/w"), other);
+    std::fs::remove_file(shown).unwrap();
     unsure(&mut app, &elsewhere.terminal);
 
     let dir = inst.path("src/w");
@@ -254,4 +256,24 @@ fn a_tab_that_may_have_been_used_is_never_ended() {
     idle(&inst, &[(prompted.to_owned(), String::new())]);
     std::fs::remove_file(transcript).unwrap();
     unsure(&mut app, prompted);
+}
+
+/// A tab that shows another session than the one it was started with gets that one back (AC-RESUME-40).
+#[test]
+fn a_tab_that_was_cleared_comes_back_with_what_it_shows() {
+    let inst = claude("version 2.1.360\n", |builder| builder);
+    TestApp::connect(&inst).set_up_agents();
+    let mut app = app(&inst, Some("ask"));
+    let tab = unwritten(&inst);
+    let shown = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
+    says(&inst, &tab.terminal, &format!("session hook {shown} clear"));
+    wait_for("the other session", PATIENCE, || {
+        (told_of(&inst, &tab.terminal)["returns"] == true).then_some(())
+    });
+    say(&mut app, CLAUDE, "start", &json!(0));
+    let back = wait_for("the session back", PATIENCE, || {
+        launches(&inst, &tab.terminal).get(1).cloned()
+    });
+    assert_eq!(launch_argv(&back), ["--resume", shown]);
+    assert_eq!(updaters(&inst).len(), 1);
 }

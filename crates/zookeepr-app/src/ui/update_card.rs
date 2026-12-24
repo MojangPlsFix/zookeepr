@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::ui::theme::Hairlines as _;
-use crate::ui::usage_popover::{LEFT, PADDING, SECTION_GAP, USAGE_WIDTH as WIDTH, WINDOW_GAP};
+use crate::ui::usage_popover::{LEFT, PADDING, RAIL_GAP, SECTION_GAP, USAGE_WIDTH as WIDTH, WINDOW_GAP};
 use crate::ui::{
     fonts::{mono_font, ui_font},
     test_ids::{ui_focus_id, ui_id},
@@ -190,6 +190,7 @@ impl Render for UpdateCard {
             .left(px(LEFT))
             .bottom(px(bottom))
             .w(px(WIDTH))
+            .max_w(window.viewport_size().width - px(LEFT + RAIL_GAP))
             .max_h(px(room))
             .p(px(PADDING))
             .flex()

@@ -83,7 +83,7 @@ fn only_an_agent_that_returns_and_has_rested_is_ended() {
     assert_eq!((rec.state, rec.typed_agent), (TermState::Pending, seen.into_inner()));
 }
 
-/// AC-AGENT-54: the hook of an agent in a tab of its own notes that it shows another session, until it shows its own again.
+/// AC-RESUME-40: the record of an agent tab holds the session it shows once it has left its own, from its own agent alone.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_agent_tab_notes_another_session_than_its_own() {
@@ -103,29 +103,47 @@ fn an_agent_tab_notes_another_session_than_its_own() {
             .create_agent(params, kind, false, Creator::App, &Settings::default(), None);
         new.expect("spawned").id
     };
-    let report = |id: &TerminalId, harness: &str, session: &str, seq: u64| {
-        let report = serde_json::json!({"terminal": id, "harness": harness, "session_id": session, "seq": seq});
+    let says = |id: &TerminalId, harness: &str, session: &str, seq: u64, source: &str| {
+        let report = serde_json::json!({
+            "terminal": id, "harness": harness, "session_id": session, "seq": seq, "source": source,
+        });
         f.terms.typed_report(&serde_json::from_value(report).expect("a report"))
     };
+    let report = |id: &TerminalId, harness: &str, session: &str, seq: u64| says(id, harness, session, seq, "resume");
     let shows = |id: &TerminalId| {
         let rec = f.recs().into_iter().find(|rec| rec.id == *id).expect("there");
         let sessions = f.terms.current(id).expect("there").sessions;
         (rec.typed_agent.map(|typed| typed.session_id), sessions)
     };
     let id = spawn("claude");
-    for (session, seq, want) in [(U, 1, (None, 1)), (V, 2, (Some(V.to_owned()), 2)), (U, 3, (None, 3))] {
-        report(&id, "claude", session, seq).expect("taken");
+    let session = |id: &str| Some(id.to_owned());
+    for (named, seq, want) in [(U, 1, (None, 1)), (V, 2, (session(V), 2)), (U, 4, (session(U), 3))] {
+        report(&id, "claude", named, seq).expect("taken");
         assert_eq!(shows(&id), want);
     }
-    let refused = |id: &TerminalId, harness| report(id, harness, V, 4).expect_err("refused").code;
-    assert_eq!(refused(&id, "codex"), ErrorCode::NotRunning, "another program's");
-    let pi = spawn("pi");
+    let refused = |done: Result<(), ErrorBody>| done.expect_err("refused").code;
     assert_eq!(
-        refused(&pi, "pi"),
+        refused(report(&id, "codex", V, 5)),
         ErrorCode::NotRunning,
-        "its session comes back by its id"
+        "another program's"
     );
-    assert_eq!((shows(&id), shows(&pi)), ((None, 3), (None, 1)));
+    assert_eq!(
+        refused(report(&id, "claude", V, 3)),
+        ErrorCode::BadRequest,
+        "a late one"
+    );
+    assert_eq!(
+        refused(says(&id, "claude", V, 5, "startup")),
+        ErrorCode::BadRequest,
+        "of a `claude -p` it runs"
+    );
+    assert_eq!(shows(&id), (session(U), 3));
+    let pi = spawn("pi");
+    report(&pi, "pi", "a1", 1).expect("taken");
+    // Codex names its sessions itself, the first one too.
+    let codex = spawn("codex");
+    says(&codex, "codex", V, 1, "startup").expect("taken");
+    assert_eq!((shows(&pi), shows(&codex)), ((session("a1"), 2), (session(V), 2)));
 }
 
 /// A typed agent comes back only through a shell that can run the resume helper.

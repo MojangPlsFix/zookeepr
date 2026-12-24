@@ -22,6 +22,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use super::harness::{self, Harness, Options, Start};
 use super::prompt::{self, PromptError};
 use crate::pty::win_plan;
+use crate::resume::plan::is_uuid;
 
 /// The bash/zsh (and `/bin/sh` fallback) script: `ZOOKEEPR_BIN_DIR` first again, since some `/etc/profile`s reset
 /// `PATH`, then the harness replaces the shell.
@@ -326,8 +327,13 @@ pub enum Target {
 /// The start of a launch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind<'a> {
-    New { prompt: Option<&'a str> },
+    New {
+        prompt: Option<&'a str>,
+    },
     Resume(&'a str),
+    /// Resume a session by the file or id its harness reported ([`harness::Spec::resumes_by_path`]): its own ids are none
+    /// a launch with zookeepr's id takes.
+    Reported(&'a str),
     Continue,
 }
 
@@ -412,6 +418,12 @@ pub fn empty_start<'a>(harness: Harness, argv: &'a [String], id: &str) -> Option
     Some(own)
 }
 
+/// [`empty_start`] of whichever session `argv` began: the flags a new, empty session in its place starts with.
+pub fn start_flags(harness: Harness, argv: &[String]) -> Option<&[String]> {
+    let mut ids = argv.iter().filter(|word| is_uuid(word));
+    ids.find_map(|id| empty_start(harness, argv, id))
+}
+
 /// The launch of `harness` at `target`. `session` is the fresh id of a new session (ignored for Codex).
 pub fn plan(
     harness: Harness,
@@ -421,15 +433,16 @@ pub fn plan(
     target: &Target,
 ) -> Result<Plan, LaunchError> {
     let session = if harness.owns_session_id() { session } else { None };
-    let (start, prompt, session_id) = match kind {
-        Kind::New { prompt } => (Start::New { session, prompt }, prompt, session),
-        Kind::Resume(id) => (Start::Resume(id), None, Some(id)),
-        Kind::Continue => (Start::Continue, None, None),
+    let begin = |start| harness::argv(harness, start, opts);
+    let (argv, prompt, session_id) = match kind {
+        Kind::New { prompt } => (begin(Start::New { session, prompt }), prompt, session),
+        Kind::Resume(id) => (begin(Start::Resume(id)), None, Some(id)),
+        Kind::Reported(value) => (harness::reported_argv(harness, value), None, None),
+        Kind::Continue => (begin(Start::Continue), None, None),
     };
     if let Some(prompt) = prompt {
         prompt::check_text(harness, prompt).map_err(LaunchError::Prompt)?;
     }
-    let argv = harness::argv(harness, start, opts);
     let argv = match target {
         Target::Unix { program, shell, tail } => {
             prompt.map_or(Ok(()), prompt::check_unix).map_err(LaunchError::Prompt)?;

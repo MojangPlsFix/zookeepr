@@ -18,6 +18,7 @@ use super::groups::Choices;
 use super::path::{PathStyle, normalize};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
+use crate::agent::typed;
 use crate::status::same_turn;
 use crate::store::{DEBOUNCE_MS, Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
 
@@ -114,6 +115,17 @@ impl<I: FnMut() -> u32> Service<I> {
         }
         let service = Self { ws, writer, ids };
         Ok((service, loaded.report))
+    }
+
+    /// The workspace in `file` as it is, for a change without a core (its caller holds `core.lock`); `None` when there is
+    /// none. Only [`Service::open`] starts one or says whose it is.
+    pub fn open_idle(env: Env, file: PathBuf, ids: I) -> Result<Option<Self>, LoadError> {
+        let ws = load::<Workspace>(&env, &file, &SCHEMA)?.value;
+        Ok(ws.map(|ws| Self {
+            ws,
+            writer: Writer::new(env, file),
+            ids,
+        }))
     }
 
     pub fn workspace(&self) -> &Workspace {
@@ -530,17 +542,23 @@ impl<I: FnMut() -> u32> Service<I> {
 
     /// An agent's captured session id (Codex, M3.A7), durable: resume reads it. An id another record already holds
     /// is never bound twice (D40): this record's id is cleared instead. A bound id is no guess: the record loses
-    /// its `session_ambiguous` label. Returns whether it changed.
+    /// its `session_ambiguous` label. What its hook reported before of another session is over. Returns whether it changed.
     pub fn set_agent_session(&mut self, id: &TermId, session: &str) -> Result<bool, ErrorBody> {
         let at = self.terminal_at(id)?;
-        let holds =
-            |rec: &TerminalRec| matches!(&rec.kind, TermKind::Agent { session_id, .. } if session_id == session);
+        let holds = |rec: &TerminalRec| {
+            matches!(rec.kind, TermKind::Agent { .. }) && typed::session(rec).is_some_and(|held| held.id == session)
+        };
         let taken = self.ws.terminals.iter().any(|rec| rec.id != *id && holds(rec));
         let wanted = if taken { "" } else { session };
         let rec = &self.ws.terminals[at];
         let ambiguous = rec.session_ambiguous && wanted.is_empty();
+        let left = rec
+            .typed_agent
+            .as_ref()
+            .is_some_and(|reported| reported.session_id != wanted);
         match &rec.kind {
-            TermKind::Agent { session_id, .. } if session_id != wanted || rec.session_ambiguous != ambiguous => {}
+            TermKind::Agent { session_id, .. }
+                if session_id != wanted || rec.session_ambiguous != ambiguous || left => {}
             _ => return Ok(false),
         }
         let mut next = self.ws.clone();
@@ -549,6 +567,9 @@ impl<I: FnMut() -> u32> Service<I> {
             wanted.clone_into(session_id);
         }
         rec.session_ambiguous = ambiguous;
+        if left {
+            rec.typed_agent = None;
+        }
         self.swap_in(Durability::Sync, next)?;
         Ok(true)
     }

@@ -105,7 +105,8 @@ pub struct SpawnLock {
     _file: File,
 }
 
-fn try_lock(path: &Path) -> io::Result<Option<SpawnLock>> {
+/// Takes the lock at `path` without waiting; `None` while a launcher holds it.
+pub(super) fn try_lock(path: &Path) -> io::Result<Option<SpawnLock>> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
