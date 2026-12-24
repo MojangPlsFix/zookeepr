@@ -4,14 +4,15 @@
 # and every integration target (not `fast_*`, not an `e2e_*` journey, not `ui`) is in at least one area.
 
 # Areas.
-core   lifecycle_daemon list_order pty_holder durability launch* serve_lock bridge* detach_linux upgrade int_isolation int_protocol core_windows detach_windows daemon_job_windows store_windows uds_windows windows_security model_serde kit sshd_relay helpers dogfood perf_m1 release_build
+core   lifecycle_daemon list_order pty_holder durability launch* serve_lock bridge* detach_linux upgrade int_isolation int_protocol core_windows detach_windows daemon_job_windows store_windows uds_windows windows_security model_serde kit helpers dogfood perf_m1 release_build
 pty    pty_* int_pty_* conpty_passthrough term_* attach_* resize_owner shell_integration* drop find hooks input options paint parse render render_hold text smoke
 cli    cli_* concurrent_cli security_socket skill_install
 git    git_* projects_* project_* worktree_* cli_worktree no_fs_watchers repo_inertness
 agent  agent_* session_update codex_session resume_* hooks_shared notify_timeline fake_harness
 usage  usage_* security_network
 wsl    int_wsl_deploy bridge* wsl_keepalive env_probe fast_wsl_boot_policy
-app    app_update tray_* notify_* single_instance autostart* smoke_identity fast_env_snapshot unc_routing int_ssh_connect app_log app_errors int_env_close ui_state_windows windows_job kit_app_driver
+app    app_update tray_* notify_* single_instance autostart* smoke_identity fast_env_snapshot unc_routing app_log app_errors int_env_close ui_state_windows windows_job kit_app_driver
+ssh    ssh*
 
 # Named suites (testing/E2E.md §4) that have a test target.
 INT-01 fast_codec_props
@@ -29,3 +30,4 @@ INT-13 int_wsl_deploy bridge wsl_keepalive env_probe
 INT-14 usage_reporter usage_http security_network usage_e2e
 INT-15 tray_lifecycle notify_dbus single_instance autostart autostart_windows smoke_identity fast_env_snapshot unc_routing
 INT-16 conpty_passthrough uds_windows pty_windows int_pty_windows windows_security git_windows fast_layout_fs smoke worktree_matrix
+INT-17 ssh*

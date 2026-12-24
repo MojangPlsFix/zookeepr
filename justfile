@@ -208,7 +208,7 @@ git-fixtures-check:
     fi
 
 # Integration suites against real PTYs, sockets and git (INT-nn / area / nextest filter; --seed S, --partition P).
-# Areas: core, pty, cli, git, agent, usage, wsl, app (ci/test-areas.txt). No argument: every int suite.
+# Areas: core, pty, cli, git, agent, usage, wsl, app, ssh (ci/test-areas.txt). No argument: every int suite.
 [group('test')]
 test-int *args:
     #!/usr/bin/env bash
