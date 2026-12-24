@@ -51,7 +51,17 @@ pub fn end(stage: Stage, code: Option<i32>, said: &Said) -> End {
         (_, Some(SSH_FAILED) | None) => End::Unreachable(cause(&said.errors)),
         // The bridge ends without a word when its core does.
         (Stage::Starting, Some(0)) => End::Lost,
-        (_, Some(code)) => End::NotInstalled(server_words(said).unwrap_or_else(|| format!("It ended with {code}."))),
+        (_, Some(code)) => {
+            let printed = last_words(said.printed.lines());
+            let errors = last_words(said.errors.iter().map(String::as_str));
+            // Without an answer it is a login shell that talks, and on stderr perhaps only the server's banner.
+            let words = if stage == Stage::Connecting {
+                printed.or(errors)
+            } else {
+                errors
+            };
+            End::NotInstalled(words.unwrap_or_else(|| format!("It ended with {code}.")))
+        }
     }
 }
 
@@ -75,16 +85,18 @@ fn refused(errors: &[String]) -> End {
 
 /// The line that tells most: `ssh` names what went wrong first, and with a jump host then only that nothing came.
 fn cause(errors: &[String]) -> String {
-    let named = errors.iter().rfind(|line| line.starts_with("ssh: "));
-    let line = named.or_else(|| errors.iter().rfind(|line| !line.trim().is_empty()));
-    line.map(|line| words(line.strip_prefix("ssh: ").unwrap_or(line)))
-        .unwrap_or_default()
+    match errors.iter().rev().find_map(|line| line.strip_prefix("ssh: ")) {
+        Some(named) => words(named),
+        None => last_words(errors.iter().map(String::as_str)).unwrap_or_default(),
+    }
 }
 
-/// The server's last words: a program's error, else what the login shell printed instead of an answer.
-fn server_words(said: &Said) -> Option<String> {
-    let last = |lines: &mut dyn DoubleEndedIterator<Item = &str>| lines.map(words).rfind(|line| !line.is_empty());
-    last(&mut said.errors.iter().map(String::as_str)).or_else(|| last(&mut said.printed.lines()))
+/// The last of `lines` that says something. `** ` starts the advice of `ssh` 10 about the server's age.
+fn last_words<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
+    lines
+        .filter(|line| !line.starts_with("** "))
+        .map(words)
+        .rfind(|line| !line.is_empty())
 }
 
 /// One line as it may be shown. The core's own errors are JSON (`zookeepr core connect`): their message.
@@ -120,7 +132,7 @@ mod tests {
             "Host key verification failed.",
         ];
         let unreachable = |why: &str| End::Unreachable(why.to_owned());
-        let cases: [(&[&str], End); 13] = [
+        let cases: [(&[&str], End); 14] = [
             (&changed, End::ChangedHost),
             (
                 &[
@@ -161,6 +173,14 @@ mod tests {
                     "",
                 ],
                 unreachable("Could not resolve hostname jump: No such host is known."),
+            ),
+            (
+                &[
+                    "** This session may be vulnerable",
+                    "Connection reset by peer",
+                    "** See",
+                ],
+                unreachable("Connection reset by peer"),
             ),
             (&[], unreachable("")),
             (
@@ -213,15 +233,21 @@ mod tests {
             End::NotInstalled("head: write error: No space left on device".into())
         );
         // The login shell is no shell: it says so on stdout, or not at all.
+        let advice = "** The server may need to be upgraded. See https://openssh.com/pq.html";
         let mut closed = Said {
             printed: "This account is currently not available.\n\n".into(),
-            ..Said::default()
+            ..said(&["Property of the lab.", advice])
         };
         assert_eq!(
             end(Stage::Connecting, Some(1), &closed),
             End::NotInstalled("This account is currently not available.".into())
         );
         closed.printed.clear();
+        assert_eq!(
+            end(Stage::Connecting, Some(127), &closed),
+            End::NotInstalled("Property of the lab.".into())
+        );
+        closed.errors.remove(0);
         assert_eq!(
             end(Stage::Connecting, Some(0), &closed),
             End::NotInstalled("It ended with 0.".into())
