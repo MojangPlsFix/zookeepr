@@ -10,7 +10,6 @@ use zookeepr_proto::msg::{
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
 use crate::vm::remove::{HideWorktree, NoticeKind};
-use zookeepr_proto::handshake::Role;
 
 pub(super) fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     let spec = EnvSpec {

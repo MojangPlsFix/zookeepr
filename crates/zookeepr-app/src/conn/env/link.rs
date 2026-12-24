@@ -5,7 +5,6 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
-use zookeepr_proto::handshake::Role;
 
 use super::{EVENTS_SUBSCRIBE, EnvConn, Pending};
 use crate::conn::{Inbox, Incoming, Item, Link, THREAD_STACK, Wire};
@@ -43,7 +42,7 @@ impl EnvConn {
         self.state.set_asked(launch.asks());
         match Link::spawn(&launch, inbox, self.index, self.link_no) {
             Ok(link) => {
-                link.wire.hello(Role::App);
+                link.wire.hello_app(&self.spec.id);
                 self.link = Some(link);
                 if !launch.times_itself() {
                     self.watch(inbox, now);
@@ -92,7 +91,7 @@ impl EnvConn {
         self.answered = false;
         self.link_build = None;
         self.state.attempt(now);
-        wire.hello(Role::App);
+        wire.hello_app(&self.spec.id);
         self.link = Some(Link::adopted(wire));
         self.link_no
     }
