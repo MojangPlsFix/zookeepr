@@ -54,7 +54,7 @@ pub struct Hello {
     pub features: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<Caller>,
-    /// The running app this connection belongs to: a random id, the same on every connection that app makes. An `app`
+    /// The running app and its environment: a random id, the same on every connection it makes for that one. An `app`
     /// connection with it closes the older ones that sent the same, so nothing they still carry arrives after it.
     /// Absent from every other client and from an app that predates the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]

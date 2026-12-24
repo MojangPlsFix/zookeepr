@@ -539,6 +539,75 @@ impl EnvConn {
         self.link.as_ref().map(|l| &l.wire)
     }
 
+<<<<<<< HEAD
+=======
+    /// Spawns the bridge (one attempt at `now`) and says `hello`. A spawn failure is a lost link; the caller
+    /// schedules the next attempt with [`ConnState::retry_at`].
+    pub fn connect(&mut self, inbox: &Inbox, now: u64) -> Result<(), String> {
+        let Some(launch) = self.spec.launch.clone() else {
+            return Err(format!("{} is not deployed", self.spec.id));
+        };
+        self.link_no += 1;
+        self.answered = false;
+        self.link_build = None;
+        self.state.attempt(now);
+        match Link::spawn(&launch, inbox, self.index, self.link_no) {
+            Ok(link) => {
+                link.wire.hello_app(&self.spec.id);
+                self.link = Some(link);
+                if !launch.times_itself() {
+                    self.watch(inbox, now);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                self.state.lost(now);
+                Err(format!("cannot start {}: {err}", launch.program.display()))
+            }
+        }
+    }
+
+    /// Queues [`Item::NoWelcome`] for the current link at the attempt's connect deadline, unless the attempt is
+    /// answered or over first (then the thread ends at once). A thread rather than a UI timer: a cancelled timer
+    /// still wakes the idle app once it elapses (AC-BUD idle wakeups).
+    fn watch(&mut self, inbox: &Inbox, now: u64) {
+        let Some(at) = self.state.welcome_deadline() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel::<()>();
+        let wait = Duration::from_millis(at.saturating_sub(now));
+        let item = Incoming {
+            env: self.index,
+            link: self.link_no,
+            item: Item::NoWelcome,
+        };
+        let inbox = inbox.clone();
+        let spawned = thread::Builder::new()
+            .name(format!("zk-conn-d{}", self.index))
+            .stack_size(THREAD_STACK)
+            .spawn(move || {
+                if rx.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
+                    inbox.push(item);
+                }
+            });
+        match spawned {
+            Ok(_) => self.watchdog = Some(tx),
+            Err(err) => tracing::error!(%err, "a connection has no deadline"),
+        }
+    }
+
+    /// Uses an already running link (tests drive the wire directly).
+    pub fn adopt(&mut self, wire: Wire, now: u64) -> u64 {
+        self.link_no += 1;
+        self.answered = false;
+        self.link_build = None;
+        self.state.attempt(now);
+        wire.hello_app(&self.spec.id);
+        self.link = Some(Link::adopted(wire));
+        self.link_no
+    }
+
+>>>>>>> agent/s2
     /// Sends a request on the current link once its `hello` was answered and its core takes it (only the
     /// management envelope while the core refused the handshake or is being restarted); false (nothing sent)
     /// otherwise.
