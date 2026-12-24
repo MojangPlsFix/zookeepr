@@ -117,6 +117,12 @@ pub fn ends(at: &[RunningIn]) -> String {
         count => format!("{count} open sessions end and come back in their tabs."),
     };
     text.push_str(" Unsent text and earlier output are lost.");
+    // One that works by now has got its first message.
+    let empty: Vec<&RunningIn> = at.iter().filter(|at| at.empty && !at.busy).collect();
+    if !empty.is_empty() {
+        let starts = if empty.len() == 1 { "starts" } else { "start" };
+        text.push_str(&format!(" {} {starts} empty.", titles(empty.into_iter())));
+    }
     if at.iter().any(|at| at.in_shell) {
         text.push_str(" Anything else in the tab ends too.");
     }
@@ -143,7 +149,7 @@ pub fn waits_for(at: &[RunningIn]) -> String {
 
 /// `copy.skills_sessions_stuck`: the tabs among `at` that keep an update from ending the others, and what helps.
 pub fn stands_in_the_way(at: &[RunningIn]) -> String {
-    let stuck: Vec<&RunningIn> = at.iter().filter(|at| !at.returns).collect();
+    let stuck: Vec<&RunningIn> = at.iter().filter(|at| !at.comes_back()).collect();
     let (has, it) = if stuck.len() == 1 {
         ("has", "it")
     } else {

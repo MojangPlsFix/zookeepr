@@ -500,6 +500,58 @@ fn a_session_that_would_not_come_back_is_never_ended() {
     assert_eq!(say(&mut rounds, H, true), Some(Do::Watch(H)));
 }
 
+/// AC-AGENT-54: an agent nobody had written to gets its first message after the click. It works before its session is there:
+/// that is waited for as any other's turn, whenever it is noticed. One that worked at the click stands in the way.
+#[test]
+fn a_first_turn_after_the_click_is_waited_for() {
+    use crate::agent::update::sessions;
+    let at = |busy: bool, returns: bool, empty: bool| -> Vec<RunningIn> {
+        let at = serde_json::json!({"terminal": "t_00000001", "title": "api", "busy": busy, "returns": returns, "empty": empty});
+        vec![serde_json::from_value(at).unwrap()]
+    };
+    let look = |rounds: &mut Rounds, running: &[RunningIn], rested, now| {
+        let empty = rounds.empty(H, running);
+        rounds.seen(H, sessions::seen(running, rested, &empty), now)
+    };
+    let (unwritten, first_turn) = (at(false, false, true), at(true, false, false));
+    for ending in [false, true] {
+        let mut rounds = Rounds::default();
+        say(&mut rounds, H, true);
+        let rested = if ending { SETTLE_MS } else { 0 };
+        let ends = ending.then_some(Do::Update(H));
+        assert_eq!(look(&mut rounds, &unwritten, rested, 1_000), ends);
+        if ending {
+            assert_eq!(rounds.ended(H, Err(err(ErrorCode::Busy)), 1_100).len(), 2);
+        }
+        assert_eq!(look(&mut rounds, &first_turn, 0, 1_200), None);
+        assert_eq!(rounds.shown(|_| 0)[0].waiting_for, first_turn);
+        // Its turn is over, and its session is there.
+        assert_eq!(look(&mut rounds, &at(false, true, false), 0, 2_000), None);
+        let rested = look(&mut rounds, &at(false, true, false), SETTLE_MS, 2_000 + SETTLE_MS);
+        assert_eq!(rested, Some(Do::Update(H)));
+    }
+    // Without one it cannot come back.
+    let mut rounds = Rounds::default();
+    say(&mut rounds, H, true);
+    look(&mut rounds, &unwritten, 0, 1_000);
+    look(&mut rounds, &first_turn, 0, 1_200);
+    assert_eq!(
+        look(&mut rounds, &at(false, false, false), 0, 2_000),
+        Some(Do::Resume(H))
+    );
+    assert_eq!(told(&rounds, H), Some((SessionPhase::Failed, 1)));
+    let mut rounds = Rounds::default();
+    say(&mut rounds, H, true);
+    assert!(rounds.empty(O, &unwritten).is_empty(), "no round of it");
+    assert_eq!(look(&mut rounds, &first_turn, 0, 1_000), Some(Do::Resume(H)));
+    // Another round knows nothing of the last one's.
+    say(&mut rounds, H, true);
+    look(&mut rounds, &unwritten, 0, 2_000);
+    say(&mut rounds, H, false);
+    say(&mut rounds, H, true);
+    assert_eq!(look(&mut rounds, &first_turn, 0, 3_000), Some(Do::Resume(H)));
+}
+
 #[test]
 fn a_step_that_breaks_off_is_a_failure_that_resumes() {
     for reach in [0, 1, 2] {

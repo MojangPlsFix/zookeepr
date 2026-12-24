@@ -488,6 +488,9 @@ pub struct AgentStatus {
     pub last_reason: Option<Reason>,
     #[serde(default)]
     pub since_ms: u64,
+    /// The program asked something before its first turn, and none has begun since. Stored only: no [`StatusView`] has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked_first: bool,
 }
 
 impl AgentStatus {
@@ -579,7 +582,8 @@ pub struct TerminalRec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub session_ambiguous: bool,
     /// A shell tab's hand-typed agent with a known session, set when its reports name it and cleared when it ends
-    /// (D41); `None` for every other terminal.
+    /// (D41). An agent terminal has one while its agent shows another session than the one it was started with (`/resume`),
+    /// which only says that it was used. `None` for every other terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_agent: Option<TypedAgent>,
     /// `agent spawn --quiet`: a finished turn of this terminal's agent raises no notification.

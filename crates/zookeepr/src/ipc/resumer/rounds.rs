@@ -271,7 +271,8 @@ fn look_at(shared: &Shared, harness: Harness) -> (Vec<RunningIn>, Seen) {
         Some(now.saturating_sub(agent.status.since_ms))
     });
     let rested = rested.min().unwrap_or(u64::MAX);
-    let seen = sessions::seen(&running, rested);
+    let empty = lock(&shared.resumer.rounds).empty(harness, &running);
+    let seen = sessions::seen(&running, rested, &empty);
     (running, seen)
 }
 

@@ -105,9 +105,19 @@ pub struct RunningIn {
     /// The daemon can end it and bring its session back: it knows the session and what the agent is doing.
     #[serde(default, skip_serializing_if = "is_false")]
     pub returns: bool,
+    /// Nobody has written to it yet, so it has no session: the daemon can end it and start a new, empty one in its place.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub empty: bool,
     /// The user typed it into a shell, which ends and starts again with it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub in_shell: bool,
+}
+
+impl RunningIn {
+    /// Whether an update may end it, once it rests: it comes back with its session, or had none yet.
+    pub fn comes_back(&self) -> bool {
+        self.returns || self.empty
+    }
 }
 
 /// `agent.session_update` params.

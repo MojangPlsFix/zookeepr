@@ -78,7 +78,9 @@ pub(super) fn in_terminals(shared: &Shared, harness: Harness) -> Vec<RunningIn> 
     let live: Vec<_> = live.iter().filter_map(|info| record(&info.id).cloned()).collect();
     let returning = returning(shared, &live);
     running(harness, &terminals, &reported, &|info| {
-        session(info, returning.iter().any(|(id, of)| *id == info.id && *of == harness))
+        let mut back = returning.iter();
+        let back = back.find(|(id, of, _)| *id == info.id && *of == harness);
+        session(info, back.map(|(.., back)| *back))
     })
 }
 

@@ -7,6 +7,7 @@
 //! them. Times are ms on the daemon's monotonic clock.
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::UpdateBeforeResume;
 use zookeepr_proto::update::{RunningIn, SessionPhase, SessionUpdate, SessionUpdateOp, UpdateOutcome, UpdateResult};
 
@@ -41,7 +42,7 @@ pub enum Do {
 /// The agents of a harness that run now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seen {
-    /// Each has been idle or done for at least this long (ms), and comes back.
+    /// Each has been idle or done for at least this long (ms), and comes back or has no session yet.
     Idle(u64),
     /// These work or are blocked.
     Busy(Vec<RunningIn>),
@@ -79,6 +80,8 @@ struct Round {
     until: u64,
     versions: Option<Versions>,
     waiting_for: Vec<RunningIn>,
+    /// Its agents that nobody had written to at some look ([`Rounds::empty`]).
+    empty: Vec<TerminalId>,
     error: Option<ErrorBody>,
     log: Vec<String>,
 }
@@ -130,6 +133,7 @@ impl Rounds {
             until: 0,
             versions,
             waiting_for: Vec::new(),
+            empty: Vec::new(),
             error: None,
             log: Vec::new(),
         });
@@ -313,6 +317,20 @@ impl Rounds {
     pub fn waits(&self, harness: Harness) -> Option<u64> {
         let round = self.at(harness)?;
         matches!(round.phase, Phase::Waiting { .. }).then_some(round.watch)
+    }
+
+    /// `running`, the agents of `harness` now, are looked at: which of them nobody had written to, now or at an earlier look
+    /// of this round.
+    pub fn empty(&mut self, harness: Harness, running: &[RunningIn]) -> Vec<TerminalId> {
+        let Some(round) = self.rounds.iter_mut().find(|round| round.harness == harness) else {
+            return Vec::new();
+        };
+        for at in running.iter().filter(|at| at.empty) {
+            if !round.empty.contains(&at.terminal) {
+                round.empty.push(at.terminal.clone());
+            }
+        }
+        round.empty.clone()
     }
 
     /// Its agents at `now`.
