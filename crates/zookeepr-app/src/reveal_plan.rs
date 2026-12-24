@@ -8,6 +8,12 @@ use crate::vm::remove::HostOs;
 use crate::vm::wsl_id;
 use crate::wsl;
 
+/// Whether opening a folder of environment `env` is offered at all: not for a server, nor for an id this build does not
+/// know.
+pub fn offered(env: &str) -> bool {
+    matches!(env.parse(), Ok(EnvId::Native | EnvId::Wsl(_)))
+}
+
 /// The program and argument that open `path` of environment `env` in the file manager.
 /// `automount_root` is the one the distro's core reported (default `/mnt/`). An error for an environment this host
 /// cannot show and for a path [`wsl::linux_to_windows`] refuses.
@@ -70,6 +76,7 @@ mod tests {
         ] {
             for host in [HostOs::Windows, HostOs::Linux] {
                 for env in ["ssh:build", "ssh:", "ssh:../x", "", "docker:x", "wsl"] {
+                    assert!(!offered(env), "{env}");
                     assert!(
                         reveal(host, env, path, Some("/mnt/")).is_err(),
                         "{host:?} {env:?} {path}"
@@ -77,6 +84,11 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_folders_of_this_computer_and_its_distros_are_offered() {
+        assert!(offered("native") && offered("wsl:Arch"));
     }
 
     #[test]

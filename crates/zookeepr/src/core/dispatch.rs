@@ -5,7 +5,7 @@
 //! The handlers: the management envelope (`core.status`, `core.stop`, `core.restart`), the wire `status`
 //! request, `events.subscribe`, the app's `core.settings`, `display.set`, `app.view` and `app.activate` (D9) and,
 //! with the virtual test clock only, `test.clock`; the terminal methods
-//! (`terminal.new|list|read|kill|close|attach|update|send|put_file`, M1.T9, M1.D7, M3.C2) are decoded here and
+//! (`terminal.new|list|read|kill|close|attach|update|send|put_file|put_part`, M1.T9, M1.D7, M3.C2) are decoded here and
 //! performed by the terminal registry; the project methods
 //! (`project.add|list|remove|update`, M1.D11), worktree methods (`worktree.list|update|current`, M2.D1, M2.C1) and
 //! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
@@ -39,7 +39,8 @@ use zookeepr_proto::notify::{NOTIFY, Notify};
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
+    TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile,
+    TerminalPutPart, TerminalScope, TerminalSend,
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
@@ -160,6 +161,7 @@ pub enum Method {
     TerminalUpdate,
     TerminalSend,
     TerminalPutFile,
+    TerminalPutPart,
     ProjectAdd,
     ProjectList,
     ProjectRemove,
@@ -209,7 +211,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 64] = [
+pub const METHODS: [(&str, Method); 65] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -228,6 +230,7 @@ pub const METHODS: [(&str, Method); 64] = [
     (TERMINAL_UPDATE, Method::TerminalUpdate),
     (TERMINAL_SEND, Method::TerminalSend),
     (TERMINAL_PUT_FILE, Method::TerminalPutFile),
+    (TERMINAL_PUT_PART, Method::TerminalPutPart),
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
@@ -381,6 +384,7 @@ pub enum TermOp {
     Close(TerminalClose),
     Send(TerminalSend),
     PutFile(TerminalPutFile),
+    PutPart(TerminalPutPart),
     /// `agent.spawn` by `by`; selectors resolve against `caller`.
     Spawn {
         params: AgentSpawn,
@@ -687,6 +691,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::TerminalSend => terminal(req, TermOp::Send),
         Method::TerminalPutFile => terminal(req, TermOp::PutFile),
+        Method::TerminalPutPart => terminal(req, TermOp::PutPart),
         Method::AgentSpawn => match req.params::<AgentSpawn>() {
             Ok(params) => Action::Terminal {
                 id: req.id,

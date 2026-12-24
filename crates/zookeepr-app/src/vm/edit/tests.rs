@@ -445,6 +445,22 @@ fn ac_modal_13_14_custom_icon_searches_and_picks() {
     assert_eq!(edit.click_glyph(3), Outcome::ChooseImage, "no hits: only Choose image…");
 }
 
+/// AC-SSH-60: on a server the last hit is the last row, and no key or click asks for an image.
+#[test]
+fn without_images_the_glyphs_are_all_there_is() {
+    let mut edit = zk().without_images();
+    assert!(!edit.images() && zk().images());
+    edit.click_icon(48);
+    assert_eq!(edit.handle(ModalKey::Enter), Outcome::Stay, "no hits");
+    keys(&mut edit, &[ModalKey::Down]);
+    assert_eq!(edit.glyphs().map(|(_, at)| at), Some(0));
+    edit.set_query(RUST_GLYPHS, "rust");
+    let last = edit.glyphs().map_or(0, |(hits, _)| hits.len()) - 1;
+    keys(&mut edit, &[ModalKey::Down; 9]);
+    assert_eq!(edit.glyphs().map(|(_, at)| at), Some(last));
+    assert_eq!(edit.click_glyph(last + 1), Outcome::Stay);
+}
+
 #[test]
 fn ac_modal_14_search_ranks_codepoints_whole_names_word_starts_then_the_rest() {
     let lines = "a-bar\tf001\nb-foobar\tf002\nc-foo_bar\tf003\nd-bar\tf004\ne-x\tf1617\nf-bard\tf005\nbad\nz-y\tzz\n";

@@ -180,6 +180,10 @@ enum Pending {
     PutFile {
         terminal: String,
     },
+    /// `terminal.put_part` for `terminal`, answered as [`Update::PartPut`].
+    PutPart {
+        terminal: String,
+    },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
     /// The named method, whose result is not used.
@@ -314,6 +318,12 @@ pub enum Update {
     FilePut {
         terminal: String,
         result: Result<String, String>,
+    },
+    /// A part of files for `terminal` was taken (the paths once all are there), or not (why); also when the link ended
+    /// before the answer.
+    PartPut {
+        terminal: String,
+        result: Result<Vec<String>, String>,
     },
     /// What the user asked for was refused or failed; the notice says why.
     Refused(Notice),

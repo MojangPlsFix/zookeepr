@@ -35,6 +35,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/term/flow.rs",      # attach stream flow: paint phases, 1 MiB credit window, 4 MiB backlog, markers, CLOSE
   "crates/zookeepr/src/term/owner.rs",     # size ownership: owner role, valid geometry, supersede/demote
   "crates/zookeepr/src/term/files.rs",     # per-terminal files: name sanitizing, unique candidates, removal and start sweep
+  "crates/zookeepr/src/term/uploads.rs",   # files that come in parts: their order, all or none, nothing left of a dropped one
   "crates/zookeepr/src/term/control.rs",   # terminal.send/close refusals, paste bytes, Enter delay
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)

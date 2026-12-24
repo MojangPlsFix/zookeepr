@@ -47,10 +47,17 @@ impl RootView {
         }
     }
 
+    /// Whether a folder of the selected environment can be opened here.
+    fn reveals(&self) -> bool {
+        let env = self.session.as_ref().map(|s| s.env().spec.id.as_str());
+        env.is_some_and(crate::reveal_plan::offered)
+    }
+
     /// Whether flow action `id` runs now (connected, with a row to act on).
     pub(super) fn flow_handles(&self, id: &str, cx: &gpui::App) -> bool {
         matches!(id, WORKTREE_REMOVE | PROJECT_REMOVE | WORKTREE_REVEAL)
             && self.session.is_some()
+            && (id != WORKTREE_REVEAL || self.reveals())
             && self.flow_target(id, cx).is_some()
     }
 
@@ -224,7 +231,13 @@ impl RootView {
             Update::WorktreeCreateFailed { branch, message } => {
                 self.notice = Some(remove::create_failed(&branch, &message));
             }
-            Update::WorktreeRemoved { request, result } => self.notice = on_removed(&request, &result),
+            Update::WorktreeRemoved { request, result } => {
+                let reveals = self.reveals();
+                self.notice = on_removed(&request, &result).map(|notice| Notice {
+                    reveal: notice.reveal.filter(|_| reveals),
+                    ..notice
+                });
+            }
             Update::WorktreeRemoveFailed { request, code, message } => {
                 self.notice = None;
                 match on_remove_error(&request, code, &message) {

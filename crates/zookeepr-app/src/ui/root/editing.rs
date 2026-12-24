@@ -9,6 +9,8 @@
 
 use gpui::{AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, PathPromptOptions, Window};
 
+use zookeepr_proto::model::EnvId;
+
 use super::{RootEvent, RootView, paste};
 use crate::ui::{
     actions,
@@ -170,6 +172,12 @@ impl RootView {
             _ => None,
         };
         let Some(edit) = edit else { return false };
+        let env = self.session.as_ref().map(|s| s.env().spec.id.parse());
+        let edit = if matches!(env, Some(Ok(EnvId::Ssh(_)))) {
+            edit.without_images()
+        } else {
+            edit
+        };
         self.editing.invoker = self.chrome_focus(window, cx);
         let view = cx.new(|cx| {
             let mut view = EditModal::new(edit, cx);

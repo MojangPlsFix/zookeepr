@@ -12,7 +12,7 @@ use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
 };
-use zookeepr_proto::terminal::TerminalFilePut;
+use zookeepr_proto::terminal::{TerminalFilePut, TerminalFilesPut};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
@@ -98,6 +98,10 @@ impl EnvConn {
             .values()
             .filter_map(|p| match p {
                 Pending::PutFile { terminal } => Some(Update::FilePut {
+                    terminal: terminal.clone(),
+                    result: Err(LINK_ENDED.to_owned()),
+                }),
+                Pending::PutPart { terminal } => Some(Update::PartPut {
                     terminal: terminal.clone(),
                     result: Err(LINK_ENDED.to_owned()),
                 }),
@@ -282,6 +286,10 @@ impl EnvConn {
                         terminal,
                         result: Err(err.message),
                     }],
+                    Pending::PutPart { terminal } => vec![Update::PartPut {
+                        terminal,
+                        result: Err(err.message),
+                    }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -372,6 +380,13 @@ impl EnvConn {
                 vec![Update::FilePut {
                     terminal,
                     result: put.map(|put| put.path).map_err(|err| err.to_string()),
+                }]
+            }
+            Pending::PutPart { terminal } => {
+                let put = serde_json::from_value::<TerminalFilesPut>(value);
+                vec![Update::PartPut {
+                    terminal,
+                    result: put.map(|put| put.paths).map_err(|err| err.to_string()),
                 }]
             }
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current

@@ -3,9 +3,10 @@
 use serde_json::json;
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
 
 use super::{EnvConn, Pending};
+use crate::vm::paste::send::Part;
 
 impl EnvConn {
     /// Whether the core takes `terminal.put_file` (`welcome.features`): only then is a clipboard image put there.
@@ -47,5 +48,21 @@ impl EnvConn {
             terminal: terminal.to_owned(),
         };
         self.live_request(TERMINAL_PUT_FILE, params, pending)
+    }
+
+    /// `terminal.put_part` of `part` for `terminal`; the answer comes as [`Update::PartPut`]. False (nothing sent) without
+    /// a live connection.
+    pub fn put_part(&mut self, terminal: &str, part: Part) -> bool {
+        let mut params = json!({ "id": terminal, "data": part.data, "last": part.last });
+        if let Some(total) = part.total {
+            params["total"] = total.into();
+        }
+        if let Some(name) = part.name {
+            params["name"] = name.into();
+        }
+        let pending = Pending::PutPart {
+            terminal: terminal.to_owned(),
+        };
+        self.live_request(TERMINAL_PUT_PART, params, pending)
     }
 }
