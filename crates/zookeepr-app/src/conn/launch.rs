@@ -120,7 +120,6 @@ impl Launch {
         let outcome = deploy.ensure()?;
         let bridge = Launch {
             args: deploy.bridge_args(&outcome),
-            deploy: None,
             ..self.clone()
         };
         let child = bridge
