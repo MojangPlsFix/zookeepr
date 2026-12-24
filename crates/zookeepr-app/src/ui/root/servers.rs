@@ -379,13 +379,17 @@ impl RootView {
         true
     }
 
-    /// Writes `[servers]` and lets the environments follow; the server that the last step put there.
-    fn change_servers(
+    /// Writes `[servers]` and lets the environments follow, with a window or not; the server that the last step put there.
+    /// `adding`: the open dialog adds it, and connects it itself.
+    pub(super) fn change_servers(
         &mut self,
         edit: impl Fn(&Listed) -> Result<Vec<Step>, String>,
-        window: &mut Window,
+        adding: bool,
+        window: Option<&mut Window>,
         cx: &mut Context<Self>,
-    ) -> Result<Option<Server>, String> {
+    ) -> Result<Option<Server>, ChangeError> {
+        let known = cx.try_global::<AppConfig>().map(|config| config.config().servers());
+        let known = known.unwrap_or_default();
         let steps = RefCell::new(Vec::new());
         let (applied, result) = AppConfig::change_servers(cx, |listed| {
             let made = edit(listed)?;
@@ -398,12 +402,14 @@ impl RootView {
                 match step {
                     Step::Remove(key) => self.forget_server(key, cx),
                     // What an entry of this key that was removed by hand left.
-                    Step::Put(server) if self.dialog_adds(cx) => self.forget_server(&server.key, cx),
+                    Step::Put(server) if known.iter().all(|k| k.key != server.key) => {
+                        self.forget_server(&server.key, cx);
+                    }
                     Step::Put(_) => {}
                 }
             }
             if let Some(Step::Put(server)) = steps.last()
-                && self.dialog_adds(cx)
+                && adding
             {
                 self.servers.adding = Some(server.key.clone());
             }
@@ -412,26 +418,24 @@ impl RootView {
             self.push_settings(cx);
         }
         self.follow_servers(window, cx);
-        result.map_err(why)?;
+        result?;
         Ok(steps.into_iter().find_map(|step| match step {
             Step::Put(server) => Some(server),
             Step::Remove(_) => None,
         }))
     }
 
-    fn dialog_adds(&self, cx: &gpui::App) -> bool {
-        self.server_dialog()
-            .is_some_and(|view| *view.read(cx).dialog().purpose() == Purpose::Add)
-    }
-
     /// The environments follow the file now, not with the next turn of the event loop.
-    fn follow_servers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow_servers(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_server_envs(cx);
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.open_snapshots(known..count, cx);
-        self.reconcile_servers(Some(window), cx);
-        self.refresh_phase(window, cx);
+        self.reconcile_servers(window.as_deref_mut(), cx);
+        match window {
+            Some(window) => self.refresh_phase(window, cx),
+            None => self.refresh_rail(cx),
+        }
     }
 
     /// Nothing the app keeps of the server `key` stays: its place in the rail, what was selected in it, its lists.
@@ -465,14 +469,17 @@ impl RootView {
                 Purpose::Add => listed.add(&address, &name, instead.as_ref()),
                 Purpose::Edit(key) => listed.edit(key, &address, &name),
             },
-            window,
+            purpose == Purpose::Add,
+            Some(window),
             cx,
         );
         let server = match made {
             Ok(Some(server)) => server,
             Ok(None) => return,
-            Err(why) => {
-                view.update(cx, |view, cx| view.update_dialog(|d| d.refuse(why, false), window, cx));
+            Err(error) => {
+                view.update(cx, |view, cx| {
+                    view.update_dialog(|d| d.refuse(why(error), false), window, cx)
+                });
                 return;
             }
         };
@@ -523,7 +530,7 @@ impl RootView {
         let invoker = self.servers.invoker.take();
         if let Some(key) = self.servers.adding.take() {
             self.show_before(window, cx);
-            self.drop_server(&key, window, cx);
+            self.drop_server(&key, Some(window), cx);
         }
         self.close_server_dialog(cx);
         self.refocus(invoker, window, cx);
@@ -594,7 +601,7 @@ impl RootView {
     ) {
         let id = id_of(key);
         if !uninstall {
-            return self.drop_server(key, window, cx);
+            return self.drop_server(key, Some(window), cx);
         }
         let (Some(server), Some(env)) = (Self::server(&id, cx), self.env_index(&id)) else {
             return;
@@ -663,18 +670,13 @@ impl RootView {
             let (notice, key) = (self.notice.clone(), key.clone());
             let root = cx.weak_entity();
             let Some(handle) = self.window else {
-                let change = |_: &Listed| Ok(vec![Step::Remove(key.clone())]);
-                if AppConfig::change_servers(cx, change).1.is_ok() {
-                    self.forget_server(&key, cx);
-                }
-                self.reconcile_servers(None, cx);
-                return;
+                return self.drop_server(&key, None, cx);
             };
             cx.defer(move |cx| {
                 // Closed meanwhile, the file's change is followed without the window.
                 let _ = cx.update_window(handle, |_, window, cx| {
                     root.update(cx, |root, cx| {
-                        root.drop_server(&key, window, cx);
+                        root.drop_server(&key, Some(window), cx);
                         // Showing another environment clears the notice, and this one is about no environment any more.
                         if root.notice.is_none() {
                             root.notice = notice;
@@ -687,9 +689,9 @@ impl RootView {
     }
 
     /// Takes the server `key` out of `config.toml`, the rail and everything the app keeps. Nothing on the server changes.
-    fn drop_server(&mut self, key: &ServerKey, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(why) = self.change_servers(|_| Ok(vec![Step::Remove(key.clone())]), window, cx) {
-            self.notice = Some(Notice::new(NoticeKind::Error, why));
+    fn drop_server(&mut self, key: &ServerKey, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Err(error) = self.change_servers(|_| Ok(vec![Step::Remove(key.clone())]), false, window, cx) {
+            self.notice = Some(Notice::new(NoticeKind::Error, why(error)));
             cx.notify();
         }
     }
