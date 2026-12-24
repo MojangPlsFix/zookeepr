@@ -371,6 +371,19 @@ inside `envs/*.json`: an older app finds no such environment, starts on the firs
 `envs/ssh-*.json`. A core never gets an environment's id from the app, and no core calls itself `ssh:`, so an older core meets
 none. An id this build cannot read costs no record any more.
 
+### What slice B left
+
+| Name | Where | What it is, and who goes on with it |
+|---|---|---|
+| `Launch::server(&Server, asking)` | `conn/launch.rs` | E makes a server's launch with it, `asking` only from a click. `Launch::deploy` is a `Before::{Distro, Server}` now |
+| Questions | `Launch::env` | C puts `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=force` and its own variables there. While `asking`, nothing is timed until the server's first answer; dropping the link ends `ssh`, also while it asks |
+| `End::{Unreachable(words), Ssh(words), NewerCore}` | `vm/server.rs` | new or changed reasons for F's texts. `words` is one clean line of `ssh` or empty; `NotInstalled(words)` can be a sentence of ours or the server's |
+| `Item::Installing(percent)`, `EnvConn::installing` | `conn/mod.rs`, `conn/env.rs` | F shows "Installing"; each change comes as `Update::Phase` |
+| No deadline in `EnvConn::connect` for a server | `conn/env.rs`, `Launch::times_itself` | the link gives itself up (`vm/ssh_deploy.rs` `patience`) and says `Unreachable`; `ConnState::welcome_deadline` still names 45 s, and nobody arms it |
+| `EnvConn::on_server`, `Upgrade::server_welcome`; `Refused` by a newer core ends the link | `conn/env/incoming.rs`, `vm/upgrade.rs` | the version rules; F's banner needs no case for it, only a text for `End::NewerCore` |
+| `RootView::after_loss` | `ui/root/links.rs` | F: a server goes through the distro's query, which answers `None` at once and reconnects |
+| `Wire::queued` | `conn/mod.rs` | D's limit on what a server does not read |
+
 ### The slices
 
 | # | Slice | Owns | Done when |

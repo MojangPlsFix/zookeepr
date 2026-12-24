@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use super::*;
+use crate::conn::Before;
 use crate::vm::config::FileStamp;
 use crate::wsl::{self, Lxss, LxssKey, WslHost};
 

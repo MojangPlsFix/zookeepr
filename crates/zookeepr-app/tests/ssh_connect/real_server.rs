@@ -1,38 +1,38 @@
-//! Against a real server, from Linux and from Windows' `ssh.exe`: `ZOOKEEPR_TEST_SSH` is its `<user>@<host>`,
-//! `ZOOKEEPR_SSH_CONFIG` the `ssh_config` with its key and known hosts, `ZOOKEEPR_TEST_SSH_CORE` a musl `zookeepr`.
-//! Everything goes into one folder there, which is removed at the end; the core in it is stopped.
+//! Against a real server, from Linux and from Windows' `ssh.exe` (testing/E2E.md §5.3a): the host `linger` of
+//! `ZOOKEEPR_TEST_SSH_SERVER`, whose other logins are left to the tests of a core's lifetime. Everything goes into one folder
+//! there, which is removed at the end; the core in it is stopped.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use zookeepr_app::conn::{Before, Launch};
+use zookeepr_app::conn::Launch;
 use zookeepr_app::ssh_deploy::ssh_program;
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::msg::DaemonMsg;
-use zookeepr_testkit::skip_without;
+use zookeepr_testkit::{bin_dir, skip_without};
 
 use super::{Attempt, Inbox, Item, Link, PATIENCE, Scratch, attempt, attempt_until, launch, program, ssh_of};
 
-fn set(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
-}
+const LOGIN: &str = "linger";
 
 struct Real {
-    destination: String,
+    config: PathBuf,
     root: String,
 }
 
 impl Real {
     fn new(case: &str) -> Option<Real> {
+        let dir = std::env::var_os("ZOOKEEPR_TEST_SSH_SERVER")?;
         Some(Real {
-            destination: set("ZOOKEEPR_TEST_SSH")?,
+            config: PathBuf::from(dir).join("config"),
             root: format!(".zookeepr-home/zt{}{case}", std::process::id()),
         })
     }
 
     fn launch(&self, bundle: PathBuf) -> Launch {
-        let mut launch = launch(&self.destination, bundle);
+        let mut launch = launch(LOGIN, bundle);
         let ssh = ssh_of(&mut launch);
+        ssh.options = vec!["-F".into(), self.config.clone().into()];
         ssh.root = self.root.clone();
         ssh.isolated = true;
         launch
@@ -40,12 +40,10 @@ impl Real {
 
     /// Runs `script` in the folder.
     fn sh(&self, script: &str) -> String {
-        let Some(Before::Server(ssh)) = self.launch(PathBuf::new()).deploy else {
-            unreachable!("a server")
-        };
         let out = Command::new(ssh_program())
-            .args(ssh.options)
-            .args(["-T", "-o", "BatchMode=yes", "--", &self.destination])
+            .arg("-F")
+            .arg(&self.config)
+            .args(["-T", "-o", "BatchMode=yes", "--", LOGIN])
             .arg(format!("mkdir -p {0} && cd {0} && {{ {script}; }}", self.root))
             .stdin(Stdio::null())
             .output()
@@ -65,7 +63,7 @@ macro_rules! real {
     ($case:expr) => {
         match Real::new($case) {
             Some(real) => real,
-            None => return skip_without("ssh-server", "ZOOKEEPR_TEST_SSH names no server"),
+            None => return skip_without("ssh-server", "ZOOKEEPR_TEST_SSH_SERVER names no real server"),
         }
     };
 }
@@ -100,14 +98,11 @@ fn installs_and_survives_a_cut_and_a_race() {
     assert_eq!(again.installing, [0; 0]);
 }
 
-/// The real program: installed, its core welcomes, a second link finds the same core, and it stops when told to.
+/// AC-SSH-12 with the real program: installed, its core welcomes, a second link finds the same core, and it stops when told to.
 #[test]
 fn a_real_core_welcomes() {
-    let Some(core) = set("ZOOKEEPR_TEST_SSH_CORE") else {
-        return skip_without("ssh-server", "ZOOKEEPR_TEST_SSH_CORE names no program");
-    };
     let real = real!("b");
-    let launch = real.launch(core.into());
+    let launch = real.launch(bin_dir().join("linux").join("zookeepr"));
     let mut pids = Vec::new();
     for _ in 0..2 {
         let start = std::time::Instant::now();

@@ -1,6 +1,6 @@
 //! A server's link from `ssh`'s start to the protocol's first message, and why it ends (DECISIONS "Linux servers over
 //! SSH"; AC-SSH-12 to AC-SSH-26): the app's own code against the test bed's `sshd` (Linux), and `real_server.rs` against
-//! the server of `ZOOKEEPR_TEST_SSH` from both systems.
+//! a real server from both systems.
 //!
 //! The program that is installed is a shell script here, padded to a few MiB, that says one protocol message when it runs
 //! as the bridge.
@@ -108,6 +108,7 @@ impl Attempt {
     }
 
     /// The reason of an attempt that failed.
+    #[cfg(target_os = "linux")]
     #[track_caller]
     fn failed(self) -> End {
         assert!(self.first.is_none() && self.ended.is_some(), "{self:?}");
