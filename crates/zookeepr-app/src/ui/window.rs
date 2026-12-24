@@ -57,6 +57,7 @@ use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 
 pub use servers::{ServerLaunch, SshHosts};
+pub use state_dir::prepare_state_dir;
 
 /// `copy.window_title` (D30).
 pub const WINDOW_TITLE: &str = "zookeepr";
@@ -163,30 +164,6 @@ fn layout_inputs() -> Result<(Platform, layout::Env, String), String> {
 pub fn state_dir() -> Result<PathBuf, String> {
     let (platform, env, cwd) = layout_inputs()?;
     layout::state_dir(platform, &env, &cwd).map_err(|e| e.to_string())
-}
-
-/// Makes the state dir, the user's alone as the core makes it (`zookeepr::layout::prepare_state_dir`): the app may be the
-/// first of the two here.
-pub fn prepare_state_dir(state: &Path) -> io::Result<()> {
-    let (platform, env, cwd) = layout_inputs().map_err(io::Error::other)?;
-    sys_state_dir(state, layout::owns_state(platform, &env, &cwd, state))
-}
-
-#[cfg(unix)]
-fn sys_state_dir(dir: &Path, own: bool) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    let found = fs::symlink_metadata(dir)?;
-    if own && found.is_dir() && found.permissions().mode() & 0o777 != 0o700 {
-        // The core says so in its log where that cannot be.
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn sys_state_dir(dir: &Path, _own: bool) -> io::Result<()> {
-    fs::create_dir_all(dir)
 }
 
 /// `config.toml` and the logs folder of this process (D52).
@@ -815,5 +792,6 @@ fn second_launch() -> ! {
 }
 
 mod servers;
+mod state_dir;
 #[cfg(test)]
 mod tests;

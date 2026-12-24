@@ -757,3 +757,7 @@ fn row_of(reply: &SetupRow) -> Row {
 #[cfg(test)]
 #[path = "skills_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "skills_server_tests.rs"]
+mod server_tests;
