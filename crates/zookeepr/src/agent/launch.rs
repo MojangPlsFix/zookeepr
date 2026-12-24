@@ -379,6 +379,39 @@ pub fn typed_resume(argv: Vec<String>, target: &Target) -> Vec<String> {
     }
 }
 
+/// The user's own options of `argv`, the recorded launch of an agent of `harness`, when it began the new session `id` and
+/// nothing else: without a prompt, and with no option but the [`plain_flags`](harness::Transcript::plain_flags). `None`
+/// otherwise, for a resume too, and for a harness whose sessions have no known file.
+pub fn empty_start<'a>(harness: Harness, argv: &'a [String], id: &str) -> Option<&'a [String]> {
+    let spec = harness.spec();
+    let plain = spec.transcript?.plain_flags;
+    let begins = |settings| {
+        let start = Start::New {
+            session: Some(id),
+            prompt: None,
+        };
+        let opts = Options {
+            settings,
+            ..Options::default()
+        };
+        (spec.launch)(start, &opts)
+    };
+    let bare = begins(None);
+    let at = argv.windows(bare.len()).position(|words| words == bare)?;
+    let argv = &argv[at..];
+    let mut own = &argv[bare.len()..];
+    // The statusline zookeepr added is added anew.
+    if let Some(settings) = own.get(1).filter(|value| crate::usage::inject::ours(value)) {
+        own = argv.strip_prefix(begins(Some(settings)).as_slice())?;
+    }
+    let mut left = own;
+    while let [flag, rest @ ..] = left {
+        let (_, takes_value) = plain.iter().find(|(name, _)| name == flag)?;
+        left = if *takes_value { rest.get(1..)? } else { rest };
+    }
+    Some(own)
+}
+
 /// The launch of `harness` at `target`. `session` is the fresh id of a new session (ignored for Codex).
 pub fn plan(
     harness: Harness,

@@ -1,7 +1,6 @@
 //! What no update may do: end a session nobody was asked about or that would not come back, or run where the next core
 //! would not know of it (the reviews of alpha 4).
 
-use zookeepr_testkit::fake_harness::claude_transcript;
 use zookeepr_testkit::wire::RawConn;
 
 use super::*;
@@ -47,38 +46,6 @@ fn a_session_resumed_since_the_question_is_not_ended() {
     assert!(message.starts_with("Test Harness was started again in"), "{message}");
     all_back_once(&inst, &sessions);
     assert!(updaters(&inst).is_empty());
-}
-
-/// Claude Code starts afresh without its transcript: such an agent is not offered to be ended, and is not.
-#[test]
-fn a_session_whose_transcript_is_gone_is_never_ended() {
-    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
-    inst.fake().plan(
-        "[[launch]]\nharness = \"claude\"\nargv = [\"update\"]\nscript = \"up.zkfake\"\n\
-         [default]\nscript = \"agent.zkfake\"\n[claude]\nversion = \"2.1.356\"\n",
-    );
-    inst.fake().script("up.zkfake", "version 2.1.360\n");
-    let agent = "emit 7501 state=idle app=claude-code\nwait ctl\n";
-    inst.fake().script("agent.zkfake", agent);
-    let latest = "https://downloads.claude.ai/claude-code-releases/latest";
-    http_script(&inst, &json!({ "published": { latest: [{"body": "2.1.360\n"}] } }));
-    inst.start_daemon_direct();
-    let dir = inst.path("src/w");
-    inst.add_folder(&dir);
-    let agent = spawn(&inst, "claude");
-    let transcript = claude_transcript(&inst.path("providers/claude"), &dir, &agent.1);
-    wait_for("the transcript", PATIENCE, || transcript.is_file().then_some(()));
-    idle(&inst, std::slice::from_ref(&agent));
-    let returns = || ok(&inst, &["agent", "update"])["harnesses"][0]["running"][0]["returns"].clone();
-    assert_eq!(returns(), true);
-
-    std::fs::remove_file(&transcript).unwrap();
-    assert!(returns().is_null(), "a fresh session would take its place");
-    let mut app = app(&inst, Some("ask"));
-    say(&mut app, "claude", "start", &json!(0));
-    let failed = phase(&mut app, "failed");
-    assert_eq!(failed["error"]["code"], "conflict", "{failed}");
-    assert_eq!((states(&inst), updaters(&inst).len()), (vec![json!("running")], 0));
 }
 
 /// The app quits, or an agent begins to work and the app quits, between the click and the first end: nobody is there who

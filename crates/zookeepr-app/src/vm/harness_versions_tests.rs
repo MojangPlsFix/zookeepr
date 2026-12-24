@@ -374,6 +374,30 @@ fn an_update_with_open_sessions_is_offered_when_each_comes_back() {
     assert_eq!(shown(&open([false, false])).1, [both]);
 }
 
+/// One nobody has written to yet has no session to come back to, and is in nobody's way.
+#[test]
+fn an_unwritten_agent_does_not_keep_an_update_from_being_offered() {
+    let unwritten = json!([{"terminal": "t_1", "title": "api", "returns": true}, {"terminal": "t_2", "title": "notes", "empty": true}]);
+    let (row, notes) = shown(&one(json!({"running": unwritten})));
+    assert_eq!((row.update_to.as_deref(), row.sessions), (Some("2.1.360"), 2));
+    assert!(notes[0].ends_with(" “notes” starts empty."), "{notes:?}");
+}
+
+/// Whatever an agent does that nobody had written to, the core is asked again whether it still starts empty.
+#[test]
+fn the_page_asks_again_when_an_unwritten_agent_moves() {
+    let idle = agent(Some("idle"), 0, 1);
+    for (state, asks) in [("idle", false), ("working", true), ("blocked", true)] {
+        let mut store = one(json!({"running": [{"terminal": "t_00000001", "title": "api", "empty": true}]}));
+        let rows = store.answer.clone().unwrap();
+        store.ask(std::slice::from_ref(&idle));
+        store.answered(Ok(rows));
+        let now = [agent(Some(state), 0, 1)];
+        store.follow(&now);
+        assert_eq!(store.outdated(&now), asks, "{state}");
+    }
+}
+
 #[test]
 fn a_row_follows_the_update_of_its_sessions() {
     let mut store = one(json!({"running": [{"terminal": "t_1", "title": "api", "returns": true}]}));

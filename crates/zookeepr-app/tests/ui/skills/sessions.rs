@@ -29,7 +29,8 @@ fn at(terminal: &str, title: &str, change: Value) -> Value {
     at
 }
 
-/// The page over Claude Code with two idle sessions, Codex with a working one, and omp with one that would not come back.
+/// The page over Claude Code with two idle sessions and a tab nobody has written to, Codex with a working one, and omp with
+/// one that would not come back.
 fn opened(size: (f32, f32)) -> Opened {
     let mut t = open_scene(SCENE, states(), size);
     t.open_page();
@@ -37,7 +38,11 @@ fn opened(size: (f32, f32)) -> Opened {
         row(
             "claude",
             ["2.1.356", "2.1.360"],
-            json!([at("t_1", "fix login", json!({})), at("t_2", "api", json!({}))])
+            json!([
+                at("t_1", "fix login", json!({})),
+                at("t_2", "api", json!({})),
+                at("t_5", "main", json!({"returns": false, "empty": true}))
+            ])
         ),
         row(
             "codex",
@@ -97,7 +102,8 @@ fn ac_panel_57_a_row_says_what_becomes_of_its_open_sessions() {
                 let dump = t.driver.text_dump();
                 for says in [
                     "Update and resume",
-                    "2 open sessions end and come back in their tabs. Unsent text and earlier output are lost.",
+                    "3 open sessions end and come back in their tabs. Unsent text and earlier output are lost. “main” \
+                     starts empty.",
                     "“notes” has no session to come back to. Send it a message or close it, then update.",
                 ] {
                     assert!(dump.has(says), "{says}: {dump:?}");
@@ -136,7 +142,7 @@ fn ac_panel_57_the_update_waits_can_be_cancelled_and_tells_its_end() {
                          else in the tab ends too. Waits while “docs” is busy.";
             assert!(t.driver.text_dump().has(whole));
 
-            tell(&mut t, "claude", json!({"phase": "updating", "sessions": 2}));
+            tell(&mut t, "claude", json!({"phase": "updating", "sessions": 3}));
             let dump = t.driver.text_dump();
             assert!(
                 dump.has("Updating…")
@@ -153,7 +159,7 @@ fn ac_panel_57_the_update_waits_can_be_cancelled_and_tells_its_end() {
             );
             let page = t.page().expect("the page");
             let shown = page.sections()[0].shown("claude").expect("a row");
-            assert_eq!((shown.sessions, shown.progress), (2, None::<Progress>), "another try");
+            assert_eq!((shown.sessions, shown.progress), (3, None::<Progress>), "another try");
         },
     );
 }

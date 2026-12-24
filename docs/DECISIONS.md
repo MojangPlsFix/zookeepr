@@ -1632,13 +1632,30 @@ AC-MODAL-39, AC-STATE-28; E2E-37.
   - (agent, 2026-12-23) Once the updater runs there is no `Cancel`, and the row says that the sessions come back when
     it ends and that the updater is stopped after 10 minutes (reading the version before and after comes on top). npm, pnpm and bun replace a package in place, and Claude Code, Codex, omp and Pi can all be installed so:
     an updater stopped half-way can leave no program to resume with.
-  - (agent, 2026-12-23) Nothing is ended that zookeepr could not bring back: an agent without a known session, or one that
-    does not tell what it does, keeps the update from starting. The row names the tabs that stand in the way, no others, and
+  - (agent, 2026-12-23) Nothing is ended that zookeepr could not bring back: an agent without a known session (but see the
+    next point), or one that does not tell what it does, keeps the update from starting. The row names the tabs that stand in the way, no others, and
     what helps: a message, which gives a new agent its session, or closing the tab. Whether it comes back is the
     resume's own answer (`resume/returns.rs` asks `resume/plan.rs` as if it were lost now, then for its transcript): a Claude
     session without a transcript, a worktree that is gone, a session two shells hold and `[resume] enabled = false` all keep it
     open, and so does a shell that could not start a typed agent again. It is asked when the page reads, and again at the
     moment each one ends, while nothing it reports can change the answer.
+  - (agent, 2026-12-24; proposed to the user) **An agent nobody has written to yet does not stand in the way.** It has no
+    session to come back to, so it ends with the others and a new, empty one of its harness takes its place, in the same tab
+    and folder and with the user's flags; the row names it (`“notes” starts empty.`). Only when zookeepr is sure
+    (`resume/returns.rs`): it started the agent with a session id of its own and that session's file is not there; no turn of
+    the agent ever began (it only rested, or asked something first, as Claude Code does about a new folder); its hook named
+    no other session (`/resume`; the hook of an agent tab is now heard for that alone); and it was started without a prompt
+    and with no flags but those that `agent/harness/claude.rs` lists as opening an empty session. A missing file alone proves
+    nothing: it may have been deleted or be kept elsewhere.
+    - Everything else stands in the way as before, with the same row text: no session id (Codex, until it has told one), an
+      agent that works or asks, and every agent typed into a shell: zookeepr does not record the words it was started with,
+      and a typed one without its session comes back as a shell (user, 2026-12-21). A spawned agent whose file cannot be
+      looked at still comes back with its id, and omp and Pi with theirs, which they open or create.
+    - One that gets its first message between the click and its end is a used one: the update waits for it, also in the moment
+      in which it works and its session is not written yet, and it comes back with that session. Nothing notes that it
+      starts empty: its record keeps the old id, and the file is looked for again when it starts, by whichever core does.
+    - Every fresh start of such a tab, after a loss too, repeats the user's flags. They are taken from the recorded launch;
+      the program and all that zookeepr adds still come from the harness table (D41).
   - (agent, 2026-12-23) All sessions of the harness in that environment end, because agents may share files or a helper
     process (omp does): replacing them under one that runs breaks it. `Update agents` never ends a session.
   - (agent, 2026-12-23) `zookeepr agent update` still refuses while sessions are open and says where to update instead: an

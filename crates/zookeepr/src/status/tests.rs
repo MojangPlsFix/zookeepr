@@ -4,7 +4,7 @@ use zookeepr_proto::msg::AppView;
 
 use super::{
     Event, MSG_MAX, Report, agent_gone, apply, came_back, forget_agent, lost, mark_unread, same_turn, sanitize, shown,
-    view, watched,
+    unwritten, view, watched,
 };
 
 fn report(word: Option<Word>) -> Report<'static> {
@@ -654,4 +654,40 @@ fn only_a_message_leaves_the_turn_as_it_was() {
     assert!(change(|s| s.seen_gen += 1));
     assert!(change(|s| s.last_reason = Some(Reason::Interrupted)));
     assert!(change(|s| s.since_ms += 1));
+    assert!(change(|s| s.asked_first = true));
+}
+
+/// AC-AGENT-54: only an agent that never began a turn was never written to; one that asked something before the first counts.
+#[test]
+fn an_agent_nobody_wrote_to_has_only_rested_or_asked() {
+    use Word::{Blocked, Done, Error, Idle, Working};
+    for (words, want) in [
+        (&[][..], false),
+        (&[Idle], true),
+        (&[Idle, Idle], true),
+        (&[Blocked], false),
+        (&[Blocked, Idle], true),
+        (&[Blocked, Idle, Blocked, Blocked, Idle], true),
+        (&[Idle, Blocked, Idle], true),
+        (&[Working, Idle], false),
+        (&[Idle, Working], false),
+        (&[Idle, Working, Idle], false),
+        (&[Idle, Working, Blocked, Idle], false),
+        (&[Blocked, Idle, Working, Idle], false),
+        (&[Blocked, Working, Blocked, Idle], false),
+        (&[Blocked, Idle, Done, Idle], false),
+        (&[Error, Idle], false),
+    ] {
+        let status = run(words, true);
+        assert_eq!(unwritten(&status), want, "{words:?}");
+        assert!(!view(&status).status.asked_first, "a client was told");
+    }
+    // What it was before its program cleared its record, or its tab was lost, is not known.
+    let mut cleared = run(&[Blocked, Idle], true);
+    feed(&mut cleared, None);
+    feed(&mut cleared, Some(Idle));
+    let mut replaced = run(&[Blocked, Idle], true);
+    lost(&mut replaced, 9);
+    feed(&mut replaced, Some(Idle));
+    assert_eq!([unwritten(&cleared), unwritten(&replaced)], [false, false]);
 }

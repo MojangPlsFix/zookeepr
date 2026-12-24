@@ -105,9 +105,19 @@ pub struct RunningIn {
     /// The daemon can end it and bring its session back: it knows the session and what the agent is doing.
     #[serde(default, skip_serializing_if = "is_false")]
     pub returns: bool,
+    /// Nobody has written to it yet, so it has no session: the daemon can end it and start a new, empty one in its place.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub empty: bool,
     /// The user typed it into a shell, which ends and starts again with it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub in_shell: bool,
+}
+
+impl RunningIn {
+    /// Whether an update may end it, once it rests: it comes back with its session, or had none yet.
+    pub fn comes_back(&self) -> bool {
+        self.returns || self.empty
+    }
 }
 
 /// `agent.session_update` params.
@@ -269,6 +279,21 @@ mod tests {
         let done: UpdateResult =
             serde_json::from_value(json!({"harness": "x", "name": "X", "outcome": "zz_future"})).unwrap();
         assert_eq!((done.outcome, done.error), (UpdateOutcome::Unknown, None));
+    }
+
+    /// A core that does not know of agents without a session yet tells nothing of them: they stay as they are.
+    #[test]
+    fn only_an_agent_told_to_return_or_to_be_empty_may_end() {
+        for (told, may) in [
+            (json!({}), false),
+            (json!({"returns": true}), true),
+            (json!({"empty": true}), true),
+        ] {
+            let mut at = json!({"terminal": "t_00000001", "title": "api"});
+            at.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
+            let at: RunningIn = serde_json::from_value(at).unwrap();
+            assert_eq!(at.comes_back(), may, "{told}");
+        }
     }
 
     #[test]

@@ -96,6 +96,11 @@ fn report_root(status: &mut AgentStatus, report: &Report<'_>, reports_done: bool
     }
     let before = status.word;
     let in_turn = matches!(before, Some(Word::Working | Word::Blocked));
+    status.asked_first = match report.word {
+        Some(Word::Blocked) => no_turn_yet(status),
+        Some(Word::Idle) => status.asked_first,
+        _ => false,
+    };
     match report.word {
         None => status.last_reason = Some(Reason::Cleared),
         Some(Word::Done) if before != Some(Word::Done) => complete(status, Completion::Done, Reason::Done),
@@ -118,6 +123,17 @@ fn report_root(status: &mut AgentStatus, report: &Report<'_>, reports_done: bool
         status.since_ms = now_ms;
     }
     true
+}
+
+/// Whether no turn has begun since the first report: whatever ends one leaves a reason, and so does a question.
+fn no_turn_yet(status: &AgentStatus) -> bool {
+    status.asked_first || (status.last_reason.is_none() && status.word != Some(Word::Working))
+}
+
+/// Whether the agent rests and no turn of it ever began, going by its reports: nobody has written to it yet. It may have
+/// asked something first (whether to trust its folder, to log in).
+pub fn unwritten(status: &AgentStatus) -> bool {
+    status.word == Some(Word::Idle) && no_turn_yet(status)
 }
 
 fn complete(status: &mut AgentStatus, completion: Completion, reason: Reason) {
@@ -201,6 +217,7 @@ fn clear(status: &mut AgentStatus, now_ms: u64) {
     status.kind = None;
     status.app = None;
     status.msg = None;
+    status.asked_first = false;
     status.last_reason = Some(Reason::Cleared);
     status.seq += 1;
     status.since_ms = now_ms;
@@ -232,10 +249,11 @@ pub fn same_turn(before: &AgentStatus, after: &AgentStatus) -> bool {
         seen_gen,
         last_reason,
         since_ms,
+        asked_first,
     } = before;
     (word, kind, app, harness) == (&after.word, &after.kind, &after.app, &after.harness)
         && (completion_gen, completion, seen_gen) == (&after.completion_gen, &after.completion, &after.seen_gen)
-        && (last_reason, since_ms) == (&after.last_reason, &after.since_ms)
+        && (last_reason, since_ms, asked_first) == (&after.last_reason, &after.since_ms, &after.asked_first)
 }
 
 /// The display state (D39); `None` shows no badge.
@@ -258,6 +276,7 @@ pub fn view(status: &AgentStatus) -> StatusView {
     StatusView {
         status: AgentStatus {
             harness: harness.map(|h| h.key().to_owned()),
+            asked_first: false,
             ..status.clone()
         },
         state: shown(status),

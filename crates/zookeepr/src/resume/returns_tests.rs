@@ -2,8 +2,11 @@ use std::collections::HashSet;
 
 use serde_json::json;
 
+use zookeepr_proto::model::{AgentStatus, EnvPath, Reason, Word};
+
 use super::*;
-use crate::resume::plan::Reported;
+use crate::agent::launch::Kind;
+use crate::resume::plan::{Reported, agent_start};
 use crate::resume::program::Identity;
 
 const H: Harness = Harness::Claude;
@@ -79,7 +82,85 @@ fn back(rec: &TerminalRec, world: &Fake, on_disk: Option<bool>) -> bool {
         &|_, _, _| on_disk,
         &|_| true,
     );
-    back == [(rec.id.clone(), H)]
+    back == [(rec.id.clone(), H, Back::Session)]
+}
+
+/// The agent of a tab zookeepr started with a flag of the user's, idle since: nobody has written to it.
+fn unwritten() -> TerminalRec {
+    let mut rec = agent("claude", U);
+    rec.argv = ["/bin/claude", "--session-id", U, "--model", "opus"]
+        .map(str::to_owned)
+        .to_vec();
+    rec.status = serde_json::from_value(json!({"word": "idle", "app": "claude-code", "seq": 1})).unwrap();
+    rec
+}
+
+/// AC-AGENT-54: a tab nobody has written to is known by its record, not by the missing file alone.
+#[test]
+fn only_an_agent_nobody_can_have_written_to_starts_empty() {
+    let of = |rec: &TerminalRec, world: &Fake, on_disk| {
+        let back = returning(
+            std::slice::from_ref(rec),
+            Gate::Resume,
+            world,
+            &|_, _, _| on_disk,
+            &|_| true,
+        );
+        back.first().map(|(.., back)| *back)
+    };
+    let gone = Some(false);
+    assert_eq!(of(&unwritten(), &world(), gone), Some(Back::Empty));
+    assert_eq!(of(&unwritten(), &world(), Some(true)), Some(Back::Session), "it was");
+    let unreadable = of(&unwritten(), &world(), None);
+    assert_eq!(
+        unreadable,
+        Some(Back::Session),
+        "zookeepr cannot tell: with its id, as ever"
+    );
+    type Change = fn(&mut TerminalRec);
+    let changes: [(&str, Change); 8] = [
+        ("it works", |rec| rec.status.word = Some(Word::Working)),
+        ("it asks", |rec| rec.status.word = Some(Word::Blocked)),
+        ("it worked", |rec| rec.status.last_reason = Some(Reason::Interrupted)),
+        ("it tells nothing", |rec| rec.status = AgentStatus::default()),
+        ("no session known", |rec| {
+            rec.kind = agent("claude", "").kind;
+        }),
+        ("a prompt", |rec| {
+            rec.argv.extend(["--".to_owned(), "fix it".to_owned()]);
+        }),
+        ("another session", |rec| {
+            rec.typed_agent = shell(1, "claude", None).typed_agent;
+        }),
+        ("another folder", |rec| rec.start_cwd = EnvPath("/w/gone".to_owned())),
+    ];
+    for (case, change) in changes {
+        let mut rec = unwritten();
+        change(&mut rec);
+        assert_eq!(of(&rec, &world(), gone), None, "{case}");
+    }
+    let mut typed = shell(1, "claude", Some("/s/gone.jsonl"));
+    typed.status = unwritten().status;
+    assert_eq!(of(&typed, &world(), gone), None, "typed: with which flags is not known");
+}
+
+/// The core that ends such a tab may be killed at any point: whichever starts it reads the same record and looks for its
+/// session again, so a first message that came in the last moment is not lost.
+#[test]
+fn an_ended_unwritten_agent_starts_as_its_session_file_says_then() {
+    let mut rec = unwritten();
+    rec.state = TermState::Lost;
+    let Decision::Respawn(Respawn::Agent { session, cwd, .. }) = decide(&rec, &world()) else {
+        panic!("it is lost");
+    };
+    assert_eq!((session.as_deref(), cwd.as_str()), (Some(U), "/w"));
+    let start = |on_disk| agent_start(session.as_deref(), on_disk);
+    assert_eq!(start(Some(false)), Kind::New { prompt: None });
+    assert_eq!(start(Some(true)), Kind::Resume(U));
+    assert_eq!(
+        launch::empty_start(H, &rec.argv, U),
+        Some(&["--model".to_owned(), "opus".to_owned()][..])
+    );
 }
 
 #[test]
@@ -148,7 +229,7 @@ fn a_session_two_shells_hold_returns_once_and_none_without_the_resume() {
     other.id = TerminalId::from_u32(3);
     let running = [shell(1, "claude", None), shell(2, "claude", None), other];
     let returning = |gate| returning(&running, gate, &world(), &|_, _, _| Some(true), &|_| true);
-    let ids: Vec<TerminalId> = returning(Gate::Resume).into_iter().map(|(id, _)| id).collect();
+    let ids: Vec<TerminalId> = returning(Gate::Resume).into_iter().map(|(id, ..)| id).collect();
     assert_eq!(ids, [TerminalId::from_u32(1), TerminalId::from_u32(3)]);
     assert!(returning(Gate::Disabled).is_empty() && returning(Gate::SafeMode).is_empty());
 }
@@ -169,5 +250,5 @@ fn an_agent_whose_shell_cannot_start_it_does_not_return() {
     let mut other = running;
     other[1].id = TerminalId::from_u32(2);
     let back = returning(&other, Gate::Resume, &world(), &|_, _, _| Some(true), &direct);
-    assert_eq!(back, [(TerminalId::from_u32(2), H)]);
+    assert_eq!(back, [(TerminalId::from_u32(2), H, Back::Session)]);
 }

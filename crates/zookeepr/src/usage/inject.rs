@@ -68,13 +68,21 @@ fn word(path: &str, windows: bool) -> String {
     out
 }
 
+/// What an injected command holds after the program.
+const REPORTER: &str = " usage report-claude";
+
+/// Whether `text` is a value [`settings`] made, by whichever build.
+pub fn ours(text: &str) -> bool {
+    matches!(line(Some(text)), Line::Command(command) if command.contains(REPORTER))
+}
+
 /// The `--settings` value of a launch: `{"statusLine":{"type":"command","command":"<exe> usage report-claude
 /// [--chain <b64>]"}}`; `None` when injection is off or the repo or the user already owns the statusline.
 pub fn settings(inputs: &Inputs<'_>) -> Option<String> {
     if !inputs.enabled || line(inputs.project) != Line::Absent || line(inputs.local) != Line::Absent {
         return None;
     }
-    let mut command = format!("{} usage report-claude", word(inputs.exe, inputs.windows));
+    let mut command = format!("{}{REPORTER}", word(inputs.exe, inputs.windows));
     match line(inputs.user) {
         Line::Absent => {}
         Line::Command(chained) => {
