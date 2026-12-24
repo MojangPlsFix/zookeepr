@@ -125,7 +125,7 @@ impl TerminalView {
             (Ok(sel), Ok(sb)) => (sel, sb),
             (Err(e), _) | (_, Err(e)) => return report(Err(e)),
         };
-        self.painter.set_selection(
+        let reselected = self.painter.set_selection(
             selection
                 .map(|sel| terminal_input::selection_spans(&sel, scrollbar.offset, self.grid))
                 .unwrap_or_default(),
@@ -148,7 +148,7 @@ impl TerminalView {
             }),
         };
         self.painter.paint_grid(bounds, &frame, &c.grid, view, window, cx);
-        self.paint_link(&c, frame.colors.foreground, frame.held, window, cx);
+        self.paint_link(&c, frame.colors.foreground, frame.held && !reselected, window, cx);
         if let (Some(text), Some((x, y))) = (self.marked.as_deref(), frame.cursor.position) {
             let at = self.origin + point(c.grid.cell.width * f32::from(x), c.grid.cell.height * f32::from(y));
             let (fg, bg) = (hsla(frame.colors.foreground), hsla(frame.colors.background));

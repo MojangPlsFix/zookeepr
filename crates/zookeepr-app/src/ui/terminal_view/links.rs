@@ -125,7 +125,7 @@ impl TerminalView {
         let Some(line) = self.term.line_around(cell, links::rows(self.grid.0))? else {
             return Ok(None);
         };
-        let line = links::as_painted(line, frame, offset);
+        let line = links::as_painted(line, frame, self.painter.over(), offset);
         let on = &line.cells[line.at];
         // An address longer than any that opens is a link all the same: its text is not taken instead.
         let link = match self.term.hyperlink((on.x, on.y), usize::MAX)? {
@@ -139,8 +139,24 @@ impl TerminalView {
                 links::from_osc8(&line, url, same)
             }
         };
-        let covered = if self.find.is_some() { self.find_covers } else { 0 };
-        Ok(link.map(|link| link.seen(offset, self.grid.1, covered)))
+        Ok(link.map(|link| link.seen(offset, self.grid.1, self.covered_rows())))
+    }
+
+    /// The first rows of the viewport that something may cover part of: what the root floats over the view and a text
+    /// being composed all of them, the find line its own.
+    fn covered_rows(&self) -> u64 {
+        if self.floated || self.marked.is_some() {
+            u64::MAX
+        } else if self.find.is_some() {
+            self.find_covers
+        } else {
+            0
+        }
+    }
+
+    /// Whether the host paints anything over this view in the frame it is drawing.
+    pub fn set_floated(&mut self, floated: bool) {
+        self.floated = floated;
     }
 
     /// A press with Ctrl on a link, whatever program runs; false when it is not one. The click opens it on release, if
@@ -198,7 +214,8 @@ impl TerminalView {
     }
 
     /// Finds the link under the pointer in the frame just painted and underlines it. One that must tell its address is
-    /// underlined with its tooltip, in the next frame. `held`: the frame is the last one again, and so is its link.
+    /// underlined with its tooltip, in the next frame. `held`: the frame is the last one again with the same fills, and so is
+    /// its link; what else covers it may have changed.
     pub(super) fn paint_link(
         &mut self,
         c: &Cells,
@@ -211,7 +228,7 @@ impl TerminalView {
             return;
         };
         let link = if held {
-            self.link_on(at).cloned()
+            self.link_on(at).cloned().map(|l| l.under(self.covered_rows()))
         } else {
             self.find_link(at)
         };

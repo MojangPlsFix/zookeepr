@@ -239,7 +239,7 @@ impl Mirrors {
         self.0.get(id).map(|m| m.view.clone().into_any_element())
     }
 
-    /// The view of tab `id`, for tests.
+    /// The view of tab `id`.
     pub fn view(&self, id: &str) -> Option<Entity<TerminalView>> {
         self.0.get(id).map(|m| m.view.clone())
     }

@@ -587,6 +587,7 @@ impl RootView {
             .flex_col()
             .child(s.tabs.clone())
             .child(term);
+        let closing_over = closing.is_some();
         row = row.child(work).children(closing);
         if self.panel_shown() {
             row = row.child(panel::resize_handle(
@@ -598,7 +599,19 @@ impl RootView {
             row = row.child(usage.clone());
         }
         row = row.children(self.update_card().cloned());
-        row = row.children(Leaving::drawn(&mut self.leaving, cx));
+        // Everything that can be over the terminal while the pointer still reaches it: a link there tells its address. What
+        // follows covers the window and takes the pointer.
+        let leaving = Leaving::drawn(&mut self.leaving, cx);
+        let floated = frozen
+            || closing_over
+            || !leaving.is_empty()
+            || self.zoom_pill.is_some()
+            || self.usage_popover().is_some()
+            || self.update_card().is_some();
+        if let Some(view) = s.active.as_deref().and_then(|id| s.mirrors.view(id)) {
+            view.update(cx, |view, _| view.set_floated(floated));
+        }
+        row = row.children(leaving);
         if let Some(skills) = &self.skills {
             row = row.child(skills.clone());
         }

@@ -132,6 +132,8 @@ pub struct TerminalView {
     /// A press with Ctrl on a link: the link as the screen showed it, or `None` when the click opens nothing (the screen
     /// did not show it yet, or a double click goes on).
     link_press: Option<Option<Placed>>,
+    /// The host paints something over this view ([`TerminalView::set_floated`]).
+    floated: bool,
     /// The open find line, and how many of the top rows it covers.
     find: Option<find::FindLine>,
     find_covers: u64,
@@ -297,6 +299,7 @@ impl TerminalView {
             zoom_wheel: WheelZoom::default(),
             pointer: None,
             link_press: None,
+            floated: false,
             find: None,
             find_covers: 0,
             find_escape: false,
