@@ -160,7 +160,7 @@ fn a_flood_of_a_server_leaves_the_window_its_turns() {
     app.new_tab_and_run("echo ready", "ready");
     let tab = shown(&mut app).1.expect("a tab");
     let core = |n: usize| {
-        let body = json!({"ev": "core", "seq": 1, "safe_mode": n % 2 == 0, "persistence": "durable"});
+        let body = json!({"ev": "core", "seq": 1, "safe_mode": n.is_multiple_of(2), "persistence": "durable"});
         Item::Msg(DaemonMsg::Event(serde_json::from_value(body).expect("an event")))
     };
     let turns = |app: &mut App| {
