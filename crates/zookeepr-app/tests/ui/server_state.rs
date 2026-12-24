@@ -43,94 +43,126 @@ fn unreachable() -> End {
 }
 
 /// AC-SSH-48: every reason shows its text and its button over the terminal, once, and the rail tells what the app does.
+/// One test per state, each within `limits.max_test_ms`.
+fn state_is_told(case_name: &str, name: &str, end: End, says: &str, button: &str, state: EnvState) {
+    case(case_name, None, "s-server-state", "interact", || {
+        let mut app = App::start(SERVER);
+        app.d.click("rail.env:ssh:build");
+        assert_eq!(
+            (app.banner(), app.state()),
+            (None, EnvState::Starting),
+            "the panel tells the first attempt"
+        );
+        app.deliver(1, Item::Installing(40));
+        app.picture("installing");
+        app.fail(1, end);
+        let (_, text, actions) = app.banner().expect("a banner");
+        assert!(text.contains(says), "{text}");
+        assert_eq!(
+            (actions.first().map(String::as_str), app.state()),
+            (Some(button), state)
+        );
+        app.picture(name);
+        // The button is there once.
+        assert!(!app.d.capture().has_id("panel.notice.action:stopped"));
+        if button == "Show details" {
+            app.d.click("term.banner.action:Show details");
+            assert!(app.read(|root, _| root.ask_view().is_some()));
+            app.picture("changed-details");
+        } else if button != "Remove server" {
+            app.d.click(&format!("term.banner.action:{button}"));
+            assert_eq!(app.attempts.borrow().len(), 1, "a click may ask");
+        } else {
+            app.d.click("term.banner.action:Remove server");
+            assert!(app.d.capture().has_id("dialog.btn:action"));
+        }
+    });
+}
+
 #[test]
-fn every_state_of_a_server_is_told() {
-    case(
-        "every_state_of_a_server_is_told",
-        None,
-        "s-server-state",
-        "interact",
-        || {
-            for (name, end, says, button, state) in [
-                (
-                    "sign-in",
-                    End::SignIn,
-                    "Build box needs you to sign in.",
-                    "Connect",
-                    EnvState::Stopped,
-                ),
-                (
-                    "unknown",
-                    End::UnknownHost,
-                    "does not know Build box yet",
-                    "Connect",
-                    EnvState::Stopped,
-                ),
-                (
-                    "away",
-                    unreachable(),
-                    "Build box does not answer.",
-                    "Try now",
-                    EnvState::Away,
-                ),
-                (
-                    "lost",
-                    End::Lost,
-                    "The connection to Build box is lost.",
-                    "Try now",
-                    EnvState::Away,
-                ),
-                (
-                    "unsupported",
-                    End::Unsupported("Linux riscv64".into()),
-                    "Linux riscv64",
-                    "Remove server",
-                    EnvState::Stopped,
-                ),
-                (
-                    "changed",
-                    End::ChangedHost(ChangedHost {
-                        fingerprint: Some("SHA256:abc".into()),
-                        forget: Some("ssh-keygen -R build".into()),
-                    }),
-                    "The identity of Build box has changed",
-                    "Show details",
-                    EnvState::Stopped,
-                ),
-                ("newer", End::NewerCore, "Build box", "Try again", EnvState::Stopped),
-            ] {
-                let mut app = App::start(SERVER);
-                app.d.click("rail.env:ssh:build");
-                assert_eq!(
-                    (app.banner(), app.state()),
-                    (None, EnvState::Starting),
-                    "the panel tells the first attempt"
-                );
-                app.deliver(1, Item::Installing(40));
-                app.picture("installing");
-                app.fail(1, end);
-                let (_, text, actions) = app.banner().expect("a banner");
-                assert!(text.contains(says), "{text}");
-                assert_eq!(
-                    (actions.first().map(String::as_str), app.state()),
-                    (Some(button), state)
-                );
-                app.picture(name);
-                // The button is there once.
-                assert!(!app.d.capture().has_id("panel.notice.action:stopped"));
-                if button == "Show details" {
-                    app.d.click("term.banner.action:Show details");
-                    assert!(app.read(|root, _| root.ask_view().is_some()));
-                    app.picture("changed-details");
-                } else if button != "Remove server" {
-                    app.d.click(&format!("term.banner.action:{button}"));
-                    assert_eq!(app.attempts.borrow().len(), 1, "a click may ask");
-                } else {
-                    app.d.click("term.banner.action:Remove server");
-                    assert!(app.d.capture().has_id("dialog.btn:action"));
-                }
-            }
-        },
+fn a_server_tells_sign_in_needed() {
+    state_is_told(
+        "a_server_tells_sign_in_needed",
+        "sign-in",
+        End::SignIn,
+        "Build box needs you to sign in.",
+        "Connect",
+        EnvState::Stopped,
+    );
+}
+
+#[test]
+fn a_server_tells_an_unknown_host() {
+    state_is_told(
+        "a_server_tells_an_unknown_host",
+        "unknown",
+        End::UnknownHost,
+        "does not know Build box yet",
+        "Connect",
+        EnvState::Stopped,
+    );
+}
+
+#[test]
+fn a_server_tells_a_server_that_does_not_answer() {
+    state_is_told(
+        "a_server_tells_a_server_that_does_not_answer",
+        "away",
+        unreachable(),
+        "Build box does not answer.",
+        "Try now",
+        EnvState::Away,
+    );
+}
+
+#[test]
+fn a_server_tells_a_lost_connection() {
+    state_is_told(
+        "a_server_tells_a_lost_connection",
+        "lost",
+        End::Lost,
+        "The connection to Build box is lost.",
+        "Try now",
+        EnvState::Away,
+    );
+}
+
+#[test]
+fn a_server_tells_another_processor() {
+    state_is_told(
+        "a_server_tells_another_processor",
+        "unsupported",
+        End::Unsupported("Linux riscv64".into()),
+        "Linux riscv64",
+        "Remove server",
+        EnvState::Stopped,
+    );
+}
+
+#[test]
+fn a_server_tells_a_changed_identity() {
+    state_is_told(
+        "a_server_tells_a_changed_identity",
+        "changed",
+        End::ChangedHost(ChangedHost {
+            fingerprint: Some("SHA256:abc".into()),
+            forget: Some("ssh-keygen -R build".into()),
+        }),
+        "The identity of Build box has changed",
+        "Show details",
+        EnvState::Stopped,
+    );
+}
+
+#[test]
+fn a_server_tells_a_newer_zookeepr_there() {
+    state_is_told(
+        "a_server_tells_a_newer_zookeepr_there",
+        "newer",
+        End::NewerCore,
+        "Build box",
+        "Try again",
+        EnvState::Stopped,
     );
 }
 

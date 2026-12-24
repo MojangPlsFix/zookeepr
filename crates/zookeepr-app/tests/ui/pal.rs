@@ -431,77 +431,81 @@ fn ac_pal_05_selected_row() {
     );
 }
 
+/// One test per scenario (`limits.max_test_ms`): `chords` are the palette's actions and their shortcuts.
+fn chords_are_plain_text(name: &str, scenario: &str, chords: &[(&str, &str)]) {
+    case(name, Some("AC-PAL-06"), scenario, "probe", || {
+        let mut driver = Scenario::new(scenario).open();
+        let p = palette(&mut driver).expect("palette open");
+        let selected = p.selected().map(|i| i.id.to_string());
+        let shot = driver.capture();
+        let dump = driver.text_dump();
+        let (size, weight) = role("keyboard_hint");
+        for &(key, chord) in chords {
+            let item = p.items().iter().find(|i| i.id == key).expect("action row");
+            assert_eq!(item.chord.map(|c| c.to_string()).as_deref(), Some(chord), "{key}");
+            let run = dump
+                .text_runs()
+                .find(|r| r.line.trim() == chord)
+                .unwrap_or_else(|| panic!("{chord} not painted: {:?}", dump.strings()));
+            assert_eq!((run.size, run.weight()), (size, weight), "{chord}: keyboard_hint");
+            if !shot.backend.has_pixels() {
+                continue;
+            }
+            let spec = Spec::get();
+            let b = shot.bounds_of(&format!("palette.row.chord:{key}"));
+            let r = shot.bounds_of(&format!("palette.row:{key}"));
+            let row_bg = if selected.as_deref() == Some(key) {
+                spec.color("fill_selected")
+            } else {
+                spec.color("bg")
+            };
+            assert!(has_ink(&shot, b, spec.color("muted")), "{chord}: muted");
+            // The ring around the chord inside its row: only the row's own background.
+            let ring = Rect {
+                x: b.x - 4.0,
+                y: r.y + 1.0,
+                w: b.w + 8.0,
+                h: r.h - 2.0,
+            };
+            let (x0, y0, x1, y1) = shot.device_rect(ring);
+            let (ix0, iy0, ix1, iy1) = shot.device_rect(b);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if (ix0..ix1).contains(&x) && (iy0..iy1).contains(&y) {
+                        continue;
+                    }
+                    assert_eq!(
+                        shot.pixel(x, y),
+                        row_bg,
+                        "{chord}: no keycap edge or fill at ({x}, {y})"
+                    );
+                }
+            }
+        }
+    });
+}
+
 /// AC-PAL-06: action rows show their chord right-aligned as `type.roles.keyboard_hint` plain text; no
 /// `line`/`line_strong` pixel or fill surrounds it.
 #[test]
 fn ac_pal_06_chords_are_plain_text() {
-    case(
+    chords_are_plain_text(
         "ac_pal_06_chords_are_plain_text",
-        Some("AC-PAL-06"),
-        "s-palette-empty, f3-palette",
-        "probe",
-        || {
-            for (scenario, chords) in [
-                (
-                    "f3-palette",
-                    &[
-                        ("worktree.create", "Ctrl+Shift+N"),
-                        ("worktree.next", "Ctrl+Shift+]"),
-                        ("worktree.prev", "Ctrl+Shift+["),
-                    ][..],
-                ),
-                ("s-palette-empty", &[("tab.new", "Ctrl+Shift+T")][..]),
-            ] {
-                let mut driver = Scenario::new(scenario).open();
-                let p = palette(&mut driver).expect("palette open");
-                let selected = p.selected().map(|i| i.id.to_string());
-                let shot = driver.capture();
-                let dump = driver.text_dump();
-                let (size, weight) = role("keyboard_hint");
-                for (key, chord) in chords {
-                    let item = p.items().iter().find(|i| i.id == *key).expect("action row");
-                    assert_eq!(item.chord.map(|c| c.to_string()).as_deref(), Some(*chord), "{key}");
-                    let run = dump
-                        .text_runs()
-                        .find(|r| r.line.trim() == *chord)
-                        .unwrap_or_else(|| panic!("{chord} not painted: {:?}", dump.strings()));
-                    assert_eq!((run.size, run.weight()), (size, weight), "{chord}: keyboard_hint");
-                    if !shot.backend.has_pixels() {
-                        continue;
-                    }
-                    let spec = Spec::get();
-                    let b = shot.bounds_of(&format!("palette.row.chord:{key}"));
-                    let r = shot.bounds_of(&format!("palette.row:{key}"));
-                    let row_bg = if selected.as_deref() == Some(*key) {
-                        spec.color("fill_selected")
-                    } else {
-                        spec.color("bg")
-                    };
-                    assert!(has_ink(&shot, b, spec.color("muted")), "{chord}: muted");
-                    // The ring around the chord inside its row: only the row's own background.
-                    let ring = Rect {
-                        x: b.x - 4.0,
-                        y: r.y + 1.0,
-                        w: b.w + 8.0,
-                        h: r.h - 2.0,
-                    };
-                    let (x0, y0, x1, y1) = shot.device_rect(ring);
-                    let (ix0, iy0, ix1, iy1) = shot.device_rect(b);
-                    for y in y0..y1 {
-                        for x in x0..x1 {
-                            if (ix0..ix1).contains(&x) && (iy0..iy1).contains(&y) {
-                                continue;
-                            }
-                            assert_eq!(
-                                shot.pixel(x, y),
-                                row_bg,
-                                "{chord}: no keycap edge or fill at ({x}, {y})"
-                            );
-                        }
-                    }
-                }
-            }
-        },
+        "f3-palette",
+        &[
+            ("worktree.create", "Ctrl+Shift+N"),
+            ("worktree.next", "Ctrl+Shift+]"),
+            ("worktree.prev", "Ctrl+Shift+["),
+        ],
+    );
+}
+
+#[test]
+fn ac_pal_06_the_empty_palettes_chord_is_plain_text() {
+    chords_are_plain_text(
+        "ac_pal_06_the_empty_palettes_chord_is_plain_text",
+        "s-palette-empty",
+        &[("tab.new", "Ctrl+Shift+T")],
     );
 }
 
