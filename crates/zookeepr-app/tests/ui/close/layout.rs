@@ -134,7 +134,7 @@ fn ac_modal_30_quit_and_stop_all_terminals() {
             // each answered.
             t.driver.keys("ctrl-shift-p");
             t.driver.type_text("Quit and stop");
-            t.driver.keys("enter tab enter");
+            t.driver.keys("enter tab tab enter");
             assert_eq!(
                 t.requests(),
                 [

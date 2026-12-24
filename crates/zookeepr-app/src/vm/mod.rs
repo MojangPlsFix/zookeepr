@@ -39,6 +39,7 @@ pub mod panel;
 pub mod paste;
 pub mod press;
 pub mod projects;
+pub mod quit_stop;
 pub mod rail;
 pub mod remove;
 pub mod resume;

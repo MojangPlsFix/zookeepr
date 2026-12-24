@@ -84,7 +84,7 @@ impl Lifecycle {
             Event::Tray(command) => match on_tray(command, self.window) {
                 TrayStep::ShowWindow => self.show(),
                 TrayStep::Exit => vec![Effect::Exit],
-                TrayStep::Confirm { show_window, .. } => {
+                TrayStep::Confirm { show_window } => {
                     let mut effects = if show_window { self.show() } else { Vec::new() };
                     effects.push(Effect::ConfirmQuitStop);
                     effects

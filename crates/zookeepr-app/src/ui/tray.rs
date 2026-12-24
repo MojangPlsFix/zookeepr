@@ -22,7 +22,7 @@ use crate::tray_sys::{Icon, TrayEvent};
 use crate::ui::config_watch;
 use crate::ui::root::{Errand, RootEvent, RootView};
 use crate::ui::window::AppConfig;
-use crate::vm::close::TrayHost;
+use crate::vm::close::{TrayCommand, TrayHost};
 use crate::vm::config::Trigger;
 use crate::vm::rail::NATIVE_ID;
 use crate::vm::tray::menu::Action;
@@ -286,6 +286,11 @@ impl TrayApp {
     }
 
     pub fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
+        // Nothing runs, so there is nothing to ask and no window to open for it (AC-MODAL-40).
+        if event == Event::Tray(TrayCommand::QuitAndStop) && self.root.read(cx).stops_nothing(cx) {
+            self.root.update(cx, |root, cx| root.quit_and_stop(cx));
+            return;
+        }
         let effects = self.lifecycle.on(event);
         self.perform(&effects, cx);
     }

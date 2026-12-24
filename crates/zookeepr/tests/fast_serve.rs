@@ -237,7 +237,7 @@ fn management_envelope_after_refused() {
         ok(&c.call(4, "core.stop", json!({}))),
         &json!({"stopped":true,"terminals":0})
     );
-    assert_eq!(server.wait_stop(), StopKind::Stop);
+    assert_eq!(server.wait_stop(), StopKind::Stop { resume: false });
     server.shutdown();
     assert!(c.recv().is_none(), "drained client gets EOF");
     assert!(

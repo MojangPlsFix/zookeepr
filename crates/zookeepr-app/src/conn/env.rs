@@ -694,9 +694,10 @@ impl EnvConn {
         self.live_request(USAGE_REFRESH, json!({}), Pending::UsageRefresh)
     }
 
-    /// `core.stop {}`: the core stops every terminal and exits; the answer comes as [`Update::Stopped`].
+    /// `core.stop {resume}`: the core stops every terminal, to come back at the next start
+    /// ([`EnvConn::resumes_stopped`]), and exits; the answer comes as [`Update::Stopped`].
     pub fn stop_core(&mut self) -> bool {
-        self.request(CORE_STOP, json!({}), Pending::Stop)
+        self.request(CORE_STOP, json!({ "resume": true }), Pending::Stop)
     }
 
     /// `app.view`, when it differs from the last one on this connection.

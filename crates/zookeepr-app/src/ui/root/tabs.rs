@@ -4,14 +4,14 @@
 use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
-use super::RootView;
 use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
+use super::{RootEvent, RootView};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, Subject, TabClose, TabFacts, close_refused, tab_close,
 };
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
@@ -335,16 +335,9 @@ impl RootView {
                     }
                 }
             }
-            Action::QuitAndStop => {
-                let envs = s.rail.read(cx).model().envs.clone();
-                let quit = QuitStop::start(&envs, |target| {
-                    let conn = s.envs.iter_mut().find(|e| e.spec.id == target);
-                    conn.is_some_and(|conn| conn.stop_core())
-                });
-                let progress = quit.progress();
-                s.quit = Some(quit);
-                self.settle_quit(progress, cx);
-            }
+            Action::QuitAndStop => self.quit_and_stop(cx),
+            // As the tray's Quit.
+            Action::Quit => cx.emit(RootEvent::Quit),
             Action::Paste { terminal, text } => {
                 if let Some(view) = s.mirrors.view(&terminal) {
                     view.update(cx, |v, cx| v.paste_confirmed(text, cx));

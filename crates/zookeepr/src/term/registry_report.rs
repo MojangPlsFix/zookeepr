@@ -296,12 +296,12 @@ impl Sink for Report {
         self.status(terminal, Event::Exited);
         // What the record holds now: this end, or the user stop that kept its own.
         let stored = self.records.terminals().into_iter().find(|rec| rec.id == *terminal);
-        // An ended or stopped terminal resumes nothing: its OSC 7577 records go. A lost one keeps them, and a newer
-        // start that took the record already has its own.
+        // An ended, stopped or removed terminal resumes nothing: its OSC 7577 records go. A lost one keeps them, also
+        // once the stopping daemon has given its records back, and a newer start that took the record already has its own.
         if let Some(program) = &self.program
-            && stored
-                .as_ref()
-                .is_none_or(|rec| matches!(rec.state, TermState::Exited { .. } | TermState::Stopped { .. }))
+            && stored.as_ref().map_or(!program.held(), |rec| {
+                matches!(rec.state, TermState::Exited { .. } | TermState::Stopped { .. })
+            })
         {
             program.forget();
         }

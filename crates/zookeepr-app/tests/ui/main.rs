@@ -38,6 +38,7 @@ mod panel_header;
 mod perf;
 mod press;
 mod projects;
+mod quit_stop;
 mod rail;
 mod redraws;
 mod resume;

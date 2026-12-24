@@ -1,4 +1,4 @@
-//! The Unix duplicate guard's process identity (PLAN §Core daemon, Risk 6c): a pid plus its start time, so a
+//! The duplicate guard's process identity on Linux (PLAN §Core daemon, Risk 6c): a pid plus its start time, so a
 //! reused pid is never mistaken for the old terminal's program. Reading it is `crate::pty::sys_pid_start`.
 
 /// The start time (clock ticks after boot, field 22) in a Linux `/proc/<pid>/stat` line of a process that still

@@ -299,8 +299,8 @@ impl Method {
 /// Why the daemon ends (PLAN §Autostart 5); see `core::lifecycle` for what each does to the records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopKind {
-    /// `core.stop`: terminals become `Stopped{user}`.
-    Stop,
+    /// `core.stop`: every program ends; terminals become `Stopped{user}`, or `Lost` to `resume` with the next daemon.
+    Stop { resume: bool },
     /// `core.restart` (also an accepted `if_idle`): terminals become `Lost` and are resumed by the next daemon.
     Restart,
     /// SIGTERM: a planned resumable shutdown, like a restart; not `core.stop`.
@@ -675,13 +675,14 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(p) => Action::Release(req.id, p.point),
             Err(err) => send(req.id, Err(err)),
         },
-        Method::CoreStop => match req.params::<CoreStopParams>().and_then(|_| {
-            to_value(&CoreStopResult {
+        Method::CoreStop => match req.params::<CoreStopParams>().and_then(|params| {
+            let stopped = to_value(&CoreStopResult {
                 stopped: true,
                 terminals: live.live_terminals,
-            })
+            })?;
+            Ok((stopped, params.resume))
         }) {
-            Ok(ok) => stop(req.id, ok, StopKind::Stop),
+            Ok((ok, resume)) => stop(req.id, ok, StopKind::Stop { resume }),
             Err(err) => send(req.id, Err(err)),
         },
         Method::CoreRestart => match req

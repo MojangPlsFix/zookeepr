@@ -137,6 +137,7 @@ impl RootView {
     pub(super) fn refresh_lists(&mut self, cx: &mut Context<Self>) {
         let all = self.sessions_now(cx);
         self.refresh_tray(&all, cx);
+        self.follow_quit_stop(cx);
         let selected = self
             .session
             .as_ref()

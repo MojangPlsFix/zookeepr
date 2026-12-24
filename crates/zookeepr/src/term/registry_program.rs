@@ -418,6 +418,17 @@ impl Watch {
         }
     }
 
+    /// The daemon stops and the terminal comes back with the next one: its records stay as they are.
+    pub(super) fn hold(&self) {
+        let _programs = lock(&self.programs);
+        self.frozen.store(true, Ordering::Release);
+    }
+
+    /// Whether its records stay as they are.
+    pub(super) fn held(&self) -> bool {
+        self.frozen.load(Ordering::Acquire)
+    }
+
     /// Removes the records file: the terminal ended and nothing resumes it.
     pub(super) fn forget(&self) {
         if let Some(file) = &self.file {

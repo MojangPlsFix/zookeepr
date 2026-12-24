@@ -268,7 +268,8 @@ impl Terminals {
         });
     }
 
-    /// The daemon stops: every stream closes with `reason` and every terminal is hung up.
+    /// The daemon stops: every stream closes with `reason` and every terminal is hung up. With `lost` they come back with
+    /// the next daemon, so what their programs reported stays.
     pub fn hang_up(&self, reason: &CloseReason) {
         let entries = {
             let _life = lock(&self.lifecycle);
@@ -278,6 +279,9 @@ impl Terminals {
         };
         for entry in &entries {
             lock(&entry.info).removed = true;
+            if let Some(program) = entry.program.as_ref().filter(|_| *reason == CloseReason::Lost) {
+                program.hold();
+            }
             entry.session.close_streams(reason);
         }
         // Dropping the sessions hangs their programs up.

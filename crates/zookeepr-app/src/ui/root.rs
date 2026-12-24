@@ -58,7 +58,7 @@ use crate::ui::{
     text_input, theme,
     window::AppConfig,
 };
-use crate::vm::close::{QuitProgress, QuitStop, StopResult};
+use crate::vm::close::QuitStop;
 use crate::vm::conn_state::{Banner, Phase, ViewInput, view_for};
 use crate::vm::env_chooser::{Chooser, StartPrompt};
 use crate::vm::keymap::Keymap;
@@ -91,6 +91,8 @@ mod keys;
 mod layout;
 mod overlays;
 mod paste;
+/// `Quit and stop all terminals`: the question, the stop and its answers.
+mod quit_stop;
 mod render;
 mod search;
 mod session;
@@ -246,7 +248,8 @@ pub enum RootEvent {
     Tray,
     /// Tray-only, `app.activate` or `focus_requested` arrived: the app shows its window again (M1.U23).
     ShowWindow,
-    /// An update is installed, or waits for the app to go: quit, leaving the cores running.
+    /// An update is installed or waits for the app to go, or the user chose `Quit, keep them running`: quit, leaving the
+    /// cores running.
     Quit,
     /// Without a connection (tests, fixtures): the Edit modal's save, for the app to send (M2.U5).
     Request {
@@ -376,36 +379,6 @@ fn discovered(id: &str, cx: &gpui::App) -> EnvState {
     cx.try_global::<AppConfig>()
         .and_then(|c| c.distros().iter().find(|d| wsl_env_id(&d.name) == id))
         .map_or(EnvState::Connected, |d| d.state)
-}
-
-impl RootView {
-    /// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
-    fn record_stop(&mut self, env: usize, result: StopResult, cx: &mut Context<Self>) {
-        let Some(s) = self.session.as_mut() else { return };
-        let id = s.envs[env].spec.id.clone();
-        if let Some(progress) = s.quit.as_mut().map(|q| q.record(&id, result)) {
-            self.settle_quit(progress, cx);
-        }
-    }
-
-    /// Acts on where the quit-and-stop stands: exits, or ends it and stays open, saying which core did not stop.
-    fn settle_quit(&mut self, progress: QuitProgress, cx: &mut Context<Self>) {
-        match progress {
-            QuitProgress::Exit => cx.quit(),
-            QuitProgress::Failed(failed) => {
-                if let Some(s) = self.session.as_mut() {
-                    s.quit = None;
-                }
-                let shown = self.window.is_some();
-                for (env, why) in &failed {
-                    tracing::error!(shown, env, detail = why, "a core did not stop");
-                }
-                self.notice = Some(crate::vm::remove::not_stopped(&failed));
-                cx.notify();
-            }
-            QuitProgress::Waiting => {}
-        }
-    }
 }
 
 /// Registers the text inputs' key bindings (Backspace, word jumps, clipboard) once per app, with the first root.

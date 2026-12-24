@@ -360,7 +360,8 @@ fn ac_tray_03_quit_leaves_the_core_running() {
 }
 
 /// AC-TRAY-03 (Quit and stop all terminals), AC-CORE-40 (d), AC-CORE-43 (headless form): from tray-only the
-/// window opens with the confirmation; confirming stops the core, and the app exits once it answered.
+/// window opens with the confirmation; confirming stops the core so that the next one resumes, and the app exits once it
+/// answered.
 #[test]
 fn ac_tray_03_quit_and_stop_all_from_the_tray() {
     let mut home = Home::new();
@@ -368,6 +369,9 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
     t.connected(&mut home);
     let work = crate::conn::add_work_project(&home.env());
     home.cli(&["terminal", "new", "--cwd", &work], &[]);
+    t.wait("the terminal", |t| {
+        t.read(|r, _| r.terminals().iter().any(|terminal| terminal.running))
+    });
     t.tray(TrayCommand::QuitAndStop);
     t.wait("the window with the confirmation", |t| t.window().is_some());
     assert_eq!(
@@ -375,9 +379,33 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
         None,
         "nothing stops before the confirmation"
     );
-    // Cancel has focus; Tab moves to the action.
-    t.keys(&["tab", "enter"]);
+    let body = t.read(|r, cx| r.dialog(cx).map(|d| d.body.clone()));
+    assert_eq!(
+        body.as_deref(),
+        Some("1 terminal ends. Everything running in a terminal is lost.")
+    );
+    // Cancel has focus; Tab moves over the plain Quit to the action.
+    t.keys(&["tab", "tab", "enter"]);
     t.wait("every core's answer", |t| {
+        t.read(|r, _| r.quit_progress()) == Some(QuitProgress::Exit)
+    });
+    let start = Instant::now();
+    while home.core_status()["running"] != false {
+        assert!(start.elapsed() < PATIENCE, "the core did not exit");
+        std::thread::sleep(POLL);
+    }
+}
+
+/// AC-MODAL-40: with no terminal running nothing is asked, from the tray without a window, and the core stops.
+#[test]
+fn ac_modal_40_without_a_terminal_it_stops_at_once() {
+    let mut home = Home::new();
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    t.wait("the core's lists", |t| t.read(|r, cx| r.stops_nothing(cx)));
+    t.tray(TrayCommand::QuitAndStop);
+    assert_eq!(t.windows(), 0, "no window for a question nobody has to answer");
+    t.wait("the core's answer", |t| {
         t.read(|r, _| r.quit_progress()) == Some(QuitProgress::Exit)
     });
     let start = Instant::now();
