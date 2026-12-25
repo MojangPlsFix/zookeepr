@@ -2587,3 +2587,12 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **Only an app may push settings and colours**; any other connection is refused, as for `app.view`. Nothing but the app ever sent
   them. A client without a window that is to change neither leaves them out, and marks what was read with `terminal.update {seen}`.
 - **Old and new mix**: the words `app.local` and `app.over_ssh` are all that is new on the wire, and an older core ignores them. An older core takes the last push as before.
+
+## The website (user, 2026-12-25)
+
+- **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
+  The page says in words what the app is and links to `docs/perf.md`.
+- **[user]** "maybe let's think how we can simplify the page a bit, currently very much text?": six features of at most two short
+  sentences with a picture each, one line per tool in the comparison, and only the limits one must know before installing. The
+  rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+- **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.

@@ -1,5 +1,5 @@
-// zookeepr landing page: install tabs, copy buttons, scroll reveals, the hero window's story loop and the demo
-// video. Everything pauses off-screen (IntersectionObserver); nothing moves under prefers-reduced-motion. The page is
+// zookeepr landing page: install tabs, copy buttons, scroll reveals, and the hero window's story loop.
+// Everything pauses off-screen (IntersectionObserver); nothing moves under prefers-reduced-motion. The page is
 // complete without this file.
 (() => {
   "use strict";
@@ -62,19 +62,26 @@
   const app = $(".app");
   const toast = $(".toast");
   const steps = $$(".step");
+  const story = $(".steps");
   const SCENES = [4800, 5200, 4400, 5200];
-  let scene = 1;
+  let scene = Number(app.dataset.s);
   let timer = 0;
   let visible = false;
 
+  const lines = (s) => new Set($$(".rv", app).filter((el) => el.dataset.in.split(" ").includes(String(s))));
+
+  // Shows scene `s`. What the last scene showed too stays as it is; the rest comes in.
   const enter = (s) => {
+    app.classList.remove("first");
+    const before = lines(scene);
+    const now = lines(s);
+    for (const el of $$(".rv", app)) if (!before.has(el) || !now.has(el)) el.classList.remove("shown");
     scene = s;
     app.dataset.s = String(s);
-    for (const el of $$(".rv", app)) el.classList.remove("shown");
     // Next frame: the newly displayed lines start from their hidden state, then transition in.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        for (const el of $$(".rv", app)) if (el.offsetParent !== null) el.classList.add("shown");
+        if (scene === s) for (const el of now) el.classList.add("shown");
       }),
     );
     toast.classList.toggle("shown", s === 1);
@@ -89,12 +96,11 @@
     if (s === 3) {
       // The reboot: the window goes dark for a moment, then comes back resumed.
       app.classList.add("off");
-      toast.classList.remove("shown");
       timer = setTimeout(() => {
         app.classList.remove("off");
         enter(3);
         timer = setTimeout(next, SCENES[3]);
-      }, 900);
+      }, 1200);
       return;
     }
     enter(s);
@@ -104,40 +110,28 @@
   const play = () => {
     if (timer || still.matches || !visible) return;
     app.classList.remove("paused");
-    enter(0);
-    timer = setTimeout(next, SCENES[0]);
+    story.classList.add("run");
+    timer = setTimeout(next, SCENES[scene]);
   };
   const stop = () => {
     clearTimeout(timer);
     timer = 0;
+    app.classList.remove("off");
     app.classList.add("paused");
+    story.classList.remove("run");
   };
 
-  if (still.matches) {
-    // A still frame: scene 1, everything shown.
-    enter(1);
-  } else {
-    new IntersectionObserver(
-      ([e]) => {
-        visible = e.isIntersecting;
-        visible ? play() : stop();
-      },
-      { threshold: 0.25 },
-    ).observe(app);
-  }
+  // Complete from the first look at it, before it plays and where it does not.
+  app.classList.add("first");
+  for (const el of lines(scene)) el.classList.add("shown");
+  toast.classList.add("shown");
+  new IntersectionObserver(
+    ([e]) => {
+      visible = e.isIntersecting;
+      visible ? play() : stop();
+    },
+    { threshold: 0.25 },
+  ).observe(app);
   still.addEventListener("change", () => (still.matches ? (stop(), enter(1)) : play()));
   document.addEventListener("visibilitychange", () => (document.hidden ? stop() : play()));
-
-  // The demo video plays muted while on screen (not under reduced motion; its controls stay).
-  const video = $(".video video");
-  if (video && !still.matches) {
-    video.preload = "metadata";
-    new IntersectionObserver(
-      ([e]) => {
-        if (e.isIntersecting) video.play().catch(() => {});
-        else video.pause();
-      },
-      { threshold: 0.4 },
-    ).observe(video);
-  }
 })();
