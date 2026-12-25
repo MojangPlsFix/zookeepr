@@ -60,18 +60,36 @@ impl Hub {
         entry.view.replace(view)
     }
 
-    /// Keeps `push` as what client `id` pushed.
-    pub(crate) fn keep_prefs(&self, id: ClientId, push: Push) {
+    /// Keeps `push` as what client `id` pushed; returns what it had pushed before.
+    pub(crate) fn keep_prefs(&self, id: ClientId, push: Push) -> Prefs {
+        let mut reg = self.lock();
+        let Some(entry) = reg.clients.get_mut(&id) else {
+            return Prefs::default();
+        };
+        let before = entry.prefs.clone();
+        entry.prefs.apply(push);
+        before
+    }
+
+    /// Client `id` said that it runs on this computer.
+    pub(crate) fn local(&self, id: ClientId) {
         if let Some(entry) = self.lock().clients.get_mut(&id) {
-            entry.prefs.apply(push);
+            entry.local = true;
         }
     }
 
-    /// What the current app pushed; `None` with no app.
-    pub(crate) fn app_prefs(&self) -> Option<Prefs> {
+    /// What the app pushed whose settings are to be in force: this computer's, wherever the user is, else the current one
+    /// while its window has the focus. `None` when neither is there.
+    pub(crate) fn leading_prefs(&self) -> Option<Prefs> {
         let reg = self.lock();
-        let id = reg.app()?.id;
-        reg.clients.get(&id).map(|entry| entry.prefs.clone())
+        let local = reg
+            .apps()
+            .filter(|app| reg.clients.get(&app.id).is_some_and(|e| e.local));
+        let app = app::current(local).or_else(|| {
+            reg.app()
+                .filter(|app| app.view.is_some_and(|view| view.visible && view.focused))
+        })?;
+        reg.clients.get(&app.id).map(|entry| entry.prefs.clone())
     }
 
     /// The display client `id` pushed.

@@ -16,7 +16,7 @@ use std::thread;
 
 use zookeepr_proto::app_ask::ANSWERS;
 use zookeepr_proto::frame::{Kind, Origin, read_frame};
-use zookeepr_proto::handshake::{Handshake, Role};
+use zookeepr_proto::handshake::{Handshake, LOCAL_APP, Role};
 use zookeepr_proto::msg::ClientMsg;
 
 use super::hub::ClientId;
@@ -162,6 +162,9 @@ fn read_frames(
             Ok(ClientMsg::Hello(hello)) if hello.client == Role::App => {
                 if hello.features.iter().any(|f| f == ANSWERS) {
                     shared.hub.answers(id);
+                }
+                if hello.features.iter().any(|f| f == LOCAL_APP) {
+                    shared.hub.local(id);
                 }
                 hello.app.clone()
             }

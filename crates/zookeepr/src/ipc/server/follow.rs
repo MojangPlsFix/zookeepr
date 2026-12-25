@@ -9,7 +9,7 @@ use crate::ipc::hub::ClientId;
 impl Shared {
     /// An app's `app.view` changed, or a connection left (its end clears its view).
     pub(crate) fn view_changed(self: &Arc<Self>) {
-        if let Err(err) = self.follow_app() {
+        if let Err(err) = self.follow_app(None) {
             tracing::warn!(%err, "cannot keep the settings of the app the user went to");
         }
         self.git.view_changed(self);
@@ -27,20 +27,26 @@ impl Shared {
     }
 
     /// Client `id` pushed `push`; what waits for the app or its settings follows: every app pushes them when it connects.
-    /// Another computer's app that only connects again changes nothing: its values wait until the user is there.
+    /// This computer's app always sets. Another computer's that only connects changes nothing: its values wait until the user
+    /// is there.
     pub(crate) fn take_prefs(self: &Arc<Self>, id: ClientId, push: Push) -> Result<(), String> {
-        self.hub.keep_prefs(id, push);
-        let applied = self.follow_app();
+        let applied = self.follow_app(Some((id, push)));
         self.resumer.follow(self);
         applied
     }
 
-    /// Puts what the current app pushed in force; a change is committed to `core.json` before this returns. With no app
-    /// the last one's stays.
-    fn follow_app(&self) -> Result<(), String> {
+    /// Puts what the leading app pushed in force ([`crate::ipc::hub::Hub::leading_prefs`]), after `push` of a client; a change
+    /// is committed to `core.json` before this returns. Without one what is in force stays, but for a push that
+    /// [`Prefs::revise`]s it.
+    fn follow_app(&self, push: Option<(ClientId, Push)>) -> Result<(), String> {
         // Before the hub is read, so of two threads the later one also has the newer answer. Lock order: prefs → registry.
         let mut prefs = self.lock_prefs();
-        let changed = self.hub.app_prefs().is_some_and(|app| prefs.adopt(app));
+        let kept = push.map(|(id, push)| (self.hub.keep_prefs(id, push.clone()), push));
+        let changed = match (self.hub.leading_prefs(), kept) {
+            (Some(app), _) => prefs.adopt(app),
+            (None, Some((before, push))) => prefs.revise(&before, push),
+            (None, None) => false,
+        };
         if changed { self.apply(&prefs) } else { Ok(()) }
     }
 
