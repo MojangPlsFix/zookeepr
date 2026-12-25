@@ -6,6 +6,7 @@
 
 use zookeepr_proto::linger::LingerState;
 
+use super::close::CANCEL;
 use super::config::servers::user;
 use super::conn_state::{Phase, START_AGAIN};
 use super::env_chooser::{self, CONNECT, NOTICE_STARTING, NOTICE_STOPPED, Notice};
@@ -62,6 +63,8 @@ pub enum Act {
     Show(String),
     /// `core.linger`.
     KeepRunning,
+    /// End the attempt that runs.
+    Disconnect,
     Copy(String),
 }
 
@@ -126,7 +129,7 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         return Some(ServerBanner {
             key: "server_connecting",
             text: connecting(server.name(), link.installing),
-            actions: Vec::new(),
+            actions: vec![(CANCEL, Act::Disconnect)],
         });
     }
     let own = |text| (named(text, server), CONNECT);
@@ -387,7 +390,7 @@ mod tests {
         let shown = banner(&asking).expect("a banner");
         assert_eq!(
             (shown.text.as_str(), shown.actions.len()),
-            ("Connecting to Build box", 0)
+            ("Connecting to Build box", 1)
         );
         asking.installing = Some(40);
         assert!(banner(&asking).expect("a banner").text.contains("40 %"));

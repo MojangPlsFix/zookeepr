@@ -265,7 +265,7 @@ fn refusals_read_as_notices() {
         r#"Can't paste C:\%x% into cmd: it would change its % ! ^ or "."#
     );
     assert_eq!(
-        ImageError::TooLarge.to_string(),
+        ImageError::TooLarge(8 << 20).to_string(),
         "Can't paste the image: it is larger than 8 MiB."
     );
     assert_eq!(ImageError::Unsupported.to_string(), "Can't paste this kind of image.");
@@ -306,7 +306,7 @@ fn clipboard_bitmaps_become_png_under_the_cap() {
     assert_eq!(png_bytes(ImageFormat::Png, png.clone(), png.len()), Ok(png.clone()));
     assert_eq!(
         png_bytes(ImageFormat::Png, png.clone(), png.len() - 1),
-        Err(ImageError::TooLarge)
+        Err(ImageError::TooLarge(png.len() - 1))
     );
     assert_eq!(
         png_bytes(ImageFormat::Other, png, 1 << 20),

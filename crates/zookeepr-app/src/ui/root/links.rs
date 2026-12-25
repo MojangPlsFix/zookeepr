@@ -113,6 +113,7 @@ impl RootView {
             }
             Act::Remove => self.server_act(&id, ServerAct::Remove, window, cx),
             Act::Show(id) => self.rail_action(RailAction::SelectEnv(id.clone()), window, cx),
+            Act::Disconnect => self.server_act(&id, ServerAct::Disconnect, window, cx),
             Act::KeepRunning => {
                 if let Some(s) = self.session.as_mut() {
                     s.envs[s.selected].keep_running();

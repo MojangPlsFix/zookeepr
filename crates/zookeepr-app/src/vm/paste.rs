@@ -363,8 +363,8 @@ pub enum ImageError {
     Unsupported,
     /// The bytes do not decode.
     Decode(String),
-    /// Larger than the core takes once PNG.
-    TooLarge,
+    /// Larger than this many bytes once PNG.
+    TooLarge(usize),
 }
 
 impl std::fmt::Display for ImageError {
@@ -372,11 +372,7 @@ impl std::fmt::Display for ImageError {
         match self {
             ImageError::Unsupported => f.write_str("Can't paste this kind of image."),
             ImageError::Decode(err) => write!(f, "Can't read the image on the clipboard: {err}"),
-            ImageError::TooLarge => write!(
-                f,
-                "Can't paste the image: it is larger than {} MiB.",
-                zookeepr_proto::terminal::PUT_FILE_MAX >> 20
-            ),
+            ImageError::TooLarge(max) => write!(f, "Can't paste the image: it is larger than {} MiB.", max >> 20),
         }
     }
 }
@@ -406,12 +402,13 @@ pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<
         }
     };
     if png.len() > max {
-        return Err(ImageError::TooLarge);
+        return Err(ImageError::TooLarge(max));
     }
     Ok(png)
 }
 
 pub mod send;
+pub mod sends;
 pub mod uploads;
 
 #[cfg(test)]
