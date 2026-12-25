@@ -690,8 +690,8 @@ Both moved here on 2026-12-23 (user):
 
 ### Alpha 7
 
-- [ ] **Settings from a WSL distro.** An agent there reads and changes `config.toml` with a `zookeepr` command, asked of the app
-  like `zookeepr env`, instead of looking for the file on Windows.
+- [x] **Settings from a WSL distro.** An agent there reads and changes `config.toml` with `zookeepr config`, asked of the app
+  like `zookeepr env`, instead of looking for the file on Windows. (DECISIONS "Agents and the settings".)
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 

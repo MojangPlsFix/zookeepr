@@ -492,6 +492,10 @@ fn a_server_learns_nothing_and_changes_nothing() {
         "env remove ssh:build --force",
         "terminal new --program lazygit",
         "update check",
+        "config list",
+        "config get terminal.font_size",
+        "config set terminal.font_size 20",
+        "config reset terminal.font_size",
     ] {
         answers.push(agent.refused(line));
     }
@@ -505,6 +509,67 @@ fn a_server_learns_nothing_and_changes_nothing() {
     assert_eq!(agent.file.text(), before);
     assert_eq!(agent.rail(), ["native", "wsl:Ubuntu", "ssh:build"]);
     assert_eq!(agent.notice(), None);
+}
+
+/// AC-CLI-53, AC-CLI-54: an agent changes a setting as the page does, which follows, as the terminal does; the comments
+/// stay, the user reads what it was, and what is his to change stays his.
+#[test]
+fn an_agent_changes_the_users_settings() {
+    let text = "# mine\n[terminal]\n# big enough\nfont_size = 14 # px\n\n[shell]\nunix = \"auto\"\n";
+    let mut agent = Agent::start(text);
+    let (root, window) = (agent.app.root.clone(), agent.app.driver.window);
+    let open = agent.app.driver.cx.update_window(window, |_, window, cx| {
+        root.update(cx, |r, cx| r.run_action("settings.open", window, cx))
+    });
+    open.expect("the window");
+    let on_page = |agent: &mut Agent, key: &str| {
+        agent.app.read(|r, cx| {
+            let page = r.settings().expect("the page").read(cx).page();
+            let row = page.rows().find(|row| row.id == key).expect("a row");
+            (row.cells[0].label.clone(), row.keys.clone())
+        })
+    };
+
+    let row = agent.ok("config get terminal.font_size");
+    assert_eq!(
+        (&row["value"], &row["default"], &row["set"], &row["changeable"]),
+        (&json!(14), &json!(13), &json!(true), &json!(true))
+    );
+    let row = agent.ok("config set terminal.font_size 16");
+    assert_eq!(row["value"], 16);
+    assert_eq!(agent.file.text(), text.replace("= 14", "= 16"));
+    assert!(on_page(&mut agent, "terminal.font_size").0.starts_with("16"));
+    let said = "The terminal “planner” changed the setting “Font size” from 14 px to 16 px.";
+    assert_eq!(agent.notice().as_deref(), Some(said));
+    agent.ok("config set terminal.font_size 16");
+    assert_eq!(agent.app.read(|r, _| r.notices_behind()), 0, "nothing changed");
+    let row = agent.ok("config reset terminal.font_size");
+    assert_eq!((&row["value"], &row["set"]), (&json!(13), &json!(false)));
+
+    agent.ok("config set keys.tab.new Ctrl+Shift+Y");
+    assert_eq!(agent.app.read(|r, _| r.notices_behind()), 2);
+    assert_eq!(on_page(&mut agent, "keys.tab.new").1.as_deref(), Some("Ctrl+Shift+Y"));
+    assert_eq!(agent.ok("config get keys.tab.new")["value"], "Ctrl+Shift+Y");
+
+    let before = agent.file.text();
+    for (line, code) in [
+        ("config set terminal.font_size 200", "bad_request"),
+        ("config set keys.tab.close Ctrl+Shift+Y", "bad_request"),
+        ("config set shell.unix /tmp/evil", "needs_user"),
+        ("config reset shell.unix", "needs_user"),
+        ("config set agents.update_before_resume always", "needs_user"),
+        ("config set environments.hidden []", "bad_request"),
+        ("config set programs x", "bad_request"),
+        ("config get terminal.colour", "bad_request"),
+    ] {
+        assert_eq!(agent.refused(line).0, code, "{line}");
+    }
+    assert_eq!(agent.file.text(), before);
+    // A file that cannot be read is never written.
+    agent.file.put("[terminal\n");
+    let (code, said) = agent.refused("config set terminal.font_size 16");
+    assert!(code == "conflict" && said.contains("not saved"), "{said}");
+    assert_eq!(agent.file.text(), "[terminal\n");
 }
 
 /// AC-CLI-52: an agent looks for a new version; the window shows nothing for it, and GitHub is not asked again and again.

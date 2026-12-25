@@ -62,6 +62,8 @@ More commands:
     zookeepr env connect|disconnect E  |  env show|hide E  |  env move E PLACE      E is an id or a name, PLACE 0 the top
     zookeepr env edit E [--name N] [--icon I] [--color C] [--address A]
     zookeepr env remove E [--uninstall] [--force]    take a server out of the app; --uninstall takes zookeepr off it too
+    zookeepr config list [SECTION]       the app's settings: value, default, `allowed`; the shortcuts with `config list keys`
+    zookeepr config get KEY  |  config set KEY VALUE  |  config reset KEY      KEY as in config.toml: terminal.font_size
     zookeepr update check                asks for zookeepr's newest release now; `reason` says why there was no answer
     zookeepr notify "build finished" [--title T] a notification tagged with your terminal
     zookeepr skill install|remove [--target claude|agents]   install or remove the skill stub that points here
@@ -90,6 +92,9 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
 - Never run `agent update` with a name or `--all` unless the user asked: it changes programs the user relies on. When it
   is refused, tell the user which terminals to end; do not close them.
 - Tell the user of a newer zookeepr; he installs it in the app. Rename or move his tabs and projects only when he asked.
+- Change a setting only when the user asked for it; he reads in the window what it was. "Make the font bigger" is
+  `config get terminal.font_size`, then `config set terminal.font_size 15`. One with `changeable: false` is his alone:
+  tell him what `instead` says, and do not edit `config.toml` to get around it.
 - Close or remove only what you created. `terminal close`, `worktree remove`, `project remove` and `env remove` act at once.
 - Add, change or remove a server only when the user asked for it; he reads in the window which terminal did it.
 - Give an agent its task with `--prompt` (or `--prompt-file`) at the start, not by typing into a fresh tab.

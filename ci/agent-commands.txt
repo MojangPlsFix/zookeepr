@@ -65,7 +65,7 @@ env.move_up = env move
 env.move_down = env move
 update.check = update check
 usage.refresh - the user's limits are his (DECISIONS "Scope review")
-settings.open - config.toml has every setting, and the app follows it; a command that also works from a distro is planned (ROADMAP)
+settings.open = config list
 config.open - the user's editor
 config.reload - the app follows the file by itself
 skills.open - opens a page; `agent update` and `skill install` do what stands on it

@@ -513,7 +513,8 @@ fn help_lists_every_public_noun_and_nothing_internal() {
     // AC-CLI-15 (text half).
     let help = Cli::command().render_long_help().to_string();
     for noun in [
-        "status", "project", "worktree", "group", "terminal", "agent", "env", "update", "notify", "skill", "core",
+        "status", "project", "worktree", "group", "terminal", "agent", "env", "config", "update", "notify", "skill",
+        "core",
     ] {
         assert!(
             help.lines().any(|line| line.trim_start().starts_with(noun)),

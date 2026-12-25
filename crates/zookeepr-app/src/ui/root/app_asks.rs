@@ -1,4 +1,4 @@
-//! What a terminal of this computer asks of the app (`zookeepr env …`, `terminal new --program`): done through the same
+//! What a terminal of this computer asks of the app (`zookeepr env …`, `config …`, `terminal new --program`): done through the same
 //! functions as the user's clicks, with a window or in the tray, but never with a question of `ssh`. What is refused, and
 //! every word of an answer, is `vm/app_asks.rs`'s.
 
@@ -54,7 +54,7 @@ fn value(of: &impl Serialize) -> Result<Value, ErrorBody> {
     serde_json::to_value(of).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))
 }
 
-fn refused(error: ChangeError) -> ErrorBody {
+pub(super) fn refused(error: ChangeError) -> ErrorBody {
     let (code, message) = match error {
         ChangeError::Refused(why) => (ErrorCode::BadRequest, why),
         ChangeError::NotSaved(why) => (ErrorCode::Conflict, format!("not saved: {why}")),
@@ -210,6 +210,22 @@ impl RootView {
             AppOp::UpdateCheck => {
                 self.check_updates_for_agent(cx);
                 Ok(Done::Later(String::new(), Waits::Update))
+            }
+            AppOp::ConfigList { section } => {
+                let rows = self.settings_for_agent(cx, |settings| settings.list(section.as_deref()))?;
+                value(&rows).map(Done::Now)
+            }
+            AppOp::ConfigGet { key } => {
+                let row = self.settings_for_agent(cx, |settings| settings.get(&key))?;
+                value(&row).map(Done::Now)
+            }
+            AppOp::ConfigSet { key, value: text } => {
+                let row = self.change_for_agent(&key, Some(&text), &who, cx)?;
+                value(&row).map(Done::Now)
+            }
+            AppOp::ConfigReset { key } => {
+                let row = self.change_for_agent(&key, None, &who, cx)?;
+                value(&row).map(Done::Now)
             }
             AppOp::Unknown => Err(app_asks::unknown()),
         }
@@ -373,7 +389,7 @@ impl RootView {
     }
 
     /// The user reads what an agent did, each change until he dismisses it: no other notice takes its place.
-    fn tell_change(&mut self, text: String) {
+    pub(super) fn tell_change(&mut self, text: String) {
         let notice = Notice::new(NoticeKind::Info, text);
         if self.agent_notices.last() != Some(&notice) {
             self.agent_notices.push(notice);

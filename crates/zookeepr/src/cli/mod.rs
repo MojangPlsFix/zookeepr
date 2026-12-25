@@ -8,6 +8,7 @@
 //! `ZOOKEEPR_LOG` says otherwise, M1.D2); stdout carries only the envelope.
 
 pub mod args;
+pub mod config;
 pub mod deadline;
 pub mod env;
 mod errors;

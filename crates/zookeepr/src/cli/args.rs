@@ -19,6 +19,7 @@ use zookeepr_proto::workspace::{
     PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, ProjectAdd, ProjectRemove, WORKTREE_UPDATE,
 };
 
+use super::config::{self, ConfigCmd};
 use super::env::{self, EnvCmd};
 use crate::agent::harness;
 use crate::core::info::VERSION;
@@ -68,6 +69,9 @@ pub enum Noun {
     /// The environments of the app: this computer, WSL distros, and Linux servers over SSH.
     #[command(subcommand)]
     Env(EnvCmd),
+    /// The app's settings: the keys of config.toml. Some are the user's alone to change.
+    #[command(subcommand)]
+    Config(ConfigCmd),
     /// zookeepr's own updates; installing one is the user's click in the app.
     #[command(subcommand)]
     Update(UpdateCmd),
@@ -523,6 +527,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Terminal(cmd) => terminal(cmd, cwd),
         Noun::Agent(cmd) => agent(cmd, cwd),
         Noun::Env(cmd) => env::plan(cmd, cwd),
+        Noun::Config(cmd) => config::plan(cmd),
         Noun::Update(UpdateCmd::Check) => env::update_check(),
         Noun::Notify { text: body, title } => wire(
             "notify",

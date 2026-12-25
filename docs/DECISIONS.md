@@ -2399,10 +2399,33 @@ SSH server". What follows is the agent's. Amends D43, whose commands all acted o
 - **Names and places** (agent, 2026-12-25): `terminal rename`, `terminal move`, `project move` and `worktree move --order` send the
   requests the app sends. `worktree.update` takes a selector like the other worktree requests. The open window takes the tabs'
   order from the project's record, also for a move on another computer; while a move of its own strip is unanswered it keeps that.
-- **What an agent still cannot do**: read and change settings from a distro (ROADMAP), and update an agent program with open
-  sessions. `agent.session_update` answers before anything happened and its outcome comes as an event for the window, so the
+- **What an agent still cannot do**: update an agent program with open sessions. `agent.session_update` answers before anything happened and its outcome comes as an event for the window, so the
   command could not say whether it worked. It also ends sessions only once none of them works, and an agent that waits for the
   command is working. It needs no search in a terminal: it reads the text.
+
+## Agents and the settings (user and agent, 2026-12-28)
+
+(The user wants every UI feature controllable by an agent: "make the font bigger", also from a WSL terminal. What follows is the
+agent's.)
+
+- **`zookeepr config list|get|set|reset`** asks the app (`app.ask`), as `zookeepr env` does: only this computer's cores, refused by
+  the link. Keys are those of `config.toml`. The app changes the file as its settings page does, with the same limits; comments
+  stay, an open page and the cores follow. A value is written as in the file, a word also without quotes.
+- **Whose a setting is stands in one table** (`vm/settings/agent.rs`). An agent changes looks and amounts: font, line height,
+  scrollback, shell integration, how many agents resume at once, system notifications, used or left, reduced motion and the log's
+  detail. The user's alone is what starts programs or says how (`shell.*`, start at login, resuming, Codex's daemon), what is
+  written into agent programs' settings (hooks, status line), what uses a login (`usage.*.enabled`, `usage.claude.poll`), what
+  goes to the internet (both `check_updates`) and what answers a question for him (`update_before_resume`). That is `needs_user`,
+  with where he changes it. `reset` is a change too.
+- **A key without a class is the user's**, and a test fails until it has one.
+- **`environments.hidden` is refused** and names `zookeepr env hide`, which looks after the terminals that would end. `[[programs]]`,
+  servers and looks are no settings here; the command of a program, which may hold a token, is not shown.
+- **Shortcuts are an agent's to change** (`keys.<action>`), as on the page: no chord another action has, only those D29 allows. Not
+  the shortcut of one of the user's own programs, which would start it. They are listed only with `config list keys`.
+- **The user reads each change** with the old value, in the notice of `zookeepr env`, which stays until he dismisses it. Undoing it
+  is `reset` or setting the old value.
+- **It is no wall.** A program that runs as the user can edit the file. The table keeps an agent that follows its guide from doing
+  what the user did not ask for, and lets him see the rest.
 
 ## An environment can be edited like a project (user and agent, 2026-12-25)
 

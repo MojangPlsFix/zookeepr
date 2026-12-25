@@ -235,7 +235,7 @@ impl RootView {
     }
 
     /// The key at `path` set to `value`, or reset, in the settings `now`.
-    fn set_key(&self, path: &str, value: Option<&Value>, now: &Config) -> Result<Edit, String> {
+    pub(super) fn set_key(&self, path: &str, value: Option<&Value>, now: &Config) -> Result<Edit, String> {
         if let Some(value) = value {
             return Ok(Edit::Set(value.clone()));
         }
@@ -266,7 +266,7 @@ impl RootView {
         }
     }
 
-    fn shortcuts<R>(&self, config: &Config, ask: impl FnOnce(&Shortcuts<'_>) -> R) -> R {
+    pub(super) fn shortcuts<R>(&self, config: &Config, ask: impl FnOnce(&Shortcuts<'_>) -> R) -> R {
         ask(&Shortcuts {
             keys: &config.keys,
             layout: self.keymap.layout(),
