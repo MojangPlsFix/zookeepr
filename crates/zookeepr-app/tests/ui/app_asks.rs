@@ -220,7 +220,7 @@ fn an_agent_adds_a_server_and_never_answers_for_the_user() {
     assert!(agent.file.text().contains("destination = \"dev@new.example\""));
     assert_eq!(
         agent.notice().as_deref(),
-        Some("The terminal “planner” added the server New.")
+        Some("The terminal “planner” added the server “New”.")
     );
     assert_eq!(
         agent.app.read(|r, _| r.selected_env().map(str::to_owned)).as_deref(),
@@ -311,7 +311,7 @@ fn an_agent_does_with_a_server_what_the_user_can() {
     assert_eq!(agent.rail(), ["native", "wsl:Ubuntu"]);
     assert_eq!(
         agent.notice().as_deref(),
-        Some("The terminal “planner” removed the server Build box.")
+        Some("The terminal “planner” removed the server “Build box”.")
     );
     let left = agent.server.cli(&["terminal", "list"], &[]);
     assert_eq!(left.as_array().map(Vec::len), Some(1), "what runs there goes on");
@@ -342,10 +342,63 @@ fn an_agent_edits_an_environment() {
     );
     assert_eq!(
         agent.notice().as_deref(),
-        Some("The terminal “planner” changed the address of Build box to dev@other.")
+        Some("The terminal “planner” changed the address of “Build box” to dev@other.")
     );
     assert!(agent.file.text().contains("destination = \"dev@other\""));
     assert!(agent.asking.borrow().is_empty());
+
+    // What an agent does next hides none of it: each stays until the user has dismissed it.
+    let moved = agent.notice();
+    agent.ok("env remove ssh:build --force");
+    assert_eq!(agent.notice(), moved);
+    let shot = agent.app.driver.capture();
+    assert!(shot.has_id("term.notice.more"));
+    agent.app.driver.click("term.notice.action:Dismiss");
+    assert_eq!(
+        agent.notice().as_deref(),
+        Some("The terminal “planner” removed the server “Build box”.")
+    );
+    assert!(!agent.app.driver.capture().has_id("term.notice.more"));
+    agent.app.driver.click("term.notice.action:Dismiss");
+    assert_eq!(agent.notice(), None);
+}
+
+/// AC-CLI-51: the strip follows a tab that a command moved, and the user keeps the tab he looks at.
+#[test]
+fn the_window_follows_a_tab_moved_by_command() {
+    let mut agent = Agent::start("");
+    let cwd = agent.native.cli(&["terminal", "list"], &[])[0]["cwd"].clone();
+    let cwd = cwd.as_str().expect("a folder").to_owned();
+    let mut ids = vec![agent.terminal.clone()];
+    for title in ["b", "c"] {
+        let made = agent
+            .native
+            .cli(&["terminal", "new", "--title", title, "--cwd", &cwd], &[]);
+        ids.push(made["id"].as_str().expect("an id").to_owned());
+    }
+    let listed = |r: &RootView| {
+        r.terminals()
+            .iter()
+            .map(|t| t.id.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    agent.app.wait("the tabs", |a| a.read(|r, _| listed(r).len() == 3));
+    let lefts = |agent: &mut Agent| {
+        let shot = agent.app.driver.capture();
+        let mut tabs = ids.clone();
+        tabs.sort_by(|a, b| {
+            let left = |id: &str| shot.bounds_of(&format!("tabs.tab:{id}")).x;
+            left(a).total_cmp(&left(b))
+        });
+        tabs
+    };
+    assert_eq!(lefts(&mut agent), ids);
+    let shown = agent.app.read(|r, _| r.active_tab().map(str::to_owned));
+    agent.ok(&format!("terminal move {} 0", ids[2]));
+    let want = [&ids[2], &ids[0], &ids[1]].map(String::clone);
+    agent.app.wait("the new order", |a| a.read(|r, _| listed(r) == want));
+    assert_eq!(lefts(&mut agent), want);
+    assert_eq!(agent.app.read(|r, _| r.active_tab().map(str::to_owned)), shown);
 }
 
 /// AC-CLI-48: also with the window closed to the tray.
@@ -362,7 +415,7 @@ fn an_agent_needs_no_window() {
     assert_eq!(agent.ok(line)["state"], "connected");
     assert_eq!(
         agent.notice().as_deref(),
-        Some("The terminal “planner” added the server Box.")
+        Some("The terminal “planner” added the server “Box”.")
     );
     assert_eq!(agent.ok("env hide Box")["shown"], false);
     assert_eq!(agent.ok("env show Box")["shown"], true);

@@ -77,7 +77,8 @@ pub fn failure(server: &Server, end: &End) -> String {
             )
         }
         End::Unreachable(words) if words.contains("resolve hostname") => {
-            format!("There is no server with this address: {name}. Check how it is spelled.")
+            let address = server.destination.as_str();
+            format!("There is no server with this address: {address}. Check how it is spelled.")
         }
         End::Unreachable(words) if words.contains("Connection refused") => {
             format!("{name} takes no SSH connections at this port. Check the port and that SSH runs there.")
@@ -163,7 +164,7 @@ mod tests {
             ),
             (
                 End::Unreachable("Could not resolve hostname box.example: Name or service not known".into()),
-                ["no server with this address", "spelled"],
+                ["with this address: ssh://dev@box.example:2222. Check", "spelled"],
             ),
             (
                 End::Unreachable("connect to host box.example port 2222: Connection refused".into()),

@@ -19,6 +19,7 @@ use crate::vm::remove::{
     self, DISMISS, HideWorktree, HostOs, Notice, NoticeKind, Refusal, RemoveWorktree, RunningTab, WorktreeFacts,
     delete_step, hide_step, on_hide_error, on_remove_error, on_removed,
 };
+use crate::vm::tray::menu::MORE;
 use crate::vm::tree::RowKey;
 
 /// "Open in Explorer" on the tree's cursor worktree, else the current one.
@@ -333,7 +334,12 @@ impl RootView {
 
     /// The notice for tests and the e2e control channel.
     pub fn notice(&self) -> Option<&Notice> {
-        self.notice.as_ref()
+        self.notice.as_ref().or(self.agent_notices.first())
+    }
+
+    /// How many more notices wait behind the one that shows.
+    pub fn notices_behind(&self) -> usize {
+        self.agent_notices.len() - usize::from(self.notice.is_none() && !self.agent_notices.is_empty())
     }
 
     /// The open confirmation dialog.
@@ -381,7 +387,11 @@ impl RootView {
     }
 
     fn notice_action(&mut self, label: &str, cx: &mut Context<Self>) {
-        let Some(notice) = self.notice.take() else { return };
+        let notice = match self.notice.take() {
+            Some(notice) => notice,
+            None if self.agent_notices.is_empty() => return,
+            None => self.agent_notices.remove(0),
+        };
         if label != DISMISS
             && let Some(path) = &notice.reveal
         {
@@ -419,6 +429,14 @@ impl RootView {
         } else {
             theme::FG
         };
+        let behind = self.notices_behind();
+        let more = (behind > 0).then(|| {
+            let count = div().flex_none().text_color(theme::MUTED);
+            ui_id(
+                count.child(MORE.replace("{n}", &behind.to_string())),
+                "term.notice.more",
+            )
+        });
         ui_id(
             row.child(
                 div()
@@ -430,6 +448,7 @@ impl RootView {
                     .child(notice.text.clone())
                     .tooltip(move |_, cx| tabs::tooltip(&whole, cx)),
             )
+            .children(more)
             .children(actions),
             "term.notice",
         )

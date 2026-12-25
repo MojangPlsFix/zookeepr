@@ -224,23 +224,27 @@ pub enum TabsEvent {
     /// The caption close button (Linux CSD; on Windows the OS sends the close request).
     CloseWindow,
     /// A drag or `tab.move_left`/`tab.move_right` moved a tab and sent its order; the host's tab list follows the
-    /// strip ([`follow_strip`]), since the daemon sends no event for an order change.
+    /// strip ([`follow_strip`]).
     Moved,
 }
 
-/// The host's tab list after the strip moved its tabs: the tabs the strip shows (ids in `strip`, in its order)
-/// take the list positions they held, in the strip's order; every other tab keeps its place.
-pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[String]) {
+/// The tabs of `strip` take the places they had in `list`, in its order. True when one moved.
+pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[String]) -> bool {
     let slots: Vec<usize> = (0..list.len())
         .filter(|&i| strip.iter().any(|s| s == id(&list[i])))
         .collect();
-    let moved: Vec<T> = strip
+    let wanted: Vec<usize> = strip
         .iter()
-        .filter_map(|s| list.iter().find(|t| id(t) == s).cloned())
+        .filter_map(|s| list.iter().position(|t| id(t) == s))
         .collect();
+    if slots == wanted {
+        return false;
+    }
+    let moved: Vec<T> = wanted.into_iter().map(|at| list[at].clone()).collect();
     for (slot, item) in slots.into_iter().zip(moved) {
         list[slot] = item;
     }
+    true
 }
 
 #[path = "tabs/harness.rs"]

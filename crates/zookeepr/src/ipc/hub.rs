@@ -95,6 +95,8 @@ struct Entry {
     focused: u64,
     /// The running app it belongs to (`Hello::app`).
     app: Option<String>,
+    /// An app that answers what a terminal asks ([`ANSWERS`]).
+    answers: bool,
 }
 
 #[derive(Default)]
@@ -365,6 +367,7 @@ impl Hub {
                 view: None,
                 focused: 0,
                 app: None,
+                answers: false,
             },
         );
         reg.retime();

@@ -2330,7 +2330,12 @@ SSH server". What follows is the agent's. Amends D43, whose commands all acted o
 - **A server that could not be connected stays in the list**, unlike in the dialog, whose Cancel takes it back: the user's next click
   on it is what the agent waits for. The error names the command that removes it.
 - **The user reads who did it**: a notice in the window names the terminal by its title when a server was added or removed or got
-  another address. The last one because the user might type his password there.
+  another address. The last one because the user might type his password there. Each line stays until he dismisses it, with the
+  number of those behind it, so that no later change hides one. The terminal is what `ZOOKEEPR_TERMINAL_ID` says, which a command
+  can set: `docs/security.md` says that the address in the sign-in question counts, not the name. Titles and names lose their
+  quotes there, or one could end the sentence and begin another.
+- **An app says that it answers** (agent, 2026-12-26): `app.asked` in `hello.features`. The core asks no other app and refuses at
+  once when there is only an older one, which would never answer.
 - **`--force`** is needed to remove a server while terminals run there, and to disconnect or hide an environment whose terminals end
   with the connection. `remove` counts what runs also when it would go on, since it leaves the user's view.
 - **Only a server is connected and disconnected.** A stopped distro is booted by the user alone (D37); this computer cannot be hidden.
@@ -2346,7 +2351,8 @@ SSH server". What follows is the agent's. Amends D43, whose commands all acted o
   the command: `state` is `unknown`, or what was known before, and `reason` says why. Installing stays the user's click. The hidden
   command with which the app makes the requests had this name and is `zookeepr app-update` now.
 - **Names and places** (agent, 2026-12-25): `terminal rename`, `terminal move`, `project move` and `worktree move --order` send the
-  requests the app sends. `worktree.update` takes a selector like the other worktree requests.
+  requests the app sends. `worktree.update` takes a selector like the other worktree requests. The open window takes the tabs'
+  order from the project's record, also for a move on another computer; while a move of its own strip is unanswered it keeps that.
 - **What an agent still cannot do**: read and change settings from a distro (ROADMAP), and update an agent program with open
   sessions. `agent.session_update` answers before anything happened and its outcome comes as an event for the window, so the
   command could not say whether it worked. It also ends sessions only once none of them works, and an agent that waits for the

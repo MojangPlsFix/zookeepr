@@ -3,15 +3,17 @@
 
 use serde_json::{Value, json};
 use zookeepr_proto::model::{ProjectView, Worktree};
-use zookeepr_proto::msg::TERMINAL_LIST;
+use zookeepr_proto::msg::{Reply, TERMINAL_LIST};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_REMOVE};
 
+use super::refusal::{log_refusal, refused};
 use super::{
-    EnvConn, FS_COMPLETE, PROJECT_ADD, PROJECT_REMOVE, PROJECT_UPDATE, Pending, WORKTREE_CREATE, WORKTREE_HIDE,
-    WORKTREE_UPDATE,
+    EnvConn, FS_COMPLETE, PROJECT_ADD, PROJECT_REMOVE, PROJECT_UPDATE, Pending, TERMINAL_UPDATE, Update,
+    WORKTREE_CREATE, WORKTREE_HIDE, WORKTREE_UPDATE,
 };
 use crate::vm::close::Action;
 use crate::vm::remove::RemoveWorktree;
+use crate::vm::tabs::follow_strip;
 
 impl EnvConn {
     /// `project.add`: a repository becomes a git project (M2.G2); a directory the core finds no repository in
@@ -138,16 +140,54 @@ impl EnvConn {
         self.live_request(PROJECT_REMOVE, json!({ "id": id }), pending)
     }
 
-    /// False for a record that arrives equal.
-    pub(super) fn upsert_project(&mut self, view: ProjectView) -> bool {
+    /// Nothing to tell for a record that arrives equal.
+    pub(super) fn upsert_project(&mut self, view: ProjectView) -> Vec<Update> {
         if self.projects.contains(&view) {
-            return false;
+            return Vec::new();
         }
+        let mut updates = vec![Update::Projects];
+        updates.extend(self.order_tabs(&view));
         self.projects.retain(|p| p.project.id != view.project.id);
         self.projects.push(view);
         self.projects.sort_by_key(|p| p.project.order);
         self.sort_worktrees();
-        true
+        updates
+    }
+
+    /// The strip moved a tab here and sent the request `id`. Until its answer the strip is ahead of what the core tells
+    /// of the moves before it.
+    pub fn tab_moved(&mut self, id: u64) {
+        self.tab_move = Some(id);
+    }
+
+    /// The core answered a change of a tab from the strip. After the last move its order counts again.
+    pub(super) fn tab_answered(&mut self, id: u64, reply: &Reply) -> Vec<Update> {
+        let mut updates = Vec::new();
+        if self.tab_move == Some(id) {
+            self.tab_move = None;
+            let projects = std::mem::take(&mut self.projects);
+            let moved = projects.iter().filter_map(|view| self.order_tabs(view)).last();
+            self.projects = projects;
+            updates.extend(moved);
+        }
+        if let Reply::Err(err) = reply {
+            log_refusal(&Pending::Fire(TERMINAL_UPDATE), err);
+            updates.extend(refused(TERMINAL_UPDATE, err));
+        }
+        updates
+    }
+
+    /// The tabs of `view`'s worktrees take its order, whoever moved them: a command, another computer's app.
+    fn order_tabs(&mut self, view: &ProjectView) -> Option<Update> {
+        if self.tab_move.is_some() {
+            return None;
+        }
+        let mut moved = false;
+        for worktree in &view.project.worktrees {
+            let order: Vec<String> = worktree.tab_order.iter().map(|id| id.as_str().to_owned()).collect();
+            moved |= follow_strip(&mut self.terminals, |t| t.id.as_str(), &order);
+        }
+        moved.then_some(Update::Terminals)
     }
 
     /// False for a record that arrives equal.

@@ -44,7 +44,7 @@ impl Registry {
         let apps = self
             .clients
             .iter()
-            .filter(|(_, e)| e.subscribed && e.role == Some(Role::App));
+            .filter(|(_, e)| e.subscribed && e.answers && e.role == Some(Role::App));
         let app = apps.map(|(&id, _)| id).filter(|&id| id < before).max()?;
         self.asks.last += 1;
         let ask = self.asks.last;
@@ -63,6 +63,22 @@ struct Asked {
     told: Receiver<OpOutcome>,
 }
 
+/// What to do about `op` once nobody waits for its answer any more.
+fn after_timeout(op: &AppOp) -> &'static str {
+    match op {
+        AppOp::EnvList | AppOp::Program { .. } | AppOp::UpdateCheck | AppOp::Unknown => {
+            "nothing was changed: run it again, and if that does not help, the user has to look at the zookeepr window"
+        }
+        AppOp::EnvAdd { .. }
+        | AppOp::EnvEdit { .. }
+        | AppOp::EnvRemove { .. }
+        | AppOp::EnvConnect { .. }
+        | AppOp::EnvDisconnect { .. }
+        | AppOp::EnvShow { .. }
+        | AppOp::EnvMove { .. } => "it may still go on: zookeepr env list shows how it stands",
+    }
+}
+
 impl Hub {
     /// Asks the attached app for `op` on behalf of client `from`, in terminal `by`, and waits up to `wait` for its answer.
     /// One that does not do it leaves it to the next.
@@ -74,8 +90,16 @@ impl Hub {
         wait: Duration,
     ) -> Result<Value, ErrorBody> {
         let until = Instant::now() + wait;
-        let mut refused = ErrorBody::new(ErrorCode::NotAvailable, "no zookeepr app is connected here")
-            .with_hint("the zookeepr app does this: it has to run, in the window or in the tray");
+        let mut refused = if self.lock().app().is_some() {
+            ErrorBody::new(
+                ErrorCode::NotAvailable,
+                "the zookeepr app that runs is too old for this",
+            )
+            .with_hint("the user has to quit it and start the installed one")
+        } else {
+            ErrorBody::new(ErrorCode::NotAvailable, "no zookeepr app is connected here")
+                .with_hint("the zookeepr app does this: it has to run, in the window or in the tray")
+        };
         let mut before = ClientId::MAX;
         loop {
             let asked = self.lock().ask(from, before, by.clone(), op.clone());
@@ -95,10 +119,16 @@ impl Hub {
                 Err(RecvTimeoutError::Timeout) => {
                     self.lock().asks.open.remove(&ask);
                     let late = format!("the zookeepr app did not finish within {} s", wait.as_secs());
-                    return Err(ErrorBody::new(ErrorCode::Timeout, late)
-                        .with_hint("it may still go on: zookeepr env list shows how it stands"));
+                    return Err(ErrorBody::new(ErrorCode::Timeout, late).with_hint(after_timeout(op)));
                 }
             }
+        }
+    }
+
+    /// Client `id` said that it answers questions.
+    pub(crate) fn answers(&self, id: ClientId) {
+        if let Some(entry) = self.lock().clients.get_mut(&id) {
+            entry.answers = true;
         }
     }
 
@@ -135,6 +165,7 @@ mod tests {
         let id = hub.add(Arc::new(ClientQueue::new(1 << 16, sock)));
         hub.decide(id, |_, _, _| ((), Some(role), Admission::None));
         if role == Role::App {
+            hub.answers(id);
             hub.subscribe(id, |_, _, _| Some(Arc::from(&b"x"[..])));
         }
         (peer, id)
@@ -168,6 +199,44 @@ mod tests {
         let refused = ask(&hub, from, LONG).unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotAvailable);
         assert!(refused.hint.is_some_and(|hint| hint.contains("app")));
+    }
+
+    /// An app of before `app.asked` would never answer: nobody waits for it, and one behind it that answers is asked.
+    #[test]
+    fn an_app_that_answers_no_question_is_not_asked() {
+        let hub = Arc::new(Hub::default());
+        let (_a, able) = client(&hub, Role::App);
+        let (_b, old) = client(&hub, Role::App);
+        hub.lock().clients.get_mut(&old).unwrap().answers = false;
+        let (_cli, from) = client(&hub, Role::Cli);
+        thread::scope(|s| {
+            let answer = s.spawn(|| ask(&hub, from, LONG));
+            hub.app_answered(able, AppAnswer::new(asked(&hub, able), Ok(json!("done"))));
+            assert_eq!(answer.join().unwrap(), Ok(json!("done")));
+        });
+        hub.remove(able);
+        let refused = ask(&hub, from, LONG).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::NotAvailable);
+        assert!(refused.message.contains("too old"), "{refused:?}");
+    }
+
+    /// `env list` shows how a change goes on, and nothing about what changes nothing.
+    #[test]
+    fn a_late_answer_has_the_hint_of_its_question() {
+        let hub = Arc::new(Hub::default());
+        let (_app, _) = client(&hub, Role::App);
+        let (_cli, from) = client(&hub, Role::Cli);
+        let connect = AppOp::EnvConnect { env: "box".into() };
+        for (op, listed) in [
+            (AppOp::EnvList, false),
+            (AppOp::UpdateCheck, false),
+            (AppOp::Program { name: "x".into() }, false),
+            (connect, true),
+        ] {
+            let late = hub.ask_app(from, None, &op, Duration::from_millis(1)).unwrap_err();
+            let hint = late.hint.unwrap();
+            assert_eq!(hint.contains("zookeepr env list"), listed, "{op:?}: {hint}");
+        }
     }
 
     /// Another computer's app may be the newest one here, and does nothing for this one's terminals.

@@ -113,6 +113,7 @@ impl RootView {
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
+            agent_notices: Vec::new(),
             passing: None,
             panel_slide: None,
             leaving: Vec::new(),
@@ -212,9 +213,10 @@ impl RootView {
             .map(|(i, spec)| EnvConn::new(i, spec, settings.clone(), theme::display(cell, DEFAULT_GRID)))
             .collect();
         let tab_wire = Rc::new(RefCell::new(None));
+        let tab_request = Rc::new(Cell::new(TAB_UPDATE_IDS));
         let requests = TabUpdates {
             wire: tab_wire.clone(),
-            next: Rc::new(Cell::new(TAB_UPDATE_IDS)),
+            next: tab_request.clone(),
         };
         let strip = StripInput::new(chrome);
         let tabs = cx.new(|cx| Tabs::new(strip.clone(), Box::new(requests), cx));
@@ -236,6 +238,7 @@ impl RootView {
             tabs,
             rail,
             tab_wire,
+            tab_request,
             strip,
             active: None,
             retry,

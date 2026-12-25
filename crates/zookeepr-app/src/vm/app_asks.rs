@@ -16,7 +16,7 @@ use super::server_words;
 use super::ssh_remove::{self, Kept};
 use super::tabs::short_name;
 
-/// The most characters of a terminal's title in a notice.
+/// The most characters of a terminal's title and of a server's name in a notice.
 const TITLE_MAX: usize = 40;
 /// After a sign-in was refused, an agent's next attempt before this many ms gets the same answer without one: servers lock
 /// out an address that keeps failing.
@@ -231,20 +231,26 @@ pub fn not_removed(server: &Server, kept: &Kept) -> ErrorBody {
 
 /// `copy.agent_servers`: the user reads what an agent did to his servers.
 pub fn added(who: &str, name: &str) -> String {
-    format!("{who} added the server {name}.")
+    format!("{who} added the server “{}”.", quoted(name))
 }
 
 pub fn removed(who: &str, name: &str) -> String {
-    format!("{who} removed the server {name}.")
+    format!("{who} removed the server “{}”.", quoted(name))
 }
 
 pub fn moved(who: &str, name: &str, address: &str) -> String {
-    format!("{who} changed the address of {name} to {address}.")
+    format!("{who} changed the address of “{}” to {address}.", quoted(name))
+}
+
+/// `raw`, which an agent chose, inside the quotes of a sentence: on one line, without a quote that would end it early.
+fn quoted(raw: &str) -> String {
+    let raw = raw.replace(['“', '”', '„', '‟', '"', '″', '＂', '〝', '〞', '〟', '❝', '❞'], "");
+    short_name(&raw, TITLE_MAX)
 }
 
 /// `copy.agent_who`: the terminal called `title` that asked, or a command that ran in none.
 pub fn who(title: Option<&str>) -> String {
-    let title = title.map(|title| short_name(title, TITLE_MAX));
+    let title = title.map(quoted);
     match title.filter(|title| !title.is_empty()) {
         Some(title) => format!("The terminal “{title}”"),
         None => "A zookeepr command".to_owned(),

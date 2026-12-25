@@ -315,6 +315,8 @@ struct Session {
     tabs: Entity<Tabs>,
     rail: Entity<Rail>,
     tab_wire: Rc<RefCell<Option<Wire>>>,
+    /// The id of the strip's next request.
+    tab_request: Rc<Cell<u64>>,
     /// What the strip shows.
     strip: StripInput,
     /// The visible tab.
@@ -495,6 +497,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
+    agent_notices: Vec<crate::vm::remove::Notice>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.
     passing: Option<(crate::vm::remove::Notice, Task<()>)>,
     /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).

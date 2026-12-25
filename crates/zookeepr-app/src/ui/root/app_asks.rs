@@ -129,7 +129,7 @@ impl RootView {
                 let Some(server) = added.map_err(refused)? else {
                     return Err(ErrorBody::new(ErrorCode::Internal, "the server is not in the list"));
                 };
-                self.notice = Some(Notice::new(NoticeKind::Info, app_asks::added(&who, server.name())));
+                self.tell_change(app_asks::added(&who, server.name()));
                 Ok(Done::Later(id_of(&server.key), Waits::Connect { added: true }))
             }
             AppOp::EnvConnect { env } => {
@@ -203,7 +203,7 @@ impl RootView {
                     .map_err(ErrorBody::bad_request)?;
                 if let Some(server) = Self::server(&row.id, cx).filter(|_| moves) {
                     let text = app_asks::moved(&who, server.name(), server.destination.as_str());
-                    self.notice = Some(Notice::new(NoticeKind::Info, text));
+                    self.tell_change(text);
                 }
                 self.row_of(&row.id, cx).map(Done::Now)
             }
@@ -365,12 +365,20 @@ impl RootView {
         }
         self.change_servers(|_| Ok(vec![Step::Remove(server.key.clone())]), false, window, cx)
             .map_err(refused)?;
-        self.notice = Some(Notice::new(NoticeKind::Info, app_asks::removed(&who, name)));
+        self.tell_change(app_asks::removed(&who, name));
         value(&EnvRemoved {
             removed: row.id.clone(),
             uninstalled: false,
         })
         .map(Done::Now)
+    }
+
+    /// The user reads what an agent did, each change until he dismisses it: no other notice takes its place.
+    fn tell_change(&mut self, text: String) {
+        let notice = Notice::new(NoticeKind::Info, text);
+        if !self.agent_notices.contains(&notice) {
+            self.agent_notices.push(notice);
+        }
     }
 
     /// zookeepr is still on `server`: who waits for its removal hears why.
@@ -408,7 +416,7 @@ impl RootView {
             (Waits::Update, _) => value(&self.update_told(cx)?),
             (Waits::Remove { .. }, Some(_)) => return None,
             (Waits::Remove { who, name }, None) => {
-                self.notice = Some(Notice::new(NoticeKind::Info, app_asks::removed(who, name)));
+                self.tell_change(app_asks::removed(who, name));
                 value(&EnvRemoved {
                     removed: ask.id.clone(),
                     uninstalled: true,
