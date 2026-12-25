@@ -16,7 +16,7 @@ use super::envs::setting_up;
 use super::layout;
 use super::mirrors::Mirrors;
 use super::tray_life;
-use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered, to_u16};
+use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered};
 use crate::conn::Inbox;
 use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS};
 use crate::ui::press::released;
@@ -71,7 +71,6 @@ impl RootView {
         });
         Self {
             saved: ui.clone(),
-            ui,
             resize: panel_vm::Resize::default(),
             projects,
             store: store.map(Saver::new),
@@ -105,6 +104,8 @@ impl RootView {
             _config: observer,
             _key_layout: key_layout,
             font,
+            measured: (font, ui.zoom_state().terminal, 1.0),
+            ui,
             session: None,
             registrations: None,
             window: None,
@@ -204,7 +205,7 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         let inbox = Inbox::default();
-        let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
+        let cell = self.device_cell().into();
         let conns: Vec<EnvConn> = envs
             .into_iter()
             .enumerate()
@@ -285,7 +286,7 @@ impl RootView {
 
     /// The environment `id`, without a launch, unless it is there already.
     pub(super) fn add_env(&mut self, id: String, name: String, linked: bool, cx: &mut Context<Self>) {
-        let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
+        let cell = self.device_cell().into();
         let settings = AppConfig::get(cx).settings_for(&id);
         let Some(s) = self
             .session

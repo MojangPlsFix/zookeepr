@@ -483,6 +483,8 @@ pub struct RootView {
     _key_layout: Subscription,
     /// `config [terminal]`'s font (size and line height), followed on reload (M1.U8).
     font: TerminalFont,
+    /// What the cores were told the size of a cell for: the font, the terminal zoom and the window's scale.
+    measured: (TerminalFont, ZoomStep, f32),
     session: Option<Session>,
     /// A registry reading that arrived before the session started.
     registrations: Option<Vec<crate::vm::distro_list::Registered>>,

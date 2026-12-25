@@ -195,7 +195,7 @@ fn a_killed_core_leaves_the_programs_running_and_their_output_kept() {
     assert!(log.contains("previous=Crash") && log.contains("class=Crash"), "{log}");
 }
 
-/// AC-CORE-61: a picture and its number are there for the next core, one that takes over and one after a crash: a program
+/// AC-CORE-63: a picture and its number are there for the next core, one that takes over and one after a crash: a program
 /// that places it again is told `OK`. Its own pixels are in the output the holder keeps.
 #[cfg(unix)]
 #[test]

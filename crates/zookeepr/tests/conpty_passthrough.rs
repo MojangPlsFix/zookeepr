@@ -95,7 +95,7 @@ fn printed(name: &str, script: &str) -> String {
     text
 }
 
-/// AC-PTY-38: pictures get through as they are, in the order of the text, and so do the answers to a program that asks: a
+/// AC-PTY-37: pictures get through as they are, in the order of the text, and so do the answers to a program that asks: a
 /// cell's size as it is, the one about pictures key by key.
 #[test]
 fn bundled_passes_pictures() {

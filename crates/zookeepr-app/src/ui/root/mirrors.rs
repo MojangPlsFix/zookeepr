@@ -4,9 +4,12 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Subscription, Window};
 
+use zookeepr_proto::picture::{PictureKey, PicturePart};
+
 use super::RootView;
 use crate::conn::mirror::{MirrorFeed, Port, StreamPort, StreamSink};
 use crate::conn::{StreamFrame, Wire};
+use crate::ui::pictures::PictureStore;
 use crate::ui::terminal_view::{InputOwner, TerminalEvent, TerminalView, Vt};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::keymap::Keymap;
@@ -27,15 +30,33 @@ type Targets = Rc<RefCell<HashMap<String, PasteTarget>>>;
 
 /// The mirrors by tab id, which of their views owns text input (the focused tab's), and the paste targets.
 #[derive(Default)]
-pub struct Mirrors(HashMap<String, Mirror>, InputOwner, Targets);
+pub struct Mirrors(HashMap<String, Mirror>, InputOwner, Targets, Option<Shown>);
+
+/// The store of the pictures, and what asks the cores for them.
+struct Shown(Entity<PictureStore>, #[allow(dead_code)] Subscription);
 
 impl Mirrors {
-    /// A mirror for `id` with `font` at terminal zoom `zoom`, created when missing (before its attach is sent);
+    /// The picture `ask`ed for came from environment `env`, or none (`part`).
+    pub fn picture(&self, env: usize, key: PictureKey, part: Option<&PicturePart>, cx: &mut Context<RootView>) {
+        if let Some(Shown(store, _)) = &self.3 {
+            store.update(cx, |store, cx| store.arrived(env, key, part, cx));
+        }
+    }
+
+    /// The link of environment `env` ended.
+    pub fn pictures_lost(&self, env: usize, cx: &mut Context<RootView>) {
+        if let Some(Shown(store, _)) = &self.3 {
+            store.update(cx, |store, _| store.link_lost(env));
+        }
+    }
+
+    /// A mirror for `id` of environment `env` with `font` at terminal zoom `zoom`, created when missing (before its attach is sent);
     /// `open` is whether its environment takes input now, `console_host` whether its core's terminals run behind one.
     #[allow(clippy::too_many_arguments)]
     pub fn ensure(
         &mut self,
         id: &str,
+        env: usize,
         keymap: &Keymap,
         font: TerminalFont,
         zoom: ZoomStep,
@@ -67,6 +88,12 @@ impl Mirrors {
             view
         });
         let tab = Rc::new(RefCell::new(id.to_owned()));
+        let Shown(pictures, _) = self.3.get_or_insert_with(|| {
+            let store = cx.new(|_| PictureStore::default());
+            let asks = cx.subscribe(&store, |root, _, ask, cx| root.ask_picture(ask, cx));
+            Shown(store, asks)
+        });
+        view.update(cx, |v, cx| v.set_pictures(pictures.clone(), env, Rc::clone(&tab), cx));
         let (targets, target_tab) = (Rc::clone(&self.2), Rc::clone(&tab));
         view.update(cx, |v, _| {
             v.set_paste_target(Rc::new(move || targets.borrow().get(&*target_tab.borrow()).cloned()));

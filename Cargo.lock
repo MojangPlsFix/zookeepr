@@ -7484,6 +7484,8 @@ dependencies = [
  "jiff",
  "log",
  "miniz_oxide 0.8.9",
+ "png",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",

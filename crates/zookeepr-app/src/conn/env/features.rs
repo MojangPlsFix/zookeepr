@@ -3,9 +3,10 @@
 use serde_json::{Value, json};
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
+use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
 
-use super::{EnvConn, Pending, Update};
+use super::{EnvConn, Pending, Update, params};
 use crate::vm::paste::send::Part;
 
 /// The core's answer `value` to a part for `terminal`.
@@ -57,6 +58,14 @@ impl EnvConn {
             terminal: terminal.to_owned(),
         };
         self.live_request(TERMINAL_PUT_FILE, params, pending)
+    }
+
+    /// `terminal.picture`: the bytes from `from` on of picture `key`, which `terminal` shows; the answer comes as
+    /// [`Update::Picture`]. False (nothing sent) without a live connection.
+    pub fn ask_picture(&mut self, terminal: &str, key: PictureKey, from: u32) -> bool {
+        let Ok(id) = terminal.parse() else { return false };
+        let ask = params(TerminalPicture { id, key, from });
+        self.live_request(TERMINAL_PICTURE, ask, Pending::Picture { key })
     }
 
     /// `terminal.put_part` of `part` for `terminal`; the answer comes as [`Update::PartPut`]. False (nothing sent) without

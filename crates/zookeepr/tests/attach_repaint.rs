@@ -412,7 +412,7 @@ fn a_picture_of_5_mb_passes_a_viewer_by() {
 
 #[test]
 fn programs_know_how_large_a_cell_is() {
-    // AC-PTY-37: from the kernel and from the terminal, also after the app's cells change.
+    // AC-PTY-36: from the kernel and from the terminal, also after the app's cells change.
     let home = Home::new();
     let server = home.serve();
     let mut app = Client::connect(&home, "app");

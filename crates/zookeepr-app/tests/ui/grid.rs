@@ -81,7 +81,7 @@ impl Render for GridScene {
                     for (i, pane) in panes.borrow_mut().iter_mut().enumerate() {
                         let at = Bounds::new(bounds.origin + point(px(0.0), px(h * i as f32)), size(px(w), px(h)));
                         pane.painter
-                            .paint_grid(at, &pane.frame, &metrics, pane.view, window, cx);
+                            .paint_grid(at, &pane.frame, &[], &metrics, pane.view, window, cx);
                     }
                 },
             )

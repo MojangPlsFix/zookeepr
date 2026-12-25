@@ -54,7 +54,7 @@ fn osc7501_report_split_across_writes_fires_once() {
     assert_eq!(rec.take(), vec![blocked_terraform()]);
 }
 
-/// AC-PTY-37 (the terminal's half): a cell's size is told once it is known, on the question and on a change.
+/// AC-PTY-36 (the terminal's half): a cell's size is told once it is known, on the question and on a change.
 #[test]
 fn size_queries_have_the_cells_in_pixels() {
     let (mut t, rec) = recorded();

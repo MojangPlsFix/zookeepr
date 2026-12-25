@@ -1,6 +1,7 @@
 //! Worktree, project and usage operations over a live connection: replies, `op` progress and refusals.
 
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::picture::{PictureFormat, PictureKey, PicturePart, TERMINAL_PICTURE};
 use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
 use zookeepr_proto::workspace::PROJECT_REMOVE;
 use zookeepr_proto::worktree::WORKTREE_CREATE;
@@ -296,6 +297,52 @@ fn put_part_answers_with_the_paths_or_why_not() {
         "{updates:?}"
     );
     assert!(!c.put_part("t_00000001", part(true)), "no link");
+}
+
+/// A picture is asked for part by part; none comes back for one the core no longer has, and nothing is said of it.
+#[test]
+fn a_picture_comes_or_not() {
+    let (mut c, rx, link) = live();
+    let key = PictureKey([7; 16]);
+    assert!(c.ask_picture("t_00000001", key, 300));
+    let req = last_request(&rx);
+    let ask = json!({"id": "t_00000001", "key": "07".repeat(16), "from": 300});
+    assert_eq!((req.m.as_str(), req.p), (TERMINAL_PICTURE, ask));
+    let part = PicturePart {
+        format: PictureFormat::Png,
+        width: 4,
+        height: 3,
+        size: 302,
+        data: "aGk=".into(),
+    };
+    let answer = serde_json::to_value(&part).expect("json");
+    let updates = c.on_item(link, ok(req.id, answer), 2);
+    assert_eq!(updates, [Update::Picture { key, part: Some(part) }]);
+    assert!(c.ask_picture("t_00000001", key, 0));
+    let refused = Item::Msg(DaemonMsg::Response(Response {
+        id: last_request(&rx).id,
+        reply: Reply::Err(ErrorBody::new(ErrorCode::NotAvailable, "gone")),
+    }));
+    assert_eq!(c.on_item(link, refused, 3), [Update::Picture { key, part: None }]);
+    assert!(!c.ask_picture("p_1", key, 0), "a tab without a terminal");
+    c.on_item(link, Item::Ended("gone".into()), 4);
+    assert!(!c.ask_picture("t_00000001", key, 0), "no link");
+}
+
+/// A cell's size goes to the core when it changes, and to the next one on connecting.
+#[test]
+fn a_new_cell_size_is_told() {
+    let (mut c, rx, link) = live();
+    let cell = c.display.cell;
+    sent(&rx);
+    c.set_cell(cell);
+    assert_eq!(sent(&rx).len(), 0);
+    c.set_cell([18, 40]);
+    let req = last_request(&rx);
+    assert_eq!((req.m.as_str(), &req.p["cell"]), ("display.set", &json!([18, 40])));
+    c.on_item(link, Item::Ended("gone".into()), 4);
+    c.set_cell([9, 20]);
+    assert_eq!(c.display.cell, [9, 20]);
 }
 
 /// `agent.mark_unread` is offered only with a core that lists the feature: an alpha 2 core does not.
