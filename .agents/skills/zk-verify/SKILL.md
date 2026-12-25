@@ -11,13 +11,13 @@ description: >-
 | When | Run |
 |---|---|
 | While editing | one test: `just test-unit <crate>`, `just test-int <area or target>`, `just e2e <id>`, `just ui-test <module>` |
-| Once after the last edit | `just test-affected <base>` (your branch point), under a minute |
+| Once after the last edit | `just test-affected <base>` (your branch point), one to three minutes |
 | A module of `ci/mutants-critical.txt` changed | `just mutants-diff <base>` too |
 | Each merge | Windows, if `just test-affected` says platform code changed; the push hook runs `just precheck` |
 | Pull request | CI: what changed while it is a draft, everything once it is ready |
 
-Nothing on top of this: no whole suites, `just precheck` or Windows per agent. `ci/affected.py` picks by file name: give a new module,
-suite or journey its line there, and correct it when a review or CI finds what it did not pick. New behaviour is also
+Nothing on top of this: no whole suites, `just precheck` or Windows per agent. `ci/affected.py` picks by crate; a fix
+whose test it did not run becomes a line of its REGRESSIONS. New behaviour is also
 tried in the running program: that, not more test runs, found alpha 6's bugs.
 
 - Areas of `test-int`: core, pty, cli, git, agent, usage, wsl, app, ssh. Recipes, launch scripts, test helpers and CLI management

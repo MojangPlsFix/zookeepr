@@ -6,8 +6,8 @@
 # plus target/e2e/bin/); `int-e2e-linux`, `int-e2e-windows` and `ui-windows` only unpack and run them (ci/run-archived.sh).
 # `changes` says what runs (ci/affected.py; DECISIONS 2026-12-25 "Development speed"): on a **draft** pull request the
 # tests of what changed, on Linux, and Windows for platform code; everything once it is ready for review, on `main` and on
-# a dispatch; no build for a documentation-only change. A draft's last job is called `ci-draft`, so the required check
-# `ci-passed` only ever comes from a full run. `e2e-wsl`, the WSL1 journeys on windows-2025, runs on a pull request for
+# a dispatch; no build for a documentation-only change. A draft's last job is called `ci-draft` and a
+# dispatch's `ci-dispatch`, so the required check `ci-passed` only ever comes from a full run with the mutation gate. `e2e-wsl`, the WSL1 journeys on windows-2025, runs on a pull request for
 # WSL-relevant code (DECISIONS 2026-12-17; e2e-nightly.yml runs it every night). Rust caches are saved on `main` only;
 # pull requests restore them.
 name: ci
@@ -1159,10 +1159,10 @@ jobs:
 
   # The one required check of the `main` ruleset (a PR is required, 0 approvals): green only when every job above is.
   # GATES names the output of `changes` that lets a job run; its skip counts only where that output is `false`, and any
-  # other skip is a failure. On a draft the check has another name, so that a run of the affected tests alone never
-  # satisfies the ruleset, also not in the moment between "ready for review" and the full run's start.
+  # other skip is a failure. On a draft and when started by hand (which has no mutation gate) the check has another
+  # name, so that neither satisfies the ruleset, also not between "ready for review" and the full run's end.
   ci-passed:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'ci-draft' || 'ci-passed' }}
+    name: ${{ github.event_name == 'workflow_dispatch' && 'ci-dispatch' || github.event.pull_request.draft && 'ci-draft' || 'ci-passed' }}
     if: always()
     needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, release-allowlist, int-e2e-linux, int-e2e-windows, dogfood-linux, dogfood-windows, e2e-wsl, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
     runs-on: ubuntu-24.04

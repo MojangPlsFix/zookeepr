@@ -40,6 +40,7 @@ grep -qE 'changes-gate|cache-key' <<<"$out" && check "the real ci.yml fails: $ou
 
 G=changes-gate
 break_it "a draft's check satisfies the ruleset" $G 'must be called' 's = s.replace("&& \x27ci-draft\x27 || \x27ci-passed\x27", "&& \x27ci-passed\x27 || \x27ci-passed\x27")'
+break_it "a dispatch satisfies the ruleset" $G 'must be called' 's = s.replace("github.event_name == \x27workflow_dispatch\x27 && \x27ci-dispatch\x27 || ", "")'
 break_it "ready for review runs nothing" $G 'ready_for_review' 's = s.replace(", ready_for_review]", "]")'
 break_it "the draft state ignored" $G 'take DRAFT' 's = s.replace("github.event.pull_request.draft }}\n        run", "true }}\n        run")'
 break_it "a gate of its own" $G 'smoke-2204. must be gated with exactly' 's = s.replace("  smoke-2204:\n    needs: [changes, release-linux, musl-linux]\n    if: needs.changes.outputs.full", "  smoke-2204:\n    needs: [changes, release-linux, musl-linux]\n    if: needs.changes.outputs.ui")'

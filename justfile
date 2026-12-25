@@ -296,6 +296,7 @@ test-root:
 # no sleep over 100 ms, every integration target in a test-int area), its selftest first.
 [group('test')]
 test-policy:
+    {{ python }} ci/affected.py --selftest
     {{ python }} ci/test-policy.py --selftest
     {{ python }} ci/test-policy.py
 
@@ -349,30 +350,19 @@ e2e *args:
         nextest=(cargo nextest run {{ TEST_BUILD }} --test e2e_journeys)
         "${nextest[@]}" --no-run
     fi
-    # Journeys that measure latency (E2E-14's keystroke bound) run alone after the rest: on a shared runner the
-    # parallel journeys' load would be what they measure.
-    solo='test(/^e2e_14::/)'
-    list=("${nextest[@]}"); list[2]=list
-    count() { "${list[@]}" -E "$1" --message-format oneline 2>/dev/null | grep -c . || true; }
-    batches=()
-    (($(count "($expr) & !($solo)") == 0)) || batches+=("($expr) & !($solo)")
-    (($(count "($expr) & ($solo)") == 0)) || batches+=("($expr) & ($solo)")
-    ((${#batches[@]})) || { echo "e2e: no journey matches $expr" >&2; exit 1; }
-    # The unpartitioned selection above must exist, but an individual batch may have no tests in this shard.
+    # The selection must match something; a shard of it may be empty.
     no_tests=fail
     ((${#extra[@]} == 0)) || no_tests=pass
     mark=$(ci/holder-audit.sh mark)
     trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
     for ((run = 1; run <= repeat; run++)); do
-        for batch in "${batches[@]}"; do
-            ci/skips.sh "${nextest[@]}" --no-tests="$no_tests" -E "$batch" "${extra[@]}" \
-                || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
-        done
+        ci/skips.sh "${nextest[@]}" --no-tests="$no_tests" -E "$expr" "${extra[@]}" \
+            || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
     done
 
-# The one run after the last edit (the zk-verify skill), under a minute on a warm build: format, then the unit tests of
-# the changed crates and of what depends on them, and the suites, journeys and UI modules that ci/affected.py picks for
-# the files changed since `base`. Everything runs on the pull request once it is ready for review.
+# The one run after the last edit (the zk-verify skill): format, then every test the files changed since `base` can break
+# (ci/affected.py: by crate), one to three minutes on a warm build. Everything runs on the pull request once it is
+# ready for review.
 [group('test')]
 test-affected base="":
     #!/usr/bin/env bash
@@ -380,40 +370,39 @@ test-affected base="":
     start=$SECONDS
     plan=$({{ python }} ci/affected.py plan {{ base }})
     eval "$plan"
-    echo "affected: $files files; unit=[$unit] int=[$int] e2e=[$e2e] ui=[$ui]"
+    echo "affected: $files files; unit=$unit int=[$int] e2e=[$e2e] ui=$ui installers=$installers"
     cargo fmt --all -- --check
-    if [[ -n $unit$int$e2e$ui ]]; then
-        set -f
-        declare -A suites=()
-        while read -r name patterns; do
-            [[ -z $name || $name == \#* ]] || suites[$name]=$patterns
-        done < ci/test-areas.txt
-        targets=()
-        for s in $int; do targets+=(${suites[$s]:-$s}); done
+    if ((unit || ui)) || [[ -n $int$e2e ]]; then
         build=() exprs=()
-        if [[ -n $unit ]]; then build+=(--lib --test 'fast_*'); exprs+=("({{ UNIT_FILTER }}) & ($unit)"); fi
-        if ((${#targets[@]})); then
-            for t in "${targets[@]}"; do build+=(--test "$t"); done
-            joined=$(IFS='|'; echo "${targets[*]}")
-            exprs+=("kind(test) & binary(/^(${joined//\*/.*})\$/)")
+        if ((unit)); then build+=(--lib --test 'fast_*'); exprs+=("({{ UNIT_FILTER }})"); fi
+        if [[ $int == all ]]; then
+            build+=(--tests)
+            exprs+=("kind(test) & !binary(/^fast_/) & !binary(/^e2e_/) & !binary(/^ui$/)")
+        elif [[ -n $int ]]; then
+            for t in $int; do build+=(--test "$t"); done
+            exprs+=("kind(test) & binary(/^(${int// /|})\$/)")
         fi
         if [[ -n $e2e ]]; then
             build+=(--test e2e_journeys)
-            exprs+=("binary(=e2e_journeys) & test(/(^|::)e2e_(${e2e// /|})_/) & !test(/_full\$/)")
+            names=${e2e// /|}
+            exprs+=("binary(=e2e_journeys) & test(/(^|::)e2e_(${names/#all/[0-9]+})_/) & !test(/_full\$/)")
         fi
-        if [[ -n $ui ]]; then build+=(--test ui); fi
+        if ((ui)); then build+=(--test ui); fi
         just e2e-build
         cargo nextest run {{ TEST_BUILD }} "${build[@]}" --no-run
         echo "affected: compiled after $((SECONDS - start)) s"
         [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
         if ((${#exprs[@]})); then
             expr=$(printf ' | (%s)' "${exprs[@]}")
+            expr="(${expr:3})"
+            ((scripts)) || expr+=" & !test(=no_part_of_a_script_takes_anything_of_the_users)"
             mark=$(ci/holder-audit.sh mark)
             trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-            ci/skips.sh cargo nextest run {{ TEST_BUILD }} "${build[@]}" --no-tests=pass --status-level slow -E "${expr:3}"
+            ci/skips.sh cargo nextest run {{ TEST_BUILD }} "${build[@]}" --no-tests=pass --status-level slow -E "$expr"
         fi
-        if [[ $ui == all ]]; then just ui-test; elif [[ -n $ui ]]; then just ui-test $ui; fi
+        if ((ui)); then just ui-test; fi
     fi
+    if ((installers)); then just installers-check; fi
     if ((windows)); then echo "affected: platform code changed: it runs natively once per merge (the zk-verify skill, Windows)"; fi
     echo "affected: ok in $((SECONDS - start)) s"
 

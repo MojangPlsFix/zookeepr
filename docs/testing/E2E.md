@@ -1323,7 +1323,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 ## 6. Self-validation loop for the implementation agent
 
-**After the last edit** `just test-affected` runs what `ci/affected.py` picks for the changed files; this table is for work in progress and for new entries of that map.
+**After the last edit** `just test-affected` runs every test the changed files can break (`ci/affected.py`); this table is for work in progress.
 
 **Which tier for which change:**
 

@@ -6,9 +6,10 @@
   python3 ci/release-gate.py --selftest
 
 Both gates judge a run of e2e-nightly.yml / mutants-weekly.yml (`gh`, GH_TOKEN and GH_REPO from the environment):
-  - a completed run of the tagged commit SHA that qualifies is used (newest first); otherwise a run still in progress is
-    watched until it ends; with no run at all the workflow is dispatched on REF (once) and its run watched. Only
-    `schedule` and `workflow_dispatch` runs count.
+  - the newest run of the tagged commit SHA decides: one in progress is watched until it ends, a red one fails the gate,
+    also when an older one was green (run its failed jobs again). A cancelled run says nothing, nor does a green one that
+    tested nothing (ci/scheduled-run.sh, which found an older green run): the run before it decides. With no run at all
+    the workflow is dispatched on REF (once) and its run watched. Only `schedule` and `workflow_dispatch` runs count.
   - e2e: a run qualifies when every group of REQUIRED_E2E has every job the nightly workflow declares for it (a
     matrix group is one job `<group> (<values>)` per leg; needs `yq`) and all of them succeeded: the e2e journeys and, since DECISIONS 2026-12-22, the nightly's int, systemd, offline,
     git and shell jobs (not `flake-hunt` or `report`). A group with a leg missing, skipped or cancelled has no
@@ -19,8 +20,9 @@ Both gates judge a run of e2e-nightly.yml / mutants-weekly.yml (`gh`, GH_TOKEN a
     in its release notes, and a `fail` record (or one of another commit) fails every tag. Writes DIR/e2e-report.md
     (the gate result over the nightly's report) and DIR/notes-e2e.md (its line of the release body: the result, a link
     and the warning, never the report).
-  - mutants: the last good weekly run counts too (DECISIONS 2026-12-25): one of an ancestor of SHA, at most
-    MUTANTS_MAX_AGE_DAYS old, whose `report` job is green as well. What changed since then passed `mutants-pr` in the
+  - mutants: without a run of SHA the last weekly run counts (DECISIONS 2026-12-25): one of an ancestor of SHA, at most
+    MUTANTS_MAX_AGE_DAYS old, whose `report` job is green as well. If the last one is red, no older one stands in for it
+    and the workflow is dispatched. What changed since then passed `mutants-pr` in the
     modules of ci/mutants-critical.txt. A run of SHA itself comes first.
     A run qualifies when every shard job `shard (k)` succeeded (a shard with missed mutants succeeds: the
     ratio judges them) and its artifacts hold every `mutants-shard-k` (the shard count is read from the weekly
@@ -138,22 +140,25 @@ def eligible(runs: list, sha: str) -> list:
     return sorted(mine, key=lambda r: (r.get("createdAt", ""), r.get("databaseId", 0)), reverse=True)
 
 
+def says_something(run: dict) -> bool:
+    """Whether a completed run that does not qualify is red: not cancelled, nor green without having tested anything."""
+    return run.get("conclusion") not in ("cancelled", "success")
+
+
 def decide(runs: list, sha: str, judge) -> tuple:
     """("use", run, verdict) | ("wait", run) | ("dispatch",) | ("fail", run, verdict).
     judge(run) -> verdict dict with "ok"; it is asked for completed runs only."""
-    mine = eligible(runs, sha)
-    if not mine:
-        return ("dispatch",)
-    done = [r for r in mine if r.get("status") == "completed"]
-    verdicts = {}
-    for run in done:
-        verdicts[run["databaseId"]] = judge(run)
-        if verdicts[run["databaseId"]]["ok"]:
-            return ("use", run, verdicts[run["databaseId"]])
-    active = [r for r in mine if r.get("status") != "completed"]
-    if active:
-        return ("wait", active[0])
-    return ("fail", done[0], verdicts[done[0]["databaseId"]])
+    newest = None
+    for run in eligible(runs, sha):
+        if run.get("status") != "completed":
+            return ("wait", run)
+        verdict = judge(run)
+        if verdict["ok"]:
+            return ("use", run, verdict)
+        newest = newest or ("fail", run, verdict)
+        if says_something(run):
+            return ("fail", run, verdict)
+    return newest or ("dispatch",)
 
 
 def e2e_header(sha: str, run: dict, verdict: dict, wsl2: dict, prerelease: bool) -> str:
@@ -191,15 +196,25 @@ def shard_count(workflow_text: str) -> int:
     return int(counts.pop())
 
 
-def recent_runs(runs: list, sha: str, now: datetime, is_ancestor) -> list:
-    """The completed runs of other commits that may stand for SHA, newest first: of an ancestor of it whose last run is
-    young enough (a scheduled run of a commit that was green already ends at once, and stands for the older one)."""
+def stand_in(runs: list, sha: str, now: datetime, is_ancestor, judge) -> dict | None:
+    """The run of an ancestor of SHA that stands for it: the last one that says anything, if it is good and young. A green
+    run that tested nothing makes the older run of its commit, which it found, as young as itself."""
     oldest = (now - timedelta(days=MUTANTS_MAX_AGE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    done = [r for r in runs if r.get("event") in EVENTS and r.get("status") == "completed" and r.get("headSha") != sha]
-    young = {r["headSha"] for r in done if r.get("createdAt", "") >= oldest}
-    mine = [r for r in done if r["headSha"] in young]
-    mine.sort(key=lambda r: r["createdAt"], reverse=True)
-    return [r for r in mine if is_ancestor(r["headSha"])]
+    renewed = set()
+    for run in sorted(runs, key=lambda r: r.get("createdAt", ""), reverse=True):
+        if (run.get("event") not in EVENTS or run.get("status") != "completed" or run["headSha"] == sha
+                or run.get("conclusion") == "cancelled" or not is_ancestor(run["headSha"])):
+            continue
+        young = run["createdAt"] >= oldest or run["headSha"] in renewed
+        if judge(run)["ok"]:
+            if young:
+                return run
+        elif says_something(run):
+            print(f"release-gate: the last {MUTANTS_WORKFLOW} run {run.get('url')} is red: no older one counts")
+            return None
+        elif young:
+            renewed.add(run["headSha"])
+    return None
 
 
 def judge_mutants(jobs: list, artifact_names: list, shards: int, reported: bool = False) -> dict:
@@ -338,9 +353,8 @@ def gate_mutants(sha: str, ref: str, out: Path) -> int:
     try:
         run = None
         if not eligible(list_runs(MUTANTS_WORKFLOW, sha), sha):
-            recent = recent_runs(list_runs(MUTANTS_WORKFLOW, None), sha, datetime.now(timezone.utc),
-                                 lambda old: is_ancestor(old, sha))
-            run = next((r for r in recent if judge(r, reported=True)["ok"]), None)
+            run = stand_in(list_runs(MUTANTS_WORKFLOW, None), sha, datetime.now(timezone.utc),
+                           lambda old: is_ancestor(old, sha), lambda r: judge(r, reported=True))
         if run is None:
             run, _ = acquire(MUTANTS_WORKFLOW, sha, ref, judge)
         gh("run", "download", str(run["databaseId"]), "--pattern", "mutants-shard-*", "--dir", str(out / "shards"))
@@ -406,18 +420,23 @@ def selftest() -> int:
         check(not judge_wsl2("not json", "s1", prerelease)["ok"], f"garbage fails (prerelease {prerelease})")
 
     # run choice
-    def run(i, status="completed", event="schedule", sha="s1", at="2026-12-17T02:30:00Z"):
-        return {"databaseId": i, "status": status, "event": event, "headSha": sha, "createdAt": at, "url": f"u{i}"}
+    def run(i, status="completed", event="schedule", sha="s1", at="2026-12-17T02:30:00Z", conclusion="failure"):
+        return {"databaseId": i, "status": status, "event": event, "headSha": sha, "createdAt": at, "url": f"u{i}",
+                "conclusion": conclusion if status == "completed" else None}
 
     ok, bad = {"ok": True}, {"ok": False, "problems": ["x"]}
     verdicts = {1: bad, 2: ok, 3: bad}
     judge = lambda r: verdicts[r["databaseId"]]  # noqa: E731
     check(decide([], "s1", judge) == ("dispatch",), "no run dispatches")
     check(decide([run(1, sha="other"), run(2, event="push")], "s1", judge) == ("dispatch",), "other commits and events do not count")
-    check(decide([run(1), run(2, at="2026-12-16T02:30:00Z")], "s1", judge)[:2] == ("use", run(2, at="2026-12-16T02:30:00Z")), "an older green run is used")
-    check(decide([run(1), run(3, status="in_progress")], "s1", judge)[0] == "wait", "an active run is awaited when nothing is green")
-    check(decide([run(2), run(3, status="in_progress")], "s1", judge)[0] == "use", "green beats waiting")
-    check(decide([run(1), run(3, at="2026-12-18T00:00:00Z")], "s1", judge)[0:2] == ("fail", run(3, at="2026-12-18T00:00:00Z")), "newest red run fails")
+    older = run(2, at="2026-12-16T02:30:00Z", conclusion="success")
+    check(decide([run(1), older], "s1", judge)[:2] == ("fail", run(1)), "a newer red run fails, whatever was green before")
+    for conclusion in ("cancelled", "success"):
+        check(decide([run(1, conclusion=conclusion), older], "s1", judge)[:2] == ("use", older), f"a {conclusion} run without a verdict")
+    check(decide([run(1, conclusion="cancelled")], "s1", judge)[0] == "fail", "no verdict at all fails")
+    check(decide([run(1, conclusion="cancelled"), older, run(3, at="2026-12-15T02:30:00Z")], "s1", judge)[0] == "use", "an older red run")
+    check(decide([older, run(3, status="in_progress")], "s1", judge)[:2] == ("wait", run(3, status="in_progress")), "a newer run is awaited")
+    check(decide([run(3, status="in_progress", at="2026-12-15T02:30:00Z"), older], "s1", judge)[0] == "use", "an older one is not")
 
     # the acquire loop dispatches once, polls for the run, watches it, then judges it
     state = {"runs": [], "dispatched": 0, "watched": []}
@@ -487,12 +506,28 @@ def selftest() -> int:
     check(v["problems"] == ["report: failed: report"], f"a weekly run below the threshold: {v}")
     check(not judge_mutants(shards, names, 8, reported=True)["ok"], "a weekly run without a report")
     now = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
-    weekly = [run(1, sha="old", at="2026-12-15T11:59:59Z"), run(2, sha="a", at="2026-12-19T02:37:00Z"),
-              run(3, sha="b", at="2026-12-20T02:37:00Z"), run(4, sha="side", at="2026-12-21T02:37:00Z"),
-              run(5, sha="c", status="in_progress", at="2026-12-22T02:37:00Z"), run(6, sha="d", event="push"),
-              run(7, sha="s1", at="2026-12-23T02:37:00Z"), run(8, sha="a", at="2026-12-05T02:37:00Z")]
-    got = recent_runs(weekly, "s1", now, lambda old: old != "side")
-    check([r["databaseId"] for r in got] == [3, 2, 8], f"recent runs: {got}")
+    day = lambda d: f"2026-12-{d:02}T07:07:00Z"  # noqa: E731
+    good = run(1, "completed", sha="a", at=day(19), conclusion="success")
+    red = lambda i, d, **k: run(i, **{"sha": "b", "at": day(d), **k})  # noqa: E731
+    for want, others, what in (
+            (1, [], "a good weekly run"),
+            (None, [red(2, 22)], "a newer red run"),
+            (1, [red(2, 12)], "an older red run"),
+            (1, [red(2, 22, conclusion="cancelled")], "a cancelled run says nothing"),
+            (1, [red(2, 22, sha="side")], "a red run of another branch"),
+            (1, [red(2, 22, event="push")], "a run of another event"),
+            (1, [red(2, 22, status="in_progress")], "a run in progress"),
+            (1, [red(2, 22, sha="a", conclusion="success")], "a run that ended at once")):
+        got = stand_in([good, *others], "s1", now, lambda old: old != "side", lambda r: {"ok": r["databaseId"] == 1})
+        check((got or {}).get("databaseId") == want, f"{what}: {got}")
+    old = {**good, "createdAt": day(5)}
+    for want, others, what in (
+            (None, [], "too old"),
+            (None, [red(2, 22, sha="a", conclusion="cancelled")], "a cancelled run renews nothing"),
+            (None, [red(2, 22, sha="b", conclusion="success")], "the run of another commit renews nothing"),
+            (1, [red(2, 22, sha="a", conclusion="success")], "a green run that tested nothing renews it")):
+        got = stand_in([old, *others], "s1", now, lambda _: True, lambda r: {"ok": r["databaseId"] == 1})
+        check((got or {}).get("databaseId") == want, f"{what}: {got}")
 
     for f in failures:
         print(f"release-gate selftest: FAIL: {f}", file=sys.stderr)
