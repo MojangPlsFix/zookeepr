@@ -21,6 +21,8 @@ use crate::core::info::{DaemonInfo, Live, env_info};
 mod admission;
 #[path = "dispatch_params_tests.rs"]
 mod params;
+#[path = "dispatch_stop_tests.rs"]
+mod stops;
 
 const PROTO: u32 = 9;
 
@@ -756,44 +758,6 @@ fn snapshot_carries_seq_and_empty_collections() {
     assert_eq!(v["core"]["safe_mode"], false);
     assert_eq!(v["core"]["resuming"], json!([TerminalId::from_u32(3)]));
     assert_eq!(v["core"]["persistence"], "durable");
-}
-
-#[test]
-fn core_stop_reports_stopped_terminals() {
-    let mut h = Harness::new();
-    h.hello(PROTO, "cli");
-    h.live.live_terminals = 2;
-    for (params, resume, for_good) in [
-        (json!({}), false, false),
-        (json!({"resume":true}), true, false),
-        (json!({"resume":true,"for_good":true}), true, true),
-    ] {
-        let (v, kind) = stop(&h.request(1, "core.stop", params), 1);
-        assert_eq!(v, json!({"stopped":true,"terminals":2}));
-        assert_eq!(kind, StopKind::Stop { resume, for_good });
-    }
-    assert_eq!(err(&h.request(2, "core.stop", json!(5)), 2).code, ErrorCode::BadRequest);
-}
-
-/// AC-SSH-78: a stop that the network kept too long after the last `core.status` does nothing.
-#[test]
-fn a_stop_that_comes_late_is_refused() {
-    let mut h = Harness::new();
-    h.hello(PROTO, "app");
-    let fresh = json!({"resume":true,"for_good":true,"fresh_ms":5000});
-    let refused = |h: &mut Harness| err(&h.request(9, "core.stop", fresh.clone()), 9).code;
-    assert_eq!(refused(&mut h), ErrorCode::Timeout, "never told");
-    h.now_ms = 1_000;
-    ok(&h.request(1, "core.status", json!({})), 1);
-    h.now_ms = 6_001;
-    assert_eq!(refused(&mut h), ErrorCode::Timeout);
-    h.now_ms = 6_000;
-    stop(&h.request(2, "core.stop", fresh.clone()), 2);
-    h.now_ms = 90_000;
-    ok(&h.request(3, "core.status", json!({})), 3);
-    stop(&h.request(4, "core.stop", fresh.clone()), 4);
-    h.now_ms = 990_000;
-    stop(&h.request(5, "core.stop", json!({})), 5);
 }
 
 #[test]

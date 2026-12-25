@@ -999,6 +999,11 @@ From the user's request for commit rules "so things like lint do not fail on Git
 - The browser companion is follow-on direction, not an alpha or v1 release gate. D2 still excludes remoting from v1, and D45's
   same-user local core socket stays unchanged. Start with a single-user loopback companion; private remote
   hosting requires a separate security decision. See [the browser roadmap](ROADMAP.md#browser-companion).
+- **One web app for the browser and the phone, no APK or other native app first** (user, 2026-12-25). It follows alpha 7;
+  Windows machines as servers come after it. A device signs in by a QR code that zookeepr shows, as Orca pairs a phone,
+  and each device's access can be taken back.
+- **No cloud** (user, 2026-12-25): no relay, account or server of ours. zookeepr serves the app itself, off until the
+  user turns it on. Away from home the user brings an own VPN (Tailscale, WireGuard); the guide says how.
 
 ## Scope review (user, 2026-12-14)
 
