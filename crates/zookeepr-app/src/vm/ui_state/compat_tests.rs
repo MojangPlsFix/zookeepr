@@ -47,17 +47,29 @@ fn kept_errors_are_written_as_this_version() {
     assert_eq!(written["version"], 1);
 }
 
-/// Alpha 5 kept which release it had notified about: its file loads, and only that key is gone from the next one.
+/// AC-PERSIST-31: the file of alpha 5, with the release it had notified about and without one, becomes this build's
+/// with everything else in it.
 #[test]
-fn a_key_that_is_no_longer_kept_costs_nothing_else() {
-    let now = fixture(StateFile::Ui, 1);
-    let mut alpha_5: serde_json::Value = serde_json::from_slice(&now).expect("JSON");
-    alpha_5["updates"]["notified"] = "0.1.0-alpha.4".into();
-    let old = serde_json::to_vec(&alpha_5).expect("JSON");
-    assert_eq!(
-        String::from_utf8_lossy(&next_write::<UiState>(FILE_NAME, &old)),
-        String::from_utf8_lossy(&now)
-    );
+fn the_view_state_of_alpha_5_is_taken_over() {
+    let now = fixture(StateFile::Ui, 2);
+    let alpha_5 = fixture(StateFile::Ui, 1);
+    let mut never_notified: serde_json::Value = serde_json::from_slice(&alpha_5).expect("JSON");
+    never_notified["updates"]
+        .as_object_mut()
+        .expect("updates")
+        .remove("notified")
+        .expect("notified");
+    for old in [alpha_5, serde_json::to_vec(&never_notified).expect("JSON")] {
+        assert_eq!(
+            String::from_utf8_lossy(&next_write::<UiState>(FILE_NAME, &old)),
+            String::from_utf8_lossy(&now)
+        );
+    }
+    // The first start of all wrote no `updates`.
+    let fs = Fs::default();
+    fs.put(FILE_NAME, br#"{"version":1,"zoom":2}"#);
+    let loaded = ui(&fs).load(NOW);
+    assert_eq!((loaded.source, loaded.state.zoom), (Source::Primary, 2));
 }
 
 /// AC-PERSIST-29: one fixture per version of every state file of the app; a new file or version without one fails.
@@ -78,9 +90,7 @@ fn every_app_state_file_is_written_back_whole() {
             | StateFile::Setup
             | StateFile::Holder => continue,
         };
-        // Neither file has had a second version: an older one would need a rung and its own expectation here.
-        assert_eq!(file.version(), 1, "{file:?}");
-        let old = fixture(file, 1);
+        let old = fixture(file, file.version());
         assert_eq!(
             String::from_utf8_lossy(&written(&old)),
             String::from_utf8_lossy(&old),
@@ -148,10 +158,10 @@ fn an_older_file_migrates_instead_of_being_set_aside() {
 /// emptied, as the primary or as the `.bak`.
 #[test]
 fn a_newer_file_is_left_as_it_is() {
-    let current = String::from_utf8(fixture(StateFile::Ui, 1)).expect("utf-8");
+    let current = String::from_utf8(fixture(StateFile::Ui, 2)).expect("utf-8");
     let by_value = "holds data of a newer build";
     for (from, to, said) in [
-        ("\"version\": 1", "\"version\": 2", "version 2 is newer than 1"),
+        ("\"version\": 2", "\"version\": 3", "version 3 is newer than 2"),
         ("\"zoom\": 2", "\"zoom\": 2, \"theme\": \"light\"", by_value),
         ("\"width\": 300", "\"width\": 300, \"side\": \"right\"", by_value),
     ] {
