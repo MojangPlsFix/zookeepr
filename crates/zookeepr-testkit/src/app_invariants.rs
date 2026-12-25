@@ -448,7 +448,6 @@ mod tests {
         let v = broken(|s| {
             s["facts"]["active"]["attached"] = json!(false);
             s["facts"]["active"]["taken"] = json!(true);
-            s["facts"]["envs"][0]["app_view"]["visible_terminal"] = Value::Null;
         });
         assert_eq!(v, [""; 0]);
         let v = broken(|s| s["facts"]["active"]["mirror"] = json!(false));
@@ -569,6 +568,15 @@ mod tests {
             })
         };
         assert!(covered(Value::Null).is_empty());
+        // The same once another app shows it.
+        let taken = |named: Value| {
+            broken(|s| {
+                s["facts"]["active"]["taken"] = json!(true);
+                s["facts"]["envs"] = envs(json!(["t1"]), json!([]));
+                s["facts"]["envs"][0]["app_view"]["visible_terminal"] = named;
+            })
+        };
+        assert_eq!((taken(Value::Null).len(), taken(json!("t1")).len()), (0, 1));
         assert_eq!(
             covered(json!("t1")),
             ["native's last app.view names tab \"t1\", the window shows None"]
