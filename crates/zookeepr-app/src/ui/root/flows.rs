@@ -209,12 +209,19 @@ impl RootView {
     }
 
     /// The end of a create or remove from environment `env`. The notice and the dialogs belong to the selected
-    /// environment: a result from another one (its notice was cleared when the user moved away) shows nothing.
-    pub(super) fn flow_update(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
+    /// environment: a result from another one (its notice was cleared when the user moved away) shows nothing. Without a
+    /// window the notice waits for the next one, and what a dialog would ask or a tab would show is dropped.
+    pub(super) fn flow_update(
+        &mut self,
+        env: usize,
+        update: Update,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let selected = self.session.as_ref().is_some_and(|s| s.selected == env);
         if !selected {
             // A removal was confirmed: it still goes to its own core when nothing runs there.
-            if let Update::RemovalChecked(removal) = update {
+            if let (Update::RemovalChecked(removal), Some(window)) = (update, window) {
                 self.removal_checked(env, removal, window, cx);
             }
             return;
@@ -223,6 +230,7 @@ impl RootView {
             Update::WorktreeCreated { worktree, created } => {
                 self.notice = None;
                 self.feed_tree(env, cx);
+                let Some(window) = window else { return };
                 self.open_worktree(worktree.id.as_str(), window, cx);
                 // A new worktree opens one focused shell tab (user 2026-12-14); a reused one is only opened.
                 if created {
@@ -244,17 +252,27 @@ impl RootView {
             Update::WorktreeRemoveFailed { request, code, message } => {
                 self.notice = None;
                 match on_remove_error(&request, code, &message) {
-                    Refusal::Confirm(dialog) => self.open_dialog(dialog, window, cx),
+                    Refusal::Confirm(dialog) => {
+                        if let Some(window) = window {
+                            self.open_dialog(dialog, window, cx);
+                        }
+                    }
                     Refusal::Notice(notice) => self.notice = Some(notice),
                 }
             }
             Update::ProjectRemoveFailed { name, message } => {
                 self.notice = Some(remove::remove_failed(&name, &message));
             }
-            Update::RemovalChecked(removal) => self.removal_checked(env, removal, window, cx),
+            Update::RemovalChecked(removal) => {
+                if let Some(window) = window {
+                    self.removal_checked(env, removal, window, cx);
+                }
+            }
             Update::WorktreeShown(id) => {
                 self.feed_tree(env, cx);
-                self.open_worktree(&id, window, cx);
+                if let Some(window) = window {
+                    self.open_worktree(&id, window, cx);
+                }
             }
             Update::WorktreeHideFailed { name, code, message } => {
                 self.notice = Some(on_hide_error(&name, code, &message));

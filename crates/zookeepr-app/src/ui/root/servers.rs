@@ -350,10 +350,7 @@ impl RootView {
         let launch = s.envs[env].spec.launch.clone();
         let updates: Vec<Update> = s.envs[env].set_launch(launch, now);
         for update in updates {
-            match window.as_deref_mut() {
-                Some(window) => self.apply(env, update, window, cx),
-                None => self.apply_headless(env, update, cx),
-            }
+            self.apply(env, update, window.as_deref_mut(), cx);
         }
         if let Some(s) = self.session.as_mut() {
             s.retry[env] = None;

@@ -72,6 +72,7 @@ use crate::vm::ui_state::UiState;
 
 mod agents;
 mod app_asks;
+mod apply;
 mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;

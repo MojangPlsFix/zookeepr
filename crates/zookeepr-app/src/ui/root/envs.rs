@@ -127,10 +127,7 @@ impl RootView {
         s.stale[env] = true;
         let updates: Vec<Update> = s.envs[env].set_launch(launch, now);
         for update in updates {
-            match window.as_deref_mut() {
-                Some(window) => self.apply(env, update, window, cx),
-                None => self.apply_headless(env, update, cx),
-            }
+            self.apply(env, update, window.as_deref_mut(), cx);
         }
     }
 

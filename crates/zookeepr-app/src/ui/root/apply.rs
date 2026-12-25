@@ -1,0 +1,281 @@
+//! What an update of a core does ([`RootView::apply`]), with and without a window. Every kind stands there by name, so one
+//! that is new does not compile until it is decided what it does in the tray.
+
+use gpui::{Context, Window};
+
+use super::batch::Changes;
+use super::focus::Focus;
+use super::{RootView, Update};
+
+impl RootView {
+    /// Applies `update` of environment `env`; `window` is `None` while the app is in the tray only.
+    pub(super) fn apply(&mut self, env: usize, update: Update, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let selected = env == s.selected;
+        match update {
+            Update::Setup { call, result, void } => self.setup_answered(env, &call, &result, void, cx),
+            Update::Stopped(result) => self.record_stop(env, result, cx),
+            Update::Asked(asked) => self.app_asked(env, asked, window, cx),
+            Update::Errors(errors) => self.env_errors(env, errors, cx),
+            Update::ErrorsCleared => self.clear_app_errors(cx),
+            // The tray tells how many sessions wait for the user's answer.
+            Update::Versions => {
+                self.versions_changed(env, cx);
+                self.refresh_tray(&self.sessions_now(cx), cx);
+            }
+            // OS notifications (M3.U9); the attention badges follow the status records instead. Tray-only nothing is
+            // watched: every toast the vm allows is raised (AC-NOTIF-08).
+            update @ (Update::Notify(_) | Update::Attention(_)) => {
+                let focused = window.is_some_and(|window| window.is_window_active());
+                self.raise_toast(env, &update, focused, cx);
+            }
+            Update::Subscribed => self.subscribed(env, window, cx),
+            Update::Lost { freed } => self.link_lost(env, &freed, window, cx),
+            Update::Terminals | Update::Projects => {
+                let mut changes = Changes::default();
+                changes.note(env, update);
+                match window {
+                    Some(window) => self.show_lists(&mut changes, window, cx),
+                    None => self.keep_lists(&mut changes, cx),
+                }
+            }
+            // Without a window nothing paints a glyph: the held status shows at once.
+            Update::StatusDue(due) => match window {
+                Some(_) => self.arm_status_release(env, due, cx),
+                None => self.release_held_statuses(env, cx),
+            },
+            Update::Usage => match window {
+                Some(window) => self.usage_changed(env, window, cx),
+                // The tray menu shows the selected environment's limits, as the rail does.
+                None if selected => self.refresh_rail(cx),
+                None => {}
+            },
+            // What it names is shown once the window it asks for is bound.
+            Update::Activate(target) => self.focus_asked(Focus::activate(env, target), window, cx),
+            Update::FocusRequested(target) => self.focus_asked(Focus::requested(env, target), window, cx),
+            update @ (Update::WorktreeCreated { .. }
+            | Update::WorktreeCreateFailed { .. }
+            | Update::WorktreeRemoved { .. }
+            | Update::WorktreeRemoveFailed { .. }
+            | Update::ProjectRemoveFailed { .. }
+            | Update::RemovalChecked(_)
+            | Update::WorktreeShown(_)
+            | Update::WorktreeHideFailed { .. }) => self.flow_update(env, update, window, cx),
+            // The phase, the strip, the streams and what a dialog or the palette asked for: they went with the window, and
+            // a new one builds them again.
+            update @ (Update::Phase
+            | Update::Harnesses
+            | Update::Relaunched(_)
+            | Update::TerminalCreated { .. }
+            | Update::TerminalNewFailed { .. }
+            | Update::ProjectAdded(_)
+            | Update::ProjectNotice(_)
+            | Update::ProjectAddFailed { .. }
+            | Update::Branches { .. }
+            | Update::BranchesFailed { .. }
+            | Update::Completed { .. }
+            | Update::Attached { .. }
+            | Update::Stream { .. }
+            | Update::Closed { .. }
+            | Update::CloseChecked(_)
+            | Update::CloseRefused(_)
+            | Update::Refused(_)
+            | Update::FilePut { .. }
+            | Update::PartPut { .. }) => {
+                if let Some(window) = window {
+                    self.apply_shown(env, update, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Environment `env` is subscribed on a new link.
+    fn subscribed(&mut self, env: usize, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.send_app_errors(Some(env));
+        let Some(s) = self.session.as_mut() else { return };
+        let selected = env == s.selected;
+        if selected {
+            *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
+        }
+        let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
+        let freed = s.envs[env].resync(grid);
+        s.mirrors.drop_ids(&freed);
+        let Some(window) = window else {
+            self.push_hidden_views();
+            self.read_setup(env);
+            self.refresh_rail(cx);
+            return;
+        };
+        // The visible tab's stream may have ended with the old core (a `core restart` closes it before the
+        // link goes): its plan forgot it, so the resync attached nothing. It attaches again here; waiting for
+        // its `Relaunched` misses it when that arrives before the new link.
+        let lost = s
+            .active
+            .clone()
+            .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a))
+            .filter(|a| !s.envs[env].is_taken(a));
+        if lost.is_some() {
+            self.show_tab(lost, window, cx);
+        }
+        self.push_views(window, cx);
+        self.read_setup(env);
+        self.follow_adding(env, false, window, cx);
+    }
+
+    /// Environment `env`'s link ended; the mirrors of the hidden tabs `freed` go.
+    fn link_lost(&mut self, env: usize, freed: &[String], mut window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        s.mirrors.drop_ids(freed);
+        // The mirrors are the selected environment's tabs.
+        if env == s.selected {
+            s.mirrors.lost_all(cx);
+            *s.tab_wire.borrow_mut() = None;
+        }
+        // Stored are the newest statuses, not those the glyphs were still to change from.
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        for update in s.envs[env].release_all_statuses(now) {
+            self.apply(env, update, window.as_deref_mut(), cx);
+        }
+        self.save(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        // No answer comes for the lost link's `terminal.new`: its pending tabs and their keys go.
+        let lost = s.pending.take_env(env);
+        // Before another attempt takes the reason away.
+        if let Some(window) = window.as_deref_mut() {
+            self.follow_adding(env, true, window, cx);
+        }
+        let Some(s) = self.session.as_mut() else { return };
+        // A stopped core is not restarted while the app quits.
+        if s.quit.is_none() {
+            self.after_loss(env, cx);
+        }
+        match window {
+            Some(window) if !lost.is_empty() => self.drop_pending(lost, window, cx),
+            Some(_) => {}
+            // With a window the phase brings it.
+            None => self.refresh_rail(cx),
+        }
+        self.flows_lost();
+    }
+
+    /// [`RootView::apply`] of what only a window shows.
+    fn apply_shown(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let selected = env == s.selected;
+        match update {
+            Update::Phase => {
+                if selected && !s.envs[env].state.accepts_input() {
+                    self.dismiss_unreachable_dialog(window, cx);
+                }
+                self.refresh_phase(window, cx);
+                self.follow_adding(env, false, window, cx);
+            }
+            Update::Harnesses => {
+                if selected {
+                    self.refresh_tabs(window, cx);
+                    self.refresh_chooser(cx);
+                }
+            }
+            Update::Relaunched(terminal) => {
+                // The visible tab's program started again (an early-exit retry, a resume): its stream ended with
+                // the old one, so it attaches again (a hidden one attaches when it is next shown).
+                if selected
+                    && s.active.as_deref() == Some(terminal.as_str())
+                    && !s.envs[env].plan.is_attached(&terminal)
+                    && !s.envs[env].is_taken(&terminal)
+                {
+                    self.show_tab(Some(terminal), window, cx);
+                }
+            }
+            Update::TerminalCreated { request, terminal } => {
+                // The pending tab becomes the terminal's: its view, focus and held keys stay.
+                if let Some(pending) = s.pending.take(env, request) {
+                    // Start fresh: the failed tab it replaces goes now that the new agent exists.
+                    if let Some(old) = pending.replaces.as_deref()
+                        && s.envs[env].terminals.iter().any(|t| t.id.as_str() == old && !t.running)
+                    {
+                        s.envs[env].close_terminal(old);
+                    }
+                    s.mirrors.rename(&pending.key, &terminal);
+                    if s.active.as_deref() == Some(pending.key.as_str()) {
+                        s.active = Some(terminal.clone());
+                    }
+                }
+                if selected {
+                    self.show_tab(Some(terminal), window, cx);
+                    self.refresh_tabs(window, cx);
+                }
+            }
+            Update::TerminalNewFailed { request, message } => {
+                if let Some(pending) = s.pending.take(env, request) {
+                    // The notice belongs to the selected environment (cleared when another is selected).
+                    if selected {
+                        self.notice = Some(crate::vm::remove::spawn_failed(pending.agent, &message));
+                    }
+                    self.drop_pending(vec![pending], window, cx);
+                }
+            }
+            Update::ProjectAdded(id) => {
+                if selected {
+                    self.feed_tree(env, cx);
+                    self.projects.update(cx, |p, cx| p.select_project(&id, cx));
+                }
+            }
+            Update::ProjectNotice(notice) => {
+                if selected {
+                    self.notice = Some(notice);
+                    cx.notify();
+                }
+            }
+            Update::ProjectAddFailed { path, message } => self.add_project_failed(&path, &message, window, cx),
+            Update::Branches { project, branches } => self.branches_arrived(env, &project, &branches, window, cx),
+            Update::BranchesFailed { project, message } => {
+                if let Some(view) = &self.palette {
+                    view.update(cx, |view, cx| view.branches_failed(&project, &message, cx));
+                }
+            }
+            // Keyed by the typed text, whichever environment answered (P3-2): a stale answer is dropped there.
+            Update::Completed { prefix, paths } => {
+                if let Some(view) = &self.palette {
+                    view.update(cx, |view, cx| view.complete(&prefix, &paths, cx));
+                }
+            }
+            Update::Attached { terminal, stream } => {
+                let open = s.envs[env].state.accepts_input();
+                if let Some(wire) = s.envs[env].wire().cloned() {
+                    s.mirrors.attached(&terminal, wire, stream, open);
+                }
+                let plan = s.envs[env].plan.clone();
+                s.mirrors.show(&plan, cx);
+            }
+            Update::Stream { terminal, frame } => s.mirrors.frame(&terminal, frame, cx),
+            Update::Closed { terminal, .. } => {
+                s.mirrors.detached(&terminal);
+                if s.envs[env].is_taken(&terminal) {
+                    // The user sees it no more.
+                    self.push_views(window, cx);
+                }
+            }
+            Update::CloseChecked(id) => {
+                if selected {
+                    self.decide_close(&id, window, cx);
+                }
+            }
+            Update::CloseRefused(id) => {
+                if selected {
+                    self.ask_refused_close(&id, window, cx);
+                }
+            }
+            Update::Refused(notice) => {
+                if selected {
+                    self.notice = Some(notice);
+                    cx.notify();
+                }
+            }
+            Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
+            Update::PartPut { terminal, result } => self.part_put(env, &terminal, result, cx),
+            _ => {}
+        }
+    }
+}
