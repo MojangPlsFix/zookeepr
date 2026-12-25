@@ -124,6 +124,7 @@ impl RootView {
         let taken = self.session.as_ref().and_then(|s| s.taken()).map(str::to_owned);
         if taken.is_some() {
             self.show_tab(taken, window, cx);
+            self.push_views(window, cx);
             cx.notify();
         }
     }

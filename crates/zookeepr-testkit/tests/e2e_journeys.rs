@@ -73,6 +73,10 @@ mod e2e_39_server_away;
 #[cfg(target_os = "linux")]
 #[path = "journeys/e2e_40_server_twice.rs"]
 mod e2e_40_server_twice;
+// Two computers on one server (E2E-41).
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_41_two_computers.rs"]
+mod e2e_41_two_computers;
 #[path = "journeys/life_steps.rs"]
 mod life_steps;
 #[cfg(target_os = "linux")]

@@ -6,8 +6,9 @@ use std::process::Command;
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::fake::FakeHarness;
-use zookeepr_testkit::{Instance, Must as _, Sshd, bin_dir};
+use zookeepr_testkit::{Instance, Journey, Must as _, Sshd, bin_dir};
 
+use crate::env_steps::{live_shell, select_env};
 use crate::git_steps::until;
 
 /// The environment of [`zookeepr_testkit::sshd::HOST`].
@@ -61,6 +62,60 @@ pub fn launch(inst: &Instance, sshd: &Sshd) -> AppDriver {
     }
     let path = format!("{}:/usr/bin:/bin", sshd.client_dir().display());
     AppDriver::launch_env(inst, &[], &[("PATH".to_owned(), path)])
+}
+
+/// An instance whose `config.toml` has the server.
+pub fn with_server(j: &mut Journey) -> Instance {
+    let inst = j.instance(|b| b);
+    let config = inst.path("config/config.toml");
+    std::fs::create_dir_all(config.parent().must("its folder")).must("create the folder of config.toml");
+    std::fs::write(&config, "[servers.box]\ndestination = \"box\"\nname = \"Build box\"\n").must("write config.toml");
+    inst
+}
+
+/// The state of environment `env` on the rail.
+pub fn rail(state: &Value, env: &str) -> Option<String> {
+    let buttons = state["rail"].as_array()?;
+    let button = buttons.iter().find(|b| b["id"] == env)?;
+    button["state"].as_str().map(str::to_lowercase)
+}
+
+/// Shows the server once it is connected.
+#[track_caller]
+pub fn on_server(app: &mut AppDriver) {
+    until(app, "the server on the rail", |state| rail(state, SERVER).map(|_| ()));
+    select_env(app, SERVER);
+    back(app);
+}
+
+/// Waits until the shown server is connected and nothing hangs over its terminal.
+#[track_caller]
+pub fn back(app: &mut AppDriver) {
+    until(app, "the server connected", |state| {
+        (rail(state, SERVER)? == "connected" && state["phase"] == "connected" && banner(state).is_none()).then_some(())
+    });
+}
+
+pub fn banner(state: &Value) -> Option<String> {
+    let key = state["banners"].as_array()?.first()?;
+    key.as_str().map(str::to_owned)
+}
+
+/// Waits for the server's banner `key`.
+#[track_caller]
+pub fn told(app: &mut AppDriver, key: &str) {
+    until(app, key, |state| (banner(state)? == key).then_some(()));
+}
+
+/// The project `~/work` of the server, and a shell in it.
+pub fn work(app: &mut AppDriver) -> String {
+    app.click_shown("panel.tree.add_project");
+    app.wait(json!({"path": "$.palette.path", "eq": "Add project ›"}));
+    app.type_text("~/work");
+    app.keys("enter");
+    app.wait(json!({"path": "$.projects", "len": 1}));
+    app.ensure_project();
+    live_shell(app)
 }
 
 pub fn tabs(state: &Value) -> Vec<String> {

@@ -149,7 +149,8 @@ pub fn violations(state: &Value) -> Vec<String> {
         }
         // Tray-only, no tab is visible: the window's mirrors are gone with it.
         let running = terminal(id).is_some_and(|t| t["running"] == true) && window_open;
-        if active["pending"] == false && running {
+        // One that another app shows says so instead.
+        if active["pending"] == false && running && active["taken"] != true {
             if active["attached"] != true || active["mirror"] != true {
                 out.push(format!(
                     "the visible tab {id} has no live stream (attached {}, mirror {})",
@@ -220,11 +221,11 @@ fn attachments(f: &Value, env: &str, window_open: bool, out: &mut Vec<String>) {
 }
 
 /// I6: exactly the selected environment's last `app.view` is visible (window open), naming the visible tab, or none
-/// while a page (the settings, the Agents page, the errors) covers it.
+/// while a page (the settings, the Agents page, the errors) covers it or another app shows it.
 fn app_views(f: &Value, env: &str, window_open: bool, out: &mut Vec<String>) {
     let visible_tab = f["active"]["id"]
         .as_str()
-        .filter(|_| f["active"]["pending"] != true && f["covered"] != true);
+        .filter(|_| f["active"]["pending"] != true && f["active"]["taken"] != true && f["covered"] != true);
     for e in f["envs"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let view = &e["app_view"];
         if view.is_null() {
@@ -444,6 +445,12 @@ mod tests {
             v,
             ["the visible tab t1 has no live stream (attached false, mirror true)"]
         );
+        let v = broken(|s| {
+            s["facts"]["active"]["attached"] = json!(false);
+            s["facts"]["active"]["taken"] = json!(true);
+            s["facts"]["envs"][0]["app_view"]["visible_terminal"] = Value::Null;
+        });
+        assert_eq!(v, [""; 0]);
         let v = broken(|s| s["facts"]["active"]["mirror"] = json!(false));
         assert_eq!(
             v,

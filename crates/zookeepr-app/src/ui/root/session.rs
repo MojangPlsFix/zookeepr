@@ -478,7 +478,13 @@ impl RootView {
                 s.mirrors.show(&plan, cx);
             }
             Update::Stream { terminal, frame } => s.mirrors.frame(&terminal, frame, cx),
-            Update::Closed { terminal, .. } => s.mirrors.detached(&terminal),
+            Update::Closed { terminal, .. } => {
+                s.mirrors.detached(&terminal);
+                if s.envs[env].is_taken(&terminal) {
+                    // The user sees it no more.
+                    self.push_views(window, cx);
+                }
+            }
             Update::Lost { freed } => {
                 s.mirrors.drop_ids(&freed);
                 // The mirrors are the selected environment's tabs.
