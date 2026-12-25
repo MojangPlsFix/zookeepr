@@ -354,6 +354,11 @@ pub struct EnvConn {
     pub spec: EnvSpec,
     pub state: ConnState,
     pub plan: AttachPlan,
+    /// Whether the app connects it ([`crate::vm::env_chooser::connects`]); a stopped distro only after its confirmed start.
+    pub linked: bool,
+    /// Its projects and worktrees come from its snapshot, not (yet) from its core. Its terminals come in a list of their
+    /// own ([`EnvConn::terminals_live`]).
+    pub stale: bool,
     /// When a program there last showed its tab.
     pub shows: Shows,
     link: Option<Link>,
@@ -433,6 +438,8 @@ impl EnvConn {
             spec,
             state,
             plan: AttachPlan::default(),
+            linked: false,
+            stale: false,
             shows: Shows::default(),
             link: None,
             link_no: 0,

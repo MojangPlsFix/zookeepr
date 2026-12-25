@@ -21,7 +21,7 @@ impl RootView {
     pub(super) fn feed_tree(&mut self, env: usize, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
         let conn = &s.envs[env];
-        let stale = s.stale[env];
+        let stale = s.envs[env].stale;
         let remembered = self.ui.env_selection(&conn.spec.id).and_then(|e| e.worktree.as_deref());
         self.projects.update(cx, |view, cx| {
             view.refresh(conn.projects(), &conn.listed_worktrees(), cx);

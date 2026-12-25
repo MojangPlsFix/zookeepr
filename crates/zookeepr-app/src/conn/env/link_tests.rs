@@ -76,6 +76,7 @@ fn only_a_server_has_no_connect_deadline() {
 /// The connection of a server on an adopted wire, connected to a core that says `persistence` and has `features`.
 fn server(persistence: Persistence, features: &[&str]) -> (EnvConn, mpsc::Receiver<Vec<u8>>, u64) {
     let (mut c, _, _) = conn();
+    c.linked = true;
     c.spec.id = "ssh:build".into();
     c.spec.name = "Build box".into();
     let (tx, rx) = mpsc::channel();
@@ -99,7 +100,7 @@ fn told(c: &EnvConn) -> Option<(&'static str, Vec<String>)> {
 fn a_server_that_is_away_says_so_until_it_is_back() {
     let (mut c, _rx, link) = server(Persistence::Durable, &[]);
     assert_eq!(
-        (c.rail_state(true), c.banner(1), c.note(1)),
+        (c.rail_state(), c.banner(1), c.note(1)),
         (EnvState::Connected, None, None)
     );
     c.on_item(link, Item::Why(End::Lost), 2);
@@ -115,7 +116,7 @@ fn a_server_that_is_away_says_so_until_it_is_back() {
     let (tx, _rx) = mpsc::channel();
     let link = c.adopt(Wire::new(tx), 3);
     assert_eq!(
-        (c.rail_state(true), told(&c).map(|t| t.0)),
+        (c.rail_state(), told(&c).map(|t| t.0)),
         (EnvState::Away, Some("server_lost"))
     );
     c.on_item(link, Item::Why(End::Unreachable("Connection timed out".into())), 4);
@@ -130,12 +131,12 @@ fn a_server_that_is_away_says_so_until_it_is_back() {
     let link = c.adopt(Wire::new(tx), 5);
     c.state.set_asked(true);
     assert_eq!(
-        (c.rail_state(true), told(&c)),
+        (c.rail_state(), told(&c)),
         (EnvState::Starting, Some(("server_connecting", Vec::new())))
     );
     c.on_item(link, welcome(Persistence::Durable), 6);
     assert_eq!(
-        (c.rail_state(true), c.banner(6), c.note(6)),
+        (c.rail_state(), c.banner(6), c.note(6)),
         (EnvState::Connected, None, None)
     );
 }
@@ -301,7 +302,7 @@ fn a_core_stopped_from_elsewhere_stays_stopped() {
         c.spec.id = id.into();
         end(&mut c, link, true);
         assert_eq!((c.state.retry_at(3), c.state.hurry(90_000)), (None, false), "{id}");
-        assert_eq!(c.rail_state(true), EnvState::Stopped);
+        assert_eq!(c.rail_state(), EnvState::Stopped);
         let (key, actions) = told(&c).expect("a banner");
         assert_eq!(
             (key.ends_with("stopped"), actions),

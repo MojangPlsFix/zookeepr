@@ -22,8 +22,8 @@ impl RootView {
     pub(super) fn spawn_link(&mut self, env: usize, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
-        s.retry[env] = None;
-        if s.envs[env].spec.launch.is_none() || !s.linked[env] {
+        s.retry.remove(&env);
+        if s.envs[env].spec.launch.is_none() || !s.envs[env].linked {
             return;
         }
         if let Err(e) = s.envs[env].connect(&s.inbox, now) {
@@ -50,7 +50,7 @@ impl RootView {
         };
         let id = &s.envs[env].spec.id;
         let name = wsl_id::distro_of(id).unwrap_or(id).to_owned();
-        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let asked = name.clone();
             let running = cx.background_executor().spawn(async move { query(&asked) }).await;
             released(cx).await;
@@ -61,7 +61,8 @@ impl RootView {
                 }
                 this.distro_stopped(env, &name, cx);
             });
-        }));
+        });
+        s.retry.insert(env, task);
     }
 
     /// Arms the reconnect of `env` at its backoff time; it runs with or without a window (tray-only).
@@ -69,7 +70,7 @@ impl RootView {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         let Some(at) = s.envs[env].state.retry_at(now) else {
-            s.retry[env] = None;
+            s.retry.remove(&env);
             return;
         };
         if at <= now {
@@ -77,11 +78,12 @@ impl RootView {
             return;
         }
         let wait = Duration::from_millis(at - now);
-        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             // The root may be gone; nothing is left to reconnect then.
             let _ = this.update(cx, |this, cx| this.spawn_link(env, cx));
-        }));
+        });
+        s.retry.insert(env, task);
     }
 
     /// The user is back (the window has the focus, or he selected another environment): servers that are away are tried
@@ -90,7 +92,7 @@ impl RootView {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         let away: Vec<usize> = (0..s.envs.len())
-            .filter(|&env| s.retry[env].is_some() && s.envs[env].state.hurry(now))
+            .filter(|&env| s.retry.contains_key(&env) && s.envs[env].state.hurry(now))
             .collect();
         for env in away {
             self.spawn_link(env, cx);

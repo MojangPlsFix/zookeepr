@@ -222,10 +222,6 @@ impl RootView {
         tabs.update(cx, |tabs, cx| tabs.set_zoom(zoom, cx));
         let rail = cx.new(|cx| Rail::new(RailModel::build(&RailInput::default()), cx));
         let pump = tray_life::pump(inbox.clone(), cx);
-        let retry = conns.iter().map(|_| None).collect();
-        let count = conns.len();
-        // Decided below by the boot rule, once the snapshots and the selection are known.
-        let linked = vec![false; count];
         self.session = Some(Session {
             inbox,
             envs: conns,
@@ -239,14 +235,12 @@ impl RootView {
             tab_request,
             strip,
             active: None,
-            retry,
+            retry: BTreeMap::new(),
             fallback: None,
             activations: 0,
             quit: None,
-            linked,
             pending: PendingTabs::default(),
             snapshots: None,
-            stale: vec![false; count],
             snapshot_task: None,
             strip_worktree: None,
             _pump: pump,
@@ -260,10 +254,10 @@ impl RootView {
         s.selected = self.ui.start_env(s.envs.iter().map(|e| e.spec.id.as_str()));
         let (selected, count) = (s.selected, s.envs.len());
         // D42: running environments, distros whose snapshot had live agents, and the selected one.
-        for (env, conn) in s.envs.iter().enumerate() {
+        for (env, conn) in s.envs.iter_mut().enumerate() {
             let id = conn.spec.id.as_str();
             let live = s.snapshots.as_ref().is_some_and(|snaps| snaps.had_live_agents(id));
-            s.linked[env] = boot::connects_at_start(discovered(id, cx), live, env == selected) && !setting_up(id, cx);
+            conn.linked = boot::connects_at_start(discovered(id, cx), live, env == selected) && !setting_up(id, cx);
         }
         self.feed_tree(selected, cx);
         for env in 0..count {
@@ -301,15 +295,9 @@ impl RootView {
             return;
         };
         let spec = EnvSpec { id, name, launch: None };
-        s.envs.push(EnvConn::new(
-            s.envs.len(),
-            spec,
-            settings,
-            theme::display(cell, DEFAULT_GRID),
-        ));
-        s.retry.push(None);
-        s.linked.push(linked);
-        s.stale.push(false);
+        let mut conn = EnvConn::new(s.envs.len(), spec, settings, theme::display(cell, DEFAULT_GRID));
+        conn.linked = linked;
+        s.envs.push(conn);
     }
 
     /// A reload put new settings in force: the keymap follows `[keys]` (AC-PAL-07, AC-STATE-26) and the rail
@@ -384,8 +372,8 @@ impl RootView {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_ref() else { return };
         let state = |id: &str| {
-            let i = s.envs.iter().position(|e| e.spec.id == id)?;
-            Some(s.envs[i].rail_state(s.linked[i]))
+            let conn = s.envs.iter().find(|e| e.spec.id == id)?;
+            Some(conn.rail_state())
         };
         let config = cx.try_global::<AppConfig>();
         let input = RailInput {

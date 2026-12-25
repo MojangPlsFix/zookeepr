@@ -34,7 +34,7 @@ impl RootView {
         let distros = cx.try_global::<AppConfig>().map_or(&[][..], AppConfig::distros);
         let snapshots = s.snapshots.get_or_insert_with(Default::default);
         let secs = now_ms / 1000;
-        for (conn, stale) in s.envs[envs.clone()].iter_mut().zip(&mut s.stale[envs]) {
+        for conn in &mut s.envs[envs] {
             let guid = distros
                 .iter()
                 .find(|d| wsl_env_id(&d.name) == conn.spec.id)
@@ -59,7 +59,7 @@ impl RootView {
             if let (Some(cached), Ok(env)) = (opened.cached, EnvId::from_str(&conn.spec.id)) {
                 let (projects, worktrees) = env_snapshot::tree(&cached, &env);
                 conn.seed(projects, worktrees, env_snapshot::tabs(&cached, &env));
-                *stale = true;
+                conn.stale = true;
             }
         }
         self.save_due(self.now_ms(cx), cx);
@@ -70,7 +70,7 @@ impl RootView {
     pub(super) fn lists_changed(&mut self, env: usize, change: ListChange, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         if change.projects {
-            s.stale[env] = false;
+            s.envs[env].stale = false;
         }
         if change.terminals {
             s.envs[env].close_exited();

@@ -208,7 +208,7 @@ impl RootView {
             return;
         }
         let lost: Vec<usize> = (0..s.envs.len())
-            .filter(|&env| s.retry[env].is_none() && s.envs[env].state.retry_at(now).is_some())
+            .filter(|&env| !s.retry.contains_key(&env) && s.envs[env].state.retry_at(now).is_some())
             .collect();
         for env in lost {
             self.after_loss(env, cx);
