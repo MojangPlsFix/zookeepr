@@ -2515,3 +2515,26 @@ budgets stay in force** and are changed there: `perf.md` and `just perf-budget` 
 - **Nothing younger than 7 days** (supply chain), and nothing yanked. For crates cargo enforces it
   (`global-min-publish-age` in `.cargo/config.toml`, cargo 1.100), so a `cargo update` also takes back a locked version
   that is younger. For everything else the check says so.
+
+## Several apps on one core: what follows whom (agent, 2026-12-25)
+
+(Continues "Two computers on one server are a supported use"; amends D9, D36 and D39 where they say "the app". Also what the web
+app needs of the core, research/refactor-2026-12.md W3.)
+
+- **Git state is kept fresh for every app** whose window has the focus, each for the project it shows. Two windows at one project
+  ask once.
+- **Settings and display facts are those of the app the user is at**: the one whose window had the focus last, as for `--focus`.
+  Before, the last push won, so a laptop that merely connected again changed the shell, the scrollback, the usage switches and the
+  session hooks of whoever sat at the desk. Each app's values are kept with its connection and come into force when he goes there.
+  When that app leaves, the other's come into force; with none the last stay. The price: `zookeepr config set` on a computer
+  he is not at takes effect on a shared server only once he is.
+- **A terminal's size in pixels is told with the cells of the app that shows it**, whoever's settings are in force.
+- **Seen by the user is seen**, on whichever screen. So there is one state in the core and none per app: a result to read twice
+  would be the same work twice. A mark he sets himself ends when he goes to the tab, on either computer, and not because the other
+  window moved.
+- **`focused:true` promises a window.** An app that never sent an `app.view` has said of none, so the answer is `false` and any app
+  that did is asked before it. It is still sent the event: an app before its first view opens its window for it. An app in the tray
+  sends its (empty) view, and is `true` as before.
+- **Only an app may push settings and colours**; any other connection is refused, as for `app.view`. Nothing but the app ever sent
+  them. A client without a window that is to change neither leaves them out, and marks what was read with `terminal.update {seen}`.
+- **Old and new mix**: nothing on the wire changed. An older core takes the last push as before.

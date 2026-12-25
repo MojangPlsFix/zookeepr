@@ -137,6 +137,7 @@ The same holds for two apps of different installations on one computer.
 | AC-SSH-86 | With linger a core started over SSH is a unit of its user's manager also where the login's `XDG_RUNTIME_DIR` names another user's, and every later login finds it. | unit; integration | `crates/zookeepr/src/ipc/launch/detach_tests.rs::a_login_that_names_anothers_runtime_dir_gets_its_own`; `crates/zookeepr-testkit/tests/ssh_lifetime.rs::with_linger_the_core_is_a_user_unit_that_stays` | DECISIONS | Alpha 6 |
 | AC-SSH-88 | The git state of the project each app shows stays fresh: every app whose window has the focus gets the refresh on focus, after an event and every 60 s for its project, whichever window had the focus last. A project no focused window shows is not refreshed by the timer. | unit; integration | `crates/zookeepr/src/git/refresh.rs::tests::every_focused_window_keeps_its_project_fresh`; `crates/zookeepr/tests/git_refresh_e2e.rs::the_projects_of_two_apps_are_both_refreshed` | DECISIONS | Alpha 7 |
 | AC-SSH-89 | The settings and the display facts in force are those of the app whose window had the focus last; those of the others wait until the user goes there, or until theirs is the only app left. An app that connects again changes nothing for a user who is at another one. With no app the last ones stay, also over a restart. `core.settings` and `display.set` are refused on every connection but an app's. | unit; integration | `crates/zookeepr/tests/fast_settings.rs::the_settings_follow_the_user_to_another_app`; `crates/zookeepr/src/core/settings_tests.rs::another_apps_pushes_replace_only_what_it_pushed`; `crates/zookeepr/src/core/app_tests.rs::the_app_the_user_looked_at_last_is_current` | DECISIONS | Alpha 7 |
+| AC-SSH-90 | What the user read on one computer is seen on every other. "Mark as unread" on a shown tab holds whatever the other computer's window does, until the user goes to the tab there or leaves it where it is shown. A client without a window says that he read it with `terminal.update {seen:true}`. | integration | `crates/zookeepr/tests/agent_unread.rs::what_was_read_on_one_computer_is_seen_on_both` | DECISIONS | Alpha 7 |
 
 ## Coverage
 
@@ -153,5 +154,5 @@ The same holds for two apps of different installations on one computer.
 | What a server sends decides nothing here | AC-ENV-25, AC-ERR-07, AC-SSH-33, AC-SSH-34, AC-SSH-35, AC-SSH-36, AC-SSH-37, AC-SSH-38, AC-SSH-65, AC-SSH-67, AC-SSH-74 |
 | An older app never replaces a server's core | AC-SSH-25 |
 | Root is allowed, and said | AC-SSH-44 |
-| Two computers use one server | AC-SSH-75, AC-SSH-76, AC-SSH-77, AC-SSH-78, AC-SSH-81, AC-SSH-83, AC-SSH-88, AC-SSH-89 |
+| Two computers use one server | AC-SSH-75, AC-SSH-76, AC-SSH-77, AC-SSH-78, AC-SSH-81, AC-SSH-83, AC-SSH-88, AC-SSH-89, AC-SSH-90 |
 | A removal takes only what is zookeepr's | AC-SSH-43, AC-SSH-82, AC-SSH-84, AC-SSH-85 |

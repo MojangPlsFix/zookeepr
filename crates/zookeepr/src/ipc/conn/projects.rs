@@ -27,7 +27,7 @@ fn added(
         Err(err) => return result::<Value>(request, Err(err)),
     };
     let focused = params.focus
-        && shared.hub.to_app(&app::focus_requested(
+        && shared.hub.ask_focus(&app::focus_requested(
             &shared.info.env.id,
             Some(done.value.project.id.clone()),
             None,

@@ -517,7 +517,7 @@ impl Server {
     }
 
     /// Routes a `focus_requested` for a target in this daemon's environment to the attached app (a request
-    /// with `focus:true`, D44). Returns whether it was sent; with no app it is dropped, never replayed later.
+    /// with `focus:true`, D44). Returns whether a window was asked; with no app it is dropped, never replayed later.
     pub fn request_focus(
         &self,
         project: Option<ProjectId>,
@@ -525,7 +525,7 @@ impl Server {
         terminal: Option<TerminalId>,
     ) -> bool {
         let body = app::focus_requested(&self.shared.info.env.id, project, worktree, terminal);
-        self.shared.hub.to_app(&body)
+        self.shared.hub.ask_focus(&body)
     }
 
     /// The settings in force: the app's last push (this run or a previous one), else the defaults.

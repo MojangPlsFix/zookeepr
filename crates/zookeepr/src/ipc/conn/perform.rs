@@ -139,8 +139,8 @@ pub(super) fn perform(
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.take_prefs(id, push))),
         Action::View { id: request, view } => {
             // The view first: a completion arriving between the two judges the terminal watched, not unseen.
-            shared.hub.set_view(id, view.clone());
-            shared.terminals.viewed(&view);
+            let before = shared.hub.set_view(id, view.clone());
+            shared.terminals.viewed(before.as_ref(), &view);
             shared.view_changed();
             reply(queue, done(request))
         }
@@ -273,7 +273,7 @@ fn terminal(
             // The result carries `focused`: whether the attached app was asked to show the tab (D44).
             let created = created.and_then(|info| {
                 let focused = focus
-                    && shared.hub.to_app(&app::focus_requested(
+                    && shared.hub.ask_focus(&app::focus_requested(
                         &shared.info.env.id,
                         None,
                         None,

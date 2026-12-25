@@ -48,17 +48,16 @@ impl Hub {
         self.lock().apps().any(|app| app.view.is_some_and(&shows))
     }
 
-    /// Keeps `view` as client `id`'s `app.view` until it sends another or disconnects.
-    pub(crate) fn set_view(&self, id: ClientId, view: AppView) {
+    /// Keeps `view` as client `id`'s `app.view` until it sends another or disconnects; returns the one before.
+    pub(crate) fn set_view(&self, id: ClientId, view: AppView) -> Option<AppView> {
         let mut reg = self.lock();
         reg.views += 1;
         let order = reg.views;
-        if let Some(entry) = reg.clients.get_mut(&id) {
-            if view.focused {
-                entry.focused = order;
-            }
-            entry.view = Some(view);
+        let entry = reg.clients.get_mut(&id)?;
+        if view.focused {
+            entry.focused = order;
         }
+        entry.view.replace(view)
     }
 
     /// Keeps `push` as what client `id` pushed.
@@ -105,6 +104,13 @@ impl Hub {
             return false;
         };
         reg.send_event(&[id], body)
+    }
+
+    /// [`Hub::to_app`] for a `focus_requested`. Returns whether a window was asked: an app that never said what it shows is
+    /// sent it, as one before its first `app.view` may open its window, but nothing is promised for it.
+    pub(crate) fn ask_focus(&self, body: &EventBody) -> bool {
+        let shows = self.lock().app().is_some_and(|app| app.view.is_some());
+        self.to_app(body) && shows
     }
 
     /// Sends an app-only event to every subscribed app but `but`, under one `seq`. Returns whether any was sent it.

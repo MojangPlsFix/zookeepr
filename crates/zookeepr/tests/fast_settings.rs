@@ -338,6 +338,17 @@ fn focus_requested_dropped_without_app() {
     marker(&server, "first");
     assert_eq!(app.events_before("first"), Vec::<EventBody>::new(), "never replayed");
 
+    assert!(
+        !server.request_focus(None, None, Some(TerminalId::from_u32(2))),
+        "sent, but it never said that it has a window"
+    );
+    marker(&server, "bare");
+    assert!(matches!(
+        app.events_before("bare").as_slice(),
+        [EventBody::FocusRequested(_)]
+    ));
+    // Also one in the tray, which opens its window for it.
+    app.ok(2, "app.view", json!({"visible": false, "focused": false}));
     assert!(server.request_focus(None, None, Some(t.clone())));
     marker(&server, "second");
     match app.events_before("second").as_slice() {
@@ -347,8 +358,9 @@ fn focus_requested_dropped_without_app() {
         }
         other => panic!("expected one focus_requested, got {other:?}"),
     }
-    let cli_events = cli.events_before("first");
-    assert_eq!(cli_events, Vec::<EventBody>::new());
+    for mark in ["first", "bare"] {
+        assert_eq!(cli.events_before(mark), Vec::<EventBody>::new());
+    }
     assert_eq!(
         cli.events_before("second"),
         Vec::<EventBody>::new(),

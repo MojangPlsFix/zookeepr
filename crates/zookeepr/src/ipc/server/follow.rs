@@ -21,7 +21,7 @@ impl Shared {
     /// Client `id` answers again after it was silent, which hid what it shows: that is looked at from now on.
     pub(crate) fn looks_again(self: &Arc<Self>, id: ClientId) {
         if let Some(view) = self.hub.view_of(id) {
-            self.terminals.viewed(&view);
+            self.terminals.viewed(Some(&view), &view);
             self.view_changed();
         }
     }
