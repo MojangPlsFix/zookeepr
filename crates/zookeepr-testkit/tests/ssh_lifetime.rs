@@ -81,8 +81,9 @@ impl Server {
     fn sh(&self, script: &str) -> String {
         let out = self.ssh(script).output().must("run ssh");
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{}: `{script}`: {err}", self.user);
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        let printed = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{}: `{script}`: {err}{printed}", self.user);
+        printed.trim().to_owned()
     }
 
     /// `zookeepr <args>` with the server's own `HOME`, for a login's command line.
@@ -101,9 +102,15 @@ impl Server {
         reply["result"].clone()
     }
 
-    /// A login with a bridge, which starts the core.
+    /// A login with a bridge, which starts the core. The one with linger names root's runtime dir, as a server does whose
+    /// `/etc/environment` sets one for everybody (AC-SSH-86).
     fn bridge(&self) -> Child {
-        let mut bridge = self.ssh(&self.zookeepr("core connect"));
+        let named = if self.user == "linger" {
+            "export XDG_RUNTIME_DIR=/run/user/0; "
+        } else {
+            ""
+        };
+        let mut bridge = self.ssh(&format!("{named}{}", self.zookeepr("core connect")));
         bridge
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -357,9 +364,10 @@ fn one_request_keeps_what_runs_from_ending_at_logout() {
     };
     let warned = json!(["logout_ends_terminals"]);
 
-    // Started by somebody at the server: true for him as ever, and for the app that came over SSH it says what is.
+    // Started by somebody at the server: true for him as ever, and for the app that came over SSH it says what is. A server
+    // may name one runtime dir for everybody (`/etc/environment` of GitHub's runners); his is the one logind made.
     let local = server.sh(&format!(
-        "unset SSH_CONNECTION; {}",
+        "unset SSH_CONNECTION; export XDG_RUNTIME_DIR=/run/user/$(id -u); {}",
         server.zookeepr("project add --folder .")
     ));
     assert!(local.contains("\"ok\":true"), "{local}");
