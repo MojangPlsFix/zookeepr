@@ -47,6 +47,19 @@ fn kept_errors_are_written_as_this_version() {
     assert_eq!(written["version"], 1);
 }
 
+/// Alpha 5 kept which release it had notified about: its file loads, and only that key is gone from the next one.
+#[test]
+fn a_key_that_is_no_longer_kept_costs_nothing_else() {
+    let now = fixture(StateFile::Ui, 1);
+    let mut alpha_5: serde_json::Value = serde_json::from_slice(&now).expect("JSON");
+    alpha_5["updates"]["notified"] = "0.1.0-alpha.4".into();
+    let old = serde_json::to_vec(&alpha_5).expect("JSON");
+    assert_eq!(
+        String::from_utf8_lossy(&next_write::<UiState>(FILE_NAME, &old)),
+        String::from_utf8_lossy(&now)
+    );
+}
+
 /// AC-PERSIST-29: one fixture per version of every state file of the app; a new file or version without one fails.
 #[test]
 fn every_app_state_file_is_written_back_whole() {

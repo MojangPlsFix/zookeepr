@@ -127,6 +127,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("settings.open", "Open settings", Ctx::Global),
     def("config.open", "Open config", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
+    def(crate::vm::update::CHECK, "Check for updates", Ctx::Global),
     def("skills.open", "Manage agents", Ctx::Global),
     def("agents.install_all", "Set up all agents", Ctx::Global),
     def("errors.open", "Show errors", Ctx::Global),

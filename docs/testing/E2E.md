@@ -892,7 +892,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 - **Setup:** Linux. The binaries under test are installed by `dist/install.sh` into `<h>/test/share`; `ReleaseServer` (testkit) stands in for GitHub through `ZOOKEEPR_UPDATE_URL`. The newer release holds the same binaries with the last character of their version raised in place, so the app that starts is a real one of another version and build. One test:
 - **Steps** (`e2e_36_update_with_an_open_terminal`):
-  1. **Told once.** The first check finds the release: one notification, the rail's button, no card (AC-PKG-30, AC-RAIL-24).
+  1. **Told quietly.** The first check finds the release: the rail's button, no card and no notification (AC-PKG-30, AC-RAIL-24).
   2. **A broken download.** The archive's connection ends half way: the card says so, the installed version stays, the download is gone (AC-PKG-31, AC-STATE-27).
   3. **Update now.** With a shell open the app replaces itself: the new files, the same core and shell process, input and output in the same tab (AC-PKG-31, AC-PKG-32). The driver follows the new app on the same control channel (`AppDriver::wait_replaced`).
   4. **In short once.** The card opens by itself, and not again after the next start (AC-STATE-27).

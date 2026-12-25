@@ -2,7 +2,9 @@
 //! notice, what the card says, and where "Update now" stands. Pure; `ui/root/updates.rs` runs the check, the download
 //! and the installer (`update_sys.rs`) and feeds their results back.
 //!
-//! - A newer release is one notification ([`Updates::answered`]) and stays on the rail until it runs.
+//! - A newer release stays on the rail, in the tray menu and on the settings page until it runs; nothing interrupts the user.
+//! - It asks at the start and then every hour ([`Updates::next_ms`], [`Updates::due`]), or when the user does; never twice at
+//!   once ([`Updates::ask`]). The settings page says what came out ([`Updates::line`]).
 //! - "Update now" downloads, installs and starts the app again; each step can fail, which leaves the installed version
 //!   and a reason on the card.
 //! - After an update the release's "In short" shows once ([`Card`] of kind news).
@@ -10,10 +12,12 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use zookeepr_proto::release::{Answer, Release, Version};
+use zookeepr_proto::release::{Answer, CheckFailure, Checked, Release, Version};
 
-/// Between two checks of a running app: a day.
-pub const CHECK_EVERY_MS: u64 = 86_400_000;
+/// Between two checks of a running app: an hour …
+pub const CHECK_EVERY_MS: u64 = 3_600_000;
+/// … and at most this much more, by chance, so that the apps of one network do not all ask at once.
+pub const SHIFT_MS: u64 = 300_000;
 /// After a failed check a window that gains focus asks again, five minutes later at the earliest: an app started at login
 /// is often there before the network.
 pub const RETRY_MS: u64 = 300_000;
@@ -32,8 +36,6 @@ pub const COMMAND: &str = if cfg!(windows) {
 pub const TITLE: &str = "zookeepr {version} is available";
 /// `copy.update_news_title`.
 pub const NEWS_TITLE: &str = "Updated to zookeepr {version}";
-/// `copy.update_toast_body`.
-pub const TOAST_BODY: &str = "Open zookeepr to see what is new and to update.";
 /// `copy.update_keeps_running`.
 pub const KEEPS_RUNNING: &str = "zookeepr restarts. Your terminals keep running.";
 /// `copy.update_downloading`.
@@ -42,6 +44,31 @@ pub const DOWNLOADING: &str = "Downloading…";
 pub const INSTALLING: &str = "Installing…";
 /// `copy.update_failed`, `{why}` the reason.
 pub const FAILED: &str = "The update failed, nothing was changed: {why}";
+/// The action that checks by hand.
+pub const CHECK: &str = "update.check";
+/// `copy.update_checking`: the row on the settings page, and the notice, while a check runs.
+pub const CHECKING: &str = "Checking…";
+/// `copy.update_none`.
+pub const NONE: &str = "zookeepr is up to date.";
+/// `copy.update_known`, `{version}` the release.
+pub const KNOWN: &str = "{version} is available.";
+/// `copy.update_check_failed`, `{why}` one of the reasons below.
+pub const CHECK_FAILED: &str = "Could not check for updates. {why}";
+/// `copy.update_check_reasons`.
+pub const UNREACHABLE: &str = "GitHub could not be reached. Is this computer online?";
+pub const REFUSED: &str = "GitHub takes no more requests from this network until {time}.";
+pub const UNUSABLE: &str = "GitHub gave no usable answer. Try again later.";
+pub const LOCAL: &str = "The check did not run. The log says why.";
+/// `copy.update_last_checked`: what was last asked, and what was asked without an answer.
+pub const LAST_CHECKED: &str = "Last checked: {time}.";
+pub const LAST_TRIED: &str = "Last tried: {time}.";
+/// `copy.update_not_checked`.
+pub const NOT_CHECKED: &str = "Not checked since zookeepr started.";
+/// `copy.update_development`.
+pub const DEVELOPMENT: &str = "A development build is not offered updates.";
+/// `copy.update_not_ours`: the row's words for [`BY_HAND`].
+pub const NOT_OURS: &str =
+    "zookeepr cannot replace this installation. Update it the way you installed it, or run the command.";
 /// `copy.update_by_hand`.
 pub const BY_HAND: &str = "zookeepr cannot replace this installation. Update it the way you installed it, or run:";
 
@@ -52,9 +79,6 @@ pub struct Memory {
     /// The newer release last found, so that it shows again without asking; once it runs, until there is a newer one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offer: Option<Release>,
-    /// The newest version a notification was raised for.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub notified: Option<Version>,
     /// The version that last ran and had its "In short" shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen: Option<Version>,
@@ -104,6 +128,57 @@ pub struct Card {
     pub action: Option<Action>,
 }
 
+/// Why a check got no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unanswered {
+    pub why: CheckFailure,
+    /// For the log.
+    pub detail: String,
+}
+
+/// What the settings page says about the app's version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// The version that runs.
+    pub version: String,
+    pub about: String,
+    /// What can be done about a newer release.
+    pub action: Option<Action>,
+    /// Whether this app can look for one.
+    pub checks: bool,
+}
+
+impl Line {
+    /// An app that never looks for updates.
+    pub fn development(version: &str) -> Line {
+        Line {
+            version: version.to_owned(),
+            about: DEVELOPMENT.to_owned(),
+            action: None,
+            checks: false,
+        }
+    }
+}
+
+/// A check that ended.
+#[derive(Clone, Copy, Debug)]
+struct Ended {
+    /// Unix ms.
+    at: u64,
+    failed: Option<CheckFailure>,
+}
+
+impl Ended {
+    /// How long after it the next one is made, `failed_ms` after a failure; a refusal lasts as long as it says.
+    fn wait_ms(&self, failed_ms: u64) -> u64 {
+        match self.failed {
+            None => CHECK_EVERY_MS,
+            Some(CheckFailure::Refused { wait_s }) => wait_s.saturating_mul(1000).max(failed_ms),
+            Some(_) => failed_ms,
+        }
+    }
+}
+
 /// The app's update state.
 #[derive(Clone, Debug)]
 pub struct Updates {
@@ -120,8 +195,11 @@ pub struct Updates {
     enabled: bool,
     /// The app can replace its own installation.
     replaceable: bool,
-    /// The last check: when it was made (Unix ms), and whether it was answered; `None` while it runs.
-    last: Option<(u64, Option<bool>)>,
+    /// The release was found by a check the user asked for: it shows with `enabled` off too.
+    found_by_hand: bool,
+    /// A check is under way, and whether the user waits for it.
+    asking: Option<bool>,
+    last: Option<Ended>,
 }
 
 impl Updates {
@@ -141,6 +219,8 @@ impl Updates {
             memory,
             enabled,
             replaceable,
+            found_by_hand: false,
+            asking: None,
             last: None,
         };
         if updates.news.is_none() && !updates.news_wanted {
@@ -160,12 +240,13 @@ impl Updates {
         &self.stage
     }
 
-    /// The newer release to show, while the check is on.
+    /// The newer release to show, while the check is on or after one by hand.
     pub fn offer(&self) -> Option<&Release> {
-        self.memory
-            .offer
-            .as_ref()
-            .filter(|offer| self.enabled && offer.version > self.running)
+        self.newer().filter(|_| self.enabled || self.found_by_hand)
+    }
+
+    fn newer(&self) -> Option<&Release> {
+        self.memory.offer.as_ref().filter(|offer| offer.version > self.running)
     }
 
     /// `[app] check_updates` was read again; true when it was turned on, which asks at once. Turned off, the running
@@ -174,6 +255,7 @@ impl Updates {
         let turned_on = on && !self.enabled;
         self.enabled = on;
         if !on {
+            self.found_by_hand = false;
             self.news = None;
             self.news_wanted = false;
             self.settle();
@@ -181,33 +263,60 @@ impl Updates {
         turned_on
     }
 
-    /// A check starts.
-    pub fn asked(&mut self, now_ms: u64) {
-        self.last = Some((now_ms, None));
+    /// A check is wanted, by the user or by the clock; true when it is to be made. One that runs already answers both.
+    pub fn ask(&mut self, by_hand: bool) -> bool {
+        let runs = self.asking.is_some();
+        self.asking = Some(by_hand || self.asking == Some(true));
+        !runs
+    }
+
+    /// Whether the user waits for the check that runs.
+    pub fn asked_by_hand(&self) -> bool {
+        self.asking == Some(true)
+    }
+
+    /// The latest release this app knows all about, which a check need not read again; `None` while it lacks its own
+    /// "In short".
+    pub fn known(&self) -> Option<Version> {
+        let newest = self.newer().map_or(&self.running, |newer| &newer.version);
+        (!self.news_wanted).then(|| newest.clone())
     }
 
     /// The check that ran failed: nothing changes, and it is repeated sooner ([`Updates::due`]).
-    pub fn unanswered(&mut self) {
-        self.last = self.last.map(|(at, _)| (at, Some(false)));
+    pub fn unanswered(&mut self, why: CheckFailure, now_ms: u64) {
+        self.asking = None;
+        self.last = Some(Ended {
+            at: now_ms,
+            failed: Some(why),
+        });
     }
 
-    /// Whether a window that gains focus asks again: the last answer is a day old (the timer stands still while the
+    /// Whether a window that gains focus asks again: the last answer is an hour old (the timer stands still while the
     /// computer sleeps), or the last check failed a while ago.
     pub fn due(&self, now_ms: u64) -> bool {
-        self.last.is_some_and(|(at, answered)| {
-            let wait = match answered {
-                None => return false,
-                Some(true) => CHECK_EVERY_MS,
-                Some(false) => RETRY_MS,
-            };
-            now_ms.saturating_sub(at) >= wait
-        })
+        let old = |last: &Ended| now_ms.saturating_sub(last.at) >= last.wait_ms(RETRY_MS);
+        self.asking.is_none() && self.last.as_ref().is_some_and(old)
     }
 
-    /// The check answered: the version to raise a notification for, once per version. What an update in progress
-    /// installs does not change under it.
-    pub fn answered(&mut self, answer: Answer) -> Option<Version> {
-        self.last = self.last.map(|(at, _)| (at, Some(true)));
+    /// How long the timer sleeps after a check; `chance` is any number.
+    pub fn next_ms(&self, chance: u64) -> u64 {
+        let wait = self.last.map_or(CHECK_EVERY_MS, |last| last.wait_ms(CHECK_EVERY_MS));
+        wait.saturating_add(chance % (SHIFT_MS + 1))
+    }
+
+    /// The check answered. What an update in progress installs does not change under it.
+    pub fn answered(&mut self, checked: Checked, now_ms: u64) {
+        self.found_by_hand |= self.asking.take() == Some(true);
+        self.last = Some(Ended {
+            at: now_ms,
+            failed: None,
+        });
+        if let Checked::Listed(answer) = checked {
+            self.listed(answer);
+        }
+    }
+
+    fn listed(&mut self, answer: Answer) {
         if self.news_wanted {
             self.news_wanted = false;
             self.news = answer
@@ -218,22 +327,75 @@ impl Updates {
             }
         }
         if self.busy() {
-            return None;
+            return;
         }
         // The running version's own release stays: should an installer put the version before it back, that one has
         // something to say why about.
         let own = self.memory.offer.take().filter(|offer| offer.version == self.running);
         self.memory.offer = answer.newer.or(own);
-        let version = self.offer()?.version.clone();
-        if self.memory.notified.as_ref().is_some_and(|told| *told >= version) {
-            return None;
+    }
+
+    /// Why the last check brought nothing, `time` giving a moment (Unix ms) in words.
+    pub fn why_unanswered(&self, time: impl Fn(u64) -> String) -> Option<String> {
+        let last = self.last?;
+        Some(match last.failed? {
+            CheckFailure::Unreachable => UNREACHABLE.to_owned(),
+            CheckFailure::Refused { wait_s } => {
+                let until = last.at.saturating_add(wait_s.saturating_mul(1000));
+                REFUSED.replace("{time}", &time(until))
+            }
+            CheckFailure::Unusable => UNUSABLE.to_owned(),
+            CheckFailure::Local => LOCAL.to_owned(),
+        })
+    }
+
+    /// The version's row on the settings page: a newer release, how far its update is, and the last check. It knows the
+    /// release with the check turned off too.
+    pub fn line(&self, time: impl Fn(u64) -> String) -> Line {
+        let newer = self.newer();
+        let mut said = Vec::new();
+        if let Some(newer) = newer {
+            said.push(KNOWN.replace("{version}", &newer.version.to_string()));
         }
-        self.memory.notified = Some(version.clone());
-        Some(version)
+        match &self.stage {
+            Stage::Downloading => said.push(DOWNLOADING.to_owned()),
+            Stage::Installing => said.push(INSTALLING.to_owned()),
+            Stage::Failed(why) if newer.is_some() => {
+                said.push(format!("{}.", FAILED.replace("{why}", why.trim_end_matches('.'))));
+            }
+            _ if newer.is_some() && !self.replaceable => said.push(NOT_OURS.to_owned()),
+            _ => {}
+        }
+        match self.last {
+            _ if self.asking.is_some() => said.push(CHECKING.to_owned()),
+            None => said.push(NOT_CHECKED.to_owned()),
+            Some(last) => {
+                let failed = self.why_unanswered(&time);
+                let label = if failed.is_some() { LAST_TRIED } else { LAST_CHECKED };
+                said.extend(failed.or_else(|| newer.is_none().then(|| NONE.to_owned())));
+                said.push(label.replace("{time}", &time(last.at)));
+            }
+        }
+        Line {
+            version: self.running.to_string(),
+            about: said.join(" "),
+            action: match newer {
+                Some(_) if !self.replaceable => Some(Action::Copy),
+                Some(_) if !self.busy() => Some(Action::Update),
+                _ => None,
+            },
+            checks: true,
+        }
     }
 
     fn busy(&self) -> bool {
         matches!(self.stage, Stage::Downloading | Stage::Installing)
+    }
+
+    /// "Update now" on the settings page, which offers the release with the check turned off too.
+    pub fn start_by_hand(&mut self) -> Option<Version> {
+        self.found_by_hand = true;
+        self.start()
     }
 
     /// "Update now": the version to download, unless an update runs already or none can.

@@ -3,6 +3,7 @@
 //! Boundary: no `gpui` import (checked); in mutation scope (D18a).
 
 pub mod a11y;
+pub mod about;
 pub mod agents;
 pub mod ask;
 pub mod attach_plan;

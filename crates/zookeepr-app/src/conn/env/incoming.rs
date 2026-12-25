@@ -113,6 +113,7 @@ impl EnvConn {
         self.answered = false;
         self.terminals_listed = false;
         self.welcome = None;
+        self.refused_build = None;
         self.setup = None;
         self.upgrade = Upgrade::Current;
         self.held_view = None;
@@ -184,6 +185,7 @@ impl EnvConn {
                 self.watchdog = None;
                 self.answered = true;
                 self.upgrade = Upgrade::Mismatch;
+                self.refused_build = Some(refused.build);
                 self.state.set_features(&refused.features);
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]

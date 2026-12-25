@@ -548,6 +548,7 @@ impl RootView {
     pub(super) fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         self.refresh_rail(cx);
+        self.sync_settings(cx);
         self.refresh_title(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];

@@ -2,6 +2,7 @@
 //! beside them, in page order. A key without an entry here fails `fast_settings` (AC-CONFIG-07).
 
 use crate::vm::server_dialog::ADD_TITLE;
+use crate::vm::update;
 
 /// The action that adds a server.
 pub const SERVER_ADD: &str = "server.add";
@@ -99,8 +100,16 @@ pub const SECTIONS: [Section; 6] = [
             entry(
                 "app.check_updates",
                 "Check for updates",
-                "Asks GitHub for a newer zookeepr at the start and once a day.",
+                "Asks GitHub for a newer zookeepr at the start and every hour.",
             ),
+            // It says what the check found.
+            Item::Action(Action {
+                id: update::CHECK,
+                title: "Version",
+                about: "",
+                button: "Check now",
+                name: "Check now for a newer zookeepr",
+            }),
             Item::Action(Action {
                 id: "config.open",
                 title: "Config file",

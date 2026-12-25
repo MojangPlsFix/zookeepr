@@ -21,7 +21,15 @@ use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
 use zookeepr_proto::worktree::WorktreeRemoved;
 
 /// Enums read from the wire that need no unknown case, and why.
-const EXEMPT: [(&str, &str); 7] = [
+const EXEMPT: [(&str, &str); 9] = [
+    (
+        "Checked",
+        "`zookeepr update check` of the app's own installation prints it",
+    ),
+    (
+        "CheckFailure",
+        "`zookeepr update check` of the app's own installation prints it",
+    ),
     ("Handshake", "which message this is: the protocol itself"),
     ("Reply", "which message this is: the protocol itself"),
     ("OpOutcome", "ok or err: the reply shape, the protocol itself"),

@@ -1138,6 +1138,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-find` | c3-main; `action edit.find`, `type "px"`, `keys "enter enter"` | The matches are marked, the second newest outlined, the count reads `2 of 10`, the up and down buttons beside it (AC-TERM-17, 20) |
 | `s-settings-small` | `s-settings` at 420×420 + `keys "tab enter"`, `type "200"`, `keys "enter"` | The categories above the rows, controls below their names, the open field with `Enter a whole number from 6 to 96.` in view (AC-CONFIG-13, 14) |
 | `s-settings-broken` | c3-main + `config = "[terminal\n"`; `click rail.config` | `settings.broken` names line 1; no banner; every value faint (AC-CONFIG-10, 14) |
+| `s-settings-update` | c3-main + `click rail.config`, as an app of version `0.1.0-alpha.3`; the test answers its release check with `0.1.0-alpha.4` | `General`: `Version 0.1.0-alpha.3` with `Update now` and `Check now`, `rail.update`, and the page's last line (AC-CONFIG-14, 18, 19) |
 | `s-settings-record` | The `config` of `s-settings`; `click rail.config`, `click "settings.category:Keyboard shortcuts"`, `keys "tab end enter ctrl-shift-w"` | The last shortcut reads `Press the keys`, below its action that `Ctrl+Shift+W` is the shortcut of `Close tab` (AC-CONFIG-12, 14) |
 
 ### 7.4 Statuses, Attention, Agents

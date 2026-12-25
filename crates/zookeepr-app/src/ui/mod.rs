@@ -2,6 +2,7 @@
 //!
 //! Boundary: no deciding logic here; excluded from mutation testing and covered by the UI pixel tests (D18a).
 
+pub mod about;
 pub mod actions;
 pub mod agents;
 pub mod ask_dialog;

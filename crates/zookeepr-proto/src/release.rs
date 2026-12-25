@@ -7,7 +7,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 /// Another place to ask and download from (`http://…` or `https://…`), for tests and for trying a release before it is
-/// published: `<url>/releases` answers as GitHub's API, `<url>/download/v<version>/<file>` serves the files.
+/// published: `<url>/releases` answers as GitHub's API, `<url>/download/v<version>/<file>` serves the files, and
+/// `<url>/releases/latest`, which may be missing, redirects to `…/releases/tag/v<version>` as github.com does.
 pub const URL_VAR: &str = "ZOOKEEPR_UPDATE_URL";
 
 /// The file that marks the folder of a download as the updater's: the app deletes no folder without it. `install.ps1`
@@ -162,7 +163,7 @@ pub struct Release {
     pub in_short: Vec<String>,
 }
 
-/// What `zookeepr update check` prints.
+/// What the release list means for a build.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Answer {
@@ -170,6 +171,30 @@ pub struct Answer {
     pub newer: Option<Release>,
     /// The release this build is.
     pub running: Option<Release>,
+}
+
+/// What `zookeepr update check [<known>]` prints.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checked {
+    /// The release list was read.
+    Listed(Answer),
+    /// The latest release is still `<known>`; the list was not read.
+    Unchanged,
+}
+
+/// What it prints instead when it got no answer, with exit code 1 and the detail as one line on stderr.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckFailure {
+    /// Nothing, or not all of it, came back.
+    Unreachable,
+    /// The server takes no request from this address for this long.
+    Refused { wait_s: u64 },
+    /// It answered something else than releases.
+    Unusable,
+    /// The check itself did not run.
+    Local,
 }
 
 #[cfg(test)]
