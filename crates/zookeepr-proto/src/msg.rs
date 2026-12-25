@@ -439,12 +439,6 @@ impl Rgb {
         let channel = |at: usize| hex.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok());
         Some(Rgb([channel(0)?, channel(2)?, channel(4)?]))
     }
-
-    /// The X11 form of an OSC 10/11/12 reply: `rgb:rrrr/gggg/bbbb` (each channel scaled to 16 bits).
-    pub fn x11(self) -> String {
-        let [r, g, b] = self.0;
-        format!("rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}")
-    }
 }
 
 impl std::fmt::Display for Rgb {

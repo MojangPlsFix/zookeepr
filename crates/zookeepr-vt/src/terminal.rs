@@ -87,15 +87,6 @@ impl Mode {
     pub const fn ansi(value: u16) -> Mode {
         Mode(mode_new(value, true))
     }
-
-    /// The mode number (0–32767).
-    pub const fn value(self) -> u16 {
-        self.0 & 0x7FFF
-    }
-
-    pub const fn is_ansi(self) -> bool {
-        self.0 >> 15 != 0
-    }
 }
 
 /// `ghostty_mode_new` from modes.h, a `static inline` helper bindgen cannot emit: the value in bits 0–14, the ANSI
@@ -653,8 +644,6 @@ mod tests {
         assert_eq!(Mode::ansi(4).0, 0x8004);
         assert_eq!(Mode::dec(0xFFFF).0, 0x7FFF);
         assert_eq!(Mode::ansi(0xFFFF).0, 0xFFFF);
-        assert_eq!((Mode::ansi(20).value(), Mode::ansi(20).is_ansi()), (20, true));
-        assert_eq!((Mode::dec(9001).value(), Mode::dec(9001).is_ansi()), (9001, false));
     }
 
     #[test]

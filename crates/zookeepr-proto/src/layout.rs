@@ -289,11 +289,6 @@ impl Layout {
         format!("{}-{}", self.unit_prefix(), build.replace('+', "-"))
     }
 
-    /// The stable `bin/zookeepr` link the WSL deploy reconciles (D54).
-    pub fn bin_link(&self) -> PathBuf {
-        self.data.join("bin").join("zookeepr")
-    }
-
     /// `<core>/<ver>-<hash8>` for a build string `<ver>+<hash8>`.
     pub fn core_version_dir(&self, build: &str) -> PathBuf {
         self.core.join(build.replace('+', "-"))

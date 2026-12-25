@@ -81,13 +81,6 @@ pub fn foreground_of(leader: u32, proc: &Path, _seen: &Processes) -> io::Result<
     read_process(proc, group)
 }
 
-/// [`super::Front::pid`] of the terminal whose session leader is `leader`: its foreground group's leader while that is
-/// not `leader` itself.
-pub fn front_of(leader: u32) -> Option<u32> {
-    let group = tpgid(Path::new("/proc"), leader).ok()?;
-    (group != leader).then_some(group)
-}
-
 /// Field 8 of `<proc>/<pid>/stat`: the foreground group of the process's controlling terminal.
 fn tpgid(proc: &Path, pid: u32) -> io::Result<u32> {
     let stat = fs::read_to_string(proc.join(pid.to_string()).join("stat"))?;

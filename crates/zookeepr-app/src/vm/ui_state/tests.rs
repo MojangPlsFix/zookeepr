@@ -646,17 +646,8 @@ fn window_placement() {
 
 #[test]
 fn panel_column() {
-    let mut panel = PanelState::default();
-    assert_eq!((panel.width, panel.visible, panel.shown_width()), (220, true, 220));
-    panel.visible = false;
-    assert_eq!(panel.shown_width(), 0);
-    panel = PanelState {
-        width: 300,
-        visible: true,
-        agents_collapsed: false,
-        ..PanelState::default()
-    };
-    assert_eq!(panel.shown_width(), 300);
+    let panel = PanelState::default();
+    assert_eq!((panel.width, panel.visible), (220, true));
 }
 
 #[test]

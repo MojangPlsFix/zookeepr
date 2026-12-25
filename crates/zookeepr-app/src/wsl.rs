@@ -162,48 +162,6 @@ pub fn parse_list_quiet(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// One row of `wsl.exe -l -v`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerboseEntry {
-    pub name: String,
-    pub is_default: bool,
-    pub state: DistroState,
-    pub version: u32,
-}
-
-/// Parses `wsl.exe -l -v` output (`* Ubuntu   Running   2`). Rows are read from the right (version, state),
-/// so the header (non-numeric last column) and any message lines are skipped. Only the English state words
-/// are recognised; any other word maps to [`DistroState::Unknown`].
-pub fn parse_list_verbose(bytes: &[u8]) -> Vec<VerboseEntry> {
-    let text = decode_output(bytes);
-    let mut entries = Vec::new();
-    for line in text.lines() {
-        let mut fields: Vec<&str> = line.split_whitespace().collect();
-        let is_default = fields.first() == Some(&"*");
-        if is_default {
-            fields.remove(0);
-        }
-        if fields.len() < 3 {
-            continue;
-        }
-        let Ok(version) = fields[fields.len() - 1].parse::<u32>() else {
-            continue;
-        };
-        let state = match fields[fields.len() - 2] {
-            "Running" => DistroState::Running,
-            "Stopped" => DistroState::Stopped,
-            _ => DistroState::Unknown,
-        };
-        entries.push(VerboseEntry {
-            name: fields[..fields.len() - 2].join(" "),
-            is_default,
-            state,
-            version,
-        });
-    }
-    entries
-}
-
 /// Registrations from an enumerated `Lxss` key; the default distro first, then registry order.
 /// Subkeys without a `DistributionName` are skipped, and ones still installing or uninstalling.
 pub fn registrations(lxss: &Lxss) -> Vec<Distro> {
@@ -266,16 +224,6 @@ pub fn apply_running(distros: &mut [Distro], running: &[String]) {
         } else {
             DistroState::Stopped
         };
-    }
-}
-
-/// Sets each distro's state from `wsl.exe -l -v` rows; distros without a row become Unknown.
-pub fn apply_verbose(distros: &mut [Distro], rows: &[VerboseEntry]) {
-    for d in distros {
-        d.state = rows
-            .iter()
-            .find(|r| wsl_id::same_name(&r.name, &d.name))
-            .map_or(DistroState::Unknown, |r| r.state);
     }
 }
 
@@ -537,17 +485,6 @@ pub fn project_target(path: &str, selected: &str) -> (String, String) {
         || path.starts_with("//");
     let env = if windows { crate::vm::rail::NATIVE_ID } else { selected };
     (env.to_owned(), path.to_owned())
-}
-
-/// A path already in `distro`'s namespace: a Linux path as is, or a WSL UNC path for that distro
-/// (case-insensitive). Anything else, including another distro's UNC path, is `None`.
-pub fn guest_path(path: &str, distro: &str) -> Option<String> {
-    if path.starts_with('/') && !path.starts_with("//") {
-        return Some(path.to_owned());
-    }
-    unc_to_guest(path)
-        .filter(|loc| wsl_id::same_name(&loc.distro, distro))
-        .map(|loc| loc.path)
 }
 
 /// Normalizes an automount root (`/win`, `/win/`) to a `/`-terminated absolute Linux path.

@@ -739,9 +739,11 @@ projects, worktrees or session records.
   to an existing terminal and replying. Desktop keeps setup and worktree management. Test that either client can
   close or reconnect without ending the terminal, and that attaching the browser does not steal desktop focus,
   notification routing or resize ownership. Keep browser access authenticated and same-origin even on loopback.
-- [ ] **Several clients at once** (Fable review 7). The core sends app-only events, "watched" and seen to one current app,
-  and a second size owner detaches the first. Move notification routing, its rate limit and the size-owner policy to the
-  core for several clients. Roll-ups, Attention order and status pacing stay in each client.
+- [ ] **Several clients at once** (Fable review 7). Since alpha 6 what tells something goes to every app, a tab counts as seen
+  in any of them, and the app a terminal was taken from says so and can take it back. What is left: one app with a second
+  connection to a core that only watches, git refreshes for the project each app shows, and a browser that changes neither
+  settings nor colours ([refactor-2026-12.md](research/refactor-2026-12.md) W2, W3). Roll-ups, Attention order, status
+  pacing and the rate limit of notifications stay in each client.
 - [ ] **Reuse decisions when the browser is a real second caller.** Keep PTYs, session restore, status and
   persisted project/worktree state authoritative in the core. Reuse shared protocol types and the attach/repaint
   contract; the gateway adapts them without inventing a second state model. Share pure view decisions and test

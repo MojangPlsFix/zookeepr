@@ -3,9 +3,9 @@
 
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -234,11 +234,6 @@ impl Remote {
     /// Hangs the program up now; the holder kills it after the grace.
     pub fn kill(&self) {
         let _ = self.link.send(&proto::frame(proto::KILL, self.id, &[]));
-    }
-
-    /// Whether its end was delivered (a weak handle for the program in front).
-    pub fn alive(&self) -> Weak<AtomicBool> {
-        Arc::downgrade(&self.ended)
     }
 
     /// Resizes down a row and back, a moment apart, so a full-screen program repaints a screen rebuilt from its

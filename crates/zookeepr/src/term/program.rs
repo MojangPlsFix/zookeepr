@@ -3,8 +3,6 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::Weak;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
@@ -39,16 +37,6 @@ impl Program {
         }
     }
 
-    pub(crate) fn front(&self) -> Front {
-        match self {
-            Program::Local(pty) => Front::Local(pty.front()),
-            Program::Held(remote) => Front::Held {
-                pid: remote.pid(),
-                ended: remote.alive(),
-            },
-        }
-    }
-
     /// Hangs the program up now and kills it once the grace has passed (a held one: the holder does).
     pub(crate) fn kill(&self, now: Instant) {
         match self {
@@ -68,29 +56,6 @@ impl Program {
                 }
             }
             Program::Held(remote) => remote.kill(),
-        }
-    }
-}
-
-/// The program in front of a terminal's own program, read on demand; it never keeps the terminal alive.
-pub enum Front {
-    Local(pty::Front),
-    Held { pid: u32, ended: Weak<AtomicBool> },
-}
-
-impl Front {
-    /// The foreground program while it is not the terminal's own; `None` while that is in front, and once the
-    /// terminal is gone.
-    pub fn pid(&self) -> Option<u32> {
-        match self {
-            Front::Local(front) => front.pid(),
-            Front::Held { pid, ended } => {
-                let ended = ended.upgrade()?;
-                if ended.load(Ordering::Acquire) {
-                    return None;
-                }
-                pty::front_of(*pid)
-            }
         }
     }
 }
