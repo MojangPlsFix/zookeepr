@@ -402,7 +402,7 @@ fn ac_panel_29_toggle_collapses_and_visibility_survives_restart() {
             );
             driver.advance(Duration::from_millis(SAVE_DEBOUNCE_MS));
             assert_eq!(saved(&dir)["panel"]["visible"], false);
-            assert_eq!(saved(&dir)["version"], 1);
+            assert_eq!(saved(&dir)["version"], zookeepr_app::vm::ui_state::VERSION);
             drop(driver);
 
             // Restart: the panel stays collapsed; the same chord restores it.
