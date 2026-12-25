@@ -78,6 +78,10 @@ fn ac_tabs_29_an_own_program_starts_from_the_menu() {
             assert_eq!(shown, rows);
             app.driver.keys("down enter");
             runs(&mut app, 1);
+
+            // The one started last is chosen.
+            app.driver.keys("ctrl-shift-t");
+            assert_eq!(list(&mut app).expect("the menu").2, "program:Mine");
         },
     );
 }
@@ -95,11 +99,9 @@ fn ac_tabs_29_the_shortcut_starts_an_own_program_and_a_missing_one_says_so() {
             assert_eq!(list(&mut app), None, "the shortcut asks nothing");
             runs(&mut app, 1);
 
-            // The one started last is chosen; the one that is not installed gives its tab up again.
-            app.driver.keys("ctrl-shift-t");
-            assert_eq!(list(&mut app).expect("the menu").2, "program:Mine");
+            // The one that is not installed gives its tab up again.
             let (before, active) = (tabs(&mut app), app.read(|r, _| r.active_tab().map(str::to_owned)));
-            app.driver.keys("down enter");
+            app.driver.keys("ctrl-shift-t down down enter");
             app.wait("why it did not start", |a| a.read(|r, _| r.notice().is_some()));
             assert_eq!(
                 app.read(|r, _| r.notice().map(|n| n.text.clone())).as_deref(),
