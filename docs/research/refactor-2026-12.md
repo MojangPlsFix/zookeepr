@@ -3,7 +3,7 @@
 > Research input, not authoritative. [`../DECISIONS.md`](../DECISIONS.md) wins.
 
 The question (user, 2026-12-25): where does the code make new ideas slow or risky, and what of it is cheap enough to plan in?
-Next are the web app (QR sign-in, no cloud), then Windows machines as servers. Read at `56cd342f` (alpha 6).
+Next are the web app (QR sign-in, no cloud), then Windows machines as servers. Read at `56cd342f` (alpha 6). N1 to N6 are done in alpha 7.
 
 **Short answer: no big refactoring is due.** Unused code, copied code and dependencies are not a problem here. What costs time is
 merging the documents, and what is risky is that the app handles the cores' news in two places, with and without a window. That
@@ -21,7 +21,7 @@ Cost: XS = a few lines, S = one small slice, M = one slice with its own review, 
 | N3 | One record per environment instead of four parallel lists | S | Base for W1; one place to add a field |
 | N4 | The 11 method names and 12 parameter types that app and core each spell out go to `zookeepr-proto` | S | The browser would be the third copy |
 | N5 | Delete what only tests call; correct the roadmap's "Several clients at once" | XS | About 300 lines; the web plan starts from what exists |
-| N6 | Stop updating `PLAN.md` (needs the user's word) | XS | 65 of 283 product commits edit it, and DECISIONS wins anyway |
+| N6 | Stop updating `PLAN.md` | XS | 65 of 283 product commits edit it, and DECISIONS wins anyway |
 | **Do with the web app** | | | |
 | W1 | Move the session's rules out of `ui/root` into `conn/` | M to L | Browser and desktop share them, if the web client is Rust |
 | W2 | Let one app hold several connections to one core, one as a viewer | S | Without it a browser closes the desktop's connection |
@@ -81,8 +81,8 @@ browser), W4 with the gateway, W1 only after the spike that decides what the web
 
 - **Evidence.** `Session` in `ui/root.rs` holds `envs`, `retry`, `linked` and `stale`, four lists that must keep the same length and index. They are
   used by index in 12 files, filled in two places (`start_session`, `add_env`).
-- **Change.** `struct Env { conn, retry, linked, stale }` in one list. No new behaviour.
-- **Cost.** About 40 places in `ui/root`, mechanical, the compiler finds them. Risk: low, but it conflicts with any open slice there. Test: the UI
+- **Change.** `linked` and `stale` become fields of `EnvConn`, `retry` a map by index: one list is left, without touching 200 uses of it.
+- **Cost.** A few places in `ui/root`, mechanical, the compiler finds them. Risk: low, but it conflicts with any open slice there. Test: the UI
   suite's `root_wiring`, `env_switch`, `conn`, `servers`.
 - **Gain.** The next state per environment is one field. W1 moves this record.
 
@@ -108,7 +108,7 @@ browser), W4 with the gateway, W1 only after the spike that decides what the web
   W3. The rate limit of notifications is still each app's own, which is right for two screens.
 - **Cost.** XS. Risk: low. Test: the unit tier of the four crates.
 
-### N6. `PLAN.md` ends (the user decides)
+### N6. `PLAN.md` ends
 
 - **Evidence.** 154 of 283 product commits edit documents, 3.8 files on average: DECISIONS 114, acceptance 88, PLAN 65. PLAN has 229 KB, and
   `AGENTS.md` says that DECISIONS wins over it.

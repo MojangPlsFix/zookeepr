@@ -1,7 +1,7 @@
 # zookeepr — Decision record
 
 Status: **planning**, 2026-12-13. This file is authoritative. If a research doc in `docs/research/` disagrees with it, this file wins.
-`PLAN.md` explains the design and `ROADMAP.md` lists the work. Both follow these decisions.
+`ROADMAP.md` lists the work and follows these decisions. `PLAN.md` is the first design and is no longer kept up.
 Tags: **[user]** means the user decided it explicitly. **[default]** means a recommended default the user can still override.
 
 ## Product
@@ -2451,3 +2451,10 @@ Amends D38, D40 and D41. What the programs do and its sources: `research/agents.
   The action `tab.new_opencode` takes one.
 - **Its mark is drawn by us**, after its logo, since the symbol font has none.
 - **Left out**: choice of model or agent, older sessions, accounts, and the resume of a session shown on the web.
+
+## PLAN.md is no longer kept up (agent, 2026-12-25)
+
+([refactor-2026-12.md](research/refactor-2026-12.md) N6.) `PLAN.md` was written before the code, and 65 of
+283 product commits had edited it while this file wins over it anyway. It stays as the first design, with a line on top that
+says so, since the code cites its sections. New decisions stand here, how something works stands in the code. **Its performance
+budgets stay in force** and are changed there: `perf.md` and `just perf-budget` measure against that table.

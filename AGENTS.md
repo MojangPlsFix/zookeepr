@@ -16,8 +16,9 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 
 - `docs/DECISIONS.md` is authoritative. When anything else (PLAN, ROADMAP, acceptance files, code) disagrees with
   it, DECISIONS wins. A decision changes only with the user's approval.
-- Design: `docs/PLAN.md`. Tasks: `docs/ROADMAP.md`. Acceptance: `docs/ACCEPTANCE.md`, `docs/acceptance/*.md`,
-  `docs/ui/*`. Test tiers: `docs/testing/E2E.md`.
+- `docs/PLAN.md` is the first design, no longer kept up: only its performance budgets count.
+- Tasks: `docs/ROADMAP.md`. Acceptance: `docs/ACCEPTANCE.md`, `docs/acceptance/*.md`, `docs/ui/*`. Test tiers:
+  `docs/testing/E2E.md`.
 - When a criterion is ambiguous or contradicts `DECISIONS.md`, stop and ask. Don't pick silently.
 - A new AC id is the one `just ac-next <AREA>` prints (it reads every branch); `just ac-ids` fails on a duplicate.
 
