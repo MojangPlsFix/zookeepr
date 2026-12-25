@@ -236,7 +236,7 @@ fn ac_config_16_the_search_finds_settings_of_every_category() {
 
 /// The parts of the page above the rows and the rows in view stay inside it, apart from each other.
 fn assert_apart(shot: &Shot, what: &str) {
-    let above = ["settings.title", "settings.broken", SEARCH];
+    let above = ["settings.title", SEARCH];
     let ids = shot
         .ids
         .iter()
@@ -253,6 +253,15 @@ fn assert_apart(shot: &Shot, what: &str) {
         }
     }
     let body = shot.bounds_of("settings.body");
+    // A mistake in the file stands above both columns, or scrolls with the rows.
+    if let Some(broken) = shot.id("settings.broken").map(|b| b.bounds) {
+        let beside = shot.bounds_of("settings.categories").right() <= body.x;
+        let above = broken.bottom() <= body.y && broken.y >= shot.bounds_of("settings.title").bottom();
+        assert!(
+            if beside { above } else { body.contains(&broken) },
+            "{what}: {broken:?} {body:?}"
+        );
+    }
     for prefix in ["settings.row:", "settings.control:", "settings.choice."] {
         for b in shot.ids_matching(prefix) {
             assert!(

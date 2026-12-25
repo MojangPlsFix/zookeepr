@@ -42,7 +42,7 @@ pub fn config_over(file: MemConfig, distros: Vec<Distro>) -> AppConfig {
 /// order, the selected environment, and each seeded environment's project, worktree and tab. `text` is the scene's
 /// `config.toml`, which a test finds as the [`MemConfig`] global.
 pub fn prepare(cx: &mut HeadlessAppContext, key: &str, text: &str) -> UiState {
-    let core = super::super::report::untimed(|| FakeCore::get(key));
+    let core = FakeCore::get(key);
     let distros = core
         .envs
         .iter()

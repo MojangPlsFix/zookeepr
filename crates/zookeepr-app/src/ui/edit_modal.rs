@@ -12,7 +12,7 @@
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use crate::icons::Icon;
@@ -22,6 +22,7 @@ use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icon_picker, icons,
+    picture::picture,
     scrollbar::scrollbar,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
@@ -512,11 +513,7 @@ pub fn icon_element(icon: &IconPick, tint: Option<u32>) -> AnyElement {
     match icon {
         IconPick::Glyph(c) => icons::glyph(*c, ICON_BOX, ink).into_any_element(),
         IconPick::Folder => icons::icon(Icon::Folder, ICON_BOX, ink).into_any_element(),
-        IconPick::Image(path) => img(std::path::PathBuf::from(path))
-            .w(px(CUSTOM_ICON))
-            .h(px(CUSTOM_ICON))
-            .flex_none()
-            .into_any_element(),
+        IconPick::Image(path) => picture(path, CUSTOM_ICON).into_any_element(),
     }
 }
 

@@ -21,7 +21,7 @@ use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
     HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement as _, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px, uniform_list,
+    StyledText, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 
 use crate::ui::scrollbar::scrollbar;
