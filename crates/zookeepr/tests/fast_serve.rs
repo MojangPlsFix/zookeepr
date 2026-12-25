@@ -576,7 +576,7 @@ fn the_other_apps_are_told_of_a_stop_for_good() {
         ("core.restart", json!({}), false),
     ] {
         let home = Home::new();
-        let mut server = home.serve(CLIENT_QUEUE_CAP);
+        let server = home.serve(CLIENT_QUEUE_CAP);
         let [mut asks, mut other] = ["asks", "other"].map(|_| Client::welcomed(&home, "app"));
         asks.subscribe(1);
         other.subscribe(1);
