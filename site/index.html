@@ -201,6 +201,7 @@
           <h3>Windows and WSL, side by side</h3>
           <p>Switch between Windows and your visible WSL distros in the left rail. Each environment has its own projects, terminals and agents.</p>
           <p>No manual zookeepr setup inside WSL: the app deploys its Linux core on first connection and checks it on reconnect.</p>
+          <p>Linux servers join them over SSH. Their terminals keep running when the connection drops or your PC is off.</p>
         </div>
         <figure>
           <div class="pair">
@@ -253,7 +254,7 @@
         <div class="txt">
           <h3>Image paste and drag-drop</h3>
           <p>Paste an image to save a PNG on the terminal’s machine and insert its path. How the agent reads or attaches that file depends on the harness.</p>
-          <p>Drop files to paste their paths. zookeepr quotes them for the target and translates Windows drive paths using the WSL distro’s automount root.</p>
+          <p>Drop files to paste their paths. zookeepr quotes them for the target and translates Windows drive paths using the WSL distro’s automount root. Files for a server are sent there first, up to 8 MiB each.</p>
         </div>
         <figure>
           <div class="paste"><span class="dim">&gt;</span> why does the tab strip overflow here? ~/.local/state/zookeepr/files/t_3ed3ddda/image.png<span class="dim"> ▏</span></div>
@@ -341,7 +342,7 @@
       <div class="c">
         <h3>tmux <span>terminal multiplexer</span></h3>
         <p>tmux is a terminal-native multiplexer for panes and detachable sessions, including over SSH.</p>
-        <p><strong>zookeepr is a GUI app</strong> organized around worktrees and agent status. It doesn’t currently offer remote hosts or split panes.</p>
+        <p><strong>zookeepr is a GUI app</strong> organized around worktrees and agent status. It connects to Linux servers over SSH, and doesn’t currently offer split panes.</p>
       </div>
     </div>
   </div>
@@ -360,9 +361,10 @@
         <h3>Known limits</h3>
         <ul>
           <li><strong>Windows 10 22H2 / 11 x64 and Linux x86_64.</strong> WSL2 is the target for WSL environments. No macOS or arm64 build.</li>
+          <li><strong>Servers must run Linux on x86_64.</strong> SSH agents and ports are not forwarded.</li>
           <li><strong>Linux requires glibc 2.35+, a Vulkan driver and <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/ci/runtime-packages.txt">desktop runtime libraries</a>.</strong></li>
           <li><strong>Screens are not saved to disk.</strong> After a core crash, a surviving PTY holder can replay up to 1 MiB per terminal. A reboot loses that in-memory output.</li>
-          <li><strong>Not planned for v1:</strong> split panes, remote machines, a chat view or diff review.</li>
+          <li><strong>Not planned for v1:</strong> split panes, a chat view or diff review.</li>
         </ul>
       </div>
     </div>

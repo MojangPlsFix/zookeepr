@@ -166,9 +166,6 @@ fn json_has(tree: &A11yTree, text: &str) -> bool {
     tree.nodes.values().any(|n| n.description.as_deref() == Some(text))
 }
 
-/// The mockup scenarios AC-A11Y-06 names.
-const SCENES: [&str; 3] = ["c3-main", "c3-edit-project", "f3-palette"];
-
 /// What running a keyboard path must do, so a path that no longer reaches its control fails.
 enum Effect {
     /// This text is painted only after the keys.
@@ -339,51 +336,65 @@ fn run(path: &Path) {
     }
 }
 
+/// One case per scene (`limits.max_test_ms`): everything clickable in `scene` has a keyboard path. `known` are controls
+/// the detection must see there, so that it cannot pass by seeing nothing.
+fn every_clickable_has_a_path(name: &str, scene: &str, known: &[&str]) {
+    crate::harness::case(name, Some("AC-A11Y-06"), scene, "interact", || {
+        let listed: Vec<&str> = POINTER_ONLY.iter().map(|p| p.id).collect();
+        assert_eq!(CASED, listed, "every path has its case");
+
+        let mut found = BTreeSet::new();
+        let mut d = Scenario::new(scene).open();
+        clickable(&d.layout(), &mut found);
+        // Row actions show on the hovered row only.
+        if scene == "c3-main" {
+            d.hover(&format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty")));
+            clickable(&d.layout(), &mut found);
+        }
+        // The detection sees controls of every kind.
+        for known in known {
+            assert!(found.contains(*known), "{known} not seen as clickable: {found:?}");
+        }
+
+        let stops: BTreeSet<&str> = super::walk::FOCUS_IDS.iter().map(|id| part(id)).collect();
+        let unreachable: Vec<&String> = found
+            .iter()
+            .filter(|id| !stops.contains(id.as_str()) && !POINTER_ONLY.iter().any(|p| p.id == id.as_str()))
+            .collect();
+        assert!(
+            unreachable.is_empty(),
+            "clickable without a keyboard path: {unreachable:?}"
+        );
+    });
+}
+
 /// AC-A11Y-06: every element of the mockup scenarios that takes a click is a focus stop the keyboard walk visits
 /// (`walk.rs`) or has a keyboard path in `POINTER_ONLY` that is run here. The drag handles and the modal's scrim
 /// take the pointer without a click listener, so the table alone names them.
 #[test]
 fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
-    crate::harness::case(
+    every_clickable_has_a_path(
         "ac_a11y_06_every_pointer_only_control_has_a_keyboard_path",
-        Some("AC-A11Y-06"),
-        "c3-main, c3-edit-project, f3-palette",
-        "interact",
-        || {
-            let mut found = BTreeSet::new();
-            // A FakeCore takes one root at a time: each scene's app is gone before the next opens.
-            for scene in SCENES {
-                let mut d = Scenario::new(scene).open();
-                clickable(&d.layout(), &mut found);
-                // Row actions show on the hovered row only.
-                if scene == "c3-main" {
-                    d.hover(&format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty")));
-                    clickable(&d.layout(), &mut found);
-                }
-            }
-            // The detection sees controls of every kind.
-            for known in [
-                "rail.config",
-                "tabs.tab.close",
-                "panel.tree.row.actions.more.hit",
-                "modal.btn",
-            ] {
-                assert!(found.contains(known), "{known} not seen as clickable: {found:?}");
-            }
+        "c3-main",
+        &["rail.config", "tabs.tab.close", "panel.tree.row.actions.more.hit"],
+    );
+}
 
-            let listed: Vec<&str> = POINTER_ONLY.iter().map(|p| p.id).collect();
-            assert_eq!(CASED, listed, "every path has its case");
+#[test]
+fn ac_a11y_06_every_pointer_only_control_of_the_edit_modal_has_a_keyboard_path() {
+    every_clickable_has_a_path(
+        "ac_a11y_06_every_pointer_only_control_of_the_edit_modal_has_a_keyboard_path",
+        "c3-edit-project",
+        &["modal.btn"],
+    );
+}
 
-            let stops: BTreeSet<&str> = super::walk::FOCUS_IDS.iter().map(|id| part(id)).collect();
-            let unreachable: Vec<&String> = found
-                .iter()
-                .filter(|id| !stops.contains(id.as_str()) && !POINTER_ONLY.iter().any(|p| p.id == id.as_str()))
-                .collect();
-            assert!(
-                unreachable.is_empty(),
-                "clickable without a keyboard path: {unreachable:?}"
-            );
-        },
+#[test]
+fn ac_a11y_06_every_pointer_only_control_of_the_palette_has_a_keyboard_path() {
+    every_clickable_has_a_path(
+        "ac_a11y_06_every_pointer_only_control_of_the_palette_has_a_keyboard_path",
+        "f3-palette",
+        &["palette.row"],
     );
 }
 

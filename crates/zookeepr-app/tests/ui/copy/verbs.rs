@@ -52,79 +52,103 @@ fn palette_lines(shot: &Shot) -> Vec<String> {
     shot.text().flow().into_iter().filter(|l| !chord(l)).collect()
 }
 
+/// Command palette rows: the Actions group, up to the next heading.
+fn palette_actions_start_with_a_verb(name: &str, scenario: &str) {
+    case(name, Some("AC-COPY-03"), scenario, "text", || {
+        let mut bad = Vec::new();
+        let shot = Scenario::new(scenario).render();
+        let flow = palette_lines(&shot);
+        let actions = copy("group_actions");
+        let headings = [
+            copy("group_actions"),
+            copy("group_worktrees"),
+            copy("group_local"),
+            copy("group_remote"),
+        ];
+        let start = flow
+            .iter()
+            .position(|l| *l == actions)
+            .unwrap_or_else(|| panic!("{scenario}: no {actions:?} heading in {flow:?}"));
+        let titles: Vec<&String> = flow[start + 1..].iter().take_while(|l| !headings.contains(l)).collect();
+        assert!(titles.len() > 3, "{scenario}: palette action titles {titles:?}");
+        for heading in flow.iter().filter(|l| headings.contains(l)) {
+            if starts_with_verb(heading) {
+                bad.push(format!("{scenario}: header {heading:?} is not a noun"));
+            }
+        }
+        let templates = choice_templates();
+        assert!(templates.len() >= 3, "choice row templates: {templates:?}");
+        bad.extend(
+            titles
+                .iter()
+                .filter(|t| !starts_with_verb(t) && !choice_row(t, &templates))
+                .map(|t| format!("{scenario}: action {t:?}")),
+        );
+        assert!(bad.is_empty(), "not verb-first (AC-COPY-03): {bad:#?}");
+    });
+}
+
+/// Buttons of the Edit modal and the confirmation dialog.
+fn buttons_start_with_a_verb(name: &str, scenario: &str, prefix: &str) {
+    case(name, Some("AC-COPY-03"), scenario, "text", || {
+        let mut bad: Vec<String> = Vec::new();
+        let shot = Scenario::new(scenario).render();
+        let flow = shot.text().flow();
+        let buttons = shot.ids_matching(prefix).len();
+        assert!(buttons >= 2, "{scenario}: {buttons} buttons");
+        let labels: Vec<&String> = flow
+            .iter()
+            .filter(|l| {
+                [
+                    copy("modal_cancel"),
+                    copy("modal_save"),
+                    copy("confirm_action_close_tab"),
+                ]
+                .contains(l)
+            })
+            .collect();
+        assert_eq!(
+            labels.len(),
+            buttons,
+            "{scenario}: button labels {labels:?} in {flow:?}"
+        );
+        bad.extend(
+            labels
+                .iter()
+                .filter(|l| !starts_with_verb(l))
+                .map(|l| format!("{scenario}: button {l:?}")),
+        );
+        assert!(bad.is_empty(), "not verb-first (AC-COPY-03): {bad:#?}");
+    });
+}
+
 #[test]
 fn ac_copy_03_action_titles_and_buttons_start_with_a_verb() {
-    case(
+    palette_actions_start_with_a_verb(
         "ac_copy_03_action_titles_and_buttons_start_with_a_verb",
-        Some("AC-COPY-03"),
         "s-palette-empty",
-        "text",
-        || {
-            let mut bad = Vec::new();
-            // Command palette rows: the Actions group, up to the next heading.
-            for scenario in ["s-palette-empty", "f3-palette"] {
-                let shot = Scenario::new(scenario).render();
-                let flow = palette_lines(&shot);
-                let actions = copy("group_actions");
-                let headings = [
-                    copy("group_actions"),
-                    copy("group_worktrees"),
-                    copy("group_local"),
-                    copy("group_remote"),
-                ];
-                let start = flow
-                    .iter()
-                    .position(|l| *l == actions)
-                    .unwrap_or_else(|| panic!("{scenario}: no {actions:?} heading in {flow:?}"));
-                let titles: Vec<&String> = flow[start + 1..].iter().take_while(|l| !headings.contains(l)).collect();
-                assert!(titles.len() > 3, "{scenario}: palette action titles {titles:?}");
-                for heading in flow.iter().filter(|l| headings.contains(l)) {
-                    if starts_with_verb(heading) {
-                        bad.push(format!("{scenario}: header {heading:?} is not a noun"));
-                    }
-                }
-                let templates = choice_templates();
-                assert!(templates.len() >= 3, "choice row templates: {templates:?}");
-                bad.extend(
-                    titles
-                        .iter()
-                        .filter(|t| !starts_with_verb(t) && !choice_row(t, &templates))
-                        .map(|t| format!("{scenario}: action {t:?}")),
-                );
-            }
-            // Buttons of the Edit modal and the confirmation dialog.
-            for (scenario, prefix) in [
-                ("c3-edit-project", "modal.btn:"),
-                ("s-confirm-shell-child", "dialog.btn:"),
-            ] {
-                let shot = Scenario::new(scenario).render();
-                let flow = shot.text().flow();
-                let buttons = shot.ids_matching(prefix).len();
-                assert!(buttons >= 2, "{scenario}: {buttons} buttons");
-                let labels: Vec<&String> = flow
-                    .iter()
-                    .filter(|l| {
-                        [
-                            copy("modal_cancel"),
-                            copy("modal_save"),
-                            copy("confirm_action_close_tab"),
-                        ]
-                        .contains(l)
-                    })
-                    .collect();
-                assert_eq!(
-                    labels.len(),
-                    buttons,
-                    "{scenario}: button labels {labels:?} in {flow:?}"
-                );
-                bad.extend(
-                    labels
-                        .iter()
-                        .filter(|l| !starts_with_verb(l))
-                        .map(|l| format!("{scenario}: button {l:?}")),
-                );
-            }
-            assert!(bad.is_empty(), "not verb-first (AC-COPY-03): {bad:#?}");
-        },
+    );
+}
+
+#[test]
+fn ac_copy_03_the_f3_palettes_actions_start_with_a_verb() {
+    palette_actions_start_with_a_verb("ac_copy_03_the_f3_palettes_actions_start_with_a_verb", "f3-palette");
+}
+
+#[test]
+fn ac_copy_03_the_edit_modals_buttons_start_with_a_verb() {
+    buttons_start_with_a_verb(
+        "ac_copy_03_the_edit_modals_buttons_start_with_a_verb",
+        "c3-edit-project",
+        "modal.btn:",
+    );
+}
+
+#[test]
+fn ac_copy_03_the_dialogs_buttons_start_with_a_verb() {
+    buttons_start_with_a_verb(
+        "ac_copy_03_the_dialogs_buttons_start_with_a_verb",
+        "s-confirm-shell-child",
+        "dialog.btn:",
     );
 }

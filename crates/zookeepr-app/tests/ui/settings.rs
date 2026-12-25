@@ -154,6 +154,25 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
             assert_eq!(label(&mut d, LOGIN), "Off");
             let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
             assert_eq!(config.text(), off);
+            d.click("settings.reset:app.start_at_login");
+            assert_eq!(config.text(), TEMPLATE);
+            assert_eq!(label(&mut d, LOGIN), "On");
+        },
+    );
+}
+
+#[test]
+fn ac_config_08_a_value_is_in_force_at_once_and_its_reset_leaves_the_others() {
+    case(
+        "ac_config_08_a_value_is_in_force_at_once_and_its_reset_leaves_the_others",
+        Some("AC-CONFIG-08"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
+            d.click(LOGIN);
+            let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
             // In force at once, for the keymap and the terminals as for the file.
             let cell = read(&mut d, |root, _| root.terminal_cell());
             show(&mut d, "Terminal");
@@ -169,10 +188,6 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
             // The pressed Reset is gone; its row keeps the focus.
             assert_eq!(focus(&mut d).as_deref(), Some(FONT));
             assert_eq!(config.text(), off);
-            show(&mut d, "General");
-            d.click("settings.reset:app.start_at_login");
-            assert_eq!(config.text(), TEMPLATE);
-            assert_eq!(label(&mut d, LOGIN), "On");
         },
     );
 }
@@ -252,7 +267,20 @@ fn ac_config_09_a_change_that_is_not_saved_says_why() {
             d.click(LOGIN);
             assert_eq!(label(&mut d, LOGIN), "Off");
             assert!(!d.capture().has_id(error));
+        },
+    );
+}
 
+#[test]
+fn ac_config_09_a_change_is_made_to_the_file_as_it_is() {
+    case(
+        "ac_config_09_a_change_is_made_to_the_file_as_it_is",
+        Some("AC-CONFIG-09"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
             config.put("[terminal]\nfont_size = 20\n");
             d.click("settings.control:notify.os_toasts");
             assert_eq!(

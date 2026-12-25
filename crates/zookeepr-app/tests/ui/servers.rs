@@ -301,6 +301,23 @@ fn a_server_is_added_with_one_field() {
             app.deliver(1, Item::Installing(40));
             app.picture("add-installing");
             assert_eq!(app.told(), Some((false, "Installing zookeepr on web-2, 40 %…".into())));
+        },
+    );
+}
+
+#[test]
+fn a_server_that_fails_is_corrected_in_place() {
+    case(
+        "a_server_that_fails_is_corrected_in_place",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start("# mine\n");
+            app.d.click("rail.add");
+            app.d.type_text("dev@web-2");
+            app.d.keys("enter");
+            app.asking("ssh:web-2");
 
             // It fails: the reason, what was typed, and no further attempt by itself.
             app.fail(
@@ -342,7 +359,20 @@ fn a_server_is_added_with_one_field() {
                 [row("native", EnvState::Starting), row("ssh:build", EnvState::Connected)]
             );
             app.picture("added");
+        },
+    );
+}
 
+#[test]
+fn a_server_that_is_there_already_is_refused_and_no_root_leaves_nothing_to_read() {
+    case(
+        "a_server_that_is_there_already_is_refused_and_no_root_leaves_nothing_to_read",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let mut app =
+                App::start("[servers.build]\ndestination = \"ssh://root@build:2222\"\nname = \"Build box\"\n");
             // The same server again.
             assert!(app.run("server.add"));
             app.d.type_text("root@build:2222");
@@ -360,7 +390,7 @@ fn a_server_is_added_with_one_field() {
             app.d.type_text("dev@web-1");
             app.d.keys("enter");
             app.asking("ssh:web-1");
-            app.welcome(3, 1000);
+            app.welcome(2, 1000);
             assert_eq!((app.told(), app.selected()), (None, "ssh:web-1".to_owned()));
             app.d.keys("ctrl-shift-p");
             assert!(crate::pal::palette_focused(&mut app.d), "AC-KEY-17: the keys arrive");
@@ -369,36 +399,50 @@ fn a_server_is_added_with_one_field() {
 }
 
 /// AC-SSH-40: cancelling takes a server that never connected back, and shows what was shown before.
+/// A cancelled dialog's server is gone: the file, the rail and every connection of it.
+fn cancelled_leaves_nothing(name: &str, fail_first: bool) {
+    case(name, None, "s-servers", "interact", || {
+        let mut app = App::start("# mine\n");
+        assert!(app.run("server.add"));
+        app.d.type_text("dev@build");
+        app.d.keys("enter");
+        assert_eq!(app.selected(), "ssh:build");
+        if fail_first {
+            app.asking("ssh:build");
+            app.fail(1, End::SignIn);
+            assert!(
+                app.told()
+                    .is_some_and(|(error, text)| error && text.contains("sign-in"))
+            );
+        }
+        app.d.keys("escape");
+        assert_eq!(app.told(), None);
+        assert_eq!((app.selected().as_str(), app.rail().len()), ("native", 1));
+        assert_eq!(app.file.text(), "# mine\n");
+        assert!(app.read(|root, _| root.bridge_pids().iter().all(|(id, _)| id == "native")));
+    });
+}
+
 #[test]
 fn a_cancelled_server_leaves_nothing() {
+    cancelled_leaves_nothing("a_cancelled_server_leaves_nothing", false);
+}
+
+#[test]
+fn a_cancelled_server_that_failed_leaves_nothing() {
+    cancelled_leaves_nothing("a_cancelled_server_that_failed_leaves_nothing", true);
+}
+
+/// A file that cannot be written: said at the field.
+#[test]
+fn a_server_that_cannot_be_saved_is_not_added() {
     case(
-        "a_cancelled_server_leaves_nothing",
+        "a_server_that_cannot_be_saved_is_not_added",
         None,
         "s-servers",
         "interact",
         || {
             let mut app = App::start("# mine\n");
-            for fail_first in [false, true] {
-                assert!(app.run("server.add"));
-                app.d.type_text("dev@build");
-                app.d.keys("enter");
-                assert_eq!(app.selected(), "ssh:build");
-                if fail_first {
-                    app.asking("ssh:build");
-                    app.fail(1, End::SignIn);
-                    assert!(
-                        app.told()
-                            .is_some_and(|(error, text)| error && text.contains("sign-in"))
-                    );
-                }
-                app.d.keys("escape");
-                assert_eq!(app.told(), None);
-                assert_eq!((app.selected().as_str(), app.rail().len()), ("native", 1));
-                assert_eq!(app.file.text(), "# mine\n");
-                assert!(app.read(|root, _| root.bridge_pids().iter().all(|(id, _)| id == "native")));
-            }
-
-            // A file that cannot be written: said at the field.
             app.file.set_read_only(true);
             assert!(app.run("server.add"));
             app.d.type_text("dev@build");
@@ -414,30 +458,41 @@ fn a_cancelled_server_leaves_nothing() {
 
 const TWO: &str = "[servers.a]\ndestination = \"dev@a\"\n\n[servers.b]\ndestination = \"dev@b\"\nname = \"Bee\"\n";
 
-/// AC-SSH-21, AC-SSH-39, AC-SSH-41: servers come with the app without a question, follow a file edited by hand, keep
-/// their place under another name, and connect and disconnect by the user's hand.
+/// The two servers of `TWO` with `ssh:b`, the last of the rail, selected and connected.
+fn two_with_b_connected() -> App {
+    let mut app = App::start(TWO);
+    app.d.click("rail.env:ssh:b");
+    app.welcome(2, 1000);
+    app
+}
+
+/// The two servers of `TWO`, `ssh:b` moved up to the top with the keys and connected.
+fn two_with_b_on_top() -> App {
+    let mut app = App::start(TWO);
+    let starting = |id: &str| row(id, EnvState::Starting);
+    assert_eq!(app.rail(), [starting("native"), starting("ssh:a"), starting("ssh:b")]);
+    assert!(app.attempts.borrow().is_empty(), "nothing may ask at the start");
+
+    // Up with the keys on the rail, down in the palette.
+    app.d.click("rail.env:ssh:b");
+    app.run("env.move_up");
+    assert_eq!(app.rail(), [starting("native"), starting("ssh:b"), starting("ssh:a")]);
+    assert!(app.run("env.move_up") && !app.run("env.move_up"));
+    assert_eq!(app.rail()[0], starting("ssh:b"));
+    app.welcome(2, 1000);
+    app
+}
+
 #[test]
-fn servers_follow_the_file_and_the_user() {
+fn a_server_is_moved_and_renamed_where_it_is() {
     case(
-        "servers_follow_the_file_and_the_user",
+        "a_server_is_moved_and_renamed_where_it_is",
         None,
         "s-servers",
         "interact",
         || {
-            let mut app = App::start(TWO);
-            let starting = |id: &str| row(id, EnvState::Starting);
-            assert_eq!(app.rail(), [starting("native"), starting("ssh:a"), starting("ssh:b")]);
-            assert!(app.attempts.borrow().is_empty(), "nothing may ask at the start");
-
-            // Up with the keys on the rail, down in the palette.
-            app.d.click("rail.env:ssh:b");
-            app.run("env.move_up");
-            assert_eq!(app.rail(), [starting("native"), starting("ssh:b"), starting("ssh:a")]);
-            assert!(app.run("env.move_up") && !app.run("env.move_up"));
-            assert_eq!(app.rail()[0], starting("ssh:b"));
-
+            let mut app = two_with_b_on_top();
             // Renamed: the same environment at its place, connected as it was.
-            app.welcome(2, 1000);
             assert!(app.run("env.edit"));
             assert_eq!(app.d.capture().focus(), Some("modal.name"));
             app.picture("edit");
@@ -452,7 +507,20 @@ fn servers_follow_the_file_and_the_user() {
             );
             assert!(app.file.text().contains("name = \"Hive\""));
             assert!(app.attempts.borrow().is_empty());
+        },
+    );
+}
 
+#[test]
+fn a_server_is_connected_anew_by_a_new_address() {
+    case(
+        "a_server_is_connected_anew_by_a_new_address",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let mut app = two_with_b_connected();
+            let starting = |id: &str| row(id, EnvState::Starting);
             // Another address: a new connection, by the user's click.
             assert!(app.run("env.edit"));
             app.d.keys("shift-tab ctrl-a");
@@ -463,19 +531,45 @@ fn servers_follow_the_file_and_the_user() {
             app.d.type_text("dev@c");
             app.d.keys("enter");
             assert!(!app.d.capture().has_id("modal"));
-            assert_eq!(app.rail()[0], starting("ssh:b"));
+            assert_eq!(app.rail()[2], starting("ssh:b"));
             assert_eq!(*app.attempts.borrow(), [("dev@c".to_owned(), true)]);
+        },
+    );
+}
 
+#[test]
+fn a_disconnected_server_stays_away_until_it_is_connected() {
+    case(
+        "a_disconnected_server_stays_away_until_it_is_connected",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let mut app = two_with_b_connected();
+            let starting = |id: &str| row(id, EnvState::Starting);
             // Disconnected it stays away until it is connected.
             assert!(!app.run("server.connect") && app.run("server.disconnect"));
-            assert_eq!(app.rail()[0], row("ssh:b", EnvState::Stopped));
+            assert_eq!(app.rail()[2], row("ssh:b", EnvState::Stopped));
             app.picture("not-connected");
             app.d.advance(Duration::from_secs(60));
-            assert_eq!(app.rail()[0], row("ssh:b", EnvState::Stopped));
+            assert_eq!(app.rail()[2], row("ssh:b", EnvState::Stopped));
             app.d.click("panel.notice.action:stopped");
-            assert_eq!(app.rail()[0], starting("ssh:b"));
-            assert_eq!(app.attempts.borrow().len(), 2);
+            assert_eq!(app.rail()[2], starting("ssh:b"));
+            assert_eq!(app.attempts.borrow().len(), 1);
+        },
+    );
+}
 
+#[test]
+fn servers_follow_a_file_edited_by_hand() {
+    case(
+        "servers_follow_a_file_edited_by_hand",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let mut app = two_with_b_on_top();
+            let starting = |id: &str| row(id, EnvState::Starting);
             // By hand: one wrong, one gone, one new.
             app.file
                 .put("[servers.b]\ndestination = \"-x\"\n[servers.new]\ndestination = \"dev@new\"\n");
@@ -491,7 +585,7 @@ fn servers_follow_the_file_and_the_user() {
                 .put("[environments]\nhidden = [\"ssh:new\"]\n[servers.new]\ndestination = \"dev@new\"\n");
             app.run("config.reload");
             assert_eq!(app.rail(), [starting("native")]);
-            assert_eq!(app.attempts.borrow().len(), 2, "a file edited by hand asks nothing");
+            assert!(app.attempts.borrow().is_empty(), "a file edited by hand asks nothing");
         },
     );
 }

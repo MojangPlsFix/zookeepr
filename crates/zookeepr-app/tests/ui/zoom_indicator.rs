@@ -147,12 +147,8 @@ fn ac_tabs_26_the_label_follows_the_level_and_a_click_resets_it() {
         "interact",
         || {
             let mut d = open(false);
-            d.capture().assert_absent("tabs.zoom");
             run(&mut d, "zoom.terminal.175");
-            assert!(d.capture().has_id("tabs.zoom"));
-            assert!(painted(&mut d, "175%"));
             run(&mut d, "zoom.ui.150");
-            assert!(painted(&mut d, "175%"), "a UI zoom change leaves the terminal label");
             d.click("tabs.zoom");
             let level = zoom(&mut d);
             assert_eq!(
@@ -162,6 +158,25 @@ fn ac_tabs_26_the_label_follows_the_level_and_a_click_resets_it() {
             );
             d.capture().assert_absent("tabs.zoom");
             assert!(painted(&mut d, "Zoom 100%"));
+        },
+    );
+}
+
+#[test]
+fn ac_tabs_26_the_label_shows_the_terminals_level_alone() {
+    case(
+        "ac_tabs_26_the_label_shows_the_terminals_level_alone",
+        Some("AC-TABS-26"),
+        SCENARIO,
+        "interact",
+        || {
+            let mut d = open(false);
+            d.capture().assert_absent("tabs.zoom");
+            run(&mut d, "zoom.terminal.175");
+            assert!(d.capture().has_id("tabs.zoom"));
+            assert!(painted(&mut d, "175%"));
+            run(&mut d, "zoom.ui.150");
+            assert!(painted(&mut d, "175%"), "a UI zoom change leaves the terminal label");
         },
     );
 }
@@ -176,34 +191,48 @@ fn ac_term_12_reduced_motion_drops_only_the_slide() {
         "s-reduced-motion",
         "interact",
         || {
-            let slide_px = Spec::get().motion_value("open_slide_px");
-            let slide_ms = Spec::get().motion_value("open_slide_ms") as u64;
-            let top = |d: &mut Driver| {
-                let shot = d.capture();
-                shot.bounds_of(PILL).y - shot.bounds_of("term").y
-            };
-            let mut d = open(true);
-            d.keys("ctrl-=");
-            assert!(
-                (top(&mut d) - (PILL_TOP - slide_px)).abs() < 0.5,
-                "slides in from above"
-            );
-            d.advance(Duration::from_millis(slide_ms + 20));
-            assert!((top(&mut d) - PILL_TOP).abs() < 0.5, "settled");
-            d.keys("ctrl-=");
-            assert!((top(&mut d) - PILL_TOP).abs() < 0.5, "a re-arm does not slide again");
-            d.advance(Duration::from_millis(pill_ms()));
-            d.capture().assert_absent(PILL);
-            drop(d);
-
             let mut d = open(true);
             d.cx.update(|cx| cx.set_reduce_motion(true));
             d.keys("ctrl-=");
             assert!(painted(&mut d, "Zoom 110%"), "the pill shows under reduced motion");
-            assert!((top(&mut d) - PILL_TOP).abs() < 0.5, "in its place at once");
+            assert!((pill_top(&mut d) - PILL_TOP).abs() < 0.5, "in its place at once");
             d.advance(Duration::from_millis(pill_ms()));
             d.capture().assert_absent(PILL);
             assert!(!d.advance_to_next_timer(), "no timer is left");
+        },
+    );
+}
+
+fn pill_top(d: &mut Driver) -> f32 {
+    let shot = d.capture();
+    shot.bounds_of(PILL).y - shot.bounds_of("term").y
+}
+
+#[test]
+fn ac_term_12_the_pill_slides_in_once() {
+    case(
+        "ac_term_12_the_pill_slides_in_once",
+        Some("AC-TERM-12"),
+        "s-reduced-motion",
+        "interact",
+        || {
+            let slide_px = Spec::get().motion_value("open_slide_px");
+            let slide_ms = Spec::get().motion_value("open_slide_ms") as u64;
+            let mut d = open(true);
+            d.keys("ctrl-=");
+            assert!(
+                (pill_top(&mut d) - (PILL_TOP - slide_px)).abs() < 0.5,
+                "slides in from above"
+            );
+            d.advance(Duration::from_millis(slide_ms + 20));
+            assert!((pill_top(&mut d) - PILL_TOP).abs() < 0.5, "settled");
+            d.keys("ctrl-=");
+            assert!(
+                (pill_top(&mut d) - PILL_TOP).abs() < 0.5,
+                "a re-arm does not slide again"
+            );
+            d.advance(Duration::from_millis(pill_ms()));
+            d.capture().assert_absent(PILL);
         },
     );
 }
