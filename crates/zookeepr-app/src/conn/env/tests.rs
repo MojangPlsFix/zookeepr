@@ -3,9 +3,11 @@ use std::sync::mpsc::{self, Receiver};
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::frame::{Decoder, Frame, Kind, Origin, Payload};
 use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence};
+use zookeepr_proto::msg::EVENTS_SUBSCRIBE;
 use zookeepr_proto::msg::{
     CORE_SETTINGS, ClientMsg, DISPLAY_SET, DaemonMsg, Event, EventBody, RecordKind, Reply, Response, decode_client_msg,
 };
+use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE};
 
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};

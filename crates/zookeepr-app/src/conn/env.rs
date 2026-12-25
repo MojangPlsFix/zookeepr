@@ -43,27 +43,6 @@ use crate::vm::trust::Shows;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
 
-/// `events.subscribe`.
-pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
-/// `project.list`.
-pub const PROJECT_LIST: &str = "project.list";
-/// `project.add`.
-pub const PROJECT_ADD: &str = "project.add";
-/// `worktree.list`.
-pub const WORKTREE_LIST: &str = "worktree.list";
-/// `project.update`, `worktree.update`.
-pub const PROJECT_UPDATE: &str = "project.update";
-pub const WORKTREE_UPDATE: &str = "worktree.update";
-/// `fs.complete`.
-pub const FS_COMPLETE: &str = "fs.complete";
-/// `worktree.create`.
-pub const WORKTREE_CREATE: &str = "worktree.create";
-/// `project.remove`.
-pub const PROJECT_REMOVE: &str = "project.remove";
-/// `worktree.hide`.
-pub const WORKTREE_HIDE: &str = "worktree.hide";
-/// `terminal.update {id, title?, order?}`: the tab strip's rename and move.
-pub const TERMINAL_UPDATE: &str = "terminal.update";
 /// `terminal.update` ids start here, apart from the connection's own request ids: only a refusal is heard.
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
@@ -87,6 +66,11 @@ mod statuses;
 mod stop;
 mod taken;
 mod twin;
+
+/// A request's params on the wire.
+fn params(params: impl serde::Serialize) -> Value {
+    serde_json::to_value(params).unwrap_or(Value::Null)
+}
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -562,7 +546,10 @@ impl EnvConn {
     /// harness's barrier).
     #[cfg(feature = "ui-test")]
     pub fn sync(&mut self) -> bool {
-        self.request(WORKTREE_LIST, json!({ "refresh": true }), Pending::Fire(WORKTREE_LIST))
+        use zookeepr_proto::workspace::{WORKTREE_LIST, WorktreeList};
+        let (project, refresh) = (None, true);
+        let list = params(WorktreeList { project, refresh });
+        self.request(WORKTREE_LIST, list, Pending::Fire(WORKTREE_LIST))
     }
 
     /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).

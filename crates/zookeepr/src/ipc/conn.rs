@@ -19,6 +19,7 @@ use zookeepr_proto::handshake::{Handshake, Role};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::ProjectView;
 use zookeepr_proto::msg::{ClientMsg, EventBody, Response, ResumedAll};
+use zookeepr_proto::workspace::{PROJECT_LIST, ProjectAdd, ProjectRemoved};
 
 use super::agent_ops;
 use super::agent_update;
@@ -30,8 +31,8 @@ use super::server::{CLOSE_WAIT, Shared};
 use super::term_ops;
 use crate::core::app;
 use crate::core::dispatch::{
-    Action, AskOp, Conn, Ctx, Outbound, PROJECT_LIST, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply,
-    aged, aged_one, clock_reply, decode, done, notify_reply, on_msg, prefs_reply, result, snapshot,
+    Action, AskOp, Conn, Ctx, Outbound, ProjectOp, TermOp, activate_reply, aged, aged_one, clock_reply, decode, done,
+    notify_reply, on_msg, prefs_reply, result, snapshot,
 };
 use crate::core::fs_complete;
 use crate::core::list_order::{List, RecordReply};

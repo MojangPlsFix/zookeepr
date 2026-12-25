@@ -23,6 +23,8 @@ use crate::update::SessionUpdate;
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
 /// envelope, so a client of a mismatched `proto` cannot use it.
 pub const STATUS: &str = "status";
+/// `events.subscribe {}` → the snapshot; events follow on the connection.
+pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 /// `op.result {op}` → [`OpPoll`]; an expired or unknown op is an `err`.
 pub const OP_RESULT: &str = "op.result";
 /// `core.settings` [`Settings`] → `{}`: the app pushes the daemon-relevant `config.toml` keys on every connect

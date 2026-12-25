@@ -6,19 +6,20 @@ use zookeepr_proto::errors::{ERRORS_APP, ERRORS_LIST};
 use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
-    CORE_RESUME_ALL, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
+    CORE_RESUME_ALL, EVENTS_SUBSCRIBE, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
 };
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
-use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
+use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::workspace::{
+    FS_COMPLETE, GROUP_CREATE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME, PROJECT_UPDATE,
+    WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
+};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
 use super::harnesses::HarnessCall;
-use super::{
-    EVENTS_SUBSCRIBE, FS_COMPLETE, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, Pending, TERMINAL_UPDATE,
-    Update, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_UPDATE,
-};
+use super::{Pending, Update};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::setup::SetupCall;
 
@@ -37,8 +38,8 @@ fn action(method: &str) -> Option<&'static str> {
         AGENT_MARK_UNREAD => "mark the agent as unread",
         PROJECT_UPDATE => "move the project",
         WORKTREE_UPDATE => "move the worktree",
-        "worktree.move" => "move the worktree to the group",
-        "project.rename" | "worktree.rename" | "group.rename" | "group.create" => "save the change",
+        WORKTREE_MOVE => "move the worktree to the group",
+        PROJECT_RENAME | WORKTREE_RENAME | GROUP_RENAME | GROUP_CREATE => "save the change",
         _ => return None,
     })
 }

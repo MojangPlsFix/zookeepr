@@ -14,11 +14,12 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::terminal::TerminalFilePut;
 use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST, WorktreeList};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
 use super::features;
 use super::refusal::{log_refusal, refused};
-use super::{EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, Update, WORKTREE_HIDE, WORKTREE_LIST};
+use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update, params};
 use crate::vm::close::StopResult;
 use crate::vm::palette::completion_answer;
 use crate::vm::server::End;
@@ -441,13 +442,13 @@ impl EnvConn {
                 let mut updates = vec![Update::Projects];
                 if let Some(view) = self.record::<ProjectView>("project", value) {
                     let id = view.project.id.as_str().to_owned();
-                    self.request(
-                        WORKTREE_LIST,
-                        json!({ "project": id }),
-                        Pending::WorktreeList {
-                            project: Some(id.clone()),
-                        },
-                    );
+                    let project = Some(id.clone());
+                    let refresh = false;
+                    let list = params(WorktreeList {
+                        project: project.clone(),
+                        refresh,
+                    });
+                    self.request(WORKTREE_LIST, list, Pending::WorktreeList { project });
                     updates.push(Update::ProjectAdded(id));
                     updates.extend(crate::vm::drvfs::warning(&view.env, &view.project).map(Update::ProjectNotice));
                     self.upsert_project(view);

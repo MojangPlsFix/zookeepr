@@ -1,6 +1,10 @@
 //! Params decoding of the metadata, `fs.complete`, worktree, project and terminal methods: what the model and
 //! the registry are handed, and the bad requests.
 
+use zookeepr_proto::workspace::{
+    GroupCreate, GroupRemove, GroupRename, ProjectRename, WorktreeHide, WorktreeMove, WorktreeRename, WorktreeUpdate,
+};
+
 use super::*;
 
 #[test]

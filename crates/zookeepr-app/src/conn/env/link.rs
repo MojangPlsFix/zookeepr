@@ -5,8 +5,9 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
+use zookeepr_proto::msg::EVENTS_SUBSCRIBE;
 
-use super::{EVENTS_SUBSCRIBE, EnvConn, Pending};
+use super::{EnvConn, Pending};
 use crate::conn::{Before, Inbox, Incoming, Item, Launch, Link, THREAD_STACK, Wire};
 use crate::vm::conn_state::Phase;
 

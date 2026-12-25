@@ -13,14 +13,14 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
 use zookeepr_proto::msg::TERMINAL_NEW;
+use zookeepr_proto::terminal::TERMINAL_UPDATE;
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, UpdateParams, VersionsParams};
+use zookeepr_proto::workspace::{
+    PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, ProjectAdd, ProjectRemove, WORKTREE_UPDATE,
+};
 
 use super::env::{self, EnvCmd};
 use crate::agent::harness;
-use crate::core::dispatch::{
-    PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, ProjectAdd, ProjectRemove, TERMINAL_UPDATE,
-    WORKTREE_UPDATE,
-};
 use crate::core::info::VERSION;
 use crate::ipc::client::CoreCmd;
 

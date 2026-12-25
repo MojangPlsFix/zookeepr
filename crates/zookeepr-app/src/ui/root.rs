@@ -287,7 +287,7 @@ impl TabUpdates {
         if let Some(wire) = self.wire.borrow().as_ref() {
             let id = self.next.get();
             self.next.set(id + 1);
-            wire.request(id, crate::conn::env::TERMINAL_UPDATE, params);
+            wire.request(id, zookeepr_proto::terminal::TERMINAL_UPDATE, params);
         }
     }
 }
