@@ -116,7 +116,7 @@ fn trace_daemon(inst: &Instance) -> PathBuf {
     let strace = zookeepr_testkit::fs_audit::strace();
     let script = format!(
         "#!/bin/sh\n\
-         [ \"$1 $2\" = 'core serve' ] && exec '{}' -D -f -qq -s 256 -e trace=execve,clone,clone3,fork,vfork -o '{}' '{}' \"$@\"\n\
+         [ \"$1 $2\" = 'core serve' ] && exec '{}' -D -f -q -s 256 -e trace=execve,clone,clone3,fork,vfork -o '{}' '{}' \"$@\"\n\
          exec '{}' \"$@\"\n",
         strace.display(),
         log.display(),
@@ -132,14 +132,14 @@ fn trace_daemon(inst: &Instance) -> PathBuf {
 /// its tasks are the first `execve`'s pid and the threads it starts (`CLONE_THREAD`); any other clone, fork or
 /// vfork of a task is a child, named by its first successful `execve` (`(none)` when it never ran one). The daemon's
 /// PTY holder (`core holder`, started through a double fork) runs its terminals' programs, so its tasks count as the
-/// daemon's: a child that has not run another program yet is tracked, the holder and a fork that only started
-/// another process are not listed.
+/// daemon's: a child that has not run another program yet is tracked; the holder, a fork that only started another
+/// process and a child that ended before it ran any (killed, or its program was not there) are not listed.
 #[cfg(target_os = "linux")]
 fn spawned(log: &str) -> Vec<String> {
     use std::collections::{BTreeMap, BTreeSet};
     let mut tasks = BTreeSet::new();
     let mut children = BTreeSet::new();
-    let (mut holders, mut forks) = (BTreeSet::new(), BTreeSet::new());
+    let (mut holders, mut forks, mut ended) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     // A vfork child's `execve` is logged before its parent's `clone3` returns, so names are matched at the end.
     let mut first_exec: BTreeMap<u32, String> = BTreeMap::new();
     let mut pending: BTreeMap<u32, String> = BTreeMap::new();
@@ -149,6 +149,10 @@ fn spawned(log: &str) -> Vec<String> {
         };
         let Ok(pid) = pid.parse::<u32>() else { continue };
         let rest = rest.trim_start();
+        if rest.starts_with("+++ ") {
+            ended.insert(pid);
+            continue;
+        }
         // A call split by another task's line: the unfinished head keeps the flags.
         let call = if let Some(head) = rest.strip_suffix("<unfinished ...>") {
             pending.insert(pid, head.to_owned());
@@ -207,7 +211,8 @@ fn spawned(log: &str) -> Vec<String> {
     }
     children
         .iter()
-        .filter(|pid| !holders.contains(pid) && !(forks.contains(pid) && !first_exec.contains_key(pid)))
+        .filter(|pid| !holders.contains(pid))
+        .filter(|pid| first_exec.contains_key(pid) || !(forks.contains(pid) || ended.contains(pid)))
         .map(|pid| first_exec.get(pid).cloned().unwrap_or_else(|| "(none)".to_owned()))
         .collect()
 }
@@ -229,6 +234,9 @@ fn spawned_reads_threads_children_and_split_calls() {
 10 vfork() = 21
 21 execve(\"/bin/other\", [], 0x1) = 0
 10 clone(child_stack=NULL, flags=SIGCHLD) = 22
+10 clone(child_stack=NULL, flags=SIGCHLD) = 23
+23 +++ killed by SIGKILL +++
+20 +++ exited with 0 +++
 ";
     assert_eq!(spawned(log), ["git", "sh", "(none)"]);
 }
