@@ -322,8 +322,7 @@ impl Rail {
             .when_some(menu, |d, id| {
                 d.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |_, _: &MouseDownEvent, window, cx| {
-                        window.prevent_default();
+                    cx.listener(move |_, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         cx.emit(RailAction::Menu(id.clone()));
                     }),
@@ -365,7 +364,7 @@ impl Rail {
                 }
             }))
             .tooltip(move |_, cx| cx.new(|_| RailTooltip(tooltip.clone())).into());
-        ui_focus_id(keep_focus(button), id, focused).into_any_element()
+        ui_focus_id(button, id, focused).into_any_element()
     }
 
     fn icon(icon: Icon, size: f32, tone: Tone, id: String) -> AnyElement {
@@ -578,7 +577,7 @@ impl Render for Rail {
         let errors = errors.map(|errors| group().pb(px(GAP)).child(errors));
         let bottom = group().children(usage).children(update).children(errors).child(config);
 
-        div()
+        keep_focus(div())
             .relative()
             .flex()
             .flex_row()

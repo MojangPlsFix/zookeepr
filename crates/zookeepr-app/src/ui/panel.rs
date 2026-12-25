@@ -16,6 +16,7 @@ use crate::{
     ui::{
         fonts,
         root::{HEAD_HEIGHT, HEAD_PADDING_LEFT, HEAD_PADDING_RIGHT},
+        tabs::keep_focus,
         test_ids::ui_id,
         theme,
     },
@@ -85,7 +86,8 @@ pub fn slot(
         )
     });
     ui_id(
-        div()
+        // Nothing in it takes the keys by a press but its text field and a row that folds.
+        keep_focus(div())
             .w(px(width as f32))
             .h_full()
             .flex_none()

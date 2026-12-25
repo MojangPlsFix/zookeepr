@@ -20,6 +20,9 @@ use crate::usage::http::{RETRY_AFTER_CAP, parse_retry_after};
 pub const NOUN: &str = "app-update";
 pub const CHECK: &str = "check";
 pub const FETCH: &str = "fetch";
+/// What [`NOUN`] was called up to alpha 5, whose app runs it until it is started again: after an install beside it the
+/// program is this one already. To be deleted after alpha 7, with [`sys::run_for_alpha_5`].
+pub const NOUN_OF_ALPHA_5: &str = "update";
 
 const API: &str = "https://api.github.com/repos/MojangPlsFix/zookeepr/releases";
 const PAGES: &str = "https://github.com/MojangPlsFix/zookeepr/releases";

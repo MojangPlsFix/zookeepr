@@ -208,6 +208,23 @@ impl Driver {
         (f32::from(position.x), f32::from(position.y))
     }
 
+    /// `button` goes down at `(x, y)` and up far from it, which is a press that runs nothing.
+    pub fn press_and_slide_off(&mut self, (x, y): (f32, f32), button: MouseButton) -> &mut Self {
+        let position = Point { x: px(x), y: px(y) };
+        self.point_at(position);
+        self.down(position, button);
+        let off = Point {
+            x: px(800.0),
+            y: px(500.0),
+        };
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position: off,
+            pressed_button: Some(button),
+            ..Default::default()
+        }));
+        self.up(off, button)
+    }
+
     /// The pointer moves to `(x, y)` with the left button down.
     pub fn drag_to(&mut self, (x, y): (f32, f32)) -> &mut Self {
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {

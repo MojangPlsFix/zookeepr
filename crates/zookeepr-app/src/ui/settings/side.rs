@@ -96,7 +96,8 @@ impl SettingsView {
                         .hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
                 }
             })
-            .child(title)
+            .max_w_full()
+            .child(div().min_w_0().truncate().child(title))
             .when(focused && window.last_input_was_keyboard(), |d| {
                 d.child(theme::focus_ring(window))
             })
