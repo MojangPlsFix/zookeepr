@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::app_ask::{UpdateChecked, UpdateState};
 use zookeepr_proto::release::{Answer, CheckFailure, Checked, Release, Version};
 
 /// Between two checks of a running app: an hour …
@@ -21,6 +22,8 @@ pub const SHIFT_MS: u64 = 300_000;
 /// After a failed check a window that gains focus asks again, five minutes later at the earliest: an app started at login
 /// is often there before the network.
 pub const RETRY_MS: u64 = 300_000;
+/// An agent that asks again within this time gets the same answer.
+const FRESH_MS: u64 = 60_000;
 /// What `install.ps1` leaves in the install dir it made (its `$OptionsFile`).
 pub const OPTIONS_FILE: &str = "install-options.json";
 /// What `install.sh` leaves in the install dir it made (its `MANIFEST_NAME`).
@@ -179,6 +182,17 @@ impl Ended {
     }
 }
 
+/// What an app that never looks for updates tells an agent.
+pub fn told_development(version: &str) -> UpdateChecked {
+    UpdateChecked {
+        installed: version.to_owned(),
+        state: UpdateState::Unknown,
+        newest: None,
+        checked_ms: None,
+        reason: Some(DEVELOPMENT.to_owned()),
+    }
+}
+
 /// The app's update state.
 #[derive(Clone, Debug)]
 pub struct Updates {
@@ -268,6 +282,42 @@ impl Updates {
         let runs = self.asking.is_some();
         self.asking = Some(by_hand || self.asking == Some(true));
         !runs
+    }
+
+    /// Whether a check runs.
+    pub fn asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// Whether an agent that asks at `now_ms` gets the last answer instead of a new check: it is a moment old, or GitHub still
+    /// refuses. Everybody behind one address shares what GitHub takes.
+    pub fn answers(&self, now_ms: u64) -> bool {
+        let wait = |last: &Ended| match last.failed {
+            Some(CheckFailure::Refused { .. }) => last.wait_ms(FRESH_MS),
+            _ => FRESH_MS,
+        };
+        self.last
+            .as_ref()
+            .is_some_and(|last| now_ms.saturating_sub(last.at) < wait(last))
+    }
+
+    /// What an agent is told of the last check. It knows the release with the check turned off too.
+    pub fn told(&self, time: impl Fn(u64) -> String) -> UpdateChecked {
+        let newer = self.newer().map(|newer| newer.version.to_string());
+        let reason = self.why_unanswered(time);
+        let answered = self.last.is_some() && reason.is_none();
+        let installed = self.running.to_string();
+        UpdateChecked {
+            state: match newer {
+                Some(_) => UpdateState::Newer,
+                None if answered => UpdateState::Current,
+                None => UpdateState::Unknown,
+            },
+            newest: newer.or_else(|| answered.then(|| installed.clone())),
+            installed,
+            checked_ms: self.last.map(|last| last.at),
+            reason,
+        }
     }
 
     /// Whether the user waits for the check that runs.

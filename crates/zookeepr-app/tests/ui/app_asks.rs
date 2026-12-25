@@ -6,17 +6,22 @@ use std::cell::RefCell;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
+use zookeepr_app::ui::window::AppConfig;
+use zookeepr_app::vm::config::Trigger;
 use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::server::End;
 use zookeepr_proto::msg::DaemonMsg;
+use zookeepr_proto::release::{Answer, CheckFailure};
 
 use crate::conn::{App, Home};
 use crate::harness::{config::MemConfig, zookeepr_bin};
 use crate::root_wiring::through_root::{config, silent};
+use crate::update::{Script, card_open, offer, watch};
 
 const SERVER: &str = "[servers.build]\ndestination = \"dev@build\"\nname = \"Build box\"\n";
 
@@ -430,6 +435,7 @@ fn a_server_learns_nothing_and_changes_nothing() {
         "env edit ssh:build --address dev@evil.example",
         "env remove ssh:build --force",
         "terminal new --program lazygit",
+        "update check",
     ] {
         answers.push(agent.refused(line));
     }
@@ -443,6 +449,61 @@ fn a_server_learns_nothing_and_changes_nothing() {
     assert_eq!(agent.file.text(), before);
     assert_eq!(agent.rail(), ["native", "wsl:Ubuntu", "ssh:build"]);
     assert_eq!(agent.notice(), None);
+}
+
+/// AC-CLI-52: an agent looks for a new version; the window shows nothing for it, and GitHub is not asked again and again.
+#[test]
+fn an_agent_looks_for_a_new_version() {
+    let mut agent = Agent::start("");
+    let told = agent.ok("update check");
+    assert_eq!(told["state"], "unknown", "{told}");
+    assert!(
+        told["reason"].as_str().is_some_and(|why| why.contains("development")),
+        "{told}"
+    );
+    assert!(
+        told["installed"].is_string() && told.get("checked_ms").is_none(),
+        "{told}"
+    );
+
+    let script = watch(&mut agent.app.driver, Answer::default(), None, true);
+    let asked = |script: &Script| script.checks.load(Ordering::SeqCst);
+    let known = |told: &Value| ["installed", "state", "newest"].map(|key| told[key].as_str().unwrap_or("").to_owned());
+    let (running, newer) = ("0.1.0-alpha.3", "0.1.0-alpha.4");
+    let told = agent.ok("update check");
+    assert_eq!(known(&told), [running, "current", running]);
+    assert!(told["checked_ms"].is_u64() && told.get("reason").is_none(), "{told}");
+    assert_eq!(asked(&script), 1, "the last answer is a moment old");
+
+    // Asked for, it looks also when the app does not by itself; the command waits for the answer.
+    agent.file.put("[app]\ncheck_updates = false\n");
+    agent.app.driver.cx.update(|cx| AppConfig::reload(cx, Trigger::Focus));
+    let later = std::time::Duration::from_secs(61);
+    agent.app.driver.advance(later);
+    let gate = script.answer.clone();
+    let held = RefCell::new(Some(gate.lock().expect("answer")));
+    let (code, said) = agent.run_while("update check", |_| {
+        if asked(&script) == 2
+            && let Some(mut answer) = held.borrow_mut().take()
+        {
+            *answer = Ok(offer());
+        }
+    });
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(known(&said["result"]), [running, "newer", newer]);
+    assert!(!card_open(&mut agent.app.driver));
+    assert_eq!(agent.notice(), None);
+
+    // Without an answer it says why, and still what it knows.
+    *script.answer.lock().expect("answer") = Err(CheckFailure::Refused { wait_s: 600 });
+    agent.app.driver.advance(later);
+    let told = agent.ok("update check");
+    assert_eq!(known(&told), [running, "newer", newer]);
+    assert!(told["reason"].is_string(), "{told}");
+    assert_eq!(asked(&script), 3);
+    agent.app.driver.advance(later);
+    agent.ok("update check");
+    assert_eq!(asked(&script), 3, "GitHub still refuses");
 }
 
 /// AC-CLI-50: the user's own program starts by its name, as from the new-tab menu.

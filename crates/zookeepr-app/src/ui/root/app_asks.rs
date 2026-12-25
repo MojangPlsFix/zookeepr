@@ -30,7 +30,7 @@ pub(super) struct AppAsks(Vec<Waiting>);
 struct Waiting {
     /// The environment that asks, its link, and the question's number there.
     from: (usize, u64, u64),
-    /// The server's environment id.
+    /// The server's environment id; empty for what is about none.
     id: String,
     what: Waits,
 }
@@ -38,6 +38,8 @@ struct Waiting {
 enum Waits {
     /// Until it is connected, or is not; `added` for this question.
     Connect { added: bool },
+    /// Until the release check that runs has ended.
+    Update,
     /// Until zookeepr is off the server and the server out of the list; who removed it, as which name.
     Remove { who: String, name: String },
 }
@@ -204,6 +206,10 @@ impl RootView {
                     self.notice = Some(Notice::new(NoticeKind::Info, text));
                 }
                 self.row_of(&row.id, cx).map(Done::Now)
+            }
+            AppOp::UpdateCheck => {
+                self.check_updates_for_agent(cx);
+                Ok(Done::Later(String::new(), Waits::Update))
             }
             AppOp::Unknown => Err(app_asks::unknown()),
         }
@@ -399,6 +405,7 @@ impl RootView {
     fn settled(&mut self, ask: &Waiting, cx: &mut Context<Self>) -> Option<Result<Value, ErrorBody>> {
         let server = Self::server(&ask.id, cx);
         let done = match (&ask.what, server) {
+            (Waits::Update, _) => value(&self.update_told(cx)?),
             (Waits::Remove { .. }, Some(_)) => return None,
             (Waits::Remove { who, name }, None) => {
                 self.notice = Some(Notice::new(NoticeKind::Info, app_asks::removed(who, name)));

@@ -50,10 +50,10 @@ fn writable(dir: &Path) -> bool {
     made == Some(true)
 }
 
-/// `zookeepr update <args>`; what it printed.
+/// `zookeepr app-update <args>`; what it printed.
 fn update(zookeepr: &Path, args: &[&std::ffi::OsStr]) -> Result<Output, String> {
     let mut cmd = Command::new(zookeepr);
-    cmd.arg("update")
+    cmd.arg("app-update")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -67,10 +67,10 @@ fn update(zookeepr: &Path, args: &[&std::ffi::OsStr]) -> Result<Output, String> 
         .map_err(|e| format!("cannot run {}: {e}", zookeepr.display()))
 }
 
-/// The reason a `zookeepr update` that failed gave.
+/// The reason a `zookeepr app-update` that failed gave.
 fn why(out: &Output) -> String {
     reason(&String::from_utf8_lossy(&out.stderr))
-        .unwrap_or_else(|| format!("zookeepr update ended with {}", out.status))
+        .unwrap_or_else(|| format!("zookeepr app-update ended with {}", out.status))
 }
 
 /// The release check of an app that knows all about the release `known`.
@@ -92,7 +92,7 @@ pub fn check(zookeepr: &Path, known: Option<&Version>) -> Result<Checked, Unansw
             detail: why(&out),
         });
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| local(format!("zookeepr update check: {e}")))
+    serde_json::from_slice(&out.stdout).map_err(|e| local(format!("zookeepr app-update check: {e}")))
 }
 
 /// Downloads release `version` into `dir` and checks it against its `SHA256SUMS`.

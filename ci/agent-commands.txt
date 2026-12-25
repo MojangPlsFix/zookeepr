@@ -13,9 +13,9 @@ tab.new_pi = agent spawn
 tab.close = terminal close
 tab.next - the user's view: `terminal new --focus` and `agent spawn --focus` show a tab he asked for
 tab.prev - as tab.next
-tab.rename - gap: only `terminal new --title`; `terminal.update` would carry it
-tab.move_left - gap: the order of tabs; `terminal.update` would carry it
-tab.move_right - as tab.move_left
+tab.rename = terminal rename
+tab.move_left = terminal move
+tab.move_right = terminal move
 worktree.create = worktree create
 worktree.next - the user's view
 worktree.prev - the user's view
@@ -38,10 +38,10 @@ agents.focus - the user's view
 sidebar.toggle - the user's view
 panel.reset_width - the user's view
 panel.reset_sections - the user's view
-project.move_up - gap: the order of projects; `project.update` would carry it
-project.move_down - as project.move_up
-worktree.move_up - gap: the order of worktrees; `worktree.update` would carry it
-worktree.move_down - as worktree.move_up
+project.move_up = project move
+project.move_down = project move
+worktree.move_up = worktree move
+worktree.move_down = worktree move
 edit.copy - the user's clipboard; an agent reads with `terminal read`
 edit.paste = terminal send
 edit.find - an agent searches the text of `terminal read --lines 2000` itself
@@ -62,8 +62,9 @@ env.edit = env edit
 env.hide = env hide
 env.move_up = env move
 env.move_down = env move
+update.check = update check
 usage.refresh - the user's limits are his (DECISIONS "Scope review")
-settings.open - gap: settings are read and changed in config.toml alone, which a WSL distro has to look for on Windows
+settings.open - config.toml has every setting, and the app follows it; a command that also works from a distro is planned (ROADMAP)
 config.open - the user's editor
 config.reload - the app follows the file by itself
 skills.open - opens a page; `agent update` and `skill install` do what stands on it

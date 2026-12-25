@@ -600,6 +600,38 @@ fn worktree_current_by_terminal_and_cwd() {
     );
 }
 
+/// AC-CLI-51: projects and worktrees take the place an agent gives them, whichever way it names them.
+#[test]
+fn projects_and_worktrees_are_moved() {
+    let inst = instance();
+    let (_repo, _) = project(&inst, "a");
+    let second = inst.path("src").join("second");
+    fs::create_dir_all(&second).unwrap();
+    ok(&inst, &["project", "add", &s(&second), "--folder"]);
+    let names = |args: &[&str]| -> Vec<String> {
+        let list = ok(&inst, args);
+        let name = |record: &Value| record["name"].as_str().unwrap().to_owned();
+        list.as_array().unwrap().iter().map(name).collect()
+    };
+    let projects = || names(&["project", "list"]);
+    assert_eq!(projects(), ["app", "second"]);
+    ok(&inst, &["project", "move", "second", "0"]);
+    assert_eq!(projects(), ["second", "app"]);
+
+    let one = create(&inst, "one", &["--branch", "feat/one"]);
+    create(&inst, "two", &["--branch", "feat/two"]);
+    let linked = || names(&["worktree", "list", "--project", "app"]).split_off(1);
+    assert_eq!(linked(), ["one", "two"]);
+    ok(&inst, &["worktree", "move", "app/feat/two", "--order", "1"]);
+    assert_eq!(linked(), ["two", "one"]);
+    // 0 is the main checkout's, which keeps it.
+    let dir = PathBuf::from(one["path"].as_str().unwrap());
+    ok_in(&inst, &dir, &[], &["worktree", "move", "current", "--order", "0"]);
+    assert_eq!(linked(), ["one", "two"]);
+    let main = id(&ok(&inst, &["worktree", "list", "--project", "app"])[0]);
+    err(&inst, &["worktree", "move", &main, "--order", "1"], "is_main_worktree");
+}
+
 #[test]
 fn project_remove_needs_force_for_a_working_agent_and_keeps_every_file() {
     // AC-PROJ-10, AC-CLI-42; `project remove` forgets, it never deletes.

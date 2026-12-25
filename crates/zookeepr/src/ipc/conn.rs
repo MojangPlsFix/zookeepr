@@ -540,8 +540,10 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
                     .map(|list| aged(&list, terminals, now)),
             );
         }
-        ProjectOp::WorktreeUpdate(params) => model
-            .update_worktree_order(&params.id, params.order)
+        ProjectOp::WorktreeUpdate(params, caller) => model
+            .workspace()
+            .select_worktree(&params.id, &caller)
+            .and_then(|w| model.update_worktree_order(w.id.as_str(), params.order))
             .map(|done| (Ok(Value::Object(serde_json::Map::new())), done.events)),
         ProjectOp::Rename(params) => model
             .rename_project(

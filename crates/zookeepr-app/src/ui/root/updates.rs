@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Subscription, Task, Window};
+use zookeepr_proto::app_ask::UpdateChecked;
 use zookeepr_proto::release::{Checked, Source, Version};
 
 use super::{RootEvent, RootView};
@@ -23,7 +24,9 @@ use crate::update_sys;
 use crate::vm::rail::{BUTTON, UpdateButton};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::VERSION_ROW;
-use crate::vm::update::{Action, CHECK_FAILED, CHECKING, COMMAND, Line, NONE, TITLE, Unanswered, Updates};
+use crate::vm::update::{
+    Action, CHECK_FAILED, CHECKING, COMMAND, Line, NONE, TITLE, Unanswered, Updates, told_development,
+};
 use crate::vm::usage::{moment_text, on_trigger};
 
 type Job<A, R, E = String> = Arc<dyn Fn(A) -> Result<R, E> + Send + Sync>;
@@ -161,9 +164,29 @@ impl RootView {
 
     /// Asks now, unless a check runs already; for the clock (not `by_hand`) only while `[app] check_updates` is on.
     fn check_updates(&mut self, by_hand: bool, cx: &mut Context<Self>) {
-        if !by_hand && !wanted(cx) {
-            return;
+        if by_hand || wanted(cx) {
+            self.start_check(by_hand, cx);
         }
+    }
+
+    /// An agent asks: nothing opens in the window for it, and a last answer that
+    /// still holds ([`Updates::answers`]) is not asked for again.
+    pub(super) fn check_updates_for_agent(&mut self, cx: &mut Context<Self>) {
+        let now = self.clock.unix_ms();
+        if self.updates.as_ref().is_some_and(|updates| !updates.vm.answers(now)) {
+            self.start_check(false, cx);
+        }
+    }
+
+    /// What an agent is told of the app's version; `None` while a check runs.
+    pub(super) fn update_told(&self, cx: &App) -> Option<UpdateChecked> {
+        match &self.updates {
+            Some(updates) => (!updates.vm.asking()).then(|| updates.vm.told(self.moment(cx))),
+            None => Some(told_development(&about::own(cx, None).version)),
+        }
+    }
+
+    fn start_check(&mut self, by_hand: bool, cx: &mut Context<Self>) {
         let Some(updates) = self.updates.as_mut() else { return };
         if !updates.vm.ask(by_hand) {
             return;
@@ -302,6 +325,7 @@ impl RootView {
         }
         self.updates_changed(cx);
         self.show_unseen_update(cx);
+        self.settle_app_asks(cx);
     }
 
     /// What the rail, the card and `ui.json` show of the state.

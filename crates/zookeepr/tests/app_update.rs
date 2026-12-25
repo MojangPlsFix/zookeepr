@@ -1,4 +1,4 @@
-//! `zookeepr update check|fetch` (D55; AC-PKG-30, AC-PKG-31) against a stand-in for GitHub: what it finds, what it
+//! `zookeepr app-update check|fetch` (D55; AC-PKG-30, AC-PKG-31) against a stand-in for GitHub: what it finds, what it
 //! sends, and that a bad download leaves nothing behind.
 #![cfg(any(target_os = "linux", windows))]
 
@@ -16,7 +16,7 @@ const NEXT: &str = "99.0.0-alpha.1";
 /// `zookeepr update <args>` looking at `url`: its exit code, stdout and stderr.
 fn update(inst: &Instance, url: Option<&str>, args: &[&str]) -> (i32, String, String) {
     let mut cmd = inst.command(inst.zookeepr());
-    cmd.arg("update").args(args);
+    cmd.arg("app-update").args(args);
     if let Some(url) = url {
         cmd.env(URL_VAR, url);
     }

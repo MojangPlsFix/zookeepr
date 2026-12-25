@@ -743,7 +743,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::ProjectRemove => project(req, ProjectOp::Remove),
         Method::ProjectUpdate => project(req, ProjectOp::Update),
         Method::WorktreeList => project(req, ProjectOp::WorktreeList),
-        Method::WorktreeUpdate => project(req, ProjectOp::WorktreeUpdate),
+        Method::WorktreeUpdate => project(req, |p| ProjectOp::WorktreeUpdate(p, caller(conn))),
         Method::ProjectRename => project(req, ProjectOp::Rename),
         Method::WorktreeRename => project(req, |p| ProjectOp::WorktreeRename(p, caller(conn))),
         Method::WorktreeMove => project(req, |p| ProjectOp::WorktreeMove(p, caller(conn))),

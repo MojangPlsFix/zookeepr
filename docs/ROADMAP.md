@@ -688,6 +688,11 @@ Both moved here on 2026-12-23 (user):
   an `argv` already. It adds no harness and no resume command (D4); a program that reports OSC 7501 gets a status.
   (DECISIONS "Own programs in the new-tab menu".)
 
+### Alpha 7
+
+- [ ] **Settings from a WSL distro.** An agent there reads and changes `config.toml` with a `zookeepr` command, asked of the app
+  like `zookeepr env`, instead of looking for the file on Windows.
+
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 
 ### Phase 2 after alpha: new features

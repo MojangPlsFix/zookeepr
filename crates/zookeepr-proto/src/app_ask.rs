@@ -90,6 +90,8 @@ pub enum AppOp {
     EnvMove { env: String, order: u32 },
     /// The command of the user's own program `name` (`[[programs]]`) → [`Program`].
     Program { name: String },
+    /// Asks for zookeepr's newest release now → [`UpdateChecked`]. Nothing is installed.
+    UpdateCheck,
     /// One that a newer build asks: refused, never sent.
     #[serde(other)]
     Unknown,
@@ -184,6 +186,33 @@ pub struct EnvRemoved {
     pub removed: String,
     /// zookeepr is gone from the server too.
     pub uninstalled: bool,
+}
+
+/// [`AppOp::UpdateCheck`]'s result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateChecked {
+    /// The version of the app that runs.
+    pub installed: String,
+    pub state: UpdateState,
+    /// The newest release the app knows, also when it could not ask now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<String>,
+    /// When GitHub was asked last, with an answer or not (Unix ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_ms: Option<u64>,
+    /// Why there was no answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateState {
+    Current,
+    Newer,
+    /// There was no answer, or this app never asks.
+    #[serde(other)]
+    Unknown,
 }
 
 /// [`AppOp::Program`]'s result.

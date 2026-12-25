@@ -1407,7 +1407,7 @@ job blocks the release.
     signature waits for signing (D55).
   - (agent) **The release's own installer does the work** (`install.sh --update DIR`, `install.ps1 -Update DIR`), as in an
     update by hand, so there is one place that knows the layout. The app only downloads and checks, through
-    `zookeepr update check|fetch` (hidden): the HTTP client stays in the `zookeepr` crate (D14).
+    `zookeepr app-update check|fetch` (hidden): the HTTP client stays in the `zookeepr` crate (D14).
   - (agent) **Linux installs before the app quits**: running files can be replaced, so a failure shows in the window that
     asked, and the app then restarts itself. `install.sh` now copies every file beside its target first and renames them
     only once all are there, so a full disk leaves the old version whole; an update also refuses programs that do not
@@ -2340,9 +2340,17 @@ SSH server". What follows is the agent's. Amends D43, whose commands all acted o
   terminal, so the command, which may hold a token, is in no core's settings. On a server it is refused with the rest.
 - **The rule**: every action of the app has its line in `ci/agent-commands.txt`, a command or the reason why there is none, and
   `just test-policy` fails without it. It knows the actions alone; a new setting or button is for the reviewer.
-- **What an agent still cannot do**, and what would: rename a tab and the order of tabs, projects and worktrees (`terminal.update`,
-  `project.update` and `worktree.update` carry it already), read and change settings from a distro (another `op`), look for a new
-  zookeepr and start its update (another `op`; installing stays the user's click). It needs no search in a terminal: it reads the text.
+- **`zookeepr update check`** (agent, 2026-12-25) is another `op`: the app holds the update state and the memory of it. It asks also
+  with `check_updates = false`, which is about asking unbidden, as **Check now** does. It opens nothing in the window, and it does
+  not ask again within a minute or while GitHub refuses: everybody behind one address shares its limit. No answer is no error of
+  the command: `state` is `unknown`, or what was known before, and `reason` says why. Installing stays the user's click. The hidden
+  command with which the app makes the requests had this name and is `zookeepr app-update` now.
+- **Names and places** (agent, 2026-12-25): `terminal rename`, `terminal move`, `project move` and `worktree move --order` send the
+  requests the app sends. `worktree.update` takes a selector like the other worktree requests.
+- **What an agent still cannot do**: read and change settings from a distro (ROADMAP), and update an agent program with open
+  sessions. `agent.session_update` answers before anything happened and its outcome comes as an event for the window, so the
+  command could not say whether it worked. It also ends sessions only once none of them works, and an agent that waits for the
+  command is working. It needs no search in a terminal: it reads the text.
 
 ## An environment can be edited like a project (user and agent, 2026-12-25)
 
