@@ -1,6 +1,7 @@
 //! Two apps on one core, as two computers on one server have them (docs/acceptance/servers.md, I), through two whole roots
 //! and one real core.
 
+use gpui::Focusable as _;
 use zookeepr_app::conn::Item;
 use zookeepr_app::vm::close::QuitProgress;
 use zookeepr_app::vm::conn_state::Phase;
@@ -140,6 +141,16 @@ fn the_keys_come_back_with_the_server() {
     app.wait("the banner", |a| banner(a) == Some("server_sign_in"));
     assert_ne!(app.phase(), Some(Phase::Connected));
     app.driver.click("term.banner.action:Connect");
+    let root = app.root.clone();
+    let keys = app.driver.cx.update_window(app.driver.window, |_, window, cx| {
+        let root = root.read(cx);
+        let view = root
+            .active_tab()
+            .and_then(|tab| root.terminal_view(tab))
+            .expect("its view");
+        view.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(keys.expect("the window"), "the click leaves them to the terminal");
     app.wait("the terminal", |a| {
         a.phase() == Some(Phase::Connected) && banner(a).is_none() && line(a, "ready")
     });

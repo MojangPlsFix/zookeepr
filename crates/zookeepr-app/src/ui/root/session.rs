@@ -380,9 +380,6 @@ impl RootView {
                     .filter(|a| !s.envs[env].is_taken(a));
                 if lost.is_some() {
                     self.show_tab(lost, window, cx);
-                } else if selected && self.chrome_focus(window, cx).is_none() {
-                    // The keys went to the window while the terminal was not drawn: after a new connection it is.
-                    self.focus_shown(window, cx);
                 }
                 self.push_views(window, cx);
                 self.read_setup(env);

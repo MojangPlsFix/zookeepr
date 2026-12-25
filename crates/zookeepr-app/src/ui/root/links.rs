@@ -117,6 +117,8 @@ impl RootView {
             }
             Act::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
         }
+        // The press took the keys from the terminal.
+        self.focus_shown(window, cx);
     }
 
     /// The visible tab, which another app shows, is shown here again, with the keys.
@@ -133,6 +135,8 @@ impl RootView {
     /// the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
     /// D11) a connected one of another build.
     pub(super) fn banner_action(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // The press took the keys from the terminal.
+        self.focus_shown(window, cx);
         if label == SHOW_HERE {
             self.take_back(window, cx);
             return;
