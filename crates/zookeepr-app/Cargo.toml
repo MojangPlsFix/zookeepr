@@ -251,6 +251,11 @@ name = "ssh_remove"
 path = "tests/ssh_remove.rs"
 required-features = ["int-tests"]
 
+[[test]]
+name = "ssh_upload"
+path = "tests/ssh_upload.rs"
+required-features = ["int-tests"]
+
 # D53 on native Windows (M1.U3): a reader never finds `ui.json` missing or partial while `StdUiFs` saves it.
 [[test]]
 name = "ui_state_windows"

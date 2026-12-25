@@ -209,7 +209,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **From two computers.** Both show the same projects and terminals, and both get the notifications. A terminal is open on one of them at a time: open it on the other and the first one says so, with **Show it here**. **Quit and stop all terminals** on one stops them for both; the other shows that and offers **Start again**.
 
-**Files.** Paste a picture or drop files into a terminal there: zookeepr sends them and types their path. Each file may have up to 8 MiB, at most 32 files and 64 MiB at once, and no folders. They are deleted when you close the terminal.
+**Files.** Paste a picture or drop files into a terminal there: zookeepr sends them and types their path. Up to 32 files and 1 GiB go at once, but no folders. If it takes a moment, a line over the terminal shows how far it is, with **Cancel**; you can go on typing meanwhile. The files are deleted when you close the terminal.
 
 **Limits:**
 

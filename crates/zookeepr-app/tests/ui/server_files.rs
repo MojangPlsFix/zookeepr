@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
 use zookeepr_app::conn::Item;
+use zookeepr_app::vm::paste::sends::Line;
 use zookeepr_app::vm::remove::NoticeKind;
 use zookeepr_app::vm::tree::RowKey;
 
@@ -43,6 +44,27 @@ fn error(app: &mut App) -> Option<String> {
     })
 }
 
+/// The line over the terminal: its text, and the percentage while files are sent.
+fn line(app: &mut App) -> Option<(String, Option<u64>)> {
+    app.read(|r, cx| r.sending_line(cx)).map(|line| match line {
+        Line::Sending { text, percent } => (text, percent),
+        Line::Failed(text) => (text, None),
+    })
+}
+
+/// A file that takes some seconds even here, and takes no room.
+fn long_file(path: PathBuf) -> PathBuf {
+    let file = std::fs::File::create(&path).expect("file");
+    file.set_len(1000 << 20).expect("sparse");
+    path
+}
+
+/// Waits until some of the first file has arrived, half a second after the paste.
+fn under_way(app: &mut App, server: &Home) {
+    app.wait("a part", |_| staged_len(server).iter().any(|len| *len > 0));
+    app.driver.advance(std::time::Duration::from_millis(500));
+}
+
 /// Files with those names and contents, on the server's disk under `<state>/files`: the terminal's or the staged ones.
 fn arrived(server: &Home, staged: bool) -> Vec<(String, Vec<u8>)> {
     let mut found = Vec::new();
@@ -60,6 +82,16 @@ fn arrived(server: &Home, staged: bool) -> Vec<(String, Vec<u8>)> {
     }
     found.sort();
     found
+}
+
+/// The files on their way, without reading them.
+fn staged_len(server: &Home) -> Vec<u64> {
+    let files = std::fs::read_dir(server.state().join("files/.staging"));
+    let files = files.into_iter().flatten().flatten();
+    // By the file: what a Windows folder lists of one that is being written is old.
+    files
+        .filter_map(|file| Some(std::fs::metadata(file.path()).ok()?.len()))
+        .collect()
 }
 
 /// Whether the screen shows `text`, wherever its rows break.
@@ -109,7 +141,7 @@ fn a_folder_or_a_large_file_sends_nothing_and_says_why() {
     std::fs::write(&small, "x").expect("file");
     std::fs::create_dir(&folder).expect("folder");
     let sparse = std::fs::File::create(&large).expect("file");
-    sparse.set_len((8 << 20) + 1).expect("sparse");
+    sparse.set_len((1 << 30) + 1).expect("sparse");
     for (paths, want) in [
         (
             vec![small, folder],
@@ -117,7 +149,7 @@ fn a_folder_or_a_large_file_sends_nothing_and_says_why() {
         ),
         (
             vec![large],
-            "Could not send large.iso to Build box: it is larger than 8 MiB",
+            "Could not send large.iso to Build box: it is larger than 1 GiB",
         ),
     ] {
         paste_files(&mut app, &paths);
@@ -133,12 +165,12 @@ fn a_folder_or_a_large_file_sends_nothing_and_says_why() {
 fn a_cut_in_the_middle_leaves_nothing_and_the_next_paste_works() {
     let (mut app, server, here) = open();
     let long = here.join("long.bin");
-    std::fs::write(&long, vec![7; 8 << 20]).expect("file");
+    long_file(long.clone());
     paste_files(&mut app, std::slice::from_ref(&long));
-    app.wait("the first part", |_| !arrived(&server, true).is_empty());
+    app.wait("the first part", |_| !staged_len(&server).is_empty());
     app.read(|r, _| r.deliver(0, Item::Ended("cut".into())));
     let want = "Could not send long.bin to Build box: the connection ended";
-    app.wait(want, |a| error(a).as_deref() == Some(want));
+    app.wait(want, |a| line(a) == Some((want.to_owned(), None)));
     app.wait("nothing left there", |_| arrived(&server, true).is_empty());
     assert!(arrived(&server, false).is_empty());
 
@@ -148,9 +180,99 @@ fn a_cut_in_the_middle_leaves_nothing_and_the_next_paste_works() {
         a.phase() == Some(zookeepr_app::vm::conn_state::Phase::Connected)
             && a.read(|r, _| r.listed() && r.active_tab().and_then(|t| r.stream_of(t)).is_some())
     });
+    app.driver.click("term.sending.action");
+    assert_eq!(line(&mut app), None, "dismissed");
     paste_files(&mut app, &[small]);
     app.wait("the path", |a| on_screen(a, "small.txt"));
     assert!(!on_screen(&mut app, "long.bin"));
+}
+
+/// AC-SSH-87: the line says which file goes and how far it is. `Cancel` ends it at once: nothing stays on the server, no
+/// path is typed, and the paste that waited for it goes.
+#[test]
+fn cancel_ends_an_upload_at_once() {
+    let (mut app, server, here) = open();
+    let (long, small, next) = (
+        long_file(here.join("long.bin")),
+        here.join("small"),
+        here.join("next.txt"),
+    );
+    std::fs::write(&small, "x").expect("file");
+    std::fs::write(&next, "y").expect("file");
+    paste_files(&mut app, &[small, long]);
+    assert_eq!(line(&mut app), None, "not yet");
+    under_way(&mut app, &server);
+    app.wait("the second file", |a| {
+        line(a).is_some_and(|(text, percent)| text == "Sending long.bin to Build box, 2 of 2" && percent < Some(100))
+    });
+    paste_files(&mut app, &[next]);
+    app.driver.type_text("echo typed-$((40+2))").keys("enter");
+    app.wait("the keys, meanwhile", |a| on_screen(a, "typed-42"));
+    app.driver.click("term.sending.action");
+    app.wait("the next one's path", |a| on_screen(a, "next.txt"));
+    app.wait("nothing left there", |_| staged_len(&server).is_empty());
+    assert_eq!(arrived(&server, false), [("next.txt".to_owned(), b"y".to_vec())]);
+    assert_eq!((line(&mut app), error(&mut app)), (None, None));
+    assert!(!on_screen(&mut app, "long.bin") && !on_screen(&mut app, "small"));
+}
+
+/// AC-SSH-87: Escape is the program's as ever, until the line's button has the keys.
+#[test]
+fn escape_is_the_programs_unless_the_line_has_the_keys() {
+    let (mut app, server, here) = open();
+    let long = long_file(here.join("long.bin"));
+    // A program that shows Escape; PowerShell clears its line with it.
+    let (before, after, shows) = if cfg!(windows) {
+        ("junk", "echo \"x$(40+2)\"", "x42")
+    } else {
+        ("cat -v\n", "x", "^[x")
+    };
+    app.driver.type_text(before.trim_end());
+    if before.ends_with('\n') {
+        app.driver.keys("enter");
+    }
+    paste_files(&mut app, &[long]);
+    under_way(&mut app, &server);
+    app.driver.keys("escape");
+    app.driver.type_text(after).keys("enter");
+    app.wait("the program's Escape", |a| on_screen(a, shows));
+    assert!(line(&mut app).is_some());
+    let (root, window) = (app.root.clone(), app.driver.window);
+    let tree = app.driver.cx.update_window(window, |_, window, cx| {
+        root.update(cx, |r, cx| r.run_action("sidebar.focus", window, cx))
+    });
+    assert!(tree.expect("the window"));
+    let on_button = |app: &mut App| app.driver.capture().focus() == Some("term.sending.action");
+    for _ in 0..30 {
+        if on_button(&mut app) {
+            break;
+        }
+        app.driver.keys("tab");
+    }
+    assert!(on_button(&mut app), "Tab reaches it");
+    app.driver.keys("escape");
+    assert_eq!(line(&mut app), None);
+    app.wait("nothing left there", |_| staged_len(&server).is_empty());
+    app.driver.type_text("back");
+    app.wait("the terminal has the keys again", |a| on_screen(a, "back"));
+}
+
+/// AC-SSH-87: a tab that is closed takes its upload along, without a word.
+#[test]
+fn a_closed_tab_ends_its_upload() {
+    let (mut app, server, here) = open();
+    let long = long_file(here.join("long.bin"));
+    paste_files(&mut app, &[long]);
+    under_way(&mut app, &server);
+    let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("a tab");
+    server.cli(&["terminal", "close", &tab, "--force"], &[]);
+    app.wait("the tab is gone", |a| {
+        a.read(|r, _| r.terminals().iter().all(|t| t.id.as_str() != tab))
+    });
+    app.wait("nothing left there", |_| {
+        staged_len(&server).is_empty() && arrived(&server, false).is_empty()
+    });
+    assert_eq!((line(&mut app), error(&mut app)), (None, None));
 }
 
 /// AC-SSH-60: nothing that needs a path of the server on this computer, or the other way round, is offered.
@@ -183,4 +305,18 @@ fn a_server_offers_no_file_manager_and_no_image_icon() {
     app.wait("the core as this computer's own", |a| {
         a.read(|r, cx| r.handles("worktree.reveal", cx))
     });
+}
+
+/// AC-SSH-64: a core that is restarted in the middle ends the upload with a word, and the next one keeps nothing of it.
+#[test]
+fn a_restarted_core_ends_the_upload() {
+    let (mut app, server, here) = open();
+    let long = long_file(here.join("long.bin"));
+    paste_files(&mut app, &[long]);
+    under_way(&mut app, &server);
+    server.restart_core();
+    let want = "Could not send long.bin to Build box: the connection ended";
+    app.wait(want, |a| line(a) == Some((want.to_owned(), None)));
+    app.wait("nothing left there", |_| staged_len(&server).is_empty());
+    assert!(arrived(&server, false).is_empty() && !on_screen(&mut app, "long.bin"));
 }

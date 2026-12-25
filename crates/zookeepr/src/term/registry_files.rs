@@ -36,8 +36,8 @@ fn write_failed(err: std::io::Error) -> ErrorBody {
 fn not_published(err: PutError) -> ErrorBody {
     match err {
         PutError::Full => ErrorBody::bad_request(format!(
-            "the terminal's pasted files would pass {} MiB",
-            files::MAX_TOTAL >> 20
+            "the terminal's pasted files would pass {} GiB",
+            files::MAX_TOTAL >> 30
         )),
         PutError::Io(err) => write_failed(err),
     }

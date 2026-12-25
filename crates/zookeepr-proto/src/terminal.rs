@@ -39,15 +39,16 @@ pub struct TerminalFilePut {
 /// `terminal.put_part` [`TerminalPutPart`] → [`TerminalFilesPut`]: files for a terminal in parts, each sent once the one
 /// before is answered, so that what the user types passes between them on a slow connection (the app's pasted and dropped
 /// files for a server). They become the terminal's files (as [`TERMINAL_PUT_FILE`]'s, but only this user can read them)
-/// together, with the last part; until then they are dropped with the connection, the terminal or a refusal. Also the
+/// together, with the last part; until then they are dropped with the connection, the terminal or a refusal. An app that
+/// gives an upload up sends a part whose `data` is no base64, which every daemon refuses. Also the
 /// `welcome.features` entry of a daemon that takes it.
 pub const TERMINAL_PUT_PART: &str = "terminal.put_part";
 
 /// The most bytes one `terminal.put_part` holds, decoded.
 pub const PUT_PART_MAX: usize = 1 << 20;
 
-/// The most bytes a terminal's put files hold together (eight at [`PUT_FILE_MAX`]).
-pub const PUT_FILES_MAX: u64 = 64 << 20;
+/// The most bytes a terminal's put files hold together.
+pub const PUT_FILES_MAX: u64 = 4 << 30;
 
 /// `terminal.put_part` params. The first part has `total`, the first part of each file its `name`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,7 +204,7 @@ mod tests {
         assert_eq!((read.1.total, read.1.name.as_deref(), read.1.last), (None, None, true));
         assert_eq!(serde_json::to_value(read.0).unwrap(), first);
         assert_eq!(serde_json::to_value(read.1).unwrap(), more);
-        assert_eq!((PUT_PART_MAX, PUT_FILES_MAX), (1024 * 1024, 64 * 1024 * 1024));
+        assert_eq!((PUT_PART_MAX, PUT_FILES_MAX), (1024 * 1024, 4 * 1024 * 1024 * 1024));
         let done = TerminalFilesPut {
             paths: vec!["/s/files/t_1/a.png".into()],
         };

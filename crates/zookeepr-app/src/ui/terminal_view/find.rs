@@ -89,6 +89,11 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// Whether the find line is open.
+    pub fn finds(&self) -> bool {
+        self.find.is_some()
+    }
+
     /// Whether the line is open and has the keyboard focus.
     pub fn find_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.find.as_ref().is_some_and(|line| {

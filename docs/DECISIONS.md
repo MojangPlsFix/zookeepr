@@ -2080,13 +2080,27 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
 - **Files and links of a server** (agent, 2026-12-24, slice G):
   - Pasted or dropped files and a pasted picture are sent to the server over its connection, and their paths there are pasted
     as for a file dropped there. All of them or none: one that cannot go stops the paste, and the notice names it.
-  - Limits: 32 files, 8 MiB each, 64 MiB together, and 64 MiB of files for one terminal (the core's limit since 2026-12-18).
-    Folders are refused; they and larger files may follow.
+  - Limits: 32 files, 1 GiB together (one file may be all of it), and 4 GiB of files for one terminal. (Raised 2026-12-27 from
+    8 MiB each and 64 MiB together, once there was progress and Cancel.) Only a part is in memory at a time, here and there, so
+    what is left as a bound is time and the server's disk. A clipboard picture is in memory as a whole: 64 MiB. Folders are refused.
   - They go in parts (`terminal.put_part {id, total?, name?, data, last?}`), one at a time and one paste after the other per
-    server. A part starts at 4 KiB and grows to 512 KiB, or as far as it keeps the connection for 200 ms, because a key typed
-    meanwhile waits behind it. This computer's core and WSL keep `terminal.put_file` in one piece.
+    server. A part starts at 1 KiB and grows to 512 KiB, or as far as it keeps the connection for 60 ms (200 ms until
+    2026-12-27), because a key typed meanwhile waits behind it. Its time is told apart from the way there and back by comparing
+    parts of two sizes. Several parts under way would use a long connection better, but the core carries out requests in no fixed
+    order. This computer's core and WSL keep `terminal.put_file` in one piece.
   - The files of an upload become the terminal's with the last part, `0600` in a `0700` dir. The core drops an unfinished one
     with its connection, its terminal or a refusal, so a cut leaves nothing. It is not resumed; the user pastes again.
+  - *The line over the terminal* (user: progress and cancel; how, agent, 2026-12-27). Half a second after a paste it says which
+    file goes, how many there are and the percentage of all, with `Cancel`. It lies over the top right corner like the find line,
+    so the program keeps its size. It belongs to the tab: another tab does not show it, and a paste that waits for its turn says
+    so. The keys stay with the terminal; Tab from the panel reaches the button, and only there Escape cancels.
+  - *Cancel* takes the line away at once and types nothing. The core drops an upload with any refusal, so the app sends a part
+    that is no base64: that works with every core that takes parts, and needs no new request. The next paste waits for the answers
+    that are still out. If the last part was already on its way, the files are complete there and go with the terminal.
+  - *A cut or a refusal in the middle* is told by the same line, until `Dismiss` or the next paste. What never began, and a tab
+    that is not in front, has the notice bar as before. A closed tab says nothing. Without a window an upload goes on, and its
+    paths are told when there is one again.
+  - `Cancel` is also on the banner while zookeepr itself is installed on a server; the dialog that adds one had it.
   - Names keep the core's `[A-Za-z0-9._-]`, so `a b.png` arrives as `a_b.png`: safe in every shell and locale there.
   - When the tab is not shown any more once the files are there, the notice says their paths instead of typing into it.
   - A link to the server itself (`localhost`, `127.*`, `0.0.0.0`, `[::1]`, `[::]`) and a `file://` address, in a server's terminal

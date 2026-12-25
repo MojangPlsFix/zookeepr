@@ -209,7 +209,7 @@ impl RootView {
         } else {
             body
         };
-        ui_id(term.child(body), "term")
+        ui_id(term.child(body.children(self.sending_row(s, window, cx))), "term")
     }
 
     /// `New tab` (`term.new_tab`): runs `tab.new`; the tooltip carries the chord (`copy.tooltip_new_tab`).
@@ -712,7 +712,7 @@ impl RootView {
         ui_id(row, "window.root").into_any_element()
     }
 
-    fn now_ms_at(&self, s: &Session, cx: &Context<Self>) -> u64 {
+    pub(super) fn now_ms_at(&self, s: &Session, cx: &gpui::App) -> u64 {
         let elapsed = cx.background_executor().now().saturating_duration_since(s.epoch);
         u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
     }

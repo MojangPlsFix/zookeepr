@@ -132,7 +132,10 @@ fn a_server_that_is_away_says_so_until_it_is_back() {
     c.state.set_asked(true);
     assert_eq!(
         (c.rail_state(), told(&c)),
-        (EnvState::Starting, Some(("server_connecting", Vec::new())))
+        (
+            EnvState::Starting,
+            Some(("server_connecting", vec!["Cancel".to_owned()]))
+        )
     );
     c.on_item(link, welcome(Persistence::Durable), 6);
     assert_eq!(

@@ -244,7 +244,11 @@ fn an_unfinished_upload_leaves_nothing() {
             ],
         ),
     ];
-    for (what, parts) in cases {
+    // What the app sends to give one up, also when only an empty file was still to come (AC-SSH-87).
+    let mut given_up = part(id, None, None, b"", false);
+    given_up.data = "-".to_owned();
+    let given_up = vec![part(id, Some(1), Some("a"), b"x", false), given_up];
+    for (what, parts) in cases.into_iter().chain([("given up", given_up)]) {
         send(&f, 3, &parts).expect_err(what);
         assert_eq!(staged(&root), 0, "{what}");
         assert!(f.terms.uploads.lock().expect("lock").is_empty(), "{what}");

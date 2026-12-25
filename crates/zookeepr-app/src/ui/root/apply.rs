@@ -31,7 +31,10 @@ impl RootView {
             }
             Update::Subscribed => self.subscribed(env, window, cx),
             Update::Lost { freed } => self.link_lost(env, &freed, window, cx),
+            // An upload goes on and ends without a window too.
+            Update::PartPut { terminal, result } => self.part_put(env, &terminal, result, cx),
             Update::Terminals | Update::Projects => {
+                self.drop_orphan_sends(cx);
                 let mut changes = Changes::default();
                 changes.note(env, update);
                 match window {
@@ -80,8 +83,7 @@ impl RootView {
             | Update::CloseChecked(_)
             | Update::CloseRefused(_)
             | Update::Refused(_)
-            | Update::FilePut { .. }
-            | Update::PartPut { .. }) => {
+            | Update::FilePut { .. }) => {
                 if let Some(window) = window {
                     self.apply_shown(env, update, window, cx);
                 }
@@ -124,6 +126,7 @@ impl RootView {
 
     /// Environment `env`'s link ended; the mirrors of the hidden tabs `freed` go.
     fn link_lost(&mut self, env: usize, freed: &[String], mut window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.sending_lost(env, cx);
         let Some(s) = self.session.as_mut() else { return };
         s.mirrors.drop_ids(freed);
         // The mirrors are the selected environment's tabs.
@@ -274,7 +277,6 @@ impl RootView {
                 }
             }
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
-            Update::PartPut { terminal, result } => self.part_put(env, &terminal, result, cx),
             _ => {}
         }
     }
