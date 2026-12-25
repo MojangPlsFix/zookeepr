@@ -10,10 +10,19 @@
   // Install tabs: Windows or Linux, picked from the visitor's OS.
   const tabs = $$(".install-tabs button");
   const show = (os) => {
-    for (const t of tabs) t.setAttribute("aria-selected", String(t.dataset.os === os));
+    for (const t of tabs) {
+      t.setAttribute("aria-selected", String(t.dataset.os === os));
+      t.tabIndex = t.dataset.os === os ? 0 : -1;
+    }
     for (const c of $$(".cmd")) c.hidden = c.dataset.os !== os;
   };
   for (const t of tabs) t.addEventListener("click", () => show(t.dataset.os));
+  $(".install-tabs").addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const other = tabs.find((t) => t.tabIndex < 0);
+    show(other.dataset.os);
+    other.focus();
+  });
   show(/Windows/i.test(navigator.userAgent) ? "win" : "linux");
 
   // Copy buttons.
