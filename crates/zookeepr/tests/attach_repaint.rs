@@ -188,7 +188,9 @@ fn credit_window_1mib_paint_uncredited() {
     );
     app.input(s, b"head -c 9000000 /dev/zero | tr '\\0' a; echo; echo DONE\n");
     eventually("the burst", || daemon(&server, &id).text.ends_with("DONE"));
-    app.drain_for(Duration::from_millis(50));
+    app.until("a recovery paint", |c| {
+        c.viewer(s).recoveries() > 0 && c.viewer(s).live_now()
+    });
     let viewer = app.viewer(s);
     assert!(viewer.live <= CREDIT_WINDOW, "{} live bytes uncredited", viewer.live);
     assert_eq!(viewer.peak_uncredited, viewer.live);
@@ -224,9 +226,10 @@ fn repeated_overflow_recovers_exactly() {
         app.input(s, burst.as_bytes());
         let end = format!("END{cycle}");
         eventually("the burst", || daemon(&server, &id).text.ends_with(&end));
-        app.drain_for(Duration::from_millis(20));
+        app.until(&format!("cycle {cycle}: a recovery paint"), |c| {
+            c.viewer(s).paints.len() > paints && c.viewer(s).live_now()
+        });
         let viewer = app.viewer(s);
-        assert!(viewer.paints.len() > paints, "cycle {cycle}: a recovery paint");
         assert!(
             viewer.paints[paints..]
                 .iter()
@@ -288,14 +291,30 @@ fn pty_reader_never_blocked_by_viewer() {
 
 #[test]
 fn live_chunks_le_64k() {
-    // AC-PROTO-05: the viewer asserts every live DATA payload is at most 64 KiB.
+    // AC-PROTO-05: the viewer asserts every live DATA payload is at most 64 KiB. 10 MB come in bursts the core keeps
+    // whole for a viewer that stands still, which this one does until each is over: a whole window goes out at once.
+    const BURST: usize = 2_500_000;
     let home = Home::new();
     let server = home.serve();
     let mut app = Client::connect(&home, "app");
     let id = app.shell(&home, &server, "");
     let s = app.attach(&id, 80, 24, true);
     app.until_painted(s);
-    app.run(s, "head -c 10000000 /dev/zero | tr '\\0' a\n", 10_000_000);
+    for n in 1..=4 {
+        let before = app.viewer(s).live;
+        let end = format!("END{n}");
+        app.viewer_mut(s).crediting = false;
+        let fill = BURST - end.len();
+        app.input(
+            s,
+            format!("head -c {fill} /dev/zero | tr '\\0' a; printf {end}\n").as_bytes(),
+        );
+        eventually("the burst", || daemon(&server, &id).text.ends_with(&end));
+        app.until_live(s, before + CREDIT_WINDOW);
+        app.viewer_mut(s).crediting = true;
+        app.credit_all(s);
+        app.until_live(s, before + BURST);
+    }
 }
 
 /// Collects the frames of one test stream; the writer's notices run when the test calls [`Frames::written`].

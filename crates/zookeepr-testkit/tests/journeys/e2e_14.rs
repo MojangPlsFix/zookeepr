@@ -94,6 +94,9 @@ zk_journey! {
             &["AC-PROTO-05", "AC-PROTO-21", "AC-VT-27", "AC-PROTO-22"],
             || {
                 slow.mirror_mut(s).crediting = true;
+                if !cfg!(windows) {
+                    slow.until("a recovery paint", |a| a.mirror(s).paints.iter().any(|p| p.recovery));
+                }
                 // Everything the daemon sent while the viewer did not credit is applied now.
                 slow.drain_for(Duration::from_millis(50));
                 let mirror = slow.mirror(s);
