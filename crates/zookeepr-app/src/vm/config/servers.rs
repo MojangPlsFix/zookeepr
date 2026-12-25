@@ -382,8 +382,8 @@ impl Walk<'_> {
             let path = look_path(id);
             let refuse = match id.parse() {
                 Ok(EnvId::Native | EnvId::Wsl(_)) => {
-                    let other = out.iter().find(|(key, value)| value.is_table() && same_env(key, id));
-                    other.map(|(other, _)| format!("[{section}] has \"{other}\" and \"{id}\", which are one"))
+                    let other = out.keys().find(|key| same_env(key, id));
+                    other.map(|other| format!("[{section}] has \"{other}\" and \"{id}\", which are one"))
                 }
                 Ok(EnvId::Ssh(key)) => Some(format!(
                     "the look of a server belongs in [{}]",

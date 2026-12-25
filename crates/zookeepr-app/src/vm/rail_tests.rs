@@ -751,3 +751,27 @@ fn environments_move_among_those_shown() {
         );
     }
 }
+
+/// AC-MODAL-43: the user's name takes the place of the environment's own, and his colour shows while it is connected.
+#[test]
+fn an_environment_has_the_look_the_user_gave_it() {
+    let mut input = c3();
+    let look = Drawn {
+        name: Some("Work".into()),
+        icon: None,
+        tint: Some(0x76a7a7),
+    };
+    input.looks = [("wsl:Ubuntu".to_owned(), look.clone()), ("wsl:Arch".to_owned(), look)].into();
+    let shown = |input: &RailInput| -> Vec<(String, EnvIcon, Option<u32>)> {
+        let envs = RailModel::build(input).envs;
+        let of = |env: EnvButton| (env.tooltip.title.clone(), env.icon, env.tint());
+        envs.into_iter().filter(|env| env.id != NATIVE_ID).map(of).collect()
+    };
+    assert_eq!(
+        shown(&input),
+        [
+            ("WSL · Work".into(), EnvIcon::Ubuntu, Some(0x76a7a7)),
+            ("WSL · Work (stopped)".into(), EnvIcon::Arch, None),
+        ]
+    );
+}
