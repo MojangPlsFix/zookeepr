@@ -691,7 +691,17 @@ Both moved here on 2026-12-23 (user):
 ### Alpha 7
 
 - [x] **Settings from a WSL distro.** An agent there reads and changes `config.toml` with `zookeepr config`, asked of the app
-  like `zookeepr env`, instead of looking for the file on Windows. (DECISIONS "Agents and the settings".)
+  like `zookeepr env`, instead of looking for the file on Windows. (DECISIONS "Agents and the settings".) Ships in alpha 6.
+
+The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). Alpha 7 is now:
+
+- [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
+  added on 2026-12-25 (SolidJS, QR code, no cloud).
+- [ ] **The website brought up to date** (user, 2026-12-25: "we changed many things already"). `site/` still tells the story of
+  alpha 2: new screenshots of the real app, servers over SSH as a section of its own, OpenCode, own programs, find and
+  links, names and icons, the settings page, updates, what agents can control, and the web app once it is there. Every
+  claim has its evidence as before (`docs/checklists/release-evidence.md`), the comparison with Orca, Herdr and tmux is
+  checked again, and the user sees it before it goes online.
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 
