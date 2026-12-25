@@ -278,7 +278,8 @@ fn a_core_stopped_from_elsewhere_stays_stopped() {
         c.on_item(link, told_stopped(), 2),
         [Update::Stopped(StopResult::Stopped)]
     );
-    c.on_item(link, Item::Ended("eof".into()), 3);
+    let ended = c.on_item(link, Item::Ended("eof".into()), 3);
+    assert!(!ended.iter().any(|update| matches!(update, Update::Stopped(_))), "said once");
     assert!(!c.state.is_stopped());
 }
 

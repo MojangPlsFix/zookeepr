@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use zookeepr_proto::layout::{ENV_KEYS, Env, Layout};
 
-pub(crate) use failure::tell as cannot_start;
+pub(crate) use failure::ENDS;
 pub use policy::{Caller, LaunchError, LaunchIo, SpawnError, decide, ensure_daemon};
 
 use super::platform::{self, Stream};

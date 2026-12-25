@@ -6,14 +6,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// How the line starts with which `core serve` says why it ends at its start.
-const ENDS: &str = "zookeepr core serve: ";
+pub(crate) const ENDS: &str = "zookeepr core serve: ";
 /// The most of the log that is read for it.
 const MAX: u64 = 64 << 10;
-
-/// `core serve` cannot start and ends.
-pub(crate) fn tell(why: impl std::fmt::Display) {
-    eprintln!("{ENDS}{why}");
-}
 
 /// The reason in `text`, what the log gained since the start; a line that is still being written is none yet.
 fn reason(text: &str) -> Option<String> {
