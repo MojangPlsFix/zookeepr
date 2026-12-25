@@ -2234,6 +2234,11 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
 - **The state dir is the user's alone** on Linux, on his PC as on a server: `workspace.json` holds command lines. It is made with
   mode `0700` whatever the umask is, and an older one is closed at the next start of the core or the app. A folder the user names
   with `ZOOKEEPR_STATE_DIR` or links keeps its mode, and so do `XDG_STATE_HOME` and `ZOOKEEPR_HOME` themselves.
+- **A login over SSH that names another user's runtime dir gets its own** (agent, 2026-12-27). `/etc/environment` of a server may set
+  `XDG_RUNTIME_DIR` for everybody, and PAM reads it after logind has set the right one. GitHub's Ubuntu 24.04 image does. Then a core
+  of a user with linger started in the login's session, not as a unit: with logind as it comes it stayed, but with
+  `KillUserProcesses=yes` it ended at logout, and the advice to turn linger on could not help. `/run/user/<uid>` is taken when it is
+  there and the user's; a start on the computer itself keeps what its environment says.
 - **`bin/zookeepr` on a server** is left alone beside an own installation (`.install-manifest`) and where it is no link of ours.
 
 ## The focus never ends nowhere (user and agent, 2026-12-24)

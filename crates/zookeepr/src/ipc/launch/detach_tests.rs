@@ -316,6 +316,21 @@ fn an_ssh_login_starts_what_outlives_it() {
     assert_eq!(choose(false, in_unit), Direct, "no manager to ask");
 }
 
+/// AC-SSH-86: only a user who has a runtime dir gets it in the place of another's.
+#[test]
+fn a_login_that_names_anothers_runtime_dir_gets_its_own() {
+    let (me, other) = (Some(1003), Some(1001));
+    for (named, own, wrong) in [
+        (other, me, true),
+        (None, me, true),
+        (me, me, false),
+        (other, None, false),
+        (other, other, false),
+    ] {
+        assert_eq!(others_runtime_dir(named, own, 1003), wrong, "{named:?} {own:?}");
+    }
+}
+
 #[test]
 fn logind_spares_and_names_users() {
     let only_dev = "b false\nas 0\nas 1 \"dev\"\n";

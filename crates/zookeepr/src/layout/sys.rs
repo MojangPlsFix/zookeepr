@@ -111,6 +111,12 @@ pub fn process_env() -> Result<Env, LayoutError> {
             env.insert(key, &value);
         }
     }
+    // The user's own, where an SSH login names another's.
+    if env.get("XDG_RUNTIME_DIR").is_some()
+        && let Some(own) = caller_env().get("XDG_RUNTIME_DIR")
+    {
+        env.insert("XDG_RUNTIME_DIR", own);
+    }
     Ok(env)
 }
 
