@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use serde_json::json;
 
+use super::glyphs::{codepoint, entry};
 use super::*;
 
 /// 48 cells like `[icons] curated`: owl, horse, …; `folder` at 30 as in the real set; duck at 11.

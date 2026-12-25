@@ -4,7 +4,7 @@
 Input: `glyphnames.json` of the exact Nerd Fonts release bundled as `assets/fonts/SymbolsNerdFontMono-Regular.ttf`
 (https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v<version>/glyphnames.json). Output:
 `crates/zookeepr-app/assets/glyphnames.deflate`, raw DEFLATE of `name<TAB>hexcode<LF>` lines sorted by name, which
-`vm/edit.rs` inflates on the first Custom icon search.
+`vm/edit/glyphs.rs` inflates on the first Custom icon search.
 
 Usage: ci/glyph-table.py <glyphnames.json> [expected version, default 3.5.1]
 """
