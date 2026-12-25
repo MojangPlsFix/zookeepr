@@ -38,13 +38,14 @@ fn has_room(kept: usize) -> bool {
 }
 
 impl Harness {
-    /// The built-in entries, in chooser order (PLAN §Tab strip: Shell, Claude Code, Codex, omp, Pi).
-    pub const ALL: [Harness; 5] = [
+    /// The built-in entries, in chooser order (PLAN §Tab strip: Shell, Claude Code, Codex, omp, Pi, OpenCode).
+    pub const ALL: [Harness; 6] = [
         Harness::Shell,
         Harness::Claude,
         Harness::Codex,
         Harness::Omp,
         Harness::Pi,
+        Harness::OpenCode,
     ];
 
     /// The wire and `ui-spec [icons]` key.
@@ -55,6 +56,7 @@ impl Harness {
             Harness::Codex => "codex",
             Harness::Omp => "omp",
             Harness::Pi => "pi",
+            Harness::OpenCode => "opencode",
             Harness::Other(key) => key,
         }
     }
@@ -67,6 +69,7 @@ impl Harness {
             Harness::Codex => Icon::Codex,
             Harness::Omp => Icon::Omp,
             Harness::Pi => Icon::Pi,
+            Harness::OpenCode => Icon::OpenCode,
         }
     }
 
@@ -78,11 +81,12 @@ impl Harness {
             Harness::Codex => "Codex",
             Harness::Omp => "omp",
             Harness::Pi => "Pi",
+            Harness::OpenCode => "OpenCode",
             Harness::Other(key) => described().get(key).copied().unwrap_or(key),
         }
     }
 
-    /// The quick-launch action (`tab.new_shell` … `tab.new_pi`); empty without one.
+    /// The quick-launch action (`tab.new_shell` … `tab.new_opencode`); empty without one.
     pub const fn action(self) -> &'static str {
         match self {
             Harness::Shell => "tab.new_shell",
@@ -90,6 +94,7 @@ impl Harness {
             Harness::Codex => "tab.new_codex",
             Harness::Omp => "tab.new_omp",
             Harness::Pi => "tab.new_pi",
+            Harness::OpenCode => "tab.new_opencode",
             Harness::Other(_) => "",
         }
     }

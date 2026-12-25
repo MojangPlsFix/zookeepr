@@ -6,7 +6,7 @@
 use std::path::Path;
 
 /// The harnesses the fake plays.
-pub const HARNESSES: [&str; 4] = ["claude", "codex", "pi", "omp"];
+pub const HARNESSES: [&str; 5] = ["claude", "codex", "pi", "omp", "opencode"];
 
 /// The minimum versions of research/agents.md §5 (the first with OSC 7501), printed by `--version` unless the plan
 /// sets `[<harness>] version`.
@@ -16,6 +16,7 @@ pub fn min_version(harness: &str) -> Option<&'static str> {
         "codex" => Some("0.163.0"),
         "pi" => Some("1.1.0"),
         "omp" => Some("18.10.3"),
+        "opencode" => Some("2.1.0"),
         _ => None,
     }
 }
@@ -26,6 +27,7 @@ pub fn version_line(harness: &str, version: Option<&str>) -> String {
     match harness {
         "claude" => format!("{v} (Claude Code)"),
         "codex" => format!("codex-cli {v}"),
+        "opencode" => format!("opencode v{v}"),
         _ => v.to_owned(),
     }
 }
@@ -37,14 +39,16 @@ pub fn npm_entry(harness: &str) -> Option<&'static str> {
         "codex" => Some("@openai/codex/bin/codex.js"),
         "pi" => Some("@earendil-works/pi-coding-agent/dist/cli.js"),
         "omp" => Some("@oh-my-pi/pi-coding-agent/dist/cli.js"),
+        "opencode" => Some("@opencode/cli/bin/opencode.exe"),
         _ => None,
     }
 }
 
-/// The npm (`cmd-shim`) launcher `<harness>.cmd`: runs `%dp0%\node.exe` (else `node`) on the package entry point.
+/// The npm (`cmd-shim`) launcher `<harness>.cmd`: runs `%dp0%\node.exe` (else `node`) on the package entry point, or an
+/// entry point that is a program itself.
 pub fn npm_shim(harness: &str) -> Option<String> {
     let entry = npm_entry(harness)?.replace('/', "\\");
-    let lines = [
+    let head = [
         "@ECHO off".to_owned(),
         "GOTO start".to_owned(),
         ":find_dp0".to_owned(),
@@ -53,6 +57,9 @@ pub fn npm_shim(harness: &str) -> Option<String> {
         ":start".to_owned(),
         "SETLOCAL".to_owned(),
         "CALL :find_dp0".to_owned(),
+    ];
+    let program = [format!("\"%dp0%\\node_modules\\{entry}\"   %*")];
+    let script = [
         String::new(),
         "IF EXIST \"%dp0%\\node.exe\" (".to_owned(),
         "  SET \"_prog=%dp0%\\node.exe\"".to_owned(),
@@ -65,7 +72,8 @@ pub fn npm_shim(harness: &str) -> Option<String> {
             "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\{entry}\" %*"
         ),
     ];
-    Some(lines.iter().map(|l| format!("{l}\r\n")).collect())
+    let run: &[String] = if entry.ends_with(".exe") { &program } else { &script };
+    Some(head.iter().chain(run).map(|l| format!("{l}\r\n")).collect())
 }
 
 /// The last component of a path written with either separator.
@@ -176,6 +184,14 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
                 inv.mode = Mode::Resume;
                 inv.session = args.next().map(|value| file_session(value));
             }
+            // OpenCode's operand is a folder; its prompt is an option.
+            ("opencode", "--session") => {
+                inv.mode = Mode::Resume;
+                inv.session = args.next().cloned();
+            }
+            ("opencode", flag) if flag.starts_with("--prompt=") => {
+                inv.prompt = Some(flag["--prompt=".len()..].to_owned());
+            }
             (_, "--continue" | "-c") => inv.mode = Mode::Continue,
             // Claude takes `--settings <json|file>`: its value is not the prompt.
             ("claude", SETTINGS_FLAG) => {
@@ -185,7 +201,9 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
             _ => {}
         }
     }
-    inv.prompt = positional.into_iter().next();
+    if harness != "opencode" {
+        inv.prompt = positional.into_iter().next();
+    }
     inv
 }
 
@@ -328,6 +346,20 @@ mod tests {
             (Mode::Resume, some("U"), None)
         );
         assert_eq!(inv("pi", &["--session"]), (Mode::Resume, None, None));
+    }
+
+    #[test]
+    fn opencode_takes_its_prompt_as_an_option() {
+        assert_eq!(inv("opencode", &["--prompt=--help"]), (Mode::New, None, some("--help")));
+        assert_eq!(
+            inv("opencode", &["--session", "ses_1"]),
+            (Mode::Resume, some("ses_1"), None)
+        );
+        assert_eq!(inv("opencode", &["--", "a folder"]), (Mode::New, None, None));
+        let shim = npm_shim("opencode").unwrap_or_default();
+        assert!(
+            shim.ends_with("CALL :find_dp0\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n")
+        );
     }
 
     #[test]

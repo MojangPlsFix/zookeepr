@@ -244,7 +244,12 @@ fn an_agent_tab_comes_back_with_the_conversation_it_showed_last() {
 #[test]
 fn every_harness_with_a_hook_comes_back_with_what_it_showed_last() {
     // AC-RESUME-40
-    let harnesses = ["codex", "omp", "pi"];
+    let harnesses = ["codex", "omp", "pi", "opencode"];
+    let id = |harness: &str| match harness {
+        "omp" => W,
+        "opencode" => "ses_0a1B2c",
+        _ => U,
+    };
     let inst = Instance::builder().fake_harnesses(&harnesses).build();
     inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
     inst.fake().script("hold.zkfake", "wait ctl\n");
@@ -256,9 +261,16 @@ fn every_harness_with_a_hook_comes_back_with_what_it_showed_last() {
         let new = app.ok("agent.spawn", json!({"harness": harness, "cwd": cwd}));
         let t = new["terminal"]["id"].as_str().unwrap().to_owned();
         wait_for("the first launch", PATIENCE, || launches(&inst, &t).first().cloned());
-        shows(&inst, &t, if harness == "omp" { W } else { U }, "resume");
+        shows(&inst, &t, id(harness), "resume");
         t
     });
+    // AC-RESUME-41: one that no message was sent to has no session, and guesses none.
+    let new = app.ok(
+        "agent.spawn",
+        json!({"harness": "opencode", "cwd": cwd, "prompt": "once"}),
+    );
+    let unsent = new["terminal"]["id"].as_str().unwrap().to_owned();
+    wait_for("its launch", PATIENCE, || launches(&inst, &unsent).first().cloned());
     stop_all(&mut app);
     daemon.wait_exit(PATIENCE);
     let _daemon = inst.start_daemon_direct();
@@ -268,10 +280,15 @@ fn every_harness_with_a_hook_comes_back_with_what_it_showed_last() {
         vec!["resume".to_owned(), U.to_owned()],
         vec![format!("--resume={}", file(W))],
         vec!["--session".to_owned(), file(U)],
+        vec!["--session".to_owned(), id("opencode").to_owned()],
     ];
     for (t, want) in tabs.iter().zip(want) {
         assert_eq!(launch(&inst, t, 2), want);
     }
+    assert!(
+        launch(&inst, &unsent, 2).is_empty(),
+        "a new session, without the prompt"
+    );
 }
 
 #[test]

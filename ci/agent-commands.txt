@@ -10,6 +10,7 @@ tab.new_claude = agent spawn
 tab.new_codex = agent spawn
 tab.new_omp = agent spawn
 tab.new_pi = agent spawn
+tab.new_opencode = agent spawn
 tab.close = terminal close
 tab.next - the user's view: `terminal new --focus` and `agent spawn --focus` show a tab he asked for
 tab.prev - as tab.next

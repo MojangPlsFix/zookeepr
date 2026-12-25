@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::super::harness::{self, Harness, Hook};
 use super::super::setup::HookPart;
 use super::owners::{self, Record};
+use super::plugin::{self, Unlisted};
 use super::{Roots, codex, ext, group, install, jsonc, others, ours, uninstall};
 use crate::env::Probe;
 use crate::ipc::platform;
@@ -42,6 +43,8 @@ struct Plan {
     files: Vec<(PathBuf, Option<String>)>,
     /// Our hook is there now, in whatever version.
     held: bool,
+    /// The folder of ours that goes once its file has gone.
+    folder: Option<PathBuf>,
 }
 
 /// `path`'s file and what is wrong with it, as the user reads it.
@@ -128,6 +131,7 @@ fn settings_json(harness: Harness, dir: &Path, os: Os, on: bool) -> Result<Plan,
     Ok(Plan {
         files: new.into_iter().map(|new| (path.clone(), Some(new))).collect(),
         held,
+        folder: None,
     })
 }
 
@@ -225,12 +229,12 @@ fn trusted_hooks(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bo
             .filter_map(|(path, new)| Some((path, Some(new?))))
             .collect(),
         held: holds_ours(hooks.as_deref()),
+        folder: None,
     })
 }
 
-/// `harness`'s extension in the extension dir `dir`.
-fn extension(harness: Harness, dir: &Path, on: bool) -> Result<Plan, String> {
-    let path = dir.join(ext::FILE);
+/// `harness`'s extension file `path`.
+fn extension(harness: Harness, path: PathBuf, on: bool) -> Result<Plan, String> {
     let current = read(&path).map_err(|err| unreadable(&path, &err))?;
     if current.as_deref().is_some_and(|text| !ext::is_ours(text)) {
         return Err(refused(&path, "there is not zookeepr's"));
@@ -243,7 +247,36 @@ fn extension(harness: Harness, dir: &Path, on: bool) -> Result<Plan, String> {
         } else {
             vec![(path, text)]
         },
+        folder: None,
     })
+}
+
+/// `harness`'s plugin in the config dir `dir` and its entry in the settings that list it ([`plugin`]), which goes first: a
+/// listed plugin without its file is an error to the harness.
+fn tui_plugin(harness: Harness, dir: &Path, on: bool) -> Result<Plan, String> {
+    let file = hook_file(Hook::TuiPlugin, dir);
+    let folder = file.parent().map(Path::to_path_buf);
+    let config = dir.join(plugin::CONFIG);
+    let text = read(&config).map_err(|err| unreadable(&config, &err))?;
+    let unusable = |jsonc::Malformed| refused(&config, "cannot be read as a list of plugins");
+    let listed = if on {
+        plugin::list(text.as_deref()).map_err(unusable)?.map(Some)
+    } else {
+        match plugin::unlist(text.as_deref().unwrap_or_default()).map_err(unusable)? {
+            Unlisted::Absent => None,
+            Unlisted::Text(text) => Some(Some(text)),
+            Unlisted::Empty => Some(None),
+        }
+    };
+    let mut plan = extension(harness, file, on)?;
+    let listed = listed.map(|text| (config, text));
+    if on {
+        plan.files.extend(listed);
+    } else {
+        plan.files.splice(0..0, listed);
+        plan.folder = folder;
+    }
+    Ok(plan)
 }
 
 /// What `harness`'s hook in `dir`, which Codex's trust names as `names` do, needs to be there (`on`) or gone. Checked
@@ -252,10 +285,12 @@ fn plan(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bool) -> Re
     let plan = match harness.spec().hook {
         Some((Hook::SettingsJson, _)) => settings_json(harness, dir, os, on),
         Some((Hook::TrustedHooksJson, _)) => trusted_hooks(harness, dir, names, os, on),
-        Some((Hook::Extension, _)) => extension(harness, dir, on),
+        Some((hook @ Hook::Extension, _)) => extension(harness, hook_file(hook, dir), on),
+        Some((Hook::TuiPlugin, _)) => tui_plugin(harness, dir, on),
         None => Ok(Plan {
             files: Vec::new(),
             held: false,
+            folder: None,
         }),
     }?;
     match plan.files.iter().find(|(path, new)| new.is_some() && read_only(path)) {
@@ -268,11 +303,16 @@ fn plan(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bool) -> Re
 fn carry_out(harness: Harness, dir: &Path, plan: Result<Plan, String>, on: bool) -> Done {
     let written = plan.and_then(|plan| {
         for (path, new) in &plan.files {
-            match new {
-                Some(text) => write(path, text),
-                None => fs::remove_file(path),
+            match (new, path.parent()) {
+                (Some(text), Some(parent)) => fs::create_dir_all(parent).and_then(|()| write(path, text)),
+                (Some(text), None) => write(path, text),
+                (None, _) => fs::remove_file(path),
             }
             .map_err(|err| refused(path, &format!("cannot be changed: {err}")))?;
+        }
+        if let Some(folder) = &plan.folder {
+            // Not when the user keeps something there.
+            let _ = fs::remove_dir(folder);
         }
         Ok(!plan.files.is_empty())
     });
@@ -290,11 +330,15 @@ fn carry_out(harness: Harness, dir: &Path, plan: Result<Plan, String>, on: bool)
 
 /// The file in the config dir `dir` that a hook installed as `hook` is in.
 fn hook_file(hook: Hook, dir: &Path) -> PathBuf {
-    dir.join(match hook {
-        Hook::SettingsJson => "settings.json",
-        Hook::TrustedHooksJson => "hooks.json",
-        Hook::Extension => ext::FILE,
-    })
+    match hook {
+        Hook::SettingsJson => dir.join("settings.json"),
+        Hook::TrustedHooksJson => dir.join("hooks.json"),
+        Hook::Extension => dir.join(ext::FILE),
+        Hook::TuiPlugin => plugin::DIR
+            .iter()
+            .fold(dir.to_path_buf(), |dir, step| dir.join(step))
+            .join(plugin::FILE),
+    }
 }
 
 /// Whether `harness`'s hook file in `dir` holds our entry: removing it there would change the file, or (an unread
@@ -303,9 +347,13 @@ fn holds(harness: Harness, dir: &Path) -> bool {
     let Some((hook, _)) = harness.spec().hook else {
         return false;
     };
+    let listed = || {
+        let text = read(&dir.join(plugin::CONFIG)).ok().flatten();
+        text.is_some_and(|text| plugin::unlist(&text).is_ok_and(|left| left != Unlisted::Absent))
+    };
     match read(&hook_file(hook, dir)) {
-        Ok(None) => false,
-        Ok(Some(text)) if hook == Hook::Extension => ext::is_of(&text, harness),
+        Ok(None) => hook == Hook::TuiPlugin && listed(),
+        Ok(Some(text)) if matches!(hook, Hook::Extension | Hook::TuiPlugin) => ext::is_of(&text, harness),
         Ok(Some(text)) => match uninstall(&text) {
             Ok(changed) => changed.is_some(),
             Err(jsonc::Malformed) => text.contains("report-session") || text.contains("-EncodedCommand"),

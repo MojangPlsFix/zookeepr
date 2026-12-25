@@ -1,9 +1,11 @@
-//! The shipped extension, run by a real JavaScript runtime with a fake `pi` object, as omp and Pi run it. The fake
+//! The shipped extension, run by a real JavaScript runtime with a fake `pi` object, as omp and Pi run it, and the shipped
+//! plugin with the fake objects OpenCode 1 and 2 give it. The fake
 //! `zookeepr` in `ZOOKEEPR_BIN_DIR` records its arguments. Needs `node` or `bun`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 use zookeepr_testkit::skip_without;
@@ -21,6 +23,44 @@ for (const [name, event, mode, hasUI, file, id] of JSON.parse(process.env.CALLS)
   handlers[name]?.(event, { mode, hasUI, sessionManager: { getSessionFile: () => file, getSessionId: () => id } });
 }
 console.log(JSON.stringify(Object.keys(handlers).sort()));
+"#;
+
+/// Loads the plugin, starts it as version `VERSION` of OpenCode does and shows it each of `SCREENS`:
+/// `[route's session, {session: [parent, status, permissions, questions]}]`. Prints what it wrote to the terminal.
+const PLUGIN_DRIVER: &str = r#"
+import { pathToFileURL } from "node:url";
+const plugin = (await import(pathToFileURL(process.argv[2]).href)).default;
+let route, sessions = {}, dispose, wrote = [];
+const handlers = {};
+const session = (id) => sessions[id] ?? [];
+const get = (id) => sessions[id] && { id, parentID: sessions[id][0] ?? undefined };
+if (process.env.VERSION === "1") {
+  await plugin.tui({
+    route: { get current() { return route ? { name: "session", params: { sessionID: route } } : { name: "home" }; } },
+    // Its state lists no session of a subagent: `event` tells them.
+    state: { session: {
+      get: (id) => (session(id)[0] ? undefined : get(id)),
+      status: (id) => session(id)[1] && { type: session(id)[1] },
+      permission: (id) => Array(session(id)[2] ?? 0).fill({}),
+      question: (id) => Array(session(id)[3] ?? 0).fill({}),
+    } },
+    event: { on: (type, handler) => { handlers[type] = handler; return () => { delete handlers[type]; }; } },
+    renderer: { writeOut: (text) => { wrote.push(text); } },
+    lifecycle: { onDispose: (stop) => { dispose = stop; } },
+  });
+} else {
+  dispose = plugin.setup({
+    data: { session: { get, status: (id) => (session(id)[1] === "busy" ? "running" : "idle") } },
+    ui: { router: { current: () => (route ? { type: "session", sessionID: route } : { type: "home" }) } },
+  });
+}
+for (const [shown, known] of JSON.parse(process.env.SCREENS)) {
+  [route, sessions] = [shown, known];
+  for (const id of Object.keys(known)) handlers["session.updated"]?.({ properties: { info: get(id) } });
+  await new Promise((resolve) => setTimeout(resolve, 450));
+}
+dispose?.();
+console.log(JSON.stringify([plugin.id, ...wrote, Object.keys(handlers).length]));
 "#;
 
 /// The fake `zookeepr`: a copy of the runtime under that name, run in a directory where `agent.js` (its first
@@ -48,10 +88,13 @@ struct Rig {
 
 impl Rig {
     fn new(runtime: PathBuf) -> Rig {
-        let root = std::env::temp_dir().join(format!("zk-ext-{}", std::process::id()));
+        static RIGS: AtomicU32 = AtomicU32::new(0);
+        let rig = RIGS.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("zk-ext-{}-{rig}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::write(root.join("driver.mjs"), DRIVER).unwrap();
+        fs::write(root.join("plugin.mjs"), PLUGIN_DRIVER).unwrap();
         fs::write(root.join("agent.js"), RECORD).unwrap();
         let exe = root
             .join("bin")
@@ -68,20 +111,26 @@ impl Rig {
     /// Runs `harness`'s copy with the terminal's variables and `extra`: the events it subscribed to and the argument
     /// lists `zookeepr` got, sorted (the runs overlap).
     fn run(&self, harness: Harness, extra: &[(&str, &str)], calls: &Value) -> (Value, Vec<Value>) {
+        let calls = calls.to_string();
+        let env = [&[("CALLS", calls.as_str())], extra].concat();
+        self.drive("driver.mjs", harness, &env)
+    }
+
+    /// What `driver` printed for `harness`'s copy, and the reports.
+    fn drive(&self, driver: &str, harness: Harness, env: &[(&str, &str)]) -> (Value, Vec<Value>) {
         let asset = self.root.join(format!("{}.mjs", harness.key()));
         fs::write(&asset, text(harness)).unwrap();
         let log = self.root.join("log");
         let _ = fs::remove_file(&log);
         let out = Command::new(&self.runtime)
             .current_dir(&self.root)
-            .args([Path::new("driver.mjs"), &asset])
+            .args([Path::new(driver), &asset])
             .env_remove("OMPCODE")
             .env("ZOOKEEPR_TERMINAL_ID", "t_1")
             .env("ZOOKEEPR_SOCKET", "sock")
             .env("ZOOKEEPR_BIN_DIR", self.root.join("bin"))
             .env("OUT", &log)
-            .env("CALLS", calls.to_string())
-            .envs(extra.iter().copied())
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -160,4 +209,64 @@ fn the_extension_reports_the_session_the_user_runs() {
     let none = (json!([]), Vec::new());
     assert_eq!(rig.run(Harness::Omp, &[("OMPCODE", "1")], &json!([])), none);
     assert_eq!(rig.run(Harness::Pi, &[("ZOOKEEPR_TERMINAL_ID", "")], &json!([])), none);
+}
+
+#[test]
+fn the_plugin_reports_the_session_on_the_screen_and_the_status_version_1_does_not() {
+    let Some(runtime) = runtime() else {
+        return skip_without("node", "neither node nor bun is installed");
+    };
+    let rig = Rig::new(runtime);
+    let run = |version: &str, terminal: &str| {
+        let screens = json!([
+            [null, {"other": [null, "busy", 1]}],
+            ["root", {"root": [null, "busy"], "other": [null, "busy", 1]}],
+            // Its subagent asks; the user looks at the subagent's session.
+            ["root", {"root": [null, "busy"], "child": ["root", "busy", 1]}],
+            ["child", {"root": [null, "busy"], "child": ["root", "busy", 0, 1]}],
+            // A request that outlived its turn.
+            ["root", {"root": [null, "idle", 1], "child": ["root", "idle"]}],
+            ["root", {"root": [null, "retry"]}],
+            // The first one goes on while another is on the screen, or none.
+            ["second", {"second": [null, null], "root": [null, "busy"]}],
+            [null, {"second": [null, null], "root": [null, "idle"]}],
+        ])
+        .to_string();
+        let env = [
+            ("VERSION", version),
+            ("SCREENS", &screens),
+            ("ZOOKEEPR_TERMINAL_ID", terminal),
+        ];
+        rig.drive("plugin.mjs", Harness::OpenCode, &env)
+    };
+    let told = |id: &str| json!(["report-session", "opencode", "--id", id]);
+    let status = |status: &str| format!("\u{1b}]7501;state={status}\u{1b}\\");
+    let id = "zookeepr.session";
+
+    let (wrote, reports) = run("1", "t_1");
+    let states = [
+        "idle:app=opencode",
+        "working:app=opencode",
+        "blocked:kind=permission:app=opencode",
+        "blocked:kind=question:app=opencode",
+        "idle:app=opencode",
+        "working:app=opencode",
+        "idle:app=opencode",
+        "clear",
+    ];
+    let mut want = vec![json!(id)];
+    want.extend(states.map(|state| json!(status(state))));
+    want.push(json!(0));
+    assert_eq!(wrote, Value::Array(want));
+    assert_eq!(reports, [told("root"), told("root"), told("second")]);
+
+    // Version 2 writes its status itself, and a retry is no turn of its own there.
+    let (wrote, reports) = run("2", "t_1");
+    assert_eq!(wrote, json!([id, 0]));
+    assert_eq!(reports, [told("root"), told("second")]);
+
+    for version in ["1", "2"] {
+        let (wrote, reports) = run(version, "");
+        assert_eq!((wrote, reports), (json!([id, 0]), vec![]), "outside of zookeepr");
+    }
 }

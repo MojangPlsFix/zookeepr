@@ -11,6 +11,8 @@
     reason = "span lists (mono, muted, matched) often hold one range"
 )]
 
+use std::collections::BTreeMap;
+
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Window, div,
@@ -25,7 +27,7 @@ use zookeepr_app::{
     },
     vm::{
         jump,
-        keymap::{Focus, Keymap, Route, dispatch},
+        keymap::{DEFAULT_KEYS, Focus, Keymap, Route, dispatch},
         new_worktree::{Branch, Checkout, Command, Source},
         palette::{Mode, Outcome, Palette, Step},
         status::TreeStatus,
@@ -35,7 +37,7 @@ use zookeepr_app::{
 use zookeepr_proto::model::{EnvId, EnvPath, Project, ProjectKind, ProjectView, Worktree};
 
 use crate::harness::{
-    Backend, Spec, case,
+    Backend, Scenario, Spec, case,
     render::{Driver, new_context},
     scenario::Fixture,
 };
@@ -476,7 +478,7 @@ fn ac_tabs_21_new_tab_chooser_rows() {
                 .into_iter()
                 .map(|harness| ChooserEntry {
                     harness,
-                    on_path: harness != Harness::Pi,
+                    on_path: !matches!(harness, Harness::Pi | Harness::OpenCode),
                 })
                 .collect();
             let mut palette = Palette::open(Mode::NewTab, jump::harness_items(&entries, &Keymap::defaults()));
@@ -485,7 +487,7 @@ fn ac_tabs_21_new_tab_chooser_rows() {
             assert_eq!(
                 t.rows(),
                 ["harness:shell", "harness:claude", "harness:codex", "harness:omp"],
-                "Pi is not on PATH: no row"
+                "Pi and OpenCode are not on PATH: no row"
             );
             let shot = t.driver.capture();
             assert!(shot.ids_matching("palette.group:").is_empty(), "AC-PAL-08");
@@ -507,6 +509,55 @@ fn ac_tabs_21_new_tab_chooser_rows() {
             }
             t.driver.keys("down enter");
             assert_eq!(t.outcomes(), [Outcome::Run("harness:codex".into())]);
+        },
+    );
+}
+
+/// AC-TABS-31: OpenCode is the last row, with a mark of its own and no shortcut until the user gives it one.
+#[test]
+fn ac_tabs_31_opencode_in_the_chooser() {
+    case(
+        "ac_tabs_31_opencode_in_the_chooser",
+        Some("AC-TABS-31"),
+        "s-new-tab-chooser",
+        "layout, interact",
+        || {
+            let entries: Vec<ChooserEntry> = Harness::ALL
+                .into_iter()
+                .map(|harness| ChooserEntry { harness, on_path: true })
+                .collect();
+            let keymap = Keymap::defaults();
+            let mut palette = Palette::open(Mode::NewTab, jump::harness_items(&entries, &keymap));
+            palette.select(&jump::harness_key(Harness::OpenCode));
+            let mut t = open(palette, false, no_paths);
+            assert_eq!(t.rows().last().map(String::as_str), Some("harness:opencode"));
+            let shot = t.driver.capture();
+            assert!(shot.has_id("palette.row.chord:harness:pi") && !shot.has_id("palette.row.chord:harness:opencode"));
+            t.driver.keys("enter");
+            assert_eq!(t.outcomes(), [Outcome::Run("harness:opencode".into())]);
+
+            let keys = BTreeMap::from([("tab.new_opencode".to_owned(), "Ctrl+Shift+6".to_owned())]);
+            let (bound, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let mut t = open(
+                Palette::open(Mode::NewTab, jump::harness_items(&entries, &bound)),
+                false,
+                no_paths,
+            );
+            assert!(t.driver.capture().has_id("palette.row.chord:harness:opencode"));
+        },
+    );
+}
+
+#[test]
+fn ac_tabs_32_golden_s_opencode() {
+    case(
+        "ac_tabs_32_golden_s_opencode",
+        Some("AC-TABS-32"),
+        "s-opencode",
+        "golden",
+        || {
+            Scenario::new("s-opencode").render().golden();
         },
     );
 }

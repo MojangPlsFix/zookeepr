@@ -159,7 +159,7 @@ fn a_section_says_what_limits_it() {
     assert_eq!(section(&page, "native").note, Some(OLDER_CORE));
     assert_eq!(
         rows(&page, "native")[1].icons(),
-        [Harness::Codex, Harness::Omp, Harness::Pi]
+        [Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode]
     );
     assert!(!page.offers_all(), "it takes no Set up all");
     assert!(page.activate(&action("native", "agents")).is_some());

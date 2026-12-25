@@ -663,7 +663,7 @@ mod tests {
             match (style.glyph, s.get("glyph"), s.get("text")) {
                 (StatusGlyph::Icon(icon), Some(cp), None) => {
                     let cp = u32::from_str_radix(cp.as_str().expect("glyph"), 16).expect("hex");
-                    assert_eq!(u32::from(icon.source()), cp, "{name} glyph");
+                    assert_eq!(icon.source().map(u32::from), Some(cp), "{name} glyph");
                 }
                 (StatusGlyph::Text(ours), None, Some(text)) => assert_eq!(Some(ours), text.as_str(), "{name} text"),
                 other => panic!("{name}: glyph/text {other:?}"),
@@ -674,7 +674,7 @@ mod tests {
             assert!(contrast >= min_contrast, "{name}: {contrast:.2}:1 < {min_contrast}");
         }
         assert_eq!(IDLE.glyph, StatusGlyph::Icon(Icon::Circle), "D27 thin circle");
-        assert_eq!(Icon::Circle.source(), '\u{EBB5}', "D27 thin circle");
+        assert_eq!(Icon::Circle.source(), Some('\u{EBB5}'), "D27 thin circle");
         let blocked = table(status, "blocked");
         assert_eq!(float(blocked, "size"), BLOCKED_TEXT_SIZE);
         assert_eq!(float(blocked, "weight"), f32::from(BLOCKED_TEXT_WEIGHT));

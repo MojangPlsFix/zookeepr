@@ -6,18 +6,22 @@ use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
 
-use super::{Hook, Options, Published, Setup, Spec, Start, Unrecorded, Updates, Version, words};
+use super::{
+    Hook, Options, Published, SessionId, Setup, Spec, Start, Unrecorded, Updates, Version, operand_prompt, words,
+};
 use crate::agent::hooks::Roots;
 
 pub(super) const SPEC: Spec = Spec {
     key: "codex",
     name: "Codex",
     app_ids: &["codex"],
-    min_version: Version(0, 163, 0),
+    min_versions: &[Version(0, 163, 0)],
+    reports_done: true,
     launch,
+    prompt: operand_prompt,
     resume: |id| words(&["resume", id]),
     resumes_by_path: false,
-    owns_session_id: false,
+    session_id: SessionId::ResumeCommand,
     uuid_sessions: true,
     unrecorded: Unrecorded::Latest,
     transcript: None,

@@ -494,6 +494,7 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "tab.new_codex" = "Ctrl+Shift+3"
 "tab.new_omp" = "Ctrl+Shift+4"
 "tab.new_pi" = "Ctrl+Shift+5"
+"tab.new_opencode" = "none"          # agent 2026-12-25: no chord, Ctrl+Shift+6 is Ctrl+^ (Vim's other file) to every program
 "tab.close" = "Ctrl+Shift+W"
 "tab.next" = "Ctrl+Tab"              # D29 positional, left to right within the worktree (scope review: no MRU, no PageUp/PageDown)
 "tab.prev" = "Ctrl+Shift+Tab"
@@ -655,6 +656,7 @@ claude = "ec82"          # cod-claude; PLAN §Fonts
 codex = "ec81"           # cod-openai; PLAN §Fonts
 pi = "f03ff"             # c3:206
 omp = "f0400"            # c3:206
+opencode = false         # agent 2026-12-25: OpenCode's mark, in no font; the asset is its own source
 shell = "ea85"           # codicon terminal; c3:206
 copilot = "ec1e"         # c3:206
 env_windows = "e70f"     # c3:299; f3:159
@@ -872,8 +874,8 @@ group_remote = "Remote branches"               # R14; f3:285
 group_actions = "Actions"                      # f3:267
 group_worktrees = "Worktrees"                  # f3:275
 open_worktree_end = "Open worktree"            # f3:284, f3:301
-harness_names = ["Shell", "Claude Code", "Codex", "omp", "Pi"]   # new-tab chooser order, approved by the user 2026-12-14 (PLAN §Tab strip); only programs on PATH are listed. f3:291-295's order belonged to the superseded f3-new-worktree-agent step
-quick_launch_actions = ["New shell tab", "New Claude Code tab", "New Codex tab", "New omp tab", "New Pi tab"]  # PROPOSED (Orca's "New <agent> tab"): palette titles of tab.new_shell … tab.new_pi (AC-TABS-25)
+harness_names = ["Shell", "Claude Code", "Codex", "omp", "Pi", "OpenCode"]   # new-tab chooser order, approved by the user 2026-12-14 (PLAN §Tab strip), OpenCode added at its end (user 2026-12-25; the place: agent); only programs on PATH are listed. f3:291-295's order belonged to the superseded f3-new-worktree-agent step
+quick_launch_actions = ["New shell tab", "New Claude Code tab", "New Codex tab", "New omp tab", "New Pi tab", "New OpenCode tab"]  # PROPOSED (Orca's "New <agent> tab"): palette titles of tab.new_shell … tab.new_opencode (AC-TABS-25)
 tray_open = "Open zookeepr"                    # D12; f3:338
 tray_answer = "1 agent waits for your answer"  # agent 2026-12-23: sessions that wait for the answer to update_first_title; the first row
 tray_answer_count = "{n} agents wait for your answer"
@@ -991,6 +993,6 @@ forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 1
   "example.com", "alex", "Working indicator frames", "setup",
 ]
 forbidden_characters = ["!"]                   # R17 "No exclamation marks" (status glyph "!" is a glyph, not copy)
-proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp",
+proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp", "OpenCode",
                 "Sonnet", "Symbols Nerd Font", "Nerd Font", "PNG", "SVG", "ConPTY", "Start", "Explorer", "Enter",
                 "UI"]  # sentence-case check allow-list; "UI" (acronym) for copy.palette_ui_zoom_row, user zoom decision 2026-12-14

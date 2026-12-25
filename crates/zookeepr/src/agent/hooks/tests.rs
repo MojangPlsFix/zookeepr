@@ -20,6 +20,7 @@ fn an_isolated_instance_only_touches_its_own_provider_roots() {
             codex_canonical: true,
             omp: Some("/zk/providers/omp/agent/extensions".into()),
             pi: "/zk/providers/pi/agent/extensions".into(),
+            opencode: "/zk/providers/opencode".into(),
         }
     );
 }
@@ -34,6 +35,7 @@ fn the_real_roots_follow_the_login_environment_else_the_defaults() {
             codex_canonical: false,
             omp: Some("/home/u/.omp/agent/extensions".into()),
             pi: "/home/u/.pi/agent/extensions".into(),
+            opencode: "/home/u/.config/opencode".into(),
         }
     );
     let vars = |name: &str| match name {
@@ -53,6 +55,14 @@ fn the_real_roots_follow_the_login_environment_else_the_defaults() {
         custom.omp.as_deref(),
         Some(Path::new("/home/u/.omp-dev/agent/extensions"))
     );
+    let opencode = |name: &str, value: &str| {
+        roots(None, Path::new("/home/u"), &|var| {
+            (var == name).then(|| value.to_owned()).or_else(|| vars(var))
+        })
+        .opencode
+    };
+    assert_eq!(opencode("XDG_CONFIG_HOME", "/x"), Path::new("/x/opencode"));
+    assert_eq!(opencode("OPENCODE_CONFIG_DIR", "~/oc"), Path::new("/home/u/oc"));
     // One agent dir for both: omp gets none, as the dir cannot tell the two apart.
     let shared = |name: &str| (name == "PI_CODING_AGENT_DIR").then(|| "~".to_owned());
     let shared = roots(None, Path::new("/home/u"), &shared);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zookeepr · Agents run wild. You hold the keys.</title>
-<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp and Pi in terminals grouped by project and Git worktree. See reported agent status and resume eligible sessions after a reboot. Windows with WSL and Linux.">
+<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp, Pi and OpenCode in terminals grouped by project and Git worktree. See reported agent status and resume eligible sessions after a reboot. Windows with WSL and Linux.">
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="zookeepr">
 <meta property="og:description" content="Agents run wild. You hold the keys. A terminal multiplexer for coding agents. Windows with WSL, and Linux.">
@@ -37,13 +37,14 @@
         <p class="eyebrow"><span class="dot" aria-hidden="true"></span>v0.1 alpha · Windows + WSL · Linux</p>
         <h1 id="title">See which agent needs you.</h1>
         <p class="tagline">Agents run wild. You hold the keys.</p>
-        <p class="lede">Run <strong>Claude Code, Codex, omp and Pi</strong> in real terminals, grouped by project and Git worktree. See the status agents report and pick up eligible sessions after a reboot.</p>
+        <p class="lede">Run <strong>Claude Code, Codex, omp, Pi and OpenCode</strong> in real terminals, grouped by project and Git worktree. See the status agents report and pick up eligible sessions after a reboot.</p>
       </div>
       <ul class="hero-side" aria-label="Works with">
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-claude"/></svg>Claude Code<kbd>Ctrl+Shift+2</kbd></li>
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-codex"/></svg>Codex<kbd>Ctrl+Shift+3</kbd></li>
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-omp"/></svg>omp<kbd>Ctrl+Shift+4</kbd></li>
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-pi"/></svg>Pi<kbd>Ctrl+Shift+5</kbd></li>
+        <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-opencode"/></svg>OpenCode</li>
       </ul>
     </div>
     <div class="install" id="install">
@@ -314,12 +315,13 @@
 
 <section id="works-with" aria-labelledby="works-title">
   <div class="wrap">
-    <div class="reveal"><p class="label">Works with</p><h2 id="works-title">Four supported coding agents.</h2><p>Install and sign in to the agents you use. The table shows default shortcuts and typical resume commands for dedicated tabs.</p></div>
+    <div class="reveal"><p class="label">Works with</p><h2 id="works-title">Five supported coding agents.</h2><p>Install and sign in to the agents you use. The table shows default shortcuts and typical resume commands for dedicated tabs.</p></div>
     <div class="harnesses reveal">
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-claude"/></svg><h3>Claude Code</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+2</kbd></dd><dt>Resumes with</dt><dd><code>claude --resume &lt;id&gt;</code></dd></dl></div>
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-codex"/></svg><h3>Codex</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+3</kbd></dd><dt>Resumes with</dt><dd><code>codex resume &lt;id&gt;</code></dd></dl></div>
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-omp"/></svg><h3>omp</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+4</kbd></dd><dt>Resumes with</dt><dd><code>omp --session-id &lt;id&gt;</code></dd></dl></div>
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-pi"/></svg><h3>Pi</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+5</kbd></dd><dt>Resumes with</dt><dd><code>pi --session-id &lt;id&gt;</code></dd></dl></div>
+      <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-opencode"/></svg><h3>OpenCode</h3><dl><dt>New tab</dt><dd>the + menu</dd><dt>Resumes with</dt><dd><code>opencode --session &lt;id&gt;</code></dd></dl></div>
     </div>
     <p class="osc reveal">Status uses <a href="https://www.superlogical.com/rex/docs/build/program-status">OSC 7501</a>, the open Program Status Protocol <a href="https://mitchellh.com/writing/program-status-osc7501">written by Mitchell Hashimoto</a>. zookeepr shows valid root status reports. Other programs still run in terminals. The local CLI provides <code>zookeepr agent spawn</code>, <code>send</code> and <code>wait</code> for managed sessions.</p>
   </div>
