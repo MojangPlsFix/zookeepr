@@ -73,27 +73,32 @@ const VALUES: [u8; 256] = {
 };
 const NONE: u8 = 0xff;
 
+/// Two parts of a byte that share no bit.
+fn joined(high: u8, low: u8) -> u8 {
+    high | low
+}
+
 /// Appends what `text` stands for to `out`, as programs write it: padding may be missing, and the bits under it may be
 /// anything. False, with some of it appended, for what is no base64.
 pub fn decode_onto(text: &[u8], out: &mut Vec<u8>) -> bool {
     let pad = text.iter().rev().take(2).take_while(|&&c| c == b'=').count();
     let (groups, rest) = text[..text.len() - pad].as_chunks::<4>();
-    out.reserve(groups.len() * 3 + 2);
+    out.reserve(text.len());
     let mut seen = 0;
     for group in groups {
         let [a, b, c, d] = group.map(|c| VALUES[usize::from(c)]);
         seen |= a | b | c | d;
-        out.extend_from_slice(&[a << 2 | b >> 4, b << 4 | c >> 2, c << 6 | d]);
+        out.extend_from_slice(&[joined(a << 2, b >> 4), joined(b << 4, c >> 2), joined(c << 6, d)]);
     }
     match rest.iter().map(|&c| VALUES[usize::from(c)]).collect::<Vec<_>>()[..] {
         [] => {}
         [a, b] => {
             seen |= a | b;
-            out.push(a << 2 | b >> 4);
+            out.push(joined(a << 2, b >> 4));
         }
         [a, b, c] => {
             seen |= a | b | c;
-            out.extend_from_slice(&[a << 2 | b >> 4, b << 4 | c >> 2]);
+            out.extend_from_slice(&[joined(a << 2, b >> 4), joined(b << 4, c >> 2)]);
         }
         _ => return false,
     }
@@ -119,6 +124,11 @@ mod tests {
             assert_eq!(loose(coded.trim_end_matches('=')).as_ref(), Some(&want), "{len} bare");
         }
         assert_eq!(loose("Zh==").as_deref(), Some(&b"-f"[..]), "bits under the padding");
+        assert_eq!(loose("TWE").as_deref(), Some(&b"-Ma"[..]));
+        // Two that are none do not make up for each other.
+        for bad in ["!!AA", "A!!A", "AA!!", "!!", "!!A", "A!!", "!AA", "A!A", "AA!"] {
+            assert_eq!(loose(bad), None, "{bad:?}");
+        }
         for bad in [
             "Z", "Zm9vZ", "Zm 9", "Zm9!", "!m9v", "Zm=v", "Z===", "Z!==", "Zm!=", "\u{e9}Zm",
         ] {

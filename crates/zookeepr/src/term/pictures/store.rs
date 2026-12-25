@@ -37,10 +37,12 @@ fn cost(picture: &Picture) -> usize {
 
 impl Store {
     /// Keeps `picture` for `terminal`.
-    pub fn put(&mut self, terminal: u64, key: PictureKey, picture: Picture) {
+    pub fn put(&mut self, terminal: u64, key: PictureKey, mut picture: Picture) {
         if self.touch(terminal, key) {
             return;
         }
+        // One that came in parts has room for more, up to as much again.
+        picture.data.shrink_to_fit();
         let cost = cost(&picture);
         while self
             .bytes

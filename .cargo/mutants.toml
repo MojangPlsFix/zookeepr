@@ -150,5 +150,6 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   'replace Inbox::(is_empty|push_here) ',  # compiled only with `ui-test`, as above
   'conn/mod\.rs:.*replace << with >>$',     # equivalent mutant: a THREAD_STACK below the platform minimum is rounded up to it
   "replace distro_running ",              # wsl.rs IO shell over SystemHost (Windows only); constant None elsewhere, logic lives in distro_running_on
+  'base64\.rs:.*replace \| with \^ in joined',  # equivalent mutant: the two parts share no bit
   "replace <impl UsageProvider for Offline>::credential_files ",  # equivalent mutant: an offline provider watches no file, so `vec![]` is its body
 ]

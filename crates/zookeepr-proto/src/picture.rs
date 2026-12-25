@@ -39,7 +39,7 @@ impl PictureKey {
         }
         let mut key = [0; 16];
         for (byte, [high, low]) in key.iter_mut().zip(pairs) {
-            *byte = digit(*high)? << 4 | digit(*low)?;
+            *byte = digit(*high)? * 16 + digit(*low)?;
         }
         Some(PictureKey(key))
     }
@@ -279,6 +279,13 @@ pub fn is_stamp(command: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    /// The limits the decision names ("Pictures in the terminals").
+    #[test]
+    fn the_limits_are_the_ones_decided() {
+        assert_eq!((PICTURE_MAX_BYTES, PICTURE_PART_MAX), (33_554_432, 65_536));
+        assert!(fits(10_000, 4_000) && !fits(10_000, 4_001) && !fits(10_001, 1) && !fits(0, 1));
+    }
+
     const KEY: PictureKey = PictureKey([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0xff]);
 
     fn stamp(rows: u32) -> Stamp {
@@ -305,6 +312,11 @@ mod tests {
                 "whole pixels a row: {rows}"
             );
             let command = store(7, &pixels);
+            let size = format!("s=1,v={},", pixels.len() / 3);
+            assert!(
+                command.windows(size.len()).any(|part| part == size.as_bytes()),
+                "{size}"
+            );
             assert!(is_stamp(&command[3..command.len() - 2]), "{rows} rows");
         }
     }
