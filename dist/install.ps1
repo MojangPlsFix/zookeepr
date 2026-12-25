@@ -12,7 +12,7 @@
 
     The one-line install (nothing it fetches carries a Mark of the Web):
       irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
-      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.5
+      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.6
 
     The release comes from, first match wins:
       -Archive FILE    a zookeepr-<ver>-windows-x86_64.zip, checked against SHA256SUMS (-Checksums, default: beside it)

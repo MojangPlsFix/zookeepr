@@ -7,6 +7,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0-alpha.6] - 2026-12-25
+
+### In short
+
+- Linux servers over SSH: click + on the left and type user@server. Your terminals and agents there keep running when you disconnect.
+- Right-click Windows, a WSL distro or a server on the left to give it a name, an icon and a colour.
+- Add your own programs to the + menu, for example lazygit.
+- zookeepr looks for updates every hour, without a Windows notification. "Check now" is in the settings.
+- Agents can add and manage servers with `zookeepr env`. Passwords and fingerprints always stay with you.
+
+### New
+
+- Linux servers over SSH: click + on the left, type user@server, and use it like a WSL distro. Remove it again just as easily.
+- Agents can rename and move tabs, move projects and worktrees, and look for a new zookeepr with `zookeepr update check`.
+- Give Windows, a WSL distro or a server its own name, icon and colour: right-click it in the left bar. Distros and servers can be hidden there.
+- Agents can list, add, connect, move and remove your servers with `zookeepr env`. Passwords and fingerprints stay with you.
+- Drag the environments on the left into the order you like, or move them with Alt+Up and Alt+Down.
+- Your own programs in the new-tab menu and the palette: add them as [[programs]] with a name and a command in config.toml.
+- Agents can start your own programs by name with `zookeepr terminal new --program`.
+- When a server is away, zookeepr says why, keeps trying, and shows its projects meanwhile. Nothing you type is sent late.
+- Pictures and files pasted or dropped into a terminal on a server are sent there, and their path is typed.
+- The settings page ends with zookeepr's version, build and system; a click copies them for a bug report.
+- When you connect to a server, zookeepr shows its password question and its fingerprint in the window.
+- Use a server from two computers: a terminal moves to where you open it, and what you stop on one is not started by the other.
+- zookeepr looks for a new version every hour, and at once with Check now on the settings page or Check for updates in the palette.
+
+### Changed
+
+- On Linux, terminals started from an SSH session keep running after you log out.
+- A new version no longer raises a system notification; the rail, the settings page and the tray menu show it.
+
+### Fixed
+
+- A big picture as the icon of a project or an environment is clear at its small size.
+- A click on a tab still counts when the pointer moves a little before you release it.
+- Terminals whose core crashed are found again when you come back through another kind of login.
+- After you click the gear or a usage icon and close it again, typing goes to the terminal.
+- On Linux, other users of the computer can no longer read zookeepr's state files and logs.
+- Shortcuts such as Ctrl+Shift+T work right after you add the first project with the mouse, without another click.
+- A Windows terminal keeps its lines in place when the window grows, so the next command is no longer drawn over old output.
+
 ## [0.1.0-alpha.5] - 2026-12-24
 
 ### In short
