@@ -66,7 +66,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 290 ms (warm, p50, without a GPU).
 
-**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr env` adds, connects and removes your Linux servers; passwords and fingerprints stay with you. `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
+**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr env` adds, connects and removes your Linux servers and `zookeepr config` changes settings; the window tells you what they changed, and passwords and fingerprints stay with you. Agents run as your user, so this is a rule and no sandbox ([Security](docs/security.md#trust-boundary-your-user-account)). `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
 
 </td></tr>
 </table>
@@ -238,6 +238,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+N` | New worktree |
 | `Ctrl+Shift+O` | Search everything: open tabs, projects and worktrees of all environments |
 | `Ctrl+Shift+F` | Find in the terminal, its history included (Enter and the arrow keys step, Esc closes) |
+| `Ctrl`+click | Open a link in the terminal |
 | `Ctrl+Shift+S` | Filter the projects list |
 | `Ctrl+Shift+E`, `Ctrl+Shift+A` | Focus the projects list, the agents list |
 | `Ctrl+Shift+B` | Show or hide the panel |
@@ -321,6 +322,8 @@ After a reboot, zookeepr starts at login (tray only) and resumes your agents wit
 ## Agents
 
 `zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Set up all agents** in the palette, or `zookeepr skill install` for the skill alone.
+
+**Settings › Agents** shows which agents have a newer version and updates them with their own updaters. One with open sessions is updated once they are idle, and they come back in the same tabs.
 
 Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at is blocked, fails or finishes; clicking one opens its tab. Turn them off with `os_toasts = false` under `[notify]`.
 

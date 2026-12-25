@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scripted stand-in agent for the site and README demo recording (`just site-assets`, ci/site-assets.sh). Installed
+# Scripted stand-in agent for the README's demo recording (`just site-assets`, ci/site-assets.sh). Installed
 # as `claude`, `codex` and `pi` on the PATH of the demo's throwaway HOME; the name it is called by picks the part
 # it plays. It draws a plausible agent screen and reports its status with OSC 7501, the protocol the real harnesses
 # speak, so zookeepr shows it exactly as it shows them. It never runs anything and never touches the network.

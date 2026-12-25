@@ -2626,3 +2626,11 @@ app needs of the core, research/refactor-2026-12.md W3.)
   goes on without moving it can write over it. omp's pictures in the text have no such trouble.
 - **A planned restart of the core hands the pictures over** with the screen. After a crash the next core has the last 1 MiB of a
   terminal's output (AC-CORE-56), with the pictures in it; a larger one is gone, with no trace of its bytes on the screen.
+## The website (user, 2026-12-25)
+
+- **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
+  The page says in words what the app is and links to `docs/perf.md`.
+- **[user]** "maybe let's think how we can simplify the page a bit, currently very much text?": six features of at most two short
+  sentences with a picture each, one line per tool in the comparison, and only the limits one must know before installing. The
+  rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+- **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
