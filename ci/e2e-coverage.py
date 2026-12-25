@@ -10,7 +10,6 @@ Rules (each violation prints `e2e-coverage: <rule>: <message>`):
                a withdrawn one
   assigned     every criterion of docs/acceptance/*.md whose Verify names e2e, integration, windows or wsl appears in
                §7.2 or §7.3
-  counts       the §7.1 counts equal the ones computed from §7.2 and §7.3
   catalogue    §3.1, the per-journey `ACs:` lines of §3.2/§3.3 and the §7.2 rows name the same journeys and ACs
   journey      every journey whose first §3.1 milestone is due has `e2e_<nn>_*` tests declared with `zk_journey!`,
                each with the row's id, platforms out of the row's, one of the row's milestones and a tier the row
@@ -152,10 +151,8 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str], 
 
     in_journeys = traced & {a for j, acs in table72.items() if j.startswith("E2E-") for a in acs}
     in_int = (traced & {a for j, acs in table72.items() if j.startswith("INT-") for a in acs}) - in_journeys
-    want = [len(traced), len(in_journeys), len(in_int), len(traced) - len(in_journeys) - len(in_int)]
-    counts = [int(c[1]) for c in map(cells, section(lines, "### 7.1", "### ")) if len(c) == 2 and c[1].isdigit()]
-    if counts != want:
-        problems.append(f"counts: §7.1 says {counts}, §7.2/§7.3 give {want} (traced, in a journey, INT-only, neither)")
+    totals = (f"{len(traced)} criteria traced: {len(in_journeys)} in a journey, {len(in_int)} in INT-01 to INT-07 only, "
+              f"{len(traced) - len(in_journeys) - len(in_int)} in §7.3")
 
     journeys = summary(section(lines, "### 3.1", "### "))
     listed = catalogue_acs(e2e_text)
@@ -230,10 +227,10 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str], 
         else:
             later = [m for m in row["milestones"] if m not in done]
             pending.append(f"{jid}: {len(missing)} AC(s) of its row wait for M{later[0]}: {', '.join(missing)}")
-    return problems, pending, unproven
+    return problems, pending, unproven, totals
 
 
-def report(problems: list[str], pending: list[str], unproven: list[int], current: int) -> int:
+def report(problems: list[str], pending: list[str], unproven: list[int], totals: str, current: int) -> int:
     for p in pending:
         print(f"e2e-coverage: pending: {p}")
     for p in problems:
@@ -241,6 +238,7 @@ def report(problems: list[str], pending: list[str], unproven: list[int], current
     if problems:
         print(f"e2e-coverage: {len(problems)} problem(s) at M{current}", file=sys.stderr)
         return 1
+    print(f"e2e-coverage: {totals}")
     print(f"e2e-coverage: ok at M{current} ({len(pending)} pending; {unproven[0]} criteria unproven and {unproven[1]} "
           f"partly proven, {test_pointers.ALLOW})")
     return 0
@@ -275,8 +273,7 @@ FIXTURE = {
         "\n### 3.2 Journeys\n\n#### E2E-03 · close\n- **ACs:** AC-CORE-01, AC-TRAY-01.\n"
         "\n#### E2E-04 · crash\n- **ACs:** AC-CORE-02, AC-PTY-01.\n"
         "\n#### E2E-20 · wsl\n- **ACs:** AC-PTY-01.\n"
-        "\n## 7. Traceability\n\n### 7.1 Counts\n\n| | Criteria |\n|---|---|\n| traced | 3 |\n| journey | 3 |\n"
-        "| int | 0 |\n| neither | 0 |\n\n### 7.2 Journey and suite\n\n| Journey / suite | Acceptance criteria |\n"
+        "\n## 7. Traceability\n\n### 7.2 Journey and suite\n\n| Journey / suite | Acceptance criteria |\n"
         "|---|---|\n| E2E-03 | AC-CORE-01, AC-TRAY-01 |\n| E2E-04 | AC-CORE-02, AC-PTY-01 |\n"
         "| E2E-20 | AC-PTY-01 |\n\n### 7.3 Criteria\n\n| Assigned to | Criteria |\n|---|---|\n\n## 8. Decisions\n"
     ),
@@ -308,7 +305,7 @@ def selftest() -> int:
                     text = text.replace(old, new)
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(text, encoding="utf-8")
-            problems, pending, _ = lint(root, current)
+            problems, pending, _, _ = lint(root, current)
         label = expect or "a clean tree"
         if expect is None and problems:
             failures.append(f"a clean tree reported {problems}")
@@ -333,7 +330,6 @@ def selftest() -> int:
     run({e2e: ("| E2E-20 | AC-PTY-01 |", "| E2E-20 | AC-PTY-01, AC-CORE-04 |")}, "known-ids: §7 cites AC-CORE-04")
     run({"docs/acceptance/a.md": ("| AC-CORE-03 | unit only | unit |", "| AC-CORE-03 | unit only | unit; wsl (manual) |")},
         "assigned: AC-CORE-03")
-    run({e2e: ("| traced | 3 |", "| traced | 4 |")}, "counts:")
     run({e2e: ("- **ACs:** AC-CORE-01, AC-TRAY-01.", "- **ACs:** AC-CORE-01.")}, "catalogue: E2E-03's §3 ACs")
     run({e2e: ("| E2E-20 | wsl | APP | WSL | full | M1 |\n", "")}, "catalogue: E2E-20 is in §7.2 only")
     j03 = "crates/zookeepr-testkit/tests/journeys/e2e_03.rs"
@@ -398,9 +394,9 @@ def main(argv: list[str]) -> int:
     current = None
     if "--milestone" in argv:
         current = milestone(argv[argv.index("--milestone") + 1])
-    problems, pending, unproven = lint(ROOT, current)
+    problems, pending, unproven, totals = lint(ROOT, current)
     roadmap = (ROOT / "docs/ROADMAP.md").read_text(encoding="utf-8")
-    return report(problems, pending, unproven, reached(roadmap) if current is None else current)
+    return report(problems, pending, unproven, totals, reached(roadmap) if current is None else current)
 
 
 if __name__ == "__main__":

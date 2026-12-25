@@ -1384,12 +1384,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 ### 7.1 Counts
 
-| | Criteria |
-|---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 607 |
-| … exercised by at least one E2E journey (§7.2) | 248 |
-| … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
-| … in neither, assigned below (§7.3) | 291 |
+`just e2e-coverage` prints how many criteria are traced, and how many of them in a journey, in a named INT suite and in §7.3.
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 

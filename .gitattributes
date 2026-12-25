@@ -8,5 +8,9 @@ licenses/** -text
 vendor/** -text
 third_party/** -text
 THIRD-PARTY-NOTICES -text
-# Parallel agent branches each add CHANGELOG lines at the same spot: keep both sides.
+# Parallel agent branches each add lines at the same spot: keep both sides. In the decisions two versions of one changed
+# row both stay (ci/merge-markers.sh finds that); a module listed twice does not compile.
 CHANGELOG.md merge=union
+docs/DECISIONS.md merge=union
+crates/zookeepr-app/src/vm/mod.rs merge=union
+crates/zookeepr-app/tests/ui/main.rs merge=union
