@@ -60,18 +60,23 @@ impl Hub {
         entry.view.replace(view)
     }
 
-    /// Keeps `push` as what client `id` pushed.
-    pub(crate) fn keep_prefs(&self, id: ClientId, push: Push) {
-        if let Some(entry) = self.lock().clients.get_mut(&id) {
-            entry.prefs.apply(push);
-        }
+    /// Keeps `push` as what client `id` pushed; returns what it had pushed before.
+    pub(crate) fn keep_prefs(&self, id: ClientId, push: Push) -> Prefs {
+        let mut reg = self.lock();
+        let Some(entry) = reg.clients.get_mut(&id) else {
+            return Prefs::default();
+        };
+        let before = entry.prefs.clone();
+        entry.prefs.apply(push);
+        before
     }
 
-    /// What the current app pushed; `None` with no app.
-    pub(crate) fn app_prefs(&self) -> Option<Prefs> {
+    /// What the current app pushed while its window has the focus; `None` when the user is at none.
+    pub(crate) fn focused_prefs(&self) -> Option<Prefs> {
         let reg = self.lock();
-        let id = reg.app()?.id;
-        reg.clients.get(&id).map(|entry| entry.prefs.clone())
+        let app = reg.app()?;
+        app.view.filter(|view| view.visible && view.focused)?;
+        reg.clients.get(&app.id).map(|entry| entry.prefs.clone())
     }
 
     /// The display client `id` pushed.

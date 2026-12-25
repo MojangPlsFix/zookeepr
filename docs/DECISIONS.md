@@ -2540,8 +2540,10 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **Settings and display facts are those of the app the user is at**: the one whose window had the focus last, as for `--focus`.
   Before, the last push won, so a laptop that merely connected again changed the shell, the scrollback, the usage switches and the
   session hooks of whoever sat at the desk. Each app's values are kept with its connection and come into force when he goes there.
-  When that app leaves, the other's come into force; with none the last stay. The price: `zookeepr config set` on a computer
-  he is not at takes effect on a shared server only once he is.
+  While no window has the focus (every app in the tray, or at another environment) what is in force stays, whichever app connects,
+  leaves or comes back first after a restart of the core. The first app ever sets them, and the app whose values they are can
+  change them from there. The price: what is changed on a computer he is not at, or while its app is closed, takes effect on
+  a core only once he looks at that environment there.
 - **A terminal's size in pixels is told with the cells of the app that shows it**, whoever's settings are in force.
 - **Seen by the user is seen**, on whichever screen. So there is one state in the core and none per app: a result to read twice
   would be the same work twice. A mark he sets himself ends when he goes to the tab, on either computer, and not because the other
