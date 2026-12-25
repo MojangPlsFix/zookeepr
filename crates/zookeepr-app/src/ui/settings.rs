@@ -58,6 +58,8 @@ const FIELD_WIDTH: f32 = 72.0;
 const EDIT_WIDTH: f32 = 176.0;
 /// The search field and the categories beside the rows, from the title's left edge to the rows'.
 const SIDE_WIDTH: f32 = 144.0;
+/// Below this width a row's widest control would lose its left end beside the room for `Reset`.
+const TIGHT: f32 = 2.0 * PADDING + EDIT_WIDTH + COLUMN_GAP + RESET_WIDTH;
 /// Below this width a row's controls would go under its names: the categories go above the rows first.
 const BESIDE: f32 = 2.0 * PADDING + SIDE_WIDTH + NAMES_WIDTH + CELLS_WIDTH + RESET_WIDTH + 2.0 * COLUMN_GAP;
 const CLOSE_SIZE: f32 = 24.0;
@@ -104,6 +106,8 @@ pub struct SettingsView {
     shown: Shown,
     /// Whether the categories stand above the rows.
     narrow: bool,
+    /// Not even a row's widest control and its `Reset` fit beside each other: `Reset` goes below.
+    tight: bool,
     search: Entity<TextInput>,
     /// The list of categories is one focus stop.
     categories: FocusHandle,
@@ -142,6 +146,7 @@ impl SettingsView {
         let mut view = Self {
             shown: Shown::new(page, last),
             narrow: false,
+            tight: false,
             search,
             categories: cx.focus_handle().tab_stop(true),
             stops: BTreeMap::new(),
@@ -170,9 +175,9 @@ impl SettingsView {
 
     /// The page gets `width` px: too few, and the categories go above the rows.
     pub fn fit(&mut self, width: f32, cx: &mut Context<Self>) {
-        let narrow = width < BESIDE;
-        if self.narrow != narrow {
-            self.narrow = narrow;
+        let (narrow, tight) = (width < BESIDE, width < TIGHT);
+        if (self.narrow, self.tight) != (narrow, tight) {
+            (self.narrow, self.tight) = (narrow, tight);
             cx.notify();
         }
     }
@@ -497,6 +502,10 @@ impl SettingsView {
             .px(px(COLUMN_GAP))
             .rounded(px(theme::RADIUS_MAX))
             .text_color(ink)
+            // A long one takes a second line.
+            .when(self.tight, |d| {
+                d.h_auto().min_h(px(CELL_HEIGHT)).max_w_full().whitespace_normal()
+            })
             .when(live, |d| {
                 d.hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
             });
@@ -519,7 +528,7 @@ impl SettingsView {
                 .role(Role::Button)
                 .min_w(px(FIELD_WIDTH))
                 .font(tabular_font(400))
-                .child(label)
+                .child(div().min_w_0().child(label))
                 .hairline_frame(
                     if recording {
                         theme::FG_STRONG
@@ -587,14 +596,16 @@ impl SettingsView {
             .children(wrong.map(|why| ui_id(small(why, theme::BLOCKED.color), format!("settings.error:{}", row.id))));
         let cells: Vec<AnyElement> = row.cells.iter().map(|cell| self.cell(cell, window, cx)).collect();
         let reset = row.reset.as_ref().map(|cell| self.cell(cell, window, cx));
+        let tight = self.tight;
         let controls = div()
             .flex_none()
             .max_w_full()
             .flex()
             .gap(px(COLUMN_GAP))
+            .when(tight, |d| d.w_full().flex_col().gap(px(COLUMN_GAP / 2.0)))
             .child(
                 div()
-                    .w(px(CELLS_WIDTH))
+                    .map(|d| if tight { d.w_full() } else { d.w(px(CELLS_WIDTH)) })
                     .min_w_0()
                     .flex()
                     .flex_wrap()
@@ -602,14 +613,16 @@ impl SettingsView {
                     .gap(px(COLUMN_GAP / 2.0))
                     .children(cells),
             )
-            .child(
-                div()
-                    .w(px(RESET_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .children(reset),
-            );
+            .when(!tight || reset.is_some(), |d| {
+                d.child(
+                    div()
+                        .map(|d| if tight { d.w_full() } else { d.w(px(RESET_WIDTH)) })
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .children(reset),
+                )
+            });
         let bare = row.cells.is_empty() && row.reset.is_none();
         ui_id(
             div()

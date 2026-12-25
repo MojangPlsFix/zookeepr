@@ -284,8 +284,7 @@ impl RootView {
         let name = Name::of(tooltip);
         let focused = focus.is_focused(window);
         ui_focus_id(
-            div()
-                .id(id)
+            tabs::keep_focus(div().id(id))
                 .role(Role::Button)
                 .aria_label(name.label)
                 .when_some(name.chord, |d, chord| d.aria_keyshortcuts(chord))
@@ -518,6 +517,13 @@ impl RootView {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
+            // Nor does a press on what has no focus of its own (a banner's button, an empty place) take the keys away.
+            // On the settings page it ends the typing in a field.
+            .on_any_mouse_down(cx.listener(|this, _, window, _| {
+                if this.settings.is_none() {
+                    window.prevent_default();
+                }
+            }))
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .bg(theme::BG)

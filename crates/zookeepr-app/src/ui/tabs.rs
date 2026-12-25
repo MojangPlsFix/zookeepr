@@ -69,11 +69,12 @@ const PADDING_SHRINK: f32 = 1000.0;
 /// puts them after every other chrome stop, so Tab goes tabs → `+` → min → max → close (FIXTURES §7.2.1).
 const AFTER_TABS: isize = 1;
 
-/// A press on a strip stop leaves keyboard focus where it was (GPUI would focus a pressed `track_focus` element):
-/// a click on a tab, `+` or a caption button never takes the terminal's keys, and an overlay it opens returns focus
-/// to the terminal when cancelled (AC-TERM-08).
+/// A press on `el`, or on anything in it, leaves keyboard focus where it was (GPUI would focus a pressed `track_focus`
+/// element): a click on a tab, `+` or a caption button never takes the terminal's keys, and an overlay it opens returns
+/// focus to the terminal when cancelled (AC-TERM-08, AC-KEY-17). What focuses by itself, as a text field does, still can.
 pub(crate) fn keep_focus<E: gpui::InteractiveElement>(el: E) -> E {
-    el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+    // On the way down to what was pressed, before that is focused.
+    el.capture_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
 fn tone_color(tone: Tone) -> Color {

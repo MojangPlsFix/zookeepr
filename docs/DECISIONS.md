@@ -2207,9 +2207,10 @@ view. How is the agent's.)
   closes or shows something without a place of its own for the focus calls it too.
 - So news from a core (a new worktree, another tab) no longer take the keys from an open dialog or palette, and a palette
   opened over the error list returns to it.
-- **A press on a button of the rail takes no keys**, as one in the tab strip: what it opened gives them back to where they
-  were. Before, `+`, Escape and `git status` added a server called `status`. A button reached with the keyboard gets them
-  back.
+- **No press in the rail, the panel, the strip or a banner takes the keys** (`ui::tabs::keep_focus`, put on the rail and
+  the panel as a whole, so that a new button there has it), but for a text field and a row of the tree that folds. What it
+  opened gives them back to where they were. Before, `+`, Escape and `git status` added a server called `status`, and `⋯`,
+  Escape and `cd dist` could disconnect one. A button reached with the keyboard gets them back.
 - **A press that ends where it began is a click**, however far it travelled: GPUI makes a drag of one that moves 2 px, so the
   rail and the strip select what is dropped on its own place. Released beside it, nothing happens.
 

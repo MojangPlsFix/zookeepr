@@ -18,7 +18,7 @@ use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::ui_font,
     icons::icon,
-    tabs::{keep_focus, tooltip},
+    tabs::tooltip,
     test_ids::{ui_focus_id, ui_id},
     theme,
 };
@@ -102,5 +102,5 @@ where
                 open(window, cx);
             }
         });
-    ui_focus_id(keep_focus(row), "panel.search", focused)
+    ui_focus_id(row, "panel.search", focused)
 }

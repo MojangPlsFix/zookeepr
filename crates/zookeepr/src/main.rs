@@ -90,6 +90,11 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
                 exit(zookeepr::update::sys::run(&words))
             }
         }
+        // The same as an app of alpha 5 calls it. Delete after alpha 7.
+        _ if args.get(1..).is_some_and(zookeepr::update::sys::asked_by_alpha_5) => |args| {
+            let words: Vec<String> = args[2..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            exit(zookeepr::update::sys::run_for_alpha_5(&words))
+        },
         // The resumed shell's helper (D41): runs its hand-typed agent's launch file.
         _ if args.len() == 2 && args[1] == zookeepr::agent::relaunch::VERB => {
             |_| exit(zookeepr::agent::relaunch_sys::run())

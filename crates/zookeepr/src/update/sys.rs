@@ -1,6 +1,7 @@
 //! IO shell of the app's update: the requests (the usage client's `ureq` and TLS setup, redirects allowed because
 //! GitHub serves files from another host) and the downloaded files. The rules are in the parent module.
 
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,10 @@ use sha2::{Digest, Sha256};
 use ureq::tls::RootCerts;
 use zookeepr_proto::release::{CheckFailure, Checked, MARK, Source, Version};
 
-use super::{CHECK, FETCH, Limits, SUMS, answer, file_url, files, latest_of, latest_url, list_url, refusal, verify};
+use super::{
+    CHECK, FETCH, Limits, NOUN_OF_ALPHA_5, SUMS, answer, file_url, files, latest_of, latest_url, list_url, refusal,
+    verify,
+};
 use crate::core::info::VERSION;
 use crate::usage::http::user_agent;
 use crate::usage::http_sys::tls;
@@ -60,6 +64,55 @@ pub fn run(args: &[String]) -> i32 {
     };
     match done {
         Ok(()) => 0,
+        Err(why) => {
+            eprintln!("{why}");
+            1
+        }
+    }
+}
+
+/// Whether `args` (without the program) are how an app of alpha 5 looks for a release or downloads one. `update check` is
+/// the user's too since then: it is the app's when the app itself started it. Delete after alpha 7.
+pub fn asked_by_alpha_5(args: &[OsString]) -> bool {
+    let args: Vec<_> = args.iter().map(|arg| arg.to_str()).collect();
+    match args[..] {
+        [Some(noun), Some(FETCH), Some(_), Some(_)] => noun == NOUN_OF_ALPHA_5,
+        [Some(noun), Some(CHECK)] => noun == NOUN_OF_ALPHA_5 && started_by_an_app(),
+        _ => false,
+    }
+}
+
+/// Whether the process that started this one is an app. Where `/proc` does not say it is none: on Windows nothing can take
+/// the place of the program while the app runs.
+fn started_by_an_app() -> bool {
+    let parent = || {
+        let status = fs::read_to_string("/proc/self/status").ok()?;
+        let pid = status.lines().find_map(|line| line.strip_prefix("PPid:"))?;
+        fs::read_link(format!("/proc/{}/exe", pid.trim())).ok()
+    };
+    // An install beside it took its file away.
+    parent().is_some_and(|exe| {
+        let name = exe.file_name().unwrap_or_default().to_string_lossy();
+        name.strip_suffix(" (deleted)").unwrap_or(&name) == "zookeepr-app"
+    })
+}
+
+/// [`run`] as alpha 5 has it: the check prints the bare [`Answer`](zookeepr_proto::release::Answer). Delete after alpha 7.
+pub fn run_for_alpha_5(args: &[String]) -> i32 {
+    if args != [CHECK] {
+        return run(args);
+    }
+    let answer = check(None)
+        .map_err(|unanswered| unanswered.detail)
+        .and_then(|checked| match checked {
+            Checked::Listed(answer) => serde_json::to_string(&answer).map_err(|e| e.to_string()),
+            Checked::Unchanged => Err("the release list was not read".to_owned()),
+        });
+    match answer {
+        Ok(answer) => {
+            println!("{answer}");
+            0
+        }
         Err(why) => {
             eprintln!("{why}");
             1

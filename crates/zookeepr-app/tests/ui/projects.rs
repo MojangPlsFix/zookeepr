@@ -102,8 +102,18 @@ fn ac_state_02_add_project_opens_the_path_prompt_by_click_and_by_enter() {
             assert_eq!(shot.bounds_of("palette").y, metric("palette", "top"));
             assert!(events(&app).is_empty());
 
-            // Escape closes it, sends nothing and returns focus to the action that opened it (AC-KEY-07); Enter
-            // on it opens it again.
+            // Escape closes it, sends nothing and returns focus to where it was: with the keyboard to the action, on which
+            // Enter opens it again (AC-KEY-07).
+            app.driver.keys("escape");
+            app.driver.capture().assert_absent("palette");
+            for _ in 0..20 {
+                if app.driver.capture().focus() == Some("panel.tree.add_project") {
+                    break;
+                }
+                app.driver.keys("tab");
+            }
+            app.driver.keys("enter");
+            assert!(app.driver.capture().has_id("palette"));
             app.driver.keys("escape");
             let shot = app.driver.capture();
             shot.assert_absent("palette");

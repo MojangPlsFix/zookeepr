@@ -293,6 +293,51 @@ fn fits(scenario: &str, sizes: &[(f32, f32)], beside: bool) {
     }
 }
 
+/// AC-CONFIG-13: beside an open panel the page can be as narrow as a tab. Every control of every category is whole in its
+/// row then, and apart from the others.
+#[test]
+fn ac_config_13_every_control_is_whole_in_the_narrowest_page() {
+    case(
+        "ac_config_13_every_control_is_whole_in_the_narrowest_page",
+        Some("AC-CONFIG-13"),
+        "s-rail-settings",
+        "layout",
+        || {
+            for (page, categories) in [
+                (124.0, &["General", "Terminal", "Environments", "Agents"][..]),
+                (124.0, &["Usage", "Log", "Keyboard shortcuts"]),
+                (271.0, &["General", "Terminal"]),
+            ] {
+                let mut d = Scenario::new("s-rail-settings")
+                    .size(45.0 + page, 2000.0)
+                    .backend(Backend::NoGpu)
+                    .open();
+                for title in categories {
+                    show(&mut d, title);
+                    let shot = d.capture();
+                    let row = shot.bounds_of("settings.body").inset(16.0);
+                    let cells: Vec<_> = ["settings.control:", "settings.choice.", "settings.reset:"]
+                        .iter()
+                        .flat_map(|prefix| shot.ids_matching(prefix))
+                        .map(|b| (b.id.clone(), b.bounds))
+                        .collect();
+                    assert!(!cells.is_empty(), "{title}: no control");
+                    for (i, (id, a)) in cells.iter().enumerate() {
+                        assert!(
+                            a.w >= 24.0 && a.x >= row.x - 0.5 && a.right() <= row.right() + 8.5,
+                            "{title} {page}: {id} {a:?} in {row:?}"
+                        );
+                        for (other, b) in &cells[i + 1..] {
+                            let apart = a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y;
+                            assert!(apart, "{title} {page}: {id} {a:?} {other} {b:?}");
+                        }
+                    }
+                }
+            }
+        },
+    );
+}
+
 /// The categories stand beside the rows while a row's controls fit beside its name.
 fn fits_wide_windows(scenario: &str) {
     fits(scenario, &[(1280.0, 800.0), (1017.0, 500.0)], true);
