@@ -1,0 +1,131 @@
+//! A picture the user chose as an icon. GPUI samples a big one with a few of its pixels, so it is scaled down once, when it
+//! is loaded and off the UI thread, to the device pixels it takes; the result is kept like any image of GPUI's.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui::{App, Asset, ImageAssetLoader, ImageCacheError, Img, RenderImage, Resource, Styled as _, Window, img, px};
+use image::imageops::{FilterType, resize};
+use image::{Frame, RgbaImage};
+
+/// The picture at `path`, at most `size` px wide and high and in the middle of that square.
+pub fn picture(path: &str, size: f32) -> Img {
+    let path: Arc<Path> = Path::new(path).into();
+    let source = move |window: &mut Window, cx: &mut App| {
+        let device = (size * window.scale_factor()).round().max(1.0) as u32;
+        window.use_asset::<Picture>(&(path.clone(), device), cx)
+    };
+    img(source).size(px(size)).flex_none()
+}
+
+/// A picture file at a width and height in device pixels.
+enum Picture {}
+
+impl Asset for Picture {
+    type Source = (Arc<Path>, u32);
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load((path, size): Self::Source, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        let whole = ImageAssetLoader::load(Resource::Path(path.clone()), cx);
+        async move {
+            let whole = whole.await.inspect_err(|e| {
+                tracing::warn!(detail = %path.display(), "a picture chosen as an icon cannot be shown: {e}");
+            })?;
+            Ok(small(&whole, size).map_or(whole, |small| Arc::new(RenderImage::new([Frame::new(small)]))))
+        }
+    }
+}
+
+/// `whole` within `size` px; `None` when it is no bigger.
+fn small(whole: &RenderImage, size: u32) -> Option<RgbaImage> {
+    let whole_size = whole.size(0);
+    let (width, height) = (
+        whole_size.width.0.try_into().ok()?,
+        whole_size.height.0.try_into().ok()?,
+    );
+    if width <= size && height <= size {
+        return None;
+    }
+    let pixels = RgbaImage::from_raw(width, height, whole.as_bytes(0)?.to_vec())?;
+    Some(scaled_down(pixels, size))
+}
+
+/// `pixels`, wider or higher than `size` px, scaled to fit in it.
+fn scaled_down(mut pixels: RgbaImage, size: u32) -> RgbaImage {
+    let (width, height) = pixels.dimensions();
+    let longest = width.max(height);
+    // By their alpha, else what stands behind transparent pixels bleeds into the edges.
+    for pixel in pixels.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for channel in &mut pixel.0[..3] {
+            *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+    let side = |of: u32| ((f64::from(of) * f64::from(size) / f64::from(longest)).round() as u32).max(1);
+    let mut small = resize(&pixels, side(width), side(height), FilterType::Lanczos3);
+    for pixel in small.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for channel in &mut pixel.0[..3] {
+            *channel = (u32::from(*channel) * 255 + alpha / 2)
+                .checked_div(alpha)
+                .map_or(0, |channel| channel.min(255) as u8);
+        }
+    }
+    small
+}
+
+#[cfg(test)]
+mod tests {
+    use image::Rgba;
+
+    use super::*;
+
+    #[test]
+    fn a_big_picture_keeps_its_shape_and_all_of_its_pixels_count() {
+        // Stripes one pixel wide: sampled, one colour would be left.
+        let stripes = RgbaImage::from_fn(256, 128, |x, _| {
+            if x % 2 == 0 {
+                Rgba([255, 255, 255, 255])
+            } else {
+                Rgba([0, 0, 0, 255])
+            }
+        });
+        let small = scaled_down(stripes, 16);
+        assert_eq!(small.dimensions(), (16, 8));
+        for pixel in small.pixels() {
+            assert!(pixel[0].abs_diff(128) <= 4 && pixel[3] == 255, "{pixel:?}");
+        }
+        // As thin as it is, something of it stays.
+        let line = scaled_down(RgbaImage::from_pixel(1000, 2, Rgba([9, 9, 9, 255])), 24);
+        assert_eq!(line.dimensions(), (24, 1));
+    }
+
+    fn whole(width: u32, height: u32) -> RenderImage {
+        RenderImage::new([Frame::new(RgbaImage::new(width, height))])
+    }
+
+    #[test]
+    fn one_that_fits_stays_as_it_is() {
+        for (width, height) in [(16, 16), (3, 16), (1, 1)] {
+            assert!(small(&whole(width, height), 16).is_none());
+        }
+        assert_eq!(small(&whole(17, 1), 16).expect("smaller").dimensions(), (16, 1));
+    }
+
+    #[test]
+    fn what_is_transparent_gives_no_colour() {
+        // White on green that nobody sees.
+        let shape = RgbaImage::from_fn(200, 200, |x, _| {
+            if x < 95 {
+                Rgba([255, 255, 255, 255])
+            } else {
+                Rgba([0, 255, 0, 0])
+            }
+        });
+        let small = scaled_down(shape, 20);
+        for pixel in small.pixels().filter(|pixel| pixel[3] > 0) {
+            assert!(pixel[0].abs_diff(pixel[1]) <= 2, "{pixel:?}");
+        }
+        assert!(small.pixels().any(|pixel| (1..255).contains(&pixel[3])), "a soft edge");
+    }
+}

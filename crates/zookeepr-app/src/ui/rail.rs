@@ -10,13 +10,12 @@
 //! what its number line grew. The rail width and the icons stay.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle,
     HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    StyledText, Window, div, img, prelude::FluentBuilder as _, px,
+    StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::theme::Hairlines as _;
@@ -26,6 +25,7 @@ use crate::{
         actions::is_menu_key,
         fonts::{tabular_font, ui_font},
         icons,
+        picture::picture,
         root::UiZoom,
         tabs::keep_focus,
         test_ids::{ui_focus_id, ui_id},
@@ -385,9 +385,7 @@ impl Rail {
                     Some(IconDraw::Image(path)) => {
                         // A file that is gone or no picture leaves the environment its own icon.
                         let own = env_icon_box(env.icon, ink);
-                        img(PathBuf::from(path))
-                            .size(px(ENV_ICON))
-                            .flex_none()
+                        picture(path, ENV_ICON)
                             .with_fallback(own)
                             .when(env.state != EnvState::Connected, |d| d.opacity(DIMMED_IMAGE))
                             .into_any_element()

@@ -698,16 +698,19 @@ impl SettingsView {
                     // The glyph last: the button's hover fill is under it.
                     .child(div().relative().size(px(CLOSE_SIZE)).child(close).child(glyph)),
             )
-            .children(self.page().broken.clone().map(|why| {
-                ui_id(
-                    div()
-                        .line_height(px(LINE_HEIGHT))
-                        .text_color(theme::BLOCKED.color)
-                        .child(format!("{why} Nothing can be changed here meanwhile.")),
-                    "settings.broken",
-                )
-            }))
+            .children(self.broken().filter(|_| !self.narrow))
             .into_any_element()
+    }
+
+    /// The mistake that makes the file unusable: below the title, in a narrow page the first line of the rows, whose
+    /// room it would take.
+    fn broken(&self) -> Option<AnyElement> {
+        let why = self.page().broken.as_ref()?;
+        let line = div()
+            .line_height(px(LINE_HEIGHT))
+            .text_color(theme::BLOCKED.color)
+            .child(format!("{why} Nothing can be changed here meanwhile."));
+        Some(ui_id(line, "settings.broken").into_any_element())
     }
 
     /// Follows the focus: it moves on from a control that is gone, abandoned typing or recording ends, and the row a key
@@ -751,7 +754,8 @@ impl SettingsView {
             None
         };
         if let Some(place) = place {
-            self.scroll.scroll_to_item(place);
+            let above = usize::from(self.narrow && self.page().broken.is_some());
+            self.scroll.scroll_to_item(above + place);
         }
         self.focused = now.or(self.focused.take());
     }
@@ -779,12 +783,13 @@ impl Render for SettingsView {
         let head = self.head(window, cx);
         let side = self.side(window, cx);
         // Every row is a child of the scrolling list, so that it can be scrolled to (`Shown::place`).
-        let mut children: Vec<AnyElement> = Vec::new();
+        let mut children: Vec<AnyElement> = self.broken().filter(|_| self.narrow).into_iter().collect();
+        let above = children.len();
         for (section, rows) in self.shown.sections() {
-            children.push(self.section_head(section, children.is_empty()));
+            children.push(self.section_head(section, children.len() == above));
             children.extend(rows.into_iter().map(|row| self.row(row, window, cx)));
         }
-        if children.is_empty() {
+        if children.len() == above {
             children.push(Self::nothing_found());
         }
         children.push(self.footer(window, cx));

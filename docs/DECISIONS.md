@@ -2335,6 +2335,8 @@ SSH server". What follows is the agent's. Amends D43, whose commands all acted o
   `[environments.native]`, beside `hidden`. A section with nothing left goes. An older app names them in its config banner and
   goes on. An icon is a glyph by name or codepoint, or the full path of a picture on this computer, which is only drawn here
   and never sent.
+- **A picture is scaled down once**, when it is loaded, to the device pixels it takes (Lanczos, by its alpha), for projects and
+  the modal too. GPUI samples a big one with a few of its pixels, and only its outline was left at 16 px.
 - **The colour shows while the environment is connected**; dimmed it says "not connected" as before, and a picture turns pale.
 - **The name replaces the old one wherever the app names the environment.** Only the rail has icons for environments, so the
   icon shows there and in the modal. `WSL · ` and `SSH · ` stay in front, and Settings adds which distro it is. What `wsl.exe`,
