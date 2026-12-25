@@ -13,7 +13,7 @@
 #
 # Built without curl, expat, gettext, Tcl/Tk, Perl, Python and Rust: the suites use local repositories only, and the result
 # needs nothing beyond the base image's libc and zlib at run time.
-ARG BASE=ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+ARG BASE=ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
 FROM ${BASE} AS build
 ARG GIT_VERSION
