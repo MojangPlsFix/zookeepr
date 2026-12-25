@@ -337,8 +337,8 @@ All NOTIF unit tests drive `crates/zookeepr-app/src/vm/attention.rs` (a view-mod
 | `crates/zookeepr-app/tests/ui/app_asks.rs`, `crates/zookeepr/src/cli/env.rs`, `crates/zookeepr/src/ipc/hub/asks.rs`, `crates/zookeepr-app/src/vm/app_asks_tests.rs` (unit) | AC-CLI-47…50, AC-CLI-52, AC-SSH-74 | Alpha 6 |
 | `crates/zookeepr/src/cli/mod.rs` (unit) | AC-CLI-08 | M1.C1 |
 | `crates/zookeepr/tests/cli_contract.rs` | AC-CLI-01…06, 09, 11, 14…19, 37…43 | M1.C1, M1.C2, M3.C1, M4.C1 |
-| `crates/zookeepr/tests/cli_worktree.rs` | AC-CLI-07, 10, 12, 13, 19 (git), 20 | M2.C1 |
-| `crates/zookeepr/tests/cli_terminal.rs` | AC-CLI-21…25 | M3.C2 |
+| `crates/zookeepr/tests/cli_worktree.rs` | AC-CLI-07, 10, 12, 13, 19 (git), 20, 51 | M2.C1 |
+| `crates/zookeepr/tests/cli_terminal.rs` | AC-CLI-21…25, 51 | M3.C2 |
 | `crates/zookeepr/tests/cli_agent.rs` | AC-AGENT-45, AC-RESUME-23, AC-CLI-26…29, 31, 32 | M3.C3, M3.C1, M3.A12 |
 | `crates/zookeepr/tests/cli_skill.rs` | AC-CLI-34, 35, AC-SKILL-17 | M3.C4, M3.A14 |
 | `crates/zookeepr/tests/skill_install.rs` | AC-SKILL-03, 08, 11…16, 20, 21 | M3.A14 |
