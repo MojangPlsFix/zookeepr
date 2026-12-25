@@ -20,8 +20,10 @@ pub const PROTO: u32 = 2;
 pub const PTY_HOLDER: &str = "pty_holder";
 
 /// What an app says in `hello.features` to a core of its own computer (its native environment, a WSL distro): its settings are
-/// in force there. One that says nothing came over SSH or predates the word.
+/// in force there.
 pub const LOCAL_APP: &str = "app.local";
+/// What an app says there to the core of a server. One that says neither is older than both words.
+pub const SSH_APP: &str = "app.over_ssh";
 
 /// The connecting client's role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

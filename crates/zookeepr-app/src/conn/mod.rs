@@ -38,7 +38,7 @@ use std::thread;
 
 use zookeepr_proto::app_ask::ANSWERS;
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Origin, PaintBegin, Payload, SizeMsg, encode_msg, read_frame};
-use zookeepr_proto::handshake::{Handshake, Hello, LOCAL_APP, PROTO, Role};
+use zookeepr_proto::handshake::{Handshake, Hello, LOCAL_APP, PROTO, Role, SSH_APP};
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{DaemonMsg, Request, decode_daemon_msg};
 
@@ -175,8 +175,8 @@ impl Wire {
     pub fn hello_app(&self, env: &str) {
         let app = format!("{:016x}", RUN.hash_one(env));
         let local = matches!(env.parse(), Ok(EnvId::Native | EnvId::Wsl(_)));
-        let features = [ANSWERS].into_iter().chain(local.then_some(LOCAL_APP));
-        self.say_hello(Role::App, Some(app), features.map(str::to_owned).collect());
+        let features = [ANSWERS, if local { LOCAL_APP } else { SSH_APP }];
+        self.say_hello(Role::App, Some(app), features.map(str::to_owned).to_vec());
     }
 
     fn say_hello(&self, client: Role, app: Option<String>, features: Vec<String>) {
@@ -463,7 +463,7 @@ mod tests {
         // Only such a link is asked what a terminal wants of the app.
         assert_eq!(
             features(&|wire| wire.hello_app("ssh:box")),
-            serde_json::json!([ANSWERS])
+            serde_json::json!([ANSWERS, SSH_APP])
         );
         for env in ["native", "wsl:Ubuntu"] {
             assert_eq!(

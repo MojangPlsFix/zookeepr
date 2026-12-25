@@ -16,12 +16,13 @@ use std::thread;
 
 use zookeepr_proto::app_ask::ANSWERS;
 use zookeepr_proto::frame::{Kind, Origin, read_frame};
-use zookeepr_proto::handshake::{Handshake, LOCAL_APP, Role};
+use zookeepr_proto::handshake::{Handshake, Role};
 use zookeepr_proto::msg::ClientMsg;
 
 use super::hub::ClientId;
 use super::platform::{self, Stream};
 use super::server::Shared;
+use crate::core::app::Place;
 use crate::core::dispatch::{Action, Conn, Ctx, Outbound, decode, on_msg};
 use crate::core::queue::Pop;
 
@@ -163,9 +164,7 @@ fn read_frames(
                 if hello.features.iter().any(|f| f == ANSWERS) {
                     shared.hub.answers(id);
                 }
-                if hello.features.iter().any(|f| f == LOCAL_APP) {
-                    shared.hub.local(id);
-                }
+                shared.hub.set_place(id, Place::of(&hello.features));
                 hello.app.clone()
             }
             _ => None,
