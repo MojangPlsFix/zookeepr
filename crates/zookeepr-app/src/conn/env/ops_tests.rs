@@ -335,13 +335,14 @@ fn a_new_cell_size_is_told() {
     let (mut c, rx, link) = live();
     let cell = c.display.cell;
     sent(&rx);
-    c.set_cell(cell);
+    c.set_cell(cell, [9, 9]);
     assert_eq!(sent(&rx).len(), 0);
-    c.set_cell([18, 40]);
+    c.set_cell([18, 40], [90, 30]);
     let req = last_request(&rx);
     assert_eq!((req.m.as_str(), &req.p["cell"]), ("display.set", &json!([18, 40])));
+    assert_eq!(req.p["grid"], json!([90, 30]));
     c.on_item(link, Item::Ended("gone".into()), 4);
-    c.set_cell([9, 20]);
+    c.set_cell([9, 20], [90, 30]);
     assert_eq!(c.display.cell, [9, 20]);
 }
 

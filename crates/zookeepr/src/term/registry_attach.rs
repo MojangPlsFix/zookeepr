@@ -80,11 +80,12 @@ impl Terminals {
     }
 
     /// The cells of connection `conn`'s app are `cell` pixels now: programs in the terminals it owns the size of hear of it.
-    pub fn recell(&self, conn: u64, cell: (u32, u32)) {
+    /// Not in one of another size than `grid`, the app's: its new size is on the way, and one change is told once.
+    pub fn recell(&self, conn: u64, cell: (u32, u32), grid: (u16, u16)) {
         let of = |(key, entry): (&Key, &Arc<Entry>)| (key.conn == conn).then(|| (*key, Arc::clone(entry)));
         let shown: Vec<(Key, Arc<Entry>)> = self.lock().streams.iter().filter_map(of).collect();
         for (key, entry) in shown {
-            entry.session.recell(key, cell);
+            entry.session.recell(key, cell, grid);
         }
     }
 

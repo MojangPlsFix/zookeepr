@@ -138,7 +138,7 @@ pub(super) fn perform(
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => {
             let taken = shared.take_prefs(id, push);
-            shared.terminals.recell(id, shared.cell(id));
+            shared.recell(id);
             reply(queue, prefs_reply(request, taken))
         }
         Action::View { id: request, view } => {

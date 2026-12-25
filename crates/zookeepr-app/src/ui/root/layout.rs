@@ -47,9 +47,13 @@ impl RootView {
         }
         self.measured = of;
         let cell = self.device_cell();
-        let envs = self.session.as_mut().map(|s| &mut s.envs);
-        for conn in envs.into_iter().flatten() {
-            conn.set_cell(cell);
+        let Some(s) = self.session.as_mut() else { return };
+        // The size the terminals will have, so that the cores wait for it instead of telling the programs twice.
+        s.area
+            .set(s.area.get().map(|(width, height, _)| (width, height, scale)));
+        let grid = s.attach_grid(of.0, of.1);
+        for conn in &mut s.envs {
+            conn.set_cell(cell, [grid.0, grid.1]);
         }
     }
 

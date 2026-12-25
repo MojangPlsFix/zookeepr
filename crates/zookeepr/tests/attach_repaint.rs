@@ -429,6 +429,13 @@ fn programs_know_how_large_a_cell_is() {
     eventually("the size", || sizes() == (80, 24, 720, 432));
     app.ok("display.set", display([18, 36]));
     assert_eq!(sizes(), (80, 24, 1440, 864));
+    // The cells of a grid it does not have yet come with that grid.
+    app.ok(
+        "display.set",
+        json!({"cell":[9,18],"fg":"#ffffff","bg":"#000000","cursor":"#ffffff","grid":[100,30]}),
+    );
+    assert_eq!(sizes(), (80, 24, 1440, 864));
+    app.ok("display.set", display([18, 36]));
     app.resize(s, 1, 100, 30);
     eventually("the new size", || sizes() == (100, 30, 1800, 1080));
     let ask = "stty raw; printf '\\033[14t\\033[16t\\033[18t'; head -c 35 >answers; stty cooked -echo\n";

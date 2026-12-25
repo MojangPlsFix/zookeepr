@@ -587,12 +587,10 @@ impl Session {
     }
 
     /// Stream `key`'s cells are `cell` pixels now, which counts when it owns the size.
-    pub fn recell(&self, key: Key, cell: (u32, u32)) {
+    pub fn recell(&self, key: Key, cell: (u32, u32), grid: (u16, u16)) {
         let mut vt = self.shared.vt();
-        if self.shared.streams().owner(key) == Some(true)
-            && let Ok((cols, rows)) = vt.size()
-        {
-            self.fit(&mut vt, Size::new(cols, rows).with_cell(cell));
+        if self.shared.streams().owner(key) == Some(true) && vt.size().is_ok_and(|size| size == grid) {
+            self.fit(&mut vt, Size::new(grid.0, grid.1).with_cell(cell));
         }
     }
 
