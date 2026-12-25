@@ -105,7 +105,9 @@ fn finished(child: Child) -> Output {
 /// Xvfb on a free display (it prints the number on its stdout, `-displayfd 1`); `Err` when it cannot start.
 fn xvfb() -> Result<(Server, String), String> {
     let mut child = Command::new("Xvfb")
-        .args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp"])
+        .args(["-displayfd", "1", "-screen", "0", "1280x800x24"])
+        // On WSLg `/tmp/.X11-unix` is read-only; the abstract socket, which clients try first, needs no file.
+        .args(["-nolisten", "tcp", "-nolisten", "unix"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -118,7 +120,9 @@ fn xvfb() -> Result<(Server, String), String> {
     while stdout.read(&mut byte).expect("Xvfb -displayfd") == 1 && byte[0] != b'\n' {
         number.push(char::from(byte[0]));
     }
-    assert!(!number.is_empty(), "Xvfb exited without a display number");
+    if number.is_empty() {
+        return Err("Xvfb exited without a display number".to_owned());
+    }
     Ok((server, format!(":{number}")))
 }
 

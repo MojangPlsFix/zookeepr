@@ -80,7 +80,7 @@ jobs:
     if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     container:
-      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
       options: --init
     timeout-minutes: 60
     env:
@@ -102,9 +102,9 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           targets: x86_64-unknown-linux-musl
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       # ci.yml's `linux` key: the nightly reuses its warm cache.
       - uses: ./.github/actions/rust-cache
         with:
@@ -154,9 +154,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       - uses: ./.github/actions/rust-cache
         with:
           key: windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
@@ -179,7 +179,7 @@ jobs:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
     container:
-      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
       options: --init
     timeout-minutes: 60
     strategy:
@@ -203,9 +203,9 @@ jobs:
         timeout-minutes: 10
         run: ci/provision-linux.sh --runtime
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-bins-linux
@@ -242,7 +242,7 @@ jobs:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
     container:
-      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
       options: --init
     timeout-minutes: 60
     strategy:
@@ -266,9 +266,9 @@ jobs:
         timeout-minutes: 10
         run: ci/provision-linux.sh --runtime
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-bins-linux
@@ -301,7 +301,7 @@ jobs:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
     container:
-      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
       options: --init
     timeout-minutes: 45
     strategy:
@@ -324,9 +324,9 @@ jobs:
         timeout-minutes: 10
         run: ci/provision-linux.sh --runtime
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-bins-linux
@@ -368,9 +368,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-bins-linux
@@ -437,7 +437,7 @@ jobs:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
     container:
-      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
       options: --init --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined
     timeout-minutes: 60
     env:
@@ -455,9 +455,9 @@ jobs:
         timeout-minutes: 10
         run: ci/provision-linux.sh --runtime
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-bins-linux
@@ -524,7 +524,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-24.04
     container:
-      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
       options: --init
     timeout-minutes: 45
     strategy:
@@ -548,9 +548,9 @@ jobs:
         timeout-minutes: 10
         run: ci/provision-linux.sh --runtime
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-bins-linux
@@ -650,12 +650,12 @@ jobs:
           - set: linux-distro
             caps: unprivileged,zsh,fish
             os: ubuntu-24.04
-            container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+            container: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
             bins: test-bins-linux
           - set: linux-latest
             caps: unprivileged,zsh,fish,pwsh
             os: ubuntu-24.04
-            container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+            container: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
             bins: test-bins-linux
           - set: windows
             caps: ""
@@ -692,9 +692,9 @@ jobs:
           tar -C / -xf shells-latest.tar
           echo /opt/shells/bin >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       # The Windows test binaries load ghostty-vt.dll from third_party/.
       - name: fetch
         if: runner.os == 'Windows'
@@ -741,9 +741,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       # The test binaries load ghostty-vt.dll from third_party/.
       - name: fetch
         run: just fetch
@@ -785,9 +785,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       # The test binaries load ghostty-vt.dll from third_party/.
       - name: fetch
         run: just fetch
@@ -835,9 +835,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
+          tool: just@1.59.0,cargo-nextest@0.9.154
       # The test binaries load ghostty-vt.dll from third_party/.
       - name: fetch
         run: just fetch

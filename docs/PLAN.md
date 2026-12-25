@@ -1276,7 +1276,7 @@ Load: a **missing** or unparsable primary → recover from `.bak` (a populated w
 | ConPTY | `Microsoft.Windows.Console.ConPTY` **1.25.261221001** (D20), sha256 | `justfile fetch` |
 | Fonts | exact upstream files + sha256; Symbols NF ≥ v3.5.1 | `assets/fonts/`, `licenses/` |
 | Key crates | `rustix`, `windows-sys`, `uds_windows =1.2.1`, `ureq 3` + `rustls 0.23` (aws-lc-rs), `serde`, `serde_json`, `toml`, `clap`, `tracing`, `ttf-parser` | `Cargo.lock`, `--locked` |
-| Mutation testing (D18a) | `cargo-mutants` 27.1.0 and `cargo-nextest` 0.9.152 (M0.B10 pins), installed with `cargo install --locked <crate>@=<pin>`; the tiny `mutants` crate (≥ 0.0.3) for `#[mutants::skip]` | `justfile` (`CARGO_MUTANTS_VERSION`, `NEXTEST_VERSION`), `DECISIONS.md`, `Cargo.lock` |
+| Mutation testing (D18a) | `cargo-mutants` 27.1.0 and `cargo-nextest` 0.9.154 (M0.B10 pins), installed with `cargo install --locked <crate>@=<pin>`; the tiny `mutants` crate (≥ 0.0.3) for `#[mutants::skip]` | `justfile` (`CARGO_MUTANTS_VERSION`, `NEXTEST_VERSION`), `DECISIONS.md`, `Cargo.lock` |
 
 Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`, `panic = "unwind"`; `[profile.dev.package."*"] opt-level = 2`; never `target-cpu=native` (D18). Windows `+crt-static`.
 
@@ -1389,7 +1389,7 @@ sudo apt-get install -y build-essential clang lld pkg-config git libxcb1-dev lib
 
 # 4. Cargo tools (needs step 1's toolchain on PATH)
 cargo install --locked cargo-deny cargo-about cargo-xwin
-cargo install --locked cargo-nextest@=0.9.152 cargo-mutants@=27.1.0   # M0.B10 pins, also in the justfile
+cargo install --locked cargo-nextest@=0.9.154 cargo-mutants@=27.1.0   # M0.B10 pins, also in the justfile
 
 # 5. Fetch pinned artifacts, build, run under WSLg
 just fetch && just dev
@@ -1447,7 +1447,7 @@ The table above lists what is tested; `testing/E2E.md` is the plan for the tests
 
 Green tests show the code runs; mutation testing shows the assertions would notice a change. `cargo-mutants` rewrites one expression at a time in in-scope functions (a return value, an operator, a match arm, a call) and reruns the fast suites. A mutant that fails no test is *missed*. The implementation agent's self-check and the PR gate are the same command, so a task is not done while its changed code has a missed mutant.
 
-**Tools.** `cargo-mutants` and `cargo-nextest`, pinned in M0.B10 at `cargo-mutants` 27.1.0 and `cargo-nextest` 0.9.152 (checked on 2026-12-14; M0.B10 re-checks and records the pins in `DECISIONS.md`). `cargo install --locked cargo-mutants@=<pin> cargo-nextest@=<pin>` on the dev box and in every job that runs mutants; the installed binaries are cached on the pins. `#[mutants::skip]` needs the `mutants` crate (≥ 0.0.3, a regular dependency, no effect on compiled code) in each in-scope crate; `deny.toml`, the notices and the `zookeepr-proto` boundary check (no I/O dependency) allow it.
+**Tools.** `cargo-mutants` and `cargo-nextest`, pinned in M0.B10 at `cargo-mutants` 27.1.0 and `cargo-nextest` 0.9.154 (checked on 2026-12-14; M0.B10 re-checks and records the pins in `DECISIONS.md`). `cargo install --locked cargo-mutants@=<pin> cargo-nextest@=<pin>` on the dev box and in every job that runs mutants; the installed binaries are cached on the pins. `#[mutants::skip]` needs the `mutants` crate (≥ 0.0.3, a regular dependency, no effect on compiled code) in each in-scope crate; `deny.toml`, the notices and the `zookeepr-proto` boundary check (no I/O dependency) allow it.
 
 **`.cargo/mutants.toml`** (the path cargo-mutants reads by default; D18a calls it `mutants.toml`). Every entry carries a `#` reason, checked by `just mutants-skips-check`. M0.B10 ships this file; each task that adds a logic module adds its glob in the same PR.
 

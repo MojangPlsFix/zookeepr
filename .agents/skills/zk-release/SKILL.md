@@ -13,6 +13,8 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 `/releases/latest/` (DECISIONS 2026-12-20, revisited at a stable 1.0).
 
 - [ ] The wave or milestone review council is finished and the release's ROADMAP items are ticked.
+- [ ] `just deps-check`, and update what it lists as outdated before the release is cut: majors with their changelogs
+      read, one commit per group, nothing under "Waiting" (younger than 7 days); say what stays and why.
 - [ ] On a branch `release/<version>`: the version in `Cargo.toml` and `Cargo.lock`; then
       `python3 ci/release-changes.py collect <version> <date>` writes the `CHANGELOG.md` section from `changes/`. Write its
       `### In short` (at most six plain bullets, what the user must do first) and show it to the user.

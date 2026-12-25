@@ -1,6 +1,6 @@
 name: cargo-tools
 description: >-
-  `cargo install --locked` the given crates (exact pins such as cargo-nextest@=0.9.152), with the installed binaries
+  `cargo install --locked` the given crates (exact pins such as cargo-nextest@=0.9.154), with the installed binaries
   cached on the pins and the rustc version. Needs a toolchain on PATH.
 inputs:
   crates:

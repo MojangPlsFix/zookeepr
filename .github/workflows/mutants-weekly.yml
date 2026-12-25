@@ -72,12 +72,12 @@ jobs:
           version: ${{ env.ZIG_VERSION }}
           sha256: ${{ env.ZIG_SHA256 }}
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just@1.59.0
       - uses: ./.github/actions/cargo-tools
         with:
-          crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
+          crates: cargo-nextest@=0.9.154 cargo-mutants@=27.1.0
       - uses: ./.github/actions/rust-cache
         with:
           # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
@@ -165,12 +165,12 @@ jobs:
           version: ${{ env.ZIG_VERSION }}
           sha256: ${{ env.ZIG_SHA256 }}
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just@1.59.0
       - uses: ./.github/actions/cargo-tools
         with:
-          crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
+          crates: cargo-nextest@=0.9.154 cargo-mutants@=27.1.0
       - uses: ./.github/actions/rust-cache
         with:
           cache-bin: "false"

@@ -23,8 +23,11 @@ export CONPTY_DLL_SHA256 := "e8df1f6736d612ce87e98f297df525886cd2e084c63957fef97
 export CONPTY_OPENCONSOLE_SHA256 := "2e5cc8d417a065b55815b5ad8e9ade134a7fe6f964025f4ca7a81f32fd67d952"
 # Cargo tools installed with `just install-tools` (M0.B10).
 CARGO_MUTANTS_VERSION := "27.1.0"
-NEXTEST_VERSION := "0.9.152"
+NEXTEST_VERSION := "0.9.154"
 BINDGEN_CLI_VERSION := "0.73.2"
+CARGO_DENY_VERSION := "0.22.3"
+CARGO_ABOUT_VERSION := "0.9.3"
+CARGO_XWIN_VERSION := "0.25.0"
 # Unit + `fast_*` selection; the same expression as profile `mutants` in .config/nextest.toml (see the note there).
 UNIT_FILTER := "kind(lib) | kind(bin) | (kind(test) & binary(/^fast_/))"
 # The one build of every test recipe, `just e2e-build` and the CI archive. One feature set for the whole workspace:
@@ -93,12 +96,12 @@ fetch-selftest:
 fetch-selftest:
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/fetch-selftest.ps1
 
-# Install the pinned cargo tools (nextest, mutants) and the unpinned helpers (deny, about, xwin, bindgen-cli); point
-# git at the hooks.
+# Install the pinned cargo tools (nextest, mutants, deny, about, xwin, bindgen-cli) and point git at the hooks.
 [group('setup')]
 install-tools: hooks
     cargo install --locked cargo-nextest@={{ NEXTEST_VERSION }} cargo-mutants@={{ CARGO_MUTANTS_VERSION }}
-    cargo install --locked cargo-deny cargo-about cargo-xwin bindgen-cli@={{ BINDGEN_CLI_VERSION }}
+    cargo install --locked cargo-deny@={{ CARGO_DENY_VERSION }} cargo-about@={{ CARGO_ABOUT_VERSION }} \
+        cargo-xwin@={{ CARGO_XWIN_VERSION }} bindgen-cli@={{ BINDGEN_CLI_VERSION }}
 
 # Point git at .githooks/: pre-commit runs fmt, file sizes, AC ids and (for workflow changes) ci-lint; pre-push runs
 # `just precheck` (docs/RULES.md). Any recipe does this once where it is unset; SKIP_ZK_HOOKS=1 skips a hook run.
@@ -960,6 +963,13 @@ notices-check:
         echo "THIRD-PARTY-NOTICES is stale: run \`just notices\` and commit the result" >&2
         exit 1
     fi
+
+# What is pinned and has a newer release, with age and kind: crates, Cargo.lock, toolchain, libraries, fonts, actions,
+# CI tools and images (ci/deps-check.py). Changes nothing; needs the network and `gh` signed in.
+[group('release')]
+deps-check:
+    {{ python }} ci/deps-check.py --selftest
+    {{ python }} ci/deps-check.py
 
 # Licence texts and hashes: LICENSE + crate licences, licenses/SHA256SUMS, licenses/fonts.toml vs assets/fonts/, allowlists.
 [group('release')]
