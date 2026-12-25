@@ -335,3 +335,13 @@ impl WslHost for SystemHost {
         run_wsl(&["-l", "--running", "-q"]).map(|(_, out)| out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// AC-CONFIG-19: this computer's own registry has the number the footer names Windows by.
+    #[test]
+    fn the_registry_has_the_build_of_windows() {
+        let build = super::windows_build().and_then(|build| build.parse::<u32>().ok());
+        assert!(build.is_some_and(|build| build > 10_000), "{build:?}");
+    }
+}
