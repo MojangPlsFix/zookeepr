@@ -229,6 +229,7 @@ fn ac_term_24_pictures_and_text_have_an_order() {
             rig.settle();
             let shot = rig.t.driver.capture();
             if !shot.backend.has_pixels() {
+                // not-a-skip: what a backend without pixels can show was checked, that all of it was painted
                 return;
             }
             for (row, [glyph, colour, empty]) in [[RED, RED, RED], [GREEN, RED, RED], [GREEN, BLUE, RED]]
@@ -286,6 +287,7 @@ fn ac_term_25_pictures_stay_in_the_grid_and_scroll() {
                 "no marks are text"
             );
             if !shot.backend.has_pixels() {
+                // not-a-skip: what a backend without pixels can show was checked, that all of it was painted
                 return;
             }
             // Its shape is kept, in the middle of its cells: as wide as the cells, half as high.

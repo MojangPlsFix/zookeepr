@@ -22,7 +22,7 @@ pub const PICTURE_MAX_SIDE: u32 = 10_000;
 /// The most pixels of a picture.
 pub const PICTURE_MAX_PIXELS: u64 = 40_000_000;
 /// The most bytes one [`PicturePart`] holds, decoded: what the user types passes between two of them.
-pub const PICTURE_PART_MAX: usize = 256 << 10;
+pub const PICTURE_PART_MAX: usize = 64 << 10;
 /// The most cells a picture spans in one direction.
 pub const PICTURE_MAX_CELLS: u32 = 2_000;
 

@@ -2601,7 +2601,7 @@ app needs of the core, research/refactor-2026-12.md W3.)
   libghostty one pixel wide, about 60 bytes long, that says which picture it is and how it stands. libghostty then moves it with
   the text, through scrollback, reflow, clears and the alternate screen, and the live stream and a repaint carry stamps only. So a picture
   of 5 MB is 200 bytes to a viewer, and never the reason for a fresh repaint (D23).
-- **The app asks for the picture** (`terminal.picture`), 256 KiB at a time, one part per connection, so what the user types passes between
+- **The app asks for the picture** (`terminal.picture`), 64 KiB at a time, one part per connection, so what the user types passes between
   them. It makes the pixels on a background thread, one picture at a time and row by row, in the size it shows them.
 - **No setting.** A user has no reason to turn it off: without pictures nothing is kept and nothing costs more.
 - **Limits.** What is over one is refused with the protocol's error, or the oldest goes.

@@ -134,6 +134,18 @@ pub struct Row {
     placeholders: Option<Arc<[Run]>>,
 }
 
+impl Row {
+    /// A row without placeholders.
+    pub fn new(id: Option<RowId>, dirty: bool, cells: Arc<[Cell]>) -> Row {
+        Row {
+            id,
+            dirty,
+            cells,
+            placeholders: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorShape {
     Bar,
