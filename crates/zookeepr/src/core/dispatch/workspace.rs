@@ -162,7 +162,7 @@ pub struct WorktreeList {
     pub refresh: bool,
 }
 
-/// `worktree.update` params: `id` is a worktree id; `order` is the new position, clamped behind the main checkout.
+/// `worktree.update` params: `id` is a worktree selector; `order` is the new position, clamped behind the main checkout.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct WorktreeUpdate {
     pub id: String,
@@ -177,7 +177,7 @@ pub enum ProjectOp {
     Remove(ProjectRemove),
     Update(ProjectUpdate),
     WorktreeList(WorktreeList),
-    WorktreeUpdate(WorktreeUpdate),
+    WorktreeUpdate(WorktreeUpdate, Caller),
     Rename(ProjectRename),
     /// The worktree selector resolves against the connection's `hello` caller.
     WorktreeRename(WorktreeRename, Caller),

@@ -17,7 +17,10 @@ use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, UpdateParams, Version
 
 use super::env::{self, EnvCmd};
 use crate::agent::harness;
-use crate::core::dispatch::{PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, ProjectAdd, ProjectRemove};
+use crate::core::dispatch::{
+    PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, ProjectAdd, ProjectRemove, TERMINAL_UPDATE,
+    WORKTREE_UPDATE,
+};
 use crate::core::info::VERSION;
 use crate::ipc::client::CoreCmd;
 
@@ -65,6 +68,9 @@ pub enum Noun {
     /// The environments of the app: this computer, WSL distros, and Linux servers over SSH.
     #[command(subcommand)]
     Env(EnvCmd),
+    /// zookeepr's own updates; installing one is the user's click in the app.
+    #[command(subcommand)]
+    Update(UpdateCmd),
     /// Show a notification tagged with the calling terminal.
     Notify {
         text: String,
@@ -112,6 +118,12 @@ pub enum ProjectCmd {
         project: String,
         #[arg(long)]
         force: bool,
+    },
+    /// Move a project to another place.
+    Move {
+        project: String,
+        /// The place from the top, 0 first.
+        order: u32,
     },
     /// Change a project's alias, icon or colour.
     #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
@@ -163,11 +175,15 @@ pub enum WorktreeCmd {
     },
     /// Rename a worktree's alias.
     Rename { worktree: String, name: String },
-    /// Assign a worktree to a manual group.
+    /// Assign a worktree to a manual group, or give it another place in its project.
+    #[command(group(ArgGroup::new("to").args(["group", "order"]).required(true)))]
     Move {
         worktree: String,
         #[arg(long)]
-        group: String,
+        group: Option<String>,
+        /// The place among the project's worktrees; 0 is always the main checkout.
+        #[arg(long)]
+        order: Option<u32>,
     },
     /// Remove a worktree; refuses a dirty one, or one with a working or blocked agent, without --force.
     Remove {
@@ -177,6 +193,12 @@ pub enum WorktreeCmd {
         #[arg(long)]
         delete_branch: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum UpdateCmd {
+    /// Ask for the newest release now; nothing is installed.
+    Check,
 }
 
 #[derive(Debug, Subcommand)]
@@ -265,6 +287,14 @@ pub enum TerminalCmd {
         terminal: String,
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_LINES)))]
         lines: Option<u32>,
+    },
+    /// Name a tab; an empty name brings the program's title back.
+    Rename { terminal: String, name: String },
+    /// Move a tab to another place among the tabs of its worktree.
+    Move {
+        terminal: String,
+        /// The place from the left, 0 first.
+        order: u32,
     },
     /// Close a terminal and kill its process tree.
     Close {
@@ -490,6 +520,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Terminal(cmd) => terminal(cmd, cwd),
         Noun::Agent(cmd) => agent(cmd, cwd),
         Noun::Env(cmd) => env::plan(cmd, cwd),
+        Noun::Update(UpdateCmd::Check) => env::update_check(),
         Noun::Notify { text: body, title } => wire(
             "notify",
             fields([("title", text(title)), ("body", Some(Value::String(body)))]),
@@ -526,6 +557,7 @@ fn project(cmd: ProjectCmd, cwd: &Path) -> Plan {
         ),
         ProjectCmd::List => wire(PROJECT_LIST, json!({})),
         ProjectCmd::Remove { project, force } => wire(PROJECT_REMOVE, to_value(&ProjectRemove { id: project, force })),
+        ProjectCmd::Move { project, order } => wire(PROJECT_UPDATE, json!({"id": project, "order": order})),
         ProjectCmd::Rename { project, name, style } => wire(
             "project.rename",
             fields([
@@ -568,7 +600,12 @@ fn worktree(cmd: WorktreeCmd) -> Plan {
             ]),
         ),
         WorktreeCmd::Rename { worktree, name } => wire("worktree.rename", json!({"id": worktree, "name": name})),
-        WorktreeCmd::Move { worktree, group } => wire("worktree.move", json!({"id": worktree, "group": group})),
+        WorktreeCmd::Move {
+            worktree,
+            group: Some(group),
+            ..
+        } => wire("worktree.move", json!({"id": worktree, "group": group})),
+        WorktreeCmd::Move { worktree, order, .. } => wire(WORKTREE_UPDATE, json!({"id": worktree, "order": order})),
         WorktreeCmd::Remove {
             worktree,
             force,
@@ -669,6 +706,8 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
         TerminalCmd::List { scope: within } => wire("terminal.list", fields(scope(within))),
         TerminalCmd::Send(args) => send("terminal.send", args),
         TerminalCmd::Read { terminal, lines } => read("terminal.read", terminal, lines),
+        TerminalCmd::Rename { terminal, name } => wire(TERMINAL_UPDATE, json!({"id": terminal, "title": name})),
+        TerminalCmd::Move { terminal, order } => wire(TERMINAL_UPDATE, json!({"id": terminal, "order": order})),
         TerminalCmd::Close { terminal, force } => wire("terminal.close", json!({"id": terminal, "force": force})),
     }
 }

@@ -370,7 +370,7 @@ fn help_lists_public_verbs_hides_reporter() {
     assert_eq!(help.code, 0);
     assert!(!help.stdout.starts_with('{'));
     for noun in [
-        "status", "project", "worktree", "group", "terminal", "agent", "env", "notify", "skill", "core",
+        "status", "project", "worktree", "group", "terminal", "agent", "env", "update", "notify", "skill", "core",
     ] {
         assert!(
             help.stdout.lines().any(|line| line.trim_start().starts_with(noun)),

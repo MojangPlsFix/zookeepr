@@ -1,5 +1,5 @@
 //! zookeepr's own releases (D55): the version order, what the release check answers the app, and where it asks. The
-//! requests are made by `zookeepr update check|fetch` (`zookeepr::update`), which the app starts.
+//! requests are made by `zookeepr app-update check|fetch` (`zookeepr::update`), which the app starts.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -173,7 +173,7 @@ pub struct Answer {
     pub running: Option<Release>,
 }
 
-/// What `zookeepr update check [<known>]` prints.
+/// What `zookeepr app-update check [<known>]` prints.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Checked {

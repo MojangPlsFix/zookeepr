@@ -152,10 +152,16 @@ fn worktree_methods_decode_their_params_for_the_model() {
         h.request(3, "worktree.update", json!({"id":"w_0000000a","order":1})),
         Action::Project {
             id: 3,
-            op: ProjectOp::WorktreeUpdate(WorktreeUpdate {
-                id: "w_0000000a".to_owned(),
-                order: 1,
-            }),
+            op: ProjectOp::WorktreeUpdate(
+                WorktreeUpdate {
+                    id: "w_0000000a".to_owned(),
+                    order: 1,
+                },
+                Caller {
+                    terminal: Some("t_9f2c1a00".parse().unwrap()),
+                    cwd: Some("/w".into()),
+                }
+            ),
         }
     );
     for (id, m, p) in [
