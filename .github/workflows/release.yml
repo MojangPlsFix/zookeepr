@@ -86,7 +86,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 90
     permissions:
       contents: read

@@ -108,6 +108,8 @@ jobs:
   # int-e2e-linux and runs the unit tier and the doctests itself. The checks that need other builds run beside it:
   # `lint-linux` (clippy, notices, fetch selftest, bindings freshness) and `release-linux` and `musl-linux` (the glibc
   # app and the static CLI, which smoke-2204 and test-policy inspect).
+  # `--init`: a container has no init of its own, so what a test's server leaves behind would stay as a zombie, which
+  # `kill -0` and `/proc` call alive. Every server has one.
   linux:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -117,7 +119,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 45
     permissions:
       contents: read
@@ -185,7 +187,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 45
     permissions:
       contents: read
@@ -244,7 +246,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 45
     permissions:
       contents: read
@@ -306,7 +308,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 45
     permissions:
       contents: read
@@ -519,7 +521,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 30
     # `actions: read` lets ci/budget.sh read the start time of the `linux` job.
     permissions:
@@ -578,7 +580,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 15
     env:
       ZOOKEEPR_TEST_CAPS: unprivileged
@@ -655,7 +657,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 30
     permissions:
       contents: read
@@ -778,7 +780,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 45
     permissions:
       contents: read

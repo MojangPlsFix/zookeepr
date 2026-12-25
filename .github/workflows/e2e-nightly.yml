@@ -65,7 +65,9 @@ jobs:
 
   build-linux:
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      options: --init
     timeout-minutes: 60
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -153,7 +155,9 @@ jobs:
   int-linux-full:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      options: --init
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -213,7 +217,9 @@ jobs:
   e2e-linux-full:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      options: --init
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -269,7 +275,9 @@ jobs:
   flake-hunt:
     needs: [plan, build-linux]
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      options: --init
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -404,7 +412,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
-      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+      options: --init --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined
     timeout-minutes: 60
     env:
       ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston
@@ -486,7 +494,9 @@ jobs:
     # A version whose git-build leg failed fails at its download; the other versions still run.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      options: --init
     timeout-minutes: 45
     strategy:
       fail-fast: false

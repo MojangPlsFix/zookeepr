@@ -21,7 +21,7 @@ export GIT_COMMITTER_NAME=hooks GIT_COMMITTER_EMAIL=hooks@example.invalid
 repo=$work/repo
 mkdir -p "$repo/ci" "$repo/docs/acceptance" "$repo/docs/ui" "$repo/crates/fx/src"
 cp -R "$src/.githooks" "$repo/"
-cp "$src/ci/file-size-check.py" "$src/ci/ac-ids-check.py" "$repo/ci/"
+cp "$src/ci/file-size-check.py" "$src/ci/ac-ids-check.py" "$src/ci/merge-markers.sh" "$repo/ci/"
 cp "$src/rust-toolchain.toml" "$src/rustfmt.toml" "$repo/"
 : >"$repo/ci/file-size-allow.txt"
 printf '[workspace]\nmembers = ["crates/fx"]\nresolver = "3"\n' >"$repo/Cargo.toml"
