@@ -34,6 +34,8 @@
 [environments]
 # Environment ids not shown, e.g. ["wsl:Arch"]. docker-desktop* distros are always hidden.
 #hidden = []
+# A section [environments.native] or [environments."wsl:Ubuntu"] gives one its own name, icon and color, as "Edit
+# environment" writes it. A server has these keys in its own section.
 
 [servers]
 # Linux servers over SSH, each a section of its own as "Add server" writes it. The part behind the dot is the entry's

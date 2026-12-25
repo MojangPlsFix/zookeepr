@@ -115,7 +115,7 @@ impl Walk<'_> {
 
     /// Puts what `file` sets into `out` (the defaults of the table at `path`), or the value of `before` where the
     /// file's is wrong.
-    fn section(&mut self, file: &DeTable<'_>, path: &str, out: &mut toml::Table, before: &toml::Table) {
+    pub(super) fn section(&mut self, file: &DeTable<'_>, path: &str, out: &mut toml::Table, before: &toml::Table) {
         for (name, value) in file {
             let at = name.span().start;
             let name: &str = name.get_ref();
@@ -144,6 +144,9 @@ impl Walk<'_> {
                 }
                 (Value::Table(slot), DeValue::Table(file)) if key == Section::Servers.name() => {
                     self.servers(file, slot)
+                }
+                (Value::Table(slot), DeValue::Table(file)) if key == Section::Environments.name() => {
+                    self.environments(file, slot, old.and_then(Value::as_table));
                 }
                 (Value::Table(slot), DeValue::Table(file)) => {
                     let empty = toml::Table::new();

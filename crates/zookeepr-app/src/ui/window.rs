@@ -474,6 +474,9 @@ impl AppConfig {
     pub fn environments(&self, native: Launch) -> Vec<EnvSpec> {
         let mut environments = environments(native, &self.visible_distros());
         environments.extend(self.server_environments());
+        for spec in &mut environments {
+            spec.name = self.config().name_of(&spec.id, &spec.name);
+        }
         environments
     }
 

@@ -176,6 +176,8 @@ An environment is a place where terminals run, each with its own core process:
 
 Drag an environment's icon in the rail to move it, or press `Alt+↑` / `Alt+↓` while the icon has the focus. The palette has `Move environment up` and `down`.
 
+Right-click an icon, or use `⋯` beside the environment's name, to give it its own name, icon and colour, or to hide it. **Settings › Environments** shows a hidden one again.
+
 Selecting a WSL distro that is not running asks before starting it; zookeepr never boots a distro by itself except at login, when it starts the distros that had live agents. The first connection copies zookeepr's Linux core into the distro (`~/.local/share/zookeepr`), and checks it on every start. Nothing needs installing inside WSL. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
 
 A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds.

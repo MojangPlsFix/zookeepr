@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui::{Context, Window};
 
 use super::{RootEvent, RootView, Session};
+use crate::ui::window::AppConfig;
 use crate::vm::close::{Action, QuitProgress, QuitStop, StopResult};
 use crate::vm::quit_stop::{self, Env, Stake};
 use crate::vm::rail::{EnvButton, EnvState};
@@ -56,8 +57,11 @@ impl RootView {
     }
 
     /// What the user calls environment `id`: a server's id is a key he never chose.
-    fn env_name(&self, id: &str) -> String {
-        let named = self.env_at(id).filter(|_| is_server(id));
+    fn env_name(&self, id: &str, cx: &gpui::App) -> String {
+        let own = cx
+            .try_global::<AppConfig>()
+            .is_some_and(|c| c.config().look(id).name.is_some());
+        let named = self.env_at(id).filter(|_| own || is_server(id));
         let name = named.and_then(|at| Some(self.session.as_ref()?.envs[at].spec.name.clone()));
         name.unwrap_or_else(|| id.to_owned())
     }
@@ -187,7 +191,10 @@ impl RootView {
             }
             return;
         }
-        let named: Vec<_> = failed.into_iter().map(|(id, why)| (self.env_name(&id), why)).collect();
+        let named: Vec<_> = failed
+            .into_iter()
+            .map(|(id, why)| (self.env_name(&id, cx), why))
+            .collect();
         self.withdraw_question(window, cx);
         self.dismiss_overlays(cx);
         self.open_dialog(quit_stop::unstopped(&named), window, cx);

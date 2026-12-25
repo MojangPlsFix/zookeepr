@@ -15,6 +15,8 @@ use super::check::{Unparsable, line_of};
 
 /// The section of the shortcuts.
 const KEYS: &str = "keys";
+/// The section of the environments: what follows it is one environment id, dots and all (`wsl:Ubuntu-22.04`).
+const ENVIRONMENTS: &str = "environments";
 
 /// Why a key was not changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +42,17 @@ pub enum Edit {
 pub struct Key<'a> {
     pub table: &'a str,
     pub name: &'a str,
+}
+
+/// The parts of the dotted path of a table.
+fn parts(table: &str) -> impl Iterator<Item = &str> {
+    let (first, id) = match table.split_once('.') {
+        Some((ENVIRONMENTS, id)) => (Some(ENVIRONMENTS), id),
+        _ => (None, table),
+    };
+    first
+        .into_iter()
+        .chain(id.splitn(if first.is_some() { 1 } else { usize::MAX }, '.'))
 }
 
 impl<'a> Key<'a> {
@@ -109,7 +122,7 @@ pub fn remove(text: &str, table: &str, name: &str) -> Result<String, EditError> 
 fn only_changed(old: &str, new: &str, key: Key<'_>, value: Option<&Value>) -> bool {
     let without_key = |text: &str| -> Option<(toml::Table, Option<Value>)> {
         let mut root: toml::Table = text.parse().ok()?;
-        let taken = take(&mut root, key.table.split('.'), key.name);
+        let taken = take(&mut root, parts(key.table), key.name);
         Some((root, taken))
     };
     let (Some((old, _)), Some((new, now))) = (without_key(old), without_key(new)) else {
@@ -153,7 +166,7 @@ struct File<'t> {
 impl<'t> File<'t> {
     fn place(&self, path: &str) -> Option<Place<'t>> {
         let mut table = self.root;
-        let mut parts = path.split('.');
+        let mut parts = parts(path);
         while let Some(part) = parts.next() {
             match table.get(part) {
                 None => return Some(Place::Absent),
@@ -214,7 +227,10 @@ impl<'t> File<'t> {
                     text if text.ends_with('\n') => nl.to_owned(),
                     _ => nl.repeat(2),
                 };
-                Some(format!("{}{gap}[{}]{nl}{entry}{nl}", self.text, key.table))
+                let header: Vec<String> = parts(key.table)
+                    .map(|part| toml_edit::Key::new(part).to_string())
+                    .collect();
+                Some(format!("{}{gap}[{}]{nl}{entry}{nl}", self.text, header.join(".")))
             }
         }
     }

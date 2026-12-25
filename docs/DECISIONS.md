@@ -2178,6 +2178,11 @@ view. How is the agent's.)
   closes or shows something without a place of its own for the focus calls it too.
 - So news from a core (a new worktree, another tab) no longer take the keys from an open dialog or palette, and a palette
   opened over the error list returns to it.
+- **A press on a button of the rail takes no keys**, as one in the tab strip: what it opened gives them back to where they
+  were. Before, `+`, Escape and `git status` added a server called `status`. A button reached with the keyboard gets them
+  back.
+- **A press that ends where it began is a click**, however far it travelled: GPUI makes a drag of one that moves 2 px, so the
+  rail and the strip select what is dropped on its own place. Released beside it, nothing happens.
 
 ## Own programs in the new-tab menu (user and agent, 2026-12-24)
 
@@ -2267,3 +2272,24 @@ SSH server". What follows is the agent's. Amends D43, whose commands all acted o
 - **What an agent still cannot do**, and what would: rename a tab and the order of tabs, projects and worktrees (`terminal.update`,
   `project.update` and `worktree.update` carry it already), read and change settings from a distro (another `op`), look for a new
   zookeepr and start its update (another `op`; installing stays the user's click). It needs no search in a terminal: it reads the text.
+
+## An environment can be edited like a project (user and agent, 2026-12-25)
+
+- **[user]** "add a way to edit/remove the servers afterwards like with my projects", "also an icon", "same for my other ones".
+  The rest is the agent's.
+- **The menu is the one a project has**: the palette with the actions that apply. It opens with a right click in the rail, the
+  menu key or `Shift+F10`, and `⋯` in the panel's head. It is about the environment it was opened on and selects nothing.
+  The tree took the menu key too, which it lacked.
+- **This computer cannot be hidden.** It is what the window shows when another environment goes. A hidden one comes back in
+  Settings, which the line after hiding says.
+- **One modal for every environment**, the projects' own. A server's address stands above its name; the server dialog only adds
+  now, so the names of `~/.ssh/config` are offered there and not when an address is changed.
+- **Where it is kept**: `name`, `icon` and `color` in `[servers.<key>]`, and for the others in `[environments."wsl:Ubuntu"]` and
+  `[environments.native]`, beside `hidden`. A section with nothing left goes. An older app names them in its config banner and
+  goes on. An icon is a glyph by name or codepoint, or the full path of a picture on this computer, which is only drawn here
+  and never sent.
+- **The colour shows while the environment is connected**; dimmed it says "not connected" as before, and a picture turns pale.
+- **The name replaces the old one wherever the app names the environment.** Only the rail has icons for environments, so the
+  icon shows there and in the modal. `WSL · ` and `SSH · ` stay in front, and Settings adds which distro it is. What `wsl.exe`,
+  the snapshots and the ids use stays the distro's own.
+- **`RootView::edit_env` and `RootView::show_env_in_rail` do it without a window**, for `zookeepr env`.

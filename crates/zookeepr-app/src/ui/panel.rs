@@ -35,11 +35,16 @@ const DEV_TEXT_WEIGHT: u16 = 400;
 /// `metrics.panel.dev_label_gap`.
 const DEV_LABEL_GAP: f32 = 8.0;
 
+/// Hovered as one: its `⋯` shows then.
+pub const HEAD_GROUP: &str = "panel.head";
+
 /// What the `panel.head` shows: the selected environment's name at its left, a dev build's label after it, a tool at its
 /// right end (AC-PANEL-02).
-pub struct Head<T> {
+pub struct Head<M, T> {
     pub name: Option<SharedString>,
     pub dev: Option<&'static str>,
+    /// The environment's `⋯`.
+    pub menu: Option<M>,
     pub tool: T,
 }
 
@@ -48,7 +53,7 @@ pub struct Head<T> {
 pub fn slot(
     width: u32,
     zoom: ZoomStep,
-    head: Head<impl IntoElement>,
+    head: Head<impl IntoElement, impl IntoElement>,
     search: Option<gpui::AnyElement>,
     body: impl IntoElement,
     window: &Window,
@@ -89,6 +94,7 @@ pub fn slot(
             .flex_col()
             .child(ui_id(
                 div()
+                    .group(HEAD_GROUP)
                     .relative()
                     .h(px(zoom.scaled(HEAD_HEIGHT)))
                     .flex_none()
@@ -99,6 +105,7 @@ pub fn slot(
                     .children(name)
                     .children(dev)
                     .child(div().flex_1())
+                    .children(head.menu)
                     .child(head.tool)
                     .hairlines(theme::Sides::BOTTOM, theme::LINE, window),
                 "panel.head",

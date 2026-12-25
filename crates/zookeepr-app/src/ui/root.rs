@@ -85,6 +85,7 @@ mod distros;
 mod e2e_facts;
 /// The Edit modal's actions, keys and saves (M2.U5).
 mod editing;
+mod env_edit;
 mod envs;
 /// The kept errors: the count at the gear and the list.
 mod errors;
@@ -447,6 +448,8 @@ pub struct RootView {
     update_first: Option<(u64, bool)>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
+    /// The environment whose menu is the open palette.
+    menu_env: Option<String>,
     /// Where the rows of the open search go.
     search: Option<Search>,
     /// The open palette confirmation to start a stopped distro.
@@ -455,6 +458,8 @@ pub struct RootView {
     notice_focus: FocusHandle,
     /// The panel toggle of the panel head (`panel.head.hide`) or, while disconnected, of the strip.
     tool_focus: FocusHandle,
+    /// The panel head's `⋯`.
+    menu_focus: FocusHandle,
     /// The panel's search row.
     search_focus: FocusHandle,
     /// The chrome focus stop the open palette or dialog was opened from (the tree, a rail button, …): closing it

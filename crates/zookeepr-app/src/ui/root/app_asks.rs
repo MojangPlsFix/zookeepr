@@ -17,6 +17,7 @@ use crate::vm::app_asks;
 use crate::vm::config::ChangeError;
 use crate::vm::config::servers::Step;
 use crate::vm::conn_state::Phase;
+use crate::vm::rail::NATIVE_ID;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::Server;
 use crate::vm::server_remove::There;
@@ -153,11 +154,7 @@ impl RootView {
             }
             AppOp::EnvShow { env, shown, force } => {
                 let row = find(&env)?;
-                if row.id == crate::vm::rail::NATIVE_ID {
-                    let always = "this computer is always shown";
-                    return Err(ErrorBody::new(ErrorCode::BadRequest, always));
-                }
-                if !shown && row.shown {
+                if !shown && row.shown && row.id != NATIVE_ID {
                     let env = self.free(&row)?;
                     if env == from {
                         let inside = format!("this command runs in {}, which ends its connection", row.name);
@@ -166,7 +163,7 @@ impl RootView {
                     self.outlives(&row, env, force)?;
                 }
                 self.show_env_in_rail(&row.id, shown, cx)
-                    .map_err(|why| ErrorBody::new(ErrorCode::Conflict, why))?;
+                    .map_err(ErrorBody::bad_request)?;
                 self.reconcile_hidden(window, cx);
                 self.row_of(&row.id, cx).map(Done::Now)
             }
@@ -183,7 +180,32 @@ impl RootView {
                 let row = find(&env)?;
                 self.remove_for_agent(&row, uninstall, force, who, window, cx)
             }
-            AppOp::EnvEdit { .. } | AppOp::Unknown => Err(app_asks::unknown()),
+            AppOp::EnvEdit {
+                env,
+                name,
+                icon,
+                color,
+                address,
+            } => {
+                let row = find(&env)?;
+                let here = self.session.as_ref().is_some_and(|s| s.envs[from].spec.id == NATIVE_ID);
+                let change = app_asks::edit(name, icon, color, address, here)?;
+                let moves = change.address.is_some() && row.address.is_some();
+                if moves {
+                    let env = self.free(&row)?;
+                    self.outlives(&row, env, false).map_err(|error| {
+                        error.with_hint(format!("zookeepr env disconnect {} --force ends them first", row.id))
+                    })?;
+                }
+                self.edit_env(&row.id, change, window, cx)
+                    .map_err(ErrorBody::bad_request)?;
+                if let Some(server) = Self::server(&row.id, cx).filter(|_| moves) {
+                    let text = app_asks::moved(&who, server.name(), server.destination.as_str());
+                    self.notice = Some(Notice::new(NoticeKind::Info, text));
+                }
+                self.row_of(&row.id, cx).map(Done::Now)
+            }
+            AppOp::Unknown => Err(app_asks::unknown()),
         }
     }
 
@@ -209,13 +231,20 @@ impl RootView {
                 let env = s.envs.iter().position(|env| env.spec.id == *id)?;
                 let conn = &s.envs[env];
                 let server = Self::server(id, cx);
-                Some(app_asks::row(
+                let look = cx.try_global::<AppConfig>().map(|c| c.config().look(id));
+                let look = look.unwrap_or_default();
+                let row = app_asks::row(
                     id,
                     &conn.spec.name,
                     conn.rail_state(s.linked[env]),
                     (at < shown.len()).then_some(at),
                     server.as_ref().map(|server| (server, conn.state.reason())),
-                ))
+                );
+                Some(EnvRow {
+                    icon: look.icon,
+                    color: look.color,
+                    ..row
+                })
             })
             .collect()
     }
@@ -400,16 +429,5 @@ impl RootView {
 
     fn adding_server(&self, id: &str) -> bool {
         key_of(id).is_some_and(|key| self.servers.adds(&key))
-    }
-
-    /// Shows environment `id` on the rail, or hides it, in `config.toml`.
-    fn show_env_in_rail(&mut self, id: &str, shown: bool, cx: &mut Context<Self>) -> Result<(), String> {
-        let (applied, result) = AppConfig::change(cx, crate::vm::settings::HIDDEN, |now| {
-            Ok(now.environments.show(id, shown))
-        });
-        if applied {
-            self.push_settings(cx);
-        }
-        result.map_err(|error| refused(error).message)
     }
 }

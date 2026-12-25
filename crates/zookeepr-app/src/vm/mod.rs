@@ -21,6 +21,7 @@ pub mod drvfs;
 pub mod e2e_control;
 pub mod edit;
 pub mod env_chooser;
+pub mod env_look;
 pub mod env_snapshot;
 pub mod errors;
 pub mod filter;

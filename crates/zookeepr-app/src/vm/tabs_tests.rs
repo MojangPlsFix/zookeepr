@@ -455,7 +455,7 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     s.set_title_widths(vec![90.0, 20.0, 30.0]);
     let mut sent = Sent::default();
     assert!(!s.drag_to(100.0), "no drag in progress");
-    assert!(!s.end_drag(&mut sent));
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Back);
     s.begin_drag("t_update_ui_plan", 50.0);
     assert!(s.dragging());
     // Its left edge at 40: the slot edges among zsh, nvim are 0, 88, 176; 0 is closest.
@@ -468,7 +468,7 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     assert!(s.drag_to(250.0));
     assert_eq!(drawn(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert!(!s.drag_to(5000.0));
-    assert!(s.end_drag(&mut sent));
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved);
     assert!(!s.dragging());
     assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert_eq!(sent.0, [("t_update_ui_plan".to_string(), "order=2".to_string())]);
@@ -477,17 +477,42 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     // Dropped where it started: nothing is sent.
     s.begin_drag("t_zsh", 10.0);
     assert!(!s.drag_to(-500.0));
-    assert!(!s.end_drag(&mut sent));
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Back);
     assert_eq!(sent.0.len(), 1);
     // Leftwards, with a tie at equal distance keeping the lower slot.
     s.begin_drag("t_update_ui_plan", 0.0);
     assert!(s.drag_to(44.0));
     assert_eq!(drawn(&s), ["t_update_ui_plan", "t_zsh", "t_nvim"]);
-    assert!(s.end_drag(&mut sent));
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved);
     assert_eq!(sent.0[1], ("t_update_ui_plan".to_string(), "order=0".to_string()));
     // An unknown id starts nothing.
     s.begin_drag("t_gone", 0.0);
     assert!(!s.dragging());
+}
+
+/// AC-TABS-14: only a release over the dragged tab, in its own slot, is a press on it.
+#[test]
+fn a_drag_ends_on_its_own_tab_only_under_the_pointer() {
+    // Widths 179, 88, 88: the second tab spans 179 to 267, the last 267 to 355.
+    let mut s = TabStrip::new(c3());
+    s.set_title_widths(vec![90.0, 20.0, 30.0]);
+    let on = |id: &str| DragEnd::OnItself(id.to_owned());
+    for (id, grab, path, end) in [
+        // The release may come before any further move.
+        ("t_zsh", 3.0, &[][..], on("t_zsh")),
+        ("t_zsh", 3.0, &[179.0], on("t_zsh")),
+        ("t_zsh", 3.0, &[178.5], DragEnd::Back),
+        ("t_nvim", 40.0, &[354.5], on("t_nvim")),
+        ("t_nvim", 40.0, &[355.0], DragEnd::Back),
+        // Away and back.
+        ("t_nvim", 40.0, &[100.0, 310.0], on("t_nvim")),
+    ] {
+        s.begin_drag(id, grab);
+        for x in path {
+            s.drag_to(*x);
+        }
+        assert_eq!(s.end_drag(&mut Sent::default()), end, "{id} {path:?}");
+    }
 }
 
 #[test]

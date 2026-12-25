@@ -55,10 +55,11 @@ zoom.in - the user's view
 zoom.out - the user's view
 zoom.reset - the user's view
 server.add = env add
-server.edit = env edit
 server.connect = env connect
 server.disconnect = env disconnect
 server.remove = env remove
+env.edit = env edit
+env.hide = env hide
 env.move_up = env move
 env.move_down = env move
 usage.refresh - the user's limits are his (DECISIONS "Scope review")

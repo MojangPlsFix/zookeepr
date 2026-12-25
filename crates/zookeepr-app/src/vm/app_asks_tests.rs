@@ -183,3 +183,36 @@ fn a_failed_add_names_its_two_next_commands() {
         assert!(hint.contains(command), "{hint}");
     }
 }
+
+#[test]
+fn an_edit_is_checked_before_it_is_written() {
+    let some = |text: &str| Some(text.to_owned());
+    let code = |icon, color, here| edit(None, icon, color, None, here).map_err(|error| error.code);
+    let change = edit(some("Box"), some("md-owl"), some("teal"), some("dev@b"), false).expect("a change");
+    assert_eq!(change.name, Some(some("Box")));
+    assert_eq!(change.icon, Some(Choice::Set(Icon::Nf("md-owl".into()))));
+    assert_eq!(
+        (change.color, change.address),
+        (Some(Choice::Set("teal".into())), some("dev@b"))
+    );
+    let back = edit(some(" "), some("none"), some("None"), None, false).expect("the defaults");
+    assert_eq!(
+        (back.name, back.icon, back.color),
+        (Some(None), Some(Choice::Clear), Some(Choice::Clear))
+    );
+    assert_eq!(edit(None, None, None, None, false), Ok(EnvEdit::default()));
+    for (icon, color) in [
+        (some("md-no-such-glyph"), None),
+        (some("x.gif"), None),
+        (None, some("mauve")),
+    ] {
+        assert_eq!(
+            code(icon.clone(), color.clone(), true).err(),
+            Some(ErrorCode::InvalidName),
+            "{icon:?} {color:?}"
+        );
+    }
+    // A distro's path means nothing to the app on Windows.
+    assert!(code(some("/p/owl.png"), None, true).is_ok());
+    assert_eq!(code(some("/p/owl.png"), None, false).err(), Some(ErrorCode::BadRequest));
+}

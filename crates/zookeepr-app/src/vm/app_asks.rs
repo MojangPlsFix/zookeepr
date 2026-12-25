@@ -6,9 +6,10 @@
 
 use zookeepr_proto::app_ask::{EnvRow, EnvRowKind, EnvRowState};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::model::EnvId;
+use zookeepr_proto::model::{Choice, EnvId, Icon, is_none_word, parse_color, parse_icon};
 
 use super::conn_state::Phase;
+use super::env_look::{self, EnvEdit};
 use super::rail::EnvState;
 use super::server::{End, Server};
 use super::server_words;
@@ -94,6 +95,37 @@ pub fn find<'a>(rows: &'a [EnvRow], env: &str) -> Result<&'a EnvRow, ErrorBody> 
             Err(error(ErrorCode::Ambiguous, format!("several environments are called {env}")).with_hint(ids.join(", ")))
         }
     }
+}
+
+/// The change that the arguments of `env edit` ask for. `here`: they come from this computer itself, whose pictures the app can
+/// read, and not from a distro.
+pub fn edit(
+    name: Option<String>,
+    icon: Option<String>,
+    color: Option<String>,
+    address: Option<String>,
+    here: bool,
+) -> Result<EnvEdit, ErrorBody> {
+    let check = |key: &str, text: &str| match env_look::wrong(key, text) {
+        Some(why) if !is_none_word(text) => Err(error(ErrorCode::InvalidName, format!("the {key} {why}"))),
+        _ => Ok(()),
+    };
+    let invalid = |why: String| error(ErrorCode::InvalidName, why);
+    let icon = icon.map(|text| {
+        let icon = parse_icon(&text).map_err(invalid)?;
+        if matches!(icon, Choice::Set(Icon::Image(_))) && !here {
+            let far = "a picture has to be on the computer that zookeepr's window runs on: name a glyph from here";
+            return Err(error(ErrorCode::BadRequest, far));
+        }
+        check("icon", &text).map(|()| icon)
+    });
+    let color = color.map(|text| check("color", &text).and_then(|()| parse_color(&text).map_err(invalid)));
+    Ok(EnvEdit {
+        name: name.map(|name| Some(name).filter(|name| !name.trim().is_empty())),
+        icon: icon.transpose()?,
+        color: color.transpose()?,
+        address,
+    })
 }
 
 /// What works for a server alone was asked of `row`.

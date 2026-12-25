@@ -87,9 +87,12 @@ fn ac_config_07_the_gear_opens_the_page_in_the_terminals_place() {
             assert_eq!(shot.focus(), Some(LOGIN));
             assert!(shot.has_id("tabs"), "the strip stays");
             assert!(!pal::terminal_focused(&mut d));
-            // Escape: back to the gear, which opens it again with the keyboard and closes it with a click.
+            // Opened with a click, Escape goes to the terminal; from the gear with the keyboard, back to the gear.
             d.keys("escape");
             assert!(!open(&mut d));
+            assert!(pal::terminal_focused(&mut d));
+            pal::walk_to(&mut d, GEAR);
+            d.keys("enter escape");
             assert_eq!(focus(&mut d).as_deref(), Some(GEAR));
             d.keys("enter");
             assert!(open(&mut d));

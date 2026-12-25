@@ -20,6 +20,7 @@ use crate::vm::env_snapshot::{self, EnvKey, Snapshots, Writes};
 use crate::vm::rail::wsl_env_id;
 use crate::vm::saver::Saver;
 use crate::vm::ui_state::UiState;
+use crate::vm::wsl_id;
 
 impl RootView {
     /// Opens the snapshots of the environments at `envs` (those added or registered anew) and seeds their
@@ -40,7 +41,8 @@ impl RootView {
                 .and_then(|d| d.guid.clone());
             let key = EnvKey {
                 id: conn.spec.id.clone(),
-                name: conn.spec.name.clone(),
+                // Not the name the user gave it.
+                name: wsl_id::distro_of(&conn.spec.id).unwrap_or(&conn.spec.name).to_owned(),
                 guid,
             };
             let opened = snapshots.open(store.store(), key, secs);

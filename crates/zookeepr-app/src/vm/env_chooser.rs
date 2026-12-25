@@ -67,11 +67,6 @@ const SELECT_IDS: [&str; 32] = [
     "env.select.31",
 ];
 
-/// The distro of a `wsl:<distro>` id (any other id as it is).
-pub fn env_name(env_id: &str) -> &str {
-    wsl_id::distro_of(env_id).unwrap_or(env_id)
-}
-
 /// What a chooser or confirmation row asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -150,7 +145,7 @@ pub fn notice(env_id: &str, name: &str, state: EnvState) -> Option<Notice> {
     if matches!(env_id.parse(), Ok(EnvId::Ssh(_))) {
         return super::server_state::panel_notice(name, state, None, false);
     }
-    let name = wsl_id::distro_of(env_id)?;
+    wsl_id::distro_of(env_id)?;
     match state {
         EnvState::Connected | EnvState::Away => None,
         EnvState::Stopped => Some(Notice {
@@ -183,7 +178,8 @@ impl StartPrompt {
 /// a listed WSL distro that is stopped (a starting or connected one never opens it, so a start cannot repeat).
 pub fn start_confirmation(envs: &[EnvButton], env_id: &str) -> Option<(Palette, StartPrompt)> {
     let env = envs.iter().find(|e| e.id == env_id)?;
-    let name = wsl_id::distro_of(env_id)?;
+    wsl_id::distro_of(env_id)?;
+    let name = &env.name;
     if env.state != EnvState::Stopped {
         return None;
     }
@@ -288,6 +284,7 @@ mod tests {
 
     fn rail(distros: &[(&str, EnvState)], hidden: &[&str]) -> Vec<EnvButton> {
         RailModel::build(&RailInput {
+            looks: Default::default(),
             native: Some(EnvState::Connected),
             host: NativeOs::Windows,
             servers: Vec::new(),
@@ -321,11 +318,7 @@ mod tests {
     ];
 
     #[test]
-    fn names() {
-        assert_eq!(env_name("wsl:Arch"), "Arch");
-        assert_eq!(env_name("wsl:Ubuntu-22.04"), "Ubuntu-22.04");
-        assert_eq!(env_name("odd"), "odd");
-    }
+    fn names() {}
 
     #[test]
     fn one_row_per_visible_environment_in_rail_order() {
@@ -396,7 +389,7 @@ mod tests {
     #[test]
     fn notice_per_state() {
         assert_eq!(
-            notice("wsl:Arch", "x", EnvState::Stopped),
+            notice("wsl:Arch", "Arch", EnvState::Stopped),
             Some(Notice {
                 kind: "stopped",
                 text: "Arch is stopped".into(),
@@ -404,14 +397,14 @@ mod tests {
             })
         );
         assert_eq!(
-            notice("wsl:Arch", "x", EnvState::Starting),
+            notice("wsl:Arch", "Arch", EnvState::Starting),
             Some(Notice {
                 kind: "starting",
                 text: "Starting Arch".into(),
                 action: None
             })
         );
-        assert_eq!(notice("wsl:Arch", "x", EnvState::Connected), None);
+        assert_eq!(notice("wsl:Arch", "Arch", EnvState::Connected), None);
         for state in [
             EnvState::Connected,
             EnvState::Starting,

@@ -312,6 +312,37 @@ fn an_agent_does_with_a_server_what_the_user_can() {
     assert_eq!(left.as_array().map(Vec::len), Some(1), "what runs there goes on");
 }
 
+/// AC-CLI-47, AC-CLI-48: every environment gets a name, an icon and a colour, a server another address, which the user is
+/// told; and it is connected there without a question.
+#[test]
+fn an_agent_edits_an_environment() {
+    let mut agent = Agent::start(SERVER);
+    agent.connected("ssh:build");
+    let row = agent.ok("env edit native --name Desk --icon md-owl --color teal");
+    let look = json!([row["name"], row["icon"], row["color"]]);
+    assert_eq!(look, json!(["Desk", "md-owl", "teal"]));
+    assert_eq!(agent.notice(), None, "the rail shows it");
+    let row = agent.ok("env edit Desk --icon none --color none");
+    assert_eq!(
+        (row.get("icon"), row.get("color"), &row["name"]),
+        (None, None, &json!("Desk"))
+    );
+
+    assert_eq!(agent.refused("env edit native --address dev@x").0, "bad_request");
+    assert_eq!(agent.refused("env edit ssh:build --address dev:pw@x").0, "bad_request");
+    let row = agent.ok("env edit ssh:build --address dev@other");
+    assert_eq!(
+        (&row["address"], &row["name"]),
+        (&json!("dev@other"), &json!("Build box"))
+    );
+    assert_eq!(
+        agent.notice().as_deref(),
+        Some("The terminal “planner” changed the address of Build box to dev@other.")
+    );
+    assert!(agent.file.text().contains("destination = \"dev@other\""));
+    assert!(agent.asking.borrow().is_empty());
+}
+
 /// AC-CLI-48: also with the window closed to the tray.
 #[test]
 fn an_agent_needs_no_window() {

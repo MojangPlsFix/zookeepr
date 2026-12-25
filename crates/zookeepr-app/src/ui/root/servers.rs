@@ -1,5 +1,5 @@
 //! Linux servers over SSH in the root (DECISIONS "Linux servers over SSH"): `[servers.<key>]` becomes environments, and the
-//! user adds, changes, connects, disconnects and removes them. The dialog's decisions are in `vm/server_dialog.rs`, the
+//! user adds, connects, disconnects and removes them. The dialog's decisions are in `vm/server_dialog.rs`, the
 //! entries' in `vm/config/servers.rs`; what `ssh` asks is `ui/root/ask.rs`.
 //!
 //! Only a click connects with questions allowed ([`RootView::connect_server`]); every other attempt is `BatchMode`.
@@ -20,16 +20,17 @@ use crate::vm::config::ChangeError;
 use crate::vm::config::servers::{Listed, Step, is_root};
 use crate::vm::conn_state::Phase;
 use crate::vm::keymap::{self, Focus, Route};
-use crate::vm::rail::{EnvState, reordered};
+use crate::vm::rail::{EnvState, NATIVE_ID, reordered};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::{End, Server};
-use crate::vm::server_dialog::{Purpose, ServerDialog};
+use crate::vm::server_dialog::ServerDialog;
 use crate::vm::server_remove::{self, Runs, There};
 use crate::vm::settings::ServerAct;
 use crate::vm::{server_words, ssh_remove};
 
 pub(super) const SERVER_ADD: &str = crate::vm::settings::catalog::SERVER_ADD;
-pub(super) const SERVER_EDIT: &str = "server.edit";
+pub(super) const ENV_EDIT: &str = "env.edit";
+pub(super) const ENV_HIDE: &str = "env.hide";
 pub(super) const SERVER_CONNECT: &str = "server.connect";
 pub(super) const SERVER_DISCONNECT: &str = "server.disconnect";
 pub(super) const SERVER_REMOVE: &str = "server.remove";
@@ -40,7 +41,14 @@ pub(super) const ENV_MOVE_DOWN: &str = "env.move_down";
 pub(super) fn is_server(id: &str) -> bool {
     matches!(
         id,
-        SERVER_ADD | SERVER_EDIT | SERVER_CONNECT | SERVER_DISCONNECT | SERVER_REMOVE | ENV_MOVE_UP | ENV_MOVE_DOWN
+        SERVER_ADD
+            | ENV_EDIT
+            | ENV_HIDE
+            | SERVER_CONNECT
+            | SERVER_DISCONNECT
+            | SERVER_REMOVE
+            | ENV_MOVE_UP
+            | ENV_MOVE_DOWN
     )
 }
 
@@ -83,7 +91,7 @@ pub(super) fn id_of(key: &ServerKey) -> String {
 }
 
 /// Why a change of the file was not made, as a sentence.
-fn why(error: ChangeError) -> String {
+pub(super) fn why(error: ChangeError) -> String {
     match error {
         ChangeError::Refused(why) => why,
         ChangeError::NotSaved(why) => format!("Not saved: {why}."),
@@ -108,20 +116,24 @@ impl RootView {
         servers.into_iter().find(|server| server.key == key)
     }
 
-    fn selected_server(&self, cx: &gpui::App) -> Option<Server> {
-        Self::server(self.selected_env()?, cx)
+    fn target_server(&self, cx: &gpui::App) -> Option<Server> {
+        Self::server(self.env_target()?, cx)
     }
 
     /// Whether action `id` has something to act on.
     pub(super) fn server_handles(&self, id: &str, cx: &gpui::App) -> bool {
         let state = || {
-            let id = self.selected_env()?;
-            self.selected_server(cx)?;
+            let id = self.env_target()?;
+            self.target_server(cx)?;
             self.session.as_ref()?.rail_state(id, cx)
         };
         match id {
             SERVER_ADD => self.session.is_some() && cx.has_global::<AppConfig>(),
-            SERVER_EDIT | SERVER_REMOVE => self.selected_server(cx).is_some(),
+            ENV_EDIT => self.env_target().is_some_and(|id| self.editable(id, cx)),
+            ENV_HIDE => self
+                .env_target()
+                .is_some_and(|id| id != NATIVE_ID && self.editable(id, cx)),
+            SERVER_REMOVE => self.target_server(cx).is_some(),
             SERVER_CONNECT => matches!(state(), Some(EnvState::Stopped | EnvState::Away)),
             SERVER_DISCONNECT => state().is_some_and(|state| state != EnvState::Stopped),
             ENV_MOVE_UP | ENV_MOVE_DOWN => self.moved_place(id == ENV_MOVE_DOWN, cx).is_some(),
@@ -130,24 +142,25 @@ impl RootView {
     }
 
     pub(super) fn run_server(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(selected) = self.selected_env().map(str::to_owned) else {
+        let Some(target) = self.env_target().map(str::to_owned) else {
             return;
         };
         let what = match id {
             SERVER_ADD => return self.open_server_dialog(ServerDialog::add(), window, cx),
             ENV_MOVE_UP | ENV_MOVE_DOWN => {
                 if let Some(to) = self.moved_place(id == ENV_MOVE_DOWN, cx) {
-                    self.move_env(&selected, to, cx);
+                    self.move_env(&target, to, cx);
                 }
                 return;
             }
-            SERVER_EDIT => ServerAct::Edit,
+            ENV_EDIT => return self.open_env_edit(&target, window, cx),
+            ENV_HIDE => return self.hide_env(&target, window, cx),
             SERVER_CONNECT => ServerAct::Connect,
             SERVER_DISCONNECT => ServerAct::Disconnect,
             SERVER_REMOVE => ServerAct::Remove,
             _ => return,
         };
-        self.server_act(&selected, what, window, cx);
+        self.server_act(&target, what, window, cx);
     }
 
     /// Does `what` to the server with the environment id `id`.
@@ -166,7 +179,7 @@ impl RootView {
                 self.disconnect_server(env, Some(window), cx);
                 self.refresh_phase(window, cx);
             }
-            ServerAct::Edit => self.open_server_dialog(ServerDialog::edit(&server), window, cx),
+            ServerAct::Edit => self.open_env_edit(id, window, cx),
             ServerAct::Remove => {
                 let dialog = server_remove::dialog(&server, self.there(env));
                 self.open_dialog(dialog, window, cx);
@@ -217,23 +230,28 @@ impl RootView {
         };
         let servers = config.config().servers();
         let mut changed = Vec::new();
-        let mut names = Vec::new();
+        let names: Vec<_> = s
+            .envs
+            .iter()
+            .map(|conn| {
+                config
+                    .config()
+                    .name_of(&conn.spec.id, &Self::own_name(&conn.spec.id, cx))
+            })
+            .collect();
         for (env, conn) in s.envs.iter().enumerate() {
             let Some(key) = key_of(&conn.spec.id) else { continue };
             let server = servers.iter().find(|server| server.key == key);
             let shown = server.filter(|_| !config.config().environments.is_hidden(&conn.spec.id));
             let launch = shown.map(|server| config.server_launch(server, false));
-            if let Some(server) = server.filter(|server| server.name() != conn.spec.name) {
-                names.push((env, server.name().to_owned()));
-            }
             if launch != conn.spec.launch {
                 let waits = self.servers.adding.as_ref() == Some(&key);
                 changed.push((env, launch, server.is_none(), waits));
             }
         }
         if let Some(s) = self.session.as_mut() {
-            for (env, name) in names {
-                s.envs[env].spec.name = name;
+            for (conn, name) in s.envs.iter_mut().zip(names) {
+                conn.spec.name = name;
             }
         }
         for (env, launch, gone, waits) in changed {
@@ -427,7 +445,7 @@ impl RootView {
                     Step::Put(server) if known.iter().all(|k| k.key != server.key) => {
                         self.forget_server(&server.key, cx);
                     }
-                    Step::Put(_) => {}
+                    Step::Put(_) | Step::Look(..) => {}
                 }
             }
             if let Some(Step::Put(server)) = steps.last()
@@ -443,7 +461,7 @@ impl RootView {
         result?;
         Ok(steps.into_iter().find_map(|step| match step {
             Step::Put(server) => Some(server),
-            Step::Remove(_) => None,
+            Step::Look(..) | Step::Remove(_) => None,
         }))
     }
 
@@ -480,18 +498,10 @@ impl RootView {
         };
         let dialog = view.read(cx).dialog();
         let (address, name) = (dialog.address().to_owned(), dialog.name().to_owned());
-        let purpose = dialog.purpose().clone();
-        let before = match &purpose {
-            Purpose::Edit(key) => Self::server(&id_of(key), cx),
-            Purpose::Add => None,
-        };
         let instead = self.servers.adding.clone();
         let made = self.change_servers(
-            |listed| match &purpose {
-                Purpose::Add => listed.add(&address, &name, instead.as_ref()),
-                Purpose::Edit(key) => listed.edit(key, &address, &name),
-            },
-            purpose == Purpose::Add,
+            |listed| listed.add(&address, &name, instead.as_ref()),
+            true,
             Some(window),
             cx,
         );
@@ -508,24 +518,15 @@ impl RootView {
         let Some(env) = self.env_index(&server.env_id().to_string()) else {
             return;
         };
-        if purpose == Purpose::Add {
-            view.update(cx, |view, cx| {
-                view.update_dialog(|d| d.progress(server_words::progress(server.name(), None)), window, cx);
-            });
-            // A question shows only over the server it is about, and not over the settings page.
-            self.leave_settings(window, cx);
-            self.show_env_at(env, window, cx);
-            view.update(cx, |view, cx| view.sync_focus(window, cx));
-            self.connect_server(env, cx);
-            self.follow_adding(env, false, window, cx);
-            return;
-        }
-        self.finish_server(window, cx);
-        let moved = before.is_some_and(|before| before.destination != server.destination);
-        let on = self.session.as_ref().is_some_and(|s| s.envs[env].spec.launch.is_some());
-        if moved && on {
-            self.connect_server(env, cx);
-        }
+        view.update(cx, |view, cx| {
+            view.update_dialog(|d| d.progress(server_words::progress(server.name(), None)), window, cx);
+        });
+        // A question shows only over the server it is about, and not over the settings page.
+        self.leave_settings(window, cx);
+        self.show_env_at(env, window, cx);
+        view.update(cx, |view, cx| view.sync_focus(window, cx));
+        self.connect_server(env, cx);
+        self.follow_adding(env, false, window, cx);
     }
 
     /// The dialog closes and what it did stays.
@@ -737,10 +738,10 @@ impl RootView {
 
     // The order in the rail.
 
-    /// The place the selected environment gets one step up, or `down`.
+    /// The place the environment the actions are about gets one step up, or `down`.
     fn moved_place(&self, down: bool, cx: &gpui::App) -> Option<usize> {
         let envs = self.rail_envs(cx);
-        let at = envs.iter().position(|env| env.selected)?;
+        let at = envs.iter().position(|env| Some(env.id.as_str()) == self.env_target())?;
         let to = if down { at + 1 } else { at.checked_sub(1)? };
         (to < envs.len()).then_some(to)
     }

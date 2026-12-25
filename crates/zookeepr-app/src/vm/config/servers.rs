@@ -8,15 +8,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use toml::Value;
 use toml::de::DeTable;
-use zookeepr_proto::model::{SERVER_KEY_MAX, ServerKey};
+use zookeepr_proto::model::{EnvId, SERVER_KEY_MAX, ServerKey};
 
 use super::check::{IGNORED, Walk};
 use super::edit::{Edit, EditError, Key, change, remove};
-use super::{Config, Environments, Section};
+use super::{Config, Environments, Section, same_env};
+use crate::vm::env_look::{EnvEdit, Look, key_in, wrong};
 use crate::vm::server::{Destination, Server};
 
 const DESTINATION: &str = "destination";
 const NAME: &str = "name";
+const ICON: &str = "icon";
+const COLOR: &str = "color";
 /// What applies in place of a wrong entry.
 const NOT_CONNECTED: &str = "It is not connected";
 
@@ -24,13 +27,27 @@ const NOT_CONNECTED: &str = "It is not connected";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub destination: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    #[serde(flatten)]
+    pub look: Look,
+}
+
+impl Entry {
+    pub fn look(&self) -> Look {
+        self.look.clone()
+    }
 }
 
 /// The dotted path of the entry `key`.
 pub fn path(key: &str) -> String {
     format!("{}.{key}", Section::Servers.name())
+}
+
+/// The dotted path of the table that holds the look of environment `id`.
+pub fn look_path(id: &str) -> String {
+    match id.parse() {
+        Ok(EnvId::Ssh(key)) => path(key.as_str()),
+        Ok(EnvId::Native | EnvId::Wsl(_)) | Err(_) => format!("{}.{id}", Section::Environments.name()),
+    }
 }
 
 /// Who and where an address says, as far as this app reads it.
@@ -135,6 +152,8 @@ pub struct Listed {
     pub servers: Vec<Server>,
     /// Every key the file has, those of wrong entries too.
     pub taken: BTreeSet<String>,
+    /// By environment id.
+    looks: BTreeMap<String, Look>,
 }
 
 /// One edit of the file.
@@ -142,6 +161,8 @@ pub struct Listed {
 pub enum Step {
     /// The entry holds this from now on, and is made when there is none.
     Put(Server),
+    /// The environment of this id is called and looks so from now on.
+    Look(String, Look),
     Remove(ServerKey),
 }
 
@@ -189,6 +210,38 @@ impl Listed {
         })])
     }
 
+    /// Gives environment `id` another name, icon or colour, or a server another address, as `change` says.
+    pub fn change(&self, id: &str, change: &EnvEdit) -> Result<Vec<Step>, String> {
+        // As the file spells it.
+        let id = key_in(&self.looks, id).unwrap_or(id);
+        let look = change.of(&self.looks.get(id).cloned().unwrap_or_default());
+        for (key, text) in [(ICON, &look.icon), (COLOR, &look.color)] {
+            if let Some(must) = text.as_deref().and_then(|text| wrong(key, text)) {
+                return Err(format!("The {key} {must}."));
+            }
+        }
+        let key = match id.parse() {
+            Ok(EnvId::Ssh(key)) => key,
+            Ok(EnvId::Native | EnvId::Wsl(_)) if change.address.is_some() => {
+                return Err("Only a server has an address.".to_owned());
+            }
+            Ok(EnvId::Native | EnvId::Wsl(_)) => return Ok(vec![Step::Look(id.to_owned(), look)]),
+            Err(_) => return Err(format!("There is no environment {id}.")),
+        };
+        let server = self.servers.iter().find(|server| server.key == key);
+        let address = change
+            .address
+            .as_deref()
+            .or(server.map(|server| server.destination.as_str()));
+        let mut steps = self.edit(
+            &key,
+            address.unwrap_or_default(),
+            look.name.as_deref().unwrap_or_default(),
+        )?;
+        steps.push(Step::Look(id.to_owned(), look));
+        Ok(steps)
+    }
+
     /// Whether no other server than `but` has the address.
     fn free(&self, destination: &Destination, but: Option<&ServerKey>) -> Result<(), String> {
         let address = Address::of(destination.as_str());
@@ -202,13 +255,13 @@ impl Listed {
 }
 
 /// `name` as an entry holds it; nothing for an empty one.
-pub(super) fn named(name: &str) -> Option<String> {
+pub(in crate::vm) fn named(name: &str) -> Option<String> {
     let name: String = name.chars().filter(|c| !c.is_control()).collect();
     Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 
 /// `text` after `steps`. A removed server is no longer hidden either, so that one added again is not.
-pub(super) fn apply(text: &str, steps: &[Step], hidden: &Environments) -> Result<String, EditError> {
+pub(in crate::vm) fn apply(text: &str, steps: &[Step], hidden: &Environments) -> Result<String, EditError> {
     let string = |text: &str| Value::String(text.to_owned());
     let mut text = text.to_owned();
     let mut hidden = hidden.clone();
@@ -221,15 +274,39 @@ pub(super) fn apply(text: &str, steps: &[Step], hidden: &Environments) -> Result
                 text = change(&text, key(DESTINATION), Some(&destination))?;
                 text = change(&text, key(NAME), server.name.as_deref().map(string).as_ref())?;
             }
+            Step::Look(id, look) => text = put_look(&text, id, look)?,
             Step::Remove(server) => {
                 text = remove(&text, Section::Servers.name(), server.as_str())?;
-                let id = zookeepr_proto::model::EnvId::Ssh(server.clone()).to_string();
+                let id = EnvId::Ssh(server.clone()).to_string();
                 if let Edit::Set(value) = hidden.show(&id, true) {
                     text = change(&text, Key::at("environments.hidden"), Some(&value))?;
                     hidden.hidden.retain(|other| *other != id);
                 }
             }
         }
+    }
+    Ok(text)
+}
+
+/// `text` with the look of environment `id`; a section that says nothing any more goes.
+fn put_look(text: &str, id: &str, look: &Look) -> Result<String, EditError> {
+    let table = look_path(id);
+    let mut text = text.to_owned();
+    for (name, value) in [(NAME, &look.name), (ICON, &look.icon), (COLOR, &look.color)] {
+        let value = value.clone().map(Value::String);
+        text = change(&text, Key { table: &table, name }, value.as_ref())?;
+    }
+    let environments = Section::Environments.name();
+    let Some(id) = table.strip_prefix(environments).and_then(|id| id.strip_prefix('.')) else {
+        return Ok(text);
+    };
+    let file: toml::Table = text.parse().unwrap_or_default();
+    let section = file
+        .get(environments)
+        .and_then(|all| all.get(id))
+        .and_then(Value::as_table);
+    if section.is_some_and(toml::Table::is_empty) {
+        return remove(&text, environments, id);
     }
     Ok(text)
 }
@@ -241,18 +318,23 @@ impl Config {
             Some(Server {
                 key: ServerKey::new(key)?,
                 destination: destination(&entry.destination).ok()?,
-                name: entry.name.clone(),
+                name: entry.look.name.clone(),
             })
         };
         self.servers.iter().filter_map(server).collect()
     }
 
-    pub(super) fn listed(&self, text: &str) -> Listed {
+    pub(in crate::vm) fn listed(&self, text: &str) -> Listed {
         let file: toml::Table = text.parse().unwrap_or_default();
         let entries = file.get(Section::Servers.name()).and_then(Value::as_table);
         Listed {
             servers: self.servers(),
             taken: entries.map(|t| t.keys().cloned().collect()).unwrap_or_default(),
+            looks: {
+                let servers = self.servers().into_iter().map(|server| server.env_id().to_string());
+                let servers = servers.map(|id| (id.clone(), self.look(&id)));
+                servers.chain(self.environments.looks.clone()).collect()
+            },
         }
     }
 }
@@ -287,33 +369,93 @@ impl Walk<'_> {
         }
     }
 
+    /// `[environments]`: the hidden ones, and a section for each environment the user gave a name or an icon.
+    pub(super) fn environments(&mut self, file: &DeTable<'_>, out: &mut toml::Table, before: Option<&toml::Table>) {
+        let section = Section::Environments.name();
+        let mut settings = DeTable::new();
+        for (key, value) in file {
+            let (at, id) = (key.span().start, key.get_ref().as_ref());
+            let Some(entry) = value.get_ref().as_table() else {
+                settings.insert(key.clone(), value.clone());
+                continue;
+            };
+            let path = look_path(id);
+            let refuse = match id.parse() {
+                Ok(EnvId::Native | EnvId::Wsl(_)) => {
+                    let other = out.iter().find(|(key, value)| value.is_table() && same_env(key, id));
+                    other.map(|(other, _)| format!("[{section}] has \"{other}\" and \"{id}\", which are one"))
+                }
+                Ok(EnvId::Ssh(key)) => Some(format!(
+                    "the look of a server belongs in [{}]",
+                    self::path(key.as_str())
+                )),
+                Err(_) => Some(format!(
+                    "\"{id}\" is no environment: native or \"wsl:Ubuntu\", in quotes"
+                )),
+            };
+            if let Some(what) = refuse {
+                self.report(at, Some(path), what, IGNORED.to_owned());
+                continue;
+            }
+            let mut look = Look::default();
+            for (name, value) in entry {
+                let (at, name) = (name.span().start, name.get_ref().as_ref());
+                self.look(&path, at, name, value.get_ref().as_str(), &mut look);
+            }
+            if let Ok(look) = toml::Table::try_from(look) {
+                out.insert(id.to_owned(), Value::Table(look));
+            }
+        }
+        let empty = toml::Table::new();
+        self.section(&settings, section, out, before.unwrap_or(&empty));
+    }
+
+    /// The key `name` of a look in `[section]`, which holds `text` when it is one: a wrong one is left out alone.
+    fn look(&mut self, section: &str, at: usize, name: &str, text: Option<&str>, look: &mut Look) {
+        let slot = match name {
+            NAME => &mut look.name,
+            ICON => &mut look.icon,
+            COLOR => &mut look.color,
+            _ => {
+                let what = format!("there is no setting {name} in [{section}]");
+                return self.report(at, Some(section.to_owned()), what, IGNORED.to_owned());
+            }
+        };
+        let wrong = match text {
+            None => Some("must be a text in quotes"),
+            Some(text) => wrong(name, text),
+        };
+        match wrong {
+            None => {
+                *slot = if name == NAME {
+                    text.and_then(named)
+                } else {
+                    text.map(str::to_owned)
+                }
+            }
+            Some(must) => {
+                let what = format!("{name} of [{section}] {must}");
+                self.report(at, Some(section.to_owned()), what, IGNORED.to_owned());
+            }
+        }
+    }
+
     /// The entry `file` of `[section]`, or what makes it unusable.
     fn server(&mut self, section: &str, file: &DeTable<'_>) -> Result<Entry, String> {
-        let (mut address, mut own) = (None, None);
+        let (mut address, mut look) = (None, Look::default());
         for (name, value) in file {
             let (at, name) = (name.span().start, name.get_ref().as_ref());
             let text = value.get_ref().as_str();
             match name {
                 DESTINATION => address = Some(text.ok_or("needs its destination in quotes")?),
-                NAME => {
-                    own = text.and_then(named);
-                    if own.is_none() {
-                        let what = format!("name of [{section}] must be a text in quotes");
-                        let key = section.rsplit('.').next().unwrap_or(section);
-                        self.report(at, Some(section.to_owned()), what, format!("It is called {key}"));
-                    }
-                }
-                _ => {
-                    let what = format!("there is no setting {name} in [{section}]");
-                    self.report(at, Some(section.to_owned()), what, IGNORED.to_owned());
-                }
+                _ => self.look(section, at, name, text, &mut look),
             }
         }
         let address = address.ok_or("has no destination")?;
         match destination(address) {
             Ok(destination) => Ok(Entry {
                 destination: destination.as_str().to_owned(),
-                name: own,
+                look,
             }),
             Err(why) => {
                 let why = why.trim_end_matches('.');

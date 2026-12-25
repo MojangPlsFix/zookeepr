@@ -72,8 +72,8 @@ impl RootView {
                 SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
                 SettingsEvent::Server { id, what } => this.server_act(id, *what, window, cx),
                 SettingsEvent::Show { id, shown } => {
-                    let change = AppConfig::change(cx, HIDDEN, |now| Ok(now.environments.show(id, *shown)));
-                    this.setting_changed(HIDDEN, change, cx);
+                    let (_, result) = this.set_shown(id, *shown, cx);
+                    this.setting_changed(HIDDEN, (false, result), cx);
                 }
             },
         )

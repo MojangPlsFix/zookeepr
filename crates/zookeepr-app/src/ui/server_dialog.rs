@@ -1,4 +1,4 @@
-//! The dialog that adds a server or changes one (AC-SSH-40, AC-SSH-44), in the dress of the Edit modal: the address with
+//! The dialog that adds a server (AC-SSH-40, AC-SSH-44), in the dress of the Edit modal: the address with
 //! the hosts of `~/.ssh/config` below it, the name, one line that explains, tells how the connection comes about or why it
 //! failed, and the buttons. What a key or click does is decided in `vm/server_dialog.rs`; the root does it
 //! ([`ServerEvent`]).
@@ -19,7 +19,7 @@ use crate::ui::{
     theme,
 };
 use crate::vm::keymap::{Chord, Key};
-use crate::vm::server_dialog::{ADDRESS, ADDRESS_PLACEHOLDER, DialogKey, NAME, Outcome, ServerDialog, Stop};
+use crate::vm::server_dialog::{ADD_TITLE, ADDRESS, ADDRESS_PLACEHOLDER, DialogKey, NAME, Outcome, ServerDialog, Stop};
 
 // The Edit modal's sizes (`metrics.modal.*`).
 const WIDTH: f32 = 420.0;
@@ -346,7 +346,7 @@ impl Focusable for ServerDialogView {
 
 impl Render for ServerDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.dialog.title();
+        let title = ADD_TITLE;
         let heading = ui_id(
             div()
                 .flex_none()
