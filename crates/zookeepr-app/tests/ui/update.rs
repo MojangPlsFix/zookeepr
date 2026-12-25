@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use zookeepr_app::ui::root::UpdateJobs;
-use zookeepr_app::vm::rail::Stop;
 use zookeepr_app::vm::update::{CHECK_EVERY_MS, COMMAND, SHIFT_MS, Unanswered};
 use zookeepr_proto::release::{Answer, CheckFailure, Checked, Release, Version};
 
