@@ -82,7 +82,7 @@ jobs:
     needs: version
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -135,7 +135,7 @@ jobs:
     needs: [version, linux]
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:55df7997f678586f1da390206429796c6210776a929c81aa4eb0d3bdc037bb59
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:c2dcdb1a63a8e8dee5e834b68a67fb91b27be5cee8f63caa5035522262ea3d1d
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
