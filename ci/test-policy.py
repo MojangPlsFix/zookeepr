@@ -57,7 +57,7 @@ DURATION_CONST = re.compile(rf"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*(?:std::time::)
 SLEEP_NAMED = re.compile(r"sleep\(\s*([A-Z][A-Z0-9_]*)\s*\)")
 AFFECTED_AREA = re.compile(r"\bint\[([\w-]+)\]=1")
 ACTIONS = "crates/zookeepr-app/src/ui/actions.rs"
-ACTION_DEF = re.compile(r'^    def\(\s*(?:"([^"]+)"|([A-Z_]+))', re.M)
+ACTION_DEF = re.compile(r'^    def\(\s*(?:"([^"]+)"|([\w:]+))', re.M)
 AGENT_COMMANDS = "ci/agent-commands.txt"
 GUIDE = "crates/zookeepr/src/skill/GUIDE.md"
 HARNESS_TABLE = Path("crates/zookeepr/src/agent/harness.rs")
@@ -367,8 +367,16 @@ def check_test_areas(root: Path, metadata: dict) -> list[str]:
 def check_agent_commands(root: Path) -> list[str]:
     source = (root / ACTIONS).read_text(encoding="utf-8")
     guide = (root / GUIDE).read_text(encoding="utf-8").splitlines()
-    names = dict(re.findall(r'\bconst (\w+): &str = "([^"]+)";', source))
-    actions = [text or names.get(name, name) for text, name in ACTION_DEF.findall(source)]
+
+    def named(name: str) -> str:
+        # A constant of the table's file, or `crate::a::b::NAME` of another one; one that is not found stays as written.
+        *path, last = name.split("::")
+        file = root / "crates/zookeepr-app/src" / ("/".join(path[1:]) + ".rs")
+        text = file.read_text(encoding="utf-8") if path and file.is_file() else source
+        found = re.search(rf'\bconst {last}: &str = "([^"]+)";', text)
+        return found.group(1) if found else name
+
+    actions = [text or named(name) for text, name in ACTION_DEF.findall(source)]
     problems, listed = [], set()
     if not actions:
         problems.append(f"agent-commands: no action found in {ACTIONS}: the rule has to follow the table")
@@ -494,18 +502,20 @@ def selftest() -> int:
 
         for file, text in [
             (ACTIONS, 'pub const OPEN: &str = "a.open";\npub const ACTIONS: &[ActionDef] = &[\n    def(OPEN, "x", Ctx::Global),\n'
-                      '    def(\n        "a.new",\n        "y",\n    ),\n    def("a.lost", "z", Ctx::Global),\n];\n'),
+                      '    def(\n        "a.new",\n        "y",\n    ),\n    def("a.lost", "z", Ctx::Global),\n'
+                      '    def(crate::vm::a::FAR, "f", Ctx::Global),\n];\n'),
+            ("crates/zookeepr-app/src/vm/a.rs", 'pub const FAR: &str = "a.far";\n'),
             (GUIDE, "    zookeepr thing new X\n"),
         ]:
             (root / file).parent.mkdir(parents=True, exist_ok=True)
             (root / file).write_text(text)
-        (root / AGENT_COMMANDS).write_text("# c\na.open - the window's\na.new = thing new\na.lost - gap\n")
+        (root / AGENT_COMMANDS).write_text("# c\na.open - the window's\na.new = thing new\na.lost - gap\na.far - gap\n")
         if got := check_agent_commands(root):
             failures.append(f"a complete list of commands reported {got}")
         (root / AGENT_COMMANDS).write_text("a.open -\na.new = thing old\na.gone - x\n")
         got = check_agent_commands(root)
         want = ["write `<action>", "names no `zookeepr thing old`", "`a.gone` is no action", "cannot do `a.open`",
-                "cannot do `a.lost`"]
+                "cannot do `a.lost`", "cannot do `a.far`"]
         if len(got) != len(want) or not all(any(w in g for g in got) for w in want):
             failures.append(f"agent-commands: got {got}")
 

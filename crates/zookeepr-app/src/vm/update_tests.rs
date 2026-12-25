@@ -507,3 +507,35 @@ fn a_quote_in_a_path_does_not_end_the_powershell_literal() {
         );
     }
 }
+
+/// AC-CLI-52: what an agent is told, and when it is asked for again.
+#[test]
+fn an_agent_is_told_the_last_answer_until_it_is_old() {
+    let time = |at: u64| at.to_string();
+    let told = |updates: &Updates| {
+        let told = updates.told(time);
+        (told.state, told.newest, told.checked_ms, told.reason.is_some())
+    };
+    let text = |version: &str| Some(version.to_owned());
+    let mut updates = started(Memory::default());
+    assert!(!updates.asking() && !updates.answers(0));
+    assert_eq!(told(&updates), (UpdateState::Unknown, None, None, false));
+    updates.unanswered(CheckFailure::Unreachable, 1_000);
+    assert_eq!(told(&updates), (UpdateState::Unknown, None, Some(1_000), true));
+    assert!(updates.answers(60_999) && !updates.answers(61_000));
+
+    assert!(updates.ask(false) && updates.asking());
+    updates.answered(Checked::Listed(found(None)), 100_000);
+    assert!(!updates.asking());
+    assert_eq!(
+        told(&updates),
+        (UpdateState::Current, text(RUNNING), Some(100_000), false)
+    );
+
+    updates.answered(Checked::Listed(found(Some("0.1.0-alpha.4"))), 200_000);
+    updates.unanswered(CheckFailure::Refused { wait_s: 600 }, 300_000);
+    let newer = (UpdateState::Newer, text("0.1.0-alpha.4"), Some(300_000), true);
+    assert_eq!(told(&updates), newer);
+    assert!(updates.answers(899_999), "GitHub still refuses");
+    assert!(!updates.answers(300_000 + CHECK_EVERY_MS), "it takes requests again");
+}

@@ -50,15 +50,19 @@ More commands:
     zookeepr terminal new --program NAME         one of the user's own programs (the [[programs]] of config.toml)
     zookeepr terminal send t_… "text" [--no-enter] [--force]
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
+    zookeepr terminal rename t_… NAME  |  terminal move t_… PLACE      "" brings the program's title back; 0 is the first tab
     zookeepr terminal close t_… [--force]        kills its processes and removes the tab
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
-    zookeepr worktree rename W NAME  |  worktree move W --group G  |  worktree remove W [--force] [--delete-branch]
+    zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
+    zookeepr worktree remove W [--force] [--delete-branch]
     zookeepr group create|rename|remove ...      folders that group worktrees in the app
-    zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME  |  project remove P [--force]
+    zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
+    zookeepr project move P PLACE  |  project remove P [--force]
     zookeepr env add user@server [--name N]      add a Linux server and connect it; `ssh://user@server:2222` for a port
     zookeepr env connect|disconnect E  |  env show|hide E  |  env move E PLACE      E is an id or a name, PLACE 0 the top
     zookeepr env edit E [--name N] [--icon I] [--color C] [--address A]
     zookeepr env remove E [--uninstall] [--force]    take a server out of the app; --uninstall takes zookeepr off it too
+    zookeepr update check                asks for zookeepr's newest release now; `reason` says why there was no answer
     zookeepr notify "build finished" [--title T] a notification tagged with your terminal
     zookeepr skill install|remove [--target claude|agents]   install or remove the skill stub that points here
     zookeepr errors [--json]             zookeepr's own errors and crashes, with the log lines around each, as text;
@@ -85,6 +89,7 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
   are done (blocked and failed still notify). Never for work the user asked to hear about.
 - Never run `agent update` with a name or `--all` unless the user asked: it changes programs the user relies on. When it
   is refused, tell the user which terminals to end; do not close them.
+- Tell the user of a newer zookeepr; he installs it in the app. Rename or move his tabs and projects only when he asked.
 - Close or remove only what you created. `terminal close`, `worktree remove`, `project remove` and `env remove` act at once.
 - Add, change or remove a server only when the user asked for it; he reads in the window which terminal did it.
 - Give an agent its task with `--prompt` (or `--prompt-file`) at the start, not by typing into a fresh tab.

@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{Agent, AgentList, AgentSpawned, AgentWait};
-use zookeepr_proto::app_ask::{AppAsk, EnvRow};
+use zookeepr_proto::app_ask::{AppAsk, EnvRow, UpdateChecked};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Hello, Refused, Welcome};
@@ -25,11 +25,11 @@ use zookeepr_proto::worktree::WorktreeRemoved;
 const EXEMPT: [(&str, &str); 9] = [
     (
         "Checked",
-        "`zookeepr update check` of the app's own installation prints it",
+        "`zookeepr app-update check` of the app's own installation prints it",
     ),
     (
         "CheckFailure",
-        "`zookeepr update check` of the app's own installation prints it",
+        "`zookeepr app-update check` of the app's own installation prints it",
     ),
     ("Handshake", "which message this is: the protocol itself"),
     ("Reply", "which message this is: the protocol itself"),
@@ -241,6 +241,10 @@ fn table() -> Vec<Message> {
         event(
             json!({"ev":"app.asked","seq":1,"ask":1,"op":{"do":"env_list"}}),
             &[("AppOp", "/op/do")],
+        ),
+        message::<UpdateChecked>(
+            json!({"installed":"1.0.0","state":"newer"}),
+            &[("UpdateState", "/state")],
         ),
         message::<EnvRow>(
             json!({"id":"native","name":"Linux","kind":"native","state":"connected","shown":true}),

@@ -1,6 +1,7 @@
 //! The app's own update (D55): which release is newer, its "In short", and the files an install needs with the check
 //! against the release's `SHA256SUMS`. Pure; the requests and the files are [`sys`], which the app runs as
-//! `zookeepr update check [<known>]` and `zookeepr update fetch <version> <dir>` (hidden). The install itself is the release's
+//! `zookeepr app-update check [<known>]` and `zookeepr app-update fetch <version> <dir>` (hidden; `zookeepr update check` is
+//! the user's and asks the app). The install itself is the release's
 //! own `install.sh` / `install.ps1` (`--update`, `-Update`), which the app starts.
 //!
 //! `SHA256SUMS` comes from the same release as the files: the check catches a damaged or incomplete download, not a
@@ -16,7 +17,7 @@ use zookeepr_proto::text::{hidden, joiner};
 use crate::usage::http::{RETRY_AFTER_CAP, parse_retry_after};
 
 /// The verbs `main` hands to [`sys::run`].
-pub const NOUN: &str = "update";
+pub const NOUN: &str = "app-update";
 pub const CHECK: &str = "check";
 pub const FETCH: &str = "fetch";
 

@@ -1,5 +1,5 @@
-//! A stand-in for zookeepr's releases on GitHub (D55): the list `zookeepr update check` reads and the files
-//! `zookeepr update fetch` downloads, over plain HTTP on 127.0.0.1. A process looks there when its `ZOOKEEPR_UPDATE_URL`
+//! A stand-in for zookeepr's releases on GitHub (D55): the list `zookeepr app-update check` reads and the files
+//! `zookeepr app-update fetch` downloads, over plain HTTP on 127.0.0.1. A process looks there when its `ZOOKEEPR_UPDATE_URL`
 //! is [`ReleaseServer::url`].
 
 use std::collections::BTreeMap;

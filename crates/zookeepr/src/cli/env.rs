@@ -88,6 +88,14 @@ pub(super) fn program(name: String) -> Call {
     ask(AppOp::Program { name }, None)
 }
 
+/// How long `update check` waits, in seconds: longer than the check may take.
+const CHECK_TIMEOUT_S: u64 = 60;
+
+/// `update check`.
+pub(super) fn update_check() -> Plan {
+    Plan::Wire(ask(AppOp::UpdateCheck, Some(CHECK_TIMEOUT_S)))
+}
+
 fn ask(op: AppOp, timeout_s: Option<u64>) -> Call {
     Call {
         method: APP_ASK,
@@ -209,6 +217,7 @@ mod tests {
                 json!({"do": "env_show", "env": "box", "shown": false, "force": true}),
                 None,
             ),
+            ("update check", json!({"do": "update_check"}), Some(60)),
             (
                 "env move box 2",
                 json!({"do": "env_move", "env": "box", "order": 2}),
@@ -242,6 +251,8 @@ mod tests {
             "env add dev@box --timeout 601",
             "env move box up",
             "env rename box x",
+            "update",
+            "update install",
             "terminal new --program lazygit -- sh",
         ] {
             let argv = std::iter::once("zookeepr").chain(argv.split(' '));

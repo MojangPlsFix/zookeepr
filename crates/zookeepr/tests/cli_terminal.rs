@@ -288,6 +288,33 @@ fn terminal_new_list_shapes() {
     });
 }
 
+/// AC-CLI-51: a tab takes the name and the place an agent gives it, its own as `current`.
+#[test]
+fn a_tab_is_renamed_and_moved() {
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
+    let dir = inst.path("src").join("app");
+    fs::create_dir_all(&dir).unwrap();
+    ok(&inst, &["project", "add", &s(&dir), "--folder"]);
+    let new = |title: &str| id_of(&ok(&inst, &["terminal", "new", "--cwd", &s(&dir), "--title", title]));
+    let (a, b, c) = (new("a"), new("b"), new("c"));
+    let list = || ok(&inst, &["terminal", "list"]);
+    ok(&inst, &["terminal", "move", &c, "0"]);
+    assert_eq!(ids(&list()), [&c, &a, &b].map(String::as_str));
+    ok(&inst, &["terminal", "rename", &c, "tests"]);
+    assert_eq!(list()[0]["title"], "tests");
+    inst.cli()
+        .env("ZOOKEEPR_TERMINAL_ID", &a)
+        .args(["terminal", "rename", "current", "mine"])
+        .run()
+        .assert_ok();
+    assert_eq!(list()[1]["title"], "mine");
+    // Without a name the tab has the program's title again.
+    ok(&inst, &["terminal", "rename", &c, ""]);
+    assert_ne!(list()[0]["title"], "tests");
+    err(&inst, &["terminal", "move", "t_nope", "0"], "terminal_not_found");
+}
+
 #[test]
 fn send_bracketed_paste_then_enter() {
     // AC-CLI-22.

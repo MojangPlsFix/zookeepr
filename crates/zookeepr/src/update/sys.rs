@@ -45,7 +45,7 @@ impl Unanswered {
     }
 }
 
-/// `zookeepr update check [<known>]` and `zookeepr update fetch <version> <dir>`; the exit code. An error is one line on
+/// `zookeepr app-update check [<known>]` and `zookeepr app-update fetch <version> <dir>`; the exit code. An error is one line on
 /// stderr, for a check with its [`CheckFailure`] on stdout.
 pub fn run(args: &[String]) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -54,7 +54,7 @@ pub fn run(args: &[String]) -> i32 {
         [CHECK, known] => told(check(Some(known))),
         [FETCH, version, dir] => fetch(version, Path::new(dir)),
         _ => {
-            eprintln!("usage: zookeepr update check [<known>] | fetch <version> <dir>");
+            eprintln!("usage: zookeepr app-update check [<known>] | fetch <version> <dir>");
             return 2;
         }
     };
