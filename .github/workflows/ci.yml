@@ -119,7 +119,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -187,7 +187,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -246,7 +246,7 @@ jobs:
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -308,7 +308,7 @@ jobs:
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -396,7 +396,7 @@ jobs:
     # Clean image (ci/images/linux/Dockerfile target `smoke`): no toolchain, no build libraries; `binutils` for `objdump`
     # only, `curl` and `jq` for ci/budget.sh. The steps are ci/smoke-2204.sh (shared with release.yml's smoke-linux).
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:c2dcdb1a63a8e8dee5e834b68a67fb91b27be5cee8f63caa5035522262ea3d1d
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:f3f3d50cb8018fa7fac47722ae10d28be96f3c7bd97468a1f05c96f68ce92d1d
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -521,7 +521,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -586,7 +586,7 @@ jobs:
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -663,7 +663,7 @@ jobs:
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -787,7 +787,7 @@ jobs:
     if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
