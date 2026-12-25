@@ -80,7 +80,7 @@ impl Reply {
 /// The skill roots of a core that knows only the skill: the row's key and the agents that read it.
 const SKILL_ROOTS: [(SkillTarget, &str, &str); 2] = [
     (SkillTarget::Claude, "claude", "Claude Code"),
-    (SkillTarget::Agents, "agents", "Codex, Pi, omp"),
+    (SkillTarget::Agents, "agents", "Codex, Pi, omp, OpenCode"),
 ];
 
 /// `skill.*` of a core that knows only the skill, a row per skill root.

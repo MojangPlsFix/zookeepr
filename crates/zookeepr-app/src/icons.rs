@@ -5,7 +5,7 @@
 //! Font Mono glyphs the spec names (codicons, devicons, Font Logos, Font Awesome, Material Design; licences in
 //! `licenses/symbols-nerd-font/`), exported by [`glyph_svg`], so their shapes and placement are those of the
 //! codepoints: the view box is the font's 2048-unit em square with the baseline at the ascent, which is where the
-//! glyph sat in an `icon` px line box. A glyph the user picks for a project or group (D31: the curated set or the
+//! glyph sat in an `icon` px line box. OpenCode's mark is in no font: its asset is drawn by hand in the same box. A glyph the user picks for a project or group (D31: the curated set or the
 //! Custom search) is drawn the same way from the embedded font at runtime ([`glyph_path`]). The font itself stays
 //! the fallback only for text programs produce (terminal cells, titles). No GPUI here: `ui::icons` serves these
 //! bytes as GPUI's asset source and paints them.
@@ -17,7 +17,9 @@ use ttf_parser::OutlineBuilder;
 use crate::font_files::{FontFile, pua_glyph};
 
 macro_rules! icons {
-    ($($(#[$doc:meta])* $variant:ident = $key:literal, $cp:literal;)*) => {
+    (@source) => { None };
+    (@source $cp:literal) => { Some($cp) };
+    ($($(#[$doc:meta])* $variant:ident = $key:literal $(, $cp:literal)?;)*) => {
         /// One chrome icon asset.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Icon {
@@ -35,10 +37,11 @@ macro_rules! icons {
                 }
             }
 
-            /// The Symbols Nerd Font Mono codepoint the asset is exported from (the `[icons]` value).
-            pub const fn source(self) -> char {
+            /// The Symbols Nerd Font Mono codepoint the asset is exported from (the `[icons]` value); `None`: the asset
+            /// is its own source.
+            pub const fn source(self) -> Option<char> {
                 match self {
-                    $(Icon::$variant => $cp,)*
+                    $(Icon::$variant => icons!(@source $($cp)?),)*
                 }
             }
 
@@ -76,6 +79,8 @@ icons! {
     Codex = "codex", '\u{ec81}';
     Pi = "pi", '\u{f03ff}';
     Omp = "omp", '\u{f0400}';
+    /// OpenCode's mark (MIT, github.com/anomalyco/opencode).
+    OpenCode = "opencode";
     /// cod-terminal: a shell tab.
     Shell = "shell", '\u{ea85}';
     /// The Copilot usage provider.
@@ -246,8 +251,12 @@ mod tests {
         let mut stale = Vec::new();
         for icon in Icon::ALL {
             let key = icon.key();
-            assert_eq!(icons.get(key).map(codepoint), Some(icon.source()), "[icons] {key}");
-            let want = glyph_svg_flipped(icon.source(), icon.flip()).unwrap_or_else(|| panic!("{key}: no outline"));
+            let Some(source) = icon.source() else {
+                assert_eq!(icons[key].as_bool(), Some(false), "[icons] {key}: from no font");
+                continue;
+            };
+            assert_eq!(icons.get(key).map(codepoint), Some(source), "[icons] {key}");
+            let want = glyph_svg_flipped(source, icon.flip()).unwrap_or_else(|| panic!("{key}: no outline"));
             if write {
                 let file = repo(&format!("crates/zookeepr-app/assets/{}", icon.path()));
                 std::fs::write(&file, &want).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
@@ -268,7 +277,7 @@ mod tests {
             ("resuming", Icon::Refresh),
         ] {
             assert_eq!(
-                codepoint(&spec["status"][state]["glyph"]),
+                Some(codepoint(&spec["status"][state]["glyph"])),
                 icon.source(),
                 "status.{state}"
             );
@@ -279,7 +288,7 @@ mod tests {
             .iter()
             .find(|e| e["name"].as_str() == Some(default))
             .expect("default icon");
-        assert_eq!(codepoint(&folder["cp"]), Icon::Folder.source());
+        assert_eq!(Some(codepoint(&folder["cp"])), Icon::Folder.source());
     }
 
     /// The em square is the glyph's line box: one em advance, ascent + descent = one em.
@@ -290,13 +299,8 @@ mod tests {
             i32::from(m.ascender) - i32::from(m.descender),
             i32::from(m.units_per_em)
         );
-        for icon in Icon::ALL {
-            assert_eq!(
-                FontFile::Icons.advance(icon.source()),
-                Some(m.units_per_em),
-                "{}",
-                icon.key()
-            );
+        for (icon, source) in Icon::ALL.iter().filter_map(|icon| Some((icon, icon.source()?))) {
+            assert_eq!(FontFile::Icons.advance(source), Some(m.units_per_em), "{}", icon.key());
         }
     }
 

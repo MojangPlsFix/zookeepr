@@ -2421,3 +2421,28 @@ SSH server". What follows is the agent's. Amends D43, whose commands all acted o
   icon shows there and in the modal. `WSL · ` and `SSH · ` stay in front, and Settings adds which distro it is. What `wsl.exe`,
   the snapshots and the ids use stays the distro's own.
 - **`RootView::edit_env` and `RootView::show_env_in_rail` do it without a window**, for `zookeepr env`.
+
+## OpenCode 1 and 2 (agent, 2026-12-25)
+
+(User, 2026-12-25: "let's just do OpenCode 1+2 for now", like Claude Code; no special handling that Herdr and Orca do not have.
+Amends D38, D40 and D41. What the programs do and its sources: `research/agents.md` §2b.)
+
+- **One agent, `opencode`, for both.** A user has one of the two on the `PATH`, and both take the same arguments. The oldest
+  versions are told per major, 1.15.0 and 2.1.0; the published version is asked by the installed one, and an update never
+  goes from 1 to 2.
+- **The session comes from the plugin alone.** Version 2 would create a session with an id of ours and 1 refuses one, so
+  none is chosen at the start. A tab whose agent reported none starts fresh: without the setup we do not know its session,
+  and `--continue` could show another tab's.
+- **One small plugin in the process of the interface**, as Herdr has it, since that is the terminal's own process. For
+  version 1 it needs an entry in `tui.jsonc`; `tui.json` is left alone. It is our code, credited to Herdr's idea.
+- **Version 1 gets its status from that plugin, as OSC 7501** (amends D38). D38 stands otherwise: the core reads
+  status from the terminal's output only, and nothing on a socket or from the screen. Without the setup version 1 shows none.
+- **`idle` after `working` is a result** (`Spec::reports_done`, the no-done rule of D39): neither version tells a finished turn
+  from an interrupted one.
+- **The shared service of version 2 is left as the user has it**: no `--standalone`, no setting changed. It keeps the
+  terminals' variables apart. Its MCP servers have those of the terminal that started it first; Herdr lives with that too.
+- **The prompt is the one word `--prompt=<text>`** (amends D40), since an operand is the folder to open.
+- **No default shortcut.** `Ctrl+Shift+6` is `Ctrl+^` to every program and may already be one of the user's own programs.
+  The action `tab.new_opencode` takes one.
+- **Its mark is drawn by us**, after its logo, since the symbol font has none.
+- **Left out**: choice of model or agent, older sessions, accounts, and the resume of a session shown on the web.

@@ -29,6 +29,7 @@ mod tests {
         for (text, want) in [
             ("2.1.295 (Claude Code)", "2.1.295"),
             ("codex-cli 0.163.0\n", "0.163.0"),
+            ("opencode v2.6.7\n", "2.6.7"),
             ("rust-v0.179.0", "0.179.0"),
             ("omp/19.4.11-canary.1 linux", "19.4.11-canary.1"),
             ("0.180.0-alpha.12.1", "0.180.0-alpha.12.1"),

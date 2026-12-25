@@ -326,7 +326,8 @@ mod tests {
                 "tab.new_claude",
                 "tab.new_codex",
                 "tab.new_omp",
-                "tab.new_pi"
+                "tab.new_pi",
+                "tab.new_opencode"
             ]
         );
     }

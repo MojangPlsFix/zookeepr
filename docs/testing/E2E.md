@@ -192,7 +192,7 @@ script = "idle.zkfake"                # log, then block on ctl until EOF or a si
 | `flood <bytes> <seed>` | the deterministic ANSI mix that `zk-emit` produces |
 | `probe` | sends `OSC 7501;?`, blocks for exactly one reply, logs it (AC-AGENT-18) |
 | `session create` / `session require` | creates `<h>/fake/sessions/<id>`, or exits 1 with `no such session` if it is missing (so a wrong `--resume` id fails like the real harness) |
-| `session hook [<id>] [<source>]` | creates the session `<id>` (else this launch's), then runs the session hook zookeepr installed for this harness the way the harness does: Claude Code's `settings.json` and Codex's `hooks.json` (`$CLAUDE_CONFIG_DIR`/`$CODEX_HOME`, else `<h>/providers/<harness>`; Codex only when `config.toml` trusts it) `SessionStart` handlers whose matcher takes `<source>` (default `startup`), with the hook JSON (`session_id`, `transcript_path` = `<h>/fake/sessions/<id>`, `source`) on stdin; omp and Pi: what the installed extension runs. Each run is logged to `<h>/fake/hooks.jsonl` (AC-RESUME-27) |
+| `session hook [<id>] [<source>]` | creates the session `<id>` (else this launch's), then runs the session hook zookeepr installed for this harness the way the harness does: Claude Code's `settings.json` and Codex's `hooks.json` (`$CLAUDE_CONFIG_DIR`/`$CODEX_HOME`, else `<h>/providers/<harness>`; Codex only when `config.toml` trusts it) `SessionStart` handlers whose matcher takes `<source>` (default `startup`), with the hook JSON (`session_id`, `transcript_path` = `<h>/fake/sessions/<id>`, `source`) on stdin; omp and Pi: what the installed extension runs; OpenCode: what the installed plugin runs. Each run is logged to `<h>/fake/hooks.jsonl` (AC-RESUME-27) |
 | `wait ctl [label]` | blocks until the test sends `next` on the control channel |
 | `wait input <bytes>` | raw mode; blocks until these bytes arrive on stdin |
 | `wait signal <SIG>` | blocks until the signal arrives (Windows: the console event standing in for it, `INT` = Ctrl+C, `TERM`/`HUP` = console close) |
@@ -1386,10 +1386,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 604 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 606 |
 | … exercised by at least one E2E journey (§7.2) | 248 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
-| … in neither, assigned below (§7.3) | 288 |
+| … in neither, assigned below (§7.3) | 290 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 

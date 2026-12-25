@@ -251,6 +251,8 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 37] = [
     ("tab.new_codex", &["Ctrl+Shift+3"]),
     ("tab.new_omp", &["Ctrl+Shift+4"]),
     ("tab.new_pi", &["Ctrl+Shift+5"]),
+    // No chord: `Ctrl+Shift+6` is `Ctrl+^` to the programs of everyone, whether they have OpenCode or not.
+    ("tab.new_opencode", &[]),
     ("tab.close", &["Ctrl+Shift+W"]),
     ("tab.next", &["Ctrl+Tab"]),
     ("tab.prev", &["Ctrl+Shift+Tab"]),

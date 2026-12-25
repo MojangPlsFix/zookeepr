@@ -1,4 +1,4 @@
-//! M3.X1 / AC-AGENT-15, 17: recorded OSC 7501 / OSC 133 streams of the four harnesses, replayed through the daemon's
+//! M3.X1 / AC-AGENT-15, 17: recorded OSC 7501 / OSC 133 streams of the harnesses, replayed through the daemon's
 //! VT (`zookeepr-vt`, no PTY) into the status machine. Each `tests/fixtures/vt/<harness>/<case>.vt` has its expected
 //! display sequence, final generation and reason, and the display after seen and after exit beside it in
 //! `<case>.expect`.
@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use zookeepr::agent::harness;
 use zookeepr::status::{self, Event, Report};
 use zookeepr_proto::model::{AgentStatus, Reason, Shown};
 use zookeepr_vt::{Hooks, ProgramStatus, SemanticPrompt, Terminal};
@@ -69,7 +70,11 @@ fn replay(bytes: &[u8]) -> Replay {
     };
     for fed in fed.lock().unwrap_or_else(PoisonError::into_inner).iter() {
         let changed = match fed {
-            Fed::Status(s) => status::apply(&mut out.status, Event::Report(Report::from_vt(s)), true, 1),
+            Fed::Status(s) => {
+                let report = Report::from_vt(s);
+                let reports_done = harness::reports_done(Some(report.app));
+                status::apply(&mut out.status, Event::Report(report), reports_done, 1)
+            }
             Fed::PromptStart => status::apply(&mut out.status, Event::PromptStart, true, 1),
         };
         if changed {

@@ -86,7 +86,8 @@ pub fn answer(published: &Published, body: &[u8]) -> Option<Release> {
 
 /// The warning of an installed version that reports no status to zookeepr.
 pub fn too_old(harness: Harness, installed: Option<&Release>) -> Option<String> {
-    let (installed, needed) = (installed?, harness.min_version());
+    let installed = installed?;
+    let needed = harness.min_version(installed.numbers()[0]);
     (installed.numbers() < [needed.0, needed.1, needed.2]).then(|| {
         format!(
             "{} {installed} is too old to report its status to zookeepr ({}.{}.{} or newer does)",

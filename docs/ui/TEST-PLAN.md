@@ -619,6 +619,7 @@ Setup for all of them:
 | Settings page (alpha 3) | `settings.rs`, `settings/shown.rs`, `settings/version.rs`, `tray/config.rs`, `stat/seen.rs`, `tests/fast_settings.rs`, `tests/fast_config/{edit,change}.rs` | `s-rail-settings`, `s-settings`, `s-settings-search`, `s-settings-small`, `s-settings-broken`, `s-settings-record`, `s-settings-update` | The byte-exact edits, links and permissions are unit tests; the UI tests write to a `config.toml` in memory (AC-RAIL-15, AC-CONFIG-07 to 16, 18, 19). |
 | Links and find in the terminal (alpha 4) | `term_view/links.rs`, `term_view/find.rs`, `find.rs`, `zookeepr-vt/tests/find.rs` | `s-link`, `s-link-hover`, `s-find` | The work of a search is counted in turns and matches per turn, never timed. |
 | Own programs (alpha 6) | `programs.rs`, `tests/fast_config/programs.rs` | `s-own-programs` | A real core starts the commands and refuses one that is not there (AC-TABS-29, AC-CONFIG-17). |
+| OpenCode (alpha 7) | `palette_modes.rs` | `s-opencode` | The chooser's row, mark and shortcut are the app's; launch, status and resume are the core's tests (AC-TABS-31, 32). |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
 | M1.U23 tray | `tray.rs` (unit: menu model, close → window, renderer and atlas handles dropped) | `s-tray-only`, `s-tray-dark`, `s-tray-light` | MAN-TRAY-*. Device destruction is the `bench` trace of AC-BUD-05. |

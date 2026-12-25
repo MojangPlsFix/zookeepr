@@ -64,6 +64,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("tab.new_codex", "New Codex tab", Ctx::Global),
     def("tab.new_omp", "New omp tab", Ctx::Global),
     def("tab.new_pi", "New Pi tab", Ctx::Global),
+    def("tab.new_opencode", "New OpenCode tab", Ctx::Global),
     def("tab.close", "Close tab", Ctx::Terminal),
     def("tab.next", "Next tab", Ctx::Global),
     def("tab.prev", "Previous tab", Ctx::Global),
