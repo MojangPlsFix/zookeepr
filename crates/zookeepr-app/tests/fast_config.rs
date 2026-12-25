@@ -197,10 +197,7 @@ fn mutators() -> Vec<Mutator> {
         (Section::Servers, |c| {
             let entry = Entry {
                 destination: "dev@build.example".to_owned(),
-                look: Look {
-                    name: Some("Build box".to_owned()),
-                    ..Look::default()
-                },
+                look: Look::default(),
             };
             c.servers.insert("build".to_owned(), entry);
         }),

@@ -10,15 +10,17 @@
 //! glyph whatever its name; the curated folder means "no icon" (R8's default).
 
 use std::ops::Range;
-use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 use zookeepr_proto::model::{Choice, EnvPath, Icon, NONE, ProjectView, Worktree};
 
 use crate::vm::env_look::{EnvEdit, Look};
-use crate::vm::filter::find;
 use crate::vm::rail::EnvIcon;
 use crate::vm::tree::{IconDraw, icon_draw, tint};
+
+mod glyphs;
+
+pub use glyphs::{GLYPHS, GlyphTable, Hit, glyph_named, search};
 
 /// `copy.*` of the modal.
 pub const EDIT_PROJECT: &str = "Edit project";
@@ -40,8 +42,6 @@ pub const NOT_IMAGE: &str = "Choose a PNG or SVG file";
 pub const ICON_COLUMNS: usize = 10;
 /// Glyph result rows shown at once (c3-edit-custom-icon draws five hits).
 pub const GLYPH_ROWS: usize = 6;
-/// Hits kept per search.
-const MAX_HITS: usize = 200;
 /// `metrics.picker.sv_width`, `sv_height`.
 pub const SV_WIDTH: f32 = 200.0;
 pub const SV_HEIGHT: f32 = 120.0;
@@ -149,122 +149,6 @@ pub enum Outcome {
     SaveEnv(String, EnvEdit),
     /// Open the platform file chooser for a PNG or SVG (AC-MODAL-16).
     ChooseImage,
-}
-
-/// One full-set search hit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hit {
-    pub name: String,
-    pub glyph: char,
-    /// The matched characters of `name` (R4).
-    pub matched: Option<Range<usize>>,
-}
-
-/// The Symbols Nerd Font glyph-name table (`ci/glyph-table.py`): raw DEFLATE of `name<TAB>hex<LF>` lines, inflated on
-/// first use and kept for the session (AC-MODAL-15).
-pub struct GlyphTable {
-    packed: &'static [u8],
-    names: OnceLock<String>,
-}
-
-impl GlyphTable {
-    pub const fn new(packed: &'static [u8]) -> GlyphTable {
-        GlyphTable {
-            packed,
-            names: OnceLock::new(),
-        }
-    }
-
-    /// Whether the table was inflated.
-    pub fn is_loaded(&self) -> bool {
-        self.names.get().is_some()
-    }
-
-    /// The compressed size in bytes.
-    pub fn packed_len(&self) -> usize {
-        self.packed.len()
-    }
-
-    /// The lines, inflating them on the first call; a corrupt table reads as empty.
-    pub fn lines(&self) -> &str {
-        self.names.get_or_init(|| {
-            miniz_oxide::inflate::decompress_to_vec(self.packed)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .unwrap_or_default()
-        })
-    }
-}
-
-/// The bundled table (Symbols Nerd Font 3.5.1).
-pub static GLYPHS: GlyphTable = GlyphTable::new(include_bytes!("../../assets/glyphnames.deflate"));
-
-/// `name<TAB>hex` → (name, glyph).
-fn entry(line: &str) -> Option<(&str, char)> {
-    let (name, hex) = line.split_once('\t')?;
-    Some((name, char::from_u32(u32::from_str_radix(hex, 16).ok()?)?))
-}
-
-/// The glyph called exactly `name` in `lines`.
-pub fn glyph_named(lines: &str, name: &str) -> Option<char> {
-    let mut entries = lines.lines().filter_map(entry);
-    entries.find(|(known, _)| *known == name).map(|(_, glyph)| glyph)
-}
-
-/// The codepoint a query names: `U+F1617`, `u+f1617` or `f1617` (4–6 hex digits).
-fn codepoint(query: &str) -> Option<char> {
-    let hex = query
-        .strip_prefix("U+")
-        .or_else(|| query.strip_prefix("u+"))
-        .unwrap_or(query);
-    let digits = (4..=6).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit());
-    digits
-        .then(|| char::from_u32(u32::from_str_radix(hex, 16).ok()?))
-        .flatten()
-}
-
-/// Full-set glyph search (AC-MODAL-14): a pasted codepoint first lists the glyphs at it; then names containing the
-/// query, those whose part after the prefix is the query first, then those where it starts a word (after `-` or
-/// `_`), then the rest, each tier in name order. At most [`MAX_HITS`].
-pub fn search(lines: &str, query: &str) -> Vec<Hit> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let at = codepoint(query);
-    let mut hits: Vec<(u8, Hit)> = Vec::new();
-    for (name, glyph) in lines.lines().filter_map(entry) {
-        if Some(glyph) == at {
-            hits.push((
-                0,
-                Hit {
-                    name: name.to_owned(),
-                    glyph,
-                    matched: None,
-                },
-            ));
-            continue;
-        }
-        let Some(matched) = find(name, query) else { continue };
-        let rest = name.split_once('-').map_or(name, |(_, rest)| rest);
-        let tier = if rest.eq_ignore_ascii_case(query) {
-            1
-        } else if matched.start == 0 || matches!(name.as_bytes()[matched.start - 1], b'-' | b'_') {
-            2
-        } else {
-            3
-        };
-        hits.push((
-            tier,
-            Hit {
-                name: name.to_owned(),
-                glyph,
-                matched: Some(matched),
-            },
-        ));
-    }
-    hits.sort_by_key(|(tier, _)| *tier);
-    hits.into_iter().take(MAX_HITS).map(|(_, hit)| hit).collect()
 }
 
 /// Hue (degrees, 0–360), saturation and value (0–1) of the custom colour picker.
