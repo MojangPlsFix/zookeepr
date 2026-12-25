@@ -274,8 +274,9 @@ impl RootView {
                 if selected {
                     *s.tab_wire.borrow_mut() = None;
                 }
+                // A distro that stopped is not booted again here either (D37).
                 if s.quit.is_none() {
-                    self.schedule_retry(env, cx);
+                    self.after_loss(env, cx);
                 }
                 self.save(cx);
                 self.refresh_rail(cx);

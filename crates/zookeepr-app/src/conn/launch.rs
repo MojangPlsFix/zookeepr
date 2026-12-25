@@ -8,7 +8,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 
-use super::{BUILD, THREAD_STACK, distro_running};
+use super::{BUILD, THREAD_STACK};
 use crate::ssh_deploy::{self, Session, Ssh};
 use crate::vm::server::{End, Server};
 use crate::wsl_deploy::{Deploy, FileMemo};
@@ -94,16 +94,6 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// For a distro's launch (one that deploys), whether that distro runs now (one `wsl.exe -l --running -q`, which
-    /// boots nothing); `None` for any other launch or when the query fails. Asked off the UI thread when the bridge
-    /// ended, so a terminated distro is not booted again by the reconnect (D37).
-    pub fn distro_running(&self) -> Option<bool> {
-        match self.deploy.as_ref()? {
-            Before::Distro(deploy) => distro_running(&deploy.label),
-            Before::Server(_) => None,
-        }
-    }
-
     /// Whether the link itself gives up an attempt on which nothing moves. Signing in and sending the program take as long
     /// as they take, so no fixed deadline fits a server.
     pub(super) fn times_itself(&self) -> bool {
@@ -392,7 +382,7 @@ mod tests {
         );
         let launch = Launch::ssh(&server, plain);
         assert_eq!(launch.label, "ssh:build");
-        assert!(launch.times_itself() && launch.distro_running().is_none() && !launch.asks());
+        assert!(launch.times_itself() && !launch.asks());
         assert!(Launch::ssh(&server, ssh).asks() && !Launch::native("/z".into()).asks());
         let distro = Launch::wsl(Deploy::wsl("Ubuntu", bundle, None));
         assert!(!distro.times_itself() && !Launch::native("/z".into()).times_itself());

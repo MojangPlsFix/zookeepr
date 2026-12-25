@@ -8,6 +8,7 @@ use gpui::{ClipboardItem, Context, Window};
 use super::RootView;
 use crate::conn::{Before, Launch};
 use crate::ui::press::released;
+use crate::ui::window::AppConfig;
 use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL, SHOW_HERE};
 use crate::vm::env_chooser;
 use crate::vm::rail::RailAction;
@@ -40,19 +41,18 @@ impl RootView {
         if end.is_some_and(|end| !matches!(end, End::Lost)) {
             self.wake_twins(env, cx);
         }
+        let query = cx.try_global::<AppConfig>().map(AppConfig::distro_query);
         let Some(s) = self.session.as_mut() else { return };
         let distro = |l: &Launch| matches!(l.deploy, Some(Before::Distro(_)));
-        let Some(launch) = s.envs[env].spec.launch.clone().filter(distro) else {
+        let Some(query) = query.filter(|_| s.envs[env].spec.launch.as_ref().is_some_and(distro)) else {
             self.schedule_retry(env, cx);
             return;
         };
         let id = &s.envs[env].spec.id;
         let name = wsl_id::distro_of(id).unwrap_or(id).to_owned();
         s.retry[env] = Some(cx.spawn(async move |this, cx| {
-            let running = cx
-                .background_executor()
-                .spawn(async move { launch.distro_running() })
-                .await;
+            let asked = name.clone();
+            let running = cx.background_executor().spawn(async move { query(&asked) }).await;
             released(cx).await;
             let _ = this.update(cx, |this, cx| {
                 if env_chooser::reconnects_after_loss(running) {
