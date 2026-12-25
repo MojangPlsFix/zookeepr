@@ -919,6 +919,8 @@ jobs:
       # recurring-failure classifier on canned logs (AC-BUILD-29).
       - name: ac-ids
         run: just ac-ids
+      - name: merge-markers
+        run: ci/merge-markers.sh
       - name: git hooks
         run: bash ci/tests/hooks.sh
       - name: budget clock

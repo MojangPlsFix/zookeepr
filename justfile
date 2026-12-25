@@ -840,6 +840,7 @@ precheck:
     step cargo fmt --all -- --check
     step {{ python }} ci/file-size-check.py
     step just ac-ids
+    step ci/merge-markers.sh
     step env CI_LINT_REQUIRE_ACTIONLINT=1 just ci-lint
     step just test-policy
     step just agent-docs
