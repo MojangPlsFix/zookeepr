@@ -9,7 +9,7 @@
 //! With idle exit enabled, every change of the load (a client added or removed, a role accepted, the terminal
 //! counts) re-evaluates the idle deadline under the lock and re-arms the timer thread when it moved.
 //!
-//! Each entry also keeps its connection's `app.view`, so removing the entry (EOF) clears it; which app gets an
+//! Each entry also keeps its connection's `app.view` and settings, so removing the entry (EOF) clears it; which app gets an
 //! app-only event is in `apps`.
 //!
 //! The hub is also the terminals' [`Host`]: their events, their live count and their coalescing deadlines.
@@ -40,6 +40,7 @@ use crate::core::info::{DaemonInfo, Live, Waiting};
 use crate::core::keeper::Flags;
 use crate::core::list_order::{List, Watch};
 use crate::core::restart::Gate;
+use crate::core::settings::Prefs;
 use crate::core::timer::Cmd;
 use crate::term::Host;
 use pulse::Pulse;
@@ -93,6 +94,8 @@ struct Entry {
     view: Option<AppView>,
     /// [`Registry::views`] at its last view that had the focus.
     focused: u64,
+    /// What it pushed with `core.settings` and `display.set`.
+    prefs: Prefs,
     /// The running app it belongs to (`Hello::app`).
     app: Option<String>,
     /// An app that answers what a terminal asks ([`ANSWERS`]).
@@ -366,6 +369,7 @@ impl Hub {
                 subscribed: false,
                 view: None,
                 focused: 0,
+                prefs: Prefs::default(),
                 app: None,
                 answers: false,
             },

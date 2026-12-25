@@ -30,7 +30,7 @@ use crate::core::dispatch::StopKind;
 use crate::core::info::DaemonInfo;
 use crate::core::lifecycle::hang_up_reason;
 use crate::core::ops::Ops;
-use crate::core::settings::{self, Prefs, Push};
+use crate::core::settings::Prefs;
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
 use crate::term::registry::Terminals;
@@ -232,20 +232,6 @@ impl Shared {
         }
     }
 
-    /// Applies an app push; a change is committed to `core.json` before this returns.
-    fn apply_prefs(&self, push: Push) -> Result<(), String> {
-        let mut prefs = self.prefs.lock().unwrap_or_else(PoisonError::into_inner);
-        if !prefs.apply(push) {
-            return Ok(());
-        }
-        self.usage.switches(prefs.effective_settings().usage);
-        self.setup.sync(prefs.effective_settings().resume.harness_hooks);
-        match &self.core_file {
-            Some(file) => file.update(|record| prefs.store(&mut record.rest)),
-            None => Ok(()),
-        }
-    }
-
     fn lock_prefs(&self) -> std::sync::MutexGuard<'_, Prefs> {
         self.prefs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -254,11 +240,6 @@ impl Shared {
     pub(crate) fn prefs_now(&self) -> (Settings, Option<Display>) {
         let prefs = self.lock_prefs();
         (prefs.effective_settings(), prefs.display.clone())
-    }
-
-    /// The cell size in px for the terminals' size reports.
-    pub(crate) fn cell(&self) -> (u32, u32) {
-        settings::cell_px(self.lock_prefs().display.as_ref())
     }
 
     /// Records the first accepted stop reason and wakes [`Server::wait_stop`].

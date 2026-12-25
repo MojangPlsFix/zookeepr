@@ -146,7 +146,12 @@ fn read_frames(
         let back = queue.heard();
         if frame.kind() != Kind::Msg {
             // DATA, CREDIT, RESIZE, FOCUS and CLOSE address this connection's attach streams.
-            shared.terminals.frame(id, frame, shared.cell());
+            let cell = if frame.kind() == Kind::Resize {
+                shared.cell(id)
+            } else {
+                (0, 0)
+            };
+            shared.terminals.frame(id, frame, cell);
             if back {
                 shared.looks_again(id);
             }

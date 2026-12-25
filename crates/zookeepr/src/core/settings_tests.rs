@@ -43,6 +43,33 @@ fn only_a_changed_push_counts() {
     assert_eq!(prefs.settings.as_ref().map(|s| s.scrollback.lines), Some(2000));
 }
 
+/// AC-SSH-89: the settings follow the user from one computer to the other; an app that pushed only one kind, or none, leaves
+/// the rest as it is.
+#[test]
+fn another_apps_pushes_replace_only_what_it_pushed() {
+    let mut in_force = Prefs {
+        settings: Some(settings(1000)),
+        display: Some(display([0, 0, 0])),
+    };
+    assert!(!in_force.adopt(Prefs::default()));
+    assert!(!in_force.adopt(in_force.clone()));
+    let laptop = Prefs {
+        settings: Some(settings(2000)),
+        display: None,
+    };
+    assert!(in_force.adopt(laptop.clone()));
+    assert_eq!(
+        (&in_force.settings, in_force.display.is_some()),
+        (&laptop.settings, true)
+    );
+    let both = Prefs {
+        settings: Some(settings(3000)),
+        display: Some(display([1, 1, 1])),
+    };
+    assert!(in_force.adopt(both.clone()));
+    assert_eq!(in_force, both);
+}
+
 #[test]
 fn defaults_apply_before_the_first_push() {
     let prefs = Prefs::default();

@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::{ProjectId, TerminalId};
-use zookeepr_proto::msg::{AppView, EventBody};
+use zookeepr_proto::msg::{AppView, Display, EventBody};
 
 use super::super::conn::encode;
 use super::{ClientId, EventRef, Hub, Registry};
 use crate::core::app::{self, AppConn};
+use crate::core::settings::{Prefs, Push};
 
 impl Registry {
     /// The app connections. One that is silent shows nothing: its last view is from before it went to sleep.
@@ -58,6 +59,28 @@ impl Hub {
             }
             entry.view = Some(view);
         }
+    }
+
+    /// Keeps `push` as what client `id` pushed.
+    pub(crate) fn keep_prefs(&self, id: ClientId, push: Push) {
+        if let Some(entry) = self.lock().clients.get_mut(&id) {
+            entry.prefs.apply(push);
+        }
+    }
+
+    /// What the current app pushed; `None` with no app.
+    pub(crate) fn app_prefs(&self) -> Option<Prefs> {
+        let reg = self.lock();
+        let id = reg.app()?.id;
+        reg.clients.get(&id).map(|entry| entry.prefs.clone())
+    }
+
+    /// The display client `id` pushed.
+    pub(crate) fn display_of(&self, id: ClientId) -> Option<Display> {
+        self.lock()
+            .clients
+            .get(&id)
+            .and_then(|entry| entry.prefs.display.clone())
     }
 
     /// Client `id`'s last `app.view`.

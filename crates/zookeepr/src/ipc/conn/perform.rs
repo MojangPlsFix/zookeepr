@@ -136,7 +136,7 @@ pub(super) fn perform(
         // client first, so a subscriber takes what those events carry from them, never from this reply. Queuing under
         // that lock would send `welcome` before its role is recorded.
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
-        Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.take_prefs(push))),
+        Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.take_prefs(id, push))),
         Action::View { id: request, view } => {
             // The view first: a completion arriving between the two judges the terminal watched, not unseen.
             shared.hub.set_view(id, view.clone());
@@ -347,7 +347,7 @@ fn terminal(
         TermOp::Attach(params) => {
             let mut sent = true;
             let outlet: Arc<dyn Outlet> = Arc::clone(queue) as Arc<dyn Outlet>;
-            let attached = terminals.attach(id, role, outlet, &params, shared.cell(), |ok| {
+            let attached = terminals.attach(id, role, outlet, &params, shared.cell(id), |ok| {
                 sent = reply(queue, result(request, Ok(ok)));
                 sent
             });

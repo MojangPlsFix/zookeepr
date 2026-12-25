@@ -421,3 +421,60 @@ fn bad_pushes_change_nothing() {
     assert!(server.settings().shell_integration);
     assert!(!home.core_path().exists(), "a memory-only server writes no core.json");
 }
+
+/// AC-SSH-89: two computers on one core. The settings and the display in force are those of the app the user is at; the
+/// other's come with the focus of its window, or once it is the only one left.
+#[test]
+fn the_settings_follow_the_user_to_another_app() {
+    let home = Home::new();
+    let server = home.serve_persisted();
+    let app = |lines: u32, bg: &str| {
+        let mut app = home.client("app");
+        app.ok(1, "core.settings", json!({"scrollback": {"lines": lines}}));
+        let mut display = display();
+        display["bg"] = json!(bg);
+        app.ok(2, "display.set", display);
+        app.subscribe();
+        app
+    };
+    let view = |app: &mut Client, focused: bool| {
+        app.ok(3, "app.view", json!({"visible": true, "focused": focused}));
+    };
+    let in_force = || {
+        (
+            server.settings().scrollback.lines,
+            server.display().expect("a display").bg,
+        )
+    };
+    let (of_desk, of_laptop) = ((1000, Rgb([0; 3])), (2000, Rgb([1; 3])));
+    let mut desk = app(1000, "#000000");
+    view(&mut desk, true);
+    let mut laptop = app(2000, "#010101");
+    view(&mut laptop, false);
+    assert_eq!(in_force(), of_desk, "the laptop only connected");
+    view(&mut laptop, true);
+    view(&mut desk, false);
+    assert_eq!(in_force(), of_laptop);
+    assert_eq!(home.core_json()["settings"]["scrollback"]["lines"], 2000, "kept too");
+    desk.ok(
+        4,
+        "core.settings",
+        json!({"scrollback": {"lines": 1000}, "shell": "/bin/fish"}),
+    );
+    assert_eq!(in_force(), of_laptop, "a reload on the computer he left");
+    drop(laptop);
+    let start = Instant::now();
+    while in_force() != of_desk {
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", in_force());
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(server.settings().shell, "/bin/fish");
+    drop(desk);
+
+    let mut cli = home.client("cli");
+    status_until(&mut cli, |status| status["core"]["app_attached"] == false);
+    assert_eq!(in_force(), of_desk, "the last one's stay");
+    for m in ["core.settings", "display.set"] {
+        assert!(matches!(cli.call(1, m, json!({})).reply, Reply::Err(_)), "{m}");
+    }
+}

@@ -631,6 +631,13 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(err) => send(req.id, Err(err)),
         },
         Method::EventsSubscribe => Action::Subscribe { id: req.id },
+        Method::CoreSettings | Method::DisplaySet | Method::AppView if !app::may_view(conn.role()) => send(
+            req.id,
+            Err(ErrorBody::bad_request(format!(
+                "{} is accepted only on an app connection",
+                req.m
+            ))),
+        ),
         Method::CoreSettings => match req.params::<Settings>() {
             Ok(settings) => Action::Prefs {
                 id: req.id,
@@ -645,10 +652,6 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             },
             Err(err) => send(req.id, Err(err)),
         },
-        Method::AppView if !app::may_view(conn.role()) => send(
-            req.id,
-            Err(ErrorBody::bad_request("app.view is accepted only on an app connection")),
-        ),
         Method::AppView => match req.params::<AppView>() {
             Ok(view) => Action::View { id: req.id, view },
             Err(err) => send(req.id, Err(err)),
