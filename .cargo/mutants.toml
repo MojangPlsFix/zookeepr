@@ -63,6 +63,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/ipc/resumer.rs",  # IO shell: resume start, launch thread, `terminal.resume`/`core.resume_all`; decisions live in resume/
   "crates/zookeepr/src/ipc/clock.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/conn.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/conn/perform.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/conn/projects.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/core_file.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/daemon.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/hub.rs",   # IO shell; decisions live in core/ and ipc/launch/
