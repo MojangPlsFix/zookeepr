@@ -12,6 +12,7 @@
 //! [`Gesture::for_click_count`] and calls [`Terminal::select`] with the press cell as `anchor` and the pointer cell
 //! as `to`. Nothing here depends on the viewport position except cells given in [`Space::Viewport`] coordinates.
 
+use crate::placeholder::blanked;
 use crate::terminal::{Error, Terminal, check};
 use ghostty_vt_sys::*;
 use std::ptr;
@@ -265,7 +266,7 @@ impl Formatter {
         let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(out, len) }).into_owned();
         // SAFETY: `out`/`len` came from `format_alloc` with the default allocator and are freed exactly once.
         unsafe { ghostty_free(ptr::null(), out, len) };
-        Ok(text)
+        Ok(blanked(text))
     }
 }
 

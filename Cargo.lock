@@ -7534,6 +7534,7 @@ name = "zookeepr-vt"
 version = "0.1.0-alpha.6"
 dependencies = [
  "ghostty-vt-sys",
+ "zookeepr-proto",
 ]
 
 [[package]]
