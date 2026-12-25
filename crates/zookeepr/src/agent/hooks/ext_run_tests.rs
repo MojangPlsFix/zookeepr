@@ -29,6 +29,10 @@ console.log(JSON.stringify(Object.keys(handlers).sort()));
 /// `[route's session, {session: [parent, status, permissions, questions]}]`. Prints what it wrote to the terminal.
 const PLUGIN_DRIVER: &str = r#"
 import { pathToFileURL } from "node:url";
+// The driver is the clock.
+const timers = new Set();
+globalThis.setInterval = (tick) => { const timer = { tick }; timers.add(timer); return timer; };
+globalThis.clearInterval = (timer) => timers.delete(timer);
 const plugin = (await import(pathToFileURL(process.argv[2]).href)).default;
 let route, sessions = {}, dispose, wrote = [];
 const handlers = {};
@@ -57,10 +61,11 @@ if (process.env.VERSION === "1") {
 for (const [shown, known] of JSON.parse(process.env.SCREENS)) {
   [route, sessions] = [shown, known];
   for (const id of Object.keys(known)) handlers["session.updated"]?.({ properties: { info: get(id) } });
-  await new Promise((resolve) => setTimeout(resolve, 450));
+  // Twice: what did not change is told once.
+  for (const { tick } of [...timers, ...timers]) tick();
 }
 dispose?.();
-console.log(JSON.stringify([plugin.id, ...wrote, Object.keys(handlers).length]));
+console.log(JSON.stringify([plugin.id, ...wrote, Object.keys(handlers).length + timers.size]));
 "#;
 
 /// The fake `zookeepr`: a copy of the runtime under that name, run in a directory where `agent.js` (its first
