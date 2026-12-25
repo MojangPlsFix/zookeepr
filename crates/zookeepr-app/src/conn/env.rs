@@ -12,6 +12,7 @@ use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
+use zookeepr_proto::app_ask::AppAsked;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
@@ -65,6 +66,7 @@ pub const TERMINAL_UPDATE: &str = "terminal.update";
 /// `terminal.update` ids start here, apart from the connection's own request ids: only a refusal is heard.
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
+mod asks;
 mod exited;
 mod features;
 mod harnesses;
@@ -271,6 +273,8 @@ pub enum Update {
     },
     Activate(Activate),
     FocusRequested(FocusRequested),
+    /// A terminal there asks the app ([`EnvConn::answer`]).
+    Asked(AppAsked),
     /// The `notify` event (OSC 9/777, `zookeepr notify`): a desktop notification to show.
     Notify(Notify),
     /// The `attention` event: an agent in an unwatched tab asks for the user.
@@ -379,6 +383,8 @@ pub struct EnvConn {
     pub welcome: Option<Welcome>,
     /// The core that answered last, and where ([`twin`]).
     led: Option<twin::Led>,
+    /// The build of a core that refused the current link.
+    refused_build: Option<String>,
     /// The current link's core against the build its bridge starts: what may be sent, and the update banner (M5.D1).
     upgrade: Upgrade,
     /// The view to tell the core of once it takes requests ([`EnvConn::push_view`]).
@@ -438,6 +444,7 @@ impl EnvConn {
             worktrees: Vec::new(),
             welcome: None,
             led: None,
+            refused_build: None,
             upgrade: Upgrade::Current,
             held_view: None,
             link_build: None,
@@ -493,6 +500,17 @@ impl EnvConn {
     /// Where the current link's core stands against this app's build.
     pub fn upgrade(&self) -> Upgrade {
         self.upgrade
+    }
+
+    /// The build (`<version>+<hash>`) of the core at the other end of the link.
+    pub fn core_build(&self) -> Option<&str> {
+        let welcomed = self.welcome.as_ref().map(|welcome| &welcome.build);
+        welcomed.or(self.refused_build.as_ref()).map(String::as_str)
+    }
+
+    /// The build the link's bridge starts.
+    pub fn link_build(&self) -> Option<&str> {
+        self.link_build.as_deref()
     }
 
     /// The core's pid, while connected.

@@ -3,7 +3,9 @@
 //! Boundary: no `gpui` import (checked); in mutation scope (D18a).
 
 pub mod a11y;
+pub mod about;
 pub mod agents;
+pub mod app_asks;
 pub mod ask;
 pub mod attach_plan;
 pub mod attention;
@@ -20,6 +22,7 @@ pub mod drvfs;
 pub mod e2e_control;
 pub mod edit;
 pub mod env_chooser;
+pub mod env_look;
 pub mod env_snapshot;
 pub mod errors;
 pub mod filter;

@@ -4,13 +4,13 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 use ureq::tls::RootCerts;
-use zookeepr_proto::release::{MARK, Source, Version};
+use zookeepr_proto::release::{CheckFailure, Checked, MARK, Source, Version};
 
-use super::{CHECK, FETCH, SUMS, answer, file_url, files, list_url, verify};
+use super::{CHECK, FETCH, Limits, SUMS, answer, file_url, files, latest_of, latest_url, list_url, refusal, verify};
 use crate::core::info::VERSION;
 use crate::usage::http::user_agent;
 use crate::usage::http_sys::tls;
@@ -33,14 +33,28 @@ struct Limit {
     time: Duration,
 }
 
-/// `zookeepr update check` and `zookeepr update fetch <version> <dir>`; the exit code. An error is one line on stderr.
+/// Why a request got no answer to use, and the detail for the log.
+struct Unanswered {
+    why: CheckFailure,
+    detail: String,
+}
+
+impl Unanswered {
+    fn new(why: CheckFailure, detail: String) -> Unanswered {
+        Unanswered { why, detail }
+    }
+}
+
+/// `zookeepr update check [<known>]` and `zookeepr update fetch <version> <dir>`; the exit code. An error is one line on
+/// stderr, for a check with its [`CheckFailure`] on stdout.
 pub fn run(args: &[String]) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
-        [CHECK] => check(),
+        [CHECK] => told(check(None)),
+        [CHECK, known] => told(check(Some(known))),
         [FETCH, version, dir] => fetch(version, Path::new(dir)),
         _ => {
-            eprintln!("usage: zookeepr update check | fetch <version> <dir>");
+            eprintln!("usage: zookeepr update check [<known>] | fetch <version> <dir>");
             return 2;
         }
     };
@@ -57,17 +71,43 @@ fn source() -> Result<Source, String> {
     Source::of(|key| std::env::var(key).ok()).ok_or_else(|| "this instance does not look for updates".to_owned())
 }
 
-fn check() -> Result<(), String> {
-    let source = source()?;
-    let running = Version::parse(VERSION).ok_or_else(|| format!("{VERSION} is no released version"))?;
+/// Prints what a check brought.
+fn told(checked: Result<Checked, Unanswered>) -> Result<(), String> {
+    let print = |json: serde_json::Result<String>| json.map(|json| println!("{json}")).map_err(|e| e.to_string());
+    match checked {
+        Ok(checked) => print(serde_json::to_string(&checked)),
+        Err(Unanswered { why, detail }) => {
+            print(serde_json::to_string(&why))?;
+            Err(detail)
+        }
+    }
+}
+
+/// Looks for a release. With `known`, the one the app knows already, the list is only read when the latest is another.
+fn check(known: Option<&str>) -> Result<Checked, Unanswered> {
+    let local = |detail| Unanswered::new(CheckFailure::Local, detail);
+    let source = source().map_err(local)?;
+    let running = Version::parse(VERSION).ok_or_else(|| local(format!("{VERSION} is no released version")))?;
+    if let Some(known) = known {
+        let known = Version::parse(known).ok_or_else(|| local(format!("{known:?} is no version")))?;
+        if latest(&source)? == Some(known) {
+            return Ok(Checked::Unchanged);
+        }
+    }
     let mut body = Vec::new();
-    client(&source, &SMALL)
+    client(&source, &SMALL, REDIRECTS)
         .get(&list_url(&source), &SMALL)?
         .read_to_end(&mut body)
-        .map_err(|e| format!("cannot read the release list: {e}"))?;
-    let answer = serde_json::to_string(&answer(&body, &running)?).map_err(|e| e.to_string())?;
-    println!("{answer}");
-    Ok(())
+        .map_err(|e| Unanswered::new(CheckFailure::Unreachable, format!("cannot read the release list: {e}")))?;
+    answer(&body, &running)
+        .map(Checked::Listed)
+        .map_err(|e| Unanswered::new(CheckFailure::Unusable, e))
+}
+
+/// The version of the latest release, from where its page redirects to.
+fn latest(source: &Source) -> Result<Option<Version>, Unanswered> {
+    let response = client(source, &SMALL, 0).ask(&latest_url(source))?;
+    Ok(header(&response, "location").and_then(latest_of))
 }
 
 /// Downloads what an install of `version` needs into the new folder `dir`, marked as the updater's ([`MARK`]), and checks
@@ -115,7 +155,9 @@ fn download(source: &Source, version: &Version, dir: &Path) -> Result<(), String
 
 /// Saves `file` of release `version` in `dir`; its SHA-256.
 fn save(source: &Source, version: &Version, file: &str, dir: &Path, limit: &Limit) -> Result<String, String> {
-    let mut from = client(source, limit).get(&file_url(source, version, file), limit)?;
+    let mut from = client(source, limit, REDIRECTS)
+        .get(&file_url(source, version, file), limit)
+        .map_err(|e| e.detail)?;
     let path: PathBuf = dir.join(file);
     let mut to = File::create(&path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     let mut hash = Sha256::new();
@@ -136,15 +178,21 @@ fn save(source: &Source, version: &Version, file: &str, dir: &Path, limit: &Limi
     Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+type Response = ureq::http::Response<ureq::Body>;
+
 struct Client(ureq::Agent);
 
-/// A client for `source`: HTTPS only, unless the configured server is a plain one.
-fn client(source: &Source, limit: &Limit) -> Client {
+fn header<'a>(response: &'a Response, name: &str) -> Option<&'a str> {
+    response.headers().get(name)?.to_str().ok()
+}
+
+/// A client for `source` that follows `redirects`: HTTPS only, unless the configured server is a plain one.
+fn client(source: &Source, limit: &Limit, redirects: u32) -> Client {
     let plain = matches!(source, Source::Server(url) if url.starts_with("http://"));
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(limit.time))
         .timeout_connect(Some(CONNECT_TIMEOUT))
-        .max_redirects(REDIRECTS)
+        .max_redirects(redirects)
         .https_only(!plain)
         .http_status_as_error(false)
         .user_agent(user_agent())
@@ -154,21 +202,48 @@ fn client(source: &Source, limit: &Limit) -> Client {
 }
 
 impl Client {
-    /// The body of a successful `GET`, at most `limit` long.
-    fn get(&self, url: &str, limit: &Limit) -> Result<impl Read + use<>, String> {
-        let host = url.split('/').nth(2).unwrap_or(url);
+    /// The answer to a `GET`, whatever its status, but for a refusal.
+    fn ask(&self, url: &str) -> Result<Response, Unanswered> {
+        let host = host(url);
         let response = self
             .0
             .get(url)
             .call()
-            .map_err(|e| format!("cannot reach {host}: {e}"))?;
+            .map_err(|e| Unanswered::new(CheckFailure::Unreachable, format!("cannot reach {host}: {e}")))?;
+        let limits = Limits {
+            retry_after: header(&response, "retry-after"),
+            remaining: header(&response, "x-ratelimit-remaining"),
+            reset: header(&response, "x-ratelimit-reset"),
+        };
+        match refusal(response.status().as_u16(), limits, now_unix_ms()) {
+            Some(wait_s) => Err(Unanswered::new(
+                CheckFailure::Refused { wait_s },
+                format!("{host} answered {}: again in {wait_s} s", response.status()),
+            )),
+            None => Ok(response),
+        }
+    }
+
+    /// The body of a successful `GET`, at most `limit` long.
+    fn get(&self, url: &str, limit: &Limit) -> Result<impl Read + use<>, Unanswered> {
+        let response = self.ask(url)?;
         let status = response.status();
         if !status.is_success() {
             let file = url.rsplit('/').next().unwrap_or(url);
-            return Err(format!("{host} answered {status} for {file}"));
+            let detail = format!("{} answered {status} for {file}", host(url));
+            return Err(Unanswered::new(CheckFailure::Unusable, detail));
         }
         Ok(response.into_body().into_with_config().limit(limit.bytes).reader())
     }
+}
+
+fn now_unix_ms() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(now.as_millis()).unwrap_or(i64::MAX)
+}
+
+fn host(url: &str) -> &str {
+    url.split('/').nth(2).unwrap_or(url)
 }
 
 #[cfg(test)]

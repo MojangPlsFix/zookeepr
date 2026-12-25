@@ -7,6 +7,7 @@ mod harness;
 
 mod a11y;
 mod agents;
+mod app_asks;
 mod ask;
 mod close;
 mod config;
@@ -15,6 +16,7 @@ mod copy;
 mod dev_mark;
 mod edit_modal;
 mod env_chooser;
+mod env_edit;
 mod env_snapshot;
 mod env_switch;
 mod errors;

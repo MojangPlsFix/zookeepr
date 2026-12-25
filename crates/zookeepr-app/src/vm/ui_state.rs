@@ -25,7 +25,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::errors::ErrorsFile;
-use zookeepr_proto::statefile::{self, Parsed, Schema, StateFile};
+use zookeepr_proto::statefile::{self, Migration, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
 use crate::vm::metrics::{ZoomState, ZoomStep};
@@ -310,7 +310,19 @@ pub trait Document: Clone + Default + Serialize + DeserializeOwned {
 }
 
 impl Document for UiState {
-    const SCHEMA: Schema = Schema::new(VERSION);
+    const SCHEMA: Schema = Schema {
+        current: VERSION,
+        ladder: &[Migration {
+            from: 1,
+            // Up to alpha 5 it held which release a notification had told about.
+            apply: |mut doc| {
+                if let Some(updates) = doc.get_mut("updates").and_then(serde_json::Value::as_object_mut) {
+                    updates.remove("notified");
+                }
+                Ok(doc)
+            },
+        }],
+    };
 
     fn version_mut(&mut self) -> &mut u32 {
         &mut self.version

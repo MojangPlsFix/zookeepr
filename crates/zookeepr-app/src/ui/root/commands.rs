@@ -29,6 +29,7 @@ use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::scroll_step::ScrollStep;
 use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Move};
+use crate::vm::update;
 
 impl RootView {
     /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
@@ -128,6 +129,7 @@ impl RootView {
             PROJECT_ADD => self.open_add_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
+            update::CHECK => self.check_updates_by_hand(cx),
             SKILLS_OPEN => self.open_skills(window, cx),
             ERRORS_OPEN => self.open_errors(window, cx),
             AGENTS_INSTALL_ALL => self.run_setup(Plan::All, cx),
@@ -185,6 +187,7 @@ impl RootView {
             | ERRORS_OPEN
             | LOGS_OPEN => true,
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
+            update::CHECK => self.updates.is_some(),
             SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             id if servers::is_server(id) => self.server_handles(id, cx),
@@ -211,6 +214,7 @@ impl RootView {
         if let Some(Command::Start(env)) = &command {
             self.lists.jump.confirm(env);
         }
+        let env = self.menu_env.take();
         self.close_palette(window, cx);
         if let Some(request) = moved {
             self.send_request(request, cx);
@@ -225,7 +229,13 @@ impl RootView {
                 self.env_command(command, window, cx);
                 true
             }
-            None => self.pick(id, window, cx) || self.run_action(id, window, cx),
+            None => {
+                // A row of an environment's menu is about that environment.
+                self.menu_env = env;
+                let ran = self.pick(id, window, cx) || self.run_action(id, window, cx);
+                self.menu_env = None;
+                ran
+            }
         }
     }
 }

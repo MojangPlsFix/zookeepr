@@ -269,7 +269,7 @@ fn a_core_stopped_from_elsewhere_stays_stopped() {
         let link = c.adopt(Wire::new(tx), 4);
         c.on_item(link, welcome(Persistence::Durable), 5);
         end(&mut c, link, false);
-        assert_eq!(c.state.retry_at(6).is_some(), true, "{id}: told once, not for ever");
+        assert!(c.state.retry_at(6).is_some(), "{id}: told once, not for ever");
     }
     // This app was stopping it too: that is done.
     let (mut c, _rx, link) = server(Persistence::Durable, &[]);

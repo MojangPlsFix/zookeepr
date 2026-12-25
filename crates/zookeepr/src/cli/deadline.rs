@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use zookeepr_proto::agent::WAIT_TIMEOUT_MAX_S;
+use zookeepr_proto::app_ask::{APP_ASK, ASK_TIMEOUT_MAX_S};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 
 use super::args::{Call, WAIT_TIMEOUT_S};
@@ -32,6 +33,10 @@ pub fn deadline_for(call: &Call) -> Duration {
             let wait = call.params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
             Duration::from_secs(wait.min(WAIT_TIMEOUT_MAX_S) + 5)
         }
+        APP_ASK => match call.params["timeout_s"].as_u64() {
+            Some(wait) => Duration::from_secs(wait.min(ASK_TIMEOUT_MAX_S) + 5),
+            None => DEFAULT_DEADLINE,
+        },
         AGENT_VERSIONS => VERSIONS,
         AGENT_UPDATE => {
             let named = call.params["harnesses"].as_array().map_or(0, Vec::len);

@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::app_ask::AppAsked;
 use crate::error::ErrorBody;
 use crate::errors::ErrorsChanged;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
@@ -127,6 +128,9 @@ pub enum EventBody {
     /// Native core → attached app: raise and focus the window.
     #[serde(rename = "app.activate")]
     AppActivate(Activate),
+    /// A terminal asks the app through its core; app-only.
+    #[serde(rename = "app.asked")]
+    AppAsked(AppAsked),
     #[serde(rename = "input_rejected")]
     InputRejected(InputRejected),
     #[serde(rename = "op.done")]

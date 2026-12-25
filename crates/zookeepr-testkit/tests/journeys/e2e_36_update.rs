@@ -108,16 +108,12 @@ fn publish(server: &ReleaseServer, tree: &Path, version: &str) {
     for file in [archive.as_str(), "install.sh"] {
         server.file(version, file, fs::read(dir.join(file)).must(file));
     }
+    server.latest(version);
     server.list(&json!([{"tag_name": format!("v{version}"), "body": "### In short\n\n- It flies.\n"}]));
 }
 
 fn update(state: &Value) -> &Value {
     &state["update"]
-}
-
-fn update_toasts(state: &Value) -> usize {
-    let toasts = state["toasts"].as_array().must("toasts");
-    toasts.iter().filter(|toast| toast["kind"] == "update").count()
 }
 
 zk_journey! {
@@ -143,11 +139,11 @@ zk_journey! {
         let offered = copy("update_title").replace("{version}", &new);
         let tab = new_shell_tab(&mut app);
 
-        j.step("a newer release is told once and offered on the rail", &["AC-PKG-30", "AC-RAIL-24"], || {
+        j.step("a newer release is offered on the rail without a notification", &["AC-PKG-30", "AC-RAIL-24"], || {
             let state = app.wait(json!({"path": "$.update.title", "eq": offered}));
             assert_eq!(update(&state)["open"], false, "nothing opens on its own: {state:#}");
             assert_eq!(update(&state)["points"], json!(["It flies."]));
-            assert_eq!(update_toasts(&state), 1, "{state:#}");
+            assert_eq!(state["toasts"], json!([]), "{state:#}");
         });
 
         j.step("a broken download changes nothing and says why", &["AC-PKG-31", "AC-STATE-27"], || {
@@ -194,7 +190,7 @@ zk_journey! {
         j.step("the new version shows its In short once", &["AC-STATE-27"], || {
             let title = copy("update_news_title").replace("{version}", &new);
             let state = app.wait(json!({"path": "$.update.title", "eq": title}));
-            assert_eq!((&update(&state)["open"], update_toasts(&state)), (&json!(true), 0), "{state:#}");
+            assert_eq!((&update(&state)["open"], &state["toasts"]), (&json!(true), &json!([])), "{state:#}");
             app.click_shown("update.action");
             app.wait(json!({"path": "$.update.title", "exists": false}));
             app.tray("quit");
@@ -202,7 +198,8 @@ zk_journey! {
             let mut again = AppDriver::launch_exe(&inst, &bin.join("zookeepr-app"), &[], &env);
             connected(&mut again);
             eventually("the third check", PATIENCE, || {
-                server.requests().iter().filter(|r| r.starts_with("GET /releases")).count() >= 3
+                // The second one, of the new version, needs the list for its own In short at once.
+                server.requests().iter().filter(|r| r.starts_with("GET /releases/latest ")).count() >= 2
             });
             let state = again.query();
             assert_eq!(update(&state)["title"], Value::Null, "{state:#}");

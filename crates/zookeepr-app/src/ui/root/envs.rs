@@ -55,7 +55,9 @@ impl RootView {
     /// its launch and connects only if it runs now (AC-RAIL-22, D37). Deferred to the window, which showing
     /// another environment needs.
     pub(super) fn follow_hidden(&mut self, cx: &mut Context<Self>) {
-        let Some(handle) = self.window else { return };
+        let Some(handle) = self.window else {
+            return self.reconcile_hidden(None, cx);
+        };
         let root = cx.weak_entity();
         cx.defer(move |cx| {
             // A window closed meanwhile takes the root's session with it or leaves nothing to show.
@@ -228,6 +230,7 @@ impl RootView {
             RailAction::AddServer => {
                 self.run_action(super::servers::SERVER_ADD, window, cx);
             }
+            RailAction::Menu(id) => self.open_env_menu(&id, window, cx),
             RailAction::Move { id, to } => self.move_env(&id, to, cx),
             RailAction::OpenErrors => self.open_errors(window, cx),
             RailAction::OpenSettings => self.toggle_settings(window, cx),
@@ -299,7 +302,7 @@ pub(super) fn on_rail(id: &str, cx: &gpui::App) -> bool {
 
 /// Whether `id` names a WSL distro that is no longer registered or a server that `config.toml` has no more; false without
 /// an [`AppConfig`] (fixtures).
-fn gone(id: &str, cx: &gpui::App) -> bool {
+pub(super) fn gone(id: &str, cx: &gpui::App) -> bool {
     let Some(config) = cx.try_global::<AppConfig>() else {
         return false;
     };

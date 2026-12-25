@@ -10,7 +10,7 @@
 [app]
 # Start a background tray client at login.
 #start_at_login = true
-# Ask GitHub for a newer zookeepr at the start and once a day. Nothing is installed without a click.
+# Ask GitHub for a newer zookeepr at the start and every hour. Nothing is installed without a click.
 #check_updates = true
 
 [terminal]
@@ -34,6 +34,8 @@
 [environments]
 # Environment ids not shown, e.g. ["wsl:Arch"]. docker-desktop* distros are always hidden.
 #hidden = []
+# A section [environments.native] or [environments."wsl:Ubuntu"] gives one its own name, icon and color, as "Edit
+# environment" writes it. A server has these keys in its own section.
 
 [servers]
 # Linux servers over SSH, each a section of its own as "Add server" writes it. The part behind the dot is the entry's

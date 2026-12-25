@@ -495,6 +495,8 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `events.subscribe` | → `{seq, projects, worktrees, terminals, agents, usage, core}`; events follow. `projects`, `worktrees`, `terminals` and `agents` are empty (filling them waits for the browser client): the app reads them with `terminal.list`, `project.list` and `worktree.list` | app |
 | `app.view` | `{visible, focused, selected_project?, visible_terminal?}` → ok; `visible` is true only on the connection of the **selected** environment while the window is shown; connection-scoped, cleared on EOF | app on every change (git refresh D36, seen D39, usage predicate D50) |
 | `app.activate` | `{project?, worktree?, terminal?}` → `{shown:bool}` | second `zookeepr-app` launch, via the native core (D9) |
+| `app.ask` | `{op:{do, …}, timeout_s?}` → what the app answers; `do` is `env_list`, `env_add {address, name?}`, `env_edit {env, name?, icon?, color?, address?}`, `env_remove {env, uninstall, force}`, `env_connect {env}`, `env_disconnect {env, force}`, `env_show {env, shown, force}`, `env_move {env, order}` or `program {name}`. The core sends the event `app.asked` to the newest subscribed app, to the next one after `not_available`, and waits 8 s or `timeout_s` (at most 600); `not_available` without an app | CLI `env …`, `terminal new --program` |
+| `app.answer` | `{ask, ok\|err}` → ok: the answer to `app.asked`, only from the app connection that was asked | app |
 | `fs.complete` | `{prefix}` → `[path]`: the folders matching the text as typed; `~`, `~/…`, a relative path and an empty prefix start at the environment's home, and the answers keep the typed spelling (`~/src` → `~/src/app`); UNC prefixes are refused | palette add-project prompt |
 | `project.add` / `project.list` / `project.remove` / `project.rename` / `project.update` | see CLI; `rename` accepts optional name, icon and color; `update` = order | CLI, app |
 | `worktree.list` / `worktree.current` / `worktree.create` / `worktree.rename` / `worktree.move` / `worktree.remove` / `worktree.update` | see CLI; `update` = order (app only, mirrors `project.update`) | CLI, app |
@@ -532,6 +534,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `focus_requested` | `{env, project?, worktree?, terminal?}` | sent only to the current app connection; dropped (result `shown:false`) when no app is attached, never queued for later |
 | `app.activate` | `{project?, worktree?, terminal?}` | native core → attached app: raise and focus the window |
 | `core.stopped` | `{}` | another app ended everything here on purpose (`core.stop {for_good}`): sent to the apps that did not ask, before the connection ends; they connect again only when the user says so |
+| `app.asked` | `{ask, by?, op}` | a terminal asks the app (`app.ask`); to one app connection. The app refuses it by the link when the core is on a server |
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |
 | `usage.changed` | `{env, readings}` | only on change (1 % rounding) |
@@ -933,7 +936,14 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `group remove <group>` | `[--project P]` | removes folder, not worktrees; members become unassigned | `group_not_found` |
 | `worktree remove <worktree>` | `[--force] [--delete-branch]` | `{removed, terminals_closed, branch, branch_deleted, branch_kept_reason?, warnings:[], leftover_path?}` | `is_main_worktree`, `locked_worktree`, `caller_inside`, `dirty_worktree`, `busy`, `git_failed` |
 | `worktree.hide` (wire only; app "Remove from list", user 2026-12-15) | `{id, hidden=true}` | the `Worktree` record (`hidden`); its terminals end; git and disk untouched | `is_main_worktree`, `worktree_not_found` |
-| `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [-- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
+| `env list` | — | `[Env {id, name, kind:"native"\|"wsl"\|"server", state:"connected"\|"connecting"\|"away"\|"stopped", reason?, address?, shown, order?, icon?, color?}]` in rail order, the hidden ones last. All of `env` is answered by the app (`app.ask`) | `not_available` (no app, or a core on a server) |
+| `env add <address>` | `[--name N] [--timeout S=110]` | the new `Env`, once connected. It stays in the list when it was not | `bad_request`, `needs_user` (sign-in, fingerprint, changed identity), `not_connected`, `timeout` |
+| `env edit <env>` | `[--name N] [--icon I] [--color C] [--address A]`, at least one | the `Env`; an empty name and `none` bring the default back | `env_not_found`, `ambiguous`, `bad_request` |
+| `env remove <env>` | `[--uninstall] [--force] [--timeout S=110]` | `{removed, uninstalled}` | `busy` (terminals run there), `not_connected`, `needs_user`, `conflict` |
+| `env connect <env>` | `[--timeout S=110]` | the `Env`, once connected | as `env add`; `conflict` (hidden) |
+| `env disconnect <env>` / `env hide <env>` | `[--force]` | the `Env` | `busy` (its terminals would end with the connection), `caller_inside` (hiding the caller's own) |
+| `env show <env>` / `env move <env> <order>` | — | the `Env` | `env_not_found` |
+| `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [--program NAME \| -- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
 | `terminal list` | `[--project P \| --worktree W]` | `[Terminal]` in tab order | — |
 | `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) | `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
 | `terminal read <t>` | `[--lines N=60, max 2000]` | `{terminal, cols, rows, alt_screen, cursor:[x,y], text}` from the daemon VT | `terminal_not_found` |
@@ -962,7 +972,7 @@ Hidden internal: `zookeepr usage report-claude [--chain <b64 cmd>]`, the statusl
 
 ### Error codes
 
-`bad_request`, `not_found` family (`project_not_found`, `worktree_not_found`, `group_not_found`, `terminal_not_found`, `not_in_worktree`, `not_in_project`), `ambiguous` (`hint` lists candidates), `conflict`, `busy`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo`, `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`, `locked_worktree`, `is_main_worktree`, `caller_inside`, `git_missing`, `git_too_old`, `git_failed` (stderr ≤ 4 KiB in `message`), `harness_not_found`, `prompt_too_long`, `prompt_unencodable`, `spawn_failed`, `input_overflow`, `usage_disabled`, `update_failed`, `timeout` (with op id in `hint` for long operations), `proto_mismatch`, `breakaway_denied`, `internal`; client-side: `unavailable` (no daemon and autostart failed), `sandbox_denied` (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM` on connect inside a managed terminal, D43; exit 3; hint: re-run with escalated permissions).
+`bad_request`, `not_found` family (`project_not_found`, `worktree_not_found`, `group_not_found`, `terminal_not_found`, `not_in_worktree`, `not_in_project`), `ambiguous` (`hint` lists candidates), `conflict`, `busy`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo`, `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`, `locked_worktree`, `is_main_worktree`, `caller_inside`, `git_missing`, `git_too_old`, `git_failed` (stderr ≤ 4 KiB in `message`), `harness_not_found`, `prompt_too_long`, `prompt_unencodable`, `spawn_failed`, `input_overflow`, `usage_disabled`, `update_failed`, `not_available`, `env_not_found`, `not_connected`, `needs_user`, `timeout` (with op id in `hint` for long operations), `proto_mismatch`, `breakaway_denied`, `internal`; client-side: `unavailable` (no daemon and autostart failed), `sandbox_denied` (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM` on connect inside a managed terminal, D43; exit 3; hint: re-run with escalated permissions).
 
 ### Examples
 
@@ -1124,7 +1134,7 @@ update_before_resume = "ask"       # User decisions 2026-12-22: "ask" | "always"
 
 [app]
 start_at_login = true              # D12: background tray client at login
-check_updates = true               # D55: ask GitHub for a newer zookeepr at the start and once a day
+check_updates = true               # D55: ask GitHub for a newer zookeepr at the start and every hour
 
 [notify]
 os_toasts = true                   # D30, M3
@@ -1189,7 +1199,7 @@ A wrong value falls back alone, to the one in force before; it and an unknown ke
                                  "tab_per_worktree": { "w_5d1c9a07": "t_7a01c3e2" } } },
   "collapsed_projects": ["p_1c2d3e4f"],
   "zoom": 0, "terminal_zoom": 0, "last_new_tab_kind": "claude",
-  "updates": { "offer": { "version": "0.4.1", "in_short": ["…"] }, "notified": "0.4.1", "seen": "0.4.0" } }
+  "updates": { "offer": { "version": "0.4.1", "in_short": ["…"] }, "seen": "0.4.0" } }
 ```
 
 `envs/wsl-<hash8>.json` (app): `{ "version": 1, "env": "wsl:Ubuntu", "name": "Ubuntu", "guid": "{…}", "saved_ms": …, "had_live_agents": true, "projects": […], "agents": […] }`.

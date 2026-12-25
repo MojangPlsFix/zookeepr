@@ -113,6 +113,7 @@ impl EnvConn {
         self.answered = false;
         self.terminals_listed = false;
         self.welcome = None;
+        self.refused_build = None;
         self.setup = None;
         self.upgrade = Upgrade::Current;
         self.held_view = None;
@@ -181,6 +182,7 @@ impl EnvConn {
                 self.watchdog = None;
                 self.answered = true;
                 self.upgrade = Upgrade::Mismatch;
+                self.refused_build = Some(refused.build);
                 self.state.set_features(&refused.features);
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
@@ -644,6 +646,7 @@ impl EnvConn {
             }
             EventBody::AppActivate(target) => vec![Update::Activate(target)],
             EventBody::FocusRequested(target) => vec![Update::FocusRequested(target)],
+            EventBody::AppAsked(asked) => self.app_asked(asked),
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
             EventBody::CoreStopped => self.stopped_elsewhere(),

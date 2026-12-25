@@ -12,7 +12,7 @@ use serde_json::json;
 use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::Banner;
-use zookeepr_app::vm::rail::EnvState;
+use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::server::End;
 use zookeepr_proto::msg::{DaemonMsg, Settings};
 
@@ -28,7 +28,7 @@ type Attempts = Rc<RefCell<Vec<(String, bool)>>>;
 pub(crate) struct App {
     pub(crate) d: Driver,
     root: Entity<RootView>,
-    file: MemConfig,
+    pub(crate) file: MemConfig,
     pub(crate) attempts: Attempts,
     _home: Home,
 }
@@ -70,8 +70,12 @@ fn zookeepr(dir: &Path) -> Launch {
 
 impl App {
     pub(crate) fn start(text: &str) -> App {
+        App::start_with(text, Vec::new())
+    }
+
+    pub(crate) fn start_with(text: &str, distros: Vec<Distro>) -> App {
         let file = MemConfig::new(text);
-        let mut app_config = config(&file, Vec::new());
+        let mut app_config = config(&file, distros);
         let attempts = Attempts::default();
         let made = attempts.clone();
         app_config.set_server_launch(Box::new(move |server, asking| {
@@ -127,7 +131,7 @@ impl App {
         self.read(|root, cx| root.rail_envs(cx).into_iter().map(|e| (e.id, e.state)).collect())
     }
 
-    fn selected(&mut self) -> String {
+    pub(crate) fn selected(&mut self) -> String {
         self.read(|root, _| root.selected_env().map(str::to_owned))
             .expect("an environment")
     }
@@ -191,6 +195,67 @@ impl App {
             self.d.capture().save(&dir);
         }
     }
+}
+
+/// AC-KEY-17: after `+` was clicked and the dialog cancelled, what is typed opens nothing.
+#[test]
+fn typing_after_a_cancelled_server_adds_none() {
+    case(
+        "typing_after_a_cancelled_server_adds_none",
+        Some("AC-KEY-17"),
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start("# mine\n");
+            app.d.click("rail.add");
+            assert_eq!(app.d.capture().focus(), Some("server.address"));
+            app.d.keys("escape");
+            app.d.capture();
+            app.d.type_text("git status").keys("enter");
+            assert_eq!(app.d.capture().focus(), None);
+            assert_eq!(app.file.text(), "# mine\n");
+        },
+    );
+}
+
+/// AC-RAIL-14: a press that travels within the button, or comes back to it, selects; one released beside the rail does not.
+#[test]
+fn a_press_that_travels_on_an_environment_selects_it() {
+    case(
+        "a_press_that_travels_on_an_environment_selects_it",
+        Some("AC-RAIL-14"),
+        "s-servers",
+        "interact",
+        || {
+            let mut app = App::start(TWO);
+            let first = app.selected();
+            let (x, y) = app.d.hold("rail.env:ssh:b");
+            app.d
+                .drag_to((x + 6.0, y))
+                .drag_to((x + 200.0, y))
+                .release((x + 200.0, y));
+            assert_eq!(app.selected(), first, "released beside the rail");
+
+            for (id, path) in [
+                ("ssh:b", &[(3.0, 0.0)][..]),
+                ("ssh:a", &[(-9.0, 9.0), (10.0, -10.0)]),
+                ("ssh:b", &[(0.0, -40.0), (0.0, 4.0)]),
+            ] {
+                let (x, y) = app.d.hold(&format!("rail.env:{id}"));
+                let mut at = (x, y);
+                for (dx, dy) in path {
+                    at = (x + dx, y + dy);
+                    app.d.drag_to(at);
+                }
+                app.d.release(at);
+                assert_eq!(app.selected(), id, "{path:?}");
+            }
+            assert_eq!(
+                app.read(|root, _| root.ui_state().env_order.clone()),
+                Vec::<String>::new()
+            );
+        },
+    );
 }
 
 fn row(id: &str, state: EnvState) -> (String, EnvState) {
@@ -428,13 +493,13 @@ fn a_server_is_moved_and_renamed_where_it_is() {
         || {
             let mut app = two_with_b_on_top();
             // Renamed: the same environment at its place, connected as it was.
-            assert!(app.run("server.edit"));
-            assert_eq!(app.d.capture().focus(), Some("server.name"));
+            assert!(app.run("env.edit"));
+            assert_eq!(app.d.capture().focus(), Some("modal.name"));
             app.picture("edit");
             app.d.keys("ctrl-a");
             app.d.type_text("Hive");
             app.d.keys("enter");
-            assert_eq!(app.told(), None);
+            assert!(!app.d.capture().has_id("modal"));
             assert_eq!(app.rail()[0], row("ssh:b", EnvState::Connected));
             assert_eq!(
                 app.read(|root, cx| root.rail_envs(cx)[0].tooltip.title.clone()),
@@ -457,10 +522,15 @@ fn a_server_is_connected_anew_by_a_new_address() {
             let mut app = two_with_b_connected();
             let starting = |id: &str| row(id, EnvState::Starting);
             // Another address: a new connection, by the user's click.
-            assert!(app.run("server.edit"));
-            app.d.keys("up ctrl-a");
+            assert!(app.run("env.edit"));
+            app.d.keys("shift-tab ctrl-a");
+            app.d.type_text("-x");
+            app.d.keys("enter");
+            assert!(app.d.capture().has_id("modal.address.error"));
+            app.d.keys("ctrl-a");
             app.d.type_text("dev@c");
             app.d.keys("enter");
+            assert!(!app.d.capture().has_id("modal"));
             assert_eq!(app.rail()[2], starting("ssh:b"));
             assert_eq!(*app.attempts.borrow(), [("dev@c".to_owned(), true)]);
         },

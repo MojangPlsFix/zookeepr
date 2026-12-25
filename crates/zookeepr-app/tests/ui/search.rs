@@ -152,10 +152,8 @@ fn ac_rail_20_the_rail_has_the_search_while_the_panel_is_hidden() {
             d.click(RAIL);
             assert!(searching(&mut d));
             d.keys("escape");
-            assert_eq!(d.capture().focus(), Some(RAIL));
-            d.keys("enter");
-            assert!(searching(&mut d));
-            d.keys("escape ctrl-shift-b");
+            assert!(crate::pal::terminal_focused(&mut d));
+            d.keys("ctrl-shift-b");
             d.capture().assert_absent(RAIL);
 
             // A window too narrow for the panel hides it too.

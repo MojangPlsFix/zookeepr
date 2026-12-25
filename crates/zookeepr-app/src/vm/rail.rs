@@ -27,6 +27,7 @@ use zookeepr_proto::model::EnvId;
 use zookeepr_proto::usage::Provider;
 
 use crate::icons::Icon;
+use crate::vm::env_look::Drawn;
 
 use super::errors::count_tooltip;
 use super::palette::SEARCH_PLACEHOLDER;
@@ -142,6 +143,11 @@ impl EnvIcon {
         }
     }
 
+    /// The letters of a server called `name`, by itself.
+    pub fn of_server(name: &str) -> EnvIcon {
+        marks([name]).pop().map_or(EnvIcon::Linux, EnvIcon::Server)
+    }
+
     /// `ui-spec [icons] env_*`; a server has none.
     pub const fn icon(self) -> Option<Icon> {
         match self {
@@ -194,12 +200,14 @@ impl Default for NativeOs {
 
 /// In front of a server's name in its label.
 pub const SERVER_LABEL: &str = "SSH · ";
+/// In front of a distro's.
+pub const WSL_LABEL: &str = "WSL · ";
 
 /// An environment's display label (rail tooltip, panel head; AC-RAIL-13, AC-PANEL-02): `WSL · <distro>` for a
 /// `wsl:<distro>` id, `SSH · <name>` for a server, else `name` (the native host's name).
 pub fn env_label(id: &str, name: &str) -> String {
     match id.parse() {
-        Ok(EnvId::Wsl(_)) => format!("WSL · {name}"),
+        Ok(EnvId::Wsl(_)) => format!("{WSL_LABEL}{name}"),
         Ok(EnvId::Ssh(_)) => format!("{SERVER_LABEL}{name}"),
         Ok(EnvId::Native) | Err(_) => name.to_string(),
     }
@@ -245,6 +253,8 @@ impl Tooltip {
 pub const SETTINGS_TOOLTIP: &str = "Settings";
 /// `ui-spec [copy] tooltip_add_server` (AC-RAIL-26).
 pub const ADD_TOOLTIP: &str = "Add server";
+/// `ui-spec [copy] tooltip_env_menu`: the panel head's `⋯` (AC-PANEL-58).
+pub const TOOLTIP_ENV_MENU: &str = "Environment menu";
 /// `ui-spec [copy] tooltip_env_done_one` (AC-RAIL-07).
 pub const DONE_ONE_TOOLTIP: &str = "1 agent done";
 /// `ui-spec [copy] tooltip_env_done`, `{n}` the count above one (AC-RAIL-07).
@@ -274,6 +284,8 @@ pub struct EnvButton {
     /// Done agents whose result is not seen yet (AC-RAIL-07); 0 unless connected.
     pub done: u32,
     pub tooltip: Tooltip,
+    /// The icon and colour the user gave it.
+    pub look: Drawn,
 }
 
 impl EnvButton {
@@ -284,6 +296,11 @@ impl EnvButton {
             (EnvState::Connected, true) => Tone::FgStrong,
             (EnvState::Connected, false) => Tone::Muted,
         }
+    }
+
+    /// The `0xRRGGBB` ink of the user's colour; a dimmed environment has none.
+    pub fn tint(&self) -> Option<u32> {
+        self.look.tint.filter(|_| self.state == EnvState::Connected)
     }
 
     /// The badge text, absent at 0 blocked agents.
@@ -401,6 +418,8 @@ pub struct RailInput {
     pub blocked: BTreeMap<String, u32>,
     /// Done agents whose result is not seen yet, per environment id.
     pub done: BTreeMap<String, u32>,
+    /// What the user made of an environment, by its id.
+    pub looks: BTreeMap<String, Drawn>,
     /// Extra tooltip line per environment id.
     pub notes: BTreeMap<String, String>,
     /// Readings for the selected environment only (D49); any order.
@@ -469,6 +488,8 @@ impl Stop {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RailAction {
     SelectEnv(String),
+    /// The menu of an environment (AC-RAIL-28).
+    Menu(String),
     /// The dialog that adds a server (AC-RAIL-26).
     AddServer,
     /// Environment `id` goes to place `to` among those the rail shows (AC-RAIL-27).
@@ -695,6 +716,10 @@ pub fn reordered(order: &[String], shown: &[String], id: &str, to: usize) -> Vec
 /// Visible environments in order: ids from `order` that exist, then native, then the remaining distros in
 /// discovery order, then the servers by their keys. Each id appears once.
 fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
+    let named = |id: &str, own: &str| {
+        let given = input.looks.get(id).and_then(|look| look.name.clone());
+        given.unwrap_or_else(|| own.to_owned())
+    };
     let mut seen = BTreeSet::new();
     let mut candidates: Vec<(String, EnvIcon, EnvState, String)> = Vec::new();
     if let Some(state) = input.native {
@@ -702,7 +727,7 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
             NATIVE_ID.to_string(),
             input.host.icon(),
             state,
-            input.host.name().to_string(),
+            named(NATIVE_ID, input.host.name()),
         ));
     }
     for distro in &input.distros {
@@ -712,12 +737,9 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
         {
             continue;
         }
-        candidates.push((
-            wsl_env_id(&distro.name),
-            EnvIcon::of_distro(&distro.name),
-            distro.state,
-            distro.name.clone(),
-        ));
+        let id = wsl_env_id(&distro.name);
+        let name = named(&id, &distro.name);
+        candidates.push((id, EnvIcon::of_distro(&distro.name), distro.state, name));
     }
     let letters = marks(input.servers.iter().map(|server| server.name.as_str()));
     for (server, mark) in input.servers.iter().zip(letters) {
@@ -760,6 +782,7 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
                     title: format!("{}{suffix}", env_label(&id, &name)),
                     note,
                 },
+                look: input.looks.get(&id).cloned().unwrap_or_default(),
                 id,
                 name,
                 icon,

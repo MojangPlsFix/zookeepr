@@ -146,6 +146,7 @@ impl RootView {
 
     pub(super) fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         self.chooser = None;
+        self.menu_env = None;
         self.start_prompt = None;
         self.search = None;
         // Over nothing it slides in; a step replacing an open palette stays put.
@@ -208,6 +209,7 @@ impl RootView {
             self.leave(view, cx);
         }
         self.chooser = None;
+        self.menu_env = None;
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.dismiss();

@@ -225,7 +225,6 @@ fn new_state() -> UiState {
         last_new_tab_kind: Some("codex".into()),
         updates: serde_json::from_value(serde_json::json!({
             "offer": {"version": "0.1.0-alpha.4", "in_short": ["Tabs."]},
-            "notified": "0.1.0-alpha.4",
             "seen": "0.1.0-alpha.3",
         }))
         .expect("updates"),
@@ -422,7 +421,7 @@ fn recovery_from_bak_and_quarantine() {
 
 #[test]
 fn newer_or_unreadable_files_block_saving() {
-    for (primary, bak) in [(Some("{\"version\":2}"), None), (None, Some("{\"version\":9}"))] {
+    for (primary, bak) in [(Some("{\"version\":3}"), None), (None, Some("{\"version\":9}"))] {
         let fs = Fs::default();
         if let Some(p) = primary {
             fs.put(FILE_NAME, p.as_bytes());
@@ -469,7 +468,7 @@ fn quarantine_gives_up_after_1000_names() {
 #[test]
 fn parse_verdicts_and_defaults() {
     assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
-    assert_eq!(parse::<UiState>(b"{\"version\":2}"), Kind::TooNew(2));
+    assert_eq!(parse::<UiState>(b"{\"version\":3}"), Kind::TooNew(3));
     assert_eq!(parse::<UiState>(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
     for bad in [
         &b"{}"[..],
@@ -511,7 +510,7 @@ fn parse_verdicts_and_defaults() {
         ..new_state()
     };
     assert_eq!(parse(&to_bytes(&odd)), Kind::Ok(new_state()));
-    assert_eq!(version_of(&to_bytes(&UiState::default())), Some(1));
+    assert_eq!(version_of(&to_bytes(&UiState::default())), Some(VERSION));
     assert!(!String::from_utf8_lossy(&to_bytes(&UiState::default())).contains("window"));
 }
 
@@ -786,7 +785,7 @@ fn pre_d2_ui_json_migrates_with_its_keys() {
     let json: serde_json::Value = serde_json::from_slice(&fs.get(FILE_NAME).expect("ui.json")).expect("json");
     assert_eq!(
         (json["version"].as_u64(), json["panel"]["width"].as_u64()),
-        (Some(1), Some(300))
+        (Some(VERSION.into()), Some(300))
     );
     assert_eq!(json["selected_env"].as_str(), Some("native"));
     assert_eq!(json["selection"]["native"]["worktree"].as_str(), Some("w_1"));

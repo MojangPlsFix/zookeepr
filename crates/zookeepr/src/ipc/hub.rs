@@ -15,6 +15,7 @@
 //! The hub is also the terminals' [`Host`]: their events, their live count and their coalescing deadlines.
 
 mod apps;
+mod asks;
 mod pulse;
 
 use std::collections::HashMap;
@@ -118,6 +119,7 @@ struct Registry {
     lists: Vec<Weak<Watch>>,
     /// How many `app.view`s came.
     views: u64,
+    asks: asks::Asks,
 }
 
 /// What a logout of the login over SSH ends ([`Live::logout_ends`]).
@@ -375,6 +377,7 @@ impl Hub {
         let mut reg = self.lock();
         let ended = reg.logout_ends();
         reg.clients.remove(&id);
+        reg.asks.left(id);
         reg.retime();
         reg.keeper_moved();
         let moved = reg.logout_ends() != ended;
@@ -427,6 +430,7 @@ impl Hub {
         let same = reg.clients.iter().filter(|(_, e)| e.app.as_deref() == Some(app));
         let older = app::older(id, same.map(|(&id, _)| id))?;
         reg.clients.get_mut(&id)?.app = Some(app.to_owned());
+        older.iter().for_each(|&old| reg.asks.left(old));
         let closed = older
             .into_iter()
             .filter_map(|old| reg.clients.remove(&old).map(|entry| (old, entry.queue)))

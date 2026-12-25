@@ -201,6 +201,7 @@ impl RootView {
         }
         self.keep_lists(&mut changes, cx);
         self.settle_questions(cx);
+        self.settle_app_asks(cx);
         self.flush_deferred_toasts(false, cx);
     }
 
@@ -287,6 +288,7 @@ impl RootView {
             // What it names is shown once the window it asks for is bound.
             Update::Activate(target) => self.ask_window(Focus::activate(env, target), cx),
             Update::FocusRequested(target) => self.ask_window(Focus::requested(env, target), cx),
+            Update::Asked(asked) => self.app_asked(env, asked, None, cx),
             Update::Errors(errors) => self.env_errors(env, errors, cx),
             Update::ErrorsCleared => self.clear_app_errors(cx),
             // Tray-only nothing is watched: every toast the vm allows is raised (AC-NOTIF-08).

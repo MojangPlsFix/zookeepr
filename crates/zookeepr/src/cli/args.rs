@@ -12,8 +12,10 @@ use clap::builder::PossibleValuesParser;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
+use zookeepr_proto::msg::TERMINAL_NEW;
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, UpdateParams, VersionsParams};
 
+use super::env::{self, EnvCmd};
 use crate::agent::harness;
 use crate::core::dispatch::{PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, ProjectAdd, ProjectRemove};
 use crate::core::info::VERSION;
@@ -60,6 +62,9 @@ pub enum Noun {
     /// Coding agents running in terminals.
     #[command(subcommand)]
     Agent(AgentCmd),
+    /// The environments of the app: this computer, WSL distros, and Linux servers over SSH.
+    #[command(subcommand)]
+    Env(EnvCmd),
     /// Show a notification tagged with the calling terminal.
     Notify {
         text: String,
@@ -238,6 +243,9 @@ pub enum TerminalCmd {
     New {
         #[command(flatten)]
         place: Place,
+        /// Run one of the user's own programs, the [[programs]] of config.toml, by its name.
+        #[arg(long, conflicts_with = "argv")]
+        program: Option<String>,
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
@@ -406,6 +414,8 @@ pub struct Call {
 pub enum Plan {
     /// One request over a `cli` connection, autostarting the daemon for an unmanaged caller.
     Wire(Call),
+    /// `terminal new --program`: `ask` for its command, then `new` with it.
+    Program { ask: Call, new: Call },
     /// A management-envelope command; never autostarts.
     Core(CoreCmd),
     /// `core stop`: the management command, refused without `force` inside a terminal of the core it stops.
@@ -444,18 +454,22 @@ fn text(value: Option<String>) -> Option<Value> {
 
 /// An `--icon`: an image path resolves against `cwd`; a glyph, a codepoint, `none` and anything invalid go as
 /// written (the daemon validates).
+pub(super) fn icon_path(raw: String, cwd: &Path) -> String {
+    match parse_icon(&raw) {
+        Ok(Choice::Set(Icon::Image(_))) => absolute(cwd, &raw),
+        _ => raw,
+    }
+}
+
 fn icon(value: Option<String>, cwd: &Path) -> Option<Value> {
-    value.map(|raw| match parse_icon(&raw) {
-        Ok(Choice::Set(Icon::Image(_))) => Value::String(absolute(cwd, &raw)),
-        _ => Value::String(raw),
-    })
+    text(value.map(|raw| icon_path(raw, cwd)))
 }
 
 fn wire(method: &'static str, params: Value) -> Plan {
     Plan::Wire(Call { method, params })
 }
 
-fn to_value<T: serde::Serialize>(params: &T) -> Value {
+pub(super) fn to_value<T: serde::Serialize>(params: &T) -> Value {
     serde_json::to_value(params).unwrap_or(Value::Null)
 }
 
@@ -475,6 +489,7 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Group(cmd) => group(cmd, cwd),
         Noun::Terminal(cmd) => terminal(cmd, cwd),
         Noun::Agent(cmd) => agent(cmd, cwd),
+        Noun::Env(cmd) => env::plan(cmd, cwd),
         Noun::Notify { text: body, title } => wire(
             "notify",
             fields([("title", text(title)), ("body", Some(Value::String(body)))]),
@@ -627,21 +642,29 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
     match cmd {
         TerminalCmd::New {
             place: at,
+            program,
             title,
             focus,
             argv,
         } => {
             let [worktree, dir] = place(at, cwd);
-            wire(
-                "terminal.new",
-                fields([
+            let new = Call {
+                method: TERMINAL_NEW,
+                params: fields([
                     worktree,
                     dir,
                     ("title", text(title)),
                     ("argv", (!argv.is_empty()).then(|| json!(argv))),
                     ("focus", Some(Value::Bool(focus))),
                 ]),
-            )
+            };
+            match program {
+                Some(name) => Plan::Program {
+                    ask: env::program(name),
+                    new,
+                },
+                None => Plan::Wire(new),
+            }
         }
         TerminalCmd::List { scope: within } => wire("terminal.list", fields(scope(within))),
         TerminalCmd::Send(args) => send("terminal.send", args),

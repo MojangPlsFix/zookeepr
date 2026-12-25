@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use toml::Value;
+use zookeepr_app::vm::about::{About, COPIED, Core, NEWS, OLD_CORE, OTHER_CORE, Own, Place};
 use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, keys::SETTINGS};
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
 use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
@@ -14,8 +15,12 @@ use zookeepr_app::vm::settings::{
     Act, Cell, Input, Look, Page, Row, ServerRow, Step, TITLE, cut_middle, entered, typed,
 };
 
+use zookeepr_app::vm::update::{self, Line};
+
 #[path = "fast_settings/servers.rs"]
 mod servers;
+#[path = "fast_settings/version.rs"]
+mod version;
 
 const ACTIONS: [(&str, &str); 5] = [
     ("tab.new", "New tab…"),
@@ -59,7 +64,35 @@ fn page_with(text: &str, servers: &[ServerRow]) -> Page {
         servers,
         actions: &ACTIONS,
         keymap: &keymap,
+        version: &version(),
+        about: &about(),
     })
+}
+
+fn version() -> Line {
+    Line {
+        version: "0.1.0-alpha.6".to_owned(),
+        about: "0.1.0-alpha.7 is available.".to_owned(),
+        action: Some(update::Action::Update),
+        checks: true,
+    }
+}
+
+fn about() -> About {
+    About {
+        own: Own {
+            version: "0.1.0-alpha.6".to_owned(),
+            build: Some("583a4657".to_owned()),
+            system: "Windows 11 26100".to_owned(),
+        },
+        dev: false,
+        cores: vec![Core {
+            name: "daniels-box".to_owned(),
+            place: Place::Wsl,
+            build: "0.1.0-alpha.5+00000001".to_owned(),
+            restart: true,
+        }],
+    }
 }
 
 fn row<'a>(page: &'a Page, id: &str) -> &'a Row {
@@ -88,6 +121,24 @@ fn the_page_says_what_the_spec_says() {
     assert_eq!(copy("settings_title"), Value::from(TITLE));
     assert_eq!(copy("settings_recording"), Value::from(RECORDING));
     assert_eq!(copy("settings_search"), Value::from(SEARCH_PLACEHOLDER));
+    assert_eq!(copy("settings_news"), Value::from(NEWS));
+    assert_eq!(copy("settings_copied"), Value::from(COPIED));
+    assert_eq!(copy("settings_other_core"), Value::from(vec![OTHER_CORE, OLD_CORE]));
+    for (key, text) in [
+        ("update_checking", update::CHECKING),
+        ("update_none", update::NONE),
+        ("update_known", update::KNOWN),
+        ("update_check_failed", update::CHECK_FAILED),
+        ("update_not_checked", update::NOT_CHECKED),
+        ("update_development", update::DEVELOPMENT),
+        ("update_not_ours", update::NOT_OURS),
+    ] {
+        assert_eq!(copy(key), Value::from(text), "{key}");
+    }
+    let reasons = [update::UNREACHABLE, update::REFUSED, update::UNUSABLE, update::LOCAL];
+    assert_eq!(copy("update_check_reasons"), Value::from(reasons.to_vec()));
+    let last = [update::LAST_CHECKED, update::LAST_TRIED];
+    assert_eq!(copy("update_last_checked"), Value::from(last.to_vec()));
     let items = SECTIONS.iter().flat_map(|s| s.items);
     let actions: Vec<Value> = items
         .filter_map(|item| match item {
@@ -184,6 +235,7 @@ fn a_search_finds_rows_of_every_category() {
         "environments.hidden:wsl:Ubuntu",
         "environments.hidden:wsl:Arch",
     ];
+    let updates = ["app.check_updates", "app.check_updates:version"];
     for (text, rows) in [
         ("  FONT size ", &["terminal.font_size"][..]),
         ("sizefont", &[]),
@@ -191,6 +243,10 @@ fn a_search_finds_rows_of_every_category() {
         ("usage", &usage),
         ("ctrl+shift+t", &["keys.tab.new"]),
         ("add proj", &["keys.project.add"]),
+        // The switch and the version belong together, whichever is found; the row goes by its buttons too.
+        ("check for updates", &updates),
+        ("check now", &updates),
+        ("alpha.6", &updates),
         // The list and its switches belong together; one distro does not bring the others.
         ("the rail shows", &environments),
         ("arch", &["environments.hidden", "environments.hidden:wsl:Arch"]),
@@ -420,6 +476,7 @@ fn environments_show_as_switches() {
 #[test]
 fn showing_an_environment_takes_every_way_it_is_listed() {
     let listed = |ids: &[&str]| Environments {
+        looks: Default::default(),
         hidden: ids.iter().map(|id| (*id).to_owned()).collect(),
     };
     let set = |ids: &[&str]| Edit::Set(ids.to_vec().into());
@@ -459,25 +516,23 @@ fn a_broken_file_leaves_nothing_to_change() {
     assert!(broken.starts_with("config.toml, line 1: "), "{broken}");
     let mut shown = Shown::new(page.clone(), None);
     for (title, controls) in [
-        ("General", &["settings.control:config.open", "settings.close"][..]),
-        ("Terminal", &["settings.close"]),
-        ("Agents", &["settings.control:skills.open", "settings.close"]),
         (
-            "Log",
+            "General",
             &[
-                "settings.control:errors.open",
-                "settings.control:logs.open",
-                "settings.close",
-            ],
+                "settings.update:app.check_updates:version",
+                "settings.control:app.check_updates:version",
+                "settings.control:config.open",
+            ][..],
         ),
-        ("Keyboard shortcuts", &["settings.close"]),
+        ("Terminal", &[]),
+        ("Agents", &["settings.control:skills.open"]),
+        ("Log", &["settings.control:errors.open", "settings.control:logs.open"]),
+        ("Keyboard shortcuts", &[]),
     ] {
         shown.choose(title);
-        assert!(shown.controls().eq(controls.iter().copied()), "{title}");
-        assert_eq!(
-            shown.first_control(),
-            controls.first().filter(|id| **id != "settings.close").copied()
-        );
+        let always = ["settings.about", "settings.news", "settings.close"];
+        assert!(shown.controls().eq(controls.iter().copied().chain(always)), "{title}");
+        assert_eq!(shown.first_control(), controls.first().copied());
     }
     assert_eq!(page.close.act, Some(Act::Close));
     assert_eq!(labels(row(&page, "app.start_at_login")), ["On"], "still readable");

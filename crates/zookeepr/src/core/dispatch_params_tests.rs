@@ -541,3 +541,30 @@ fn the_word_on_an_update_names_its_rounds() {
         assert_eq!(err(&say(bad), 1).code, ErrorCode::BadRequest);
     }
 }
+
+#[test]
+fn a_question_for_the_app_is_carried_and_only_an_app_answers() {
+    use zookeepr_proto::app_ask::{AppAnswer, AppOp};
+
+    let mut cli = Harness::new();
+    cli.hello(PROTO, "cli");
+    let ask = cli.request(
+        1,
+        "app.ask",
+        json!({"op": {"do": "env_connect", "env": "ssh:box"}, "timeout_s": 5000}),
+    );
+    let op = AppOp::EnvConnect { env: "ssh:box".into() };
+    let by = Some("t_9f2c1a00".parse().unwrap());
+    let wait = std::time::Duration::from_secs(600);
+    assert_eq!(ask, Action::Ask(1, AskOp::Ask { by, op, wait }));
+    let newer = cli.request(2, "app.ask", json!({"op": {"do": "zz_future"}}));
+    assert_eq!(err(&newer, 2).code, ErrorCode::BadRequest);
+
+    let answer = json!({"ask": 7, "ok": []});
+    let refused = err(&cli.request(3, "app.answer", answer.clone()), 3);
+    assert!(refused.message.contains("app connection"), "{}", refused.message);
+    let mut app = Harness::new();
+    app.hello(PROTO, "app");
+    let answered = AskOp::Answer(AppAnswer::new(7, Ok(json!([]))));
+    assert_eq!(app.request(4, "app.answer", answer), Action::Ask(4, answered));
+}

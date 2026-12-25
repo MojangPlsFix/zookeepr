@@ -14,6 +14,7 @@ use crate::vm::rail::RailAction;
 use crate::vm::server::End;
 use crate::vm::server_state::Act;
 use crate::vm::settings::ServerAct;
+use crate::vm::wsl_id;
 
 impl RootView {
     /// One `core connect` attempt for environment `env`; a failed spawn schedules the next.
@@ -45,7 +46,8 @@ impl RootView {
             self.schedule_retry(env, cx);
             return;
         };
-        let name = s.envs[env].spec.name.clone();
+        let id = &s.envs[env].spec.id;
+        let name = wsl_id::distro_of(id).unwrap_or(id).to_owned();
         s.retry[env] = Some(cx.spawn(async move |this, cx| {
             let running = cx
                 .background_executor()

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use zookeepr_app::ui::root::UpdateJobs;
 use zookeepr_app::vm::rail::Stop;
-use zookeepr_app::vm::update::COMMAND;
-use zookeepr_proto::release::{Answer, Release, Version};
+use zookeepr_app::vm::update::{CHECK_EVERY_MS, COMMAND, SHIFT_MS, Unanswered};
+use zookeepr_proto::release::{Answer, CheckFailure, Checked, Release, Version};
 
 use crate::config::edit;
 use crate::harness::{Scenario, Spec, case, render::Driver};
@@ -18,14 +18,16 @@ use crate::tree::root_of;
 
 const RUNNING: &str = "0.1.0-alpha.3";
 const NEWER: &str = "0.1.0-alpha.4";
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const HOUR: Duration = Duration::from_millis(CHECK_EVERY_MS);
+/// Before it the timer of every check has ended.
+const LATEST: Duration = Duration::from_millis(CHECK_EVERY_MS + SHIFT_MS);
 
 /// What the jobs answer, and how often the check ran.
 #[derive(Clone)]
 pub(crate) struct Script {
-    answer: Arc<Mutex<Result<Answer, String>>>,
+    pub(crate) answer: Arc<Mutex<Result<Answer, CheckFailure>>>,
     fetch: Arc<Mutex<Result<(), String>>>,
-    checks: Arc<AtomicUsize>,
+    pub(crate) checks: Arc<AtomicUsize>,
 }
 
 fn release(version: &str) -> Release {
@@ -51,10 +53,14 @@ pub(crate) fn watch(d: &mut Driver, answer: Answer, seen: Option<&str>, replacea
     };
     let (check, fetch) = (script.clone(), script.clone());
     let jobs = UpdateJobs {
-        check: Arc::new(move |()| {
-            let answer = check.answer.lock().expect("answer").clone();
+        check: Arc::new(move |_| {
+            // Counted at its start; a test that holds the lock holds the answer back.
             check.checks.fetch_add(1, Ordering::SeqCst);
-            answer
+            let answer = check.answer.lock().expect("answer").clone();
+            answer.map(Checked::Listed).map_err(|why| Unanswered {
+                why,
+                detail: "in this test".into(),
+            })
         }),
         fetch: Arc::new(move |_| fetch.fetch.lock().expect("fetch").clone()),
         install: Arc::new(|()| Err("not in this test".into())),
@@ -80,7 +86,7 @@ pub(crate) fn offer() -> Answer {
 }
 
 /// Draws frames until `done`: the jobs answer from their own threads.
-fn until(d: &mut Driver, what: &str, mut done: impl FnMut(&mut Driver) -> bool) {
+pub(crate) fn until(d: &mut Driver, what: &str, mut done: impl FnMut(&mut Driver) -> bool) {
     let start = Instant::now();
     loop {
         d.frame();
@@ -95,20 +101,20 @@ fn until(d: &mut Driver, what: &str, mut done: impl FnMut(&mut Driver) -> bool) 
     }
 }
 
-fn card_open(d: &mut Driver) -> bool {
+pub(crate) fn card_open(d: &mut Driver) -> bool {
     let root = root_of(d);
     d.cx.update(|cx| root.read(cx).update_card().is_some())
+}
+
+/// Whether no check runs.
+fn ended(d: &mut Driver) -> bool {
+    let root = root_of(d);
+    d.cx.update(|cx| root.read(cx).updates().is_some_and(|u| u.due(u64::MAX)))
 }
 
 fn note(d: &mut Driver) -> Option<String> {
     let root = root_of(d);
     d.cx.update(|cx| root.read(cx).update_card()?.read(cx).card().note.clone())
-}
-
-fn rail_focus(d: &mut Driver) -> Option<Stop> {
-    let root = root_of(d);
-    d.cx.update_window(d.window, |_, window, cx| root.read(cx).rail_focus(window, cx))
-        .expect("window open")
 }
 
 fn card_focused(d: &mut Driver) -> bool {
@@ -148,11 +154,16 @@ fn ac_rail_24_the_update_button_shows_while_there_is_a_newer_release() {
             let shot = d.capture();
             assert!(!shot.has_id("rail.update"), "no release, no button");
             let before = shot.bounds_of("rail.usage:claude");
-            // The next day finds one; nothing asks in between.
+            // The next hour finds one; nothing asks in between.
             *script.answer.lock().expect("answer") = Ok(offer());
-            d.advance(DAY - Duration::from_secs(1));
-            assert_eq!(script.checks.load(Ordering::SeqCst), 1, "asked before the day was over");
-            d.advance(Duration::from_secs(1));
+            until(&mut d, "the first answer", ended);
+            d.advance(HOUR - Duration::from_secs(1));
+            assert_eq!(
+                script.checks.load(Ordering::SeqCst),
+                1,
+                "asked before the hour was over"
+            );
+            d.advance(LATEST - HOUR + Duration::from_secs(1));
             until(&mut d, "the button", |d| d.capture().has_id("rail.update"));
             assert_eq!(script.checks.load(Ordering::SeqCst), 2);
             assert!(!card_open(&mut d), "nothing opens on its own");
@@ -174,8 +185,8 @@ fn ac_rail_24_the_update_button_shows_while_there_is_a_newer_release() {
                 assert!((got - want).abs() <= tol, "{what}: {got} != {want}");
             }
             // A check that fails later keeps it.
-            *script.answer.lock().expect("answer") = Err("offline".into());
-            d.advance(DAY);
+            *script.answer.lock().expect("answer") = Err(CheckFailure::Unreachable);
+            d.advance(LATEST);
             until(&mut d, "the third check", |_| script.checks.load(Ordering::SeqCst) == 3);
             assert!(d.capture().has_id("rail.update"));
             d.hover("rail.update");
@@ -186,52 +197,29 @@ fn ac_rail_24_the_update_button_shows_while_there_is_a_newer_release() {
     );
 }
 
-/// AC-PKG-30: the check turned off and on again while one runs starts another; the answer of the first, which comes last,
-/// takes nothing back.
+/// AC-PKG-30: one check at a time: the switch turned off and on again while one runs starts no other, whose answer counts.
 #[test]
-fn ac_rail_24_only_the_latest_checks_answer_counts() {
+fn ac_rail_24_the_switch_starts_no_second_check() {
     case(
-        "ac_rail_24_only_the_latest_checks_answer_counts",
+        "ac_rail_24_the_switch_starts_no_second_check",
         Some("AC-RAIL-24"),
         "s-update",
         "interact",
         || {
             let mut d = Scenario::new("s-update").open();
-            // The nth check waits for the nth answer.
-            let (answers, waiting): (Vec<_>, Vec<_>) = (0..2).map(|_| std::sync::mpsc::channel::<Answer>()).unzip();
-            let waiting = Mutex::new(waiting.into_iter());
-            let started = Arc::new(AtomicUsize::new(0));
-            let count = started.clone();
-            let check: Arc<dyn Fn(()) -> Result<Answer, String> + Send + Sync> = Arc::new(move |()| {
-                let answer = waiting.lock().expect("checks").next().ok_or("a third check")?;
-                count.fetch_add(1, Ordering::SeqCst);
-                answer.recv().map_err(|e| e.to_string())
-            });
-            let jobs = UpdateJobs {
-                check: check.clone(),
-                fetch: Arc::new(|_| Err("not in this test".into())),
-                install: Arc::new(|()| Err("not in this test".into())),
-            };
-            let root = root_of(&mut d);
-            d.cx.update(|cx| {
-                root.update(cx, |root, cx| {
-                    root.start_updates(Version::parse(RUNNING).expect("a version"), true, None, jobs, cx)
-                })
-            });
-            for (text, checks) in [
-                ("[app]\ncheck_updates = false\n", 1),
-                ("[app]\ncheck_updates = true\n", 2),
-            ] {
-                edit(&mut d, text);
-                until(&mut d, text, |_| started.load(Ordering::SeqCst) == checks);
+            let script = watch(&mut d, offer(), None, true);
+            until(&mut d, "the first answer", ended);
+            let hold = script.answer.clone();
+            let held = hold.lock().expect("answer");
+            for on in [false, true, false, true] {
+                edit(&mut d, &format!("[app]\ncheck_updates = {on}\n"));
             }
-            answers[1].send(offer()).expect("a check waits");
-            until(&mut d, "the button", |d| d.capture().has_id("rail.update"));
-            answers[0].send(Answer::default()).expect("a check waits");
-            // A thread holds the job until it told the root, beside this test and the root itself.
-            until(&mut d, "the first check's end", |_| Arc::strong_count(&check) == 2);
-            d.cx.run_until_parked();
-            assert!(d.capture().has_id("rail.update"), "an old answer took the release back");
+            until(&mut d, "the switch's check", |_| {
+                script.checks.load(Ordering::SeqCst) == 2
+            });
+            drop(held);
+            until(&mut d, "the button", |d| ended(d) && d.capture().has_id("rail.update"));
+            assert_eq!(script.checks.load(Ordering::SeqCst), 2);
         },
     );
 }
@@ -269,12 +257,12 @@ fn ac_state_27_the_card_offers_the_release_and_says_why_an_update_failed() {
             ] {
                 assert!(text.has(&line), "{line:?} is not painted: {:?}", text.strings());
             }
-            // Keyboard: the button has the focus, Escape gives it back to the rail, Enter opens and runs it.
+            // Keyboard: the button has the focus, Escape gives it back to the terminal, Enter runs it.
             assert!(card_focused(&mut d));
             d.keys("escape");
             assert!(!card_open(&mut d));
-            assert_eq!(rail_focus(&mut d), Some(Stop::Update));
-            d.keys("enter");
+            assert!(crate::pal::terminal_focused(&mut d));
+            d.click("rail.update");
             assert!(card_open(&mut d) && card_focused(&mut d));
             d.keys("enter");
             let failed = copy("update_failed").replace("{why}", "no space left");

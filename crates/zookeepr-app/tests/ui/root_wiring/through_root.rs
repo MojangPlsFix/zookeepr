@@ -262,6 +262,7 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
                     native.as_str(),
                     "Environment: Ubuntu",
                     "Environment: Arch",
+                    "Edit environment…",
                     "Move environment down"
                 ]
             );

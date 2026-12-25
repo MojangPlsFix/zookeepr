@@ -288,6 +288,7 @@ fn tray_items() {
 
 fn env(id: &str, state: EnvState) -> EnvButton {
     EnvButton {
+        look: Default::default(),
         id: id.into(),
         name: id.into(),
         icon: EnvIcon::Linux,

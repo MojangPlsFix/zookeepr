@@ -2,7 +2,7 @@
 //! connected work column.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    AnyElement, ClickEvent, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
@@ -25,6 +25,7 @@ use crate::ui::{fonts, panel, panel_search, press, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
 use crate::vm::palette::NEW_TAB_PLACEHOLDER;
+use crate::vm::rail::TOOLTIP_ENV_MENU;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
 use crate::vm::server_state::ServerBanner;
@@ -242,9 +243,8 @@ impl RootView {
         )
     }
 
-    /// The panel toggle (`panel.head.hide`, or `tabs.show_panel` while disconnected): one Tab stop, the 1 px ring
-    /// while focused, `Enter`/`Space` or a click toggles the panel.
-    fn tool(
+    /// The panel toggle (`panel.head.hide`, or `tabs.show_panel` while disconnected).
+    fn panel_toggle(
         &self,
         id: &'static str,
         width: f32,
@@ -252,15 +252,44 @@ impl RootView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let look = (id, width, tooltip, Icon::PanelToggle);
+        self.tool(look, &self.tool_focus, |this, _, cx| this.toggle_panel(cx), window, cx)
+    }
+
+    /// The selected environment's `⋯`, drawn like a tree row's only while the pointer is on the head or it has the focus.
+    fn env_menu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = ("panel.head.more", PANEL_TOOL, TOOLTIP_ENV_MENU, Icon::More);
+        let press = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(id) = this.selected_env().map(str::to_owned) {
+                this.open_env_menu(&id, window, cx);
+            }
+        };
+        let shown = self.menu_focus.is_focused(window) && window.last_input_was_keyboard();
+        div()
+            .flex_none()
+            .opacity(if shown { 1.0 } else { 0.0 })
+            .group_hover(panel::HEAD_GROUP, |d| d.opacity(1.0))
+            .child(self.tool(look, &self.menu_focus, press, window, cx))
+    }
+
+    /// A tool of the panel's head: one Tab stop, the 1 px ring while focused, `Enter`/`Space` or a click runs `press`.
+    fn tool(
+        &self,
+        (id, width, tooltip, glyph): (&'static str, f32, &'static str, Icon),
+        focus: &FocusHandle,
+        press: fn(&mut Self, &mut Window, &mut Context<Self>),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let name = Name::of(tooltip);
-        let focused = self.tool_focus.is_focused(window);
+        let focused = focus.is_focused(window);
         ui_focus_id(
             div()
                 .id(id)
                 .role(Role::Button)
                 .aria_label(name.label)
                 .when_some(name.chord, |d, chord| d.aria_keyshortcuts(chord))
-                .track_focus(&self.tool_focus)
+                .track_focus(focus)
                 .relative()
                 .w(px(width))
                 .h(px(PANEL_TOOL))
@@ -269,20 +298,20 @@ impl RootView {
                 .items_center()
                 .justify_center()
                 .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(icon(Icon::PanelToggle, ICON_BOX, theme::MUTED))
+                .child(icon(glyph, ICON_BOX, theme::MUTED))
                 .when(focused && window.last_input_was_keyboard(), |d| {
                     d.child(theme::focus_ring(window))
                 })
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
                         cx.stop_propagation();
-                        this.toggle_panel(cx);
+                        press(this, window, cx);
                     }
                 }))
                 // Enter and Space act on key down; GPUI's key-up click for them is ignored.
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     if !event.is_keyboard() {
-                        this.toggle_panel(cx);
+                        press(this, window, cx);
                     }
                 }))
                 .tooltip(move |_, cx| tabs::tooltip(tooltip, cx)),
@@ -307,9 +336,10 @@ impl RootView {
             self.shown_panel_width(),
             UiZoom::get(cx),
             panel::Head {
+                menu: env.is_some().then(|| self.env_menu(window, cx)),
                 name: env,
                 dev: dev_mark(cx).label(),
-                tool: self.tool("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
+                tool: self.panel_toggle("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
             },
             search,
             body,
@@ -453,7 +483,7 @@ impl RootView {
                     .items_center()
                     .pl(px(COLLAPSED_LABEL_PADDING_LEFT))
                     .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
-                    .child(self.tool(
+                    .child(self.panel_toggle(
                         "tabs.show_panel",
                         COLLAPSED_TOGGLE_WIDTH,
                         TOOLTIP_SHOW_PANEL,

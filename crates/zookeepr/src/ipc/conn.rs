@@ -29,8 +29,8 @@ use super::server::{CLOSE_WAIT, Shared};
 use super::term_ops;
 use crate::core::app;
 use crate::core::dispatch::{
-    Action, Conn, Ctx, Outbound, PROJECT_LIST, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply, aged,
-    aged_one, clock_reply, decode, done, notify_reply, on_msg, prefs_reply, result, snapshot,
+    Action, AskOp, Conn, Ctx, Outbound, PROJECT_LIST, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply,
+    aged, aged_one, clock_reply, decode, done, notify_reply, on_msg, prefs_reply, result, snapshot,
 };
 use crate::core::fs_complete;
 use crate::core::list_order::{List, RecordReply};
@@ -343,6 +343,16 @@ fn perform(
         Action::Activate { id: request, target } => {
             let shown = shared.hub.to_app(&EventBody::AppActivate(target));
             reply(queue, activate_reply(request, shown))
+        }
+        // Off the reader: the app may connect a server first.
+        Action::Ask(request, AskOp::Ask { by, op, wait }) => {
+            offload((id, request), queue, shared, work, move |shared| {
+                result(request, shared.hub.ask_app(id, by, &op, wait))
+            })
+        }
+        Action::Ask(request, AskOp::Answer(answer)) => {
+            shared.hub.app_answered(id, answer);
+            reply(queue, done(request))
         }
         Action::Notify { id: request, notify } => {
             let shown = shared.hub.to_apps_but(None, &EventBody::Notify(notify));

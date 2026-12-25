@@ -3,12 +3,13 @@
 //! `args` is the grammar and the argument → request mapping, `outcome` the envelope, the exit codes and the
 //! wait for a reply, `deadline` the per-method deadlines (PLAN §Conventions), `terminal` the `current` terminal
 //! selector; all four are pure.
-//! `session` is the connection IO. Usage errors exit 2 before any socket is touched; `core status|stop|restart`
+//! `env` is the noun that asks the app. `session` is the connection IO. Usage errors exit 2 before any socket is touched; `core status|stop|restart`
 //! go through the management-envelope client and never autostart. Logs go to stderr only (`warn` unless
 //! `ZOOKEEPR_LOG` says otherwise, M1.D2); stdout carries only the envelope.
 
 pub mod args;
 pub mod deadline;
+pub mod env;
 mod errors;
 pub mod outcome;
 mod session;
@@ -21,9 +22,10 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::layout::Layout;
 
 use crate::ipc::client;
-use args::{Cli, Plan};
+use args::{Call, Cli, Plan};
 use outcome::{EXIT_OK, EXIT_TRANSPORT, EXIT_USAGE};
 
 /// Writes the envelope of `outcome` to stdout and returns its exit code.
@@ -89,6 +91,18 @@ pub fn unforwarded(args: Vec<OsString>, why: &str) -> i32 {
     EXIT_TRANSPORT
 }
 
+/// The core's answer to `call` from this terminal in `cwd`.
+fn request(layout: &Layout, mut call: Call, cwd: Option<&Path>) -> Result<Value, ErrorBody> {
+    tracing::debug!(method = call.method, socket = %layout.socket.display(), "request");
+    let terminal = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();
+    terminal::resolve_current(&mut call, terminal.as_deref())?;
+    let caller = outcome::caller(terminal.as_deref(), cwd);
+    let argv0 = std::env::args_os().next();
+    let exe = crate::serving::own_exe(std::env::current_exe(), argv0.as_ref(), None)
+        .ok_or_else(|| ErrorBody::new(ErrorCode::Unavailable, "cannot locate zookeepr's executable"))?;
+    session::call(layout, &call, caller, &exe)
+}
+
 /// Runs the CLI on `args` (including the program name); returns the exit code.
 pub fn run<I, T>(args: I) -> i32
 where
@@ -134,19 +148,15 @@ where
             }
             Err(err) => print(&Err(err)),
         },
-        Plan::Wire(mut call) => {
-            tracing::debug!(method = call.method, socket = %layout.socket.display(), "request");
-            let terminal = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();
-            if let Err(err) = terminal::resolve_current(&mut call, terminal.as_deref()) {
-                return print(&Err(err));
-            }
-            let caller = outcome::caller(terminal.as_deref(), cwd.as_deref());
-            let argv0 = std::env::args_os().next();
-            let outcome = crate::serving::own_exe(std::env::current_exe(), argv0.as_ref(), None)
-                .ok_or_else(|| ErrorBody::new(ErrorCode::Unavailable, "cannot locate zookeepr's executable"))
-                .and_then(|exe| session::call(&layout, &call, caller, &exe));
+        Plan::Program { ask, mut new } => print(&request(&layout, ask, cwd.as_deref()).and_then(|program| {
+            new.params["argv"] = program["command"].clone();
+            request(&layout, new, cwd.as_deref())
+        })),
+        Plan::Wire(call) => {
+            let method = call.method;
+            let outcome = request(&layout, call, cwd.as_deref());
             if let Ok(result) = &outcome
-                && let Some(failed) = outcome::failed_updates(call.method, result)
+                && let Some(failed) = outcome::failed_updates(method, result)
             {
                 return print_with(&Err(failed), Some(result));
             }
@@ -163,7 +173,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use args::Call;
     use deadline::deadline_for;
 
     fn call(method: &'static str, params: Value) -> Call {
@@ -233,6 +242,14 @@ mod tests {
             Duration::from_secs(12)
         );
         assert_eq!(deadline_for(&call("agent.wait", json!({}))), Duration::from_secs(115));
+        // The app answers within what the caller asked for, else within the core's own limit.
+        for (params, limit) in [
+            (json!({"op": {"do": "env_list"}}), 10),
+            (json!({"op": {"do": "env_list"}, "timeout_s": 3}), 8),
+            (json!({"op": {"do": "env_list"}, "timeout_s": u64::MAX}), 605),
+        ] {
+            assert_eq!(deadline_for(&call("app.ask", params)), Duration::from_secs(limit));
+        }
         // The daemon runs one updater after the other, each at most 10 min.
         for (params, updates) in [
             (json!({"harnesses": ["pi"]}), 1),

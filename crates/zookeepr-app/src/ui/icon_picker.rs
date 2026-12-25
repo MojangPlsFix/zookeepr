@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::ui::rail::env_icon;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     edit_modal::{Drag, EditModal, FIELD_HEIGHT, ICON_BOX, SMALL_SIZE},
@@ -28,7 +29,7 @@ use crate::ui::{
     test_ids::{ui_focus_id, ui_id},
     theme::{self, Color},
 };
-use crate::vm::edit::{Hsv, Outcome, Stop};
+use crate::vm::edit::{Hsv, Outcome, Stop, no_icon};
 
 /// `metrics.modal.*` of the rows.
 const LABEL_HEIGHT: f32 = 24.0;
@@ -69,6 +70,8 @@ const MATCH_WEIGHT: f32 = 600.0;
 pub const ICON_LABEL: &str = "Icon";
 pub const COLOUR_LABEL: &str = "Colour";
 pub const CUSTOM_ICON: &str = "Custom…";
+/// The own icon of an environment.
+pub const DEFAULT_ICON: &str = "Default";
 pub const CUSTOM_ICON_LABEL: &str = "Custom icon";
 pub const CHOOSE_IMAGE: &str = "Choose image…";
 pub const CUSTOM_COLOUR: &str = "Custom";
@@ -163,27 +166,27 @@ fn icon_grid(
         .grid()
         .grid_cols(crate::vm::edit::ICON_COLUMNS as u16)
         .gap(px(GRID_GAP));
-    for (at, (name, c)) in theme::CURATED_ICONS.iter().enumerate() {
+    for (at, (name, c)) in edit.curated().iter().enumerate() {
         let id = format!("modal.icon:{name}");
+        let ink = if at == current { theme::FG_STRONG } else { theme::MUTED };
+        // The environment's own icon, as it is without a choice of the user.
+        let own = edit.own_icon().filter(|_| no_icon(name));
+        let label = if own.is_some() { DEFAULT_ICON } else { name };
         let cell = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Button)
-            .aria_label(*name)
+            .aria_label(label)
             .aria_selected(at == current)
             .h(px(CELL_HEIGHT))
             .flex()
             .items_center()
             .justify_center()
             .hover(|s| s.bg(theme::FILL_HOVER))
-            .child(glyph(
-                *c,
-                CELL_GLYPH,
-                if at == current { theme::FG_STRONG } else { theme::MUTED },
-            ))
-            .tooltip({
-                let name = (*name).to_owned();
-                move |_, cx| tooltip(&name, cx)
+            .child(match own {
+                Some(own) => env_icon(own, ink, window),
+                None => glyph(*c, CELL_GLYPH, ink).into_any_element(),
             })
+            .tooltip(move |_, cx| tooltip(label, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let outcome = this.edit.click_icon(at);
                 this.after(outcome, window, cx);

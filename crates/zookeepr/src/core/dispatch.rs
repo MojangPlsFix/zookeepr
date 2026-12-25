@@ -21,6 +21,7 @@ use zookeepr_proto::agent::{
     AGENT_LIST, AGENT_MARK_UNREAD, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList,
     AgentSpawn, AgentWait, SessionReport,
 };
+use zookeepr_proto::app_ask::{APP_ANSWER, APP_ASK};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
@@ -61,6 +62,7 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 pub const TEST_CLOCK: &str = "test.clock";
 
 mod admission;
+mod ask;
 mod errors;
 mod known;
 mod long;
@@ -72,6 +74,7 @@ mod term_update;
 mod usage;
 mod workspace;
 pub use admission::Admission;
+pub use ask::AskOp;
 pub use errors::ErrorsOp;
 pub use long::LongOp;
 pub use replies::*;
@@ -148,6 +151,8 @@ pub enum Method {
     DisplaySet,
     AppView,
     AppActivate,
+    AppAsk,
+    AppAnswer,
     TestClock,
     TestRelease,
     TerminalNew,
@@ -209,7 +214,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 65] = [
+pub const METHODS: [(&str, Method); 67] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -219,6 +224,8 @@ pub const METHODS: [(&str, Method); 65] = [
     (DISPLAY_SET, Method::DisplaySet),
     (APP_VIEW, Method::AppView),
     (APP_ACTIVATE, Method::AppActivate),
+    (APP_ASK, Method::AppAsk),
+    (APP_ANSWER, Method::AppAnswer),
     (TERMINAL_NEW, Method::TerminalNew),
     (TERMINAL_LIST, Method::TerminalList),
     (TERMINAL_READ, Method::TerminalRead),
@@ -452,6 +459,8 @@ pub enum Action {
         id: u64,
         target: Activate,
     },
+    /// Carry a question to the app and answer the request with its answer, or take that answer (`{}`).
+    Ask(u64, AskOp),
     /// Perform `op` on the terminal registry and answer request `id` with its [`result`] (`terminal.attach`:
     /// the answer goes out before the stream's first frame).
     Terminal {
@@ -644,6 +653,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(target) => Action::Activate { id: req.id, target },
             Err(err) => send(req.id, Err(err)),
         },
+        Method::AppAsk | Method::AppAnswer => ask::on_request(method, conn, req),
         Method::TestClock => match req.params::<TestClockParams>() {
             Ok(params) => Action::AdvanceClock {
                 id: req.id,

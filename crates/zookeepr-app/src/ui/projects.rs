@@ -28,7 +28,7 @@ use crate::ui::scrollbar::scrollbar;
 use crate::{
     icons::Icon,
     ui::{
-        actions::chord_from_keystroke,
+        actions::{chord_from_keystroke, is_menu_key},
         fonts::{mono_font, ui_font},
         icons,
         panel_filter::{self, FilterEvent, PanelFilter},
@@ -316,6 +316,13 @@ impl ProjectsView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if is_menu_key(&event.keystroke)
+            && let Some(row) = self.tree.cursor().cloned()
+        {
+            cx.stop_propagation();
+            cx.emit(ProjectsEvent::Actions(row));
+            return;
+        }
         let Some(chord) = chord_from_keystroke(&event.keystroke) else {
             return;
         };

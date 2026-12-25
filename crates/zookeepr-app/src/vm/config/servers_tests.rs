@@ -64,7 +64,7 @@ fn a_wrong_entry_is_told_and_the_others_work() {
                 "[servers.secret] has a wrong destination (Leave out the password. ssh asks for it when it connects). \
                  It is not connected."
             ),
-            line(16, "name of [servers.odd] must be a text in quotes. It is called odd."),
+            line(16, "name of [servers.odd] must be a text in quotes. It is ignored."),
             line(17, "there is no setting password in [servers.odd]. It is ignored."),
             line(19, "flat must be a section [servers.flat]. It is not connected."),
         ]
@@ -153,6 +153,7 @@ fn a_new_server_gets_a_free_key_and_a_name_that_tells_it_apart() {
 #[test]
 fn an_edit_keeps_the_key_and_a_retry_takes_the_place_of_the_failed_one() {
     let listed = Listed {
+        looks: BTreeMap::new(),
         servers: vec![server("build", "dev@biuld", None), server("web", "web", None)],
         taken: ["build".to_owned(), "web".to_owned()].into(),
     };

@@ -47,6 +47,13 @@ pub enum ErrorCode {
     UsageDisabled,
     /// A harness's updater ran and its version is the old one, or several updates failed.
     UpdateFailed,
+    /// What the app does was asked where no app can do it: none is connected, or the core is on a server.
+    NotAvailable,
+    EnvNotFound,
+    /// A server was not connected; `message` says why.
+    NotConnected,
+    /// Only the user can go on, in the window: a sign-in, a server's fingerprint.
+    NeedsUser,
     /// The op id goes in `hint` for long operations.
     Timeout,
     ProtoMismatch,
@@ -64,7 +71,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every code, in PLAN order.
-    pub const ALL: [ErrorCode; 38] = [
+    pub const ALL: [ErrorCode; 42] = [
         ErrorCode::BadRequest,
         ErrorCode::ProjectNotFound,
         ErrorCode::WorktreeNotFound,
@@ -97,6 +104,10 @@ impl ErrorCode {
         ErrorCode::InputOverflow,
         ErrorCode::UsageDisabled,
         ErrorCode::UpdateFailed,
+        ErrorCode::NotAvailable,
+        ErrorCode::EnvNotFound,
+        ErrorCode::NotConnected,
+        ErrorCode::NeedsUser,
         ErrorCode::Timeout,
         ErrorCode::ProtoMismatch,
         ErrorCode::BreakawayDenied,

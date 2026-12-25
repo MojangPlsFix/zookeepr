@@ -223,6 +223,7 @@ impl RootView {
         self.settle(changes, window, cx);
         self.flush_deferred_toasts(window.is_window_active(), cx);
         self.settle_questions(cx);
+        self.settle_app_asks(cx);
         self.open_waiting(window, cx);
         // Last, so the one frame that follows shows the output with everything else the batch brought.
         if let Some(s) = &self.session {

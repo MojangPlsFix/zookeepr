@@ -132,6 +132,7 @@ fn strip(active: &str) -> StripInput {
 /// c3-main's environments: Windows and Ubuntu connected, Arch stopped.
 fn envs() -> Vec<EnvButton> {
     RailModel::build(&RailInput {
+        looks: Default::default(),
         native: Some(EnvState::Connected),
         host: rail::NativeOs::Windows,
         distros: vec![
