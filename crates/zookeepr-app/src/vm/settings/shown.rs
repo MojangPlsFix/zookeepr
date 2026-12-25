@@ -3,7 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use super::{Cell, Look, Page, Row, Section, Step};
+use super::catalog::CONFIG_OPEN;
+use super::{Act, Cell, Look, Page, Row, Section, Step};
 use crate::vm::filter;
 
 /// The search field's element id.
@@ -174,7 +175,7 @@ impl Shown {
         lines.position(|row| row.is_some_and(&wanted))
     }
 
-    /// How many lines the list has, `No matches` being one; the footer follows them.
+    /// How many lines the list has, `No matches` being one; in a narrow page the version follows them.
     pub fn lines_in_view(&self) -> usize {
         let lines = self.sections().iter().map(|(_, rows)| rows.len() + 1).sum::<usize>();
         lines.max(1)
@@ -189,7 +190,7 @@ impl Shown {
     /// The controls that can be used now, in Tab order.
     pub fn controls(&self) -> impl Iterator<Item = &str> {
         let rows = self.lines().into_iter().flatten();
-        let cells = rows.chain(&self.page.footer).chain([&self.page.close]);
+        let cells = rows.chain([&self.page.foot.cell, &self.page.close]);
         cells.map(|cell| cell.id.as_str())
     }
 
@@ -199,10 +200,13 @@ impl Shown {
         head.into_iter().chain(self.controls().map(str::to_owned)).collect()
     }
 
-    /// The first control of the first row that has one.
+    /// The first control of the first row that has one; over a broken file the one that opens it.
     pub fn first_control(&self) -> Option<&str> {
-        let lines = self.lines();
-        lines.first()?.first().map(|cell| cell.id.as_str())
+        let mut cells = self.rows().flat_map(Row::stops);
+        let opens = |cell: &&Cell| cell.act == Some(Act::Run(CONFIG_OPEN));
+        let mends = self.page.broken.as_ref().and_then(|_| cells.find(opens));
+        let first = mends.or_else(|| self.rows().find_map(|row| row.stops().next()));
+        first.map(|cell| cell.id.as_str())
     }
 
     /// The stop that takes the focus of the vanished `stop` (a pressed Reset): the first of its row, or of the next

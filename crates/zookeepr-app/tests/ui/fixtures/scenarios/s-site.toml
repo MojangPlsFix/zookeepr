@@ -1,0 +1,11 @@
+# docs/ui/FIXTURES.md `s-site`: base-site, the website's main picture. No steps.
+id = "s-site"
+available = "M5"
+base = "base-site"
+scene = "app-root"
+size = [1080.0, 680.0]
+scales = [1.0]
+config = """
+[servers.build]
+destination = "dev@build.example"
+"""

@@ -2,22 +2,22 @@
 
 use std::sync::LazyLock;
 
-use crate::vm::about;
+use crate::vm::about::{self, System};
 
-static NAME: LazyLock<String> = LazyLock::new(read);
+static SYSTEM: LazyLock<System> = LazyLock::new(read);
 
-/// `Windows 11 26100`, `Ubuntu 24.04 in WSL`: read once.
-pub fn name() -> &'static str {
-    &NAME
+/// Read once.
+pub fn system() -> &'static System {
+    &SYSTEM
 }
 
 #[cfg(windows)]
-fn read() -> String {
-    about::windows_text(crate::wsl::windows_build().as_deref())
+fn read() -> System {
+    about::windows(crate::wsl::windows_build().as_deref())
 }
 
 #[cfg(not(windows))]
-fn read() -> String {
+fn read() -> System {
     let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-    about::linux_text(&release, std::env::var_os("WSL_DISTRO_NAME").is_some())
+    about::linux(&release, std::env::var_os("WSL_DISTRO_NAME").is_some())
 }

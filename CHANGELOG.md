@@ -28,7 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Your own programs in the new-tab menu and the palette: add them as [[programs]] with a name and a command in config.toml.
 - Agents can start your own programs by name with `zookeepr terminal new --program`.
 - When a server is away, zookeepr says why, keeps trying, and shows its projects meanwhile. Nothing you type is sent late.
-- The settings page ends with zookeepr's version, build and system; a click copies them for a bug report.
+- The settings page shows zookeepr's version, build and system at the bottom left; a click copies them for a bug report.
 - When you connect to a server, zookeepr shows its password question and its fingerprint in the window.
 - Use a server from two computers: a terminal moves to where you open it, and what you stop on one is not started by the other.
 - zookeepr looks for a new version every hour, and at once with Check now on the settings page or Check for updates in the palette.

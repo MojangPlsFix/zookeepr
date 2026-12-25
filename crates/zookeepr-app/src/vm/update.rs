@@ -145,7 +145,9 @@ pub struct Line {
     /// The version that runs.
     pub version: String,
     pub about: String,
-    /// What can be done about a newer release.
+    /// A newer release is known.
+    pub newer: bool,
+    /// What can be done about it.
     pub action: Option<Action>,
     /// Whether this app can look for one.
     pub checks: bool,
@@ -157,6 +159,7 @@ impl Line {
         Line {
             version: version.to_owned(),
             about: DEVELOPMENT.to_owned(),
+            newer: false,
             action: None,
             checks: false,
         }
@@ -429,6 +432,7 @@ impl Updates {
         Line {
             version: self.running.to_string(),
             about: said.join(" "),
+            newer: newer.is_some(),
             action: match newer {
                 Some(_) if !self.replaceable => Some(Action::Copy),
                 Some(_) if !self.busy() => Some(Action::Update),
