@@ -138,14 +138,11 @@ h1 {
 .stage { margin-top: clamp(40px, 5vw, 64px); position: relative; }
 .frame {
   position: relative;
-  width: 1180px;
-  max-width: none;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   overflow: hidden;
   background: var(--bg);
 }
-.stage-clip { overflow: hidden; margin-right: calc(-1 * var(--pad)); }
 .app { display: flex; height: 640px; font: 400 13px/1.25 var(--ui); color: var(--fg); user-select: none; }
 .app .i { width: 14px; height: 14px; }
 .st { width: 14px; height: 14px; display: inline-grid; place-items: center; flex: none; }
@@ -204,12 +201,14 @@ h1 {
 .tab.on { color: var(--fg-strong); margin-bottom: -1px; height: 33px; background: var(--bg); }
 .tab .x { margin-left: auto; color: var(--muted); }
 .tab .x .i { width: 12px; height: 12px; }
+/* shown by a narrow window, which hides the panel as the app does */
+.rail .rb.nar, .strip .nar { display: none; }
 .strip .add { width: 32px; display: grid; place-items: center; color: var(--muted); }
 .strip .add .i { width: 12px; height: 12px; }
 .strip .drag { flex: 1; }
 .strip .cap { width: 46px; display: grid; place-items: center; color: var(--muted); }
 .strip .cap .i { width: 12px; height: 12px; }
-.term { flex: 1; position: relative; padding: 12px 16px; font: 400 13px/18px var(--mono); white-space: pre; overflow: hidden; color: var(--fg); }
+.term { flex: 1; position: relative; padding: 12px 16px; font: 400 13px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; color: var(--fg); }
 .term .l { display: block; min-height: 18px; }
 .term .dim { color: var(--muted); }
 .term .ok { color: var(--done); }
@@ -385,7 +384,14 @@ footer a { color: var(--fg); }
   .harnesses { grid-template-columns: minmax(0, 1fr); }
   .h, .h + .h { padding: 24px 0; border-left: 0; }
   .h + .h { border-top: 1px solid var(--line); }
-  .toast { width: 300px; right: auto; left: 12px; bottom: 12px; }
+  .panel, .strip .far { display: none; }
+  .rail .rb.nar, .strip .nar { display: grid; }
+  .strip .nar { width: 32px; flex: none; place-items: center; color: var(--muted); border-right: 1px solid var(--line); }
+  .strip .cap { width: 28px; flex: none; }
+  .tab { min-width: 0; flex: 0 1 auto; padding: 0 8px; }
+  .tab .x { flex: none; }
+  .term { padding: 12px; }
+  .toast { width: auto; left: 57px; right: 12px; bottom: 12px; }
   footer .wrap { grid-template-columns: minmax(0, 1fr); }
 }
 

@@ -13,7 +13,8 @@
 # demo   the real zookeepr-app and core under a private Xvfb at 2x, in a throwaway HOME and ZOOKEEPR_HOME with demo
 #        git repos and scripted stand-in agents (ci/site-demo/agent, speaking OSC 7501 like the real harnesses).
 #        The journey: an agent works, needs input, is answered, finishes; another finishes; then every process of
-#        the instance is killed (a simulated reboot) and the app is started again, which resumes the agents.
+#        the instance is killed and the app started again in the next boot and login, as after a reboot: the core reads
+#        another boot id (its test hook), the app another desktop session. That resumes the agents.
 #        Recorded with ffmpeg x11grab: docs/assets/demo.gif, site/assets/demo.webm (+ poster).
 # fonts  the site's WOFF2 files from the release archives pinned in licenses/fonts.toml (hash-checked).
 #
@@ -119,7 +120,8 @@ demo_repos() {
 
 demo() {
     need Xvfb dbus-daemon ffmpeg gifsicle xdotool cwebp python3
-    cargo build --locked -p zookeepr -p zookeepr-app
+    # The core's test hooks: the boot it reads from a file, for the reboot.
+    cargo build --locked -p zookeepr -p zookeepr-app --features zookeepr/test-hooks
     local bin=$root/target/debug
     # Globals: the EXIT trap runs after this function returns.
     d=$(mktemp -d "${TMPDIR:-/tmp}/zk-site-demo.XXXXXX") xpid='' rec='' bus=''
@@ -194,6 +196,12 @@ demo() {
         "$bin/zookeepr" terminal new --cwd "$1" |
             python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r.get("terminal", r)["id"])'
     }
+    boot() { # boot <n>: the boot of the core and the login of the app, both started after it
+        mkdir -p "$d/zk/test"
+        printf '{"id":"demo-boot-%s","booted_ms":%s000}\n' "$1" "$(date +%s)" >"$d/zk/test/boot_id"
+        printf '[env]\nZOOKEEPR_TEST_BOOT_ID_FILE = "%s"\n' "$d/zk/test/boot_id" >"$d/zk/test/bootstrap.toml"
+        export XDG_SESSION_ID=demo-$1
+    }
     app() { setsid "$bin/zookeepr-app" >>"$d/app.log" 2>&1 & }
     # Real key events (XTEST), as typed on a keyboard, to the focused app window. Focus is given once per launch:
     # moving it again would close the app's popups (they close on focus loss).
@@ -204,6 +212,7 @@ demo() {
     }
     keys() { xdotool "$@"; }
 
+    boot 1
     app
     focus_app
     for _ in $(seq 100); do "$bin/zookeepr" status >/dev/null 2>&1 && break; sleep 0.2; done
@@ -246,16 +255,21 @@ demo() {
     keys key Return
     until_agent claude:done
     sleep 2.5
-    stop_instance # a simulated power loss: the core, the PTY holder, every shell and agent, the app
+    stop_instance # the power is gone: the core, the PTY holder, every shell and agent, the app
     sleep 1.2
+    boot 2
     app
     focus_app
     until_agent claude:done 60 # back in its session, and still unread
+    "$bin/zookeepr" core status | grep -q '"start_class": *"reboot"' || { echo "site-assets: the core saw no reboot" >&2; exit 1; }
     sleep 1
     keys key ctrl+Tab
     sleep 3.5
     kill -INT "$rec"; wait "$rec" || true
     rec=''
+    local kept
+    kept=$("$bin/zookeepr" errors)
+    [[ $kept == *"No errors"* ]] || { echo "site-assets: the app reports errors in the film:"; echo "$kept"; exit 1; } >&2
 
     ffmpeg -loglevel error -y -i "$d/raw.mkv" -vf "scale=1280:800:flags=lanczos" -c:v libvpx-vp9 -b:v 0 -crf 34 \
         -row-mt 1 -an "$site/demo.webm"
