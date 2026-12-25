@@ -65,7 +65,8 @@ pub struct DaemonCommand {
 }
 
 /// The caller's environment as far as the launcher reads it: the layout keys, the allowlisted session facts, the SSH
-/// login and, in `test-hooks` builds, the fault switch. Values that are not Unicode are left out.
+/// login and, in `test-hooks` builds, the fault switch. Values that are not Unicode are left out. `$XDG_RUNTIME_DIR` is the
+/// user's own, also where an SSH login names another's.
 pub fn caller_env() -> Env {
     let mut env = Env::new();
     let hooks: &[&str] = if cfg!(feature = "test-hooks") {
@@ -78,6 +79,9 @@ pub fn caller_env() -> Env {
         if let Ok(value) = std::env::var(key) {
             env.insert(key, &value);
         }
+    }
+    if let Some(own) = platform::sys_own_runtime_dir(&env) {
+        env.insert("XDG_RUNTIME_DIR", &own);
     }
     env
 }

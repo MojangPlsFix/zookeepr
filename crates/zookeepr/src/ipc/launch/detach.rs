@@ -25,6 +25,13 @@ pub fn from_ssh(platform: Platform, caller: &Env) -> bool {
     platform == Platform::Linux && LOGIN_KEYS.iter().any(|key| caller.get(key).is_some())
 }
 
+/// Whether a login over SSH names a runtime dir that is not its own, whose owner is `named` (none when it is not
+/// there), while its user, `uid`, has one, owned by `own`. A server's `/etc/environment` may set one for everybody, and
+/// PAM reads that after logind has set the right one.
+pub fn others_runtime_dir(named: Option<u32>, own: Option<u32>, uid: u32) -> bool {
+    named != Some(uid) && own == Some(uid)
+}
+
 /// The login a start comes from, as far as it decides what outlives it. The default is any other start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Login {

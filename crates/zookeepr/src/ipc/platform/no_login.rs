@@ -13,6 +13,10 @@ pub fn sys_login(_caller: &Env) -> Login {
     Login::default()
 }
 
+pub fn sys_own_runtime_dir(_caller: &Env) -> Option<String> {
+    None
+}
+
 pub fn sys_core_needs_login(_caller: &Env, _core: &Stream) -> bool {
     false
 }
