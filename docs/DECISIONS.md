@@ -1004,6 +1004,15 @@ From the user's request for commit rules "so things like lint do not fail on Git
   and each device's access can be taken back.
 - **No cloud** (user, 2026-12-25): no relay, account or server of ours. zookeepr serves the app itself, off until the
   user turns it on. Away from home the user brings an own VPN (Tailscale, WireGuard); the guide says how.
+- **What was planned as alpha 7 ships in alpha 6** (user, 2026-12-25): one release instead of two in a day. Where a section of that day
+  says "alpha 7", it means alpha 6; the web app is the next one.
+- **The page is built with SolidJS and TypeScript** (user, 2026-12-25: "maybe we should use some framework", "ok plan that in"),
+  not by hand as in the trial of `spikes/w-web.md`, whose other findings stand: libghostty on the PC sends rows of text, no
+  xterm.js. (Agent) Vite builds it into the program, so a user needs nothing; no Tailwind, colours and sizes come from
+  `ui-spec.toml`; few packages, pinned, none younger than 7 days.
+- **Planned until the user says otherwise before it is built** (agent's proposals, told to him on 2026-12-25): a signed-in phone may
+  answer agents; at home without a VPN the page says that it is safe from listeners, not from an attacker in the Wi-Fi;
+  notifications through Google's or Apple's service only when he turns them on; it works while the PC runs.
 
 ## Scope review (user, 2026-12-14)
 
@@ -2356,8 +2365,15 @@ On 2026-12-25, after a Windows notification of a new version: annoying. Amends "
 
 (The user: a footer with the version info, in gray, as other apps have. AC-CONFIG-19. The rest is the agent's.)
 
-- **It ends the scrolled rows of every category**, so it takes no room from them in a small window. ↑/↓ and `End` stay among the
-  rows; `Tab` reaches it.
+- **Its shape** **[user, 2026-12-25]** ("new footer looks shit", of a line below the rows with an underlined link, which grew with
+  every core of another version): as in Discord, two small quiet lines at the foot of the categories' column, `zookeepr <version>` and
+  `<build> · <system>`, and nothing else. A click copies the whole text as before. `What's new` is a quiet button in the version's
+  row, and a core of another version is told in its environment's row.
+- **In a narrow page** **[user, 2026-12-25]** one centred line ends the scrolled rows, so it takes no room from them. ↑/↓ and `End` stay
+  among the rows; `Tab` reaches it after them in both shapes.
+- (agent) The lines are `colors.muted`: `colors.faint` is for icons and has too little contrast for text. `What's new` gives way to
+  `Update now`, beside which it would seem to be about the newer release. This computer's own core has no row there; the banner above
+  its terminals tells it, and the copied text.
 - **The build is the hash of `zookeepr --version`**, known once the native environment's link has started. Windows 11 calls itself
   Windows 10 in the registry, so its build number decides.
 - **What is copied names nobody**: a distro and a server can be called after a person or a company, so the text has only their kind.
@@ -2571,3 +2587,12 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **Only an app may push settings and colours**; any other connection is refused, as for `app.view`. Nothing but the app ever sent
   them. A client without a window that is to change neither leaves them out, and marks what was read with `terminal.update {seen}`.
 - **Old and new mix**: the words `app.local` and `app.over_ssh` are all that is new on the wire, and an older core ignores them. An older core takes the last push as before.
+
+## The website (user, 2026-12-25)
+
+- **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
+  The page says in words what the app is and links to `docs/perf.md`.
+- **[user]** "maybe let's think how we can simplify the page a bit, currently very much text?": six features of at most two short
+  sentences with a picture each, one line per tool in the comparison, and only the limits one must know before installing. The
+  rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+- **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.

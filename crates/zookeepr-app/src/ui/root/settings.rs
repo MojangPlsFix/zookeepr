@@ -145,7 +145,7 @@ impl RootView {
         let native = envs.iter().find(|env| env.spec.id == NATIVE_ID);
         let cores = envs.iter().filter_map(|env| {
             Some(Core {
-                name: env.spec.name.clone(),
+                env: env.spec.id.clone(),
                 place: match &env.spec.id {
                     id if id == NATIVE_ID => Place::Native,
                     id if wsl_id::distro_of(id).is_some() => Place::Wsl,

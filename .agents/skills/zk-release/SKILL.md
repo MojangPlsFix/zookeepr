@@ -19,6 +19,8 @@ included, is published as the latest GitHub release, never as a prerelease, beca
       `python3 ci/release-changes.py collect <version> <date>` writes the `CHANGELOG.md` section from `changes/`. Write its
       `### In short` (at most six plain bullets, what the user must do first) and show it to the user.
       `ci/release-notes.sh <version>` must print the notes.
+- [ ] The website (`site/`, online with the merge to `main`): its statements, limits and pictures hold for this version, it is short and has no benchmark figure; what
+      the release adds for users is on it or left out on purpose (user, 2026-12-25). Show the user the page.
 - [ ] `just lint`, `just notices-check`, `just licenses-check`, `just installers-check`, `just icons-check`.
 - [ ] Manual and `human-pending` evidence is in `docs/checklists/release-evidence.md`. Budget misses stay visible in
       `docs/perf.md`.

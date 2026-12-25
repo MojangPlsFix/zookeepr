@@ -6,7 +6,7 @@
 //! where the keys go are in `vm/settings.rs`. The view holds what is only here: the focus, a value being typed, the
 //! shortcut being recorded and why the last change was refused. It emits [`SettingsEvent`]; the root writes the file.
 
-mod footer;
+mod foot;
 mod row;
 mod side;
 
@@ -126,6 +126,7 @@ pub struct SettingsView {
     /// The row that has something to say scrolls into view.
     reveal: Option<String>,
     scroll: ScrollHandle,
+    side_scroll: ScrollHandle,
     /// The version was copied a moment ago.
     copied: Option<Task<()>>,
 }
@@ -158,6 +159,7 @@ impl SettingsView {
             refused: None,
             reveal: None,
             scroll: ScrollHandle::new(),
+            side_scroll: ScrollHandle::new(),
             copied: None,
         };
         view.reveal = view.shown.problem().map(str::to_owned);
@@ -214,8 +216,12 @@ impl SettingsView {
         }
         self.stops.retain(|id, _| ids.contains(id));
         for id in ids {
-            // The close button is drawn first and comes last.
-            let index = isize::from(id == CLOSE_ID);
+            // The close button is drawn first and comes last, after the version, which may stand before the rows.
+            let index = match id.as_str() {
+                CLOSE_ID => 2,
+                id if id == self.page().foot.cell.id => 1,
+                _ => 0,
+            };
             let stop = || cx.focus_handle().tab_index(index).tab_stop(true);
             self.stops.entry(id).or_insert_with(stop);
         }
@@ -575,9 +581,13 @@ impl SettingsView {
             self.shown.place(|row| row.id == id)
         } else if now.is_some() && now != self.focused && window.last_input_was_keyboard() {
             let focused = |cell: &Cell| Some(&cell.id) == now.as_ref();
-            let in_footer = self.page().footer.iter().any(focused);
+            let mut at_foot = focused(&self.page().foot.cell);
+            if at_foot && !self.narrow {
+                self.side_scroll.scroll_to_item(side::FOOT);
+                at_foot = false;
+            }
             let row = self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused));
-            row.or(in_footer.then(|| self.shown.lines_in_view()))
+            row.or(at_foot.then(|| self.shown.lines_in_view()))
         } else {
             None
         };
@@ -604,7 +614,9 @@ impl Render for SettingsView {
         if children.len() == above {
             children.push(Self::nothing_found());
         }
-        children.push(self.footer(window, cx));
+        if self.narrow {
+            children.push(self.foot(window, cx));
+        }
         let list = div()
             .id("settings.body")
             .size_full()

@@ -691,7 +691,15 @@ Both moved here on 2026-12-23 (user):
 ### Alpha 7
 
 - [x] **Settings from a WSL distro.** An agent there reads and changes `config.toml` with `zookeepr config`, asked of the app
-  like `zookeepr env`, instead of looking for the file on Windows. (DECISIONS "Agents and the settings".)
+  like `zookeepr env`, instead of looking for the file on Windows. (DECISIONS "Agents and the settings".) Ships in alpha 6.
+
+The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). Alpha 7 is now:
+
+- [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
+  added on 2026-12-25 (SolidJS, QR code, no cloud).
+- [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
+  had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
+  Find what grew; only the user raises a budget. The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 

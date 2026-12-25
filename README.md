@@ -16,7 +16,7 @@
 
 ![zookeepr on Linux: an agent asks for permission and is answered, another finishes, then every process is killed like a power loss and the app starts again with both agents back in their sessions](docs/assets/demo.gif)
 
-<sub>The real app on Linux, recorded at 2x by `just site-assets`. The agents in it are scripted stand-ins that speak the same status protocol (OSC 7501) as the real ones.</sub>
+<sub>The real app on Linux, recorded in real time by `just site-assets`. The agents in it are scripted stand-ins that speak the same status protocol (OSC 7501) as the real ones; DEV marks an instance beside an installed zookeepr.</sub>
 
 ```powershell
 # Windows 10 22H2 / 11, in PowerShell
@@ -37,7 +37,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Windows and WSL, side by side.** Windows itself and every WSL distro sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL: the first connection copies zookeepr's small Linux core in. [Linux servers](#linux-servers-over-ssh) join them over SSH.
 
-</td><td><img src="docs/assets/env-wsl.png" width="200" alt="WSL Ubuntu selected in the rail"> <img src="docs/assets/env-windows.png" width="200" alt="Windows selected in the rail"></td></tr>
+</td><td><img src="docs/assets/app.png" width="400" alt="The window with a Linux server selected in the rail, below Windows and WSL Ubuntu"></td></tr>
 <tr><td>
 
 **Agents survive restarts and reboots.** Every terminal runs in a small PTY holder process, so closing the window, updating or a core crash leaves the programs running. After a reboot, agents come back in the same conversation (`claude --resume`, `codex resume`, `omp`/`pi --session-id`), including ones you started by hand (see [Auto-resume](#auto-resume)).
@@ -52,7 +52,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Usage meters.** Claude, Codex and Copilot limits in the rail, read from the credentials those tools already have, never stored, sent only to the provider.
 
-</td><td><img src="docs/assets/usage-popover.png" width="300" alt="The usage popover"></td></tr>
+</td><td><img src="docs/assets/usage-popover.png" width="300" alt="Claude's limits, opened from the rail"></td></tr>
 <tr><td>
 
 **Keyboard first.** Only `Ctrl+Shift` chords, `Ctrl+Tab` and the zoom keys are zookeepr's; everything else reaches the program, and every chord can be rebound. `Ctrl+Shift+P` lists every action with its key.
@@ -62,9 +62,9 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (inside WSL for a WSL tab, on the server for a server's) and pastes the path, which Claude Code, Codex, omp, Pi and OpenCode attach. Dropped files paste as paths, quoted for the shell or agent in front.
 
-**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50).
+**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 290 ms (warm, p50, without a GPU).
 
-**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr env` adds, connects and removes your Linux servers; passwords and fingerprints stay with you. `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
+**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr env` adds, connects and removes your Linux servers and `zookeepr config` changes settings; the window tells you what they changed, and passwords and fingerprints stay with you. Agents run as your user, so this is a rule and no sandbox ([Security](docs/security.md#trust-boundary-your-user-account)). `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
 
 </td></tr>
 </table>
@@ -119,7 +119,7 @@ It stops if zookeepr is running and does not touch `PATH`. Signing is not requir
 For a specific version, or to put zookeepr on your `PATH`:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.7 -AddToPath
+& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.6 -AddToPath
 ```
 
 **Verify the installer first.** The one-liner runs `install.ps1` before anything checks it (the script then checks the zip). To check the script too, download it with `SHA256SUMS`, compare, then run it:
@@ -196,7 +196,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **Signing in.** zookeepr uses the SSH program of your PC, with your keys and settings. The first time it shows the server's fingerprint, and you decide whether it is the right one. If SSH needs a password, a passphrase or a code, a window asks for it. zookeepr never stores the answer and only asks after you click. With a key that needs no question it connects by itself, at its start and after a lost connection.
 
-**What it puts there.** One program of about 11 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
+**What it puts there.** One program of about 12 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
 
 **What keeps running:**
 
@@ -236,6 +236,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+N` | New worktree |
 | `Ctrl+Shift+O` | Search everything: open tabs, projects and worktrees of all environments |
 | `Ctrl+Shift+F` | Find in the terminal, its history included (Enter and the arrow keys step, Esc closes) |
+| `Ctrl`+click | Open a link in the terminal |
 | `Ctrl+Shift+S` | Filter the projects list |
 | `Ctrl+Shift+E`, `Ctrl+Shift+A` | Focus the projects list, the agents list |
 | `Ctrl+Shift+B` | Show or hide the panel |
@@ -319,6 +320,8 @@ After a reboot, zookeepr starts at login (tray only) and resumes your agents wit
 ## Agents
 
 `zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Set up all agents** in the palette, or `zookeepr skill install` for the skill alone.
+
+**Settings › Agents** shows which agents have a newer version and updates them with their own updaters. One with open sessions is updated once they are idle, and they come back in the same tabs.
 
 Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at is blocked, fails or finishes; clicking one opens its tab. Turn them off with `os_toasts = false` under `[notify]`.
 

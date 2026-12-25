@@ -1,0 +1,78 @@
+//! Which zookeepr this is (AC-CONFIG-19), in small quiet text that a click copies in full: two lines at the foot of the
+//! categories' column, in a narrow page one centred line that ends the rows.
+
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+
+use super::{COLUMN_GAP, PADDING, ROW_PADDING, SECTION_GAP, SMALL_LINE_HEIGHT, SettingsView};
+use crate::ui::{fonts::tabular_font, tabs, theme};
+use crate::vm::about::{COPIED, COPY};
+
+/// How long `Copied` shows.
+const COPIED_MS: u64 = 2000;
+const SIZE: f32 = 11.0;
+
+impl SettingsView {
+    /// The version below the categories, whose words it starts with, or below the rows of a narrow page. Its size stays
+    /// when `Copied` takes the place of its first line.
+    pub(super) fn foot(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let foot = &self.page().foot;
+        let [first, second] = &foot.lines;
+        let (first, second) = if self.narrow {
+            (&foot.cell.label, None)
+        } else {
+            (first, Some(second.clone()))
+        };
+        let first = if self.copied.is_some() { COPIED } else { first };
+        let line = |text: String| div().w_full().truncate().child(text);
+        let text = div()
+            .id("settings.about")
+            .role(Role::Button)
+            .aria_label(foot.cell.name.clone())
+            .relative()
+            .w_full()
+            .py(px(ROW_PADDING))
+            .rounded(px(theme::RADIUS_MAX))
+            .text_size(px(SIZE))
+            .line_height(px(SMALL_LINE_HEIGHT))
+            .text_color(theme::MUTED)
+            .font(tabular_font(400))
+            .hover(|s| s.text_color(theme::FG))
+            .tooltip(|_, cx| tabs::tooltip(COPY, cx))
+            .map(|d| {
+                if self.narrow {
+                    d.text_center()
+                } else {
+                    d.pl(px(COLUMN_GAP))
+                }
+            })
+            .child(line(first.to_owned()))
+            .children(second.map(line));
+        let text = self.control(text, &foot.cell, true, window, cx);
+        // Its last line is as far from the page's end as the last row can be.
+        let place = div().flex_none().w_full();
+        if self.narrow {
+            place.pt(px(SECTION_GAP - ROW_PADDING))
+        } else {
+            place.pb(px(PADDING - ROW_PADDING))
+        }
+        .child(text)
+        .into_any_element()
+    }
+
+    /// Puts `text` on the clipboard and says so for a moment.
+    pub(super) fn copy(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(COPIED_MS)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        }));
+    }
+}

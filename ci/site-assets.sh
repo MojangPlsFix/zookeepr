@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `just site-assets`: regenerates the README and landing-page assets from the real app. Asset generation only; the
-# build and the tests never need any of this. Needs Xvfb, ffmpeg (libvpx-vp9, libwebp), gifsicle, python3, a Vulkan
+# build and the tests never need any of this. Needs Xvfb, ffmpeg, cwebp, gifsicle, python3, a Vulkan
 # driver (lavapipe) and the repo's build setup (GHOSTTY_VT_LIB_DIR):
 #   Fedora: sudo dnf install xorg-x11-server-Xvfb ffmpeg-free gifsicle xdotool libwebp-tools mesa-vulkan-drivers
 #   Debian/Ubuntu: sudo apt install xvfb ffmpeg gifsicle xdotool webp mesa-vulkan-drivers
@@ -8,13 +8,14 @@
 #   ci/site-assets.sh [shots|demo|fonts|all]     (default: all)
 #   ci/site-assets.sh repos                      the demo's git repos only, in $HOME/src (ci/tests/site_assets_repos.sh)
 #
-# shots  UI harness scenes (docs/ui/FIXTURES.md data) rendered at 2x by `just ui-shots`, copied to docs/assets/
-#        (PNG, for the README) and site/assets/ (WebP), plus crops of them for the feature list.
+# shots  UI harness scenes (docs/ui/FIXTURES.md data) rendered at 2x by `just ui-shots`, whole and as crops,
+#        those the site shows to site/assets/ (WebP), those the README shows to docs/assets/ (PNG).
 # demo   the real zookeepr-app and core under a private Xvfb at 2x, in a throwaway HOME and ZOOKEEPR_HOME with demo
 #        git repos and scripted stand-in agents (ci/site-demo/agent, speaking OSC 7501 like the real harnesses).
 #        The journey: an agent works, needs input, is answered, finishes; another finishes; then every process of
-#        the instance is killed (a simulated reboot) and the app is started again, which resumes the agents.
-#        Recorded with ffmpeg x11grab: docs/assets/demo.gif, site/assets/demo.webm (+ poster).
+#        the instance is killed and the app started again in the next boot and login, as after a reboot: the core reads
+#        another boot id (its test hook), the app another desktop session. That resumes the agents.
+#        Recorded with ffmpeg x11grab: docs/assets/demo.gif, for the README.
 # fonts  the site's WOFF2 files from the release archives pinned in licenses/fonts.toml (hash-checked).
 #
 # Never touches the user's own display, home or sessions: the display is a fresh Xvfb on an abstract socket, and
@@ -34,17 +35,22 @@ need() { for t in "$@"; do command -v "$t" >/dev/null || { echo "site-assets: $t
 # ---------------------------------------------------------------------------------------------------------------
 # Scenes rendered; FULL ones are copied whole (`scene:name`), CROPS are `name:scene:w:h:x:y` in device pixels of the
 # 2x render (2560×1600).
-SCENES=(c3-main c3-usage f3-palette s-resuming s-env-native s-all-statuses)
-FULL=(c3-main:app)
+SCENES=(s-site s-site-edit f3-palette s-resuming s-all-statuses s-site-usage)
+FULL=(s-site:app)
 CROPS=(
-    env-wsl:c3-main:528:620:0:0
-    env-windows:s-env-native:528:620:0:0
-    attention:c3-main:438:260:90:140
-    agents-list:s-all-statuses:438:580:90:1010
-    usage-popover:c3-usage:740:600:0:724
+    app-narrow:s-site:1120:1000:0:0
+    attention:s-site:438:232:90:138
+    agents-list:s-all-statuses:438:590:90:1000
+    usage-popover:s-site-usage:752:470:0:780
     palette-crop:f3-palette:1120:720:720:120
-    resuming-crop:s-resuming:1072:580:528:0
+    resuming-crop:s-resuming:1252:580:528:0
+    env-edit:s-site-edit:1430:944:365:319
 )
+
+publish() { # publish <png> <name>: WebP for the site, PNG for the README, where they show that picture
+    if grep -qF "assets/$2.webp" site/index.html; then cwebp -quiet -lossless -z 9 "$1" -o "$site/$2.webp"; fi
+    if grep -qF "docs/assets/$2.png" README.md; then cp "$1" "$docs/$2.png"; fi
+}
 
 shots() {
     need ffmpeg cwebp
@@ -56,14 +62,13 @@ shots() {
         [[ -s $out/$s@2.png ]] || { echo "site-assets: $out/$s@2.png was not rendered" >&2; exit 1; }
     done
     for s in "${FULL[@]}"; do
-        cp "$out/${s%%:*}@2.png" "$docs/${s#*:}.png"
-        cwebp -quiet -lossless -z 9 "$out/${s%%:*}@2.png" -o "$site/${s#*:}.webp"
+        publish "$out/${s%%:*}@2.png" "${s#*:}"
     done
     local c
     for c in "${CROPS[@]}"; do
         IFS=: read -r name scene w h x y <<<"$c"
-        ffmpeg -loglevel error -y -i "$out/$scene@2.png" -vf "crop=$w:$h:$x:$y" "$docs/$name.png"
-        cwebp -quiet -lossless -z 9 "$docs/$name.png" -o "$site/$name.webp"
+        ffmpeg -loglevel error -y -i "$out/$scene@2.png" -vf "crop=$w:$h:$x:$y" "$out/crop-$name.png"
+        publish "$out/crop-$name.png" "$name"
     done
 }
 
@@ -113,16 +118,17 @@ demo_repos() {
 }
 
 demo() {
-    need Xvfb ffmpeg gifsicle xdotool cwebp python3
-    cargo build --locked -p zookeepr -p zookeepr-app
+    need Xvfb dbus-daemon ffmpeg gifsicle xdotool python3
+    # The core's test hooks: the boot it reads from a file, for the reboot.
+    cargo build --locked -p zookeepr -p zookeepr-app --features zookeepr/test-hooks
     local bin=$root/target/debug
     # Globals: the EXIT trap runs after this function returns.
-    d=$(mktemp -d "${TMPDIR:-/tmp}/zk-site-demo.XXXXXX") xpid='' rec=''
+    d=$(mktemp -d "${TMPDIR:-/tmp}/zk-site-demo.XXXXXX") xpid='' rec='' bus=''
     stop_instance() { # kill -9 every process of the demo instance (a simulated power loss), not this script or the recorder
         local p pid mine=()
         for p in /proc/[0-9]*; do
             pid=${p#/proc/}
-            [[ $pid == "$$" || $pid == "$BASHPID" || $pid == "$rec" ]] && continue
+            [[ $pid == "$$" || $pid == "$BASHPID" || $pid == "$rec" || $pid == "$bus" ]] && continue
             if tr '\0' ' ' 2>/dev/null <"$p/cmdline" | grep -qF "$d/" || grep -qzsx "HOME=$d/home" "$p/environ"; then
                 mine+=("$pid")
             fi
@@ -130,9 +136,11 @@ demo() {
         ((${#mine[@]} == 0)) || kill -9 "${mine[@]}" 2>/dev/null || true
     }
     cleanup() {
-        [[ -n $rec ]] && kill -INT "$rec" 2>/dev/null && wait "$rec" 2>/dev/null
+        # ffmpeg ends with an error when it is interrupted: the rest has to be stopped all the same.
+        if [[ -n $rec ]]; then kill -INT "$rec" 2>/dev/null; wait "$rec" 2>/dev/null; fi || true
         stop_instance
-        [[ -n $xpid ]] && kill "$xpid" 2>/dev/null
+        [[ -z $bus ]] || kill "$bus" 2>/dev/null || true
+        [[ -z $xpid ]] || kill "$xpid" 2>/dev/null || true
         rm -rf "$d"
     }
     trap cleanup EXIT
@@ -155,7 +163,11 @@ demo() {
     printf "PROMPT='%%F{8}%%~%%f %%# '\nunset RPROMPT\n" >"$d/home/.zshrc"
     export HOME=$d/home ZOOKEEPR_HOME=$d/zk XDG_RUNTIME_DIR=$d/run DISPLAY=:$n GPUI_X11_SCALE_FACTOR=2 SHELL=/bin/bash
     export PATH="$d/bin:$PATH"
-    unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+    unset WAYLAND_DISPLAY
+    # A session bus of its own: without one the app reports that it has no tray and no notifications.
+    export DBUS_SESSION_BUS_ADDRESS=unix:path=$d/run/bus
+    dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS" >"$d/bus.log" 2>&1 &
+    bus=$!
     local icd
     icd=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n1)
     [[ -n $icd ]] && export VK_DRIVER_FILES=$icd
@@ -183,6 +195,12 @@ demo() {
         "$bin/zookeepr" terminal new --cwd "$1" |
             python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r.get("terminal", r)["id"])'
     }
+    boot() { # boot <n>: the boot of the core and the login of the app, both started after it
+        mkdir -p "$d/zk/test"
+        printf '{"id":"demo-boot-%s","booted_ms":%s000}\n' "$1" "$(date +%s)" >"$d/zk/test/boot_id"
+        printf '[env]\nZOOKEEPR_TEST_BOOT_ID_FILE = "%s"\n' "$d/zk/test/boot_id" >"$d/zk/test/bootstrap.toml"
+        export XDG_SESSION_ID=demo-$1
+    }
     app() { setsid "$bin/zookeepr-app" >>"$d/app.log" 2>&1 & }
     # Real key events (XTEST), as typed on a keyboard, to the focused app window. Focus is given once per launch:
     # moving it again would close the app's popups (they close on focus loss).
@@ -193,6 +211,7 @@ demo() {
     }
     keys() { xdotool "$@"; }
 
+    boot 1
     app
     focus_app
     for _ in $(seq 100); do "$bin/zookeepr" status >/dev/null 2>&1 && break; sleep 0.2; done
@@ -216,12 +235,13 @@ demo() {
     keys mousemove 266 312 click 1 mousemove 2540 1580
     sleep 1
 
+    zk agent spawn claude --cwd "$HOME/src/zookeepr.worktrees/landing-page" --title "Landing page" --focus
+    until_agent claude:working # it starts with an agent at work, not with an empty window
     # Record at 2x; scaled down once at the end.
     ffmpeg -loglevel error -y -f x11grab -draw_mouse 0 -framerate 15 -video_size 2560x1600 -i ":$n" \
         -c:v utvideo "$d/raw.mkv" &
     rec=$!
     sleep 0.8
-    zk agent spawn claude --cwd "$HOME/src/zookeepr.worktrees/landing-page" --title "Landing page" --focus
     zk agent spawn codex --cwd "$HOME/src/ledgerline.worktrees/invoice-export" --prompt "Add CSV export to the invoice list"
     until_agent claude:blocked
     until_agent codex:done
@@ -235,27 +255,27 @@ demo() {
     keys key Return
     until_agent claude:done
     sleep 2.5
-    stop_instance # a simulated power loss: the core, the PTY holder, every shell and agent, the app
+    stop_instance # the power is gone: the core, the PTY holder, every shell and agent, the app
     sleep 1.2
+    boot 2
     app
     focus_app
-    until_agent claude:idle 60
+    until_agent claude:done 60 # back in its session, and still unread
+    "$bin/zookeepr" core status | grep -q '"start_class": *"reboot"' || { echo "site-assets: the core saw no reboot" >&2; exit 1; }
     sleep 1
     keys key ctrl+Tab
     sleep 3.5
     kill -INT "$rec"; wait "$rec" || true
     rec=''
+    local kept
+    kept=$("$bin/zookeepr" errors)
+    [[ $kept == *"No errors"* ]] || { echo "site-assets: the app reports errors in the film:"; echo "$kept"; exit 1; } >&2
 
-    ffmpeg -loglevel error -y -i "$d/raw.mkv" -vf "scale=1280:800:flags=lanczos" -c:v libvpx-vp9 -b:v 0 -crf 34 \
-        -row-mt 1 -an "$site/demo.webm"
-    ffmpeg -loglevel error -y -i "$d/raw.mkv" -vf "select=eq(n\,150),scale=1280:800:flags=lanczos" -frames:v 1 \
-        "$d/poster.png"
-    cwebp -quiet -q 90 "$d/poster.png" -o "$site/demo-poster.webp"
     ffmpeg -loglevel error -y -i "$d/raw.mkv" \
         -vf "fps=10,scale=1280:800:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none" \
         "$d/demo.gif"
     gifsicle -O3 "$d/demo.gif" -o "$docs/demo.gif"
-    ls -l "$site/demo.webm" "$docs/demo.gif"
+    ls -l "$docs/demo.gif"
 }
 
 case $what in
