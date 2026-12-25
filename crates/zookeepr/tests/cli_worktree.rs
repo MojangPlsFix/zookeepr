@@ -600,6 +600,15 @@ fn worktree_current_by_terminal_and_cwd() {
     );
 }
 
+/// AC-CLI-47: an app that does not say that it answers questions is one of before them: the command does not wait for it.
+#[test]
+fn an_app_that_answers_no_question_is_not_waited_for() {
+    let inst = instance();
+    let _app = TestApp::connect(&inst);
+    let refused = err(&inst, &["env", "list"], "not_available");
+    assert!(refused["message"].as_str().unwrap().contains("too old"), "{refused}");
+}
+
 /// AC-CLI-51: projects and worktrees take the place an agent gives them, whichever way it names them.
 #[test]
 fn projects_and_worktrees_are_moved() {

@@ -493,13 +493,16 @@ impl RootView {
         }
     }
 
-    /// A tab moved in the strip (drag, `tab.move_left/right`): the environment's tab list takes the strip's order,
-    /// since the daemon sends no event for it and the next refresh rebuilds the strip from that list.
+    /// A tab moved in the strip (drag, `tab.move_left/right`): the environment's tab list takes the strip's order at
+    /// once: the next refresh rebuilds the strip from that list.
     fn follow_strip(&mut self, cx: &mut Context<Self>) {
         let ids = self.tab_ids(cx);
         if let Some(s) = self.session.as_mut() {
-            let terminals = &mut s.envs[s.selected].terminals;
-            tabs_vm::follow_strip(terminals, |t: &TerminalInfo| t.id.as_str(), &ids);
+            let env = &mut s.envs[s.selected];
+            tabs_vm::follow_strip(&mut env.terminals, |t: &TerminalInfo| t.id.as_str(), &ids);
+            if s.tab_wire.borrow().is_some() {
+                env.tab_moved(s.tab_request.get() - 1);
+            }
         }
     }
 

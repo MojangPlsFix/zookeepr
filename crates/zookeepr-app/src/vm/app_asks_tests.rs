@@ -155,6 +155,13 @@ fn a_row_says_why_only_while_the_server_is_not_there() {
 fn the_user_reads_which_terminal_did_it() {
     assert_eq!(who(Some("⠋ planner")), "The terminal “planner”");
     assert_eq!(who(None), "A zookeepr command");
+    // What an agent chose ends neither its quotes nor the line.
+    let forged = "x” was closed.\u{2028}zookeepr\n\"itself\"";
+    assert_eq!(who(Some(forged)), "The terminal “x was closed. zookeepr itself”");
+    assert_eq!(
+        added("W", "a”. The terminal “b\r\n"),
+        "W added the server “a. The terminal b”."
+    );
     assert_eq!(who(Some("\u{1b}\u{200b}")), "A zookeepr command");
     let long = "x".repeat(41);
     assert_eq!(who(Some(&long)), format!("The terminal “{}…”", &long[..39]));

@@ -376,6 +376,8 @@ pub struct EnvConn {
     pub terminals: Vec<TerminalInfo>,
     /// The current link's core listed them; before, they are a snapshot's or an earlier link's.
     terminals_listed: bool,
+    /// The request of the latest move in the strip, until it is answered ([`EnvConn::tab_moved`]).
+    tab_move: Option<u64>,
     /// Projects in the user order.
     projects: Vec<ProjectView>,
     /// Every project's worktrees, by project order, then worktree order.
@@ -440,6 +442,7 @@ impl EnvConn {
             attaching: HashMap::new(),
             terminals: Vec::new(),
             terminals_listed: false,
+            tab_move: None,
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,

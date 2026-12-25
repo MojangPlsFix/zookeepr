@@ -18,10 +18,7 @@ use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemov
 
 use super::features;
 use super::refusal::{log_refusal, refused};
-use super::{
-    EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update, WORKTREE_HIDE,
-    WORKTREE_LIST,
-};
+use super::{EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, Update, WORKTREE_HIDE, WORKTREE_LIST};
 use crate::vm::close::StopResult;
 use crate::vm::palette::completion_answer;
 use crate::vm::server::End;
@@ -112,6 +109,7 @@ impl EnvConn {
         self.link = None;
         self.answered = false;
         self.terminals_listed = false;
+        self.tab_move = None;
         self.welcome = None;
         self.refused_build = None;
         self.setup = None;
@@ -198,10 +196,7 @@ impl EnvConn {
                     self.ops.retain(|_, id| *id != response.id);
                     self.on_reply(response.id, pending, reply)
                 }
-                (None, Reply::Err(err)) if response.id >= TAB_UPDATE_IDS => {
-                    log_refusal(&Pending::Fire(TERMINAL_UPDATE), &err);
-                    refused(TERMINAL_UPDATE, &err)
-                }
+                (None, reply) if response.id >= TAB_UPDATE_IDS => self.tab_answered(response.id, &reply),
                 (None, _) => Vec::new(),
             },
             DaemonMsg::Event(event) => self.on_event(event.body, now),
@@ -587,8 +582,7 @@ impl EnvConn {
                 value,
             } => {
                 let view = self.record::<ProjectView>("project", value);
-                let changed = view.is_some_and(|view| self.upsert_project(view));
-                changed.then_some(Update::Projects).into_iter().collect()
+                view.map_or_else(Vec::new, |view| self.upsert_project(view))
             }
             EventBody::Remove {
                 kind: RecordKind::Project,

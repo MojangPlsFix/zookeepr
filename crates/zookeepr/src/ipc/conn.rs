@@ -12,6 +12,7 @@ use std::sync::{Arc, PoisonError};
 use std::thread;
 
 use serde_json::Value;
+use zookeepr_proto::app_ask::ANSWERS;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Kind, Origin, read_frame};
 use zookeepr_proto::handshake::{Handshake, Role};
@@ -168,7 +169,12 @@ fn read_frames(
         }
         let msg = decode(frame.payload());
         let app = match &msg {
-            Ok(ClientMsg::Hello(hello)) if hello.client == Role::App => hello.app.clone(),
+            Ok(ClientMsg::Hello(hello)) if hello.client == Role::App => {
+                if hello.features.iter().any(|f| f == ANSWERS) {
+                    shared.hub.answers(id);
+                }
+                hello.app.clone()
+            }
             _ => None,
         };
         let decided = shared.hub.decide(id, |live, draining, app| {

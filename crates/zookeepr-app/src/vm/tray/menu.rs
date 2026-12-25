@@ -38,7 +38,7 @@ const ANSWER: &str = "1 agent waits for your answer";
 /// `copy.tray_answer_count`.
 const ANSWER_COUNT: &str = "{n} agents wait for your answer";
 /// `copy.tray_more`.
-const MORE: &str = "+{n} more";
+pub(crate) const MORE: &str = "+{n} more";
 
 // The rows' ids; 0 is the menu itself in `com.canonical.dbusmenu`.
 const MORE_ID: i32 = 1;

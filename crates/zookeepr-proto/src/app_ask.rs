@@ -16,6 +16,9 @@ pub const APP_ASK: &str = "app.ask";
 /// `app.answer` [`AppAnswer`] → `{}`, from the app connection that was asked.
 pub const APP_ANSWER: &str = "app.answer";
 
+/// What an app says in `hello.features` when it answers [`APP_ASKED`-events](AppAsked): the core asks no other.
+pub const ANSWERS: &str = "app.asked";
+
 /// How long a question without a [`AppAsk::timeout_s`] waits for the app, in seconds.
 pub const ASK_TIMEOUT_S: u64 = 8;
 /// The longest [`AppAsk::timeout_s`].

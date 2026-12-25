@@ -146,7 +146,7 @@ impl RootView {
             term = term.child(self.banner_row(banner, window, cx));
         }
         term = term.children(self.config_banner(window, cx));
-        if let Some(notice) = &self.notice {
+        if let Some(notice) = self.notice() {
             term = term.child(self.notice_row(notice, window, cx));
         }
         term = term.children(self.setup_bar(s, window, cx));
