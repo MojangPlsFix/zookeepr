@@ -769,7 +769,7 @@ fn copy_matches_the_ui_spec() {
     let text = |key: &str| copy[key].as_str().unwrap_or_else(|| panic!("copy.{key}")).to_owned();
     assert_eq!(
         text("skills_start_env").replace("{distro}", "Ubuntu-22.04"),
-        start_line("wsl:Ubuntu-22.04")
+        start_line("Ubuntu-22.04")
     );
     for (key, words) in [
         ("skills_title", TITLE),

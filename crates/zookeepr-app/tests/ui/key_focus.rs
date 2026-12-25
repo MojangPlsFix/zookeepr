@@ -76,6 +76,46 @@ fn ac_key_06_palette_and_filter_chords_from_any_focus() {
     );
 }
 
+/// AC-KEY-17: a press on a button of the rail leaves the keys where they are, and so does what it opened once it closes, or
+/// a press that slides off it: the next word typed reaches the shell and no button.
+#[test]
+fn ac_key_17_the_rail_by_pointer_keeps_no_keys() {
+    case(
+        "ac_key_17_the_rail_by_pointer_keeps_no_keys",
+        Some("AC-KEY-17"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let _updates = crate::update::watch(&mut d, crate::update::offer(), None, true);
+            crate::update::until(&mut d, "the update", |d| d.capture().has_id("rail.update"));
+            for id in [
+                "rail.env:native",
+                "rail.add",
+                "rail.update",
+                "rail.config",
+                "rail.search",
+            ] {
+                if id == "rail.search" {
+                    d.keys("ctrl-shift-b");
+                }
+                d.capture();
+                let (x, y) = d.hold(id);
+                d.drag_to((x + 300.0, y)).release((x + 300.0, y));
+                assert!(terminal_focused(&mut d), "{id}: slid off");
+                d.capture();
+                d.click(id);
+                let opened = !terminal_focused(&mut d);
+                assert_eq!(opened, id != "rail.env:native", "{id}: it opened");
+                if opened {
+                    d.keys("escape");
+                }
+                assert!(terminal_focused(&mut d), "{id}: closed");
+            }
+        },
+    );
+}
+
 /// AC-KEY-07: Escape closes the palette of `s-palette-empty` and returns focus to the terminal.
 #[test]
 fn ac_key_07_a_palette_returns_to_the_terminal() {

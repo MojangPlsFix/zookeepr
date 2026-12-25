@@ -117,12 +117,6 @@ fn note(d: &mut Driver) -> Option<String> {
     d.cx.update(|cx| root.read(cx).update_card()?.read(cx).card().note.clone())
 }
 
-fn rail_focus(d: &mut Driver) -> Option<Stop> {
-    let root = root_of(d);
-    d.cx.update_window(d.window, |_, window, cx| root.read(cx).rail_focus(window, cx))
-        .expect("window open")
-}
-
 fn card_focused(d: &mut Driver) -> bool {
     let root = root_of(d);
     d.cx.update_window(d.window, |_, window, cx| {
@@ -263,12 +257,12 @@ fn ac_state_27_the_card_offers_the_release_and_says_why_an_update_failed() {
             ] {
                 assert!(text.has(&line), "{line:?} is not painted: {:?}", text.strings());
             }
-            // Keyboard: the button has the focus, Escape gives it back to the rail, Enter opens and runs it.
+            // Keyboard: the button has the focus, Escape gives it back to the terminal, Enter runs it.
             assert!(card_focused(&mut d));
             d.keys("escape");
             assert!(!card_open(&mut d));
-            assert_eq!(rail_focus(&mut d), Some(Stop::Update));
-            d.keys("enter");
+            assert!(crate::pal::terminal_focused(&mut d));
+            d.click("rail.update");
             assert!(card_open(&mut d) && card_focused(&mut d));
             d.keys("enter");
             let failed = copy("update_failed").replace("{why}", "no space left");

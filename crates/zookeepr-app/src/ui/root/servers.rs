@@ -1,5 +1,5 @@
 //! Linux servers over SSH in the root (DECISIONS "Linux servers over SSH"): `[servers.<key>]` becomes environments, and the
-//! user adds, changes, connects, disconnects and removes them. The dialog's decisions are in `vm/server_dialog.rs`, the
+//! user adds, connects, disconnects and removes them. The dialog's decisions are in `vm/server_dialog.rs`, the
 //! entries' in `vm/config/servers.rs`; what `ssh` asks is `ui/root/ask.rs`.
 //!
 //! Only a click connects with questions allowed ([`RootView::connect_server`]); every other attempt is `BatchMode`.
@@ -10,6 +10,7 @@ use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Window};
 use zookeepr_proto::model::{EnvId, ServerKey};
 
 use super::RootView;
+use crate::conn::Launch;
 use crate::conn::env::Update;
 use crate::ssh_remove::Removal;
 use crate::ui::actions;
@@ -19,16 +20,17 @@ use crate::vm::config::ChangeError;
 use crate::vm::config::servers::{Listed, Step, is_root};
 use crate::vm::conn_state::Phase;
 use crate::vm::keymap::{self, Focus, Route};
-use crate::vm::rail::{EnvState, reordered};
+use crate::vm::rail::{EnvState, NATIVE_ID, reordered};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::{End, Server};
-use crate::vm::server_dialog::{Purpose, ServerDialog};
+use crate::vm::server_dialog::ServerDialog;
 use crate::vm::server_remove::{self, Runs, There};
 use crate::vm::settings::ServerAct;
 use crate::vm::{server_words, ssh_remove};
 
 pub(super) const SERVER_ADD: &str = crate::vm::settings::catalog::SERVER_ADD;
-pub(super) const SERVER_EDIT: &str = "server.edit";
+pub(super) const ENV_EDIT: &str = "env.edit";
+pub(super) const ENV_HIDE: &str = "env.hide";
 pub(super) const SERVER_CONNECT: &str = "server.connect";
 pub(super) const SERVER_DISCONNECT: &str = "server.disconnect";
 pub(super) const SERVER_REMOVE: &str = "server.remove";
@@ -39,7 +41,14 @@ pub(super) const ENV_MOVE_DOWN: &str = "env.move_down";
 pub(super) fn is_server(id: &str) -> bool {
     matches!(
         id,
-        SERVER_ADD | SERVER_EDIT | SERVER_CONNECT | SERVER_DISCONNECT | SERVER_REMOVE | ENV_MOVE_UP | ENV_MOVE_DOWN
+        SERVER_ADD
+            | ENV_EDIT
+            | ENV_HIDE
+            | SERVER_CONNECT
+            | SERVER_DISCONNECT
+            | SERVER_REMOVE
+            | ENV_MOVE_UP
+            | ENV_MOVE_DOWN
     )
 }
 
@@ -57,20 +66,32 @@ pub(super) struct Servers {
     removal: Option<(ServerKey, Removal)>,
 }
 
+impl Servers {
+    /// Whether zookeepr is being taken off the server `key`.
+    pub(super) fn removes(&self, key: &ServerKey) -> bool {
+        self.removal.as_ref().is_some_and(|(removing, _)| removing == key)
+    }
+
+    /// Whether the open dialog is adding the server `key`.
+    pub(super) fn adds(&self, key: &ServerKey) -> bool {
+        self.adding.as_ref() == Some(key)
+    }
+}
+
 /// The key in the environment id `ssh:<key>`.
-fn key_of(id: &str) -> Option<ServerKey> {
+pub(super) fn key_of(id: &str) -> Option<ServerKey> {
     match id.parse() {
         Ok(EnvId::Ssh(key)) => Some(key),
         Ok(EnvId::Native | EnvId::Wsl(_)) | Err(_) => None,
     }
 }
 
-fn id_of(key: &ServerKey) -> String {
+pub(super) fn id_of(key: &ServerKey) -> String {
     EnvId::Ssh(key.clone()).to_string()
 }
 
 /// Why a change of the file was not made, as a sentence.
-fn why(error: ChangeError) -> String {
+pub(super) fn why(error: ChangeError) -> String {
     match error {
         ChangeError::Refused(why) => why,
         ChangeError::NotSaved(why) => format!("Not saved: {why}."),
@@ -89,26 +110,30 @@ impl RootView {
     }
 
     /// The server with the environment id `id`, as `config.toml` has it.
-    fn server(id: &str, cx: &gpui::App) -> Option<Server> {
+    pub(super) fn server(id: &str, cx: &gpui::App) -> Option<Server> {
         let key = key_of(id)?;
         let servers = cx.try_global::<AppConfig>()?.config().servers();
         servers.into_iter().find(|server| server.key == key)
     }
 
-    fn selected_server(&self, cx: &gpui::App) -> Option<Server> {
-        Self::server(self.selected_env()?, cx)
+    fn target_server(&self, cx: &gpui::App) -> Option<Server> {
+        Self::server(self.env_target()?, cx)
     }
 
     /// Whether action `id` has something to act on.
     pub(super) fn server_handles(&self, id: &str, cx: &gpui::App) -> bool {
         let state = || {
-            let id = self.selected_env()?;
-            self.selected_server(cx)?;
+            let id = self.env_target()?;
+            self.target_server(cx)?;
             self.session.as_ref()?.rail_state(id, cx)
         };
         match id {
             SERVER_ADD => self.session.is_some() && cx.has_global::<AppConfig>(),
-            SERVER_EDIT | SERVER_REMOVE => self.selected_server(cx).is_some(),
+            ENV_EDIT => self.env_target().is_some_and(|id| self.editable(id, cx)),
+            ENV_HIDE => self
+                .env_target()
+                .is_some_and(|id| id != NATIVE_ID && self.editable(id, cx)),
+            SERVER_REMOVE => self.target_server(cx).is_some(),
             SERVER_CONNECT => matches!(state(), Some(EnvState::Stopped | EnvState::Away)),
             SERVER_DISCONNECT => state().is_some_and(|state| state != EnvState::Stopped),
             ENV_MOVE_UP | ENV_MOVE_DOWN => self.moved_place(id == ENV_MOVE_DOWN, cx).is_some(),
@@ -117,24 +142,25 @@ impl RootView {
     }
 
     pub(super) fn run_server(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(selected) = self.selected_env().map(str::to_owned) else {
+        let Some(target) = self.env_target().map(str::to_owned) else {
             return;
         };
         let what = match id {
             SERVER_ADD => return self.open_server_dialog(ServerDialog::add(), window, cx),
             ENV_MOVE_UP | ENV_MOVE_DOWN => {
                 if let Some(to) = self.moved_place(id == ENV_MOVE_DOWN, cx) {
-                    self.move_env(&selected, to, cx);
+                    self.move_env(&target, to, cx);
                 }
                 return;
             }
-            SERVER_EDIT => ServerAct::Edit,
+            ENV_EDIT => return self.open_env_edit(&target, window, cx),
+            ENV_HIDE => return self.hide_env(&target, window, cx),
             SERVER_CONNECT => ServerAct::Connect,
             SERVER_DISCONNECT => ServerAct::Disconnect,
             SERVER_REMOVE => ServerAct::Remove,
             _ => return,
         };
-        self.server_act(&selected, what, window, cx);
+        self.server_act(&target, what, window, cx);
     }
 
     /// Does `what` to the server with the environment id `id`.
@@ -153,25 +179,28 @@ impl RootView {
                 self.disconnect_server(env, Some(window), cx);
                 self.refresh_phase(window, cx);
             }
-            ServerAct::Edit => self.open_server_dialog(ServerDialog::edit(&server), window, cx),
+            ServerAct::Edit => self.open_env_edit(id, window, cx),
             ServerAct::Remove => {
-                let there = self.session.as_ref().map_or(There::Away, |s| {
-                    let conn = &s.envs[env];
-                    if let Some((id, name)) = conn.twin() {
-                        return There::Same(id, name);
-                    }
-                    match conn.state.phase() {
-                        Phase::Connected if conn.terminals_live() => {
-                            There::Told(Runs::of(&conn.terminals, conn.unlisted()))
-                        }
-                        // One of another protocol lists nothing.
-                        Phase::Connected | Phase::Refused { .. } => There::Untold,
-                        Phase::NotDeployed | Phase::Starting | Phase::Disconnected { .. } => There::Away,
-                    }
-                });
-                let dialog = server_remove::dialog(&server, there);
+                let dialog = server_remove::dialog(&server, self.there(env));
                 self.open_dialog(dialog, window, cx);
             }
+        }
+    }
+
+    /// What is known of the server of environment `env`, which is to be removed.
+    pub(super) fn there(&self, env: usize) -> There<'_> {
+        let Some(s) = self.session.as_ref() else {
+            return There::Away;
+        };
+        let conn = &s.envs[env];
+        if let Some((id, name)) = conn.twin() {
+            return There::Same(id, name);
+        }
+        match conn.state.phase() {
+            Phase::Connected if conn.terminals_live() => There::Told(Runs::of(&conn.terminals, conn.unlisted())),
+            // One of another protocol lists nothing.
+            Phase::Connected | Phase::Refused { .. } => There::Untold,
+            Phase::NotDeployed | Phase::Starting | Phase::Disconnected { .. } => There::Away,
         }
     }
 
@@ -201,23 +230,28 @@ impl RootView {
         };
         let servers = config.config().servers();
         let mut changed = Vec::new();
-        let mut names = Vec::new();
+        let names: Vec<_> = s
+            .envs
+            .iter()
+            .map(|conn| {
+                config
+                    .config()
+                    .name_of(&conn.spec.id, &Self::own_name(&conn.spec.id, cx))
+            })
+            .collect();
         for (env, conn) in s.envs.iter().enumerate() {
             let Some(key) = key_of(&conn.spec.id) else { continue };
             let server = servers.iter().find(|server| server.key == key);
             let shown = server.filter(|_| !config.config().environments.is_hidden(&conn.spec.id));
             let launch = shown.map(|server| config.server_launch(server, false));
-            if let Some(server) = server.filter(|server| server.name() != conn.spec.name) {
-                names.push((env, server.name().to_owned()));
-            }
             if launch != conn.spec.launch {
                 let waits = self.servers.adding.as_ref() == Some(&key);
                 changed.push((env, launch, server.is_none(), waits));
             }
         }
         if let Some(s) = self.session.as_mut() {
-            for (env, name) in names {
-                s.envs[env].spec.name = name;
+            for (conn, name) in s.envs.iter_mut().zip(names) {
+                conn.spec.name = name;
             }
         }
         for (env, launch, gone, waits) in changed {
@@ -268,7 +302,7 @@ impl RootView {
 
     /// The server of environment `env` stays in the list without a connection until the user connects it or the app
     /// starts again. What runs there goes on.
-    fn disconnect_server(&mut self, env: usize, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(super) fn disconnect_server(&mut self, env: usize, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.end_server_link(env, false, window, cx);
         self.wake_twins(env, cx);
         self.refresh_rail(cx);
@@ -296,7 +330,13 @@ impl RootView {
     }
 
     /// Ends the link of environment `env` and what waits to make another; `linked`: another follows.
-    fn end_server_link(&mut self, env: usize, linked: bool, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(super) fn end_server_link(
+        &mut self,
+        env: usize,
+        linked: bool,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         // Not linked while the updates are applied: a lost link would make the next one.
@@ -379,13 +419,17 @@ impl RootView {
         true
     }
 
-    /// Writes `[servers]` and lets the environments follow; the server that the last step put there.
-    fn change_servers(
+    /// Writes `[servers]` and lets the environments follow, with a window or not; the server that the last step put there.
+    /// `adding`: the open dialog adds it, and connects it itself.
+    pub(super) fn change_servers(
         &mut self,
         edit: impl Fn(&Listed) -> Result<Vec<Step>, String>,
-        window: &mut Window,
+        adding: bool,
+        window: Option<&mut Window>,
         cx: &mut Context<Self>,
-    ) -> Result<Option<Server>, String> {
+    ) -> Result<Option<Server>, ChangeError> {
+        let known = cx.try_global::<AppConfig>().map(|config| config.config().servers());
+        let known = known.unwrap_or_default();
         let steps = RefCell::new(Vec::new());
         let (applied, result) = AppConfig::change_servers(cx, |listed| {
             let made = edit(listed)?;
@@ -398,12 +442,14 @@ impl RootView {
                 match step {
                     Step::Remove(key) => self.forget_server(key, cx),
                     // What an entry of this key that was removed by hand left.
-                    Step::Put(server) if self.dialog_adds(cx) => self.forget_server(&server.key, cx),
-                    Step::Put(_) => {}
+                    Step::Put(server) if known.iter().all(|k| k.key != server.key) => {
+                        self.forget_server(&server.key, cx);
+                    }
+                    Step::Put(_) | Step::Look(..) => {}
                 }
             }
             if let Some(Step::Put(server)) = steps.last()
-                && self.dialog_adds(cx)
+                && adding
             {
                 self.servers.adding = Some(server.key.clone());
             }
@@ -412,26 +458,24 @@ impl RootView {
             self.push_settings(cx);
         }
         self.follow_servers(window, cx);
-        result.map_err(why)?;
+        result?;
         Ok(steps.into_iter().find_map(|step| match step {
             Step::Put(server) => Some(server),
-            Step::Remove(_) => None,
+            Step::Look(..) | Step::Remove(_) => None,
         }))
     }
 
-    fn dialog_adds(&self, cx: &gpui::App) -> bool {
-        self.server_dialog()
-            .is_some_and(|view| *view.read(cx).dialog().purpose() == Purpose::Add)
-    }
-
     /// The environments follow the file now, not with the next turn of the event loop.
-    fn follow_servers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow_servers(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_server_envs(cx);
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.open_snapshots(known..count, cx);
-        self.reconcile_servers(Some(window), cx);
-        self.refresh_phase(window, cx);
+        self.reconcile_servers(window.as_deref_mut(), cx);
+        match window {
+            Some(window) => self.refresh_phase(window, cx),
+            None => self.refresh_rail(cx),
+        }
     }
 
     /// Nothing the app keeps of the server `key` stays: its place in the rail, what was selected in it, its lists.
@@ -454,49 +498,35 @@ impl RootView {
         };
         let dialog = view.read(cx).dialog();
         let (address, name) = (dialog.address().to_owned(), dialog.name().to_owned());
-        let purpose = dialog.purpose().clone();
-        let before = match &purpose {
-            Purpose::Edit(key) => Self::server(&id_of(key), cx),
-            Purpose::Add => None,
-        };
         let instead = self.servers.adding.clone();
         let made = self.change_servers(
-            |listed| match &purpose {
-                Purpose::Add => listed.add(&address, &name, instead.as_ref()),
-                Purpose::Edit(key) => listed.edit(key, &address, &name),
-            },
-            window,
+            |listed| listed.add(&address, &name, instead.as_ref()),
+            true,
+            Some(window),
             cx,
         );
         let server = match made {
             Ok(Some(server)) => server,
             Ok(None) => return,
-            Err(why) => {
-                view.update(cx, |view, cx| view.update_dialog(|d| d.refuse(why, false), window, cx));
+            Err(error) => {
+                view.update(cx, |view, cx| {
+                    view.update_dialog(|d| d.refuse(why(error), false), window, cx)
+                });
                 return;
             }
         };
         let Some(env) = self.env_index(&server.env_id().to_string()) else {
             return;
         };
-        if purpose == Purpose::Add {
-            view.update(cx, |view, cx| {
-                view.update_dialog(|d| d.progress(server_words::progress(server.name(), None)), window, cx);
-            });
-            // A question shows only over the server it is about, and not over the settings page.
-            self.leave_settings(window, cx);
-            self.show_env_at(env, window, cx);
-            view.update(cx, |view, cx| view.sync_focus(window, cx));
-            self.connect_server(env, cx);
-            self.follow_adding(env, false, window, cx);
-            return;
-        }
-        self.finish_server(window, cx);
-        let moved = before.is_some_and(|before| before.destination != server.destination);
-        let on = self.session.as_ref().is_some_and(|s| s.envs[env].spec.launch.is_some());
-        if moved && on {
-            self.connect_server(env, cx);
-        }
+        view.update(cx, |view, cx| {
+            view.update_dialog(|d| d.progress(server_words::progress(server.name(), None)), window, cx);
+        });
+        // A question shows only over the server it is about, and not over the settings page.
+        self.leave_settings(window, cx);
+        self.show_env_at(env, window, cx);
+        view.update(cx, |view, cx| view.sync_focus(window, cx));
+        self.connect_server(env, cx);
+        self.follow_adding(env, false, window, cx);
     }
 
     /// The dialog closes and what it did stays.
@@ -523,7 +553,7 @@ impl RootView {
         let invoker = self.servers.invoker.take();
         if let Some(key) = self.servers.adding.take() {
             self.show_before(window, cx);
-            self.drop_server(&key, window, cx);
+            self.drop_server(&key, Some(window), cx);
         }
         self.close_server_dialog(cx);
         self.refocus(invoker, window, cx);
@@ -594,9 +624,24 @@ impl RootView {
     ) {
         let id = id_of(key);
         if !uninstall {
-            return self.drop_server(key, window, cx);
+            return self.drop_server(key, Some(window), cx);
         }
-        let (Some(server), Some(env)) = (Self::server(&id, cx), self.env_index(&id)) else {
+        let Some(server) = Self::server(&id, cx) else { return };
+        self.leave_settings(window, cx);
+        self.uninstall_server(&server, true, Some(window), cx);
+    }
+
+    /// Takes zookeepr off `server`, then `server` out of the list. `asking`: the user did it, so he sees that server, and
+    /// `ssh` may ask him.
+    pub(super) fn uninstall_server(
+        &mut self,
+        server: &Server,
+        asking: bool,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = &server.key;
+        let Some(env) = self.env_index(&id_of(key)) else {
             return;
         };
         // Left alone a link would put zookeepr back as soon as its core ends, also one of another entry for this server.
@@ -606,32 +651,32 @@ impl RootView {
                 s.linked[twin] = false;
             }
         }
-        self.disconnect_server(env, Some(window), cx);
-        self.leave_settings(window, cx);
-        self.show_env_at(env, window, cx);
-        self.notice = Some(Notice::new(NoticeKind::Progress, server_remove::removing(&server)));
+        self.disconnect_server(env, window.as_deref_mut(), cx);
+        if let Some(window) = window.filter(|_| asking) {
+            self.show_env_at(env, window, cx);
+        }
+        self.notice = Some(Notice::new(NoticeKind::Progress, server_remove::removing(server)));
         let removal = Removal::default();
         if let Some((_, other)) = self.servers.removal.replace((key.clone(), removal.clone())) {
             other.cancel();
         }
-        let launch = AppConfig::get(cx).server_launch(&server, true);
+        let launch = AppConfig::get(cx).server_launch(server, asking);
         let cancelled = removal.clone();
         let key = key.clone();
-        self.with_questions(
-            env,
-            launch,
-            move |_, _| cancelled.cancel(),
-            move |_, launch, cx| {
-                let run = cx.background_executor().spawn(async move { removal.run(&launch) });
-                cx.spawn(async move |this, cx| {
-                    let result = run.await;
-                    crate::ui::press::released(cx).await;
-                    let _ = this.update(cx, |this, cx| this.uninstalled(&key, result, cx));
-                })
-                .detach();
-            },
-            cx,
-        );
+        let run = move |_: &mut Self, launch: Launch, cx: &mut Context<Self>| {
+            let run = cx.background_executor().spawn(async move { removal.run(&launch) });
+            cx.spawn(async move |this, cx| {
+                let result = run.await;
+                crate::ui::press::released(cx).await;
+                let _ = this.update(cx, |this, cx| this.uninstalled(&key, result, cx));
+            })
+            .detach();
+        };
+        if asking {
+            self.with_questions(env, launch, move |_, _| cancelled.cancel(), run, cx);
+        } else {
+            run(self, launch, cx);
+        }
         cx.notify();
     }
 
@@ -656,6 +701,7 @@ impl RootView {
             Err(kept) => {
                 let text = ssh_remove::failure(&server, kept);
                 tracing::warn!("{text}");
+                self.removal_failed(&server, kept);
                 Notice::new(NoticeKind::Error, text)
             }
         });
@@ -663,18 +709,14 @@ impl RootView {
             let (notice, key) = (self.notice.clone(), key.clone());
             let root = cx.weak_entity();
             let Some(handle) = self.window else {
-                let change = |_: &Listed| Ok(vec![Step::Remove(key.clone())]);
-                if AppConfig::change_servers(cx, change).1.is_ok() {
-                    self.forget_server(&key, cx);
-                }
-                self.reconcile_servers(None, cx);
-                return;
+                self.drop_server(&key, None, cx);
+                return self.settle_app_asks(cx);
             };
             cx.defer(move |cx| {
                 // Closed meanwhile, the file's change is followed without the window.
                 let _ = cx.update_window(handle, |_, window, cx| {
                     root.update(cx, |root, cx| {
-                        root.drop_server(&key, window, cx);
+                        root.drop_server(&key, Some(window), cx);
                         // Showing another environment clears the notice, and this one is about no environment any more.
                         if root.notice.is_none() {
                             root.notice = notice;
@@ -687,19 +729,19 @@ impl RootView {
     }
 
     /// Takes the server `key` out of `config.toml`, the rail and everything the app keeps. Nothing on the server changes.
-    fn drop_server(&mut self, key: &ServerKey, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(why) = self.change_servers(|_| Ok(vec![Step::Remove(key.clone())]), window, cx) {
-            self.notice = Some(Notice::new(NoticeKind::Error, why));
+    fn drop_server(&mut self, key: &ServerKey, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Err(error) = self.change_servers(|_| Ok(vec![Step::Remove(key.clone())]), false, window, cx) {
+            self.notice = Some(Notice::new(NoticeKind::Error, why(error)));
             cx.notify();
         }
     }
 
     // The order in the rail.
 
-    /// The place the selected environment gets one step up, or `down`.
+    /// The place the environment the actions are about gets one step up, or `down`.
     fn moved_place(&self, down: bool, cx: &gpui::App) -> Option<usize> {
         let envs = self.rail_envs(cx);
-        let at = envs.iter().position(|env| env.selected)?;
+        let at = envs.iter().position(|env| Some(env.id.as_str()) == self.env_target())?;
         let to = if down { at + 1 } else { at.checked_sub(1)? };
         (to < envs.len()).then_some(to)
     }

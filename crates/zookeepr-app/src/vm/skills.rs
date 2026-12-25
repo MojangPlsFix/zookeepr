@@ -22,7 +22,7 @@ use zookeepr_proto::setup::{SetupAction, SetupRow, SetupState, SetupStatus};
 use crate::vm::env_chooser;
 use crate::vm::harness_versions::{HarnessVersions, Note, Shown};
 use crate::vm::keymap::{Chord, Key};
-use crate::vm::rail::{EnvState, SERVER_LABEL};
+use crate::vm::rail::{EnvState, SERVER_LABEL, WSL_LABEL};
 use crate::vm::session_updates;
 use crate::vm::setup::{Run, SetupCall};
 use crate::vm::status::sanitize_msg;
@@ -62,9 +62,9 @@ pub const UPDATING: &str = "Updating…";
 pub const COPY: &str = "Copy";
 pub const UPDATE_ALL: &str = "Update agents";
 
-/// `copy.skills_start_env` for environment `env_id` (`Start Arch to set up its agents`).
-pub fn start_line(env_id: &str) -> String {
-    format!("Start {} to set up its agents", env_chooser::env_name(env_id))
+/// `copy.skills_start_env` for the environment called `name` (`Start Arch to set up its agents`).
+pub fn start_line(name: &str) -> String {
+    format!("Start {name} to set up its agents")
 }
 
 /// A row's one action, `copy.skills_actions`.
@@ -121,6 +121,17 @@ pub struct EnvInfo {
     pub state: EnvState,
     /// The environment's home directory, which paths are shown relative to (`~`); empty while unknown.
     pub home: String,
+}
+
+impl EnvInfo {
+    /// Its name without what kind of environment it is.
+    fn name(&self) -> &str {
+        let label = self.label.as_str();
+        label
+            .strip_prefix(SERVER_LABEL)
+            .or_else(|| label.strip_prefix(WSL_LABEL))
+            .unwrap_or(label)
+    }
 }
 
 /// One harness's row; one skill root's of an older core.
@@ -359,22 +370,20 @@ pub struct Page {
 }
 
 fn body_for(env: &EnvInfo) -> Body {
-    let server = env.label.strip_prefix(SERVER_LABEL);
-    match (env.state, server) {
-        (EnvState::Connected, _) => Body::Loading,
-        (EnvState::Stopped | EnvState::Away, Some(name)) => {
+    let name = env.name();
+    match env.state {
+        EnvState::Connected => Body::Loading,
+        EnvState::Stopped | EnvState::Away if env.label.starts_with(SERVER_LABEL) => {
             Body::Stopped(format!("Connect to {name} to set up its agents"))
         }
-        (EnvState::Stopped | EnvState::Away, None) => Body::Stopped(start_line(&env.id)),
-        (EnvState::Starting, name) => Body::Starting(starting_line(&env.id, name.unwrap_or_default())),
+        EnvState::Stopped | EnvState::Away => Body::Stopped(start_line(name)),
+        EnvState::Starting => Body::Starting(starting_line(&env.id, name)),
     }
 }
 
 fn starting_line(env_id: &str, name: &str) -> String {
-    env_chooser::notice(env_id, name, EnvState::Starting).map_or_else(
-        || format!("Starting {}", env_chooser::env_name(env_id)),
-        |notice| notice.text,
-    )
+    env_chooser::notice(env_id, name, EnvState::Starting)
+        .map_or_else(|| format!("Starting {name}"), |notice| notice.text)
 }
 
 impl Page {

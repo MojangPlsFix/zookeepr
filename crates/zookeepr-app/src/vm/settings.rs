@@ -688,13 +688,16 @@ impl Builder<'_> {
         found
             .chain(gone)
             .map(|(id, about)| {
-                let title = wsl_id::distro_of(id).unwrap_or(id).to_owned();
+                let own = wsl_id::distro_of(id).unwrap_or(id);
+                let title = self.input.config.name_of(id, own);
+                // Called something else, it says which distro it is.
+                let about = about.or_else(|| (title != own).then(|| format!("{own}.")));
                 let is_hidden = environments.is_hidden(id);
                 Row {
                     id: format!("{HIDDEN}:{id}"),
                     about,
                     keys: None,
-                    problem: None,
+                    problem: self.problems.get(servers::look_path(id).as_str()).cloned(),
                     cells: vec![self.shown_switch(id, &title, is_hidden)],
                     title,
                     reset: None,

@@ -12,6 +12,7 @@ use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
+use zookeepr_proto::app_ask::AppAsked;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
@@ -65,6 +66,7 @@ pub const TERMINAL_UPDATE: &str = "terminal.update";
 /// `terminal.update` ids start here, apart from the connection's own request ids: only a refusal is heard.
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
+mod asks;
 mod exited;
 mod features;
 mod harnesses;
@@ -267,6 +269,8 @@ pub enum Update {
     },
     Activate(Activate),
     FocusRequested(FocusRequested),
+    /// A terminal there asks the app ([`EnvConn::answer`]).
+    Asked(AppAsked),
     /// The `notify` event (OSC 9/777, `zookeepr notify`): a desktop notification to show.
     Notify(Notify),
     /// The `attention` event: an agent in an unwatched tab asks for the user.

@@ -648,6 +648,7 @@ impl EnvConn {
             }
             EventBody::AppActivate(target) => vec![Update::Activate(target)],
             EventBody::FocusRequested(target) => vec![Update::FocusRequested(target)],
+            EventBody::AppAsked(asked) => self.app_asked(asked),
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
             EventBody::OpDone(done) => self.on_op_done(done),

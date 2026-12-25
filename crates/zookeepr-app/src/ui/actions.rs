@@ -117,12 +117,13 @@ pub const ACTIONS: &[ActionDef] = &[
     def("zoom.out", "Zoom out", Ctx::Global),
     def("zoom.reset", "Reset zoom", Ctx::Global),
     def("server.add", "Add server…", Ctx::Global),
-    def("server.edit", "Edit server…", Ctx::Global),
+    def("env.edit", "Edit environment…", Ctx::Global),
     def("server.connect", "Connect server", Ctx::Global),
     def("server.disconnect", "Disconnect server", Ctx::Global),
-    def("server.remove", "Remove server…", Ctx::Global),
+    def("env.hide", "Hide environment", Ctx::Global),
     def("env.move_up", "Move environment up", Ctx::Global),
     def("env.move_down", "Move environment down", Ctx::Global),
+    def("server.remove", "Remove server…", Ctx::Global),
     def("usage.refresh", "Reload usage", Ctx::Global),
     def("settings.open", "Open settings", Ctx::Global),
     def("config.open", "Open config", Ctx::Global),
@@ -180,6 +181,16 @@ pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> boo
         .filter(|a| ids.contains(&a.id) && handles(a.id))
         .map(|a| item(a, keymap))
         .collect()
+}
+
+/// Whether `keystroke` opens the menu of what has the focus: the menu key, or `Shift+F10`.
+pub fn is_menu_key(keystroke: &Keystroke) -> bool {
+    let m = keystroke.modifiers;
+    match keystroke.key.as_str() {
+        "menu" => !m.modified(),
+        "f10" => m == Modifiers::shift(),
+        _ => false,
+    }
 }
 
 /// A GPUI keystroke as a keymap chord, as it arrived; `None` when it carries the platform or function modifier.
@@ -270,6 +281,7 @@ mod tests {
     fn environment_rows_follow_the_actions() {
         use crate::vm::rail::{Distro, EnvState, NativeOs, RailInput, RailModel};
         let envs = RailModel::build(&RailInput {
+            looks: Default::default(),
             native: Some(EnvState::Connected),
             host: NativeOs::Windows,
             distros: vec![Distro {
