@@ -2,7 +2,7 @@
 //! isolated instance never runs what lies there, even behind an allowed npm shim.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::*;
 use crate::agent::launch::Resolved;

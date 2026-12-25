@@ -323,11 +323,10 @@ pub fn remove(text: &str, node: &Node, index: usize) -> String {
     // On a line of its own and closed there with its comma (`1,\n  2,]`): the line break before it goes too.
     if let (Some(comma), Some(prev)) = (own, prev)
         && let Some(before) = comma_after(text, prev.end)
-        && blank(before + 1..span.start)
-        && text[before + 1..span.start].contains('\n')
+        && let (gap, tail) = (&text[before + 1..span.start], &text[comma + 1..outer.end - 1])
+        && (gap.trim().is_empty() && gap.contains('\n'))
         && blank(span.end..comma)
-        && blank(comma + 1..outer.end - 1)
-        && !text[comma + 1..outer.end - 1].contains('\n')
+        && (tail.trim().is_empty() && !tail.contains('\n'))
     {
         return replace(text, before + 1..comma + 1, "");
     }
