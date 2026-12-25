@@ -18,7 +18,7 @@ pub fn own(cx: &App, build: Option<&str>) -> Own {
     Own {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         build: build.and_then(|build| Some(build.split_once('+')?.1.to_owned())),
-        system: crate::os_name::name().to_owned(),
+        system: crate::os_name::system().clone(),
     }
 }
 

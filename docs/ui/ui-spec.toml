@@ -423,6 +423,7 @@ default = 100
 # status.<name>.color for "blocked" and "error" (the same rule applies to colors.text_tokens_state).
 [type.roles]
 rail_number = { size = 11, weight = 500, family = "ui", color = "blocked", tabular = true }       # R0; c3:45 badge
+settings_version = { size = 11, weight = 400, family = "ui", color = "muted", tabular = true, line_height = 16 }  # user, 2026-12-25: the version at the foot of the settings page; fg under the pointer (AC-CONFIG-19)
 rail_usage_value = { size = 11, weight = 400, family = "ui", color = "muted", tabular = true }    # c3:49; muted below 80 % confirmed by the user (f3:31's fg superseded)
 secondary = { size = 12, weight = 400, family = "ui", color = "muted" }                          # R0 secondary text, hints; c3:71-72
 section_header = { size = 12, weight = 500, family = "ui", color = "muted", letter_spacing = 0 } # R9; c3:65; sentence case confirmed by the user 2026-12-14 (DECISIONS: Zed, Linear, Orca, Herdr)
@@ -939,9 +940,10 @@ server_changed = "The identity of {name} has changed, so zookeepr does not conne
 server_return = "After a restart of the server its agents come back once zookeepr is connected."  # agent, 2026-12-24 (AC-SSH-54): the tooltip of a server that is away, under what ssh said
 server_logout = ["Programs on {name} end when you disconnect.", "Changing {name} so that its programs keep running…", "On {name} only an administrator may change this. Run {command} there once, then try again.", "Programs on {name} end when you disconnect. zookeepr cannot change that there.", "What is open on {name} now still ends when you disconnect. What you start from now on keeps running."]  # agent, 2026-12-24 (AC-SSH-55): offered, asked, refused with a command, refused, only for what starts later
 server_actions = ["Try now", "Try again", "Remove server", "Keep them running", "Copy command", "Show details", "Show it"]  # agent, 2026-12-24: the buttons of these banners, beside Connect
-settings_news = "What's new"                   # user, 2026-12-24: the footer's link to the release's page (AC-CONFIG-19)
-settings_copied = "Copied"                     # user, 2026-12-24: beside the footer for 2 s after a click copied it
-settings_other_core = ["{name} runs {version}", "{name} runs {version} until Restart core"]  # user, 2026-12-24: the footer's part for a core of another version; the second while the restart is offered
+settings_news = "What's new"                   # user, 2026-12-24: the page of the running version's release; a quiet button in the version's row (user, 2026-12-25; AC-CONFIG-18)
+settings_copied = "Copied"                     # user, 2026-12-24: in place of the version's first line for 2 s after a click copied it (AC-CONFIG-19)
+settings_copy_version = "Copy version info"    # user, 2026-12-25: the tooltip of the version at the foot of the settings page
+settings_other_core = ["Runs zookeepr {version}.", "Runs zookeepr {version} until Restart core."]  # user, 2026-12-25: in its environment's row under Environments; the second while the restart is offered
 agent_servers = ["{who} added the server “{name}” ({address}).", "{who} removed the server “{name}”.", "{who} changed the address of “{name}” to {address}."]  # agent, 2026-12-25 (AC-CLI-48): the notice after `zookeepr env …`; each stays until it is dismissed, with copy.tray_more for the ones behind it
 agent_settings = ["{who} changed the setting “{title}” from {old} to {new}.", "{who} changed the shortcut of “{title}” from {old} to {new}."]  # agent, 2026-12-28 (AC-CLI-53): the notice after `zookeepr config set` and `reset`, which stays like those of agent_servers
 agent_who = ["The terminal “{title}”", "A zookeepr command"]  # agent, 2026-12-25: who that was; the title at most 40 characters

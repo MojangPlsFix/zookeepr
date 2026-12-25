@@ -4,6 +4,8 @@
 use crate::vm::server_dialog::ADD_TITLE;
 use crate::vm::update;
 
+/// The action that opens `config.toml`.
+pub const CONFIG_OPEN: &str = "config.open";
 /// The action that adds a server.
 pub const SERVER_ADD: &str = "server.add";
 
@@ -111,7 +113,7 @@ pub const SECTIONS: [Section; 6] = [
                 name: "Check now for a newer zookeepr",
             }),
             Item::Action(Action {
-                id: "config.open",
+                id: CONFIG_OPEN,
                 title: "Config file",
                 about: "Every setting is a line in config.toml, which you can also edit by hand.",
                 button: "Open",
