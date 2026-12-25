@@ -215,7 +215,7 @@
         <span class="n">02</span>
         <div class="txt">
           <h3>Updates and restarts keep your work</h3>
-          <p>A separate process holds the terminals. Close the window or update zookeepr, and your programs run on. New versions show in the window; <strong>Update now</strong> installs one, never on its own.</p>
+          <p>A separate process holds the terminals. Close the window or update zookeepr, and your programs run on. New versions show in the window and install only when you click <strong>Update now</strong>.</p>
           <p>Agents can be updated while their sessions are open: each one ends when it is idle and comes back in its tab.</p>
           <p>A reboot ends every program. Then zookeepr opens your shells again and resumes saved agent sessions. For agents you start by hand it needs a small hook in the agent’s settings, and it asks before it adds one.</p>
         </div>
@@ -323,10 +323,10 @@
         </div>
         <figure>
           <div class="nums">
-            <div class="num"><b>@WAKE</b></div>
-            <div class="num"><b>@MEM</b></div>
-            <div class="num"><b>@FRAME</b></div>
-            <div class="num"><b>@SIZE</b></div>
+            <div class="num"><b>0.00/s</b><span>context switches of the app, the core and the bridge with four idle terminals, in three 60-second windows</span></div>
+            <div class="num"><b>0.2 MB</b><span>private memory of the core without terminals, 34 MB with four full scrollbacks; the open window takes 50 MB more</span></div>
+            <div class="num"><b>290 ms</b><span>until the first frame of a warm start, p50 of 30; 303 ms p95</span></div>
+            <div class="num"><b>11.6 MB</b><span>the core, a static program: what a distro or a server gets. The Linux app is 41.2 MB, fonts included</span></div>
           </div>
         </figure>
       </article>

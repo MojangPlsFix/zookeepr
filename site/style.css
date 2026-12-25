@@ -296,6 +296,7 @@ h2 + p { margin-top: 16px; }
 .f.flip .n { order: -2; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .stack { display: grid; gap: 12px; }
+.stack img + img { width: min(100%, 340px); }
 .nums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: 6px; }
 .num { padding: 20px; border-bottom: 1px solid var(--line); }
 .num:nth-child(odd) { border-right: 1px solid var(--line); }
