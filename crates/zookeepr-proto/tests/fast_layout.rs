@@ -144,7 +144,6 @@ fn isolated_layout_table() {
     assert_eq!(l.data, p("/tmp/zk/h"));
     assert_eq!(l.core, p("/tmp/zk/h/core"));
     assert_eq!(l.core_version_dir("0.4.0+1a2b3c4d"), p("/tmp/zk/h/core/0.4.0-1a2b3c4d"));
-    assert_eq!(l.bin_link(), p("/tmp/zk/h/bin/zookeepr"));
     assert_eq!(l.skills.claude, p("/tmp/zk/h/skills/claude/zookeepr"));
     assert_eq!(l.skills.agents, p("/tmp/zk/h/skills/agents/zookeepr"));
     assert_eq!(l.providers.claude, p("/tmp/zk/h/providers/claude"));
@@ -234,7 +233,6 @@ fn default_layout_per_os() {
     let l = run(Platform::Wsl, &home_env().with("XDG_DATA_HOME", "/d"), &Fake::default()).expect("wsl");
     assert_eq!(l.data, p("/home/u/.local/share/zookeepr"));
     assert_eq!(l.core, p("/home/u/.local/share/zookeepr/core"));
-    assert_eq!(l.bin_link(), p("/home/u/.local/share/zookeepr/bin/zookeepr"));
     assert_eq!(l.platform, Platform::Wsl);
 
     // Windows defaults.

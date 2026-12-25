@@ -2,6 +2,8 @@
 
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
 use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
+use zookeepr_proto::workspace::PROJECT_REMOVE;
+use zookeepr_proto::worktree::WORKTREE_CREATE;
 use zookeepr_proto::worktree::WORKTREE_REMOVE;
 
 use super::*;
@@ -119,7 +121,7 @@ fn project_remove_refusal_is_reported() {
     let req = last_request(&rx);
     assert_eq!(
         (req.m.as_str(), req.p.clone()),
-        (PROJECT_REMOVE, json!({"id": "p_00000001"}))
+        (PROJECT_REMOVE, json!({"id": "p_00000001", "force": false}))
     );
     let err = ErrorBody::new(ErrorCode::Busy, "busy");
     assert_eq!(

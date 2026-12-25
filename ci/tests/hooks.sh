@@ -97,6 +97,9 @@ git -C "$repo" worktree add -q -b side "$wt"
 printf 'pub fn ok( )->u8{1}\n' >"$wt/crates/fx/src/lib.rs"
 commit_refused "$wt" "a misformatted file in a worktree" "just fmt"
 
+printf '| D7 | one side |\n| D7a | another decision |\n| D7 | the other side |\n' >"$repo/docs/DECISIONS.md"
+commit_refused "$repo" "a decision twice" "decisions twice.*: D7$"
+
 # Two branches each claim the next id in a different file: no conflict, so only the merge hook can see it.
 git -C "$repo" switch -q -c left
 printf '| AC-FX-03 | left |\n' >>"$repo/docs/acceptance/fx.md"
@@ -154,4 +157,4 @@ HOOKS_ENV_OUT="$work/env" git -C "$repo" push -q origin refs/notes/e2e-wsl2 2>"$
 if ((fail)); then
     exit 1
 fi
-echo "hooks: ok (fmt, file size, AC ids, byte-exact CRs, merge, worktree, skip, pre-push, env scrub)"
+echo "hooks: ok (fmt, file size, AC ids, byte-exact CRs, decisions, merge, worktree, skip, pre-push, env scrub)"

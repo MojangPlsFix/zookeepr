@@ -35,7 +35,7 @@ use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, Semanti
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::{self, Change, Coalescer};
-use super::program::{Front, Program};
+use super::program::Program;
 use super::queue::{Next, Queue};
 use super::{flow, owner};
 use crate::core::holder::Replay;
@@ -103,10 +103,9 @@ impl Clock for SystemClock {
 }
 
 /// What a session's sink may do to its own session, also from the reader thread (it takes no session lock): type
-/// into it and read the program in front. It never keeps the session alive.
+/// into it. It never keeps the session alive.
 pub struct Handle {
     input: Weak<Input>,
-    front: Front,
 }
 
 impl Handle {
@@ -115,11 +114,6 @@ impl Handle {
         self.input
             .upgrade()
             .is_some_and(|input| input.admit_then(bytes, tail.to_vec(), delay).is_ok())
-    }
-
-    /// The process in front of the terminal's own program (a command its shell runs), if any.
-    pub fn front_pid(&self) -> Option<u32> {
-        self.front.pid()
     }
 }
 
@@ -479,7 +473,6 @@ impl Session {
     pub fn handle(&self) -> Handle {
         Handle {
             input: Arc::downgrade(&self.shared.input),
-            front: self.program.front(),
         }
     }
 

@@ -32,6 +32,7 @@
 //! whose program exited non-zero keeps its screen under an `Exited with code N` bar with Restart and Close tab.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -72,6 +73,7 @@ use crate::vm::ui_state::UiState;
 
 mod agents;
 mod app_asks;
+mod apply;
 mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
@@ -285,7 +287,7 @@ impl TabUpdates {
         if let Some(wire) = self.wire.borrow().as_ref() {
             let id = self.next.get();
             self.next.set(id + 1);
-            wire.request(id, crate::conn::env::TERMINAL_UPDATE, params);
+            wire.request(id, zookeepr_proto::terminal::TERMINAL_UPDATE, params);
         }
     }
 }
@@ -321,24 +323,18 @@ struct Session {
     strip: StripInput,
     /// The visible tab.
     active: Option<String>,
-    /// Pending reconnect per environment.
-    retry: Vec<Option<Task<()>>>,
+    /// The armed reconnects, by environment.
+    retry: BTreeMap<usize, Task<()>>,
     /// The banner's "Core not running" fallback.
     fallback: Option<Task<()>>,
     /// `app.activate` and `focus_requested` handled.
     activations: u64,
     /// A running "Quit and stop all terminals": no reconnects; the app exits once every core answered.
     quit: Option<QuitStop>,
-    /// Per environment: whether the app connects its core ([`env_chooser::connects`]); a stopped distro only
-    /// after its confirmed start.
-    linked: Vec<bool>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.
     pending: PendingTabs,
     /// The environments' `envs/*.json` (M2.D2); `None` where nothing is persisted.
     snapshots: Option<crate::vm::env_snapshot::Snapshots>,
-    /// Per environment: its projects and worktrees come from its snapshot, not (yet) from its core. Its terminals come in a
-    /// list of their own ([`EnvConn::terminals_live`]).
-    stale: Vec<bool>,
     /// The armed debounced snapshot write.
     snapshot_task: Option<Task<()>>,
     /// The worktree the strip was last built for (AC-RAIL-19: the first one shows its remembered tab).

@@ -2,6 +2,8 @@
 
 use zookeepr_proto::model::Shown;
 use zookeepr_proto::msg::CoreEvent;
+use zookeepr_proto::msg::EVENTS_SUBSCRIBE;
+use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_LIST};
 
 use super::*;
 
@@ -164,10 +166,10 @@ fn events_update_tabs_projects_and_banners() {
 
     assert!(c.add_project("/srv/notes"));
     let (id, p) = last_add(&rx);
-    assert_eq!(p, json!({"path": "/srv/notes", "folder": false}));
+    assert_eq!(p, json!({"path": "/srv/notes", "folder": false, "focus": false}));
     assert!(c.on_item(link, refuse(id, ErrorCode::NotARepo), 5).is_empty());
     let (id, p) = last_add(&rx);
-    assert_eq!(p, json!({"path": "/srv/notes", "folder": true}));
+    assert_eq!(p, json!({"path": "/srv/notes", "folder": true, "focus": false}));
     assert_eq!(
         c.on_item(link, refuse(id, ErrorCode::NotARepo), 5),
         [Update::ProjectAddFailed {

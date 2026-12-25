@@ -401,7 +401,7 @@ fn settings_persisted() {
     // Restart with no app attached: the cached facts are in force.
     let server = home.serve_persisted();
     let cached = server.display().expect("cached display");
-    assert_eq!(cached.bg.x11(), "rgb:0000/0000/0000");
+    assert_eq!(cached.bg, Rgb([0, 0, 0]));
     assert_eq!((cached.fg, cached.grid), (Rgb([0xd0, 0xd0, 0xd0]), [130, 48]));
     assert_eq!(cached.palette, vec![Rgb([0x1d, 0x1f, 0x21]), Rgb([0xcc, 0x66, 0x66])]);
     assert_eq!(server.settings().scrollback.lines, 2000);

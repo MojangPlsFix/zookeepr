@@ -11,25 +11,15 @@
 //! folder); hidden ones only when the partial name starts with a dot. Matching is case-sensitive on POSIX and
 //! case-insensitive on Windows.
 
-use serde::{Deserialize, Serialize};
 use zookeepr_proto::error::ErrorBody;
 
 use crate::model::{PathStyle, resolve};
-
-/// The wire method.
-pub const FS_COMPLETE: &str = "fs.complete";
 
 /// Most completions one answer carries.
 pub const MAX_RESULTS: usize = 50;
 
 /// Most directory entries one request reads, so a huge directory cannot stall the connection.
 pub const MAX_SCAN: usize = 4096;
-
-/// `fs.complete` params.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FsComplete {
-    pub prefix: String,
-}
 
 /// What to read for a prefix: the directory and the partial name its entries must start with.
 #[derive(Clone, Debug, PartialEq, Eq)]

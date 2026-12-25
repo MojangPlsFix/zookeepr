@@ -44,14 +44,14 @@ impl EnvConn {
         }
     }
 
-    /// The rail's state; `linked`: the app connects the environment.
-    pub fn rail_state(&self, linked: bool) -> EnvState {
+    /// The rail's state.
+    pub fn rail_state(&self) -> EnvState {
         if self.state.is_stopped() {
             return EnvState::Stopped;
         }
         match self.server() {
-            Some(server) => server_state::rail_state(&self.server_link(&server), linked),
-            None => env_chooser::env_state(self.state.phase(), linked),
+            Some(server) => server_state::rail_state(&self.server_link(&server), self.linked),
+            None => env_chooser::env_state(self.state.phase(), self.linked),
         }
     }
 

@@ -283,7 +283,7 @@ impl RootView {
     pub(super) fn finish_jump(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
         // The snapshot's lists are not the core's: only the connected environment's lists count, each once it came.
-        if env != s.selected || s.stale[env] {
+        if env != s.selected || s.envs[env].stale {
             return;
         }
         let conn = s.env();

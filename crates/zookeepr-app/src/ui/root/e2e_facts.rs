@@ -73,12 +73,11 @@ impl RootView {
         let envs: Vec<Value> = s
             .envs
             .iter()
-            .enumerate()
-            .map(|(i, e)| {
+            .map(|e| {
                 json!({
                     "id": e.spec.id,
                     "phase": phase_name(e.state.phase()),
-                    "linked": s.linked[i],
+                    "linked": e.linked,
                     "attached": e.plan.attached().collect::<Vec<_>>(),
                     "app_view": e.state.sent_view().map(|v| json!({
                         "visible": v.visible,
@@ -133,7 +132,7 @@ impl RootView {
         json!({
             "env": conn.spec.id,
             "phase": phase_name(conn.state.phase()),
-            "stale": s.stale[s.selected],
+            "stale": s.env().stale,
             "rail_selected": rail_selected,
             "env_projects": conn.projects().iter().map(|p| p.project.id.as_str()).collect::<Vec<_>>(),
             "env_worktrees": conn

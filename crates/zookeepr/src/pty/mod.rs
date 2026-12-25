@@ -27,9 +27,9 @@ mod os;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use os::{foreground_of, front_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+pub use os::{foreground_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
 #[cfg(unix)]
-pub use unix::{Front, Kill, Processes, Pty, hostname, sys_new_session};
+pub use unix::{Kill, Processes, Pty, hostname, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
@@ -38,7 +38,7 @@ pub use windows::process::{sys_pid_start, sys_process, sys_process_cwd, sys_resu
 #[cfg(all(windows, test))]
 pub(crate) use windows::snapshots;
 #[cfg(windows)]
-pub use windows::{Front, Kill, Processes, Pty, foreground_of, front_of, hostname, profile_dir};
+pub use windows::{Kill, Processes, Pty, foreground_of, hostname, profile_dir};
 
 /// Whether a console host stands between a program and its terminal, with a screen of its own and no scrollback:
 /// ConPTY. A terminal that grows then gets its rows below, where the host has them ([`Terminal::

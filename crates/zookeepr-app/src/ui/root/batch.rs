@@ -244,13 +244,15 @@ impl RootView {
         for update in updates {
             match changes.note(env, update) {
                 None => {}
-                Some(update @ (Update::Stream { .. } | Update::StatusDue(_))) => self.apply(env, update, window, cx),
+                Some(update @ (Update::Stream { .. } | Update::StatusDue(_))) => {
+                    self.apply(env, update, Some(&mut *window), cx)
+                }
                 Some(update) => {
                     self.show_lists(changes, window, cx);
                     if !redraws_itself(&update) {
                         cx.notify();
                     }
-                    self.apply(env, update, window, cx);
+                    self.apply(env, update, Some(&mut *window), cx);
                     changes.targets = true;
                 }
             }

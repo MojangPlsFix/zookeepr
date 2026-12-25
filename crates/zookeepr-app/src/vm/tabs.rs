@@ -387,13 +387,6 @@ fn full_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
     title
 }
 
-/// The title the strip shows: the precedence of [`full_title`], cut to [`TITLE_MAX_CHARS`].
-pub fn display_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
-    let mut title = full_title(user, osc, name);
-    cut(&mut title, TITLE_MAX_CHARS);
-    title
-}
-
 /// A tab's width: padding · icon · gap · title · (gap · status) · (gap · close, on the active tab) · padding ·
 /// right hairline, rounded up to whole px and clamped to [`TAB_MIN_WIDTH`, `TAB_MAX_WIDTH`] (AC-TABS-02). A
 /// hovered tab shows its close slot inside this width, shortening the title rather than growing (AC-TABS-05).

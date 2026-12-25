@@ -131,9 +131,4 @@ impl RootView {
             cx.notify();
         }
     }
-
-    /// Whether the question waits for an environment that is starting, for tests.
-    pub fn holds_update_first(&self) -> bool {
-        self.update_first.is_some()
-    }
 }

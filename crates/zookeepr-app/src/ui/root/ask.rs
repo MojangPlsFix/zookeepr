@@ -78,8 +78,8 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return };
         let connect = s.envs[env].spec.id.clone();
         let cancel = connect.clone();
-        s.retry[env] = None;
-        s.linked[env] = true;
+        s.retry.remove(&env);
+        s.envs[env].linked = true;
         s.envs[env].state.restart();
         self.with_questions(
             env,

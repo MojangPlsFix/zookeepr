@@ -11,8 +11,13 @@
 
 use std::ops::Range;
 
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use zookeepr_proto::model::{Choice, EnvPath, Icon, NONE, ProjectView, Worktree};
+use zookeepr_proto::workspace::{
+    GROUP_CREATE, GROUP_RENAME, GroupCreate, GroupRename, PROJECT_RENAME, ProjectRename, WORKTREE_RENAME,
+    WorktreeRename,
+};
 
 use crate::vm::env_look::{EnvEdit, Look};
 use crate::vm::rail::EnvIcon;
@@ -135,6 +140,13 @@ pub enum ModalKey {
 pub struct Request {
     pub method: &'static str,
     pub params: Value,
+}
+
+impl Request {
+    pub fn new(method: &'static str, params: &impl Serialize) -> Request {
+        let params = serde_json::to_value(params).unwrap_or(Value::Null);
+        Request { method, params }
+    }
 }
 
 /// What a key or click did.
@@ -843,58 +855,49 @@ impl Edit {
             return Outcome::Stay;
         }
         let renamed = name != self.initial_name;
-        let mut params = serde_json::Map::new();
-        let method = match &self.kind {
-            Kind::Project { id, name: own } => {
-                params.insert("id".into(), json!(id));
-                if renamed {
-                    let alias = if name == *own { "" } else { name.as_str() };
-                    params.insert("name".into(), json!(alias));
-                }
-                "project.rename"
+        let icon = (self.icon != self.initial_icon).then(|| icon_param(&self.icon));
+        let color = (self.color != self.initial_color).then(|| self.color_param());
+        let changed = renamed || icon.is_some() || color.is_some();
+        // The folder's own name is no alias.
+        let alias = |own: &str| if name == own { String::new() } else { name.clone() };
+        // An edit sends its id plus what changed; a new group always goes out.
+        Outcome::Save(match &self.kind {
+            Kind::Project { id, name: own } if changed => {
+                let (id, name) = (id.clone(), renamed.then(|| alias(own)));
+                Request::new(PROJECT_RENAME, &ProjectRename { id, name, icon, color })
             }
-            Kind::Group { project, name: own } => {
-                params.insert("project".into(), json!(project));
-                params.insert("group".into(), json!(own));
-                if renamed {
-                    params.insert("name".into(), json!(name));
-                }
-                "group.rename"
+            Kind::Group { project, name: own } if changed => {
+                let (project, group) = (project.clone(), own.clone());
+                let name = renamed.then(|| name.clone());
+                let rename = GroupRename {
+                    project,
+                    group,
+                    name,
+                    icon,
+                    color,
+                };
+                Request::new(GROUP_RENAME, &rename)
             }
-            Kind::Worktree { id, dir } => {
-                if !renamed {
-                    return Outcome::Close;
-                }
-                let alias = if name == *dir { "" } else { name.as_str() };
-                let params = json!({ "id": id, "name": alias });
-                return Outcome::Save(Request {
-                    method: "worktree.rename",
-                    params,
-                });
+            Kind::Worktree { id, dir } if renamed => {
+                let (id, name) = (id.clone(), alias(dir));
+                Request::new(WORKTREE_RENAME, &WorktreeRename { id, name })
             }
             Kind::NewGroup { project } => {
-                params.insert("project".into(), json!(project));
-                params.insert("name".into(), json!(name));
-                "group.create"
+                let (project, name) = (project.clone(), name.clone());
+                Request::new(
+                    GROUP_CREATE,
+                    &GroupCreate {
+                        project,
+                        name,
+                        icon,
+                        color,
+                    },
+                )
             }
-            // Saved above.
-            Kind::Env { .. } => return Outcome::Close,
-        };
-        let creating = matches!(self.kind, Kind::NewGroup { .. });
-        if self.icon != self.initial_icon {
-            params.insert("icon".into(), json!(icon_param(&self.icon)));
-        }
-        if self.color != self.initial_color {
-            params.insert("color".into(), json!(self.color_param()));
-        }
-        // An edit sends its id plus what changed; a new group always goes out.
-        let changed = params.len() > if group { 2 } else { 1 };
-        if !creating && !changed {
-            return Outcome::Close;
-        }
-        Outcome::Save(Request {
-            method,
-            params: Value::Object(params),
+            // An environment is saved above.
+            Kind::Project { .. } | Kind::Group { .. } | Kind::Worktree { .. } | Kind::Env { .. } => {
+                return Outcome::Close;
+            }
         })
     }
 

@@ -122,15 +122,12 @@ impl RootView {
         }
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
-        s.linked[env] = false;
-        s.retry[env] = None;
-        s.stale[env] = true;
+        s.envs[env].linked = false;
+        s.retry.remove(&env);
+        s.envs[env].stale = true;
         let updates: Vec<Update> = s.envs[env].set_launch(launch, now);
         for update in updates {
-            match window.as_deref_mut() {
-                Some(window) => self.apply(env, update, window, cx),
-                None => self.apply_headless(env, update, cx),
-            }
+            self.apply(env, update, window.as_deref_mut(), cx);
         }
     }
 
@@ -141,7 +138,7 @@ impl RootView {
             return;
         };
         let Some(s) = self.session.as_mut() else { return };
-        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let distro = name.clone();
             let running = cx.background_executor().spawn(async move { query(&distro) }).await;
             crate::ui::press::released(cx).await;
@@ -155,13 +152,14 @@ impl RootView {
                     cx.global_mut::<AppConfig>().set_distro_state(&name, state);
                 }
                 if let Some(s) = this.session.as_mut() {
-                    s.linked[env] = true;
+                    s.envs[env].linked = true;
                 }
                 this.spawn_link(env, cx);
                 this.refresh_rail(cx);
                 cx.notify();
             });
-        }));
+        });
+        s.retry.insert(env, task);
     }
 
     /// Distro `name` was found not running: it is drawn stopped and boots only when started from the app (D37).
@@ -171,7 +169,7 @@ impl RootView {
             cx.global_mut::<AppConfig>().set_distro_state(name, EnvState::Stopped);
         }
         if let Some(s) = self.session.as_mut() {
-            s.linked[env] = false;
+            s.envs[env].linked = false;
         }
         self.refresh_rail(cx);
         cx.notify();
@@ -199,7 +197,7 @@ impl RootView {
             cx.notify();
             return;
         }
-        s.linked[env] = true;
+        s.envs[env].linked = true;
         self.spawn_link(env, cx);
         self.refresh_phase(window, cx);
     }

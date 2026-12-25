@@ -21,6 +21,7 @@ use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind,
 use zookeepr_proto::msg::{
     Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
+use zookeepr_proto::terminal::TerminalUpdate;
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::Key;
@@ -29,7 +30,6 @@ use super::spawn::{self, Lookup, Os, Program};
 use super::uploads::Uploads;
 use super::{Facts, Host, Records, Watch};
 use crate::agent::harness::{Harness, captures_session};
-use crate::core::dispatch::TerminalUpdate;
 use crate::core::settings;
 use crate::env::shell_integration;
 use crate::ipc::holder::link::Holders;

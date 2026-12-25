@@ -1,6 +1,6 @@
 # zookeepr — Roadmap
 
-Status: planning, 2026-12-13. `DECISIONS.md` is authoritative (cited as `D<n>`); `PLAN.md` explains the design; this file lists the work.
+Status: planning, 2026-12-13. `DECISIONS.md` is authoritative (cited as `D<n>`); `PLAN.md` is the first design, no longer kept up; this file lists the work.
 Every `## Work items` entry from `docs/research/*.md` and every plan delta in `research/other-ades.md §Implications` (cited as `OA-D<n>` so they don't collide with `D<n>`) is mapped to a task below, listed in [Deferred past v1](#deferred-past-v1), or listed in [Dropped / superseded work items](#dropped--superseded-work-items).
 
 ## Conventions
@@ -8,7 +8,7 @@ Every `## Work items` entry from `docs/research/*.md` and every plan delta in `r
 - **IDs**: `M<milestone>.<area><n>`, e.g. `M1.T6`. Areas: `B` build/CI, `S` spike, `D` daemon, `T` terminal, `W` environments/WSL, `G` git, `P` projects/worktrees, `A` agents, `U` UI, `C` CLI, `Q` usage, `X` tests/perf, `O` docs.
 - **Size** (one engineer plus coding agents, including review, integration and the task's own tests): **S** = 0.5–1 engineer-day, **M** = 2–4, **L** = 5–10. [Effort](#effort) sums these per milestone; M1+ is re-estimated after M0.
 - **Ordering**: a task with no `⟵` can start as soon as its milestone starts and runs in parallel with siblings. `⟵ X` means it starts after task X. Cross-milestone order is implied: nothing depends on a later milestone.
-- **Contracts**: PLAN's command table, protocol tables (requests, events, frames) and `config.toml` sketch are the canonical names for CLI verbs, wire methods and config keys. PLAN's performance budget table is the only performance matrix. Research docs are background, never a spec.
+- **Contracts**: `zookeepr-proto` has the names of the wire methods, the CLI and `config.toml` those of the verbs and keys (PLAN's tables are their first sketch). PLAN's performance budget table is the only performance matrix. Research docs are background, never a spec.
 - **Sources** (shorthand for `research/<file>.md §Work items` unless a section is named): `tc` terminal-core, `us` ui-stack, `ul` ui-layout-v2, `pw` projects-worktrees, `ag` agents, `u1` usage, `u2` usage-orca-parity, `ar` architecture, `cd` core-daemon, `OA-Dn` other-ades §Implications, `RA-Fn` / `RS-Fn` review findings in `research/_review-arch.md` / `research/_review-scope.md`.
 - **Names**: binaries `zookeepr` (CLI + `core serve|connect|keepalive|stop|restart|status`) and `zookeepr-app` (GUI); crates `ghostty-vt-sys`, `zookeepr-vt`, `zookeepr-proto`, `zookeepr`, `zookeepr-app` (D13, D14) plus the **test-only** `zookeepr-testkit` (dev-dependency only, never in a release graph; created in M1.X7, D18b); env vars `ZOOKEEPR_*`; env ids `native`, `wsl:<distro>`; files `core.sock`, `workspace.json`, `core.json`, `ui.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `config.toml` (D9, D52).
 - **Acceptance** ([`ACCEPTANCE.md`](ACCEPTANCE.md)): a task is done only when `just mutants-diff` shows no missed mutants in the code it changed (D18a; a missed mutant is fixed by a better test, never by a skip without a reason or by weaker code) and its acceptance criteria in `docs/acceptance/*.md` and `docs/ui/ACCEPTANCE.md` pass, as the Definition of done there describes. Each criterion names its test file, and every test file names the task that creates it. UI tasks also run `just ui-test` and review the `just ui-report` side-by-side report. A task whose area an integration suite or journey covers also runs that tier (`just test-int <area>`, `just e2e <id>`; `just e2e-acs <task>` lists them) and extends the journey steps for its criteria (`testing/E2E.md` §6). Never edit `ui/ui-spec.toml`, acceptance files, fixtures or approved goldens to make a test pass.
@@ -739,9 +739,11 @@ projects, worktrees or session records.
   to an existing terminal and replying. Desktop keeps setup and worktree management. Test that either client can
   close or reconnect without ending the terminal, and that attaching the browser does not steal desktop focus,
   notification routing or resize ownership. Keep browser access authenticated and same-origin even on loopback.
-- [ ] **Several clients at once** (Fable review 7). The core sends app-only events, "watched" and seen to one current app,
-  and a second size owner detaches the first. Move notification routing, its rate limit and the size-owner policy to the
-  core for several clients. Roll-ups, Attention order and status pacing stay in each client.
+- [ ] **Several clients at once** (Fable review 7). Since alpha 6 what tells something goes to every app, a tab counts as seen
+  in any of them, and the app a terminal was taken from says so and can take it back. What is left: one app with a second
+  connection to a core that only watches, git refreshes for the project each app shows, and a browser that changes neither
+  settings nor colours ([refactor-2026-12.md](research/refactor-2026-12.md) W2, W3). Roll-ups, Attention order, status
+  pacing and the rate limit of notifications stay in each client.
 - [ ] **Reuse decisions when the browser is a real second caller.** Keep PTYs, session restore, status and
   persisted project/worktree state authoritative in the core. Reuse shared protocol types and the attach/repaint
   contract; the gateway adapts them without inventing a second state model. Share pure view decisions and test

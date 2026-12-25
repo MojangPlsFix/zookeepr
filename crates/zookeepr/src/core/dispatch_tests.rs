@@ -13,6 +13,7 @@ use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::msg::{
     AutoBool, Reply, Response, Rgb, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
+use zookeepr_proto::workspace::{ProjectAdd, ProjectRemove, ProjectUpdate, WorktreeList};
 
 use super::*;
 use crate::core::info::{DaemonInfo, Live, env_info};

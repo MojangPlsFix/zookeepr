@@ -207,18 +207,25 @@ fn ac_tabs_10_title_precedence_and_sanitization() {
     assert_eq!(sanitize_title(long), "Update the UI section of docs/PLAN.md to");
     assert_eq!(sanitize_title(long).chars().count(), TITLE_MAX_CHARS);
     // The user's name wins over the OSC title, which wins over the harness or shell name.
-    assert_eq!(display_title(Some("build"), Some(long), "zsh"), "build");
+    let shown = |user: Option<&str>, osc: Option<&str>, name: &str| {
+        let mut t = tab("t", Harness::Shell, name);
+        t.user_title = user.map(str::to_owned);
+        t.osc_title = osc.map(str::to_owned);
+        let strip = TabStrip::new(StripInput {
+            tabs: vec![t],
+            ..StripInput::new(Chrome::Windows)
+        });
+        strip.tabs()[0].title.clone()
+    };
+    assert_eq!(shown(Some("build"), Some(long), "zsh"), "build");
     assert_eq!(
-        display_title(None, Some(long), "zsh"),
+        shown(None, Some(long), "zsh"),
         "Update the UI section of docs/PLAN.md to"
     );
-    assert_eq!(display_title(None, None, "zsh"), "zsh");
+    assert_eq!(shown(None, None, "zsh"), "zsh");
     // A title that sanitizes to nothing falls through.
-    assert_eq!(
-        display_title(Some("  "), Some("⠙⠹ \u{1b}"), "Claude Code"),
-        "Claude Code"
-    );
-    assert_eq!(display_title(Some(""), Some("✳ Fix login"), "x"), "Fix login");
+    assert_eq!(shown(Some("  "), Some("⠙⠹ \u{1b}"), "Claude Code"), "Claude Code");
+    assert_eq!(shown(Some(""), Some("✳ Fix login"), "x"), "Fix login");
 }
 
 #[test]

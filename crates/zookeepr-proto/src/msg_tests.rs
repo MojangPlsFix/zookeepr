@@ -20,12 +20,6 @@ fn rgb_parses_only_hash_and_six_hex_digits() {
 }
 
 #[test]
-fn rgb_x11_scales_each_channel_to_16_bits() {
-    assert_eq!(Rgb([0, 0, 0]).x11(), "rgb:0000/0000/0000");
-    assert_eq!(Rgb([0xd0, 0x01, 0xff]).x11(), "rgb:d0d0/0101/ffff");
-}
-
-#[test]
 fn settings_default_to_the_config_defaults() {
     let s: Settings = serde_json::from_value(json!({})).unwrap();
     assert_eq!(s, Settings::default());

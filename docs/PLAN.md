@@ -1,11 +1,14 @@
 # zookeepr — Plan
 
+> **No longer kept up since 2026-12-25.** This was written before the code; [`DECISIONS.md`](DECISIONS.md) and the code are ahead of
+> it. Nobody has to update it. Only its [performance budgets](#performance-budgets) are still in force: change them here.
+
 zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, Codex, omp, pi) on Windows + WSL2 and Linux. Each environment runs a persistent **core daemon** (`zookeepr core serve`) that owns PTYs, an authoritative libghostty-vt screen per terminal, the project/worktree model, agent status and usage. The GPUI app `zookeepr-app` is a client; agents drive everything through the `zookeepr` CLI, with or without the window.
 
 | Doc | Role |
 |---|---|
-| [`DECISIONS.md`](DECISIONS.md) | Authoritative decision record, cited here as `D<n>`. This plan follows it; where they disagree, DECISIONS wins. |
-| `PLAN.md` (this) | Technical design: how D1–D55 are built. |
+| [`DECISIONS.md`](DECISIONS.md) | Authoritative decision record, cited here as `D<n>`. Where this plan and it disagree, DECISIONS wins. |
+| `PLAN.md` (this) | The technical design as first planned (D1–D55), no longer kept up. |
 | [`ROADMAP.md`](ROADMAP.md) | Milestones M0–M5 and tasks. Milestone tags in this doc (M0…M5) refer to it. |
 | [`testing/E2E.md`](testing/E2E.md) | End-to-end and complex integration test plan (D18b): tiers, the `zookeepr-testkit` harness, journey catalogue, CI jobs, flake policy. [Testing strategy](#testing-strategy) summarises it. |
 | [`research/`](research/) | Non-authoritative inputs, cited as `research/<file>.md §section`. Newest and aligned: `core-daemon.md`, `ui-layout-v2.md`, `usage-orca-parity.md`, `other-ades.md`. Older chunk docs predate the daemon decision; where they say `zk`, `zk guest`, `zk host`, `ZK_*`, `state.json` or `~/.cache` deploy paths, read `zookeepr`, `zookeepr core connect`, `ZOOKEEPR_*`, `workspace.json`/`core.json`/`ui.json` and `~/.local/share/zookeepr/core/…` (renamed per D13, D22, D52, D54). |

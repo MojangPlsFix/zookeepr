@@ -225,13 +225,6 @@ impl Default for PanelState {
     }
 }
 
-impl PanelState {
-    /// Logical px the panel occupies in the root row: its width when shown, 0 when collapsed (the rail stays).
-    pub fn shown_width(&self) -> u32 {
-        if self.visible { self.width } else { 0 }
-    }
-}
-
 /// A logical-px rectangle (a display's visible bounds, a window's bounds).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {

@@ -234,15 +234,14 @@ impl RootView {
         ids.iter()
             .enumerate()
             .filter_map(|(at, id)| {
-                let env = s.envs.iter().position(|env| env.spec.id == *id)?;
-                let conn = &s.envs[env];
+                let conn = s.envs.iter().find(|env| env.spec.id == *id)?;
                 let server = Self::server(id, cx);
                 let look = cx.try_global::<AppConfig>().map(|c| c.config().look(id));
                 let look = look.unwrap_or_default();
                 let row = app_asks::row(
                     id,
                     &conn.spec.name,
-                    conn.rail_state(s.linked[env]),
+                    conn.rail_state(),
                     (at < shown.len()).then_some(at),
                     server.as_ref().map(|server| (server, conn.state.reason())),
                 );
@@ -426,8 +425,8 @@ impl RootView {
             (Waits::Connect { added }, Some(server)) => {
                 let env = self.env_index(&ask.id)?;
                 let s = self.session.as_ref()?;
-                let state = &s.envs[env].state;
-                let result = app_asks::connected(&server, state.phase(), state.end(), s.linked[env])?;
+                let conn = &s.envs[env];
+                let result = app_asks::connected(&server, conn.state.phase(), conn.state.end(), conn.linked)?;
                 match result {
                     Ok(()) => self.row_of(&ask.id, cx),
                     Err(error) if *added => Err(error.with_hint(app_asks::kept(&ask.id))),

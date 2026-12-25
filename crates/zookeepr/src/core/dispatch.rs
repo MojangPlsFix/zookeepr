@@ -30,30 +30,31 @@ use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP, CoreStatusParam
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{
     APP_ACTIVATE, APP_VIEW, Activate, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
-    Display, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult,
-    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TERMINAL_RESUME,
-    TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
+    Display, EVENTS_SUBSCRIBE, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller,
+    StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ,
+    TERMINAL_RESUME, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
 use zookeepr_proto::notify::{NOTIFY, Notify};
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile,
-    TerminalPutPart, TerminalScope, TerminalSend,
+    TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_UPDATE, TerminalClose, TerminalNewAt,
+    TerminalPutFile, TerminalPutPart, TerminalScope, TerminalSend, TerminalUpdate,
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
+use zookeepr_proto::workspace::{
+    FS_COMPLETE, FsComplete, GROUP_CREATE, GROUP_REMOVE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE,
+    PROJECT_RENAME, PROJECT_UPDATE, WORKTREE_CURRENT, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME,
+    WORKTREE_UPDATE,
+};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
 use crate::agent::harness::Harness;
 use crate::core::app::{self, AppConn};
-use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
 use crate::core::info::{DaemonInfo, Live};
 use crate::core::settings::Push;
 use crate::skill::Op as SkillOp;
-
-/// `events.subscribe` → [`Snapshot`]; events follow on the connection.
-pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 
 /// `test.clock {advance_ms}` → `{now_ms}`: advances the virtual clock (`test-hooks` builds with
 /// `ZOOKEEPR_TEST_CLOCK=virtual` only; otherwise an unknown method). Answered after every timer due by the new
@@ -70,7 +71,6 @@ mod replies;
 mod report;
 mod setup;
 mod stop;
-mod term_update;
 mod usage;
 mod workspace;
 pub use admission::Admission;
@@ -79,9 +79,8 @@ pub use errors::ErrorsOp;
 pub use long::LongOp;
 pub use replies::*;
 pub use setup::SetupOp;
-pub use term_update::*;
 pub use usage::UsageOp;
-pub use workspace::*;
+pub use workspace::ProjectOp;
 
 /// `test.clock` params.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]

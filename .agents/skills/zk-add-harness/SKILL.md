@@ -78,7 +78,7 @@ For its own icon and quick launch: a variant in `vm/tabs.rs` with its arms in `v
 
 ## 6. Also name it
 
-`crates/zookeepr/src/skill/GUIDE.md` and `SKILL.md`, `docs/PLAN.md` §Harness table, `CHANGELOG.md`. A usage rail entry is
+`crates/zookeepr/src/skill/GUIDE.md` and `SKILL.md`, `changes/<name>.md`. A usage rail entry is
 separate work (`usage/`, a usage provider).
 
 ## Checks

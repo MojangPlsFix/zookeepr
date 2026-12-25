@@ -26,6 +26,18 @@ fn linger_on(user: &str) -> bool {
             .exists()
 }
 
+/// The runtime dir of this process's own user, where `caller` came over SSH and names another
+/// ([`detach::others_runtime_dir`]); nothing is read unless it did.
+pub fn sys_own_runtime_dir(caller: &Env) -> Option<String> {
+    let named = caller.get("XDG_RUNTIME_DIR")?;
+    if !detach::from_ssh(Platform::detect(false, caller.get("WSL_DISTRO_NAME")), caller) {
+        return None;
+    }
+    let own = format!("/run/user/{}", sys_euid());
+    let owner = |dir: &str| fs::metadata(dir).ok().map(|md| md.uid());
+    detach::others_runtime_dir(owner(named), owner(&own), sys_euid()).then_some(own)
+}
+
 /// The login `caller` comes from; nothing is read unless it is an SSH login.
 pub fn sys_login(caller: &Env) -> Login {
     let platform = Platform::detect(false, caller.get("WSL_DISTRO_NAME"));

@@ -280,9 +280,9 @@ impl RootView {
             if let Some(s) = self.session.as_mut() {
                 if gone {
                     s.envs[env].forget();
-                    s.stale[env] = false;
+                    s.envs[env].stale = false;
                 }
-                s.linked[env] = connects;
+                s.envs[env].linked = connects;
             }
             // One that was removed and is there again.
             let kept = |s: &super::Session| s.snapshots.as_ref().is_none_or(|all| all.keeps(&s.envs[env].spec.id));
@@ -346,19 +346,16 @@ impl RootView {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         // Not linked while the updates are applied: a lost link would make the next one.
-        s.linked[env] = false;
+        s.envs[env].linked = false;
         let launch = s.envs[env].spec.launch.clone();
         let updates: Vec<Update> = s.envs[env].set_launch(launch, now);
         for update in updates {
-            match window.as_deref_mut() {
-                Some(window) => self.apply(env, update, window, cx),
-                None => self.apply_headless(env, update, cx),
-            }
+            self.apply(env, update, window.as_deref_mut(), cx);
         }
         if let Some(s) = self.session.as_mut() {
-            s.retry[env] = None;
-            s.linked[env] = linked;
-            s.stale[env] = true;
+            s.retry.remove(&env);
+            s.envs[env].linked = linked;
+            s.envs[env].stale = true;
         }
         self.end_questions(env, cx);
     }
@@ -654,7 +651,7 @@ impl RootView {
         for twin in self.twins(env) {
             if let Some(s) = self.session.as_mut() {
                 s.envs[twin].state.forget_end();
-                s.linked[twin] = false;
+                s.envs[twin].linked = false;
             }
         }
         self.disconnect_server(env, window.as_deref_mut(), cx);
