@@ -5505,7 +5505,7 @@ Used by:
 - security-framework-sys 2.17.0 <https://github.com/kornelski/rust-security-framework>
 - security-framework 3.7.0 <https://github.com/kornelski/rust-security-framework>
 - signal-hook-registry 1.4.9 <https://github.com/vorner/signal-hook>
-- signal-hook 0.3.18 <https://github.com/vorner/signal-hook>
+- signal-hook 0.4.6 <https://github.com/vorner/signal-hook>
 - simd_cesu8 1.2.1 <https://github.com/seancroach/simd_cesu8>
 - simplecss 0.2.2 <https://github.com/linebender/simplecss>
 - smallvec 1.16.6 <https://github.com/smallvec/smallvec>
