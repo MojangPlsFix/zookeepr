@@ -8,17 +8,20 @@ use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Window};
 use toml::Value;
 
 use super::RootView;
-use crate::ui::actions;
 use crate::ui::settings::{SettingsEvent, SettingsView};
-use crate::ui::window::AppConfig;
+use crate::ui::window::{AppConfig, dev_mark};
+use crate::ui::{about, actions};
+use crate::vm::about::{About, Core, Place};
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::panel;
 use crate::vm::programs;
-use crate::vm::rail::{EnvState, wsl_env_id};
+use crate::vm::rail::{EnvState, NATIVE_ID, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::shortcuts::Shortcuts;
 use crate::vm::settings::{HIDDEN, Input, Page, ServerRow};
+use crate::vm::upgrade::Upgrade;
+use crate::vm::wsl_id;
 
 /// The open page.
 pub(super) struct OpenSettings {
@@ -70,6 +73,7 @@ impl RootView {
                     this.run_action(action, window, cx);
                 }
                 SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
+                SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.server_act(id, *what, window, cx),
                 SettingsEvent::Show { id, shown } => {
                     let (_, result) = this.set_shown(id, *shown, cx);
@@ -135,6 +139,29 @@ impl RootView {
         cx.notify();
     }
 
+    /// This zookeepr and the cores that answer.
+    fn about(&self, cx: &gpui::App) -> About {
+        let envs = self.session.as_ref().map_or(&[][..], |s| &s.envs);
+        let native = envs.iter().find(|env| env.spec.id == NATIVE_ID);
+        let cores = envs.iter().filter_map(|env| {
+            Some(Core {
+                name: env.spec.name.clone(),
+                place: match &env.spec.id {
+                    id if id == NATIVE_ID => Place::Native,
+                    id if wsl_id::distro_of(id).is_some() => Place::Wsl,
+                    _ => Place::Server,
+                },
+                build: about::core_build(cx, env.core_build()?),
+                restart: matches!(env.upgrade(), Upgrade::Pending(_) | Upgrade::Mismatch),
+            })
+        });
+        About {
+            own: about::own(cx, native.and_then(|env| env.link_build())),
+            dev: dev_mark(cx).0,
+            cores: cores.collect(),
+        }
+    }
+
     fn build_settings(&self, cx: &gpui::App) -> Option<Page> {
         let config = cx.try_global::<AppConfig>()?;
         let rail = self.rail_envs(cx);
@@ -165,6 +192,8 @@ impl RootView {
             servers: &servers,
             actions: &action_titles(config.config()),
             keymap: &self.keymap,
+            version: &self.version_line(cx),
+            about: &self.about(cx),
         }))
     }
 

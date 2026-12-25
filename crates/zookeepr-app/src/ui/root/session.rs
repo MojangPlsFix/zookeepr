@@ -87,6 +87,7 @@ impl RootView {
             skills: None,
             errors: super::errors::Errors::watch(cx),
             servers: Default::default(),
+            app_asks: Default::default(),
             settings: None,
             settings_category: None,
             setup_run: None,
@@ -528,6 +529,7 @@ impl RootView {
                     cx.notify();
                 }
             }
+            Update::Asked(asked) => self.app_asked(env, asked, Some(window), cx),
             Update::Errors(errors) => self.env_errors(env, errors, cx),
             Update::ErrorsCleared => self.clear_app_errors(cx),
             Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
@@ -553,6 +555,7 @@ impl RootView {
     pub(super) fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         self.refresh_rail(cx);
+        self.sync_settings(cx);
         self.refresh_title(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];

@@ -219,11 +219,11 @@ fn create_survives_client_disconnect() {
 
 #[test]
 fn own_env_only() {
-    // AC-CLI-10: no `--env` anywhere and no `env` noun (usage errors), and no verb ever runs a `wsl` binary.
+    // AC-CLI-10: no `--env` anywhere (usage errors), what is another environment's is the app's to tell (AC-CLI-47), and no
+    // verb ever runs a `wsl` binary.
     let inst = instance();
     for argv in [
-        &["env", "list"][..],
-        &["project", "list", "--env", "ubuntu"],
+        &["project", "list", "--env", "ubuntu"][..],
         &["worktree", "list", "--env", "ubuntu"],
         &["group", "create", "G", "--env", "ubuntu"],
         &["status", "--env", "ubuntu"],
@@ -235,6 +235,10 @@ fn own_env_only() {
             "bad_request",
             "{argv:?}"
         );
+    }
+
+    for argv in [&["env", "list"][..], &["terminal", "new", "--program", "x"]] {
+        inst.cli().args(argv.iter().copied()).run().assert_err("not_available");
     }
 
     #[cfg(unix)]

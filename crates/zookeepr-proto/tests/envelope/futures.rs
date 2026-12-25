@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{Agent, AgentList, AgentSpawned, AgentWait};
+use zookeepr_proto::app_ask::{AppAsk, EnvRow};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Hello, Refused, Welcome};
@@ -21,7 +22,15 @@ use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
 use zookeepr_proto::worktree::WorktreeRemoved;
 
 /// Enums read from the wire that need no unknown case, and why.
-const EXEMPT: [(&str, &str); 7] = [
+const EXEMPT: [(&str, &str); 9] = [
+    (
+        "Checked",
+        "`zookeepr update check` of the app's own installation prints it",
+    ),
+    (
+        "CheckFailure",
+        "`zookeepr update check` of the app's own installation prints it",
+    ),
     ("Handshake", "which message this is: the protocol itself"),
     ("Reply", "which message this is: the protocol itself"),
     ("OpOutcome", "ok or err: the reply shape, the protocol itself"),
@@ -227,6 +236,15 @@ fn table() -> Vec<Message> {
         message::<SessionUpdateParams>(
             json!({"op":"start","harnesses":[{"harness":"x","round":1}]}),
             &[("SessionUpdateOp", "/op")],
+        ),
+        message::<AppAsk>(json!({"op":{"do":"env_list"}}), &[("AppOp", "/op/do")]),
+        event(
+            json!({"ev":"app.asked","seq":1,"ask":1,"op":{"do":"env_list"}}),
+            &[("AppOp", "/op/do")],
+        ),
+        message::<EnvRow>(
+            json!({"id":"native","name":"Linux","kind":"native","state":"connected","shown":true}),
+            &[("EnvRowKind", "/kind"), ("EnvRowState", "/state")],
         ),
         message::<Settings>(
             json!({"agents":{"codex_no_daemon":"auto","update_before_resume":"ask"}}),

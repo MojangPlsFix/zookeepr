@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{Cell, Page, Row, Section, Step};
+use super::{Cell, Look, Page, Row, Section, Step};
 use crate::vm::filter;
 
 /// The search field's element id.
@@ -119,11 +119,19 @@ impl Shown {
         true
     }
 
-    /// Adds the rows the query finds, as the project filter does, by title, explanation, category and shortcut.
+    /// Adds the rows the query finds, as the project filter does, by title, explanation, category, shortcut and what an
+    /// action's button says.
     fn find(&mut self) {
         let query = self.query.trim();
         let hit = |text: &str| filter::find(text, query).is_some();
-        let named = |row: &Row| hit(&row.title) || [&row.about, &row.keys].into_iter().flatten().any(|text| hit(text));
+        let named = |row: &Row| {
+            let buttons = row.cells.iter().filter(|cell| cell.look == Look::Action);
+            let mut texts = [&row.about, &row.keys]
+                .into_iter()
+                .flatten()
+                .chain(buttons.map(|cell| &cell.label));
+            hit(&row.title) || texts.any(|text| hit(text))
+        };
         for section in &self.page.sections {
             let whole = hit(section.title);
             let found = section.rows.iter().filter(|row| {
@@ -166,6 +174,12 @@ impl Shown {
         lines.position(|row| row.is_some_and(&wanted))
     }
 
+    /// How many lines the list has, `No matches` being one; the footer follows them.
+    pub fn lines_in_view(&self) -> usize {
+        let lines = self.sections().iter().map(|(_, rows)| rows.len() + 1).sum::<usize>();
+        lines.max(1)
+    }
+
     /// The rows' focus stops, line by line.
     fn lines(&self) -> Vec<Vec<&Cell>> {
         let lines = self.rows().map(|row| row.stops().collect());
@@ -174,7 +188,8 @@ impl Shown {
 
     /// The controls that can be used now, in Tab order.
     pub fn controls(&self) -> impl Iterator<Item = &str> {
-        let cells = self.lines().into_iter().flatten().chain([&self.page.close]);
+        let rows = self.lines().into_iter().flatten();
+        let cells = rows.chain(&self.page.footer).chain([&self.page.close]);
         cells.map(|cell| cell.id.as_str())
     }
 

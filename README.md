@@ -64,7 +64,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50).
 
-**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
+**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr env` adds, connects and removes your Linux servers; passwords and fingerprints stay with you. `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
 
 </td></tr>
 </table>
@@ -164,7 +164,7 @@ The first start writes a commented `config.toml` and opens a window with nothing
 
 ### Updates
 
-zookeepr asks GitHub for a newer version when it starts and once a day, and shows it once as a notification and then on the rail, with what is new and **Update now**. That downloads the release, checks it against its `SHA256SUMS`, installs it and restarts the app; your terminals keep running. Nothing is installed without the click. Turn the check off on the settings page, or with `check_updates = false` under `[app]`. Running the install command again updates too. What is sent and what the checksum does and does not prove: [Security](docs/security.md#network).
+zookeepr asks GitHub for a newer version when it starts and every hour, and shows it on the rail, in the tray menu and on the settings page, never as a notification, with what is new and **Update now**. That downloads the release, checks it against its `SHA256SUMS`, installs it and restarts the app; your terminals keep running. Nothing is installed without the click. **Check now** on the settings page, or **Check for updates** in the palette, asks at once. Turn the check off on the settings page, or with `check_updates = false` under `[app]`. Running the install command again updates too. What is sent and what the checksum does and does not prove: [Security](docs/security.md#network).
 
 ## Environments
 

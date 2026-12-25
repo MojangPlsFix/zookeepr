@@ -436,7 +436,6 @@ fn usage_errors_are_rejected_by_the_grammar() {
         &["project", "rename", "p_1"],
         &["project", "list", "--env", "native"],
         &["status", "--env", "wsl:Ubuntu"],
-        &["env", "list"],
         &["usage", "report-claude"],
         &["core"],
         &["core", "frobnicate"],
@@ -489,7 +488,7 @@ fn help_lists_every_public_noun_and_nothing_internal() {
     // AC-CLI-15 (text half).
     let help = Cli::command().render_long_help().to_string();
     for noun in [
-        "status", "project", "worktree", "group", "terminal", "agent", "notify", "skill", "core",
+        "status", "project", "worktree", "group", "terminal", "agent", "env", "notify", "skill", "core",
     ] {
         assert!(
             help.lines().any(|line| line.trim_start().starts_with(noun)),
@@ -498,7 +497,7 @@ fn help_lists_every_public_noun_and_nothing_internal() {
     }
     for line in help.lines() {
         let word = line.trim_start();
-        assert!(!word.starts_with("env ") && !word.starts_with("usage "), "{line}");
+        assert!(!word.starts_with("usage "), "{line}");
     }
     assert!(!help.contains("report-claude"));
 }

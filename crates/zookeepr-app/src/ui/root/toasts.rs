@@ -45,12 +45,6 @@ impl Toasts {
             .ok()
     }
 
-    /// The notification of a newer zookeepr.
-    pub(super) fn raise_update(&mut self, title: String, body: &str, now_ms: u64) {
-        let toast = self.notifier.on_update(title, body, now_ms);
-        (self.show)(&toast);
-    }
-
     /// Installs the started OS notifications.
     pub fn install_platform(cx: &mut App, platform: notify_sys::Handle) {
         Toasts::install(cx, platform.route(), Box::new(move |toast| platform.show(toast)));
@@ -141,13 +135,9 @@ impl RootView {
         sessions
     }
 
-    /// What a click on toast `id` shows, in the lists as they are now: its tab, or the update card.
+    /// What a click on toast `id` shows, in the lists as they are now: its tab.
     pub fn toast_errand(&self, id: u64, cx: &App) -> Option<Errand> {
-        let notifier = &cx.try_global::<Toasts>()?.notifier;
-        if notifier.is_update(id) {
-            return Some(Errand::Update);
-        }
-        let (env, terminal) = notifier.clicked(id)?;
+        let (env, terminal) = cx.try_global::<Toasts>()?.notifier.clicked(id)?;
         click_target(env, terminal, &self.sessions_now(cx)).map(Errand::Tab)
     }
 

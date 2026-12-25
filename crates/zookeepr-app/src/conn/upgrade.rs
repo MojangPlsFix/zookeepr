@@ -304,6 +304,30 @@ mod tests {
         assert!(!c.admits());
     }
 
+    /// AC-CONFIG-19: the builds the settings page tells are those of the link: the core's own word, also from one that
+    /// refuses the app, and none once the link is gone.
+    #[test]
+    fn the_builds_at_both_ends_are_known_while_the_link_is_up() {
+        let refused = Item::Msg(DaemonMsg::Refused(Refused {
+            code: RefusedCode::ProtoMismatch,
+            have: PROTO - 1,
+            build: OLD.into(),
+            live_terminals: 0,
+            features: Vec::new(),
+        }));
+        for (answer, core) in [(welcome(CURRENT, 0), CURRENT), (refused, OLD)] {
+            let (mut c, _, _) = conn();
+            let (tx, _rx) = mpsc::channel();
+            let link = c.adopt(Wire::new(tx), 0);
+            assert_eq!((c.link_build(), c.core_build()), (None, None));
+            c.on_item(link, Item::Build(CURRENT.into()), 0);
+            c.on_item(link, answer, 1);
+            assert_eq!((c.link_build(), c.core_build()), (Some(CURRENT), Some(core)));
+            c.on_item(link, Item::Ended("eof".into()), 2);
+            assert_eq!((c.link_build(), c.core_build()), (None, None));
+        }
+    }
+
     /// AC-SSH-25: a server's core of a newer version is used as it is, also idle, and one of a newer protocol ends the link
     /// for good: nothing restarts either, not even on a click. An older one is restarted as everywhere.
     #[test]

@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, GetLastError, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_SZ,
-    RegCloseKey, RegEnumKeyExW, RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, REG_NOTIFY_CHANGE_LAST_SET,
+    REG_NOTIFY_CHANGE_NAME, REG_SZ, RegCloseKey, RegEnumKeyExW, RegNotifyChangeKeyValue, RegOpenKeyExW,
+    RegQueryValueExW,
 };
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS,
@@ -159,6 +160,12 @@ impl Drop for RegKey {
         // SAFETY: the handle came from a successful `RegOpenKeyExW` and is closed exactly once.
         unsafe { RegCloseKey(self.0) };
     }
+}
+
+/// The build number of this Windows (`26100`).
+pub fn windows_build() -> Option<String> {
+    let key = RegKey::open(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").ok()?;
+    key.string("CurrentBuildNumber")
 }
 
 /// Runs `wsl.exe <args>` with `WSL_UTF8=1`, no window and a 5 s timeout. Returns (success, stdout).
@@ -326,5 +333,15 @@ impl WslHost for SystemHost {
     fn list_running(&self) -> Result<Vec<u8>, String> {
         // `--running` with nothing running may exit non-zero with a message; the caller only matches names.
         run_wsl(&["-l", "--running", "-q"]).map(|(_, out)| out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// AC-CONFIG-19: this computer's own registry has the number the footer names Windows by.
+    #[test]
+    fn the_registry_has_the_build_of_windows() {
+        let build = super::windows_build().and_then(|build| build.parse::<u32>().ok());
+        assert!(build.is_some_and(|build| build > 10_000), "{build:?}");
     }
 }

@@ -71,6 +71,7 @@ use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::ui_state::UiState;
 
 mod agents;
+mod app_asks;
 mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
@@ -433,6 +434,8 @@ pub struct RootView {
     errors: errors::Errors,
     /// The dialog that adds or changes a server, and what it began.
     servers: servers::Servers,
+    /// What terminals asked of the app and wait for.
+    app_asks: app_asks::AppAsks,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
     /// The category the settings page last showed.

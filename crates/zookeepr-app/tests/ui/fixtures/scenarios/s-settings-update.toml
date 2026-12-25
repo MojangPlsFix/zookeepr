@@ -1,0 +1,11 @@
+# docs/ui/FIXTURES.md `s-settings-update`: the settings page of a version 0.1.0-alpha.3 whose release check finds
+# 0.1.0-alpha.4. The test answers the check (tests/ui/settings/version.rs).
+id = "s-settings-update"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+click = "rail.config"
