@@ -57,9 +57,9 @@ fn runs(app: &mut App, count: usize) {
 /// command as it is written; a program that is not there says so and leaves the tabs as they were; the file applies to
 /// an open menu.
 #[test]
-fn ac_tabs_29_own_programs_start_from_the_menu_the_palette_and_a_shortcut() {
+fn ac_tabs_29_an_own_program_starts_from_the_menu() {
     case(
-        "ac_tabs_29_own_programs_start_from_the_menu_the_palette_and_a_shortcut",
+        "ac_tabs_29_an_own_program_starts_from_the_menu",
         Some("AC-TABS-29"),
         "s-own-programs",
         "interact",
@@ -78,10 +78,22 @@ fn ac_tabs_29_own_programs_start_from_the_menu_the_palette_and_a_shortcut() {
             assert_eq!(shown, rows);
             app.driver.keys("down enter");
             runs(&mut app, 1);
+        },
+    );
+}
 
+#[test]
+fn ac_tabs_29_the_shortcut_starts_an_own_program_and_a_missing_one_says_so() {
+    case(
+        "ac_tabs_29_the_shortcut_starts_an_own_program_and_a_missing_one_says_so",
+        Some("AC-TABS-29"),
+        "s-own-programs",
+        "interact",
+        || {
+            let (mut app, _file, _home) = with_own_programs();
             app.driver.keys("ctrl-shift-6");
             assert_eq!(list(&mut app), None, "the shortcut asks nothing");
-            runs(&mut app, 2);
+            runs(&mut app, 1);
 
             // The one started last is chosen; the one that is not installed gives its tab up again.
             app.driver.keys("ctrl-shift-t");
