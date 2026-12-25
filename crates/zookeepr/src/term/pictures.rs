@@ -30,7 +30,7 @@ pub use handover::starts_inside;
 use store::Store;
 
 /// The longest command that is read: a picture in one piece, its keys around it.
-const COMMAND_MAX: usize = PICTURE_MAX_BYTES / 3 * 4 + (4 << 10);
+const COMMAND_MAX: usize = 48 << 20;
 /// The most pictures one screen of a terminal knows.
 const IMAGES_MAX: usize = 1024;
 /// The most places pictures show in on one screen and its scrollback.
