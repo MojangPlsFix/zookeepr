@@ -223,7 +223,7 @@ impl Terminal {
                 self.raw_terminal(),
                 bytes.as_ptr(),
                 bytes.len(),
-                GhosttyTerminalBoundary_GHOSTTY_TERMINAL_BOUNDARY_APC_START,
+                GhosttyTerminalBoundary_GHOSTTY_TERMINAL_BOUNDARY_APC_START as _,
                 &mut stop,
             )
         };

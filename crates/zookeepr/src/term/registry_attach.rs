@@ -7,6 +7,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::msg::{AttachResult, TerminalAttach};
+use zookeepr_proto::picture::{PicturePart, TerminalPicture};
 
 use super::super::attach::{Key, Outlet};
 use super::super::owner;
@@ -38,12 +39,9 @@ impl Terminals {
             key
         };
         if reply(AttachResult { stream: key.stream }) {
-            let size = Size {
-                cols: params.cols,
-                rows: params.rows,
-            };
+            let size = Size::new(params.cols, params.rows).with_cell(cell);
             let owner = owner::is_owner(role, params.owner);
-            for conn in entry.session.attach(key, outlet, owner, size, cell) {
+            for conn in entry.session.attach(key, outlet, owner, size) {
                 self.host.taken_from(conn, &params.id);
             }
         }
@@ -79,6 +77,20 @@ impl Terminals {
             }
             _ => {}
         }
+    }
+
+    /// The cells of connection `conn`'s app are `cell` pixels now: programs in the terminals it owns the size of hear of it.
+    pub fn recell(&self, conn: u64, cell: (u32, u32)) {
+        let of = |(key, entry): (&Key, &Arc<Entry>)| (key.conn == conn).then(|| (*key, Arc::clone(entry)));
+        let shown: Vec<(Key, Arc<Entry>)> = self.lock().streams.iter().filter_map(of).collect();
+        for (key, entry) in shown {
+            entry.session.recell(key, cell);
+        }
+    }
+
+    /// `terminal.picture`: the next bytes of a picture terminal `id` shows.
+    pub fn picture(&self, params: &TerminalPicture) -> Result<PicturePart, ErrorBody> {
+        self.find(&params.id)?.session.picture(params.key, params.from)
     }
 
     /// Connection `conn` is gone: its streams end, and the files it did not finish sending go.

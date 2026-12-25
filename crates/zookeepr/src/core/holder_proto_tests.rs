@@ -88,6 +88,7 @@ fn spawn_carries_any_bytes_as_hex() {
         env: vec![(b"K".to_vec(), vec![0x80, 0xfe])],
         cols: 80,
         rows: 24,
+        cell: (9, 18),
     };
     let bytes = json(SPAWN, 3, &spawn);
     let text = String::from_utf8(bytes[HEADER..].to_vec()).unwrap();
@@ -157,6 +158,7 @@ fn welcome_round_trips_and_new_fields_default() {
             pid: 7,
             cols: 80,
             rows: 24,
+            cell: (9, 18),
             exit: Some(ExitMsg {
                 code: Some(3),
                 signal: None,

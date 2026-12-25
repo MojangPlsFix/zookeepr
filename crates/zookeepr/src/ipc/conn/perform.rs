@@ -136,7 +136,11 @@ pub(super) fn perform(
         // client first, so a subscriber takes what those events carry from them, never from this reply. Queuing under
         // that lock would send `welcome` before its role is recorded.
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
-        Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.take_prefs(id, push))),
+        Action::Prefs { id: request, push } => {
+            let taken = shared.take_prefs(id, push);
+            shared.terminals.recell(id, shared.cell(id));
+            reply(queue, prefs_reply(request, taken))
+        }
         Action::View { id: request, view } => {
             // The view first: a completion arriving between the two judges the terminal watched, not unseen.
             let before = shared.hub.set_view(id, view.clone());
@@ -309,6 +313,7 @@ fn terminal(
             })
         }
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
+        TermOp::Picture(params) => reply(queue, result(request, terminals.picture(&params))),
         TermOp::AgentList(params, caller) => shared.hub.reply_list(id, List::Agents, || {
             result(request, agent_verbs::list(shared, &params, &caller))
         }),

@@ -54,6 +54,24 @@ fn osc7501_report_split_across_writes_fires_once() {
     assert_eq!(rec.take(), vec![blocked_terraform()]);
 }
 
+/// AC-PTY-37 (the terminal's half): a cell's size is told once it is known, on the question and on a change.
+#[test]
+fn size_queries_have_the_cells_in_pixels() {
+    let (mut t, rec) = recorded();
+    let ask = b"\x1b[14t\x1b[16t\x1b[18t";
+    t.write(ask);
+    assert_eq!(rec.take(), vec![]);
+    t.resize(100, 30, 9, 18).expect("a size");
+    t.write(ask);
+    let pty = |text: &str| Event::Pty(text.as_bytes().to_vec());
+    let sizes = vec![pty("\x1b[4;540;900t"), pty("\x1b[6;18;9t"), pty("\x1b[8;30;100t")];
+    assert_eq!(rec.take(), sizes);
+    t.write(b"\x1b[?2048h");
+    rec.take();
+    t.resize(100, 30, 18, 36).expect("a size");
+    assert_eq!(rec.take(), vec![pty("\x1b[48;30;100;1080;1800t")]);
+}
+
 #[test]
 fn osc7501_probe_unanswered_without_program_status_hook() {
     let rec = Recorder::default();

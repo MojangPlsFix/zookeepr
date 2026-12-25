@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 use crate::base64;
 use crate::ids::TerminalId;
 
-/// `terminal.picture` [`TerminalPicture`] → [`PicturePart`]: the next bytes of a picture a terminal shows. `not_found` once
+/// `terminal.picture` [`TerminalPicture`] → [`PicturePart`]: the next bytes of a picture a terminal shows. `not_available` once
 /// the core dropped it. Also the `welcome.features` entry of a daemon that has pictures.
 pub const TERMINAL_PICTURE: &str = "terminal.picture";
 
-/// The most bytes of one picture as the program sent it, without the base64 around it.
-pub const PICTURE_MAX_BYTES: usize = 16 << 20;
+/// The most bytes of one picture as the program sent it, without the base64 around it: a 4K screen of plain pixels.
+pub const PICTURE_MAX_BYTES: usize = 32 << 20;
 /// The most pixels along one side of a picture (kitty's own limit).
 pub const PICTURE_MAX_SIDE: u32 = 10_000;
 /// The most pixels of a picture.
@@ -241,6 +241,11 @@ pub fn delete(id: u32) -> Vec<u8> {
     format!("\x1b_Ga=d,q=2,d=I,i={id}\x1b\\").into_bytes()
 }
 
+/// The command that deletes placement `placement` of image `id`, which stays stored.
+pub fn delete_placement(id: u32, placement: u32) -> Vec<u8> {
+    format!("\x1b_Ga=d,q=2,d=i,i={id},p={placement}\x1b\\").into_bytes()
+}
+
 /// The longest command of a stamp, between its `G` and its end.
 pub const STAMP_COMMAND_MAX: usize = 16 << 10;
 
@@ -379,7 +384,14 @@ mod tests {
             b"\x1b_Ga=p,q=2,i=9,p=0,c=4,r=2,U=1\x1b\\"
         );
         assert_eq!(delete(9), b"\x1b_Ga=d,q=2,d=I,i=9\x1b\\");
-        for command in [at(-3, Some((7, 14)), true), place(9, 0, 4, 2, Place::Text), delete(9)] {
+        assert_eq!(delete_placement(9, 3), b"\x1b_Ga=d,q=2,d=i,i=9,p=3\x1b\\");
+        let commands = [
+            at(-3, Some((7, 14)), true),
+            place(9, 0, 4, 2, Place::Text),
+            delete(9),
+            delete_placement(9, 3),
+        ];
+        for command in commands {
             assert!(is_stamp(&command[3..command.len() - 2]));
         }
     }

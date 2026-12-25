@@ -334,6 +334,21 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         }
     );
     assert_eq!(
+        h.request(
+            6,
+            "terminal.picture",
+            json!({"id":"t_9f2c1a00","key":"000102030405060708090a0b0c0d0e0f","from":7})
+        ),
+        Action::Terminal {
+            id: 6,
+            op: TermOp::Picture(zookeepr_proto::picture::TerminalPicture {
+                id: id.clone(),
+                key: zookeepr_proto::picture::PictureKey(std::array::from_fn(|n| n as u8)),
+                from: 7,
+            }),
+        }
+    );
+    assert_eq!(
         h.request(3, "terminal.read", json!({"id":"t_9f2c1a00","lines":5})),
         Action::Terminal {
             id: 3,

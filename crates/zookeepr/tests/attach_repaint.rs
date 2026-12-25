@@ -15,13 +15,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use attach_client::{Client, Home, Viewer, daemon, eventually, printf, screen, visible};
-use serde_json::json;
+use serde_json::{Value, json};
 use zookeepr::pty::{Exit, Size, Spawn};
 use zookeepr::term::attach::{Key, Outlet};
 use zookeepr::term::{Session, Sink, VtEvent};
+use zookeepr_proto::base64;
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::frame::{CREDIT_WINDOW, CloseReason, Decoder, Kind, Origin};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::msg::{InputRejected, Scrollback};
+use zookeepr_proto::msg::{InputRejected, Reply, Scrollback};
+use zookeepr_proto::picture::{PictureFormat, PictureKey, PicturePart};
+use zookeepr_vt::render::RenderState;
 use zookeepr_vt::{CONTINUATION_MAX_BYTES, Hooks};
 
 #[test]
@@ -317,6 +321,128 @@ fn live_chunks_le_64k() {
     }
 }
 
+/// The display of an app whose cells are `cell` pixels.
+fn display(cell: [u16; 2]) -> Value {
+    json!({"fg":"#ffffff","bg":"#000000","cursor":"#ffffff","cell":cell,"grid":[80,24]})
+}
+
+/// The pictures a viewer shows: their keys and cells.
+fn pictures(c: &mut Client, s: u32) -> Vec<(PictureKey, [i32; 4])> {
+    let mirror = c.viewer_mut(s).mirror.as_mut().expect("painted");
+    let mut render = RenderState::new().expect("a render state");
+    let frame = render.render(mirror, Instant::now()).expect("a frame");
+    frame
+        .pictures
+        .iter()
+        .map(|picture| (picture.key, picture.cells))
+        .collect()
+}
+
+#[test]
+fn a_picture_of_5_mb_passes_a_viewer_by() {
+    // AC-PROTO-49: 7.5 MB of commands are a stamp to a viewer; its app asks for the picture part by part.
+    let home = Home::new();
+    let server = home.serve();
+    let mut app = Client::connect(&home, "app");
+    app.ok("display.set", display([10, 20]));
+    let id = app.shell(&home, &server, "");
+    let s = app.attach(&id, 80, 24, true);
+    app.until_painted(s);
+    let pixels: Vec<u8> = (0..1250u32 * 1100 * 4).map(|n| (n * 7 / 5) as u8).collect();
+    let mut command = b"\x1b[3;5H".to_vec();
+    for (n, part) in pixels.chunks(3072).enumerate() {
+        let keys = if n == 0 {
+            "a=T,s=1250,v=1100,c=40,r=10,i=1,q=2,"
+        } else {
+            ""
+        };
+        command.extend(format!("\x1b_G{keys}m=1;{}\x1b\\", base64::encode(part)).as_bytes());
+    }
+    command.extend(b"\x1b_Gm=0;\x1b\\after");
+    std::fs::write(home.work().join("picture"), &command).expect("the picture");
+    app.input(s, b"cat picture\n");
+    eventually("the picture", || daemon(&server, &id).text.contains("after"));
+    app.until("the picture", |c| screen(c.viewer(s).mirror()).text.contains("after"));
+    assert_eq!(app.viewer(s).paints.len(), 1, "no repaint took its place");
+    let shown = pictures(&mut app, s);
+    let [(key, [4, 2, 40, 10])] = shown[..] else {
+        panic!("{shown:?}")
+    };
+
+    let mut got = Vec::new();
+    loop {
+        let part = app.ok("terminal.picture", json!({"id":id,"key":key,"from":got.len()}));
+        let part: PicturePart = serde_json::from_value(part).expect("a part");
+        assert_eq!(
+            (part.format, part.width, part.height),
+            (PictureFormat::Rgba, 1250, 1100)
+        );
+        got.extend(base64::decode(&part.data).expect("base64"));
+        if got.len() == part.size as usize {
+            break;
+        }
+    }
+    assert!(got == pixels, "not the picture that was sent");
+    let missing = app.call("terminal.picture", json!({"id":id,"key":"0".repeat(32),"from":0}));
+    assert!(
+        matches!(&missing, Reply::Err(err) if err.code == ErrorCode::NotAvailable),
+        "{missing:?}"
+    );
+
+    // Another viewer, and one of the alternate screen that then goes.
+    let late = app.attach(&id, 80, 24, false);
+    app.until_painted(late);
+    assert_eq!(pictures(&mut app, late), shown);
+    app.input(s, printf(b"\x1b[?1049hfull").as_bytes());
+    app.until("the alternate screen", |c| {
+        screen(c.viewer(s).mirror()).text.contains("full")
+    });
+    assert_eq!(pictures(&mut app, s), []);
+    let other = app.attach(&id, 80, 24, false);
+    app.until_painted(other);
+    assert_eq!(pictures(&mut app, other), []);
+    app.input(s, printf(b"\x1b[?1049lback").as_bytes());
+    for viewer in [s, other] {
+        app.until("the main screen", |c| {
+            screen(c.viewer(viewer).mirror()).text.contains("back")
+        });
+        assert_eq!(pictures(&mut app, viewer), shown);
+    }
+}
+
+#[test]
+fn programs_know_how_large_a_cell_is() {
+    // AC-PTY-37: from the kernel and from the terminal, also after the app's cells change.
+    let home = Home::new();
+    let server = home.serve();
+    let mut app = Client::connect(&home, "app");
+    app.ok("display.set", display([9, 18]));
+    let id = app.shell(&home, &server, "echo $$ >pid; ");
+    let s = app.attach(&id, 80, 24, true);
+    app.until_painted(s);
+    let pid = attach_client::read(&home.work().join("pid"));
+    let tty = std::fs::File::open(format!("/proc/{}/fd/0", pid.trim())).expect("its terminal");
+    let sizes = || {
+        let size = rustix::termios::tcgetwinsize(&tty).expect("its size");
+        (size.ws_col, size.ws_row, size.ws_xpixel, size.ws_ypixel)
+    };
+    eventually("the size", || sizes() == (80, 24, 720, 432));
+    app.ok("display.set", display([18, 36]));
+    assert_eq!(sizes(), (80, 24, 1440, 864));
+    app.resize(s, 1, 100, 30);
+    eventually("the new size", || sizes() == (100, 30, 1800, 1080));
+    let ask = "stty raw; printf '\\033[14t\\033[16t\\033[18t'; head -c 35 >answers; stty cooked -echo\n";
+    app.input(s, ask.as_bytes());
+    let answers = home.work().join("answers");
+    eventually("the answers", || {
+        std::fs::metadata(&answers).is_ok_and(|file| file.len() == 35)
+    });
+    assert_eq!(
+        attach_client::read(&answers),
+        "\x1b[4;1080;1800t\x1b[6;36;18t\x1b[8;30;100t"
+    );
+}
+
 /// Collects the frames of one test stream; the writer's notices run when the test calls [`Frames::written`].
 #[derive(Default)]
 struct Frames {
@@ -425,7 +551,7 @@ fn close_reasons() {
         .collect(),
         cwd: home.work(),
         env: std::env::vars_os().collect(),
-        size: Size { cols: 80, rows: 24 },
+        size: Size::new(80, 24),
     };
     let hooks = Hooks::new().on_unknown_osc(|_: zookeepr_vt::UnknownOsc<'_>| panic!("injected reader fault"));
     let sink = Arc::new(Quiet::default());
@@ -439,7 +565,7 @@ fn close_reasons() {
     .expect("spawn");
     let frames = Arc::new(Frames::default());
     let key = Key { conn: 1, stream: 1 };
-    session.attach(key, frames.clone(), true, Size { cols: 80, rows: 24 }, (0, 0));
+    session.attach(key, frames.clone(), true, Size::new(80, 24));
     frames.written();
     session.send(b"\n".to_vec()).expect("input");
     let mut viewer = Viewer::new(1);

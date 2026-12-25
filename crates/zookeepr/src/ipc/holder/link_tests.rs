@@ -170,7 +170,7 @@ fn unclaimed(link: &Arc<Link>, id: u32, name: &str, ended: bool) -> Held {
         id,
         name: name.to_owned(),
         pid: 100 + id,
-        size: Size { cols: 80, rows: 24 },
+        size: Size::new(80, 24),
         end,
         tail: Vec::new(),
         raw_offset: 0,
@@ -371,7 +371,7 @@ fn spawn_answered(
         argv: vec!["sh".into()],
         cwd: pair.dir.clone(),
         env: Vec::new(),
-        size: Size { cols: 80, rows: 24 },
+        size: Size::new(80, 24),
     };
     let started = with_failing_start(fail, || {
         Remote::spawn(holders, "t_new", &spec, |_| {}, exited, Vec::new())
@@ -474,6 +474,7 @@ fn listed(name: &str, exit: Option<i32>) -> proto::Held {
         pid: 101,
         cols: 80,
         rows: 24,
+        cell: (0, 0),
         exit: exit.map(|code| ExitMsg {
             code: Some(code),
             signal: None,
@@ -650,7 +651,7 @@ fn a_panic_of_a_held_terminals_delivery_ends_it_as_lost() {
         written: Mutex::default(),
     });
     let key = Key { conn: 1, stream: 1 };
-    session.attach(key, client.clone(), true, Size { cols: 80, rows: 24 }, (0, 0));
+    session.attach(key, client.clone(), true, Size::new(80, 24));
     for written in std::mem::take(&mut *lock(&client.written)) {
         written();
     }

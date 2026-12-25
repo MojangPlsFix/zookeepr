@@ -339,8 +339,8 @@ fn winsize(size: Size) -> Winsize {
     Winsize {
         ws_row: size.rows,
         ws_col: size.cols,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
+        ws_xpixel: size.cols.saturating_mul(size.cell.0),
+        ws_ypixel: size.rows.saturating_mul(size.cell.1),
     }
 }
 

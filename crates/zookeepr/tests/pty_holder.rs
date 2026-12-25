@@ -195,6 +195,39 @@ fn a_killed_core_leaves_the_programs_running_and_their_output_kept() {
     assert!(log.contains("previous=Crash") && log.contains("class=Crash"), "{log}");
 }
 
+/// AC-CORE-61: a picture and its number are there for the next core, one that takes over and one after a crash: a program
+/// that places it again is told `OK`. Its own pixels are in the output the holder keeps.
+#[cfg(unix)]
+#[test]
+fn the_next_core_knows_the_pictures() {
+    let (inst, cwd) = instance();
+    let script = r"stty raw -echo
+printf '\033_Ga=T,f=24,s=1,v=1,i=7,q=2;AAAA\033\\shown\r\n'
+for n in 1 2; do
+    head -c 1 >/dev/null
+    printf '\033_Ga=p,i=7\033\\'
+    answer=$(head -c 11 | tr -cd 'A-Z')
+    printf 'told %s %s\r\n' $n $answer
+done
+exec sleep 1000";
+    let t = new_terminal(&inst, &cwd, &["sh", "-c", script]);
+    let wait = |line: &str| {
+        wait_for(line, PATIENCE, || {
+            text(&inst, &t).lines().any(|l| l.trim() == line).then_some(())
+        });
+    };
+    wait("shown");
+    ok(&inst, &["core", "restart"]);
+    ok(&inst, &["terminal", "send", &t, "x", "--no-enter"]);
+    wait("told 1 GOK");
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+    ok(&inst, &["terminal", "send", &t, "x", "--no-enter"]);
+    wait("told 2 GOK");
+}
+
 #[test]
 fn a_restart_keeps_the_launch_file_an_adopted_shell_still_needs() {
     // A resumed shell whose rc file has not run `zookeepr __resume` yet survives the restart with its program: its
