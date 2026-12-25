@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zookeepr · Agents run wild. You hold the keys.</title>
-<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp, Pi and OpenCode in terminals grouped by project and Git worktree. See reported agent status and resume eligible sessions after a reboot. Windows with WSL and Linux.">
+<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp, Pi and OpenCode in terminals on Windows, in WSL and on Linux servers over SSH, grouped by project and Git worktree. See which agent needs you, and resume saved sessions after a reboot.">
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="zookeepr">
-<meta property="og:description" content="Agents run wild. You hold the keys. A terminal multiplexer for coding agents. Windows with WSL, and Linux.">
+<meta property="og:description" content="Agents run wild. You hold the keys. A terminal multiplexer for coding agents on Windows, in WSL, on Linux and on your servers over SSH.">
 <meta property="og:image" content="https://mojangplsfix.github.io/zookeepr/assets/app.webp">
 <link rel="icon" href="assets/zookeepr-mark.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
@@ -34,29 +34,29 @@
   <div class="wrap">
     <div class="hero-grid">
       <div>
-        <p class="eyebrow"><span class="dot" aria-hidden="true"></span>v0.1 alpha · Windows + WSL · Linux</p>
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span>v0.1 alpha · Windows + WSL · Linux · servers over SSH</p>
         <h1 id="title">See which agent needs you.</h1>
         <p class="tagline">Agents run wild. You hold the keys.</p>
-        <p class="lede">Run <strong>Claude Code, Codex, omp, Pi and OpenCode</strong> in real terminals, grouped by project and Git worktree. See the status agents report and pick up eligible sessions after a reboot.</p>
+        <p class="lede">Run <strong>Claude Code, Codex, omp, Pi and OpenCode</strong> in real terminals on Windows, in WSL and on your Linux servers, grouped by project and Git worktree. They keep running when you close the window, and saved sessions resume after a reboot.</p>
       </div>
       <ul class="hero-side" aria-label="Works with">
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-claude"/></svg>Claude Code<kbd>Ctrl+Shift+2</kbd></li>
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-codex"/></svg>Codex<kbd>Ctrl+Shift+3</kbd></li>
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-omp"/></svg>omp<kbd>Ctrl+Shift+4</kbd></li>
         <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-pi"/></svg>Pi<kbd>Ctrl+Shift+5</kbd></li>
-        <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-opencode"/></svg>OpenCode</li>
+        <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-opencode"/></svg>OpenCode<span class="via">the + menu</span></li>
       </ul>
     </div>
     <div class="install" id="install">
       <div class="install-tabs" role="tablist" aria-label="Install">
-        <button role="tab" aria-selected="true" data-os="win"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-env-windows"/></svg>Windows</button>
-        <button role="tab" aria-selected="false" data-os="linux"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-env-ubuntu"/></svg>Linux</button>
+        <button type="button" role="tab" id="tab-win" aria-controls="cmd-win" aria-selected="true" data-os="win"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-env-windows"/></svg>Windows</button>
+        <button type="button" role="tab" id="tab-linux" aria-controls="cmd-linux" aria-selected="false" data-os="linux"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-env-ubuntu"/></svg>Linux</button>
       </div>
-      <div class="cmd" data-os="win">
+      <div class="cmd" id="cmd-win" role="tabpanel" aria-labelledby="tab-win" data-os="win">
         <pre><span class="os">Windows 10 22H2 / 11 x64, PowerShell</span><span class="p">PS&gt; </span>irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex</pre>
         <button class="copy" type="button" aria-label="Copy the Windows install command"><svg class="i cp" aria-hidden="true"><use href="assets/icons.svg#i-shell"/></svg><svg class="i ok" aria-hidden="true"><use href="assets/icons.svg#i-check"/></svg><span>Copy</span></button>
       </div>
-      <div class="cmd" data-os="linux">
+      <div class="cmd" id="cmd-linux" role="tabpanel" aria-labelledby="tab-linux" data-os="linux">
         <pre><span class="os">Linux x86_64, glibc 2.35+</span><span class="p">$ </span>curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash</pre>
         <button class="copy" type="button" aria-label="Copy the Linux install command"><svg class="i cp" aria-hidden="true"><use href="assets/icons.svg#i-shell"/></svg><svg class="i ok" aria-hidden="true"><use href="assets/icons.svg#i-check"/></svg><span>Copy</span></button>
       </div>
@@ -72,21 +72,22 @@
           <div class="app" data-s="1" aria-hidden="true">
             <div class="rail">
               <div class="rb"><svg class="i"><use href="assets/icons.svg#i-env-windows"/></svg></div>
-              <div class="rb on"><svg class="i"><use href="assets/icons.svg#i-env-ubuntu"/></svg><b class="badge" data-in="1">1</b><span class="ddot" data-in="2"></span></div>
-              <div class="rb off"><svg class="i"><use href="assets/icons.svg#i-env-arch"/></svg></div>
+              <div class="rb on"><svg class="i"><use href="assets/icons.svg#i-env-ubuntu"/></svg><b class="badge" data-in="1">1</b><span class="ddot" data-in="2 3"></span></div>
+              <div class="rb"><span class="srv">BU</span></div>
+              <div class="rb"><svg class="i"><use href="assets/icons.svg#i-add"/></svg></div>
               <div class="sp"></div>
-              <div class="rb"><svg class="i"><use href="assets/icons.svg#i-search"/></svg></div>
               <div class="meter"><svg class="i"><use href="assets/icons.svg#i-claude"/></svg><span>42%</span></div>
               <div class="meter warn"><svg class="i"><use href="assets/icons.svg#i-codex"/></svg><span>82%</span></div>
               <div class="meter crit"><svg class="i"><use href="assets/icons.svg#i-copilot"/></svg><span>93%</span></div>
+              <div class="rule"></div>
               <div class="rb"><svg class="i"><use href="assets/icons.svg#i-config"/></svg></div>
             </div>
 
             <div class="panel">
               <div class="phead">WSL · Ubuntu<span class="tool"><svg class="i"><use href="assets/icons.svg#i-panel-toggle"/></svg></span></div>
-              <div class="filter"><svg class="i"><use href="assets/icons.svg#i-filter"/></svg>Filter projects</div>
-              <div class="attn" data-in="1 2">
-                <div class="sh">Attention <span data-in="1">1</span><span data-in="2">2</span></div>
+              <div class="filter"><svg class="i"><use href="assets/icons.svg#i-search"/></svg>Search everything</div>
+              <div class="attn" data-in="1 2 3">
+                <div class="sh">Attention <span data-in="1 3">1</span><span data-in="2">2</span></div>
                 <div class="att rv" data-in="1">
                   <span class="st blocked">!</span>
                   <span class="who"><svg class="i"><use href="assets/icons.svg#i-claude"/></svg>landing-page</span><span class="t">0m</span>
@@ -97,7 +98,7 @@
                   <span class="who"><svg class="i"><use href="assets/icons.svg#i-claude"/></svg>landing-page</span><span class="t">0m</span>
                   <span class="msg">Landing page builds, 0 warnings</span>
                 </div>
-                <div class="att rv" data-in="2" style="--d:120ms">
+                <div class="att rv" data-in="2 3" style="--d:120ms">
                   <span class="st done"><svg class="i"><use href="assets/icons.svg#i-check"/></svg></span>
                   <span class="who"><svg class="i"><use href="assets/icons.svg#i-codex"/></svg>invoice-export</span><span class="t">1m</span>
                   <span class="msg">CSV export done, 31 tests pass</span>
@@ -118,8 +119,7 @@
                 <div class="row"><span class="lead"></span><span class="name">main</span></div>
                 <div class="row"><span class="lead">
                     <span class="st working" data-in="0 1"><svg class="i"><use href="assets/icons.svg#i-loading"/></svg></span>
-                    <span class="st done" data-in="2"><svg class="i"><use href="assets/icons.svg#i-check"/></svg></span>
-                    <span class="st idle" data-in="3"><svg class="i"><use href="assets/icons.svg#i-circle"/></svg></span>
+                    <span class="st done" data-in="2 3"><svg class="i"><use href="assets/icons.svg#i-check"/></svg></span>
                   </span><span class="name">invoice-export</span><span class="git">↑1</span></div>
                 <div class="row project"><span class="lead"><svg class="i"><use href="assets/icons.svg#i-chevron-right"/></svg></span><svg class="i pico" style="color:var(--muted)"><use href="assets/icons.svg#i-folder"/></svg><span class="name">dotfiles</span></div>
               </div>
@@ -133,8 +133,7 @@
                   </span><svg class="i harness"><use href="assets/icons.svg#i-claude"/></svg><span class="name">landing-page</span><span class="t">0m</span></div>
                 <div class="row"><span class="lead">
                     <span class="st working" data-in="0 1"><svg class="i"><use href="assets/icons.svg#i-loading"/></svg></span>
-                    <span class="st done" data-in="2"><svg class="i"><use href="assets/icons.svg#i-check"/></svg></span>
-                    <span class="st idle" data-in="3"><svg class="i"><use href="assets/icons.svg#i-circle"/></svg></span>
+                    <span class="st done" data-in="2 3"><svg class="i"><use href="assets/icons.svg#i-check"/></svg></span>
                   </span><svg class="i harness"><use href="assets/icons.svg#i-codex"/></svg><span class="name">invoice-export</span><span class="t">1m</span></div>
                 <div class="row"><span class="lead"><span class="st idle"><svg class="i"><use href="assets/icons.svg#i-circle"/></svg></span></span><svg class="i harness"><use href="assets/icons.svg#i-pi"/></svg><span class="name">dotfiles</span><span class="t">2h</span></div>
               </div>
@@ -160,7 +159,7 @@
 
  40   &lt;h1&gt;zookeepr&lt;/h1&gt;
 <span class="del"> 41 - &lt;p&gt;A terminal multiplexer for coding agents.&lt;/p&gt;</span>
-<span class="add"> 41 + &lt;p&gt;Run Claude Code, Codex, omp and Pi side by side.&lt;/p&gt;</span>
+<span class="add"> 41 + &lt;p&gt;Run Claude Code, Codex and OpenCode side by side.&lt;/p&gt;</span>
  42   &lt;pre class="install"&gt;</span></span><span class="l rv" data-in="1" style="--d:150ms">Do you want to make this edit to index.html?</span><span class="l rv sel" data-in="1" style="--d:150ms">› 1. Yes</span><span class="l rv" data-in="1" style="--d:150ms">  2. Yes, and don't ask again this session (shift+tab)</span><span class="l rv" data-in="1" style="--d:150ms">  3. No, and tell Claude what to do differently (esc)</span><span class="l" data-in="2"></span><span class="l rv" data-in="2"><span class="ok">●</span> Update(site/index.html)</span><span class="l rv dim" data-in="2" style="--d:400ms">  └ Updated site/index.html with 1 addition and 1 removal</span><span class="l" data-in="2 3"></span><span class="l rv dim" data-in="3" style="--d:200ms">  … 14 earlier messages</span><span class="l" data-in="3"></span><span class="l rv" data-in="2 3" style="--d:900ms"><span class="ok">●</span> The landing page builds with 0 warnings. Ready for review.</span><span class="l" data-in="2 3"></span><span class="l rv" data-in="2 3" style="--d:1100ms"><span class="dim">&gt;</span> <span class="cursor"></span></span>
               </div>
             </div>
@@ -193,31 +192,32 @@
   <div class="wrap">
     <div class="feat-head reveal">
       <div><p class="label">Features</p><h2 id="features-title">Small, and built around the agents.</h2></div>
-      <p>App screenshots are rendered from test fixtures. The paste example is an illustration.</p>
+      <p>The pictures are the app itself with invented projects. The command and paste examples are illustrations.</p>
     </div>
     <div class="features">
       <article class="f reveal">
         <span class="n">01</span>
         <div class="txt">
-          <h3>Windows and WSL, side by side</h3>
-          <p>Switch between Windows and your visible WSL distros in the left rail. Each environment has its own projects, terminals and agents.</p>
-          <p>No manual zookeepr setup inside WSL: the app deploys its Linux core on first connection and checks it on reconnect.</p>
-          <p>Linux servers join them over SSH. Their terminals keep running when the connection drops or your PC is off.</p>
+          <h3>Windows, WSL and your Linux servers in one window</h3>
+          <p>Click <strong>+</strong> on the left and type <code>user@server</code>. From then on a server works like a WSL distro: it has its own projects, terminals and agents.</p>
+          <p>What runs on a server keeps running when the connection drops or your PC is off. zookeepr connects again and shows it as it is now.</p>
+          <p>Nothing to install by hand: zookeepr puts its core, one program, into the distro or on the server. It needs no root there and opens no port.</p>
         </div>
         <figure>
-          <div class="pair">
-            <img src="assets/env-wsl.webp" width="264" height="310" alt="WSL Ubuntu selected in the rail: its attention rows and projects" loading="lazy" decoding="async">
-            <img src="assets/env-windows.webp" width="264" height="310" alt="Windows selected in the same rail: its own projects" loading="lazy" decoding="async">
-          </div>
+          <picture>
+            <source media="(max-width: 760px)" srcset="assets/app-narrow.webp" width="560" height="500">
+            <img src="assets/app.webp" width="1080" height="680" alt="The zookeepr window with a server selected on the left, below Windows and WSL Ubuntu: its projects, a Claude Code session at work, and an OpenCode agent that waits for an answer" loading="lazy" decoding="async">
+          </picture>
         </figure>
       </article>
 
       <article class="f flip reveal">
         <span class="n">02</span>
         <div class="txt">
-          <h3>Keep terminals running across core updates</h3>
-          <p>A separate process holds the terminals, so closing the window or restarting the core normally leaves programs running.</p>
-          <p>A reboot ends the running programs. With recovery enabled, zookeepr reopens shells and resumes eligible saved agent sessions. Session hooks or a program’s own resume report can help restore agents you started by hand.</p>
+          <h3>Updates and restarts keep your work</h3>
+          <p>A separate process holds the terminals. Close the window or update zookeepr, and your programs run on. New versions show in the window; <strong>Update now</strong> installs one, never on its own.</p>
+          <p>Agents can be updated while their sessions are open: each one ends when it is idle and comes back in its tab.</p>
+          <p>A reboot ends every program. Then zookeepr opens your shells again and resumes saved agent sessions. For agents you start by hand it needs a small hook in the agent’s settings, and it asks before it adds one.</p>
         </div>
         <figure>
           <img src="assets/resuming-crop.webp" width="536" height="290" alt="A Codex tab marked resuming in the app" loading="lazy" decoding="async">
@@ -227,14 +227,14 @@
       <article class="f reveal">
         <span class="n">03</span>
         <div class="txt">
-          <h3>Attention and notifications</h3>
-          <p>Reported blocks and unseen results appear in Attention. If an agent includes a message, the panel shows it with the status.</p>
-          <p>Eligible background events can show a desktop notification. Click it to open the corresponding tab.</p>
+          <h3>See who needs you, from the tray too</h3>
+          <p>Agents that wait for you or have finished appear in Attention, with their question or result. Those you are not looking at can send a desktop notification; click it to open the tab.</p>
+          <p>The tray icon gets a dot while an agent waits, also with the window closed. Its menu names the agent and takes you there.</p>
         </div>
         <figure>
           <div class="pair">
-            <img src="assets/attention.webp" width="219" height="130" alt="The Attention section: a blocked agent with its question and a finished one" loading="lazy" decoding="async">
-            <img src="assets/agents-list.webp" width="219" height="290" alt="The Agents list with working, blocked, done, idle and failed agents" loading="lazy" decoding="async">
+            <img src="assets/attention.webp" width="219" height="116" alt="The Attention section: an OpenCode agent with its question and a finished Codex agent" loading="lazy" decoding="async">
+            <img src="assets/agents-list.webp" width="219" height="295" alt="The Agents list with working, blocked, done, idle and failed agents" loading="lazy" decoding="async">
           </div>
         </figure>
       </article>
@@ -242,24 +242,33 @@
       <article class="f flip reveal">
         <span class="n">04</span>
         <div class="txt">
-          <h3>Usage meters</h3>
-          <p>The rail shows available Claude, Codex and Copilot usage. Claude and Codex can use existing local OAuth credentials without storing or refreshing them. Copilot uses an authenticated <code>gh</code> session or a local cache. Readings depend on the account and login method.</p>
+          <h3>Agents can use zookeepr too</h3>
+          <p>In every terminal there is a <code>zookeepr</code> command. Ask an agent to open a worktree, start a second agent there and wait for it, add a server, or make the font bigger.</p>
+          <p>It gets no say over your passwords, fingerprints and logins: those questions come only to you, in the window. You also see there which settings and servers it changed.</p>
+          <p>Agents run as your user, so this is a rule and not a sandbox.</p>
         </div>
         <figure>
-          <img src="assets/usage-popover.webp" width="370" height="300" alt="The usage popover: Claude, Codex and Copilot limits with reset times" loading="lazy" decoding="async">
+          <div class="paste"><span class="dim">$</span> zookeepr worktree create login-fix --agent codex --prompt "Fix the login redirect"
+<span class="dim">$</span> zookeepr agent wait t_3ed3ddda --until turn-end
+<span class="dim">$</span> zookeepr env add dev@build.example
+<span class="dim">$</span> zookeepr config set terminal.font_size 15</div>
+          <figcaption>Example commands. <code>zookeepr skill</code> prints the guide that agents read.</figcaption>
         </figure>
       </article>
 
       <article class="f reveal">
         <span class="n">05</span>
         <div class="txt">
-          <h3>Image paste and drag-drop</h3>
-          <p>Paste an image to save a PNG on the terminal’s machine and insert its path. How the agent reads or attaches that file depends on the harness.</p>
-          <p>Drop files to paste their paths. zookeepr quotes them for the target and translates Windows drive paths using the WSL distro’s automount root. Files for a server are sent there first, up to 8 MiB each.</p>
+          <h3>Make it yours</h3>
+          <p>Right-click Windows, a distro or a server to give it a name, an icon and a colour. Projects have them too.</p>
+          <p>Add your own programs, such as lazygit, to the <strong>+</strong> menu.</p>
+          <p>The settings page shows every setting with its default and a way back. Shortcuts change by pressing the new keys.</p>
         </div>
         <figure>
-          <div class="paste"><span class="dim">&gt;</span> why does the tab strip overflow here? ~/.local/state/zookeepr/files/t_3ed3ddda/image.png<span class="dim"> ▏</span></div>
-          <figcaption>Example of an image path inserted by <kbd>Ctrl+V</kbd>.</figcaption>
+          <div class="stack">
+            <img src="assets/settings.webp" width="715" height="300" alt="The settings page at Terminal: font size, line height and scrollback, each with its default, and Reset beside a changed one" loading="lazy" decoding="async">
+            <img src="assets/env-edit.webp" width="420" height="472" alt="The window that gives a server its name, its icon and its colour" loading="lazy" decoding="async">
+          </div>
         </figure>
       </article>
 
@@ -267,12 +276,13 @@
         <span class="n">06</span>
         <div class="txt">
           <h3>Keyboard first</h3>
-          <p>App shortcuts mostly use <kbd>Ctrl+Shift</kbd>. By default <kbd>Ctrl+V</kbd> pastes, and <kbd>Ctrl+C</kbd> copies a selection or goes to the terminal if nothing is selected. App bindings can be changed.</p>
+          <p>App shortcuts mostly use <kbd>Ctrl+Shift</kbd>, the rest goes to your program. <kbd>Ctrl+V</kbd> pastes, and <kbd>Ctrl+C</kbd> copies a selection or goes to the terminal if nothing is selected.</p>
           <div class="keys">
-            <kbd>Ctrl+Shift+P</kbd><span>Command palette with actions and their bindings</span>
-            <kbd>Ctrl+Shift+2</kbd><span>A Claude Code tab here (3 Codex, 4 omp, 5 Pi)</span>
-            <kbd>Ctrl+Shift+O</kbd><span>Search everything, across environments</span>
+            <kbd>Ctrl+Shift+P</kbd><span>Every action, with its key</span>
+            <kbd>Ctrl+Shift+O</kbd><span>Search tabs, projects and worktrees everywhere</span>
+            <kbd>Ctrl+Shift+F</kbd><span>Find in the terminal and its history</span>
             <kbd>Ctrl+Shift+]</kbd><span>Next worktree</span>
+            <kbd>Ctrl+click</kbd><span>Open a link</span>
           </div>
         </div>
         <figure>
@@ -283,16 +293,40 @@
       <article class="f reveal">
         <span class="n">07</span>
         <div class="txt">
-          <h3>Native app, measured on the alpha</h3>
+          <h3>Usage meters</h3>
+          <p>The rail shows how much of your Claude, Codex and Copilot limits is used. Claude and Codex use the login their own programs keep, which zookeepr neither stores nor renews. Copilot uses your <code>gh</code> login or a local cache. What you see depends on your account.</p>
+        </div>
+        <figure>
+          <img src="assets/usage-popover.webp" width="376" height="235" alt="Claude’s limits, opened from the rail: how much is used, and when each one resets" loading="lazy" decoding="async">
+        </figure>
+      </article>
+
+      <article class="f flip reveal">
+        <span class="n">08</span>
+        <div class="txt">
+          <h3>Paste pictures, drop files</h3>
+          <p>Paste a picture and zookeepr saves it where the terminal runs, then types its path. What the agent does with the file is up to the agent.</p>
+          <p>Dropped files paste their paths, quoted and translated for WSL. Files for a server are sent there first, up to 1 GiB, with progress and Cancel.</p>
+        </div>
+        <figure>
+          <div class="paste"><span class="dim">&gt;</span> why does the tab strip overflow here? ~/.local/state/zookeepr/files/t_3ed3ddda/image.png<span class="dim"> ▏</span></div>
+          <figcaption>Example of an image path inserted by <kbd>Ctrl+V</kbd>.</figcaption>
+        </figure>
+      </article>
+
+      <article class="f reveal">
+        <span class="n">09</span>
+        <div class="txt">
+          <h3>Native app, measured on alpha 6</h3>
           <p>Rust, <a href="https://github.com/ghostty-org/ghostty">libghostty-vt</a> for the terminal and <a href="https://www.gpui.rs/">GPUI</a> for the window. No Electron or embedded web view.</p>
-          <p>Reference measurements from the Linux release build on a Fedora/WSLg development machine, not target hardware certification. See the <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/docs/perf.md#010-alpha1">full reports</a> for conditions and Windows numbers.</p>
+          <p>Measured on 25 December 2026 with the Linux release build on one fast development PC, on a virtual display without a GPU. <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/docs/perf.md#010-alpha6">Conditions and the full report</a>, with the older Windows numbers.</p>
         </div>
         <figure>
           <div class="nums">
-            <div class="num"><b>0.08/s</b><span>app context switches with four idle terminals; none observed for the core or bridge in three 60-second windows</span></div>
-            <div class="num"><b>0.2 MB</b><span>core-only private memory with no terminals; 34 MB with four full scrollbacks</span></div>
-            <div class="num"><b>260 ms</b><span>warm first frame, p50; 346 ms p95 over 30 launches</span></div>
-            <div class="num"><b>9.33 MB</b><span>static Linux core binary, excluding the app and other release files</span></div>
+            <div class="num"><b>@WAKE</b></div>
+            <div class="num"><b>@MEM</b></div>
+            <div class="num"><b>@FRAME</b></div>
+            <div class="num"><b>@SIZE</b></div>
           </div>
         </figure>
       </article>
@@ -307,15 +341,15 @@
       <h2 id="demo-title">The same story, in the real app.</h2>
     </div>
     <div class="video reveal">
-      <video src="assets/demo.webm" poster="assets/demo-poster.webp" width="1280" height="800" muted loop playsinline preload="none" controls></video>
+      <video src="assets/demo.webm" poster="assets/demo-poster.webp" width="1280" height="800" aria-label="Recording of the zookeepr window: an agent asks, is answered and finishes, and both agents come back after every process was killed" muted loop playsinline preload="none" controls></video>
     </div>
-    <p class="video-cap">The app and core on Linux, shown at 2× speed. Scripted stand-ins emit agent status. The recording kills the demo instance’s processes to simulate a reboot; it is not a real-agent recovery test. <code>just site-assets</code> regenerates it.</p>
+    <p class="video-cap">The app and its core on Linux, in real time. The agents are scripted stand-ins that report their status and session as the real ones do. In place of a reboot, every process of this instance is killed. DEV marks an instance beside an installed zookeepr. <code>just site-assets</code> records it again.</p>
   </div>
 </section>
 
 <section id="works-with" aria-labelledby="works-title">
   <div class="wrap">
-    <div class="reveal"><p class="label">Works with</p><h2 id="works-title">Five supported coding agents.</h2><p>Install and sign in to the agents you use. The table shows default shortcuts and typical resume commands for dedicated tabs.</p></div>
+    <div class="reveal"><p class="label">Works with</p><h2 id="works-title">Five supported coding agents.</h2><p>Install and sign in to the agents you use. The table shows the default shortcuts and the commands that resume a session.</p></div>
     <div class="harnesses reveal">
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-claude"/></svg><h3>Claude Code</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+2</kbd></dd><dt>Resumes with</dt><dd><code>claude --resume &lt;id&gt;</code></dd></dl></div>
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-codex"/></svg><h3>Codex</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+3</kbd></dd><dt>Resumes with</dt><dd><code>codex resume &lt;id&gt;</code></dd></dl></div>
@@ -323,7 +357,7 @@
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-pi"/></svg><h3>Pi</h3><dl><dt>New tab</dt><dd><kbd>Ctrl+Shift+5</kbd></dd><dt>Resumes with</dt><dd><code>pi --session-id &lt;id&gt;</code></dd></dl></div>
       <div class="h"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#i-opencode"/></svg><h3>OpenCode</h3><dl><dt>New tab</dt><dd>the + menu</dd><dt>Resumes with</dt><dd><code>opencode --session &lt;id&gt;</code></dd></dl></div>
     </div>
-    <p class="osc reveal">Status uses <a href="https://www.superlogical.com/rex/docs/build/program-status">OSC 7501</a>, the open Program Status Protocol <a href="https://mitchellh.com/writing/program-status-osc7501">written by Mitchell Hashimoto</a>. zookeepr shows valid root status reports. Other programs still run in terminals. The local CLI provides <code>zookeepr agent spawn</code>, <code>send</code> and <code>wait</code> for managed sessions.</p>
+    <p class="osc reveal">Status uses <a href="https://www.superlogical.com/rex/docs/build/program-status">OSC 7501</a>, the open Program Status Protocol <a href="https://mitchellh.com/writing/program-status-osc7501">written by Mitchell Hashimoto</a>. zookeepr shows valid root status reports. Every other program runs in a terminal as usual, without a status.</p>
   </div>
 </section>
 
@@ -333,20 +367,21 @@
     <div class="compare reveal">
       <div class="c">
         <h3>Orca <span>agent IDE</span></h3>
-        <p>Orca combines agent chats and terminals with diff review and an integrated browser.</p>
-        <p><strong>zookeepr is a smaller desktop app:</strong> terminals, worktrees and agent status, without a separate chat view, browser or diff reviewer.</p>
+        <p>Orca puts a chat view, an editor, diff review and a browser beside the agents’ terminals, on macOS, Windows and Linux. It works with WSL and SSH hosts and has a phone app.</p>
+        <p><strong>zookeepr does less:</strong> terminals, worktrees and agent status, and no chat view, editor, browser or diff review.</p>
       </div>
       <div class="c">
         <h3>Herdr <span>agent terminal</span></h3>
-        <p>Herdr inspired zookeepr’s session restore, and some of zookeepr’s code comes from Herdr.</p>
-        <p><strong>zookeepr’s focus:</strong> a fixed layout for projects and worktrees, with native Windows and WSL environments side by side and a native Linux build.</p>
+        <p>Herdr comes as a terminal program and as a desktop app. Both split panes, work on other machines over SSH and can be extended. zookeepr took ideas and some code from it.</p>
+        <p><strong>zookeepr has one fixed layout:</strong> projects and their worktrees, with Windows, WSL distros and servers side by side on the left. No panes and no plugins.</p>
       </div>
       <div class="c">
         <h3>tmux <span>terminal multiplexer</span></h3>
-        <p>tmux is a terminal-native multiplexer for panes and detachable sessions, including over SSH.</p>
-        <p><strong>zookeepr is a GUI app</strong> organized around worktrees and agent status. It connects to Linux servers over SSH, and doesn’t currently offer split panes.</p>
+        <p>tmux runs inside your terminal, splits it into panes and keeps programs running when you detach or an SSH connection drops.</p>
+        <p><strong>zookeepr is a window of its own,</strong> sorted by worktree and agent status. It keeps programs running too, but doesn’t split panes.</p>
       </div>
     </div>
+    <p class="osc reveal">Checked on 25 December 2026 against the documentation of <a href="https://orca.dev/docs">Orca</a>, <a href="https://herdr.dev/tui/docs/">Herdr</a>, <a href="https://github.com/herdrdev/herdr-app">Herdr’s app</a> and <a href="https://github.com/tmux/tmux/wiki/Getting-Started">tmux</a>. They may have changed since.</p>
   </div>
 </section>
 
@@ -363,7 +398,7 @@
         <h3>Known limits</h3>
         <ul>
           <li><strong>Windows 10 22H2 / 11 x64 and Linux x86_64.</strong> WSL2 is the target for WSL environments. No macOS or arm64 build.</li>
-          <li><strong>Servers must run Linux on x86_64.</strong> SSH agents and ports are not forwarded.</li>
+          <li><strong>Servers must run Linux on x86_64,</strong> and your PC needs OpenSSH 8.5 or newer. Your SSH agent and ports are not forwarded.</li>
           <li><strong>Linux requires glibc 2.35+, a Vulkan driver and <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/ci/runtime-packages.txt">desktop runtime libraries</a>.</strong></li>
           <li><strong>Screens are not saved to disk.</strong> After a core crash, a surviving PTY holder can replay up to 1 MiB per terminal. A reboot loses that in-memory output.</li>
           <li><strong>Not planned for v1:</strong> split panes, a chat view or diff review.</li>

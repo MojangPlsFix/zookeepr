@@ -16,7 +16,7 @@
 
 ![zookeepr on Linux: an agent asks for permission and is answered, another finishes, then every process is killed like a power loss and the app starts again with both agents back in their sessions](docs/assets/demo.gif)
 
-<sub>The real app on Linux, recorded at 2x by `just site-assets`. The agents in it are scripted stand-ins that speak the same status protocol (OSC 7501) as the real ones.</sub>
+<sub>The real app on Linux, recorded in real time by `just site-assets`. The agents in it are scripted stand-ins that speak the same status protocol (OSC 7501) as the real ones; DEV marks an instance beside an installed zookeepr.</sub>
 
 ```powershell
 # Windows 10 22H2 / 11, in PowerShell
@@ -37,7 +37,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Windows and WSL, side by side.** Windows itself and every WSL distro sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL: the first connection copies zookeepr's small Linux core in. [Linux servers](#linux-servers-over-ssh) join them over SSH.
 
-</td><td><img src="docs/assets/env-wsl.png" width="200" alt="WSL Ubuntu selected in the rail"> <img src="docs/assets/env-windows.png" width="200" alt="Windows selected in the rail"></td></tr>
+</td><td><img src="docs/assets/app.png" width="400" alt="The window with a Linux server selected in the rail, below Windows and WSL Ubuntu"></td></tr>
 <tr><td>
 
 **Agents survive restarts and reboots.** Every terminal runs in a small PTY holder process, so closing the window, updating or a core crash leaves the programs running. After a reboot, agents come back in the same conversation (`claude --resume`, `codex resume`, `omp`/`pi --session-id`), including ones you started by hand (see [Auto-resume](#auto-resume)).
@@ -52,7 +52,7 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Usage meters.** Claude, Codex and Copilot limits in the rail, read from the credentials those tools already have, never stored, sent only to the provider.
 
-</td><td><img src="docs/assets/usage-popover.png" width="300" alt="The usage popover"></td></tr>
+</td><td><img src="docs/assets/usage-popover.png" width="300" alt="Claude's limits, opened from the rail"></td></tr>
 <tr><td>
 
 **Keyboard first.** Only `Ctrl+Shift` chords, `Ctrl+Tab` and the zoom keys are zookeepr's; everything else reaches the program, and every chord can be rebound. `Ctrl+Shift+P` lists every action with its key.
