@@ -329,9 +329,10 @@ fn walk(checked: std::ops::Range<usize>) {
     }
 }
 
-/// The walk's segments, by [`WALK`] index: the chrome cycle (steps 1–6, then 7–12), the overlays (usage popover,
-/// palette, Edit modal: steps 13–20) and the remove dialog with the tree (steps 21–25).
-const SEGMENTS: [std::ops::Range<usize>; 4] = [0..6, 6..12, 12..23, 23..WALK.len()];
+/// The walk's segments, by [`WALK`] index, one test each: the chrome cycle (steps 1–6, the rail of step 7, steps
+/// 8–12), the overlays (usage popover and palette: steps 13–17; Edit modal: steps 18–20), the remove dialog (steps
+/// 21–24) and the tree (step 25).
+const SEGMENTS: [std::ops::Range<usize>; 7] = [0..6, 6..7, 7..12, 12..17, 17..23, 23..27, 27..WALK.len()];
 
 /// The segments check every step once, and the steps list every stop of `expect.focus_ids` (each checked step
 /// asserts its stop is focused, so together the segments visit them all).
@@ -364,9 +365,9 @@ fn ac_a11y_04_05_a_walk_strip_and_lists() {
 }
 
 #[test]
-fn ac_a11y_04_05_b_walk_rail_and_panel_cycle() {
+fn ac_a11y_04_05_b_walk_rail_cycle() {
     case(
-        "ac_a11y_04_05_b_walk_rail_and_panel_cycle",
+        "ac_a11y_04_05_b_walk_rail_cycle",
         Some("AC-A11Y-04"),
         "s-keyboard-walk",
         "interact, probe, scan",
@@ -375,9 +376,9 @@ fn ac_a11y_04_05_b_walk_rail_and_panel_cycle() {
 }
 
 #[test]
-fn ac_a11y_04_05_c_walk_popover_palette_and_modal() {
+fn ac_a11y_04_05_c_walk_panel_cycle() {
     case(
-        "ac_a11y_04_05_c_walk_popover_palette_and_modal",
+        "ac_a11y_04_05_c_walk_panel_cycle",
         Some("AC-A11Y-04"),
         "s-keyboard-walk",
         "interact, probe, scan",
@@ -386,12 +387,45 @@ fn ac_a11y_04_05_c_walk_popover_palette_and_modal() {
 }
 
 #[test]
-fn ac_a11y_04_05_d_walk_remove_dialog_and_tree() {
+fn ac_a11y_04_05_d_walk_popover_and_palette() {
     case(
-        "ac_a11y_04_05_d_walk_remove_dialog_and_tree",
+        "ac_a11y_04_05_d_walk_popover_and_palette",
         Some("AC-A11Y-04"),
         "s-keyboard-walk",
         "interact, probe, scan",
         || walk(SEGMENTS[3].clone()),
+    );
+}
+
+#[test]
+fn ac_a11y_04_05_e_walk_edit_modal() {
+    case(
+        "ac_a11y_04_05_e_walk_edit_modal",
+        Some("AC-A11Y-04"),
+        "s-keyboard-walk",
+        "interact, probe, scan",
+        || walk(SEGMENTS[4].clone()),
+    );
+}
+
+#[test]
+fn ac_a11y_04_05_f_walk_remove_dialog() {
+    case(
+        "ac_a11y_04_05_f_walk_remove_dialog",
+        Some("AC-A11Y-04"),
+        "s-keyboard-walk",
+        "interact, probe, scan",
+        || walk(SEGMENTS[5].clone()),
+    );
+}
+
+#[test]
+fn ac_a11y_04_05_g_walk_tree() {
+    case(
+        "ac_a11y_04_05_g_walk_tree",
+        Some("AC-A11Y-04"),
+        "s-keyboard-walk",
+        "interact, probe, scan",
+        || walk(SEGMENTS[6].clone()),
     );
 }
