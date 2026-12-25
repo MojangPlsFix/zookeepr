@@ -242,7 +242,8 @@ fn management_envelope_after_refused() {
         server.wait_stop(),
         StopKind::Stop {
             resume: false,
-            for_good: false
+            for_good: false,
+            removed: false
         }
     );
     server.shutdown();
@@ -571,9 +572,10 @@ fn every_app_is_told_and_one_is_asked_for_its_window() {
 #[test]
 fn the_other_apps_are_told_of_a_stop_for_good() {
     for (m, params, told) in [
-        ("core.stop", json!({"resume": true, "for_good": true}), true),
-        ("core.stop", json!({"resume": true}), false),
-        ("core.restart", json!({}), false),
+        ("core.stop", json!({"resume": true, "for_good": true}), Some(false)),
+        ("core.stop", json!({"removed": true}), Some(true)),
+        ("core.stop", json!({"resume": true}), None),
+        ("core.restart", json!({}), None),
     ] {
         let home = Home::new();
         let server = home.serve(CLIENT_QUEUE_CAP);
@@ -584,8 +586,8 @@ fn the_other_apps_are_told_of_a_stop_for_good() {
         server.wait_stop();
         server.shutdown();
         assert!(asks.recv().is_none(), "{m} {params}: nothing but its answer");
-        if told {
-            assert_eq!(next_event(&mut other), EventBody::CoreStopped);
+        if let Some(removed) = told {
+            assert_eq!(next_event(&mut other), EventBody::CoreStopped { removed });
         }
         assert!(other.recv().is_none(), "{m} {params}");
     }

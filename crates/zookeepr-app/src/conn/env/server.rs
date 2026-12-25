@@ -72,6 +72,9 @@ impl EnvConn {
             Some(Banner::Disconnected | Banner::NotRunning) => {
                 server_state::banner(&self.server_link(&server)).map(Banner::Server)
             }
+            Some(Banner::Stopped) if self.state.is_removed() => {
+                Some(Banner::Server(server_state::gone_banner(&server)))
+            }
             Some(Banner::Stopped) => Some(Banner::Server(server_state::stopped_banner(&server))),
             Some(Banner::Update { .. } | Banner::SafeMode | Banner::Taken { .. } | Banner::Server(_)) | None => banner,
         }

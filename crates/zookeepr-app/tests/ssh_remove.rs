@@ -12,7 +12,7 @@ use zookeepr_app::ssh_remove::Removal;
 use zookeepr_app::vm::server::{Destination, End, Server};
 use zookeepr_app::vm::ssh_remove::Kept;
 use zookeepr_proto::model::ServerKey;
-use zookeepr_proto::msg::DaemonMsg;
+use zookeepr_proto::msg::{DaemonMsg, EventBody};
 use zookeepr_testkit::sshd::HOST;
 use zookeepr_testkit::{Must as _, Sshd, bin_dir, eventually, skip_without};
 
@@ -74,6 +74,15 @@ fn until<T>(inbox: &Inbox, pick: impl Fn(DaemonMsg) -> Option<T>) -> T {
     }
 }
 
+fn eventually_some<T>(mut find: impl FnMut() -> Option<T>) -> T {
+    let mut found = None;
+    eventually("an answer", PATIENCE, || {
+        found = find();
+        found.is_some()
+    });
+    found.must("an answer")
+}
+
 #[test]
 fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
     let sshd = match Sshd::start() {
@@ -118,8 +127,21 @@ fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
         "no session hook to take out: {set_up}: {text}"
     );
 
+    // AC-SSH-83: another app is connected too.
+    let theirs = Inbox::default();
+    let other = Link::spawn(&launch, &theirs, 0, 1).must("start another app's link");
+    other.wire.hello_app("ssh:theirs");
+    other.wire.request(1, "events.subscribe", json!({}));
+    until(&theirs, |msg| {
+        matches!(msg, DaemonMsg::Response(answer) if answer.id == 1).then_some(())
+    });
+
     // Another run of the script while the bridge is still there, as the app's own link may be.
     assert_eq!(Removal::default().run(&launch), Ok(()));
+    until(&theirs, |msg| {
+        matches!(msg, DaemonMsg::Event(event) if event.body == EventBody::CoreStopped { removed: true }).then_some(())
+    });
+    drop(other);
     eventually("the core ends", PATIENCE, || {
         !Path::new(&format!("/proc/{pid}")).exists()
     });
@@ -139,6 +161,23 @@ fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
         "{new:?}"
     );
     assert!(before.iter().all(|entry| now.contains(entry)), "{now:?}");
+    drop(link);
+
+    // An app that was connected here before, one that was closed meanwhile say, does not install it again by itself.
+    let mut again = launch.clone();
+    if let Some(Before::Server(ssh)) = again.deploy.as_mut() {
+        ssh.known = true;
+    }
+    let inbox = Inbox::default();
+    let link = Link::spawn(&again, &inbox, 0, 1).must("start the link");
+    let why = eventually_some(|| {
+        inbox.drain().into_iter().find_map(|incoming| match incoming.item {
+            Item::Why(end) => Some(end),
+            _ => None,
+        })
+    });
+    assert_eq!(why, End::Gone);
+    assert!(!home.join(".local/share/zookeepr").exists());
     drop(link);
 
     // Nothing there is fine too, and what the installer put there stays.

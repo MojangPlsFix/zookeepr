@@ -2125,6 +2125,32 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
     the server's own (`install.sh` was there) stays, and so does everything when the core does not end or the agents' files
     cannot be cleaned; the entry stays then too, and the window says why.
 
+- **A script may arrive in part, and then it does nothing** (agent, 2026-12-26). A login script on the server that reads standard
+  input eats the start of what the app sends, and a connection can end in the middle.
+  - The command line, which `ssh` passes on whole, holds the length and the POSIX `cksum` of the script. The server's `sh` runs the
+    text only when both are right, else it says that a login script may read standard input.
+  - All of `ssh-remove.sh`, `ssh-connect.sh` and `install.sh` is functions, and the last line calls them. So a part does nothing
+    even without that check, which the installer (`curl … | bash`) does not have.
+  - One function deletes folders, `drop`, the last one before that call. It looks at the path right before `rm`: `HOME` is a home
+    folder, there is no `..`, and the path is a folder in a place where only zookeepr makes one, or a name that zookeepr gives.
+    The text of these rules is the same in `ssh-remove.sh`, `install.sh` and the script `install.ps1` runs in a distro, and a test
+    compares them. The tests run every script without each part of its start and of its end, without each line and without 200
+    other parts, in a home full of files, with every variable of the script set to that home.
+- **Where a link or a variable leads, only zookeepr's names go** (agent, 2026-12-26): `~/.local/state/zookeepr` as a link to a big
+  disk, `XDG_STATE_HOME`, `ZOOKEEPR_HOME` on Windows. The folder there may hold the user's own files, or be a project of his that is
+  called zookeepr. The link goes, and the folder too when nothing else is in it. "Removed" and "purged" are said only of what is
+  gone. A new state file needs its name in these rules, or a removal leaves it in such a folder.
+- **`install.ps1` takes no folder of the user's as its own** (agent, 2026-12-26). `-InstallDir`, and the `.old` and `.new` beside it,
+  must be missing, empty, or a zookeepr; anything else is refused before something changes. Before, such a folder was moved aside
+  and deleted.
+- **A removal holds for all computers** (agent, 2026-12-26). The script stops the core with `core stop --removed`, and the other apps
+  hear it (`core.stopped {removed:true}`). They say that zookeepr was removed, and do not connect. An app that was closed then tells
+  the script that it was connected at this address before (`known`), whenever it connects by itself. The script finds no zookeepr,
+  answers `gone` and installs nothing. The button "Install again" and every other click on Connect do install it. An agent's
+  `env connect` counts as the app's own attempt.
+- **The question before a server leaves the list knows about a logout** (agent, 2026-12-26). Where the server ends everything of a user
+  who disconnects, it says "Programs on *name* end when you disconnect." as the banner does, and promises nothing.
+
 - **Two computers on one server are a supported use** (user, 2026-12-25; how, agent). The same holds for two installations on one
   computer.
   - *A terminal is shown in one app*, the last that opened it, as its size can only fit one window. The other says "This terminal was

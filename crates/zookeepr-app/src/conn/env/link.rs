@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{EVENTS_SUBSCRIBE, EnvConn, Pending};
-use crate::conn::{Inbox, Incoming, Item, Link, THREAD_STACK, Wire};
+use crate::conn::{Before, Inbox, Incoming, Item, Launch, Link, THREAD_STACK, Wire};
 use crate::vm::conn_state::Phase;
 
 impl EnvConn {
@@ -29,10 +29,20 @@ impl EnvConn {
             })
     }
 
+    /// The next attempt's launch. One that no user started does not install zookeepr again where it was before.
+    pub(super) fn next_launch(&self) -> Option<Launch> {
+        let mut launch = self.spec.launch.clone()?;
+        let known = self.was_at.is_some() && self.was_at == self.address();
+        if let Some(Before::Server(ssh)) = launch.deploy.as_mut() {
+            ssh.known = known && !ssh.asking;
+        }
+        Some(launch)
+    }
+
     /// Spawns the bridge (one attempt at `now`) and says `hello`. A spawn failure is a lost link; the caller
     /// schedules the next attempt with [`ConnState::retry_at`].
     pub fn connect(&mut self, inbox: &Inbox, now: u64) -> Result<(), String> {
-        let Some(launch) = self.spec.launch.clone() else {
+        let Some(launch) = self.next_launch() else {
             return Err(format!("{} is not deployed", self.spec.id));
         };
         self.link_no += 1;

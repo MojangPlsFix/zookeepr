@@ -48,10 +48,11 @@ impl EnvConn {
             core: Core::of(welcome),
             at: self.address(),
         });
+        self.was_at = self.address();
     }
 
     /// The address of a server.
-    fn address(&self) -> Option<Destination> {
+    pub(super) fn address(&self) -> Option<Destination> {
         match self.spec.launch.as_ref()?.deploy.as_ref()? {
             Before::Server(ssh) => Some(ssh.destination.clone()),
             Before::Distro(_) => None,

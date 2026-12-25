@@ -35,6 +35,7 @@ use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::server::Destination;
 use crate::vm::server_state::Linger;
 use crate::vm::setup::SetupCall;
 use crate::vm::status_pace::StatusPacer;
@@ -385,6 +386,8 @@ pub struct EnvConn {
     pub welcome: Option<Welcome>,
     /// The core that answered last, and where ([`twin`]).
     led: Option<twin::Led>,
+    /// The address of a server at which zookeepr was the last time, in this run or an earlier one.
+    was_at: Option<Destination>,
     /// The build of a core that refused the current link.
     refused_build: Option<String>,
     /// The current link's core against the build its bridge starts: what may be sent, and the update banner (M5.D1).
@@ -447,6 +450,7 @@ impl EnvConn {
             worktrees: Vec::new(),
             welcome: None,
             led: None,
+            was_at: None,
             refused_build: None,
             upgrade: Upgrade::Current,
             held_view: None,
@@ -536,6 +540,7 @@ impl EnvConn {
         self.projects = projects;
         self.worktrees = worktrees;
         self.terminals = terminals;
+        self.was_at = self.address();
     }
 
     /// Whether a request sent on the current link is still unanswered.

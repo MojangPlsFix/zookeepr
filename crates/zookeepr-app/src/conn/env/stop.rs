@@ -25,6 +25,7 @@ impl EnvConn {
         let params = CoreStopParams {
             resume: true,
             for_good: true,
+            removed: false,
             fresh_ms,
         };
         let params = serde_json::to_value(params).unwrap_or(Value::Null);
@@ -53,10 +54,10 @@ impl EnvConn {
 
     /// Another app ended everything here for good: this one does not start it again. Where it was asked for the same, it
     /// is done.
-    pub(super) fn stopped_elsewhere(&mut self) -> Vec<Update> {
+    pub(super) fn stopped_elsewhere(&mut self, removed: bool) -> Vec<Update> {
         let asked = |pending: &Pending| matches!(pending, Pending::Stop | Pending::StopAsk);
         if !self.pending.values().any(asked) {
-            self.state.stop_elsewhere();
+            self.state.stop_elsewhere(removed);
             // No other app shows anything of it any more.
             self.taken = None;
             return Vec::new();

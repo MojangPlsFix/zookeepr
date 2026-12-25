@@ -134,7 +134,7 @@ On Linux: `u=https://github.com/MojangPlsFix/zookeepr/releases/latest/download; 
 `SHA256SUMS`. The PowerShell installer does not guarantee that Windows security settings or workplace policies
 will allow an unsigned app to run.
 
-**Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the setup it added to your agents (session hooks and skills, also in WSL; a skill you edited stays), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking).
+**Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the setup it added to your agents (session hooks and skills, also in WSL; a skill you edited stays), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking; a folder of yours that holds them keeps your other files).
 
 ### Linux (x86_64, glibc 2.35 or newer, X11 or Wayland)
 
@@ -211,7 +211,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 - Your SSH agent and ports are not forwarded, even if your SSH settings ask for it. `git push` on the server needs a key or login of its own there. A link to `localhost` in a server's terminal does not open.
 - "Open in Explorer" and your own pictures as project icons are not offered for a server.
 
-**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself. Uninstalling zookeepr from your PC changes nothing on your servers.
+**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself. If you linked its folder to another place, only zookeepr's files go there. Another computer that uses the server then says that zookeepr was removed, and installs it again only when you click **Install again**. Uninstalling zookeepr from your PC changes nothing on your servers.
 
 What a server can and cannot do to your PC: [Security](docs/security.md#servers-over-ssh).
 

@@ -317,6 +317,8 @@ pub struct ConnState {
     asked: bool,
     /// Another app stopped the core, and nobody here has started it again.
     stopped: bool,
+    /// With `stopped`: it removed zookeepr there.
+    removed: bool,
     /// "Restart core" was chosen on the update banner: once the refusing core is gone, reconnect (the app's own
     /// build autostarts) instead of staying refused.
     restart: Restart,
@@ -343,6 +345,7 @@ impl ConnState {
             reason: None,
             asked: false,
             stopped: false,
+            removed: false,
             restart: Restart::None,
             update: None,
             holder: false,
@@ -371,9 +374,15 @@ impl ConnState {
         self.asked
     }
 
-    /// Another app ends the core for good; its link ends next.
-    pub fn stop_elsewhere(&mut self) {
+    /// Another app ends the core for good, and with `removed` takes zookeepr away; its link ends next.
+    pub fn stop_elsewhere(&mut self, removed: bool) {
         self.stopped = true;
+        self.removed = removed;
+    }
+
+    /// Whether another app removed zookeepr there, when [`ConnState::is_stopped`].
+    pub fn is_removed(&self) -> bool {
+        self.removed
     }
 
     /// Whether another app stopped the core, and nobody here has started it again.

@@ -234,6 +234,52 @@ fn told_stopped() -> Item {
     Item::Msg(DaemonMsg::Event(serde_json::from_value(event).expect("an event")))
 }
 
+/// AC-SSH-83: a server from which another app removed zookeepr says so, and is not connected again by itself.
+#[test]
+fn a_server_that_another_app_cleared_says_so() {
+    let (mut c, _rx, link) = server(Persistence::Durable, &[]);
+    c.spec.id = "ssh:build".into();
+    let event = json!({"ev": "core.stopped", "seq": 1, "removed": true});
+    let event = Item::Msg(DaemonMsg::Event(serde_json::from_value(event).expect("an event")));
+    assert_eq!(c.on_item(link, event, 2), []);
+    c.on_item(link, Item::Ended("eof".into()), 3);
+    assert_eq!((c.state.retry_at(3), c.state.hurry(90_000)), (None, false));
+    let (key, actions) = told(&c).expect("a banner");
+    assert_eq!((key, actions), ("server_gone", vec!["Install again".to_owned()]));
+}
+
+/// AC-SSH-83: only an attempt of the app's own at the address where zookeepr was finds it gone; the user's click and
+/// another address install it.
+#[test]
+fn only_the_users_click_installs_again_what_was_removed() {
+    use crate::conn::{Before, Launch};
+    use crate::vm::server::{Destination, Server};
+    let to = |address: &str, asking| {
+        let server = Server {
+            key: zookeepr_proto::model::ServerKey::new("build").expect("a key"),
+            destination: Destination::new(address).expect("a destination"),
+            name: None,
+        };
+        Some(Launch::server(&server, asking))
+    };
+    let known = |c: &EnvConn| match c.next_launch().and_then(|launch| launch.deploy) {
+        Some(Before::Server(ssh)) => ssh.known,
+        other => panic!("a server's launch: {other:?}"),
+    };
+    let (mut c, ..) = conn();
+    c.spec.launch = to("dev@build", false);
+    assert!(!known(&c), "never connected");
+    c.seed(Vec::new(), Vec::new(), Vec::new());
+    assert!(known(&c), "in an earlier run");
+    c.set_launch(to("dev@other", false), 1);
+    assert!(!known(&c), "another address");
+    let link = c.adopt(Wire::new(mpsc::channel().0), 2);
+    c.on_item(link, welcome(Persistence::Durable), 3);
+    assert!(known(&c), "in this run");
+    c.set_launch(to("dev@other", true), 4);
+    assert!(!known(&c), "the user's click");
+}
+
 /// AC-SSH-77: a core that another app stopped for good is not started again before the user says so; one that ends in any
 /// other way is.
 #[test]

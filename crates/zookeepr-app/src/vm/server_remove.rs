@@ -4,7 +4,7 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::close::{Action, Choice, Dialog};
 use super::server::Server;
-use super::{server_words, status};
+use super::{server_state, server_words, status};
 
 /// `copy.confirm_title_remove_server`, `copy.confirm_action_remove_server`.
 pub const TITLE: &str = "Remove a server?";
@@ -64,8 +64,16 @@ pub enum There<'a> {
     Told(Runs),
 }
 
+/// What becomes of what runs there when only the entry goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    GoesOn,
+    /// The server ends everything of a user who disconnects.
+    Ends,
+}
+
 /// The question about `server`.
-pub fn dialog(server: &Server, there: There<'_>) -> Dialog {
+pub fn dialog(server: &Server, there: There<'_>, after: After) -> Dialog {
     let name = server.name();
     let runs = match there {
         There::Told(runs) => runs.text(),
@@ -83,6 +91,13 @@ pub fn dialog(server: &Server, there: There<'_>) -> Dialog {
         (There::Away, _) => {
             format!("{name} is not connected. What runs there goes on, and you can add the server again.")
         }
+        (There::Untold, _) if after == After::Ends => {
+            format!("{} You can add the server again.", server_state::ends(server))
+        }
+        (There::Told(_), Some(running)) if after == After::Ends => format!(
+            "{running} still running on {name}. {} You can add the server again.",
+            server_state::ends(server)
+        ),
         (There::Untold, _) => format!("What runs on {name} goes on, and you can add the server again."),
         (There::Told(_), None) => format!("Nothing runs on {name} now. You can add the server again."),
         (There::Told(_), Some(running)) => format!(
@@ -151,7 +166,7 @@ mod tests {
             (vec![agent(), shell()], "1 agent and 1 terminal are still running on"),
             (vec![agent(), agent(), shell()], "2 agents and 1 terminal are still"),
         ] {
-            let body = dialog(&server(), There::Told(Runs::of(&tabs, 0))).body;
+            let body = dialog(&server(), There::Told(Runs::of(&tabs, 0)), After::GoesOn).body;
             assert!(body.starts_with(said), "{body}");
         }
     }
@@ -161,7 +176,7 @@ mod tests {
     #[test]
     fn the_sentence_follows_the_tick() {
         let runs = Runs::of(&[tab(json!("claude"), true)], 2);
-        let told = dialog(&server(), There::Told(runs));
+        let told = dialog(&server(), There::Told(runs), After::GoesOn);
         assert!(
             told.body(false)
                 .starts_with("1 agent and 2 terminals are still running on Build box and will go on.")
@@ -170,11 +185,11 @@ mod tests {
             told.body(true),
             "1 agent and 2 terminals are still running on Build box and will end. zookeepr goes from it."
         );
-        let none = dialog(&server(), There::Told(Runs::default()));
+        let none = dialog(&server(), There::Told(Runs::default()), After::GoesOn);
         assert!(none.body(true).starts_with("Nothing runs on Build box now."));
-        let untold = dialog(&server(), There::Untold);
+        let untold = dialog(&server(), There::Untold, After::GoesOn);
         assert!(untold.body(true).starts_with("What runs on Build box ends"));
-        let same = dialog(&server(), There::Same("ssh:a", "A"));
+        let same = dialog(&server(), There::Same("ssh:a", "A"), After::GoesOn);
         assert_eq!(same.option, None);
         assert_eq!(same.body, "Build box is the same server as A. What runs there goes on.");
     }
@@ -186,7 +201,7 @@ mod tests {
             key: ServerKey::new("box").unwrap(),
             uninstall,
         };
-        let connected = dialog(&server(), There::Untold);
+        let connected = dialog(&server(), There::Untold, After::GoesOn);
         assert!(connected.option.is_some() && connected.body.starts_with("What runs on Build box goes on"));
         assert_eq!(connected.action_for(Resolution::Confirmed, false), Some(removes(false)));
         assert_eq!(connected.action_for(Resolution::Confirmed, true), Some(removes(true)));
@@ -196,8 +211,28 @@ mod tests {
             Subject::App,
             "a lost connection does not answer it"
         );
-        let away = dialog(&server(), There::Away);
+        let away = dialog(&server(), There::Away, After::GoesOn);
         assert_eq!(away.option, None);
         assert!(away.body.starts_with("Build box is not connected."), "{}", away.body);
+    }
+
+    /// AC-SSH-82: where a logout ends everything, the question does not promise that it goes on.
+    #[test]
+    fn it_says_when_a_logout_ends_what_runs_there() {
+        let runs = Runs::of(&[tab(Value::Null, true), tab(Value::Null, true)], 0);
+        let ends = |there| dialog(&server(), there, After::Ends);
+        assert_eq!(
+            ends(There::Told(runs)).body(false),
+            "2 terminals are still running on Build box. Programs on Build box end when you disconnect. You can add the \
+             server again."
+        );
+        assert_eq!(
+            ends(There::Untold).body(false),
+            "Programs on Build box end when you disconnect. You can add the server again."
+        );
+        for there in [There::Told(runs), There::Untold, There::Told(Runs::default())] {
+            let goes_on = dialog(&server(), there, After::GoesOn);
+            assert_eq!(ends(there).body(true), goes_on.body(true), "ticked, it ends either way");
+        }
     }
 }

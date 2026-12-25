@@ -24,7 +24,7 @@ use crate::vm::rail::{EnvState, NATIVE_ID, reordered};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::{End, Server};
 use crate::vm::server_dialog::ServerDialog;
-use crate::vm::server_remove::{self, Runs, There};
+use crate::vm::server_remove::{self, After, Runs, There};
 use crate::vm::settings::ServerAct;
 use crate::vm::{server_words, ssh_remove};
 
@@ -181,7 +181,13 @@ impl RootView {
             }
             ServerAct::Edit => self.open_env_edit(id, window, cx),
             ServerAct::Remove => {
-                let dialog = server_remove::dialog(&server, self.there(env));
+                let degraded = |s: &super::Session| s.envs[env].state.degraded();
+                let after = if self.session.as_ref().is_some_and(degraded) {
+                    After::Ends
+                } else {
+                    After::GoesOn
+                };
+                let dialog = server_remove::dialog(&server, self.there(env), after);
                 self.open_dialog(dialog, window, cx);
             }
         }

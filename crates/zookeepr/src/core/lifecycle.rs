@@ -138,11 +138,13 @@ mod tests {
     const STOP: StopKind = StopKind::Stop {
         resume: false,
         for_good: false,
+        removed: false,
     };
     /// "Quit and stop all terminals".
     const STOP_RESUME: StopKind = StopKind::Stop {
         resume: true,
         for_good: true,
+        removed: false,
     };
     const KINDS: [StopKind; 5] = [STOP, STOP_RESUME, StopKind::Restart, StopKind::Signal, StopKind::Idle];
 

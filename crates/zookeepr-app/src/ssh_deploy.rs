@@ -71,6 +71,8 @@ pub struct Ssh {
     pub root: String,
     /// This app runs with a `ZOOKEEPR_HOME`: so does the core there, in `root`.
     pub isolated: bool,
+    /// See [`Run::known`].
+    pub known: bool,
 }
 
 impl Ssh {
@@ -84,6 +86,7 @@ impl Ssh {
             bundle,
             root: deploy::root(home),
             isolated: home.is_some(),
+            known: false,
         }
     }
 }
@@ -239,6 +242,7 @@ impl Session {
             crc,
             rank: Version::parse(env!("CARGO_PKG_VERSION")).as_ref().map_or(0, rank),
             isolated: ssh.isolated,
+            known: ssh.known,
             flags: &flags,
         });
         let ours = ssh_args::args(version, &ssh.destination, ssh.asking, &command(&text));
@@ -617,6 +621,7 @@ mod tests {
             bundle: PathBuf::new(),
             root: String::new(),
             isolated: false,
+            known: false,
         };
         let read = |text: &str| {
             std::fs::write(&file, text).unwrap();

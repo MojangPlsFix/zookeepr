@@ -109,6 +109,7 @@ pub fn failure(server: &Server, end: &End) -> String {
         }
         End::NewerCore => format!("{name} runs a newer zookeepr. Update zookeepr on this computer."),
         End::Same { id, name: other } => same(name, id, other),
+        End::Gone => format!("zookeepr was removed from {name}. Connecting installs it there again."),
         End::Lost => format!("The connection to {name} ended. Try again."),
     }
 }
@@ -197,6 +198,7 @@ mod tests {
                 ],
             ),
             (End::NewerCore, ["newer zookeepr", "Update zookeepr"]),
+            (End::Gone, ["was removed from", "installs it there again"]),
             (End::Lost, ["ended", "Try again"]),
         ] {
             let text = failure(&server, &end);
