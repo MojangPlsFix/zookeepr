@@ -225,10 +225,8 @@ impl Cli {
     /// [`Cli::run`] without panicking.
     pub fn try_run(self) -> Result<CliOutput, String> {
         let start = Instant::now();
-        let mut child = self
-            .home
-            .command(self.home.zookeepr())
-            .env_clear()
+        let mut cmd = self.home.command(self.home.zookeepr());
+        cmd.env_clear()
             .envs(&self.env)
             .current_dir(self.cwd.clone().unwrap_or_else(|| self.home.cli_dir()))
             .args(&self.args)
@@ -238,10 +236,8 @@ impl Cli {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| format!("spawn: {err}"))?;
-        procs::own(child.id());
+            .stderr(Stdio::piped());
+        let mut child = procs::spawn_owned(&mut cmd).map_err(|err| format!("spawn: {err}"))?;
         let writer = child.stdin.take().zip(self.stdin.clone()).map(|(mut pipe, bytes)| {
             std::thread::spawn(move || {
                 let _ = pipe.write_all(&bytes);
