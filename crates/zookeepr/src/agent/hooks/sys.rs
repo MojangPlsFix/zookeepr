@@ -43,8 +43,8 @@ struct Plan {
     files: Vec<(PathBuf, Option<String>)>,
     /// Our hook is there now, in whatever version.
     held: bool,
-    /// The folder of ours that goes once its file has gone.
-    folder: Option<PathBuf>,
+    /// The folders of the file that go with it when nothing else is in them, the innermost first.
+    folders: Vec<PathBuf>,
 }
 
 /// `path`'s file and what is wrong with it, as the user reads it.
@@ -131,7 +131,7 @@ fn settings_json(harness: Harness, dir: &Path, os: Os, on: bool) -> Result<Plan,
     Ok(Plan {
         files: new.into_iter().map(|new| (path.clone(), Some(new))).collect(),
         held,
-        folder: None,
+        folders: Vec::new(),
     })
 }
 
@@ -229,7 +229,7 @@ fn trusted_hooks(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bo
             .filter_map(|(path, new)| Some((path, Some(new?))))
             .collect(),
         held: holds_ours(hooks.as_deref()),
-        folder: None,
+        folders: Vec::new(),
     })
 }
 
@@ -247,7 +247,7 @@ fn extension(harness: Harness, path: PathBuf, on: bool) -> Result<Plan, String> 
         } else {
             vec![(path, text)]
         },
-        folder: None,
+        folders: Vec::new(),
     })
 }
 
@@ -255,7 +255,8 @@ fn extension(harness: Harness, path: PathBuf, on: bool) -> Result<Plan, String> 
 /// listed plugin without its file is an error to the harness.
 fn tui_plugin(harness: Harness, dir: &Path, on: bool) -> Result<Plan, String> {
     let file = hook_file(Hook::TuiPlugin, dir);
-    let folder = file.parent().map(Path::to_path_buf);
+    let folders = file.ancestors().skip(1).take(plugin::DIR.len());
+    let folders = folders.map(Path::to_path_buf).collect();
     let config = dir.join(plugin::CONFIG);
     let text = read(&config).map_err(|err| unreadable(&config, &err))?;
     let unusable = |jsonc::Malformed| refused(&config, "cannot be read as a list of plugins");
@@ -274,7 +275,7 @@ fn tui_plugin(harness: Harness, dir: &Path, on: bool) -> Result<Plan, String> {
         plan.files.extend(listed);
     } else {
         plan.files.splice(0..0, listed);
-        plan.folder = folder;
+        plan.folders = folders;
     }
     Ok(plan)
 }
@@ -290,7 +291,7 @@ fn plan(harness: Harness, dir: &Path, names: &[PathBuf], os: Os, on: bool) -> Re
         None => Ok(Plan {
             files: Vec::new(),
             held: false,
-            folder: None,
+            folders: Vec::new(),
         }),
     }?;
     match plan.files.iter().find(|(path, new)| new.is_some() && read_only(path)) {
@@ -310,9 +311,11 @@ fn carry_out(harness: Harness, dir: &Path, plan: Result<Plan, String>, on: bool)
             }
             .map_err(|err| refused(path, &format!("cannot be changed: {err}")))?;
         }
-        if let Some(folder) = &plan.folder {
-            // Not when the user keeps something there.
-            let _ = fs::remove_dir(folder);
+        for folder in &plan.folders {
+            // Never a link, which Windows would remove whatever it leads to; not when the user keeps something there.
+            if !fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir()) || fs::remove_dir(folder).is_err() {
+                break;
+            }
         }
         Ok(!plan.files.is_empty())
     });
