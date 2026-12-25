@@ -29,6 +29,12 @@ path = "junit.xml"
 filter = "test(=no_part_of_a_script_takes_anything_of_the_users)"
 priority = 100
 
+# It measures how fast a keystroke shows: alone and last, or the load of the tests beside it is what it measures.
+[[profile.default.overrides]]
+filter = "test(/^e2e_14::/)"
+threads-required = "num-test-threads"
+priority = -100
+
 # The WSL tests (testing/E2E.md §3.3, §2.13) share their distros, and some terminate or shut them down: one at a time,
 # with the WSL soak bound (≤ 600 s per test) instead of the 2 min hang guard.
 [test-groups]

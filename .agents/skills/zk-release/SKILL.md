@@ -40,12 +40,13 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 | `linux`, `windows` | `just dist`, `just no-test-hooks`, the artifact manifest; on Windows the import check and `--smoke` |
 | `smoke-linux` | The package runs on Ubuntu 22.04 with the documented packages |
 | `e2e-gate` | The tagged commit's nightly jobs are green (`e2e-*`, `int-*-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`; not `flake-hunt`), and a stable tag has its WSL2 record |
-| `mutation-gate` | The last good weekly mutation run (an ancestor of the tag, at most 10 days old) or one of the tagged commit: every shard job succeeded and has a result with a good baseline, at least 90 % of mutants are caught, plus the skips check |
+| `mutation-gate` | The last weekly mutation run (of an ancestor of the tag, at most 10 days old) or one of the tagged commit: every shard job succeeded and has a result with a good baseline, at least 90 % of mutants are caught, plus the skips check |
 
 ## When it fails
 
 - Nothing is published. Fix the cause on a branch and tag a new `-alpha.N`. Never move or reuse a tag, and never loosen a
   gate to publish.
+- The newest run decides, not an older green one. Red by chance: `gh run rerun <id> --failed`, then the gate's job again.
 - `workflow_dispatch` on a branch rehearses everything except `publish`. After changing that job, run its shell steps
   locally in a checkout with the real artifacts. `v0.1.0-alpha.1` passed its rehearsal and then failed there, because the
   job downloaded into `assets/`, a directory the repository already has.

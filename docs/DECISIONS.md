@@ -2495,6 +2495,7 @@ Amends D38, D40 and D41. What the programs do and its sources: `research/agents.
 283 product commits had edited it while this file wins over it anyway. It stays as the first design, with a line on top that
 says so, since the code cites its sections. New decisions stand here, how something works stands in the code. **Its performance
 budgets stay in force** and are changed there: `perf.md` and `just perf-budget` measure against that table.
+
 ## Development speed (user, 2026-12-25)
 
 - **[user]** "everything takes too long to develop; optimize so we don't run any non-affected tests, and only the full suite at
@@ -2502,17 +2503,25 @@ budgets stay in force** and are changed there: `perf.md` and `just perf-budget` 
   `docs/research/dev-speed.md`.
 - **What runs when**: after its last edit an agent runs `just test-affected`, the tests of what it changed. The push hook runs
   `just precheck`. A **draft** pull request runs the affected tests on Linux, and Windows only for platform code. Marked ready
-  for review, it runs everything, and only that run reports the required check `ci-passed` (a draft's is `ci-draft`). `main`
+  for review, it runs everything, and only that run and `main`'s report the required check `ci-passed`
+  (a draft's is `ci-draft`; one started by hand has no mutation gate and is `ci-dispatch`). `main`
   runs everything, and a release the nightly's jobs for the tagged commit (2026-12-22), unchanged.
-- **One map** from files to tests, `ci/affected.py`, for the command and for CI. It selects by module, not by crate as Zed's
-  `orchestrate` job does: six crates of which two hold nearly everything would select nearly everything. A change to the build,
-  the toolchain, CI or the packages is a full run on a draft too.
+- **By crate, not by module** (amended the same day; `ci/affected.py`, for the command and for CI). The first map had a rule per
+  module, and a review found that it missed the test of 6 of 15 fixes, one of them with the bug put back in: names of files do not
+  say what they reach. Now a change to the app runs every Linux test but those of the core's own package, which never see the
+  app, and a change to any other crate or to the build runs all of them, the UI suite included, since that runs real cores. One
+  test that cuts the server scripts at every byte runs only for those scripts. A hand-off costs one to three minutes
+  instead of 30 to 50 seconds. A change to the build, the toolchain, CI or the packages is a full run on a draft too.
 - **Windows**: the draft's Windows jobs, or `ci/win.sh`, once per merge for platform code, not once per agent.
 - **Mutation tests** (amends D18a, the nightly run and the release gate of M5.X6): the pull request's gate covers the modules
   where a wrong decision deletes, breaks a state file or the protocol, resumes the wrong thing or lets somebody in
   (`ci/mutants-critical.txt`). In alpha 6 the gate over every module took 25 to 35 minutes of 41 and found missing assertions, no
-  bug a user could see. The whole tree runs on Saturdays on `main`. A release takes the last run whose report is green, of an ancestor of
-  the tagged commit and at most 10 days old; without one it runs the whole tree for the tagged commit, as before.
+  bug a user could see. The whole tree runs on Saturdays on `main`. A release takes
+  the last one, if its report is green, it is of an ancestor of the tagged commit and at most 10 days old; otherwise it runs the
+  whole tree for the tagged commit, as before.
+- **The newest verdict counts**, in both release gates: a green run does not outvote a newer red one, of the same commit or, for
+  the mutation run, of an ancestor. A cancelled run and one that ended at once say nothing. A run that was red by chance is made
+  green by running its failed jobs again.
 - **Scheduled runs give way** (Main, 2026-12-25, after both had held every hosted runner for over an hour on a commit already
   tested while a release PR waited): the nightly and the weekly run end at once when a green run covered the same commit, wait
   for one in progress instead of cancelling it, and take 10 and 6 runners of the account's 20. Started by hand they run in full.
@@ -2522,6 +2531,7 @@ budgets stay in force** and are changed there: `perf.md` and `just perf-budget` 
   The UI suite uses that build too, unoptimized, with three times the time limit per test; `ui-linux` keeps `opt-level = 1`
   and the 2 s of AC-PERF-11.
 - **The toolchain's own linker** (`rust-lld`) stays: mold and Wild link one binary 0.1 to 0.4 s faster, not worth a tool to install.
+
 ## Dependencies before every release (user, 2026-12-25)
 
 - **[user]** "always an update check before a release so we update any dependencies". `just deps-check` lists what is

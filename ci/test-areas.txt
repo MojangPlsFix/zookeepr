@@ -1,5 +1,5 @@
-# The suites of `just test-int` (testing/E2E.md §4, §6), declared once: the justfile reads this file, ci/affected.py
-# names its areas, and `just test-policy` (rule `test-areas`) checks it against the targets cargo knows.
+# The suites of `just test-int` (testing/E2E.md §4, §6), declared once: the justfile reads this file,
+# and `just test-policy` (rule `test-areas`) checks it against the targets cargo knows.
 # One suite per line: its name, then test target names, where `*` stands for any text. Every pattern matches a target,
 # and every integration target (not `fast_*`, not an `e2e_*` journey, not `ui`) is in at least one area.
 

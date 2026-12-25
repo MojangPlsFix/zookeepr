@@ -71,7 +71,7 @@ Rules:
                          target/ui-report on failure
   ci-passed              the `ci-passed` job (the `main` ruleset's required check) has `if: always()`, lists every other ci.yml
                          job in `needs`, runs ci/ci-passed.sh with GATES equal to JOB_GATES, and is called `ci-draft` on a
-                         draft, whose partial run must not satisfy the ruleset
+                         draft and `ci-dispatch` when started by hand: neither may satisfy the ruleset
   smoke-packages         smoke-2204 (and release.yml's smoke-linux) runs `ci/smoke-2204.sh cli` (the static `zookeepr
                          --version`) before it installs ci/runtime-packages.txt (ci/ci_lint_release.py)
   release-shape, ui-smoke  release.yml and the `--smoke` runs (M5.B1, M5.B4): see ci/ci_lint_release.py
@@ -108,7 +108,7 @@ JOB_GATES = {
     "release-allowlist": "full", "dogfood-linux": "full", "dogfood-windows": "full",
     "mutants-pr-checks": "mutants", "mutants-pr-plan": "mutants", "mutants-pr-shard": "mutants", "mutants-pr": "mutants",
 }
-CI_PASSED_NAME = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'ci-draft' || 'ci-passed' }}"
+CI_PASSED_NAME = "${{ github.event_name == 'workflow_dispatch' && 'ci-dispatch' || github.event.pull_request.draft && 'ci-draft' || 'ci-passed' }}"
 errors: list[str] = []
 
 
@@ -433,7 +433,7 @@ def check_changes_gate(rel: str, jobs: dict) -> None:
     if "ci/ci-passed.sh --selftest" not in job_runs(gate):
         err(rule, f"{rel}: ci-passed must run `ci/ci-passed.sh --selftest`")
     if gate.get("name") != CI_PASSED_NAME:
-        err(rule, f"{rel}: ci-passed must be called `{CI_PASSED_NAME}`: a draft's partial run must not satisfy the ruleset")
+        err(rule, f"{rel}: ci-passed must be called `{CI_PASSED_NAME}`: a draft's partial run and a dispatch without the mutation gate must not satisfy the ruleset")
 
 
 def check_mutants_pr(rel: str, jobs: dict) -> None:

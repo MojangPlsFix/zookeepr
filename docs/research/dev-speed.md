@@ -12,7 +12,7 @@ Seconds on the user's PC (24 threads, other agents building beside it), one func
 | Compile everything a hand-off ran, app logic | 256 | 32 | at least 127 | 26 |
 | the same, core | 243 | 27 | | 43 |
 | the same, protocol | 291 | 37 | | 46 |
-| `just test-affected`, tests included: app logic, UI, core, protocol | | 36, 34, 29, 52 | | |
+| `just test-affected`, tests included: app / core or protocol | | 75 to 94 / 146 to 222 | | |
 | Everything from nothing, compile only | 585 | 104 (new slot) | 597 | 222 |
 | Size of `target/` | 28 GB | 12 GB | 31 GB | 8 GB |
 
@@ -34,8 +34,10 @@ rust-cache's key hashed our own manifests, so a new `[[test]]` missed it, and on
 
 - **mold, Wild**: `cli_contract` links in 204 ms with rust-lld, 151 with mold, 114 with Wild; the app in 461, 313, 264. One to
   two seconds per round of 100 links.
-- **Fewer test binaries** ([matklad](https://matklad.github.io/2021/02/27/delete-cargo-integration-tests.html)): `test-affected`
-  compiles only the chosen ones, so the others cost nothing.
+- **Fewer test binaries** ([matklad](https://matklad.github.io/2021/02/27/delete-cargo-integration-tests.html)): all of them
+  compile in half a minute after an edit.
+- **Choosing by module** (the first version, 24 to 52 s): it missed the test of 6 of 15 fixes, with "every UI change runs these
+  five modules" already in it. By crate it misses none, and the map went from 24 rules to one distinction.
 - **A shared target directory**: cargo takes one worktree's crate for another's and runs the wrong code
   ([DocSpring](https://docspring.com/blog/posts/rust-git-worktrees-shared-cargo-build/)).
 - **Cranelift**: needs nightly. **`opt-level = 1` for our crates**: 277 s instead of 83 s for a rebuild, to save 6 s of UI tests.
@@ -55,7 +57,7 @@ rust-cache's key hashed our own manifests, so a new `[[test]]` missed it, and on
 ## Alpha 6's findings
 
 None was found by the mutation gate or by an existing test: reviewers ran the programs. Each has a test now, and
-`ci/affected.py --selftest` holds that a change to the code chooses it. "Review" means that no test finds that kind.
+`ci/affected.py --selftest` holds that a change to the code runs it. "Review" means that no test finds that kind.
 
 | Finding | Found by now |
 |---|---|

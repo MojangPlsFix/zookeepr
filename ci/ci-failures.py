@@ -8,7 +8,7 @@ Reads the last N runs of the workflow through `gh` (GH_TOKEN in CI). For every f
 and, where a step's name does not say what broke, the job's log: rustfmt diffs, compile errors, failing tests (nextest
 `FAIL` lines, else the panicking file), missed mutants, the messages of the repo's checkers. Each failure gets a class
 id (`classify`); a class counts once per run, even if several jobs or shards report it. Steps that only repeat other jobs
-(`ci-passed`, `ci-draft`, `every … succeeded`) are skipped. A class seen in `--threshold` or more runs is recurring; it is
+(`ci-passed`, `ci-draft`, `ci-dispatch`, `every … succeeded`) are skipped. A class seen in `--threshold` or more runs is recurring; it is
 covered when a row of docs/RULES.md names it in its Class cell (globs such as `test:*` work) with an Enforcer other
 than `—`. A class has stopped once STOPPED_AFTER green runs followed its last failure. The report (markdown, stdout) lists
 every class; recurring, uncovered ones that have not stopped are flagged, and with `--issues` each gets an open issue
@@ -311,7 +311,7 @@ def collect(repo: str, workflow: str, n: int) -> tuple[list[dict], int, list[str
     for run in failed:
         jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run['databaseId']}/jobs?per_page=100&filter=latest"))
         for job in jobs.get("jobs", []):
-            if job.get("conclusion") != "failure" or job["name"] in ("ci-passed", "ci-draft"):
+            if job.get("conclusion") != "failure" or job["name"] in ("ci-passed", "ci-draft", "ci-dispatch"):
                 continue  # the verdict only repeats the others
             steps = [s["name"] for s in job.get("steps", []) if s.get("conclusion") == "failure"]
             by_name = all(s in STEP_CLASSES or s.startswith("clippy") for s in steps) and steps
